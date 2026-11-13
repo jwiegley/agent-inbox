@@ -235,6 +235,8 @@ public struct HoldOp: WireEnum {
 
     public static let answer: HoldOp = "answer"
     public static let reply: HoldOp = "reply"
+    /// A held Chat on an item, via `router-chat` or `no-then-chat` (C3.3).
+    public static let chat: HoldOp = "chat"
     public static let more: HoldOp = "more"
     public static let drop: HoldOp = "drop"
     public static let read: HoldOp = "read"
@@ -246,7 +248,7 @@ public struct HoldOp: WireEnum {
     public static let digest: HoldOp = "digest"
     public static let undoDecision: HoldOp = "undo-decision"
     public static let knownValues = Set([
-        answer, reply, more, drop, read, unread, readBatch, message, resend, done, digest, undoDecision,
+        answer, reply, chat, more, drop, read, unread, readBatch, message, resend, done, digest, undoDecision,
     ].map(\.rawValue))
 }
 

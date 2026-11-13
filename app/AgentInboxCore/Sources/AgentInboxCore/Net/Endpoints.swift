@@ -92,6 +92,17 @@ extension Endpoint where Response == HoldAccepted {
         post("/v1/items/\(itemId)/answer", body, idempotent: true, journal: (body.answerId, .answer))
     }
 
+    /// `POST /v1/items/{item_id}/reply`, journalled under its `message_id` (C3.1).
+    public static func reply(itemId: String, body: ReplyBody) -> Self {
+        post("/v1/items/\(itemId)/reply", body, idempotent: true, journal: (body.messageId, .message))
+    }
+
+    /// `POST /v1/items/{item_id}/chat` via `router-chat` or `no-then-chat`, the held Chat, journalled under its
+    /// `message_id` (C3.1, C3.3).
+    public static func heldChat(itemId: String, body: HeldChatBody) -> Self {
+        post("/v1/items/\(itemId)/chat", body, idempotent: true, journal: (body.messageId, .message))
+    }
+
     /// `POST /v1/items/{item_id}/more`.
     public static func more(itemId: String, body: HoldBody) -> Self {
         post("/v1/items/\(itemId)/more", body, idempotent: false)
@@ -149,7 +160,7 @@ extension Endpoint where Response == HoldCancelled {
 // MARK: Chats (C3.2 to C3.4)
 
 extension Endpoint where Response == ChatOpened {
-    /// `POST /v1/items/{item_id}/chat`.
+    /// `POST /v1/items/{item_id}/chat` via `conductor` or `discussion`, which is not held.
     public static func chatFromItem(itemId: String) -> Self {
         post("/v1/items/\(itemId)/chat", EmptyBody(), idempotent: true)
     }

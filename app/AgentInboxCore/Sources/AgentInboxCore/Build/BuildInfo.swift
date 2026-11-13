@@ -15,13 +15,15 @@ public enum BuildInfo {
         return commit
     }
 
-    /// The build `bundle` holds: its commit, and the expiry of its `embedded.mobileprovision`.
+    /// The build `bundle` holds: its commit, and the expiry of its `embedded.mobileprovision`, or on a Mac, whose bundle holds
+    /// none, of its `Contents/embedded.provisionprofile` (C9.4).
     ///
-    /// A bundle with no profile, such as every Simulator build, or one whose profile has no readable expiry reports
-    /// `profileExpiresAt` as `nil`, and the sync then leaves `profile_expires` out (C2.4).
+    /// A bundle with no profile, such as every Simulator build and a Mac build signed without one, or one whose profile has
+    /// no readable expiry reports `profileExpiresAt` as `nil`, and the sync then leaves `profile_expires` out (C2.4).
     public static func report(bundle: Bundle) -> BuildReport {
-        let expires = bundle.url(forResource: "embedded", withExtension: "mobileprovision")
-            .flatMap { try? Data(contentsOf: $0) }
+        let profile = bundle.url(forResource: "embedded", withExtension: "mobileprovision")
+            ?? bundle.bundleURL.appending(path: "Contents/embedded.provisionprofile")
+        let expires = (try? Data(contentsOf: profile))
             .flatMap { ProvisioningProfile.expirationDate(in: $0) }
         return BuildReport(commit: commit(from: bundle.infoDictionary), profileExpiresAt: expires.map { WireTime(date: $0) })
     }

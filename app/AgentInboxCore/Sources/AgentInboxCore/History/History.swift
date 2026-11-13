@@ -36,8 +36,9 @@ public enum HistoryAction: Equatable, Sendable {
 /// Answered. A day is a day of the clock in the time zone given, counted in the Gregorian calendar whatever calendar the
 /// device is set to.
 public enum History {
-    /// `answered` and `answered_text`: what John answered himself, in the app or from a notification (C1.5).
-    private static let answeredCodes: Set<String> = ["answered", "answered_text"]
+    /// `answered`, `answered_text` and `answered_chat`: what John answered himself, in the app or from a notification
+    /// (C1.5).
+    private static let answeredCodes: Set<String> = ["answered", "answered_text", "answered_chat"]
     /// What resolved elsewhere or by itself: the question or the notice no longer needed John (C1.5).
     private static let elsewhereCodes: Set<String> = [
         "answered_on_discord", "answered_in_pane", "superseded", "question_gone", "session_ended", "resolved_in_session",
@@ -91,7 +92,7 @@ public enum History {
     /// {elsewhere} elsewhere · {read} read`. It counts the items that left the stream today, the local day `now` is in, by
     /// their `reason.at`.
     ///
-    /// - answered: reasons `answered` and `answered_text`;
+    /// - answered: reasons `answered`, `answered_text` and `answered_chat`;
     /// - elsewhere: `answered_on_discord`, `answered_in_pane`, `superseded`, `question_gone`, `session_ended`,
     ///   `resolved_in_session`, `default_applied`, `dropped` and `cleared`;
     /// - read: `marked_read`, `noise` and `done_for_now`;
@@ -126,8 +127,9 @@ public enum History {
 
     /// What the history offers on `item`, by its `state` (§5.4, C1.4):
     /// - `marked_read`, with reason `marked_read` or `noise`: Mark unread, which hera takes only for such an item;
-    /// - `answered`: Chat, to send a correction, where the item's chat escape is enabled, as the stream's row offers it (M8),
-    ///   and, when the answer led to a steward's decision (`answer.decision` and `asker.steward` are set), `D-n undo`, which
+    /// - `answered`: Chat, to send a correction, where the item's Chat opens a chat (`EscapeAction.chat(for:)` is `.openChat`
+    ///   or `.ownChat`), as the stream's row offers it (M8; the ruling on M7), never a held Chat on a menu or a dialog that is
+    ///   gone, and, when the answer led to a steward's decision (`answer.decision` and `asker.steward` are set), `D-n undo`, which
     ///   goes after `undoConfirmation(_:)`;
     /// - any other state: nothing. A `cleared` notice resolved itself (§8.3) and C1.4 gives it no way back to open, so Mark
     ///   unread would only fail with `Needs the pane for now.`; a state this build does not know is not guessed at.
@@ -136,7 +138,8 @@ public enum History {
         case .markedRead:
             return [.markUnread]
         case .answered:
-            var actions: [HistoryAction] = item.escapes.chat?.enabled == true ? [.chat] : []
+            let opensAChat = [.openChat, .ownChat].contains(EscapeAction.chat(for: item))
+            var actions: [HistoryAction] = opensAChat ? [.chat] : []
             if let decision = item.answer?.decision, let steward = item.asker.steward {
                 actions.append(.undoDecision(steward: steward, decision: decision))
             }
@@ -146,8 +149,8 @@ public enum History {
         }
     }
 
-    /// Recently Answered, the history's untimed alternative to the undo strip (§5.4): the items whose reason is `answered` or
-    /// `answered_text`, newest first.
+    /// Recently Answered, the history's untimed alternative to the undo strip (§5.4): the items whose reason is `answered`,
+    /// `answered_text` or `answered_chat`, newest first.
     public static func recentlyAnswered(_ items: [Item]) -> [Item] {
         newestFirst(items).filter { answeredCodes.contains($0.reason.code) }.map(\.item)
     }

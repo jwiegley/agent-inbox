@@ -1,3 +1,4 @@
+import AgentInboxCore
 import SwiftUI
 import UIKit
 
@@ -15,14 +16,17 @@ final class Touches {
     var scrollHolder: String { "scroll \(window)" }
 }
 
-/// A gesture recognizer on the whole window that never claims a touch: it reports when the first touch goes down and when
-/// the last one lifts or is cancelled, and lets every touch through to the views and their gestures as if it were not there.
+/// A gesture recognizer on the whole window that never claims a touch or a press: it reports when the first touch goes down
+/// and when the last one lifts or is cancelled, and each key that goes down, and lets every touch and press through to the
+/// views and their gestures as if it were not there.
 final class TouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private let onChange: (_ isDown: Bool) -> Void
+    private let onPress: () -> Void
     private var touchesDown = 0
 
-    init(onChange: @escaping (_ isDown: Bool) -> Void) {
+    init(onChange: @escaping (_ isDown: Bool) -> Void, onPress: @escaping () -> Void) {
         self.onChange = onChange
+        self.onPress = onPress
         super.init(target: nil, action: nil)
         cancelsTouchesInView = false
         delaysTouchesBegan = false
@@ -33,6 +37,11 @@ final class TouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if touchesDown == 0 { onChange(true) }
         touchesDown += touches.count
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent) {
+        onPress()
+        super.pressesBegan(presses, with: event)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -70,6 +79,22 @@ final class TouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
         guard touchesDown == 0 else { return }
         onChange(false)
         state = .failed
+    }
+}
+
+extension Binding where Value == String {
+    /// This text for a field to write through: each write that changes it is John's own edit of the field, a key typed
+    /// into it, which reaches no responder of the window's, and so a key press in the app (`KeyActivity.wrote(_:over:)`,
+    /// CC-16). Text the app itself puts there sets the state behind it and is no key press, and neither is the field's
+    /// write of that same text back.
+    @MainActor var notingKeys: Binding<String> {
+        Binding(
+            get: { wrappedValue },
+            set: {
+                let held = wrappedValue
+                wrappedValue = $0
+                KeyActivity.wrote($0, over: held)
+            })
     }
 }
 
@@ -112,10 +137,12 @@ private struct TouchObserverInstaller: UIViewRepresentable {
             super.didMoveToWindow()
             guard let window, !(window.gestureRecognizers ?? []).contains(where: { $0 is TouchObserver }) else { return }
             let touches = touches, onDown = onDown
-            window.addGestureRecognizer(TouchObserver { isDown in
-                touches.isDown = isDown
-                if isDown { onDown() }
-            })
+            window.addGestureRecognizer(TouchObserver(
+                onChange: { isDown in
+                    touches.isDown = isDown
+                    if isDown { onDown() }
+                },
+                onPress: { KeyActivity.noted() }))
         }
     }
 }

@@ -842,6 +842,107 @@ import AgentInboxFixtures
         #expect(try store.unreadItems().count == 1 && InboxStore.open(at: directory, protector: Unprotected()).unreadItems().count == 1)
     }
 
+    /// S4: an item that turns Positron loses the draft the store kept for it, a sheet's or a chat composer's (C1.6), and a
+    /// personal item keeps its own.
+    @Test func aPositronSnapshotTakesItsItemsStoredDraft() throws {
+        let store = try InboxStore.inMemory()
+        let personal = try poll("qna:aaaaaaaaaaaa"), other = try poll("qna:bbbbbbbbbbbb")
+        try store.apply(page(items: [personal, other]))
+        try store.setDraft("Rename only", chatId: personal.id)
+        try store.setDraft("Keep it", chatId: other.id)
+        var positron = personal
+        positron.positron = true
+        try store.apply(page(items: [positron]))
+        #expect(try store.draft(chatId: personal.id) == nil && store.draft(chatId: other.id) == "Keep it")
+    }
+
+    /// Slice F, F2(f): a chat that turns Positron drops its text as an item's does (C1.6): the messages the store kept of it
+    /// while it was personal are withheld from then on, their text and ask blanked, in the transaction that writes the
+    /// chat's Positron snapshot; another chat's stay whole, and a chat that turns back keeps what is stored.
+    @Test func aChatThatTurnsPositronLosesItsStoredMessagesText() throws {
+        let store = try InboxStore.inMemory()
+        let chat = try poll("chat:aaaaaaaa-1794000000"), other = try poll("chat:bbbbbbbb-1794000000")
+        try store.apply(page(items: [chat, other], messages: [
+            message(chat.id, "m-1", at: ago(1)), message(chat.id, "m-2", at: ago(1), seq: 2),
+            message(other.id, "m-3", at: ago(1), seq: 3),
+        ]))
+        #expect(try store.messages(chatId: chat.id).allSatisfy { $0.text != nil && !$0.withheld })
+        var positron = chat
+        positron.positron = true
+        positron.rev += 1
+        try store.apply(page(items: [positron]))
+        let kept = try store.messages(chatId: chat.id)
+        #expect(kept.count == 2 && kept.allSatisfy { $0.withheld && $0.text == nil && $0.ask == nil })
+        #expect(try store.messages(chatId: other.id).allSatisfy { $0.text == "Which constraints matter?" && !$0.withheld })
+        var back = chat
+        back.rev += 2
+        try store.upsert(items: [back])
+        #expect(try store.messages(chatId: chat.id).allSatisfy { $0.withheld && $0.text == nil })
+        #expect(try store.item(id: chat.id)?.positron == false)
+    }
+
+    /// Round FR, FR5: messages the store kept of a chat it held no row of lose their text when the chat's first stored
+    /// snapshot is Positron's, as a personal chat's do when it turns: the store withholds whenever it did not hold the chat
+    /// as Positron already. A personal chat's first snapshot leaves its messages whole.
+    @Test func messagesKeptBeforeAChatsFirstPositronSnapshotLoseTheirText() throws {
+        let store = try InboxStore.inMemory()
+        let chat = try poll("chat:aaaaaaaa-1794000000"), other = try poll("chat:bbbbbbbb-1794000000")
+        try store.apply(page(messages: [message(chat.id, "m-1", at: ago(1)), message(other.id, "m-2", at: ago(1), seq: 2)]))
+        #expect(try store.messages(chatId: chat.id).map(\.text) == ["Which constraints matter?"], "kept with no item row")
+        var positron = chat
+        positron.positron = true
+        try store.apply(page(items: [positron, other]))
+        let kept = try store.messages(chatId: chat.id)
+        #expect(kept.count == 1 && kept.allSatisfy { $0.withheld && $0.text == nil && $0.ask == nil })
+        #expect(try store.messages(chatId: other.id).allSatisfy { $0.text == "Which constraints matter?" && !$0.withheld })
+    }
+
+    /// Round FR, FR1 (C1.6, C3.4): the write of a chat's first Positron snapshot takes the messages queued for that chat
+    /// out of the outbox, in its own transaction, so that a page that fails removes none; another chat's message and an
+    /// answer wait on, and a later snapshot of either chat removes nothing more.
+    @Test func aChatsFirstPositronSnapshotTakesItsQueuedMessagesOutOfTheOutbox() throws {
+        let (store, path, directory) = try onDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outbox = Outbox(store: store)
+        let chat = try poll("chat:aaaaaaaa-1794000000"), other = try poll("chat:bbbbbbbb-1794000000")
+        let question = try poll("qna:aaaaaaaaaaaa")
+        try store.apply(page(items: [chat, other, question]))
+        func queue(_ id: String, _ text: String, to chat: Item, ago millis: Int64) throws {
+            try outbox.enqueueMessage(chat: chat, messageId: id, text: text, givenAt: ago(0, plus: millis), holdMs: 3000)
+        }
+        try queue("m-1", "Append speed most.", to: chat, ago: 4000)
+        try queue("m-2", "Keep it greppable.", to: other, ago: 3000)
+        try queue("m-3", "Size least.", to: chat, ago: 2000)
+        try outbox.enqueueAnswer(
+            item: question, key: "1", condition: nil, path: .screen, answerId: "a-1", givenAt: ago(0, plus: 1000), holdMs: 3000)
+        var positron = chat
+        positron.positron = true
+        positron.rev += 1
+        _ = try Self.sql(path, "CREATE TRIGGER refuse BEFORE INSERT ON hold BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        #expect(throws: (any Error).self) { try store.apply(page(items: [positron], holds: [hold("h-1", dueAt: ago(0))])) }
+        #expect(try outbox.all().map(\.id) == ["m-1", "m-2", "m-3", "a-1"] && store.item(id: chat.id)?.positron == false)
+        _ = try Self.sql(path, "DROP TRIGGER refuse")
+        try store.apply(page(items: [positron]))
+        #expect(try outbox.all().map(\.id) == ["m-2", "a-1"])
+        #expect(try Self.sql(path, "SELECT id FROM outbox ORDER BY givenAt").map { $0[0] } == ["m-2", "a-1"])
+        // A chat the store holds as Positron already, and a personal chat, lose nothing at their next snapshot. The
+        // outbox takes no message for the first, even from a snapshot that has not heard of the turn (FR7): the row is
+        // one a build before that left, queued here for the other chat and made this chat's in the table itself.
+        try queue("m-4", "And append speed.", to: other, ago: 500)
+        #expect(throws: OutboxRefusal.positron) { try queue("m-5", "Kept by a model that had not heard.", to: chat, ago: 400) }
+        try queue("m-5", "Kept by a model that had not heard.", to: other, ago: 400)
+        _ = try Self.sql(path, "UPDATE outbox SET json = replace(json, '\(other.id)', '\(chat.id)') WHERE id = 'm-5'")
+        #expect(try outbox.all().last?.target == chat.id)
+        positron.rev += 1
+        var next = other
+        next.rev += 1
+        try store.apply(page(items: [positron, next]))
+        #expect(try outbox.all().map(\.id) == ["m-2", "a-1", "m-4", "m-5"])
+        // A resync writes every item anew, a chat's first Positron snapshot among them.
+        try store.replaceAll(open: [positron, next, question], history: [], head: 30)
+        #expect(try outbox.all().map(\.id) == ["m-2", "a-1", "m-4"])
+    }
+
     /// F14 (for F7's pairing to another gateway): the checkpoint and the journal go together, and nothing else does.
     @Test func resettingTheAuditTakesTheCheckpointAndTheJournalOnly() throws {
         let store = try InboxStore.inMemory()

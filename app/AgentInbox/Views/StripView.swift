@@ -13,9 +13,10 @@ import SwiftUI
 /// (`stripShownBeside`), so that the line and its Undo show once, and the Undo is the one the pager takes back to the item.
 struct StripView: View {
     let app: InboxApp
-    /// Told the strip's target once its Undo has been asked for, as the item screen's pager is, which goes back to an item
-    /// whose write John undid (§6.6).
-    var undone: (@MainActor (_ target: String) -> Void)?
+    /// Told the strip's target, and what became of the Undo (`UndoOutcome`), once its Undo has been asked for, as the item
+    /// screen's pager is, which goes back to an item whose write John undid (§6.6), and a chat a held Chat opened, which goes
+    /// back only after an Undo that took effect or waits (M8).
+    var undone: (@MainActor (_ target: String, _ outcome: UndoOutcome) -> Void)?
     @Environment(\.stripShownBeside) private var shownBeside
 
     var body: some View {
@@ -62,8 +63,8 @@ struct StripView: View {
     private func undo(_ strip: Strip) {
         let target = strip.target
         Task {
-            await app.undo()
-            undone?(target)
+            let outcome = await app.undo()
+            undone?(target, outcome)
         }
     }
 }

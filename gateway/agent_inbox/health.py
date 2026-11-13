@@ -60,10 +60,11 @@ from agent_inbox.readers.routerstore import winner_of
 from agent_inbox.readers.scanstate import Receipt, StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.routercopy import NO_COPY
+from agent_inbox.shape import escapes
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
-from agent_inbox.store import DAY, get_item, meta_get, meta_set, put_item, txn
+from agent_inbox.store import DAY, IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.vocab import NOTICE_ASKS, VIA_WORDS, line
 
 if TYPE_CHECKING:  # the context names this module's Health, so it is imported only for the annotations
@@ -82,6 +83,11 @@ _UNDONE_OPS = ("hold-cancel", "hold-drop")  # the records that end an answer's h
 # `router-call` with the status `calling`, which only an applied hold's applier makes; and, of the call, its outcome's
 # record, `router-call` with R1's status and `replayed`.
 _APPLIED_OPS = ("hold-apply", "router-call")
+# The record that signs a reply of each of C8.1's paths, and the write's op in `answers` (`_judged`): an answer's
+# `answer` record for the three ways of answering a card, a Reply's `reply` for R6's `text`, and a held Chat's `chat`
+# for R6's and R8's `chat` (C8.8). A path is signed by its own op alone, so that an answer's id under a Reply's path,
+# or a Reply's under a held Chat's, signs nothing.
+_SIGNED_BY = {"screen": "answer", "swipe": "answer", "keyboard": "answer", "text": "reply", "chat": "chat"}
 _NOT_READ = "unreadable"  # C10.1's state of a source that no snapshot has read yet
 _GATEWAY_DIR = Path(__file__).resolve().parents[1]  # the gateway's code, whose commit the snapshot names
 
@@ -206,7 +212,8 @@ class Notices:
             db.execute("UPDATE checks SET open = 0, cleared_at = ? WHERE name = ?", (now, check))
             item = get_item(db, _item_id(check, row["episode"]))
             if item is not None and (item["stream"] is not None or item["state"] == "held"):
-                out = close(item, "cleared", "cleared", now, self.ctx.cfg.tz, variant=1)
+                out = close(item, "cleared", "cleared", now, self.ctx.cfg.tz, variant=1,
+                            reach=escapes.reach(db, self.ctx.catalog, item["asker"]["session_id"]))
                 if item["stream"] is not None or restate_held(db, item["id"], {"state": out["state"],
                                                                                "reason": out["reason"]}):
                     put_item(db, out, now, self.ctx.tag_key)
@@ -733,7 +740,10 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     the app's signs, and those that are judged again later; every other is unsigned.
 
     An answer signs (the coordinator's ruling on Task 36, in 40c, and the residual round's on F6's extras): an `answer`
-    record of that device and id whose verdict is `accepted` and whose target is that row's item, `qna:<row>`, or the
+    record of that device and id, or for a reply by the path `text` the Reply's `reply` record and by the path `chat`
+    the held Chat's `chat` record, each named by its `message_id` (`_SIGNED_BY`; C3.3, C8.8), so that the gateway's
+    own R6 and R8 writes are signed as its answers are, and a path is signed by no other op's record;
+    whose verdict is `accepted` and whose target is that row's item, `qna:<row>`, or the
     form's item that showed the row as its current step over the router rows' window (`_qna_ids`), so that a reply
     copied onto another row is signed by nothing; that the gateway applied after the first such record, a `hold-apply`
     or `calling` record of the answer following it (`_APPLIED_OPS`), since R1 is called for an answer only once its
@@ -743,7 +753,9 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     the gateway calls R1 a second time only after a `publishing` refusal, which writes no reply, so that a replay is a
     reply that another process wrote first in the answer's name; and whose own choice, the option its row of `answers`
     carries, is the one that the router keyed for the row, which a reply that another process wrote with another
-    option is not. The audit names an undone answer by the record that ended its hold untaken, whose `device_id` and
+    option is not; a Reply's or a held Chat's is the number of the row that the snapshot marked when the write was
+    accepted, compared wherever its row of `answers` holds one. The audit names an undone answer by the record that
+    ended its hold untaken, whose `device_id` and
     `answer_id` are the answer's (`_UNDONE_OPS`): `hold-cancel`, John's Undo (C3.3), and `hold-drop`, the gateway's
     Not sent, after which R1 was never called for it, an applied hold's included. Once undone an answer stays so, a
     replay's record after the undo included, since a replay places no hold again.
@@ -751,17 +763,20 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     A pair that none of these refuses is judged again later, and not signed yet, while its row has keyed no option, as
     while R1 is at work, or once it failed before it keyed one, or while its answer's newest call of R1 has no outcome
     recorded, or no call was made: what keys the row, and the call's `replayed`, may yet refuse it."""
-    answers = {key: (who["device_id"], who["answer_id"]) for key in keys
-               if (who := winner_of(key[1]))["by"] == "app"}
+    named = {key: who for key in keys if (who := winner_of(key[1]))["by"] == "app"}
+    answers = {key: (who["device_id"], who["answer_id"]) for key, who in named.items()}
     if not answers:
         return set(), set()
     ids = json.dumps(sorted({answer_id for _, answer_id in answers.values()}))
-    accepted: dict[tuple[str, str], list[tuple[int, object]]] = {}
-    for row in db.execute("SELECT seq, device_id, answer_id, body FROM audit WHERE op = 'answer' "
-                          "AND answer_id IN (SELECT value FROM json_each(?)) ORDER BY seq", (ids,)):
+    accepted: dict[tuple[str, str, str], list[tuple[int, object]]] = {}  # by device, id and the record's op
+    for row in db.execute("SELECT seq, op, device_id, COALESCE(answer_id, message_id) AS answer_id, body FROM audit "
+                          "WHERE (op = 'answer' AND answer_id IN (SELECT value FROM json_each(?1))) OR "
+                          "(op IN ('reply', 'chat') AND message_id IN (SELECT value FROM json_each(?1))) ORDER BY seq",
+                          (ids,)):
         body = json.loads(row["body"])
         if body.get("verdict") == "accepted":
-            accepted.setdefault((row["device_id"], row["answer_id"]), []).append((row["seq"], body.get("target")))
+            accepted.setdefault((row["device_id"], row["answer_id"], row["op"]), []).append(
+                (row["seq"], body.get("target")))
     undone = {(row["device_id"], row["answer_id"]): row["seq"] for row in db.execute(
         "SELECT device_id, answer_id, MAX(seq) AS seq FROM audit WHERE op IN (SELECT value FROM json_each(?)) "
         "AND answer_id IN (SELECT value FROM json_each(?)) GROUP BY device_id, answer_id",
@@ -781,17 +796,19 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
             heard[answer] = row["status"] != CALLING
             if row["replayed"] == 1:
                 replayed.add(answer)
-    chosen = {(row["device_id"], row["answer_id"]): row["choice"] for row in db.execute(
-        "SELECT device_id, answer_id, json_extract(payload, '$.choice') AS choice FROM answers WHERE op = 'answer' "
-        "AND answer_id IN (SELECT value FROM json_each(?))", (ids,))}
+    chosen = {(row["device_id"], row["answer_id"], row["op"]): row["choice"] for row in db.execute(
+        "SELECT device_id, answer_id, op, json_extract(payload, '$.choice') AS choice FROM answers "
+        "WHERE op IN ('answer', 'reply', 'chat') AND answer_id IN (SELECT value FROM json_each(?))", (ids,))}
     steps = _qna_ids(db, now - ROUTER_WINDOW_S)
     signed, unjudged = set(), set()
     for key, answer in answers.items():
         targets = {"qna:" + key[0], steps.get(key[0])}
-        records = [seq for seq, target in accepted.get(answer, ()) if target in targets]
-        keyed = keys[key]
+        op = _SIGNED_BY[named[key]["path"]]
+        records = [seq for seq, target in accepted.get((*answer, op), ()) if target in targets]
+        keyed, own = keys[key], chosen.get((*answer, op))
+        other_row = keyed is not None and own != str(keyed) and not (op != "answer" and own is None)
         if (not records or not undone.get(answer, 0) < min(records) < applied.get(answer, 0)
-                or answer in replayed or (keyed is not None and chosen.get(answer) != str(keyed))):
+                or answer in replayed or other_row):
             continue
         if keyed is None or not heard.get(answer, False):
             unjudged.add(key)
@@ -817,11 +834,60 @@ def _wait(since: str, until: str) -> int:
     return max(0, round(parse_ts(until) - parse_ts(since)))
 
 
+def _prose_waits(db: sqlite3.Connection, start: str) -> tuple[list[int], int]:
+    """The waits, in whole seconds, of the idle prose questions that began waiting at or after `start`, a C0.3 time,
+    and wait no more, and how many still wait (design §4.5, §16.1). A prose question lives where the engine puts it:
+    - a question of a session that the catalog or the scanner's record names is a message of that session's chat,
+      one for each asking, under `prose:<key>` and `prose:<key>:<n>` (`engine._fold_prose`). Its wait runs from the
+      message's time to whichever comes first: John's next message in the chat; the chat's leaving the stream, by
+      its first event after the asking that shows it out of the stream and not merely held, else by its reason's
+      time while it is out of the stream now; or the session's next message in the chat, a question answered where
+      no pass saw it leave. One with none of these, its chat in the stream, still waits.
+    - a `page:` item of kind `chat`, as the store may hold from before the fold, counts as it always did, from its
+      `since` to its `reason.at`, and waits while it is in the stream; but not one that closed `superseded`, whose
+      question is its chat's message from then on, at the page's own first read.
+    A question for which the fold stores no message of its own is not counted: a page that is the reply the direct
+    route has just matched (`engine._asks_again`), and one paged while a send to its session awaits its reply, until a
+    later pass folds it."""
+    ended, waiting = [], 0
+    pages = _in_range(db, "SELECT stream, since, json_extract(data, '$.reason.at') AS left_at FROM items WHERE {ids} "
+                          "AND kind = 'chat' AND since >= ? AND COALESCE(json_extract(data, '$.reason.code'), '') != "
+                          "'superseded'", "page:", start)
+    for row in pages:
+        if row["stream"] is not None:
+            waiting += 1
+        elif row["left_at"] is not None:
+            ended.append(_wait(row["since"], row["left_at"]))
+    held = json.dumps(sorted(IN_FLIGHT_STATES))
+    asked = db.execute("SELECT chat_id, seq, at FROM messages WHERE source_key >= 'prose:' AND source_key < 'prose;' "
+                       "AND at >= ? ORDER BY at, seq", (start,)).fetchall()
+    for row in asked:
+        chat_id, at = row["chat_id"], row["at"]
+        (johns,) = db.execute("SELECT MIN(at) FROM messages WHERE chat_id = ? AND at > ? AND "
+                              "json_extract(data, '$.from') = 'john'", (chat_id, at)).fetchone()
+        (theirs,) = db.execute("SELECT MIN(at) FROM messages WHERE chat_id = ? AND seq != ? AND (at > ? OR (at = ? "
+                               "AND seq > ?)) AND json_extract(data, '$.from') = 'agent'",
+                               (chat_id, row["seq"], at, at, row["seq"])).fetchone()
+        (left,) = db.execute("SELECT MIN(at) FROM events WHERE target = ? AND type = 'item' AND seq > ? AND "
+                             "json_extract(data, '$.stream') IS NULL AND json_extract(data, '$.state') NOT IN "
+                             "(SELECT value FROM json_each(?))", (chat_id, row["seq"], held)).fetchone()
+        chat = db.execute("SELECT stream, json_extract(data, '$.reason.at') AS left_at FROM items WHERE id = ?",
+                          (chat_id,)).fetchone()
+        if left is None and chat is not None and chat["stream"] is None and (chat["left_at"] or "") >= at:
+            left = chat["left_at"]
+        ends = [end for end in (johns, theirs, left) if end is not None]
+        if ends:
+            ended.append(_wait(at, min(ends)))
+        elif chat is not None and chat["stream"] is not None:
+            waiting += 1
+    return ended, waiting
+
+
 def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict:
     """What `agent-inbox report` prints (§16.1), over the last `days` days before `now`: `resolve_times`, for each
     source the closed items (C1.4) that left the stream in that time, their number and the median and p90 of the
-    seconds from `since` to `reason.at`; `prose_waits`, the same for the idle prose questions that began waiting in it
-    (`page:` chats) and left the stream, with how many still wait; `noise`, the Not a question reports made in it;
+    seconds from `since` to `reason.at`; `prose_waits`, the waits of the idle prose questions that began waiting in
+    it and wait no more, with how many still wait (`_prose_waits`); `noise`, the Not a question reports made in it;
     `missed_menus`, the menus the scanner missed that began in it; `risk`, the items that began in it and ask something
     (all but notices), with each level's count, the protected share and the rules that fired, the most frequent first;
     and `reconciliation`, each kept day's reconciliation from the local day the time began, oldest first. Counts and
@@ -833,9 +899,7 @@ def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict
     by_source: dict[str, list[int]] = {}
     for row in closed:
         by_source.setdefault(row["source"], []).append(_wait(row["since"], row["left_at"]))
-    prose = _in_range(db, "SELECT stream, since, json_extract(data, '$.reason.at') AS left_at FROM items "
-                          "WHERE {ids} AND kind = 'chat' AND since >= ?", "page:", ts(start))
-    waiting = [row for row in prose if row["stream"] is not None]
+    prose_ended, prose_waiting = _prose_waits(db, ts(start))
     (noise,) = db.execute("SELECT COUNT(*) FROM noise WHERE at >= ?", (start,)).fetchone()
     (menus,) = _in_range(db, "SELECT COUNT(*) FROM items WHERE {ids} AND since >= ?", "menu:", ts(start))[0]
     levels: Counter[str] = Counter()
@@ -851,9 +915,7 @@ def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict
                       (DAY_KEY + _local_day(start, tz).isoformat(), DAY_KEY + _local_day(now, tz).isoformat()))
     return {
         "resolve_times": {source: _spread(waits) for source, waits in sorted(by_source.items())},
-        "prose_waits": {**_spread([_wait(row["since"], row["left_at"]) for row in prose
-                                   if row["stream"] is None and row["left_at"] is not None]),
-                        "waiting": len(waiting)},
+        "prose_waits": {**_spread(prose_ended), "waiting": prose_waiting},
         "noise": {"count": noise},
         "missed_menus": menus,
         "risk": {"items": asking, "protected": levels["protected"], "risky": levels["risky"],

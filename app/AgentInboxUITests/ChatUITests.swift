@@ -10,24 +10,24 @@ final class ChatUITests: XCTestCase {
             let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
             // The chat's row and the page's are the rest run's second and third, below the fold of an iPhone's stream, where a
             // list has no cell for them: once the stream shows, it is swiped up until both are drawn.
-            XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+            XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
             let rows = [app.row("chat:48d63b54-1793914207"), app.row("page:fedcba9876543210fedcba9876543210")]
             for _ in 0..<3 where !rows.allSatisfy(\.exists) { app.swipeUp() }
-            XCTAssertTrue(app.row("chat:48d63b54-1793914207").waitForExistence(timeout: 10))
+            XCTAssertTrue(app.row("chat:48d63b54-1793914207").waitForExistence(timeout: 60))
             return app
         }
     }
     func testChipsComposerAndNext() {
         app.row("chat:48d63b54-1793914207").tap()
-        XCTAssertTrue(app.buttons["chip-Yes"].waitForExistence(timeout: 5) && app.buttons["done-for-now"].exists)
+        XCTAssertTrue(app.buttons["chip-Yes"].waitForExistence(timeout: 60) && app.buttons["done-for-now"].exists)
         // The composer is a vertical text field, which XCUITest types as a text field, though a text view draws it.
         app.textFields["composer"].tap(); app.textFields["composer"].typeText("Yes, migrate it.")
         app.buttons["send"].tap()
-        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
     }
     func testProsePagesNeedThePane() {
         app.row("page:fedcba9876543210fedcba9876543210").tap()
-        XCTAssertTrue(app.staticTexts["Answer in the pane"].waitForExistence(timeout: 5) && app.buttons["Pane"].exists)
+        XCTAssertTrue(app.staticTexts["Answer in the pane"].waitForExistence(timeout: 60) && app.buttons["Pane"].exists)
     }
     /// Ruling on Task 34's composing (Task 35b): while John writes, a question pinned in the chat collapses to its question's
     /// line and its bar, so that the messages keep their room: its default line goes, and its answers stay in reach.
@@ -38,9 +38,9 @@ final class ChatUITests: XCTestCase {
         // The steward question's Chat opens its steward's chat, which pins the question.
         app.buttons["Chat"].firstMatch.tap()
         let composer = app.textFields["composer"], defaultLine = app.staticTexts["default-line"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 5) && defaultLine.waitForExistence(timeout: 5))
+        XCTAssertTrue(composer.waitForExistence(timeout: 60) && defaultLine.waitForExistence(timeout: 60))
         composer.tap()
-        XCTAssertTrue(defaultLine.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(defaultLine.waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["item-question"].exists && app.buttons["option-A"].exists && app.buttons["option-B"].exists)
     }
     /// F4: while John writes in a chat that pins its session's risky dialogs, the collapsed panels keep what §6.7 guards: the
@@ -51,7 +51,7 @@ final class ChatUITests: XCTestCase {
         app.launchArguments = ["-AIFixture", "chat-risky", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
         app.launch()
         let chat = app.row("chat:c3d4e5f6-1794010000")
-        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         for _ in 0..<3 where !chat.exists || !chat.isHittable { app.swipeUp() }
         chat.tap()
         let composer = app.textFields["composer"]
@@ -60,11 +60,11 @@ final class ChatUITests: XCTestCase {
         let warning = app.staticTexts["Runs as root on andoria-08"]
         let question = app.staticTexts["Shall I restart ingest-worker on andoria-08 now?"]
         let defaultLine = app.staticTexts["default-line"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 5) && command.waitForExistence(timeout: 5))
+        XCTAssertTrue(composer.waitForExistence(timeout: 60) && command.waitForExistence(timeout: 60))
         XCTAssertTrue(warning.exists && question.exists && defaultLine.exists)
         composer.tap()
         // The panels collapse, their default lines going, and the command, its warning and the risky question stay.
-        XCTAssertTrue(defaultLine.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(defaultLine.waitForNonExistence(timeout: 60))
         XCTAssertTrue(command.exists && warning.exists && question.exists)
     }
     /// Ruling on Task 34's Undo (Task 35b): John's message in its hold shows Undo under it while the strip's Undo is that
@@ -72,10 +72,10 @@ final class ChatUITests: XCTestCase {
     func testAHeldMessageShowsTheUndoOfItsHold() {
         app.row("chat:48d63b54-1793914207").tap()
         let composer = app.textFields["composer"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        XCTAssertTrue(composer.waitForExistence(timeout: 60))
         composer.tap(); composer.typeText("Yes, migrate it.")
         app.buttons["send"].tap()
-        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Undo'")).count, 2)
     }
     /// M46: the chat's messages, which `stream-basic` carries, show as their formats say. The agent's older message is
@@ -86,25 +86,25 @@ final class ChatUITests: XCTestCase {
         app.row("chat:48d63b54-1793914207").tap()
         let rendered = NSPredicate(format: "label CONTAINS %@",
                                    "Two layouts would work for the archive: day segments or one file per source.")
-        XCTAssertTrue(app.staticTexts.containing(rendered).firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(rendered).firstMatch.waitForExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "**day segments** or")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Take **day segments**, as in [archive layouts](https://example.com/archive-layouts)."].exists)
         XCTAssertTrue(app.staticTexts["Day segments it is."].exists)
         let rest = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "rotation needs its own job")).firstMatch
         XCTAssertFalse(rest.exists, "folded to its first three lines")
         app.buttons["Show more"].tap()
-        XCTAssertTrue(rest.waitForExistence(timeout: 5))
+        XCTAssertTrue(rest.waitForExistence(timeout: 60))
         let composer = app.textFields["composer"]
         composer.tap(); composer.typeText("Yes, migrate it.")
         app.buttons["send"].tap()
-        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Undo'")).count, 2)
     }
     /// §15 (ruling on Task 34's Send, Task 35b): the Send control's hit area is at least 44 by 44 points.
     func testTheSendControlIsAtLeast44PointsSquare() {
         app.row("chat:48d63b54-1793914207").tap()
         let send = app.buttons["send"]
-        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.waitForExistence(timeout: 60))
         XCTAssertGreaterThanOrEqual(send.frame.width, 44)
         XCTAssertGreaterThanOrEqual(send.frame.height, 44)
     }

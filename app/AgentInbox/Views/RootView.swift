@@ -35,14 +35,17 @@ enum Destination: Hashable {
 /// each time. The stream's selection follows the item or chat the detail shows (`shown`), which the pager tells as it moves
 /// (§5.7), so that an answer moves the selection to the next item with the detail. The inspector, beside the detail column,
 /// shows the selected item's status line and its pane (`InspectorView`). In a narrow window, in Slide Over or a small Stage
-/// Manager window, the columns collapse into one stack with the stream in front (`preferredCompactColumn`), and what it
-/// opens comes in over it; Back from it is the phone's Back, which leaves the detail empty (`emptyTheDetailBehind()`).
+/// Manager window, or a Mac window narrower than the columns need (`SplitColumns`), the columns collapse into one stack with
+/// the stream in front (`preferredCompactColumn`), and what it
+/// opens comes in over it; Back from it is the phone's Back, which leaves the detail empty (`emptyTheDetailBehind()`), and
+/// an empty detail never stays in front (`giveAnEmptyFrontBack()`).
 ///
 /// While the scene is not active, as when the app switcher takes its snapshot, the scene is covered whole, so that no
 /// Positron text shows there: the screens drop the text they hold only at `.background`, after the snapshot (C1.6,
-/// §13.13; ruling on Task 32's cover, Task 35b). The cover is a window of its own (`SceneCover`), above the window and every
-/// sheet, dialog and menu presented in it, such as the sheet of every option, a steward's reply and the context from AX3
-/// up, which a cover drawn in the window would lie under (review 1 of Task 35b).
+/// §13.13; ruling on Task 32's cover, Task 35b). On a Mac the cover lies over it only in the background and while the screen
+/// is locked, and another app in front leaves it in sight (`FrontRule`, §9.4, §11). The cover is a window of its own
+/// (`SceneCover`), above the window and every sheet, dialog and menu presented in it, such as the sheet of every option, a
+/// steward's reply and the context from AX3 up, which a cover drawn in the window would lie under (review 1 of Task 35b).
 struct RootView: View {
     let app: InboxApp
     /// The iPhone's stack over the stream, and the iPad's detail column: its first destination the column's screen, the rest
@@ -83,7 +86,10 @@ struct RootView: View {
             KeySheetContent(sheet: sheet, app: app, windowCommand: { windowCommand($0, from: $1) }, open: show)
         }
         .onChange(of: app.routeRequests) { follow(app.route) }
-        .background(SceneCover(covered: scenePhase != .active))
+        .background(SceneCover(covered: FrontRule.covered(phase: scenePhase)))
+        #if targetEnvironment(macCatalyst)
+        .background(WindowSizeLimits(minimum: WindowSizeLimits.stream))
+        #endif
         .confirmationDialog(
             Text(verbatim: Lines.confirmReplacePairing), isPresented: replacingPairing, titleVisibility: .visible,
             presenting: app.pairingLinkToConfirm
@@ -122,13 +128,13 @@ struct RootView: View {
     private var split: some View {
         NavigationSplitView(columnVisibility: $columns, preferredCompactColumn: $compactColumn) {
             SidebarView(app: app, section: sidebarSection)
-                .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 320)
+                .navigationSplitViewColumnWidth(min: SplitColumns.sidebar, ideal: 200, max: 320)
         } content: {
             // Wide enough for the stream's title and its three buttons beside it, which a narrower column puts in an overflow
             // menu.
             content
                 .environment(\.stripShownBeside, detailDrawsStrip)
-                .navigationSplitViewColumnWidth(min: 350, ideal: 380, max: 560)
+                .navigationSplitViewColumnWidth(min: SplitColumns.content, ideal: 380, max: 560)
         } detail: {
             NavigationStack(path: detailStack) {
                 Group {
@@ -157,9 +163,13 @@ struct RootView: View {
         .onChange(of: path.first) { _, screen in
             if case .item(let id)? = screen { pagerShows = id }
             // A detail left empty in front, as Review leaves it, gives a narrow window's stack back to the stream.
-            if screen == nil, compactColumn == .detail { compactColumn = .content }
+            giveAnEmptyFrontBack()
         }
-        .onChange(of: compactColumn) { emptyTheDetailBehind() }
+        .onChange(of: compactColumn) {
+            emptyTheDetailBehind()
+            // So does a detail that comes in front empty, as when Back's pop is put back after the detail was emptied.
+            giveAnEmptyFrontBack()
+        }
         // iPadOS flips a regular window to compact and back for the app switcher's snapshot as the app leaves the front: only
         // a change while the scene is active is a window that narrowed (ruling on Task 38's size-class flip).
         .onChange(of: sizeClass) {
@@ -175,6 +185,16 @@ struct RootView: View {
     private func emptyTheDetailBehind() {
         guard sizeClass == .compact, compactColumn != .detail, !path.isEmpty else { return }
         path = []
+    }
+
+    /// A narrow window's stack never rests on an empty detail column, which shows a Back button and nothing else: with the
+    /// detail in front and no screen in it, the stream comes in front (`SplitColumns.frontGoesBackToTheStream`). Asked as
+    /// the detail's screen changes and as the column in front does, since `emptyTheDetailBehind()` empties the detail while
+    /// Back's pop still runs, and the split view has been seen to settle on the detail again after it.
+    private func giveAnEmptyFrontBack() {
+        guard SplitColumns.frontGoesBackToTheStream(detailInFront: compactColumn == .detail, detailEmpty: path.isEmpty)
+        else { return }
+        compactColumn = .content
     }
 
     /// The content column: the screen of the sidebar's entry.
@@ -487,7 +507,10 @@ struct ChatWindowView: View {
         .sheet(item: $keySheet) { sheet in
             KeySheetContent(sheet: sheet, app: app, windowCommand: windowCommand) { path.append($0) }
         }
-        .background(SceneCover(covered: scenePhase != .active))
+        .background(SceneCover(covered: FrontRule.covered(phase: scenePhase)))
+        #if targetEnvironment(macCatalyst)
+        .background(WindowSizeLimits(minimum: WindowSizeLimits.chat))
+        #endif
     }
 
     /// The window's own commands, which the chat's keys and the menu bar reach.
@@ -569,30 +592,92 @@ private struct SceneCover: UIViewRepresentable {
     }
 }
 
-/// Where Chat on an item leads (§6.9, C3.4), from its row or its screen: a chat's own screen, a `page:` chat's among them;
-/// else the chat hera opens for the item, `POST /v1/items/{id}/chat`, which also corrects a full-swipe answer to it (§5.6);
-/// else the line to show for 2 s: hera's refusal as it stands, such as `Chat with this session in the pane for now.`, or the
-/// offline line when no listener answered. A 2xx that cannot be read, or a pairing that has ended, opens nothing and says
-/// nothing.
+/// Where Chat on an item leads (§6.9, C3.3, C3.4), from its row or its screen, as `EscapeAction.chat(for:)` decides it: a
+/// chat's own screen, a `page:` chat's among them; the chat hera opens for the item, `POST /v1/items/{id}/chat` unheld, which
+/// also corrects a full-swipe answer to it (§5.6); or Chat about this, a held Chat (`AnswerFlow.heldChat(on:text:asCommand:)`),
+/// whose strip says it is held, with its Undo, and whose session's chat opens once hera holds it. A refusal shows on the
+/// screen's line for 2 s: hera's as it stands, such as `Chat with this session in the pane for now.`, the device's own, or
+/// the offline line when no listener answered. A 2xx that cannot be read, or a pairing that has ended, opens nothing and
+/// says nothing, and so do No, then chat, whose sheet only the item screen and a chat's pinned bar open, and an item
+/// without a Chat the app carries.
+///
+/// A chat is pushed only while the app is in front (`InboxApp.mayPushChat`; M21), so that a call that comes back after the
+/// app left the front opens no chat that would load Positron text after the purge; the strip's line is then all.
 enum ChatOpening {
     case opened(Destination)
     case refused(String)
     case nothing
 
-    /// Chat on `item` for the screen that asked: its chat's screen goes on `path`, and hera's refusal, or the offline line,
-    /// shows on `line` for 2 s. Every screen that offers Chat opens it through here, so that they open it alike.
+    /// The chats last pushed for a Positron item, by id, whose screen is titled `Positron item` until anything of the chat is
+    /// loaded (`RowPresentation.navigationTitleBeforeLoading(positron:)`; M23). Ids alone, never text.
+    @MainActor private static var positronChats: Set<String> = []
+
+    /// Whether the chat `chatId` was last pushed for a Positron item (`push`), which its screen's title takes before anything
+    /// of the chat is loaded (M23).
     @MainActor
-    static func chat(from item: Item, app: InboxApp, path: Binding<[Destination]>, line: TransientLine) async {
+    static func askedByPositron(_ chatId: String) -> Bool {
+        positronChats.contains(chatId)
+    }
+
+    /// Chat on `item` for the screen that asked: its chat's screen goes on `path`, unless it is the screen shown already, as
+    /// for Chat about this on a question pinned in its own session's chat, which then stays as it is, or the screen that asked
+    /// is no longer the one on top once the call comes back, as when John went Back or opened another item meanwhile, when
+    /// the strip's line is all (M9); and a refusal, or the offline line, shows on `line` for 2 s. Every screen that offers
+    /// Chat opens it through here, so that they open it alike. Returns whether hera holds a Chat about this it placed, which
+    /// the item screen's time log closes as answered (M11).
+    @MainActor
+    @discardableResult
+    static func chat(from item: Item, app: InboxApp, path: Binding<[Destination]>, line: TransientLine) async -> Bool {
+        let asking = path.wrappedValue.last
+        let held = EscapeAction.chat(for: item) == .heldChat
         switch await open(item, app: app) {
-        case .opened(let destination): path.wrappedValue.append(destination)
-        case .refused(let text): line.show(text, sleep: app.sleep)
-        case .nothing: break
+        case .opened(let destination):
+            if path.wrappedValue.last == asking, asking != destination {
+                push(destination, heldOn: held ? item.id : nil, positron: item.positron, app: app, path: path)
+            }
+            return held
+        case .refused(let text):
+            line.show(text, sleep: app.sleep)
+            return false
+        case .nothing:
+            return false
         }
+    }
+
+    /// Pushes `destination` on `path`, while the app is in front (`InboxApp.mayPushChat`; M21). A chat asked for a Positron
+    /// item, `positron`, is titled `Positron item` until it loads (M23). A chat a held Chat on the item `heldOn` opened over
+    /// that item's screen is kept for the chat's screen to take as it appears (`InboxApp.heldChatPushed`), so that the Undo of
+    /// that held Chat on it takes the screen back to the item, whichever item of the pass the pager shows (`ChatView`); any
+    /// other push keeps none.
+    @MainActor
+    static func push(
+        _ destination: Destination, heldOn itemId: String?, positron: Bool, app: InboxApp, path: Binding<[Destination]>
+    ) {
+        guard app.mayPushChat else { return }
+        if case .chat(let chatId) = destination {
+            if positron { positronChats.insert(chatId) } else { positronChats.remove(chatId) }
+        }
+        if case .chat(let chatId) = destination, let itemId, case .item = path.wrappedValue.last {
+            app.heldChatPushed = HeldChatReturn(itemId: itemId, chatId: chatId)
+        } else {
+            app.heldChatPushed = nil
+        }
+        path.wrappedValue.append(destination)
     }
 
     @MainActor
     private static func open(_ item: Item, app: InboxApp) async -> ChatOpening {
-        if item.kind == .chat { return .opened(.chat(item.id)) }
+        switch EscapeAction.chat(for: item) {
+        case .ownChat: return .opened(.chat(item.id))
+        case .openChat: return await openUnheld(item, app: app)
+        case .heldChat: return await hold(item, app: app)
+        default: return .nothing
+        }
+    }
+
+    /// The chat hera opens for `item` at once, unheld (C3.4).
+    @MainActor
+    private static func openUnheld(_ item: Item, app: InboxApp) async -> ChatOpening {
         guard let client = app.client else { return .nothing }
         do {
             let opened = try await client.call(.chatFromItem(itemId: item.id))
@@ -604,6 +689,19 @@ enum ChatOpening {
             return .refused(Lines.offline(lastSynced: app.lastHeard.map { Lines.hm($0, app.timeZone) }))
         } catch {
             return .nothing
+        }
+    }
+
+    /// Chat about this on `item`, held (C3.3): the session's chat hera's 202 names, or the flow's refusal. An outcome the
+    /// device cannot tell is the strip's to say.
+    @MainActor
+    private static func hold(_ item: Item, app: InboxApp) async -> ChatOpening {
+        guard let flow = app.flow else { return .nothing }
+        let held = await flow.heldChat(on: item, text: nil, asCommand: false)
+        switch held.result {
+        case .held: return held.chatId.map { .opened(.chat($0)) } ?? .nothing
+        case .refused(let line): return .refused(line)
+        case .queued, .uncertain: return .nothing
         }
     }
 }

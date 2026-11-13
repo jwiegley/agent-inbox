@@ -119,14 +119,16 @@ extension EnvironmentValues {
 
 extension InboxApp {
     /// Z and ⌘Z (§6.6, §11): John's latest write undone through `undo()`, never the flow's own, while the strip offers its
-    /// Undo; `nil` while it offers none. `undone` is told the strip's target once the Undo is asked, as the strip's own Undo
-    /// tells the item screen's pager, which goes back to the item.
-    func undoCommand(then undone: (@MainActor (_ target: String) -> Void)? = nil) -> (@MainActor () -> Void)? {
+    /// Undo; `nil` while it offers none. `undone` is told the strip's target and what became of the Undo once it is asked,
+    /// as the strip's own Undo tells the item screen's pager, which goes back to the item.
+    func undoCommand(
+        then undone: (@MainActor (_ target: String, _ outcome: UndoOutcome) -> Void)? = nil
+    ) -> (@MainActor () -> Void)? {
         guard let strip = flow?.strip, strip.undoable else { return nil }
         return {
             Task {
-                await self.undo()
-                undone?(strip.target)
+                let outcome = await self.undo()
+                undone?(strip.target, outcome)
             }
         }
     }
@@ -290,6 +292,8 @@ private struct KeyCatcher: UIViewRepresentable {
         }
 
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+            // A press is presence, whatever it does (CC-16).
+            KeyActivity.noted()
             let left = take(presses)
             if !left.isEmpty { super.pressesBegan(left, with: event) }
         }
@@ -316,6 +320,8 @@ extension UIWindow {
     /// implements the presses' methods on UIResponder alone, so that these override UIResponder's, as `motionEnded` does for
     /// the shake (`ShakeDetector`).
     override open func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        // A press is presence, whatever it does, a field's typing included (CC-16).
+        KeyActivity.noted()
         let catcher = Typing.watch.isTyping(in: self) ? nil : KeyCatcher.CatcherView.catcher(in: self)
         let left = catcher?.take(presses) ?? presses
         if !left.isEmpty { super.pressesBegan(left, with: event) }
@@ -637,6 +643,8 @@ struct KeyCommands: Commands {
     {
         let screen = item ?? stream, window = window, bare = key != nil && modifiers.isSubset(of: .shift)
         return Button {
+            // A command is a key press, whether or not the screen takes it: presence (CC-16).
+            KeyActivity.noted()
             guard action == .escape || !KeyCommands.presenting, !(bare && Typing.watch.isTyping()) else { return }
             (screen?.command(action) ?? window?.command(action, screen))?()
         } label: {

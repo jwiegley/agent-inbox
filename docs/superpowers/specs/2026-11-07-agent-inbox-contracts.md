@@ -10,7 +10,7 @@
 
 **Who implements what.**
 
-| Contract | Gateway | App | R1, R2 | S2, S3 | Refresh script | HA YAML |
+| Contract | Gateway | App | R1, R2, R6, R8 | S2, S3 | Refresh script | HA YAML |
 |---|---|---|---|---|---|---|
 | 0 Conventions, 1 the item, 2 sync | serves | consumes | | | | |
 | 3 Calls, 4 signatures | verifies | signs | | | | |
@@ -168,17 +168,31 @@ Every refusal has this body; C11 gives each code its status and its one fixed li
 | `enabled` | bool | no | `false` for an option the router cannot type, such as one its `CUSTOM_CHOICE` pattern matches (`discord_qna.py:21-22`), and for every option of a steward question whose steward has not read S2 and S3 |
 | `disabled_reason` | string | yes | the line shown, from C11 |
 
-The escapes ("Type something.", "Chat about this", Pi's "Continue chatting") are never options (§4.1); they become `escapes`.
+The escapes ("Type something.", "Chat about this", Pi's "Continue chatting") are never options (§4.1); they become `escapes`. A permission dialog's always-allow option ("Yes, and don't ask again …") is neither an option nor an escape. The gateway holds its own check, whatever the snapshot's `one_time` says: it drops any option of a `permission` card whose label, normalized as C8.2 normalizes a label, begins `Yes, and don't ask again`, read as the snapshot holds it or sanitized as it is served. The first reading is the router's own rule for the row (C8.8) and how every label of J7's `PERSISTENT_CHOICE` begins, so that the gateway's check catches at least what the router's does: other words after those, a label wrapped over two lines, and words parted by a control character that the normalization takes as white space; the second adds a label that differs only by a code point the sanitizer removes. It logs `router.bug`, and marks the card `needs_pane`. The answer call refuses such a key 422 `invalid_choice` before the hold, and R8 refuses it again in code (C8.8).
 
 **Escapes** (§6.4): an object with keys `reply`, `chat`, `more` and `drop`, each `null` when the form does not offer it, else an Escape:
 
 | Field | Type | Null | Values |
 |---|---|---|---|
 | `enabled` | bool | no | |
-| `via` | string | yes | reply: `router-text` (R6), `discussion` (R5), `steward-condition`; chat: `router-chat` (R6), `discussion`, `conductor`, `no-then-chat` (R8); more, drop: `conductor` |
+| `via` | string | yes | reply: `router-text` (R6), `discussion` (R5), `steward-condition`; chat: `router-chat` (R6), `discussion`, `conductor` (the gateway's direct route, C8.6), `no-then-chat` (R8); more, drop: `conductor` |
 | `reason` | string | yes | why it is disabled, from C11 ("Needs the pane for now") |
 
-In slice 1: a native menu's `reply` and `chat` are present and disabled; a steward question has `reply` (via `steward-condition`), `chat` (via `conductor`), `more` and `drop`, with `reply` and `drop` disabled until its steward has read S2 and S3; a `chat:` item has `chat` only.
+Which escapes an item carries, and when each is enabled (CC-45, CC-48):
+- **`reply` via `router-text`**: a `qna:` card of a Claude menu, a form's tab included, whose transcript join holds (§4.9), that is no multi-select menu, and whose snapshot marks a "Type something." row (C8.1's `escapes.text`), while the approved copy carries R6 (C8.9). The text goes into that row (C3.3, C8.8).
+- **`reply` via `steward-condition`**: a steward question, disabled until its steward has read S2 and S3. Its condition travels on the answer call (CC-19).
+- **`reply` via `discussion`**: no item carries it. A prose question is its session's chat (C1.3), and the chat's composer takes John's text.
+- **`chat` via `router-chat`**: a card that qualifies for `router-text` and whose snapshot marks a "Chat about this" row, or a Pi goal draft whose snapshot marks its "Continue chatting" row (`escapes.chat`), while the copy carries R6. It is a held write (C3.3).
+- **`chat` via `no-then-chat`**: a `qna:` card of a permission dialog whose snapshot marks its one-time Yes and No (C8.1's `one_time`), while the copy carries R8's one-time answers (`r8`) and its `no-then-chat` op (`no_then_chat`, C8.9), each a marker of its own. It is a held write that carries John's text (C3.3). A copy with `r8` alone, the director's landing candidate, answers the dialog's one-time Yes and No and serves this Chat disabled.
+- **`chat` via `discussion`**: an item whose session's chat holds an active discussion binding, and that chat itself.
+- **`chat` via `conductor`**: a steward question (its steward's chat); a prose yes/no card; a notice whose session the catalog lists; and a `chat:` item whose route is `conductor`. It types nothing.
+- **`more` and `drop` via `conductor`**: a steward question, `drop` disabled until its steward has read S2 and S3.
+
+Where an item qualifies for more than one `chat` via, the first of these is served: `router-chat` or `no-then-chat` (the item's own menu or dialog), then `discussion` (an active binding of its session's chat), then `conductor` (the direct route). A chat that any call makes, `POST /v1/chats` (C3.4) or Chat on an item (C3.3), takes the Chat table's `route` rule below, `discussion`, else `conductor`, else `pane`, whichever call made it.
+
+`reply` via `router-text`, and `chat` via `router-chat` or `no-then-chat`, are served only while the item is `open`, or `refused` or `uncertain` in its run, and its router row is `pending`; an item `held`, `sending` or `awaiting_confirmation` keeps the escapes it had. An `uncertain` item is served them by that rule and takes neither all the same: a Reply or a held Chat to it is 409 `already_answered` (C3.3), its winner the answer whose outcome is unknown, since that answer's key or text may have been entered and one answer wins (C3.1), for as long as the item stays `uncertain`. Once the item leaves these, answered or closed, its `reply` is `null`, and its `chat` is the session's chat, unheld, via `discussion` or `conductor` by the order above while the catalog lists the session, else present and disabled with `Needs the pane for now`. So the history's Chat (§6.6) never places a held Chat on a menu or a dialog that is gone. An item that comes back into its run after such a close, by Mark unread or by Mark read's return (§4.7), does not take back at once the escapes it had before: its Reply and its Chat, where it has them, are present and disabled, with `Needs the pane for now`, until the gateway next shapes the item from its source, which a tick of its engine does within seconds for a card or a steward question, and for a page once a pass of the scanner still shows it.
+
+An escape that the form offers and no route carries is present and disabled, with `via` `null` and the reason `Needs the pane for now`: a menu's while the copy lacks R6 or the card's join fails, a permission dialog's `chat` while the copy lacks R8's one-time answers (`r8`) or its `no-then-chat` op (`no_then_chat`, C8.9), or the snapshot marks no one-time options, a Pi or Codex questionnaire's, a review step's, and those of a `page:` or `menu:` item of a menu or a permission dialog, which no router row carries. A permission dialog's `reply` and a prose yes/no card's are `null`, since their text goes by Chat. A `chat:` item has `chat` only.
 
 **Blocking**: `value` (bool); `how`: `modal`, `steward-items`, `steward-record`, `declared` or `null`; `blocks`: the number of items it blocks, or `null` (§4.5).
 
@@ -201,9 +215,9 @@ In slice 1: a native menu's `reply` and `chat` are present and disabled; a stewa
 | `steward`, `q_id` | string | yes | a steward question's |
 | `discussion_ids` | [string] | no | a chat's bindings, oldest first; `[]` otherwise |
 | `request_id` | string | yes | the discussion's native request |
-| `dedupe_key` | string | yes | the scanner's whole key, 64 hex, for a page |
+| `dedupe_key` | string | yes | the scanner's whole key, 64 hex, for a page; for a chat, the key of the newest prose question that the scanner paged into it (CC-9) |
 | `location` | string | yes | the scanner's `where`, `local/ares-pipeline`; `null` when withheld, since it holds the title |
-| `kind` | string | yes | a page's kind as the scanner paged it: `question`, `stall`, `steward` or `error`; `null` for every other item |
+| `kind` | string | yes | a page's kind as the scanner paged it: `question`, `stall`, `steward` or `error`; `question` on a chat while its newest agent message is a prose question that the scanner paged (CC-9), and `null` again once the session's next message joins the chat; `null` for every other item |
 
 **Form** (§6.11): `step` (1-based), `steps` (the questions plus the review), `review` (bool). `ask`, `options` and `native.router_id` describe the current step; only it can be answered.
 
@@ -212,8 +226,8 @@ In slice 1: a native menu's `reply` and `chat` are present and disabled; a stewa
 | Field | Type | Null | Rule |
 |---|---|---|---|
 | `session_id` | string | no | |
-| `route` | string | no | `discussion` (the bridge's worker delivers), `conductor` (the conductor route), `pane` (no text path yet: "needs the pane") |
-| `binding` | string | yes | the newest active discussion id, where John's message goes |
+| `route` | string | no | `discussion` while the chat holds an active discussion binding (the bridge's worker delivers); else `conductor`, the gateway's direct route (C8.6), while the catalog lists the session; else `pane` (no text path: "needs the pane") |
+| `binding` | string | yes | the newest active discussion id, where John's message goes; `null` on the direct route |
 | `turn` | string | no | `agent` (dimmed, "waiting on agent"; Next passes over it) or `john` |
 | `parked` | bool | no | Done for now with a turn of John's unfinished (§7.3) |
 | `live_line` | string | yes | agent-deck's `substate_detail` while the agent works; `null` when withheld |
@@ -224,14 +238,14 @@ In slice 1: a native menu's `reply` and `chat` are present and disabled; a stewa
 
 | Field | Type | Null | Values |
 |---|---|---|---|
-| `answer_id` | string | yes | the device's, or the gateway's for an answer from Home Assistant |
+| `answer_id` | string | yes | the device's (for a Reply or a held Chat, its `message_id`), or the gateway's for an answer from Home Assistant |
 | `by` | string | no | `app`, `ha`, `discord`, `pane`, `policy`, `steward-default`, `worker`, `unknown` |
 | `device_id` | string | yes | for `app` |
 | `via` | string | yes | `iphone` or `watch`, for `ha` |
-| `path` | string | yes | `screen`, `swipe`, `keyboard`, `text`, `notification`, `watch` |
-| `choice` | string | yes | an option key |
-| `condition`, `text` | string | yes | a steward's condition, a reply's text; `null` when withheld |
-| `given_at` | timestamp | no | the tap, by the device's clock; for an answer from Home Assistant, its arrival at the gateway |
+| `path` | string | yes | `screen`, `swipe`, `keyboard`, `text` (a Reply), `chat` (a held Chat), `notification`, `watch` |
+| `choice` | string | yes | an option key; for a Reply or a held Chat, the number of the row the router chooses, as the router row's snapshot marks it at acceptance (C3.3) |
+| `condition`, `text` | string | yes | a steward's condition, a reply's text or a No, then chat's; `null` when withheld |
+| `given_at` | timestamp | no | the tap, by the device's clock; for an answer from Home Assistant, its arrival at the gateway; for a Reply or a held Chat, whose bodies carry none, the gateway's acceptance (C3.3) |
 | `hold_id`, `due_at` | | yes | while held |
 | `receipt` | Receipt | no | |
 | `decision` | string | yes | the steward's `D-n` once known |
@@ -253,12 +267,12 @@ In slice 1: a native menu's `reply` and `chat` are present and disabled; a stewa
 | `permission` | `yesno` | `qna:`; `page:` for a dialog that the scanner paged and the router did not register | 6 (state `policy`, history only), 7, 8 |
 | `steward` | `poll` with letters | `stq:` | 11 |
 | `discussion` | `chat` | `chat:` | 9 |
-| `conductor` | `chat` with a conductor or steward | `chat:` | none (§7.8) |
-| `page` | `chat` for a prose question (`chat.route` `pane` until R5); `notice` otherwise | `page:` | 10, 14 |
+| `conductor` | `chat` by the direct route: with a conductor or steward, with any other session John opened (§7.8), and a prose question's | `chat:` | 10; none for the rest (§7.8) |
+| `page` | `notice`; a prose question whose session neither the catalog nor the scanner names is a notice that needs the pane | `page:` | 14, and 10 for such a question |
 | `pipeline` | `notice`, time-sensitive except `router-changed` | `pipe:` | 15 |
 | `declared` | as declared (slice 3) | `ask:` | 18 |
 
-**CC-9.** `conductor` extends §4.2's list of sources, for the chats with stewards and conductors that §7.8 opens from slice 1. A prose page keeps its `page:` id and is a `chat` whose `route` is `pane`.
+**CC-9.** `conductor` extends §4.2's list of sources, for the chats that the gateway's direct route carries (§7.4 step 6, C8.6): with stewards and conductors, with any other session John opens (§7.8), and a prose question's. A chat is one item per session, so a `chat:` item keeps the source it was made with: `discussion` when a discussion binding made it, else `conductor`; its `chat.route` says where John's next message goes (C1.2). A stored chat follows the catalog's row of its session, which the gateway reads at each tick of its engine and at each call that opens the chat or writes into it: its `positron` as the session's group and host say now (C1.6); for a chat made with the route `pane` while the catalog lacked its session, the direct route once the catalog lists it, in whatever state the chat is, with the asker of that row, `escapes.chat` enabled and no `marks.needs_pane`; and, for a conductor's or a steward's own session, the asker that names it, `asker.steward` and its topic among it, whoever made the chat, a call or a prose question. The check of text bound for a steward (C8.6) does not wait for that: it takes the chat as a steward's when the stored `asker.steward`, a stored `asker.conductor` of a steward's form, or the catalog's row names one. The app's chat follows these changes by its item events, never by the snapshot its screen opened with, and a Positron chat that the app holds withheld follows them too, for its route, its escapes and its marks, without a fetch. A prose question that the scanner pages for a session that the catalog or the scanner's record names becomes a message of that session's chat, `chat:<session>`: the agent's message, its text the page's detail as the pane showed it (`format` `pane`), its `ask` the question as §6.3 finds it, at the time the gateway first read the page; the chat is John's turn, back in the stream if it was done for now (§7.3). No `page:` item is made for it, and a `page:` item already stored for such a question closes `superseded` when its question joins the chat. A question whose session only the scanner's record names, the catalog lacking it, joins a chat with the route `pane`; but while the session's host has never been listed since the gateway started, as a remote is at the engine's first ticks, the question waits, shown nowhere, for that first listing, at most 35 s from the engine's first tick, and is folded at the tick that brings the listing, or with the route `pane` once the 35 s have passed. Withdrawal's rule 3 applies to such a chat by the location and the time kept with that message: a chat that holds a prose question's message leaves the stream as `resolved_elsewhere`, reason `answered_in_pane` (`Answered in the pane`), when a new pass reads its question's location cleanly and finds no question there and no send of the gateway's to the session is `sending` or `sent`. It comes back with the session's next agent message or its next prose question (§7.3). A question asked again in the same words is its next question too: it joins the chat as a message of its own, at the time of that asking, once the question has left the pane and come back, which the chat's own `Answered in the pane` shows for a pass begun after that close, and otherwise a pass, begun after the last asking, that read the question's location cleanly and found none. While the question has stayed on screen the chat holds it once, however many passes page it, so that a chat put down with Done for now does not come back at each pass. Like any chat, it leaves with Done for now, not Mark read (C3.3's `use_done`), and joins no batch.
 
 ### 1.4 States and the unread stream (§4.7; CC-10)
 
@@ -288,6 +302,7 @@ In slice 1: a native menu's `reply` and `chat` are present and disabled; a stewa
 |---|---|
 | `answered` | `Answered {key} · {secs} s`; from a notification: `Answered {key} from the {iPhone or Watch}` |
 | `answered_text` | `Answered (text)` |
+| `answered_chat` | `Continued in the chat`; for No, then chat: `Answered {key}, then chat` |
 | `answered_on_discord` | `Answered on Discord` |
 | `answered_in_pane` | `Answered in the pane`, or `Answered in the pane: {key}` |
 | `superseded` | `Superseded` |
@@ -319,15 +334,17 @@ The text set:
 
 What remains is ids, hashes and the fields that are not words: the item's id, kind, source, host, group, tool, age, state, stream, `risk.level`, `deadline`, the marks, the fingerprint, the digest and the tag. `reason.text` for such an item never quotes the asker. Its notification says only `Positron item`, with Later and Open (C7.2).
 
-Only four calls return the text set, with `withheld: false`: `GET /v1/items/{id}`, `GET /v1/items?ids=`, `GET /v1/chats/{id}/messages` and `GET /v1/sessions/{id}/pane`. The app holds what they return in memory only, drops it when it leaves the foreground, and computes a Positron item's digest from that fetched copy, so it answers one only after fetching it. Offline, the row reads `POLL · Positron item · hera · 12m`, takes no swipe, and takes no answer. Wherever the system can show a screen's title (the item screen, the chat, a chat's own window, and so the iPad's App Exposé, window switcher and Window menu), a Positron item or chat is titled `Positron item`, its asker shown only in the content.
+Only four calls return the text set, with `withheld: false`: `GET /v1/items/{id}`, `GET /v1/items?ids=`, `GET /v1/chats/{id}/messages` and `GET /v1/sessions/{id}/pane`. The app holds what they return in memory only, drops it when it leaves the foreground (on a Mac, where the app stays in the foreground while another app is in front: when it goes to the background, when the screen locks, and after 10 minutes with no click or key press in it), and computes a Positron item's digest from that fetched copy, so it answers one only after fetching it. Offline, the row reads `POLL · Positron item · hera · 12m`, takes no swipe, and takes no answer. Wherever the system can show a screen's title (the item screen, the chat, a chat's own window, and so the iPad's App Exposé, window switcher and Window menu), a Positron item or chat is titled `Positron item`, its asker shown only in the content.
 
 An event takes its form from its item as the store holds it when the event is served, not when it was written. An item that turns Positron keeps its earlier events in the log, and they are served withheld from then on, in sync and the stream alike; so is the event of an item the store no longer holds, since the gateway cannot then tell.
+
+A chat that turns Positron takes what the app kept of it out of every stored form. The app's write of the chat's first Positron snapshot removes the chat's queued messages from the outbox, in the same transaction, and withholds the messages it had stored of the chat, those stored before any snapshot of the chat included. Each removed text goes back to the chat's composer, in memory only, with C11.7's `Not sent · Send` there and, unless a newer write's Undo strip is showing, on the strip for 2 s. The app never sends, nor moves into a stored draft, an outbox message whose chat it holds as Positron, and nothing is sent again by itself. A message already on its way, its POST out, when the chat turns is settled by hera's answer: one that hera took is not handed back, and one refused or unanswered has its text come back once, with `Not sent · Send`. The outbox refuses to queue a message for a chat that the store holds as Positron.
 
 The fleet (`GET /v1/fleet`, CC-22) is none of these forms: it serves each conductor's `title` whole, a Positron conductor's included, since the app keeps the fleet in memory only and never stores it.
 
 ### 1.7 Examples
 
-An open Claude poll, as `GET /v1/items/qna:2b3b5c56de32` returns it. Its `display_digest` is vector D1 of C12.
+An open Claude poll, as `GET /v1/items/qna:2b3b5c56de32` returns it while the approved copy carries R6 and the snapshot marks the menu's "Type something." and "Chat about this" rows. Its `display_digest` is vector D1 of C12.
 
 ```json
 {
@@ -348,8 +365,8 @@ An open Claude poll, as `GET /v1/items/qna:2b3b5c56de32` returns it. Its `displa
     {"key": "3", "label": "Neither: leave café as is", "description": "Stop and report back",
      "recommended": false, "enabled": true, "disabled_reason": null}
   ],
-  "escapes": {"reply": {"enabled": false, "via": null, "reason": "Needs the pane for now"},
-              "chat": {"enabled": false, "via": null, "reason": "Needs the pane for now"},
+  "escapes": {"reply": {"enabled": true, "via": "router-text", "reason": null},
+              "chat": {"enabled": true, "via": "router-chat", "reason": null},
               "more": null, "drop": null},
   "blocking": {"value": true, "how": "modal", "blocks": null},
   "time_sensitive": {"value": false, "how": null},
@@ -368,7 +385,7 @@ An open Claude poll, as `GET /v1/items/qna:2b3b5c56de32` returns it. Its `displa
 }
 ```
 
-A Positron poll's snapshot, as it travels in an event:
+A Positron poll's snapshot, as it travels in an event, from a copy that lacks R6:
 
 ```json
 {
@@ -428,6 +445,43 @@ A steward question whose steward has not yet read S2 and S3 (§6.4); its digest 
 }
 ```
 
+A Bash permission dialog that offers a persistent permission (§4.3 row 7), from a copy that carries R8: its snapshot's `one_time` is `{"yes": "1", "no": "3"}` (C8.1), so the item serves the one-time Yes and the No under their native labels and numbers, and never the always-allow row 2. Only the fields that differ in shape are shown.
+
+```json
+{
+  "id": "qna:4e7a1c9b0d2f", "kind": "yesno", "source": "permission",
+  "ask": "Do you want to proceed?",
+  "options": [
+    {"key": "1", "label": "Yes", "description": null, "recommended": false, "enabled": true, "disabled_reason": null},
+    {"key": "3", "label": "No, and tell Claude what to do differently (esc)", "description": null,
+     "recommended": false, "enabled": true, "disabled_reason": null}
+  ],
+  "escapes": {"reply": null, "chat": {"enabled": true, "via": "no-then-chat", "reason": null},
+              "more": null, "drop": null},
+  "blocking": {"value": true, "how": "modal", "blocks": null},
+  "risk": {"level": "risky", "rule": "permission-dialog", "context_word": null},
+  "command": {"text": "pytest -q gateway/tests", "warning": null, "clipped": false},
+  "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false}
+}
+```
+
+A prose question's chat on the direct route (§4.3 row 10, CC-9): the session's chat, John's turn, its newest agent message the question. Only the fields that differ in shape are shown.
+
+```json
+{
+  "id": "chat:0a1b2c3d-1794000000", "kind": "chat", "source": "conductor",
+  "ask": "Which constraints matter to you for the archive format: size, append speed, or ease of reading by hand?",
+  "options": [],
+  "escapes": {"reply": null, "chat": {"enabled": true, "via": "conductor", "reason": null},
+              "more": null, "drop": null},
+  "blocking": {"value": false, "how": null, "blocks": null},
+  "fingerprint": null,
+  "chat": {"session_id": "0a1b2c3d-1794000000", "route": "conductor", "binding": null, "turn": "john",
+           "parked": false, "live_line": null, "quick_replies": [], "last_agent_at": "2026-11-07T22:02:10.000Z"},
+  "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false}
+}
+```
+
 ## 2. Events and sync (§12.6)
 
 ### 2.1 The event (CC-13)
@@ -460,9 +514,9 @@ A steward question whose steward has not yet read S2 and S3 (§6.4); its digest 
 | `text` | string | yes | `null` when withheld |
 | `format` | string | no | `markdown`, `plain`, `pane` |
 | `ask` | string | yes | the question the agent's message ends with, shown bold; `null` when withheld |
-| `binding` | string | yes | its discussion id |
+| `binding` | string | yes | its discussion id; `null` on the direct route |
 | `divider` | string | yes | `restarted` ("Session restarted 14:40: new conversation"), `fresh-context` ("Fresh context 14:40"), `binding-lost` (D2); the message then has no text |
-| `after_other_input` | bool | no | an agent's reply that follows other input in the session (C11.4's mark). In slice 1 the conductor route sets it when the session took a human request the gateway did not send between the gateway's previous send to it and this reply's prompt; a compaction summary there reads as such a request, since the transcript does not tell the two apart |
+| `after_other_input` | bool | no | an agent's reply that follows other input in the session (C11.4's mark). The direct route sets it when the session took a human request the gateway did not send between the gateway's previous send to it and this reply's prompt; a compaction summary there reads as such a request, since the transcript does not tell the two apart |
 | `delivery` | Delivery | yes | John's messages only |
 | `withheld` | bool | no | |
 
@@ -484,15 +538,15 @@ A steward question whose steward has not yet read S2 and S3 (§6.4); its digest 
 | `refused` | the gateway refused it after acceptance |
 | `cancelled` | undone; the app puts the text back in the composer |
 
-The conductor route (§7.4 step 6) has no turn row: its messages go `in_hold`, `sending`, `sent` ("Sent; no reply matched yet") and `replied`. A send whose text may have landed is `held_uncertain`; one that the session's stop or change kept from going is `held_unsent`, and one refused before anything was typed `refused`. A sent message whose reply cannot be matched, because the session took another human request before or after its prompt, or because no reply came within the hour, is `held_no_reply`. One held for want of a reply in its hour is read again from its baseline every five minutes for up to a day after its send, so that a reply that comes later still joins the chat and the message turns `replied`.
+The direct route (§7.4 step 6; C8.6), which carries every chat the director has not bound and which these tables and the wire name `conductor` after the conductors it first served, has no turn row: its messages go `in_hold`, `sending`, `sent` ("Sent; no reply matched yet", or "Queued; the session is working" for a Claude session that took it while working, C8.6) and `replied`. A send whose text may have landed is `held_uncertain`. One that agent-deck refused before its first batch of keys (C8.6's refusals before typing: no input prompt, a menu, a dialog or a draft, the session's send lock held), or that a change of the session at the gateway's recheck kept from going, is `held_unsent`, with Send again; one that the recheck found stopped is `session_stopped` (`Session stopped {time}; your message was not sent`); and one refused before anything was typed for any other reason, a session that agent-deck cannot find or an agent-deck that could not be started, is `refused`. The reply is the first completed turn of the session that answers John's exact text after a transcript baseline taken just before the send, read with the approved copy's `thread_transcript` (`snapshot`, then `poll`) through the launcher's `transcript` (C8.7). A sent message whose reply cannot be matched, because the session took another human request before or after its prompt, or because no reply came within the hour, is `held_no_reply`. So, at once, is a No, then chat's text that the router typed into the dialog while the gateway holds no baseline for that write (C3.3): no reply can be matched to it. One held for want of a reply in its hour is read again from its baseline every five minutes for up to a day after its send, so that a reply that comes later still joins the chat and the message turns `replied`.
 
 ### 2.3 Holds (§6.6)
 
 A Hold: `hold_id`, `device_id`, `op`, `target` (an item or chat id), `targets` (the ids of a batch, else `null`), `state` (`held`, `applied`, `cancelled`, `dropped`), `due_at`, `reason` (a Reason when dropped, with C11.2's code and line for the drop: `Not sent: already answered in the pane (B)`, `Not sent: gateway restarted`, `Not sent`).
 
-A hold leaves `applied` only to be dropped, and only when its op's applier wrote nothing: `not_sent` when the applier says it sent nothing, or fails before its first write, as an item still `held` by the hold shows; and `restart`, with `Not sent: gateway restarted`, when a start finds the applier cut off before its first write: an item still `held` by the hold, a message still `in_hold`, or a steward call that no send names. A write whose outcome is unknown stays `applied`: a chat message whose submit told nothing while the discussion store could not be read stays `sending`, since R2 may have saved its turn, and its hold is never dropped (C8.4).
+A hold leaves `applied` only to be dropped, and only when its op's applier wrote nothing: `not_sent` when the applier says it sent nothing, or fails before its first write, as an item still `held` by the hold shows; and `restart`, with `Not sent: gateway restarted`, when a start finds the applier cut off before its first write: an item still `held` by the hold, a message still `in_hold`, or a steward call that no send names. A write whose outcome is unknown stays `applied`: a chat message whose submit told nothing while the discussion store could not be read stays `sending`, since R2 may have saved its turn, and its hold is never dropped (C8.4). When a message's or a Send again's hold is dropped after `applied`, the app's strip shows the drop's reason for 2 s, unless a newer write's Undo strip is showing, and nothing goes back to the composer: the message stays in its chat as its delivery says, with Send again where hera offers it (C2.2).
 
-`op` is one of `answer`, `reply`, `more`, `drop`, `read`, `unread`, `read-batch`, `message`, `resend`, `done`, `digest`, `undo-decision`.
+`op` is one of `answer`, `reply`, `chat` (a held Chat on an item, C3.3), `more`, `drop`, `read`, `unread`, `read-batch`, `message`, `resend`, `done`, `digest`, `undo-decision`.
 
 ### 2.4 Sync and the stream (CC-14, CC-15)
 
@@ -547,7 +601,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 - A dropped stream reconnects after 1, 2, 4, 8, 16, then every 30 s, and syncs before it reopens. The delay resets after a stream that lived 60 s.
 - The gateway closes a revoked device's streams at once.
 
-**CC-16. Presence.** SSE carries nothing from the app, so the app reports presence by `POST /v1/presence`: `{"foreground": true, "touched_at": "<timestamp>"}` on a touch, at most once every 10 s, and `{"foreground": false, "touched_at": null}` when it leaves the foreground. A device counts as present while it is in front and its last touch is under 60 s old; an iPad left open without a touch does not count (§9.2).
+**CC-16. Presence.** SSE carries nothing from the app, so the app reports presence by `POST /v1/presence`: `{"foreground": true, "touched_at": "<timestamp>"}` on a touch, at most once every 10 s, and `{"foreground": false, "touched_at": null}` when it leaves the foreground. A device counts as present while it is in front and its last touch is under 60 s old; an iPad left open without a touch does not count (§9.2). A key press in the app is a touch on any device with a hardware keyboard, an iPad's or an iPhone's as a Mac's. Text John types into one of the app's fields is a touch on any device, whatever keyboard it comes from, the one on the screen included; text the app itself puts into a field, as a message put back in the composer, is none. A field's write is a touch only when it changes the field's text, and the Reply sheet's field is one of these fields, as a chat's composer is. On a Mac a click in the app's windows is a touch too, and the app is in front until it goes to the background or the screen locks, when it reports `foreground: false`: so a Mac in use counts as present.
 
 ### 2.5 Too old, and authority (§12.6)
 
@@ -589,8 +643,8 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 - **Idempotency** (§4.9; CC-18).
   - `answer_id`, `message_id` and `resend_id` are keyed by device and id.
   - Only an *accepted* request (202) binds an id. A refusal before acceptance (any 4xx) binds nothing, so the app may correct the request and send it again under the same id, as it must after `confirm_control` or `confirm_command`.
-  - Once bound, a request with the same id and the same binding tuple replays: 202, the call's own 202 body with `"replayed": true`. An answer's carries its current receipt (C3.3); a message's carries none, since a message's 202 has none (C3.4). The same id with a different tuple gets **422** `idempotency_mismatch`. Idempotency is checked after the body's shape and the switches (§12.7 check 3 before check 4): the kill switch, the breaker and the copy's pause of the call's path, and for an answer the session's pause and its host's reach. So a replay while one of them stands gets that refusal, its 503, and its 202 only once it is lifted.
-  - The binding tuples are: for an answer, item id, `choice`, `condition`, `display_digest` and `path`; for a message, chat id and `text`; for a reply, item id, `text` and `display_digest`; for a resend, chat id and the original `message_id`.
+  - Once bound, a request with the same id and the same binding tuple replays: 202, the call's own 202 body with `"replayed": true`. An answer's, a reply's and a held chat's carry their current receipt (C3.3), and a held chat's its `chat_id` again, so that an app whose first 202 was lost still opens the chat; a message's carries none, since a message's 202 has none (C3.4). The same id with a different tuple gets **422** `idempotency_mismatch`. Idempotency is checked after the body's shape and the switches (§12.7 check 3 before check 4): the kill switch, the breaker and the copy's pause of the call's path, and for an answer, a Reply and a held Chat the session's pause and its host's reach. So a replay while one of them stands gets that refusal, its 503, and its 202 only once it is lifted.
+  - The binding tuples are: for an answer, item id, `choice`, `condition`, `display_digest` and `path`; for a message, chat id and `text`; for a reply, item id, `text` and `display_digest`; for a held chat, item id, `text` and `display_digest`; for a resend, chat id and the original `message_id`. A reply's and a held chat's `message_id` share the device's id space with its messages.
   - Every transmission is signed afresh, with a new `nonce` and `created`, even when it repeats a body.
 - **One answer wins** (§4.9). A different answer to an item already claimed, held or decided gets **409** `already_answered` with:
 
@@ -599,7 +653,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
    "winner": {"by": "discord", "device_id": null, "via": null, "choice": "2", "at": "2026-11-07T22:19:58.000Z"}}
   ```
 
-  `winner.by` takes Answer's `by` values (C1.2). The gateway reads it from the router's `reply` prefix (C8.1), from DECISIONS.md, or from its own store. An item held by a pending write of John's that carries no answer, a Mark read, a batch of notices read or Done for now, names that write as its winner: `by: app`, its device, the time it was placed, and no choice.
+  `winner.by` takes Answer's `by` values (C1.2). The gateway reads it from the router's `reply` prefix (C8.1), from DECISIONS.md, or from its own store. An item held by a pending write of John's that carries no answer, a Mark read, a batch of notices read or Done for now, names that write as its winner: `by: app`, its device, the time it was placed, and no choice. A Reply that wins, and a Chat on a menu, win with no choice either: the row each chose, "Type something." or "Chat about this", is no option the card showed, so the winner's line names no key (C11.0), as the history's reason names none (C8.8). A No, then chat wins with the key of the dialog's No.
 
 | Call | Key | Held | Success |
 |---|---|---|---|
@@ -619,7 +673,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 | `POST /v1/items/{item_id}/reply` | sig | yes | 202 |
 | `POST /v1/items/{item_id}/more` | sig | yes | 202 |
 | `POST /v1/items/{item_id}/drop` | sig | yes | 202 |
-| `POST /v1/items/{item_id}/chat` | sig | no | 200 |
+| `POST /v1/items/{item_id}/chat` | sig | where it types (C3.3) | 200; 202 when held |
 | `POST /v1/items/{item_id}/read` | sig | yes | 202 |
 | `POST /v1/items/read` | sig | yes | 202 |
 | `POST /v1/chats` | sig | no | 200 |
@@ -659,7 +713,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
    "drift": {"files": false, "stores": false}}
   ```
 
-  `files` covers the six vendored modules of §12.1. Each diff is capped at 256 KiB.
+  `files` covers the vendored modules of the copy (§12.1, C8.7). Each diff is capped at 256 KiB. A file that one side lacks, as `command_judge.py` or `turn_reader.py` where the approved commit or the head does not hold it (C8.7), has `null` for that side's hash: `approved_sha256` for a file added since the approval, `head_sha256` for one removed.
 - **`GET /v1/builds`** returns `{"approved": {…}, "head": "<40 hex>", "commits": […], "diff": "<unified diff>", "diff_truncated": <bool>, "diff_altered": <bool>}`: the app repository since the last approved commit (§14.3).
 - **A review's diffs**, the router copy's and the builds', run from the approved commit to `head`, and are the sanitizer's output, since sessions write them (C0.4), with each code point that the sanitizer removes shown in its place as `⟨U+XXXX⟩`, so that a change made of nothing else shows as two lines that differ; where an escape would split a credential that the sanitizer masks whole, the diff is the sanitizer's own, the code points removed. `diff_altered` is `true` when the sanitizer changed the diff, masking a span or removing a code point, or when git's diff runs past 1 MiB, which is cut before it is sanitized, or is not UTF-8. The phone approves only a review's `head`, and only while no diff of it is altered (C3.5); the terminal approves any commit.
 
@@ -683,16 +737,43 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 
 **CC-19.** A steward's answer with a condition travels on the answer call, as `choice` and `condition`, because it is an answer and takes the answer path's checks; it resolves the overlap in §12.5 between the answer call's `condition?` and the reply call's `choice`. The reply call therefore takes no `choice`.
 
-**`POST /v1/items/{item_id}/reply`** takes `{"message_id", "text", "display_digest", "hold_ms"}` and answers 202 with `message_id`.
-- Free text, at most 4,000 characters (CC-24), for a form with a text path: R6's menus from slice 3, R5's prose from slice 2.
-- In slice 1 no item has one, so every reply gets 422 `not_answerable` ("Needs the pane for now").
-- Text in a steward's answer grammar is refused, 422 `use_answer_bar`.
+**`POST /v1/items/{item_id}/reply`** (§6.9, §12.7) takes:
+
+```json
+{"message_id": "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f", "text": "Rename the columns only; keep the index as it is.",
+ "display_digest": "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a", "hold_ms": 3000}
+```
+
+- It answers a card whose `escapes.reply` is enabled via `router-text` (C1.2). After the hold, the gateway calls the router with op `text` (C8.8), which chooses the menu's "Type something." row, types the text literally, checks the draft and presses Enter.
+- `text` is one line of 1 to 2,000 characters (CC-24), the cap of a menu's text field until a capture of the real field sets another. Since the router refuses a `body` with a space at either end or two spaces in a row (C8.8), the gateway, once the text has passed its checks, trims its ends and makes each run of spaces one, before the hold: the item's `answer.text`, the history and the router's `body` hold the text so sent, while idempotency binds the text as the request carried it (C3.1).
+- The 202 body is C3.1's with `op` `reply`, `answer_id` `null`, the `message_id`, and `receipt` (C1.2), whose `held` line is C11.2's `Replied · {title} · Undo`. The item turns `held`, its `answer` `{"by": "app", "path": "text", "answer_id": <message_id>, "choice": <the "Type something." row's number, as the router row's snapshot marks it at acceptance>, "text": <the text as sent>, "given_at": <the gateway's acceptance time>, …}`. The body carries no `given_at` and no `outbox`: a Reply is never written from the outbox (below).
+- The checks, in this order (§12.7): the body's shape, `message_id` a lowercase UUID v4, `text` a string and `display_digest` of C5.1's form (400 `malformed`), and `hold_ms` (422 `invalid_hold`); the switches, as an answer's, in its order: `writes_disabled`, `breaker_tripped`, `router_drift` on the router's path, the session's pause, 503 `target_paused`, and the session's host, 503 `host_unreachable`; idempotency (C3.1); the item, 404 `not_found`, and one held, claimed or decided, 409 `already_answered` with the winner; an `escapes.reply` that is `null` or not enabled, 422 `not_answerable`, whatever its via; then one enabled via `steward-condition`, 422 `use_answer_bar`, since a steward's condition travels on the answer call (CC-19), and one enabled by any other via but `router-text`, 422 `not_answerable`; the digest, 409 `item_changed`; the text through the sanitizer of §7.4, 422 `empty_text` and `text_too_long` (`{n}` 2000), each judged on the sanitized text, before its ends are trimmed and its runs of spaces made one, a text of more than 16,000 characters as sent being `text_too_long` unread, and `one_line` for a line break or a tab (LF, CR, TAB, U+2028, U+2029 or any other character of Unicode category Cc), read in the text as John sent it, before the sanitizer turned CR into LF or removed VT, ESC and the other controls, and then 422 `placeholder_text` for a text that, as it would be typed, is exactly the field's own placeholder, `Type something.`, which the router could not tell from an empty field (C8.8); for a card of a steward's own session, the steward's grammar on the text as it will be typed, as a message to the steward's chat takes it (C3.4, C8.6): a line in its answer grammar is 422 `use_answer_bar`, and a control 422 `confirm_control`, with its `args.control` and `args.effect`, which this call cannot confirm, its body having no `confirm`, so that a control goes by the steward's chat; the row's mark: while the card's router row cannot be read, or its snapshot marks no "Type something." row, 409 `item_changed`, so that the app reads the item again, and this one counts nothing toward the breaker; and last the device's rate, 429 `device_rate`.
+- The outcome arrives as the receipt (C8.8's table): `recorded` closes the item `answered`, reason `answered_text`; `refused` with `draft_mismatch` puts it back `open` in its run, nothing entered. Its `sending` receipt reads `Sending` (C11.0). Undo and a drop behave as an answer's, and John's text follows the rule below.
 
 **`POST /v1/items/{item_id}/more`** takes `{"hold_ms"}`. It applies to steward questions only, before S2 and S3 too, since `more` answers nothing (§6.4). The gateway types `<q-id> more`, and the reply lands in the steward's chat.
 
 **`POST /v1/items/{item_id}/drop`** takes `{"display_digest", "confirmed": true, "hold_ms"}`. It applies to steward questions whose steward has read S2 and S3. Without `confirmed: true` it gets 422 `needs_confirmation`. A `display_digest` out of C5.1's form is 400 `malformed`, and one other than the item's 409 `item_changed`. The gateway types `<q-id> drop`.
 
-**`POST /v1/items/{item_id}/chat`** takes `{}` and returns `{"chat_id": "chat:<session>", "created": <bool>}`. In slice 1 it types nothing, so it is not held. A steward question opens its steward's chat; an item whose session has a discussion binding opens that session's chat; anything else gets 422 `chat_unavailable`. From slice 3, where Chat must type into a menu (R6, R8), it becomes a held write.
+**`POST /v1/items/{item_id}/chat`** opens the chat that the item's `escapes.chat` names (C1.2; CC-46). The body's form, `{}` or the held body below with its `message_id`, says which form the app showed; the item's current `escapes.chat.via`, which the display digest does not cover, must agree with it.
+- **Via `conductor` or `discussion`** it types nothing, so it is not held. It takes `{}` and returns 200 `{"chat_id": "chat:<session>", "created": <bool>}`. Its checks, in this order: an unknown item, 404 `not_found`; an `escapes.chat` that is `null` or disabled, 422 `chat_unavailable`; a via that is now `router-chat` or `no-then-chat`, 409 `item_changed`, so that the app reads the item again; and a session, or for a steward question the steward's own session, that the catalog does not list, 422 `chat_unavailable`. A steward question opens its steward's chat, which this call, where the store holds none, makes `open` in its `rest` run, as the first reply to More or Digest makes it; any other item opens its session's chat, made when the store holds none as `POST /v1/chats` makes one, its route by C1.2's rule and out of the stream until John sends in it or the agent writes (C3.4); a `chat:` item returns its own id.
+- **Via `router-chat` or `no-then-chat`** it types into the session's menu or dialog, so it is a held write, op `chat`, bound to the display digest:
+
+  ```json
+  {"message_id": "5a9c2e7b-3d1f-4a6e-8b0c-9d2e4f6a8b1c", "display_digest": "<64 hex>",
+   "text": "Run only the fast tests: pytest -q -m 'not slow'.", "as_command": false, "hold_ms": 3000}
+  ```
+
+  - `text` is `null` for `router-chat`, and `as_command` `false`; a `text` given to `router-chat`, or an `as_command` other than `false`, is 400 `malformed`. For `no-then-chat` `text` is John's text, what the agent should do differently: one line of 1 to 2,000 characters, as a Reply's, and none is 400 `malformed`; a text that is exactly the No row's placeholder words, `and tell Claude what to do differently`, with ` (esc)` after them or without, is 422 `placeholder_text`, as a Reply's `Type something.` is; `as_command` is a boolean, as a message's, and since the text may reach the session's composer by the direct route, text whose first non-blank character is `!` or `/` needs it `true`, else 422 `confirm_command`, as a message's (C3.4).
+  - The checks are the reply's, in its order, from the body's shape on, with these changes: in place of `not_answerable`, an `escapes.chat` that is `null` or disabled is 422 `chat_unavailable`, one whose via is now `conductor` or `discussion` is 409 `item_changed` (the copy lost R6 or R8, the snapshot's marks changed, or the item closed, C1.2), and a card whose session the catalog no longer lists, so that its chat cannot be opened, is 422 `chat_unavailable` too, after which the via's own body is judged, `text` and `as_command` as above, 400 `malformed`, before the digest; and `confirm_command` follows the text's own checks, the steward's grammar following it for a `no-then-chat` on a card of a steward's own session, whichever way the text then travels, typed by the router or sent by the direct route, and whatever the chat's route. The row's mark is the via's own, `escapes.chat` for `router-chat` and `one_time.no` for `no-then-chat`, checked where the reply's is, after the body's and the text's checks and before the rate. Idempotency comes before the item's checks, so a replay answers as C3.1 says whatever the item's escapes now are.
+  - The 202 body is C3.1's with `op` `chat`, `answer_id` `null`, the `message_id`, `receipt`, whose `held` line is C11.2's `Chat · {title} · Undo` or `No, then chat · {title} · Undo`, and `chat_id`, the session's chat, which the call makes when the store holds none, so that the app can open it at once. The item turns `held`, its `answer` `{"by": "app", "path": "chat", "answer_id": <message_id>, "choice": <the row's number>, "text": <text>, "given_at": <the gateway's acceptance time>, …}`; the body carries no `given_at` and no `outbox`.
+  - **The chat during the hold.** A chat that the call makes holds no message and is out of the stream (`state` `done_for_now`, `stream` `null`, `reason` `null`, `chat.turn` `john`) until John sends in it or the agent writes, as one that `POST /v1/chats` makes (C3.4); an Undo, a drop or any refusal leaves it so, and puts no message into it. While the item is `held`, `sending` or `awaiting_confirmation`, a message to that chat, and a Send again of one of its messages (C3.4), is 409 `already_answered`, its winner the held Chat (C3.1), so that no text of John's reaches the open menu or dialog. A message or a Send again accepted before the held Chat, whose own hold falls due while the Chat is still under way, is sent nothing: its hold is dropped, the message reads `Not sent`, and a Send again's original offers Send again once more.
+  - **After the hold**, under the session's lock, the gateway takes the session's identity (the launcher's `identity`) and a transcript baseline in continuation mode (the launcher's `transcript`, request `{"op": "snapshot", "mode": "continuation"}`), since the menu's or the dialog's turn is still open and a prompt-mode baseline could never match, there being no prompt; then it calls the router with op `chat` or `no-then-chat` (C8.8). The copy is checked before anything of it is run for the baseline, as before every write through it (C8.7): one that does not verify is not run, and the write is refused with nothing called. The baseline is kept with the write, so that whoever settles the write `recorded` has it: the call's own return, the row at a later tick after `awaiting_confirmation`, or the settle at a start (C8.8). A baseline that cannot be had does not stop the call: the router is called, and on `recorded` the chat takes no agent message from this write and its turn is John's.
+  - **On `recorded`** the item closes `answered`, reason `answered_chat`, and nothing is bound. The gateway adds the item's `ask`, and for a permission dialog its `command.text`, as the chat's next agent message, `format` `plain`, at the time of the answer, so that the chat opens on the question (§6.9). That message carries no `ask` of its own: the chat's `ask` is `null` and its `quick_replies` empty (C1.2) until the session's next agent message asks something, so that no Yes or No stands under a question John has just answered. The baseline is kept as a row of the direct route with no prompt, op `chat`, its message the held Chat's `message_id` for a `no-then-chat` whose text the router typed and none for `router-chat`, and it is polled as the direct route's rows are, with `prompt` `null` (a continuation poll), under the same hour, five-minute late polls and day (C2.2): the session's next completed turn after the baseline joins the chat as the agent's message. That message is what the session said after John's write: the menu's or the dialog's turn was still open when the baseline was taken, and where the copy's reader gives the whole turn's text, what the turn had said by then with the rest after it, the gateway keeps the text that the baseline held and cuts it from the front of the reply, only where the reply begins with exactly that text, before it reads the reply's `ask`, chips and risk; a reply that does not begin with it, as from Codex's and Pi's readers, which give a turn's last message alone, is taken whole, and a session that said nothing more adds no message. While that poll waits, the chat's turn is the agent's; once it settles, joined or held by the copy, the turn is John's, a held poll adding no message. A `no-then-chat` whose text goes by the direct route keeps no such row: that send's own baseline and poll carry its reply.
+  - **John's text for `no-then-chat`** is no message before the router records: until then it lives in the item's `answer.text` and in the app's own strip and sheet. On `recorded` with `body_typed` `true`, the gateway writes John's message (`from` `john`, `via` `app`, his `device_id`, `message_id` the call's) with delivery `sent` (`Sent; no reply matched yet`), its reply the continuation poll's turn, which brings the chat back to the stream, unread and no longer parked, when John put it down with Done for now meanwhile, as the reply to any message of his does (§7.3), where the turn after a `router-chat`, which carries no message of his, joins the chat where he left it; where the write has no baseline, so that no poll could match a reply to the text, the message is written `held_no_reply` (`Held: no reply yet; check the session`) at once (C2.2). With `body_typed` `false`, it writes the message `sending` and hands it at once to the direct route (C8.6), whose outcome it takes (C2.2). A message so written that a start finds still `sending`, with no row of the direct route naming it, is settled `held_unsent`, with Send again, and never sent by the gateway itself. A `no-then-chat` that the gateway settles `recorded` from the router's row rather than from R8's own stdout (C8.8) takes its `body_typed` from the row: `true` when the row's `reply` is the write's own `message`, its status `recorded` or `awaiting_confirmation`, and its `result` holds the words `with typed text`, and John's message is then written as for `true` above; in any other case the gateway cannot tell whether the text went in, and writes John's message `held_uncertain` (`Held: input may have landed; check the session`), never `held_unsent`, and never sends it by itself. The chat's messages are written when the item closes; where they were not, the write having failed or the gateway having stopped between the router's record and it, or the row having recorded while the call was still out, the gateway writes them at its next tick or start by the row's word, as a write settled from the row: no held Chat that closed its item `answered` is left without its chat, and John's text is in a message. Every other outcome writes no message: an Undo, a drop, a refusal, `draft_mismatch` included, `awaiting_confirmation` until its row settles, and `unconfirmed` or `uncertain`, which leave the item `uncertain` with its `answer.text`.
+  - The reply to a `no-then-chat`'s text, by either path, is never marked `after_other_input` (C2.2) for the dialog's own interrupt record, Claude's `[Request interrupted by user for tool use]`: the row that carries the text, the continuation's or the direct-route send's, is marked as following the gateway's own write, and its reply is compared with no earlier request, since the gateway cannot name by its id the request that the router's write made; the request that the row's own poll learns still serves the comparison of the next send to the session.
+  - Every other outcome is an answer's (C8.2's table, C8.8's).
+
+**A Reply's and a held Chat's text in the app.** Neither a Reply nor a held Chat ever waits in the outbox, whatever the item's risk. Offline, or when the call comes back with no answer, the app refuses it at the tap with C11.7's `Not sent · Send`, keeps the text in its sheet (in memory only for a Positron item, C1.6), and sends it again only on John's tap, under the same `message_id` only while the item, its `display_digest` and the text are unchanged: an edited text takes a new `message_id`, since the id binds the text too (C3.1), and the same id with another text would be 422 `idempotency_mismatch` had the first send been accepted after all. After 409 `item_changed` the app reads the item again (`GET /v1/items/{item_id}`) and keeps the text: its sheet shows, and John's next tap sends against, the item as it then stands, under the same `message_id` only while the digest and the text are unchanged. On an Undo, a drop, or a receipt `refused` (`draft_mismatch`, `changed`, `item_changed` and the rest), the app puts John's text back in the item's Reply or No, then chat sheet as an unsent draft; after `unconfirmed` or `uncertain` it does not, since the text may have been entered. A text that the gateway refused is never sent again by the app on its own.
 
 **`POST /v1/items/{item_id}/read`** takes `{"read": true, "reason": "read", "hold_ms"}`, with `reason` either `read` or `noise` (Not a question, §6.10), or `{"read": false, "reason": null, "hold_ms"}` to mark an item unread from the history. An unread of an item held or being sent gets C3.1's 409 `already_answered` with the winner; otherwise an unread of an item no longer marked read, which changed since the history showed it, gets 409 `item_changed`. A `chat:` item gets 422 `use_done`.
 
@@ -702,7 +783,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 
 ### 3.4 Chats, stewards and decisions
 
-- **`POST /v1/chats`** takes `{"session": "<agent-deck session id>"}`, the design's name for the field, and returns `{"chat_id", "created"}`. In slice 1 only conductors and stewards are accepted, through the conductor route (§7.8); other sessions get 422 `chat_unavailable` until slice 4.
+- **`POST /v1/chats`** takes `{"session": "<agent-deck session id>"}`, the design's name for the field, and returns `{"chat_id", "created"}` (§7.8; CC-45). Any session the catalog lists, hera's or a remote's, opens its chat, `chat:<session>`, the one the store holds, else one made now: a conductor's or a steward's as its conductor (§7.8; `executors.conductor.new_chat`: its conductor's name and, for a steward, its topic), any other session's with source `conductor`, its route `discussion` where the director has bound an active discussion for the session, else `conductor`, the direct route, with no binding (C1.2). A chat made by this call, or by C3.3's Chat on any item but a steward question, holds no message and is out of the stream (`state` `done_for_now`, `stream` `null`, `reason` `null`, `chat.turn` `john`) until John sends in it or the agent writes (§7.8: it counts as unread only once the agent replies); Chat on a steward question makes its steward's chat `open` in its `rest` run, as the first reply to More or Digest makes it (C3.3), where this call makes the same chat empty; an existing chat is returned as it stands. Leaving an empty chat writes nothing. It types nothing, so it is not held. A session id out of C0.5's form is 400 `malformed`, and a session the catalog does not list gets 422 `chat_unavailable`.
 - **`POST /v1/chats/{chat_id}/messages`** takes:
 
   ```json
@@ -711,14 +792,16 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
   ```
 
   - `text` has 1 to 4,000 characters (CC-24).
-  - A chat whose `chat.route` is `pane` takes no text: 422 `needs_pane`. The text goes to `chat.binding` (route `discussion`) or to the conductor (route `conductor`).
-  - Text that starts with `!` or `/` to a Claude session needs `as_command: true`, else 422 `confirm_command` (§7.4).
+  - A chat whose `chat.route` is `pane` takes no text: 422 `needs_pane`. While a held Chat on an item of the chat's session is `held`, `sending` or `awaiting_confirmation`, a message to the chat is 409 `already_answered`, its winner that Chat, and one already in its hold is not sent when the hold falls due (C3.3). The text goes to `chat.binding` (route `discussion`) or into the session by the direct route (route `conductor`, C8.6). On the direct route, a session whose host's last listing failed refuses the message, 503 `host_unreachable`, before the hold, a check placed after the chat's checks and before the text's. When the send comes (C8.6), a Claude session that is working takes the message into its composer, where Claude queues it for the end of its turn: the message reads `Queued; the session is working`, and its reply is matched as any sent message's. A session that agent-deck refuses before typing takes nothing, and the message reads `Not sent: the session is working`, or `Not sent: a menu or a draft is open in the session`, with Send again (C2.2, C11.4).
+  - A chat with a Positron session takes text like any other: its messages are withheld in every stored and pushed form (C1.6), and the app sends to it only while hera answers, never from the outbox. A message that waits in the outbox when its chat turns Positron leaves it, unsent, for the chat's composer (C1.6).
+  - Text whose first non-blank character is `!` or `/` needs `as_command: true`, else 422 `confirm_command` (§7.4), whatever the session's tool: Claude's, Codex's and Pi's composers each take such a line as a command, and a tool the gateway does not know by name is gated too.
   - To a steward, text in its answer grammar gets 422 `use_answer_bar`. A control (C8.6) gets 422 `confirm_control`, with `args.control` and `args.effect`, unless `confirm` names that control.
   - The 202 body is C3.1's, with `message_id`.
-  - After the hold the gateway submits the text by R2 (C8.4), or sends it by the conductor route.
-- **`POST /v1/chats/{chat_id}/messages/{message_id}/resend`** takes `{"resend_id", "hold_ms"}` (CC-20). `resend_id` is a new UUID from the device; it becomes the new turn's message id, so the turn's event id stays unique.
-  - Allowed only while the message's delivery offers `resend`; otherwise 409 `resend_unavailable`.
-  - Send again binds the session's current conversation, which is R5's (slice 2). In slice 1 it gets 422 `resend_needs_pane`.
+  - After the hold the gateway submits the text by R2 (C8.4), or sends it by the direct route.
+- **`POST /v1/chats/{chat_id}/messages/{message_id}/resend`** takes `{"resend_id", "hold_ms"}` (CC-20). `resend_id` is a new UUID from the device; it becomes the new message's id, so the event id of what it sends stays unique.
+  - The checks, in this order: the body's shape (`resend_id` a lowercase UUID v4, 400 `malformed`; `hold_ms`, 422 `invalid_hold`); the switches and `router_drift` on the `conductor` path; idempotency, by device and `resend_id` over (chat id, original `message_id`), a replay answering its 202 again; the chat, 404 `not_found`, and one held or being sent, 409 `already_answered`, and while a held Chat on an item of its session is under way, 409 `already_answered` with that Chat as the winner (C3.3); 409 `resend_unavailable` unless the original message's delivery offers `resend`, and while a Send again of it stands, one accepted whose hold was neither undone nor dropped, whatever the message's delivery then says; 422 `resend_needs_pane` for a session that the catalog no longer lists; 503 `host_unreachable`; then 429 `device_rate`.
+  - Accepted, it is held, op `resend`, and the new message, John's, is stored at once under `resend_id` with the original's text, `in_hold`. The original's `resend` turns `false` at acceptance, and back to `true` if the hold is undone or dropped. It stays `false` meanwhile and after the send, whatever the send's outcome: a discussion turn held before its send is served so each time the gateway reads its row again, at a start included, so that one message is sent again once. The 202 body is C3.1's with `op` `resend`, `target` the chat id and `message_id` the `resend_id`.
+  - Send again goes by the direct route to the session's current conversation, whatever the chat's route: after the hold, the gateway sends the text as John's new message under `resend_id`, with a fresh identity and a fresh transcript baseline. The new message's delivery is the direct route's (C2.2).
 - **`POST /v1/chats/{chat_id}/done`** takes `{"hold_ms"}`. It types nothing into the session (§7.3).
 - **`POST /v1/stewards/{name}/digest`** takes `{"hold_ms"}`. The gateway types `digest`, and the digest lands in the steward's chat. An unknown name gets 404 `not_a_steward`.
 - **`POST /v1/decisions/{steward}/{decision}/undo`** takes `{"confirmed": true, "hold_ms"}`. The gateway types `D-<n> undo`. An unknown decision gets 404 `unknown_decision`.
@@ -798,8 +881,8 @@ The gateway, in this order: caps and per-address rate; header grammar (C4.1); `c
 
 | Key | Made | Access | Signs |
 |---|---|---|---|
-| `sig` | at first launch, and afresh at each new pairing (CC-31); in the Secure Enclave, P-256, in the default keychain access group, so it survives each reinstall | `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no biometric condition | every request except the three below |
-| `roster` | the same; also afresh at a rekey (C6.4) | `.biometryCurrentSet`, evaluated afresh each time (no reuse window) | `POST /v1/devices/{id}/approve`, `POST /v1/devices/{id}/revoke`, `POST /v1/breaker/reset` |
+| `sig` | at first launch, and afresh at each new pairing (CC-31); in the Secure Enclave, P-256. The key's persisted blob is kept as a generic-password item: on an iPhone and an iPad in the default keychain access group, so it survives each reinstall; on a Mac in the login keychain under its build's service (C4.6), which has no access group | the key's own access control, which the Secure Enclave enforces on every platform: `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, no biometric condition. On a Mac the item holding the blob, in the login keychain, is locked with the login session, and the item's own accessibility attribute is not honoured there | every request except the three below |
+| `roster` | the same, its blob's item beside `sig`'s; also afresh at a rekey (C6.4) | `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, as `sig`'s, with `.biometryCurrentSet` (Face ID, or Touch ID on a Mac that has it); on a Mac without Touch ID, Apple Watch approval (`.companion`) where the Mac offers it, else the login password (`.userPresence`); evaluated afresh each time (no reuse window). A change of the Mac's companions invalidates no `.companion` key, so once they differ from those saved at pairing the app signs no roster act with it until a re-pairing. A Mac with Touch ID enrolled never takes a weaker guard because Touch ID cannot be used at that moment: a key it cannot make then stops the pairing; and a rekey under a weaker guard than the one it replaces says so before John confirms it. The pairing body's `roster_guard` names which (C6.2) | `POST /v1/devices/{id}/approve`, `POST /v1/devices/{id}/revoke`, `POST /v1/breaker/reset` |
 
 - **CC-26.** Each call accepts exactly one key type. A roster call signed with `sig` gets 403 `roster_required`; any other call signed with `roster` gets 403 `sig_required`.
 - `POST /v1/pair` is signed with the new `sig` key under the key id `pair:<sig key>`: the 65-byte uncompressed point, base64url without padding, 87 characters. The gateway can verify it before parsing the body, then requires the body's `sig_key` to equal it. A rekey (C6.4) is signed `<device>.sig`.
@@ -818,11 +901,14 @@ The gateway, in this order: caps and per-address rate; header grammar (C4.1); `c
 | Pairing factor | none | hera's factor (Touch ID or Watch approval through LocalAuthentication, or a YubiKey touch) |
 | `key_storage: "software"` in the pairing body | accepted | 403 `software_key_refused` |
 | `platform: "simulator"` | accepted | 403 `simulator_refused` |
+| `platform: "macos"` | accepted | accepted |
 | QR `env` | `dev` | `prod` |
+| The app's build | the Simulator's; a Mac's Debug build | a device's; a Mac's Release build |
 | Store, roster, certificate, tag key, port | its own, 7444 | its own, 7443 |
 | Sessions | fixture sessions on a dedicated tmux socket and a copy of the router's store | the live fleet |
 
-- The app built for the Simulator refuses a QR code with `env=prod`, and a device build refuses `env=dev`.
+- The app built for the Simulator refuses a QR code with `env=prod`, and a device build refuses `env=dev`. On a Mac, which runs both, the Debug build is the development gateway's and refuses `env=prod`, and the Release build is production's and refuses `env=dev`.
+- A Mac's two builds share a bundle id, so each names its keys and its store by its environment: the keychain service `agentinbox.keys` and the store directory `AgentInbox` for the Release build, `agentinbox.keys.dev` and `AgentInbox-dev` for the Debug build, the store directory in Application Support inside the app's sandbox container. A Debug pairing never replaces a Release build's keys or store. An iPhone or iPad build keeps the one service and directory of its one environment.
 - Without attestation, production cannot tell a software key from a Secure Enclave key; these refusals stop honest mistakes, and the factor and the comparison code stop the rest (§13.3).
 
 ## 5. The display digest (§4.9, §13.5; CC-27)
@@ -893,9 +979,9 @@ agentinbox://pair?v=1&env=prod&gw=hera&code=<22>&lan=<ipv4>:<port>&wg=<ipv4>:<po
 | `pin` | the leaf certificate's SPKI SHA-256, hex (CC-2) |
 | `exp` | the code's expiry, Unix seconds |
 
-Because the code is a URL, the Camera app can open the app with it. The app's own scanner reads the same string.
+Because the code is a URL, the Camera app can open the app with it. The app's own scanner reads the same string. `agent-inbox pair` also prints the link alone on its own line, and a Mac, which has no scanner, takes it opened (`open '<link>'` at hera's terminal, or a click) or pasted into its pairing screen, by its Paste button, Edit > Paste or ⌘V; the app reads a pasted link with surrounding whitespace trimmed, and any other text is no pairing link. Where a Mac holds both its Debug and its Release build, which share the bundle id and the `agentinbox` scheme, `open '<link>'` hands the link to whichever build Launch Services prefers, so the link is opened by the build meant, `open -a '<that build's app>' '<link>'`, or pasted; the two builds also share one sandbox container, kept apart within it only by their store directories and keychain services (C4.6). The link is the same either way, and so is everything after it.
 
-A link that arrives while the device keeps a pairing asks `Replace this device's pairing?` before anything of it changes. When the link's `pin` is not the kept pairing's, or the kept pairing cannot be read, the question says `This code is for a different gateway. Replace the pairing only if you just ran agent-inbox pair on hera.` and, under it, the link's `gw` and its two listeners, `hera · 192.168.1.10:7443 · 10.100.0.1:7443`; a pairing it then commits wipes the device's store, outbox, drafts, audit checkpoint and journal, as a revocation does (§13.7). A pairing with the same `pin` keeps all of them. The first link that waits for John's answer is kept, and any later one is let go until he answers.
+A link that arrives while the device keeps a pairing asks `Replace this device's pairing?` before anything of it changes. When the link's `pin` is not the kept pairing's, or the kept pairing cannot be read, the question says `This code is for a different gateway. Replace the pairing only if you just ran agent-inbox pair on hera.` and, under it, the link's `gw` and its two listeners, `hera · 192.168.1.10:7443 · 10.100.0.1:7443`; a pairing it then commits wipes the device's store, outbox, drafts, audit checkpoint and journal, as a revocation does (§13.7). A pairing with the same `pin` keeps all of them. The first link that waits for John's answer is kept, and any later one is let go until he answers. On a Mac, where any process John runs can open or paste a link with no tap, a link for another pairing than the one in progress waits for the same answer while that pairing runs, with the link's `gw` and listeners under the question, after the different-gateway line when its `pin` is not the running pairing's; a link the build refuses, malformed, expired or another environment's, asks nothing and leaves the pairing in progress as it is, as on an iPhone; and the confirm step shows the running pairing's `gw` and listeners beside the code.
 
 ### 6.2 `POST /v1/pair`
 
@@ -903,14 +989,15 @@ The app asks for the Local Network permission before this call, in the foregroun
 
 ```json
 {"code": "day6-mTEWr8OgGabwfPAjg", "name": "iPhone", "platform": "ios", "model": "iPhone17,1", "os": "26.2",
- "key_storage": "secure-enclave",
+ "key_storage": "secure-enclave", "roster_guard": "biometry",
  "sig_key": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
  "roster_key": "BHzyexiNA09-ilI4AwS1GsPAiWnid_IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E",
  "build": {"commit": "<40 hex or dev>", "profile_expires_at": "<timestamp or null>"},
  "rekey": null}
 ```
 
-- `platform` is `ios`, `ipados` or `simulator`. `sig_key` and `roster_key` are uncompressed P-256 points, base64url without padding.
+- `platform` is `ios`, `ipados`, `macos` (the Mac Catalyst build, §11) or `simulator`. A Mac's `model` is its `hw.model` identifier, such as `Mac16,10`, and its `os` the macOS version. `sig_key` and `roster_key` are uncompressed P-256 points, base64url without padding.
+- `roster_guard` names what guards the roster key (C4.4): `biometry` (Face ID, or a Mac's Touch ID), `companion` (Apple Watch approval on a Mac without Touch ID) or `user-presence` (a Mac's login password, where it can make neither). A body without it, or with `null`, reads as `biometry`, which every iPhone and iPad build declares; any other value is 400 `malformed`. Both gateways accept all three, and the roster shows the guard (C6.5). Like `key_storage`, it is the device's own word, which no attestation proves (§13.3).
 - Success is 202:
 
   ```json
@@ -927,8 +1014,8 @@ h     = SHA-256(input)
 code  = (the first 8 bytes of h as a big-endian unsigned integer) mod 1,000,000, as six digits with leading zeros
 ```
 
-- The app computes the code itself and compares it with `comparison_code`; on a difference it stops with "Pairing failed: codes differ".
-- It shows `Confirm on hera: 239 620`. The terminal shows the same code and asks John to confirm the match. That confirmation takes hera's factor again (CC-31), so no process that can type into John's terminal or read its QR code can enrol a key of its own.
+- The app computes the code itself and compares it with `comparison_code`; on a difference it stops with "Pairing failed: codes differ". It then compares `env` with its build's own gateway (C4.6), whatever the link said, and on a difference stops with the line for a link of that environment, `This code is for the development gateway.` or the production one, keeping nothing.
+- It shows `Confirm on hera: 239 620`. The terminal shows the same code and asks John to confirm the match, naming the device as it named itself, its platform and its roster key's guard, and, for a rekey that changes the guard, the guard it replaces (C4.4): `Confirm on Mac (macos, roster key: login password, was Apple Watch): 239 620 matches? [y/N]`. That confirmation takes hera's factor again (CC-31), so no process that can type into John's terminal or read its QR code can enrol a key of its own.
 - Until then the device is `pending`. The app polls `GET /v1/sync` every 2 s, which answers 403 `device_pending` with `args.awaiting`. It succeeds once the device is active.
 - A pending device not confirmed within 10 minutes of its POST is dropped.
 - Vector P1 in C12 has every input and the result, 239620.
@@ -936,15 +1023,16 @@ code  = (the first 8 bytes of h as a big-endian unsigned integer) mod 1,000,000,
 ### 6.4 A second device, and a rekey
 
 - **A second device** awaits `["terminal", "device"]`: after the terminal, an enrolled device must approve it with `roster` (`POST /v1/devices/{id}/approve`, C3.6). The app offers Approve only on a pending device whose `awaiting` is exactly `["device"]`, the terminal having confirmed it. It records that device among those it saw approved before the signed call goes, and forgets it again only when the call surely never went (hera refused it, or the key did not sign); it never reads `approved_by` for this.
-- **A rekey** after a Face ID change (§13.3) starts with `agent-inbox pair --rekey <device>` at hera, with the factor and a QR code. The device posts `POST /v1/pair` signed `<device>.sig`, with `rekey` set to its own id, `sig_key` its enrolled key, and `roster_key` the new one. The comparison code covers the new key, and the terminal confirms it as before.
+- **A rekey** after a change of the enrolment that guards the `roster` key, Face ID's, Touch ID's or a Mac's Apple Watch's (§13.3), starts with `agent-inbox pair --rekey <device>` at hera, with the factor and a QR code. The app takes that link as a rekey for as long as it keeps the change: by the alarm it raised for it, acknowledged or not, and for a Mac's Apple Watch by the change itself, which it keeps after the acknowledged alarm is pruned. The device posts `POST /v1/pair` signed `<device>.sig`, with `rekey` set to its own id, `sig_key` its enrolled key, and `roster_key` the new one. The comparison code covers the new key, and the terminal confirms it as before.
 
 ### 6.5 The Device object (roster)
 
 | Field | Type | Values |
 |---|---|---|
 | `device_id`, `name` | string | |
-| `platform` | string | `ios`, `ipados`, `simulator` |
+| `platform` | string | `ios`, `ipados`, `macos`, `simulator` |
 | `key_storage` | string | `secure-enclave`, `software` |
+| `roster_guard` | string | `biometry`, `companion`, `user-presence`, as the device declared it at its pairing or its latest rekey (C6.2); `biometry` for a device whose pairing declared none |
 | `state` | string | `pending`, `active`, `revoked` |
 | `awaiting` | [string] | `terminal`, `device`; `[]` once active |
 | `paired_at`, `revoked_at` | timestamp | |
@@ -1055,7 +1143,7 @@ Then it calls `rest_command.agent_inbox_answer`. The call goes to `https://<hera
 - **The secret** is 32 random bytes, base64url, made at setup. The gateway keeps only its SHA-256 and compares in constant time.
 - **The source device fields** (CC-35). The gateway records `watch` only when `source_device_id` equals the Watch's id recorded at setup, and `iphone` otherwise. Home Assistant does not document these fields, so slice 2's tests settle what the event carries (§16.2).
 
-**At the gateway**, checks H0 to H6 run in order, then checks 3, 5, 7 and 9 with the iPhone as the device for rate limits. A risky or protected answer needs a nonce issued for a `destructive` and `auth` button. A reply's `reply_text` is required, non-empty after sanitizing, at most 4,000 characters, and refused in a steward's answer grammar. The answer is not held.
+**At the gateway**, checks H0 to H6 run in order, then checks 3, 5, 7 and 9 with the iPhone as the device for rate limits. A risky or protected answer needs a nonce issued for a `destructive` and `auth` button. A reply's `reply_text` is required, non-empty after sanitizing, and refused in a steward's answer grammar; it follows the item's Reply rule: for a `reply` via `router-text`, one line of at most 2,000 characters (`one_line`, `text_too_long`; CC-50), and otherwise at most 4,000 characters. The answer is not held.
 
 | Outcome | Status | Body | Replacement notification sent by the gateway |
 |---|---|---|---|
@@ -1110,7 +1198,7 @@ The script reports a failure: the rate limit, a failed notify, or a call it refu
 
 ## 8. The director's and the stewards' changes (§12.3)
 
-John's answer 5: a build session writes R1 and R2 with tests, the director reviews them against its work in flight, and John gives his word before the reload. Through slice 1 the director keeps the shapes in this section stable. Each lands as its own commit.
+John's answer 5: a build session writes R1 and R2 with tests, the director reviews them against its work in flight, and John gives his word before the reload. R6 and R8 follow the same course. The director keeps the shapes in this section stable. Each lands as its own commit.
 
 ### 8.1 What the gateway reads in the router's store
 
@@ -1118,16 +1206,23 @@ The gateway opens `director/discord-qna.sqlite3` with `mode=ro`, never `immutabl
 
 | Table | Columns the gateway uses |
 |---|---|
-| `questions` | `id` (12 hex, `uuid4().hex[:12]`, `:555`); `location` (`local/<title>` or `<remote>/<title>`); `identity` (JSON: `session`, `target`, `thread`, `host`, `remote`, `pane`, and for Pi and Codex `tool` and `runtime`, `:531-540`); `snapshot` (JSON: `body`, `question`, `options` as `{"1": "<label>"}`, `selected`, `fingerprint`, and, where set, `tool`, `confirmation`, `command_permission` (`:373`) and `reply_mode: "text"` (`:319`)); `fingerprint`; `status`; `created` (REAL, Unix seconds); `reply`; `result` |
+| `questions` | `id` (12 hex, `uuid4().hex[:12]`, `:555`); `location` (`local/<title>` or `<remote>/<title>`); `identity` (JSON: `session`, `target`, `thread`, `host`, `remote`, `pane`, and for Pi and Codex `tool` and `runtime`, `:531-540`); `snapshot` (JSON: `body`, `question`, `options` as `{"1": "<label>"}`, `selected`, `fingerprint`, and, where set, `tool`, `confirmation`, `command_permission` (`:373`), `reply_mode: "text"` (`:319`), and R6's `escapes` and R8's `one_time`, below); `fingerprint`; `status`; `created` (REAL, Unix seconds); `reply`; `result` |
 | `messages` | `message` (a Discord id) → `question` |
 | `submissions` | `question`, `choice`, `enter_sent` |
+| `claims` | `question`, `at` (REAL), the time of a row's claim, which the router's own registration reads (R6 and R8); the gateway reads no row of it, and counts the table in the copy's schema (C8.7) |
 
-- **`status`** is one of `pending`, `publishing` (the scanner is posting, `:581-590`), `submitting`, `awaiting_confirmation`, `unconfirmed`, `recorded` or `resolved_elsewhere`. Only `discord_qna.py` writes them.
+- **`status`** is one of `pending`, `publishing` (the scanner is posting, `:581-590`), `submitting`, `awaiting_confirmation`, `unconfirmed`, `recorded`, `resolved_elsewhere` or `expired`. Only `discord_qna.py` writes them.
+- **`expired`** is a command dialog whose auto-deny timer could have beaten the next key: the router presses no key with 5 s or less left on the timer and types no text with 15 s or less left (C8.8), so no Enter was sent. The row is final and stays under the `reply` that claimed it, Discord's, the standing policy's or the app's, so that the same dialog asked again is a new row. That reply is credited with nothing: the gateway closes the item `resolved_elsewhere` with the reason `question_gone` and no winner, whoever the reply names, and imports no `expired` row of the policy's into the history.
+- **`submitting`** is a row claimed and not yet settled: the router is at its walk to the chosen row, and may yet end the row `expired`. Under Discord's reply or the standing policy's the gateway reads nothing from such a row: its card stays as it is, and no row of the policy's is imported into the history. The reply is credited only once the row has left `submitting`. A row that a router killed before its settle leaves `submitting` for good is credited to the reply that claimed it 120 s after the gateway first read it so, the router's own longest run, so that its card does not wait on it for ever; such a row of the policy's that has no card is never imported. An answer of the app's still `submitting` is settled as C8.2 says.
+- **`claims`** comes with R6 and R8, made by the copy's own `connect()`: a live store gains it the first time the reloaded router opens it. Until then a copy approved with it finds the table missing, which reads as drift of the stores and holds the `router` path (`router_drift`) until the first check of the stores after the reload; so the director's reload comes before the approval of such a copy.
 - **The `reply` prefix names the winner**:
   - all digits: a Discord message or interaction id, so `by: discord`;
   - `policy:claude-command-approval:<id>`: the standing Yes (`:729`), so `by: policy`;
-  - `app:<device>:<path>:<answer_id>`: R1, from the app;
+  - `app:<device>:<path>:<answer_id>`: R1, from the app, where `<path>` is `screen`, `swipe`, `keyboard`, `text` (a Reply, R6, under its `message_id`) or `chat` (a held Chat, R6 and R8, under its `message_id`);
   - `app:ha:<iphone|watch>:<answer_id>`: R1, from a notification.
+- **The snapshot's marks** (CC-47), which R6 and R8 add and from which the gateway shapes escapes (C1.2). Each derives from the options as parsed, so the fingerprint is unchanged, and each is absent where it does not apply:
+  - `escapes` (R6): `{"text": "<n>", "chat": "<n>"}`, a key for each escape row the menu shows: `text` for a Claude row labelled exactly `Type something.` and followed by the `Chat about this` row as the menu's last option, which is how Claude draws its own input row, so that an agent's option of the same label anywhere else marks none; `chat` for a Claude row labelled exactly `Chat about this` and for a Pi goal draft's row whose label begins `Continue chatting`, each the row's number as `options` keys it. The rows stay in `options`, and the gateway never serves them as options (C1.2). A Pi or Codex questionnaire marks none.
+  - `one_time` (R8): `{"yes": "<n>", "no": "<n>"}` on a `command_permission` snapshot, the numbers of the one-time Yes and of the No, the dialog's last row. A dialog that offers a persistent permission draws three rows, `1. Yes`, `2. Yes, and don't ask again …` and `3. No, and tell Claude what to do differently (esc)`, and its `options` hold only rows 1 and 3, so that the always-allow row has no key anywhere (J7's parse, `command_choices`); a two-row dialog marks `{"yes": "1", "no": "2"}`. A three-row dialog's No is stored in one of three forms, as the pane drew it when the scanner read it: `No`, a select row, or an input row that is not in focus; `No, and tell Claude what to do differently (esc)`, the fixed row, which takes no text; and `No, and tell Claude what to do differently`, an input row in focus and empty, which reads `No, <draft>` once it holds text.
 
 ### 8.2 R1: `discord_qna.answer` with `principal: "app"` (CC-37)
 
@@ -1152,23 +1247,23 @@ From a notification, `message` is `app:ha:iphone:<answer_id>` (the gateway's UUI
   - they match when the normalized labels are equal, or when the normalized snapshot label followed by one space begins the normalized `expected_label`, because the pane showed only the first line of a wrapped label.
 
   A label the sanitizer changed (a masked credential) therefore fails, and the answer is refused: it fails closed.
-- **`message`** becomes the row's `reply`. It must match `^app:(?:[0-9a-f]{12}:(?:screen|swipe|keyboard|text)|ha:(?:iphone|watch)):<uuid>$`.
+- **`message`** becomes the row's `reply`. It must match `^app:(?:[0-9a-f]{12}:(?:screen|swipe|keyboard|text|chat)|ha:(?:iphone|watch)):<uuid>$`; the paths `text` and `chat` are R6's and R8's (C8.8).
 - **`signature`** is one of the two shapes, at most 4 KiB serialized. R1 writes it to `task-log.md`, verbatim, and does not verify it.
 
 **What R1 does**, in order; the Discord path and the policy path stay as they are:
 1. With `principal` absent, today's path runs unchanged.
 2. Shapes: `question_id` `^[0-9a-f]{12}$`, `text` `^[1-9][0-9]?$`, `expected_label` 1 to 500 characters, `message` and `signature` as above. Otherwise refused, `bad_request`.
 3. The row by id, `SELECT * FROM questions WHERE id=?`, as the policy path does (`:711-712`), with no join on `messages`, so a card Discord never took can be answered. None: `not_found`.
-4. **Replay.** When the row's `reply` equals `message`, it returns the stored outcome with `replayed: true`, and touches nothing.
+4. **Replay.** When the row's `reply` equals `message`, it returns the stored outcome with `replayed: true`, and touches nothing. A replay of an answer whose row is `expired` is `refused`, `not_pending`, with `row_status` `expired` and the answer's own `message` as `winner`.
 5. `publishing`: refused, `publishing`, nothing written. The gateway calls again once it reads `pending`, which is safe because no key was pressed (P-F3).
 6. Any other status but `pending`: refused, `not_pending`, with `row_status` and `winner` (the row's `reply`).
 7. `text` must be one of the snapshot's numbers and not a `CUSTOM_CHOICE` label (`:730-736`): `invalid_choice`, `custom_choice`.
 8. `snapshot["options"][text]` must match `expected_label` by the rule above: else `label_mismatch`.
 9. `Live.validate()` (`:461-487`). A `ValueError` or `RuntimeError` gives `session_changed`, with no write.
-10. The fingerprint check, as today (`:739-743`), which marks the row `resolved_elsewhere`: `changed`.
+10. The fingerprint check, as today (`:739-743`), which marks the row `resolved_elsewhere`: `changed`. With R8, a `one_time` dialog whose No row holds a draft that this call did not type is `changed` the same way, for every op: the dialog is being answered at the pane, and Enter on that row would send the draft as John's (C8.8).
 11. The claim, as today (`:747-751`). When no row changed, it re-reads: its own `reply` means a replay; another's means `claimed`, with `winner`.
 12. The keys, Enter and confirmation, unchanged (`:753-793`).
-13. `main()` writes the task-log line and runs `sync_statuses()`, as today (`:803-818`), so Discord's card follows the app's answer.
+13. `main()` writes the task-log line and runs `sync_statuses()`, as today (`:803-818`), so Discord's card follows the app's answer. With R6 and R8 the sync is bounded to 60 s from the call's start, so that it never holds the call past the gateway's 90 s once the keys went; a card not edited by then follows at the scanner's next pass.
 
 **Stdout:**
 
@@ -1183,16 +1278,18 @@ From a notification, `message` is `app:ha:iphone:<answer_id>` (the gateway's UUI
 | `recorded` | `null` | `recorded`; `answered` |
 | `awaiting_confirmation` | `null` | `awaiting_confirmation`; it watches the row, and after 2 minutes unsettled it becomes `uncertain` |
 | `unconfirmed` | `null` | `unconfirmed`; `uncertain`, never retried |
+| `expired` | `null` | `refused`, code `not_sent`, "Not sent"; the item closes `resolved_elsewhere`, reason `question_gone`; never retried, never counted toward pausing the session's answers (§13.9) |
 | `submitting` | `in_flight` (replay only) | as the row settles |
 | `refused` | `publishing` | wait up to 60 s for the row to read `pending`, then call once more; otherwise `refused`, "Not sent" |
-| `refused` | `not_pending`, `claimed` | `refused`, with the winner; the item follows the row |
+| `refused` | `not_pending`, `claimed` | `refused`, with the winner; the item follows the row. When the row reads `expired`, nobody answered: `refused`, "Not sent", with no winner and uncounted, and for a replay of the answer's own expired row the item closes as for `expired` |
 | `refused` | `changed` | `refused`: "That question changed or was answered locally. No input sent." |
 | `refused` | `session_changed` | `refused`; the item marked `rereading` |
 | `refused` | `label_mismatch` | `refused`: "Labels differ: answer in the pane"; the item takes `needs_pane` |
 | `refused` | `invalid_choice`, `custom_choice`, `bad_request`, `not_found` | `refused`, and an alarm in the gateway's log: these mean a bug |
-| `error` | `routing_failed` | settle from the row: its `reply` ours and `submitting` means `uncertain` after 90 s; `pending` means `refused`, "Not sent" |
+| `error` | `routing_failed` | settle from the row: its `reply` ours and `submitting` means `uncertain` after 90 s; `pending` means `refused`, "Not sent"; `expired` means `refused`, "Not sent", the item closed as for `expired` when its `reply` is ours, and following the row otherwise |
 
 - Exit status 0 whenever stdout holds the JSON. Anything else, or a timeout, is `error`, and the gateway settles it from the row in the same way. The gateway never retries a call that may have pressed a key.
+- An `expired` answer is settled the same way wherever the gateway meets it: from R1's stdout, from the row after a call that told nothing, by the engine's reading of the row at a later tick, and at a start for a card left `sending`. John's answer reads "Not sent", and the card leaves the stream as `Question gone`, since Claude's own timer denies the dialog within seconds.
 - A stdout of `{"handled": false}`, which R1 never answers to the app's payload and a copy approved before R1 landed does, finding no row by the Discord reference that the payload lacks and so pressing nothing, refuses the answer `not_sent` with C11.1's `needs_pane` line, no row read; the call's record names the reason `copy_lacks_r1`, and the gateway's log `router.copy_lacks_r1`.
 - **The task-log line** keeps its prefix, so the director's tools read one stream:
   `\nDiscord Q&A: {"at": <float>, "principal": "app", "question_id": "...", "reference": null, "reply": "<message>", "result": "<response>", "status": "...", "signature": {...}}\n`
@@ -1288,9 +1385,11 @@ It sits beside the existing receipt, `applied <q-id> <letter> at <HH:MM>Z` (`:33
 - The steward's matched reply (§7.5), against `^applied ([a-z0-9-]+-[0-9]+) ([A-Z]|drop) at ([0-2][0-9]:[0-5][0-9])Z$` and `^closed ([a-z0-9-]+-[0-9]+) (D-[0-9]+), nothing applied$`.
 - DECISIONS.md lines `D-<n> <UTC> <q-id> <letter> <option text> | by: <who> | post: <id> | mail: <id>` (`:390`). John's are both `by: John, in my session (pane or Discord, not distinguishable)`, the old label, and `by: John, in my session (pane, Discord or app, not distinguishable)`. `by: steward default` is a default, and `by: <worker>, asserted` a worker's.
 
-### 8.6 What the gateway types to a steward (§6.4, §7.4)
+### 8.6 What the gateway types into a session: the direct route (§6.4, §7.4)
 
-By the conductor route, one message at a time (the send below), in the grammar of `steward/CLAUDE.md:296-319`:
+The gateway's direct route, which C1.2 and C2.2 name `conductor` after the conductors and stewards it first served, carries the chat of every session of the catalog, hera's and the remotes', that the director has not bound to a discussion (§7.4 step 6; CC-45). It types John's messages, a No, then chat's text where the router did not type it (C3.3), and Send again's text (C3.4), and to a steward the lines of its grammar.
+
+To a steward, one message at a time (the send below), in the grammar of `steward/CLAUDE.md:296-319`:
 
 | Operation | Text typed |
 |---|---|
@@ -1300,7 +1399,9 @@ By the conductor route, one message at a time (the send below), in the grammar o
 | digest | `digest` |
 | undo | `D-<n> undo` |
 
-**The send**, for a steward and a conductor alike: `agent-deck session send --json --no-tag --message-file - --no-wait --require-input-prompt -- <session id>`, the text on stdin, with `remote <name>` after `agent-deck` for a remote's session (§7.4 step 7), and `--` before the id (SEC-10). `--no-wait` types the text at once, as the director's worker sends, and `--require-input-prompt` refuses before anything is typed when the session shows no input prompt. The text counts as sent only when agent-deck exits 0 and its reply says `success: true`, `submitted: true` and `tagged: false`, since a tagged line counts as a peer's. It is Not sent only on positive evidence that nothing was typed, as agent-deck's own queue worker reads its refusals: an error reply, `success: false`, whose `delivery` is `composer_blocked`, `target_busy` or `acceptance_refused`, which agent-deck gives before its first batch of keys; a `menu_open` refusal whose error ends `no keys typed`; an exit of 2 with agent-deck's error on stdout, naming its code and no `delivery`, as for a session it cannot find; and an agent-deck that could not be started. Any other outcome is uncertain: a tagged line, a `delivery` of `queued`, `delivered`, `typed_not_submitted`, `pane_gone` or `line_too_long`, any other `menu_open`, a value the gateway does not know, an exit of 2 with no reply, a crash, a timeout. Of the reply the gateway reads only `success`, `submitted`, `tagged`, `delivery`, `error` and `code`. Nothing is sent again.
+**The send**, for every session alike, one send at a time to each session, under the lock that every executor shares: `agent-deck session send --json --no-tag --message-file - --no-wait --require-input-prompt -- <session id>`, the text on stdin, and for a remote's session `agent-deck remote <name> session send --json --no-tag --message-file - --no-wait --require-input-prompt -- <session id>`, `<name>` the remote that lists it (§7.4 step 7), with `--` before the id (SEC-10). Before agent-deck is called, the session is read again in the catalog, which must list it, on the host the chat was accepted for, neither stopped nor in error, and for a conductor's or a steward's chat as that conductor's own session; its identity is taken through the launcher's `identity` and a transcript baseline through its `transcript` (`snapshot`), both kept with the send. A session that the catalog shows stopped takes nothing, and the message is `session_stopped` (`Session stopped {time}; your message was not sent`); one that fails any other of these takes nothing, `held_unsent`, and the message reads C11.4's first `held_unsent` line, `Held: the session changed; nothing sent`. `--no-wait` types the text at once, as the director's worker sends, and `--require-input-prompt` refuses before anything is typed when no input prompt shows, with one exception that agent-deck 1.16.38 makes: a Claude session whose turn is running and whose composer is empty takes the text, since Claude queues a submitted line for the end of its turn (`busyInputCapabilities`, `busyComposerRefusal`). The text counts as sent when agent-deck exits 0 and its reply says `success: true`, `tagged: false` and either `submitted: true` or `delivery: queued`, since a tagged line counts as a peer's; a `queued` send is `sent` with the line `Queued; the session is working` (C11.4), and its reply is polled from the baseline as any sent message's. It is Not sent only on positive evidence that nothing was typed, as agent-deck's own queue worker reads its refusals: an error reply, `success: false`, whose `delivery` is `composer_blocked`, `target_busy` or `acceptance_refused`, which agent-deck gives before its first batch of keys; a `menu_open` refusal whose error ends `no keys typed`; an exit of 2 with agent-deck's error on stdout, naming its code and no `delivery`, as for a session it cannot find; and an agent-deck that could not be started. Any other outcome is uncertain: a tagged line, a `delivery` of `delivered`, `typed_not_submitted`, `pane_gone` or `line_too_long`, any other `menu_open`, a value the gateway does not know, an exit of 2 with no reply, a crash, a timeout. Of the reply the gateway reads only `success`, `submitted`, `tagged`, `delivery`, `error` and `code`. Nothing is sent again.
+
+**What a message reads when nothing was typed** (C2.2, C11.4). agent-deck's refusals before its first batch of keys leave the message `held_unsent`, with Send again, and its line follows what each says (`cmd/agent-deck/session_send_prompt_guard.go`, `refusal`; `session_cmd.go`, the `delivery` constants). A `menu_open` refusal whose error ends `no keys typed` (a picker or a permission dialog holds the keyboard) reads `Not sent: a menu or a draft is open in the session`. A `composer_blocked` refusal whose error ends `input prompt unavailable; no keys typed` (no input prompt shows: the session is working, as a busy Codex, Pi or shell session is) reads `Not sent: the session is working`. Any other `composer_blocked` (a draft in the composer, `composer is occupied or unreadable; existing draft preserved`, or a composer that cannot be read) reads `Not sent: a menu or a draft is open in the session`. `target_busy` (another send held agent-deck's send lock for that session) and `acceptance_refused` (a Codex turn's acceptance could not be established) read `Not sent: the session is working`. The gateway reads `error` for `composer_blocked` as it does for `menu_open`, and nothing else of it. An exit of 2 that names a code and no `delivery`, and an agent-deck that could not be started, leave the message `refused`, `Not sent`. Send again (C3.4) is John's act; the gateway never sends a refused text again by itself.
 
 **The grammar check on chat text to a steward**, case-insensitive, failing closed:
 - Text matching `^\s*[a-z0-9-]+-[0-9]+\s+(?:[a-z](?:\s.*)?|more|drop)\s*$`, `^\s*digest\s*$` or `^\s*rate\s+(?:[a-z0-9-]+-[0-9]+|d-[0-9]+)\s+(?:useful|noise)\s*$` gets 422 `use_answer_bar`, and so does text that a reader may take for such an answer: a q-id and its letter, `more` or `drop` with any run of characters that are neither letters nor digits between them and after the word (`nix-4: a`, `nix-4 (a)`, `nix-4 A, please`, `**nix-4** a`), `digest` with punctuation after it, and a `rate` line with any run of characters that are neither letters nor digits between its words and only such a run after them (`rate **nix-4** useful`, ``rate `D-3` noise``, `rate nix-4 useful.`).
@@ -1308,27 +1409,104 @@ By the conductor route, one message at a time (the send below), in the grammar o
 - The control check and the answer patterns are matched against each line of the text, not only the first: as it stands, past the marks it may begin with (a list's, a quote's, a heading's, emphasis, an opening quotation mark or bracket) and without the emphasis, quotation mark or bracket that closes it (`“nix-4 a”`, `(nix-4 a)`, `"pause"`), and past an addressee that may begin it (`<name>:` or `@name`, as the bridge reads a conductor's name).
 - Anything else goes as an instruction.
 
-### 8.7 Running R1 and R2 from the approved copy (§12.1; CC-39)
+### 8.7 Running R1, R2, R6 and R8 from the approved copy (§12.1; CC-39)
 
-The gateway runs a copy of the six modules taken from git objects at the commit John approved, under the conductor venv. Each module finds its data beside itself: `discord_qna.py:18-19`, `direct_threads.py:17-18`, `monitor_sessions.py:30-32`. So the launcher imports the copy and repoints only the data constants at the live director directory, leaving every `ROOT` and `CWD` (code) at the copy:
+The gateway runs a copy of the six modules taken from git objects at the commit John approved, under the conductor venv: `discord_qna.py`, `notify_discord.py`, `direct_threads.py`, `thread_transcript.py`, `monitor_sessions.py` and `pi_goal_context.py`, and with them `command_judge.py` and `turn_reader.py` wherever the approved commit holds them, since J7's `discord_qna.py` imports the first and A15's `monitor_sessions.py` the second. The hashes cover every file of the copy, and a review's `files` lists them all (C3.2). Each module finds its data beside itself: `discord_qna.py:18-19`, `direct_threads.py:17-18`, `monitor_sessions.py:30-32`. So the launcher imports the copy and repoints only the data constants at the live director directory, leaving every `ROOT` and `CWD` (code) at the copy:
 
 | Constant | Live path |
 |---|---|
 | `monitor_sessions.STATE`, `monitor_sessions.LOG` | `director/state.json`, `director/task-log.md` |
 | `discord_qna.DB`, `discord_qna.TASK_LOG` (R1's new constant) | `director/discord-qna.sqlite3`, `director/task-log.md` |
 | `direct_threads.DB` | `director/direct-threads.sqlite3` |
+| `command_judge.JUDGMENT_LOG`, where the copy holds `command_judge.py` (J7's, `command_judge.py:52`, which `record()` appends to) | `director/command-judgments.log` |
 
-The launcher's command lines:
+The launcher's command lines, one per subcommand:
 
 ```
-<conductor>/venv/bin/python3 -I -B <gateway>/launcher.py --code <copy>/director --data <conductor>/director router
-<conductor>/venv/bin/python3 -I -B <gateway>/launcher.py --code <copy>/director --data <conductor>/director discussion-submit
+<conductor>/venv/bin/python3 -I -B <gateway>/launcher.py --code <copy>/director --data <conductor>/director <subcommand>
 ```
 
-- The launcher puts `--code` first on `sys.path`, imports `monitor_sessions`, `discord_qna` and `direct_threads`, sets the constants, and calls `discord_qna.main()` or `direct_threads.submit_main()`. A copy whose `direct_threads` has no `submit_main`, approved before R2 landed, ends `discussion-submit` with exit 4, nothing on stdout and stdin unread; the gateway refuses the message Not sent, no turn looked for, the call's record naming the reason `copy_lacks_r2` and its log `discussion.copy_lacks_r2`.
+Each subcommand takes at most one JSON object on stdin and writes one on stdout:
+
+| Subcommand | Where | What it runs, and what it prints |
+|---|---|---|
+| `router` | everywhere | R1, R6 and R8: `discord_qna.main()` (C8.2, C8.8) |
+| `discussion-submit` | everywhere | R2: `direct_threads.submit_main()` (C8.4) |
+| `transcript` | everywhere | stdin `{"identity", "request"}`: `direct_threads.transcript(identity, request)`, the `snapshot`, `poll`, `question` and `reply` ops of `thread_transcript.py`; a ValueError gives `{"outcome": "held", "reason": <its first 300 characters>}` |
+| `identity` | everywhere | stdin `{"where", "session"}`, `session` naming the session by its row's `id`: `direct_threads.identity_for(where, row)`, `row` the session's whole row as agent-deck lists it now, hera's or the remote's; a session the listing lacks, or a listing that fails, ends it with no stdout |
+| `schema` | everywhere | the tables and columns of both stores as the copy's own `connect()` makes them, in scratch stores |
+| `probe` | everywhere, read-only | the data constants as pointed, and the router store's question ids |
+| `capabilities` | everywhere, read-only | which of R1, R2, R6 and R8 the copy carries, by its markers (C8.9): `{"r1": <bool>, "r2": <bool>, "r6": <bool>, "r8": <bool>, "no_then_chat": <bool>}`, `r8` for R8's one-time answers and `no_then_chat` for its `no-then-chat` op; it reads no store |
+| `init-stores` | development only | both stores made, empty, by the copy's own `connect()` |
+| `dev-register` | development only | stdin `{"where", "session", "text", "question"}`: the copy's `discord_qna.register`, called as the scanner calls it; `{"question_id"}`, `null` when it registered none |
+| `dev-bind` | development only | stdin `{"where", "identity", "context", "request"}`: the copy's `direct_threads.save`, the discussion then marked `active` with no thread; `{"discussion_id"}` |
+| `dev-scan` | development only | the scanner's stand-in, one pass: stdin `{"questions": [{"where", "session", "text", "question", "kind"}], "sessions": {<where>: <id>}}`, `kind` C1.2's page kind and `sessions` every session the pass monitors, asking or not, each `where` with its agent-deck id; each question whose `kind` is `question` is offered to the copy's `discord_qna.register` as the scanner offers it; then `monitor_sessions.STATE` is read, its `last_full_monitor_pass` key replaced with the pass and every other key kept, and the whole file written by a temporary file and a rename. The pass is written as the scanner writes one and as `readers.scanstate` reads it (§8.2): its `timestamp` and `completed_at`, the second in a later second than the registration of any question the copy registered, at most a second on, as the scanner's pass runs on after it registers, so that the pass which registers a permission dialog is one that completed after its row was made (§4.3 rows 6 to 8); `local` among its hosts and no host failed; `session_ids` mapping the `where` of every monitored session, asking or not, to its agent-deck id, `sessions`' and each question's own, so that C10.1's `hosts_ok` and the locations a pass read with no question there are in development what they are in production; and one entry per question in its section: a `question` in `questions` as `{"where", "question"}`, with `question_id` for a registered one; a `stall` in `stalled_sessions` as `{"where"}`; a `steward` in `steward_alerts` as `{"where", "kind": "steward", "detail"}`, its detail the given `question`; an `error` in `errors` as `{"where", "error"}`, its error the given `question`. It prints `{"question_ids": [<id or null>, …], "at": <timestamp>}`. A `kind` that is none of these, `sessions` that are no such map, or a STATE that is no JSON object ends it, exit 1, with nothing on stdout and STATE as it was |
+| `dev-tick` | development only | the discussion worker's stand-in: the copy's `direct_threads.tick()` once; `{}` |
+
+- The development subcommands are refused, exit 3 with nothing on stdout and nothing of the copy imported, for a `--data` inside the live conductor, `~/.local/share/agent-deck/conductor` by whatever name. They run only under the development gateway's launch environment, whose `PATH` reaches agent-deck's development stand-in first and whose tmux variables name the fixture fleet's own server, so that no key reaches a live session; a loop of the development fleet's own runs `dev-scan` and `dev-tick`, every 60 s and every 5 s, and the production gateway has no scan or tick of its own (§7.4 step 3).
+- The launcher puts `--code` first on `sys.path`, imports `monitor_sessions`, `discord_qna` and `direct_threads`, and `command_judge` where the copy holds it, sets the constants (`point_data_at`), and calls the subcommand's function, `discord_qna.main()` or `direct_threads.submit_main()` among them. A copy whose `direct_threads` has no `submit_main`, approved before R2 landed, ends `discussion-submit` with exit 4, nothing on stdout and stdin unread; the gateway refuses the message Not sent, no turn looked for, the call's record naming the reason `copy_lacks_r2` and its log `discussion.copy_lacks_r2`.
 - It writes no bytecode into the copy: `-B`, and `sys.dont_write_bytecode` set before it imports the copy, so that nothing stands beside the copy's files but what the approved commit's hashes cover, and no cached `.pyc` is imported in place of a source the hashes checked.
-- R1 and R2 must derive no data path from `ROOT` or `CWD` anywhere else on these paths. The code they read beside themselves stays the copy's: `pi_goal_context.py` (`discord_qna.py:505`) and `thread_transcript.py` (`direct_threads.py:61`).
+- R1, R2, R6 and R8 must derive no data path from `ROOT` or `CWD` anywhere else on these paths. The code they read beside themselves stays the copy's: `pi_goal_context.py` (`discord_qna.py:505`) and `thread_transcript.py` (`direct_threads.py:61`).
 - The test of §18 proves that the copy and the live scanner read and write one store.
+
+### 8.8 R6 and R8: text, chat and one-time answers on R1's path (§6.9, §4.3 rows 7 and 8; CC-47)
+
+R6 and R8 extend R1's app path in `discord_qna.answer_app`, called by the same `router` subcommand under the same 90 s timeout, with one JSON object on stdin and one on stdout. The policy path stays as it is, and the Discord path but for one refusal: on a three-row dialog whose stored No reads exactly `No`, Discord's `3` is refused before any key (`This No may need text typed at the session, which this path cannot check; answer it in the session or the app. No input sent.`), since that path's reader cannot tell an input row from a select row (C8.1).
+
+**Stdin** adds two keys to C8.2's:
+- `op`: `answer` (R1's, and the meaning of a missing `op`), `text` (R6, a Reply), `chat` (R6, Chat on a menu) or `no-then-chat` (R8, Chat on a permission dialog).
+- `body`: John's text for `text` and `no-then-chat`, the gateway's sanitized text, one line of 1 to 2,000 characters with no line break, tab or other control character, no space at either end and no two spaces in a row: the gateway trims the text's ends and makes each run of spaces one before the hold (C3.3), and the receipt and the history show the text so sent; `null` for `answer` and `chat`. A `body` that would draw exactly as its field does when empty has not its shape either: `Type something.` for `text`, and for `no-then-chat` the No row's placeholder words, `and tell Claude what to do differently`, with ` (esc)` after them or without. The router refuses it `bad_request`, as it refuses a lone surrogate; the gateway refuses such a text at the call, 422 `placeholder_text` (C3.3), so that none reaches the router.
+
+R1's step 2 checks both: an `op` that the copy's `APP_OPS` does not hold (The markers, below), an explicit `null` among them, or a non-null `body` with `answer` or `chat`, is `bad_request`.
+
+`text` is the number of the row the op chooses, as for an answer, and `expected_label` that row's label exactly as the snapshot's `options` hold it, which R1's label rule compares (C8.2). `message` is `app:<device>:text:<message_id>` for `text`, and `app:<device>:chat:<message_id>` for `chat` and `no-then-chat`, the `message_id` of the Reply or of the held Chat (C3.3).
+
+```json
+{"principal": "app", "op": "text", "question_id": "2b3b5c56de32", "text": "4", "expected_label": "Type something.",
+ "body": "Rename the columns only; keep the index as it is.",
+ "message": "app:7c1e2b9a40d3:text:8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f", "signature": {…}}
+{"principal": "app", "op": "chat", "question_id": "2b3b5c56de32", "text": "5", "expected_label": "Chat about this",
+ "body": null, "message": "app:7c1e2b9a40d3:chat:5a9c2e7b-3d1f-4a6e-8b0c-9d2e4f6a8b1c", "signature": {…}}
+{"principal": "app", "op": "no-then-chat", "question_id": "4e7a1c9b0d2f", "text": "3",
+ "expected_label": "No, and tell Claude what to do differently (esc)",
+ "body": "Run only the fast tests: pytest -q -m 'not slow'.",
+ "message": "app:7c1e2b9a40d3:chat:5a9c2e7b-3d1f-4a6e-8b0c-9d2e4f6a8b1c", "signature": {…}}
+```
+
+**What each op does.** R1's steps 1 to 6 and 9 to 11 run for every op unchanged: the shapes, the row, the replay, `publishing`, `pending`, `Live.validate()`, the fingerprint and the claim. Steps 7 and 8 and the keys differ:
+- **`answer`**, on a `command_permission` snapshot that marks `one_time` (R8): `text` must be `one_time.yes` or `one_time.no`, else `invalid_choice`, and an `expected_label` of the always-allow row, one that, normalized as C8.2 normalizes a label, begins `Yes, and don't ask again`, as every label of J7's `PERSISTENT_CHOICE` does, is refused `always_allow` before any key. The arrows from one row to the next re-read the pane before each key, as R1's `_submit` does, with J7's countdown guard, so that moving from Yes to No passes row 2 one read at a time. Enter goes only when the last read shows the selection on the chosen row and that row's label is no always-allow row's by the same rule; otherwise no Enter, and the status is `unconfirmed`. On any other snapshot, `answer` is R1's.
+- **`text`** (R6): the snapshot's `escapes.text` must equal `text` and its label `expected_label`, else `no_text_path`; `body` must have its shape, else `bad_request`. After the claim, the router moves to that row, re-reading the pane before each key, types `body` literally (`send-keys -l`), and re-reads the row: its draft must show `body`, the two equal once every space is removed from both, so that a field which wraps the text at a space or inside a word verifies at any pane width, and no other difference does. A verified draft gets Enter, and the outcome is R1's: `recorded`, `awaiting_confirmation` or `unconfirmed`. A draft that does not verify gets no Enter and no `submissions` row: that row, whose `question` is its primary key, is written only after the draft verifies, just before Enter. Nothing is entered, and nothing is tried again. The router clears the draft with one key (`C-u`), sent only after a read that proves the same form with the selection on the row it typed into, and only while that row holds text. When the field then reads empty, the status is `refused` with `draft_mismatch`, and the row goes back to `pending` by `UPDATE questions SET status='pending', reply=NULL, result=NULL WHERE id=? AND reply=? AND status='submitting'`, with its own `message`, so that the question can still be answered. The spent `message` is recorded in the task log, and the gateway never sends it again (C3.1: a new Reply has a new `message_id`). When no read proves the form, the key fails or the field cannot be read empty, no further key goes: the status is `unconfirmed` with `draft_mismatch`, and the row is left `unconfirmed`.
+- **`chat`** (R6): the snapshot's `escapes.chat` must equal `text` and its label `expected_label`, else `no_text_path`. After the claim, the router moves to that row, re-reading before each key, and presses Enter; the outcome is R1's. Nothing is bound: the conversation goes on in the session's chat by the gateway's direct route (C3.3).
+- **`no-then-chat`** (R8): the snapshot must be `command_permission` with `one_time`, and `text` must be `one_time.no`, else `invalid_choice`; `expected_label` as for `answer`, `always_allow` included; `body` must have its shape, else `bad_request`. After the claim the router moves to the No row under `answer`'s guard. The router decides at each call, from its own reads, whether the dialog takes text on that row: the row is an input row when it read exactly `No` while the selection was elsewhere and reads `No, and tell Claude what to do differently` once in focus (C8.1). There the router types `body` and verifies it as `text` does, `draft_mismatch` included, then presses Enter, and `body_typed` is `true`. On any other No row it presses Enter with nothing typed, a plain No, and `body_typed` is `false`: the gateway then sends `body` by the direct route (C3.3).
+
+**Stdout** is C8.2's with two keys added: `op`, the request's when it is one of the four, `answer` when the request had none and `null` for any other, and `body_typed`, `true` or `false` for `no-then-chat`, and `null` for the other ops, for a replay, and for `routing_failed`. The task-log line adds `"op"` beside `"principal"`, and never `body`. The gateway reads `body_typed` only as a boolean and only for `no-then-chat`, anything else as unknown. It takes a reply whose `op` is not the one it sent, a missing `op` reading as `answer`, as from a copy that ignores `op`, as a call that told nothing (C8.2's `error` row, settled from the row), recording the call's reason `op_mismatch` and logging `router.bug`. None of `no_text_path`, `draft_mismatch` and `always_allow` counts toward pausing the session's answers (§13.9).
+
+**A dialog about to expire** (C8.1). Every key of `answer`, `text` and `no-then-chat` on a `command_permission` snapshot goes under the countdown guard. A `no-then-chat` whose dialog shows 15 s or less on its timer before `body` would be typed is `expired` with nothing typed; one whose timer runs down after the typing gets no Enter and no clearing key, the draft left for Claude's own deny. Either way `status` is `expired`, `reason` `null` and `body_typed` `false`, and the gateway settles it as C8.2's `expired` row: the receipt `refused`, `not_sent`, the item closed `resolved_elsewhere`, `question_gone`. No message of John's is written and nothing goes by the direct route; his text stays on the item's answer, and the app puts it back in its sheet as after any refused receipt. The session's chat takes his messages again as soon as the item has closed (C3.3).
+
+**John's text stays off the row, the log and Discord** (C1.6, SEC-13, §7.4 rule 5). No part of `body` is written to the row's `result`, to `task-log.md`, to stdout's `response`, or to anything that `sync_statuses()` posts: for `text`, `chat` and `no-then-chat`, `response` and `result` are fixed text that names the row and its number only (`Q:<id>: typed reply in <n>. …`, `Q:<id>: chose <n>. …`), and the row's `snapshot` and `reply` hold no `body` either.
+
+| `status` | `reason` | Receipt (`state`, `code`) | Item (`state`, `reason`) and mark |
+|---|---|---|---|
+| as C8.2 | as C8.2 | as C8.2 | as C8.2; `recorded` closes the item `answered`, reason `answered_text` for `text` and `answered_chat` for `chat` and `no-then-chat` (C1.5) |
+| `refused` | `no_text_path` (the form no longer offers that row) | `refused`, code `changed` (C11.2's line) | `refused`, reason `refused`; `marks.rereading` true; logged `router.bug` |
+| `refused` | `draft_mismatch` | `refused`, code `draft_mismatch` (`Not sent: the typed text did not match; nothing entered`) | back to `open` in its run, reason `null`, since its row is `pending` again |
+| `unconfirmed` | `draft_mismatch` | `unconfirmed`, no code (C11.2's `⚠ Unconfirmed: check the pane`) | `uncertain`, never retried |
+| `refused` | `always_allow` | `refused`, code `not_sent` (`Not sent`) | `refused`, reason `refused`; an alarm in the gateway's log (`router.bug`): the gateway never serves that row |
+
+**A Reply or a held Chat settled from the row.** Wherever the gateway settles a Reply or a held Chat from the router's row rather than from R6's or R8's stdout (withdrawal's rule 1, the settle at a start, a call that told nothing), the item closes with the reason of the answer's `path`: `text` gives `answered_text`, and `chat` gives `answered_chat`, its second text, `Answered {key}, then chat`, for a `no-then-chat`, `{key}` the No's option key; never `answered` with the escape row's number. The key is the number of the row that the router chose: the `text` of the payload it was sent, made from the row read when the hold fell due, and at a settle from the row the option that the row keyed; where neither names one, the reason reads `Continued in the chat`. The router keeps a `no-then-chat`'s `body_typed` with its row: from its unsettled line on, the row's `result` holds the words `with typed text` exactly when R8 typed `body` into the dialog and pressed Enter. A `no-then-chat` so settled `recorded` takes `body_typed` `true` from such a row of its own `message`; any other has no `body_typed` the gateway can tell, and John's message is written `held_uncertain`, never `held_unsent`, and never sent again by the gateway itself (C3.3).
+
+**The markers.** The copy's `discord_qna` defines `APP_OPS`, a tuple of the op names its `answer_app` takes: `("answer", "text", "chat")` with R6, and `"no-then-chat"` added by R8's own later commit, once the director's capture of the No row confirms its drawing. A copy with no `APP_OPS` takes `answer` alone. The gateway sends an op only to a copy whose `APP_OPS` holds it (C8.9). R8's one-time answers, a `one_time` dialog's Yes and No by op `answer`, are marked apart, by `discord_qna.APP_ONE_TIME` being `True`, so that a copy may carry them without `no-then-chat`, as the director's landing candidate does.
+
+### 8.9 What the approved copy carries (§12.1; CC-48)
+
+The gateway learns which of R1, R2, R6 and R8 the approved copy carries from markers in the copy, by the launcher's `capabilities` (C8.7), never from its commit's message or its date:
+- `r1`: `discord_qna` defines `app_main`;
+- `r2`: `direct_threads` defines `submit_main`;
+- `r6`: `discord_qna.APP_OPS` holds `text` and `chat`;
+- `r8`: `discord_qna.APP_ONE_TIME` is `True`, R8's one-time answers: a `one_time` dialog's one-time Yes and No served as options and answered by op `answer` (C1.2);
+- `no_then_chat`: `discord_qna.APP_OPS` holds `no-then-chat`, R8's Chat on a permission dialog (C1.2's `chat` via `no-then-chat`, C8.8).
+
+It reads them when a copy is approved and at each start, keeps them with the approved commit, and shows them in the health snapshot (C10.1). A copy whose capabilities cannot be read carries none, so that the gateway fails closed: a read that failed, the launcher not started, timed out, exiting otherwise than 0, or printing anything but the object of these five booleans, is recorded as none and marked unread in the copy's record (`capabilities_unread`), and the gateway makes it again, no more often than once a minute, until one read succeeds for the approved commit, so that a launcher's passing failure at a start or at an approval does not hold every card in the pane until the next start. A read that found no marker is a reading, and is not made again. A record kept under other keys than these five, as one kept before `no_then_chat` was a marker of its own, carries none too, until the next start reads the copy again. The escapes of C1.2 follow them: a card whose route the copy lacks keeps `Needs the pane for now`, and its permission dialog keeps `marks.needs_pane`. With `r1` false, every `qna:` card's options are disabled with `Needs the pane for now`, and the card is marked `needs_pane`. With `r2` false, a chat whose route is `discussion` takes no text (422 `needs_pane`). The call-time checks stay as they are behind these: C8.2's `copy_lacks_r1` and C8.7's exit 4 for R2.
 
 ## 9. Refresh and builds (§14.3, §14.4; CC-41, CC-42)
 
@@ -1390,7 +1568,7 @@ A failure raises `pipe:refresh-failed:<n>`: `Refresh failed on hera: {cause} · 
 ### 9.4 What the app reports (CC-42)
 
 - **The commit.** The build embeds the commit it was built from in `Info.plist`, under the key `AIBuildCommit` (40 hex). The script passes it, and a Simulator or development build says `dev`. The app reports it as `build=` on every sync.
-- **The expiry.** The app reads `ExpirationDate` from its own `embedded.mobileprovision` and reports it as `profile_expires=`.
+- **The expiry.** The app reads `ExpirationDate` from its own `embedded.mobileprovision` and reports it as `profile_expires=`. A Mac build reads it from `Contents/embedded.provisionprofile`, the same envelope, and leaves `profile_expires=` out when it holds no profile, as the Simulator does.
 - **The check.** The gateway compares the commit with the approved commits in its audit chain. One that matches none raises `pipe:build-unapproved:<n>`: `Installed build matches no approved commit`. The notice's `context` (C1.1) names the device and the build it reports, `{name} reports build {commit}`, and its `notice_action` is `review-builds`, as the refresh notice's is.
 
 ## 10. Health and the freshness line (§5.3, §12.10; CC-43)
@@ -1407,7 +1585,8 @@ It rides in every sync and in `health` stream frames:
   "hosts": [{"host": "clio", "reachable": false, "since": "<timestamp>", "open_items": 11, "blocking_items": 9}],
   "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok"},
   "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
-  "router_copy": {"commit": "<40 hex>", "approved_at": "<timestamp>", "commits_since": 3, "files_changed": 2, "drift": false},
+  "router_copy": {"commit": "<40 hex>", "approved_at": "<timestamp>", "commits_since": 3, "files_changed": 2, "drift": false,
+                  "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true}},
   "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"},
   "executors": {"router": 0, "discussion": 0, "conductor": 0},
   "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "<40 hex>", "profile_expires_at": "<timestamp>", "approved": true,
@@ -1421,7 +1600,8 @@ It rides in every sync and in `health` stream frames:
 | `scanner.silent_s` | the seconds since the last pass completed, in whole minutes (a multiple of 60, rounded down), so that the stream's `health` frame (C2.4) follows it once a minute, not every second; `null` before any pass |
 | `scanner.hosts_ok`, `scanner.hosts_failed` | the hosts the last pass listed and those it could not, each by name; `[]` before any pass. `last_pass_ok` is `true` when `hosts_failed` is empty, `null` before any pass |
 | `sources.*` | `ok`, `unreadable`, `locked`, `stale` |
-| `writes.paused[]` | `{path: "router" \| "discussion" \| "conductor", cause: "router_drift", since}` |
+| `writes.paused[]` | `{path: "router" \| "discussion" \| "conductor", cause: "router_drift", since}`; `conductor` is the direct route's path (C8.6) |
+| `router_copy.capabilities` | C8.9's five markers of the approved copy, each `false` while they cannot be read; `r8` is R8's one-time answers and `no_then_chat` its Chat on a permission dialog, so a copy may read `r8` true and `no_then_chat` false, which the health view names `R8 (answers only)` (C11.7) |
 | `notifier.state` | `off` (slice 1), `ok`, `down` |
 | `notifier.mode` | `normal`, `summaries` (from 300 in a day), `health_only` (from 450) |
 
@@ -1451,9 +1631,10 @@ A tap on the line opens the health view, which shows the whole snapshot.
 - Every line is fixed text with `{placeholders}`. The gateway composes the ones it sends (`error.reason`, `receipt.text`, `reason.text`, `delivery.line`), and the app shows them as they stand.
 - The app composes only its own device-local lines (C11.7), from the same table.
 - `{time}` is `HH:MM` and `{time_s}` is `HH:MM:SS`, 24-hour, in hera's local zone. A steward's times keep its own `HH:MMZ`.
-- `{key}` is an option key, `{default}` a default's words (never for a Positron item), `{host}` a host, `{title}` a session's title as shown, `{n}` a number: in `text_too_long`, the limit that refused the text, 4000 for a message or a reply and 300 for a condition.
-- A winner's line (C11.1's `already_answered`) names a device by the roster's name for it, `{device name}`, and as `another device` when the roster holds none; it leaves out `: {key}` or ` ({key})` when the winner's choice is not known.
-- C11.2's `held` line for an item whose title is not shown, a Positron item's (C1.6) or one whose asker has none, leaves out its title: `Answered {key} · Undo`.
+- `{key}` is an option key, `{default}` a default's words (never for a Positron item), `{host}` a host, `{title}` a session's title as shown, `{n}` a number: in `text_too_long`, the limit that refused the text, 4000 for a message, 2000 for a Reply or a No, then chat's text, and 300 for a condition.
+- A winner's line (C11.1's `already_answered`) names a device by the roster's name for it, `{device name}`, and as `another device` when the roster holds none; it leaves out `: {key}` or ` ({key})` when the winner's choice is not known, and for a Reply or a Chat on a menu, which chose no option of the card (C3.1).
+- C11.2's `held` line for an item whose title is not shown, a Positron item's (C1.6) or one whose asker has none, leaves out its title: `Answered {key} · Undo`; a Reply's reads `Replied · Undo`, a Chat's `Chat · Undo`, and a No, then chat's `No, then chat · Undo`.
+- A Reply's and a held Chat's `sending` receipt has no key to name, and reads `Sending`, C11.4's line.
 
 ### 11.1 Refusals
 
@@ -1470,8 +1651,8 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `pair_code_invalid` | 401 | `Pairing code invalid or expired: run agent-inbox pair again.` |
 | `device_pending` | 403 | `Confirm the code on hera.`; while a device must approve: `Approve this device from an enrolled one.` |
 | `device_revoked` | 403 | `This device was revoked.` |
-| `roster_required` | 403 | `This needs Face ID.` |
-| `sig_required` | 403 | `Face ID's key is only for approvals.` |
+| `roster_required` | 403 | `This needs the roster key (Face ID, Touch ID, Apple Watch or the login password).` |
+| `sig_required` | 403 | `The roster key is only for approvals.` |
 | `software_key_refused` | 403 | `This gateway takes Secure Enclave keys only.` |
 | `simulator_refused` | 403 | `Pair the Simulator with the development gateway.` |
 | `self_revoke` | 403 | `Revoke this device from another one, or at hera.` |
@@ -1506,10 +1687,12 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `needs_confirmation` | 422 | `Confirm first.` |
 | `text_too_long` | 422 | `Too long: at most {n} characters.` |
 | `empty_text` | 422 | `Nothing to send.` |
+| `one_line` | 422 | `One line only: no line break or tab.` |
+| `placeholder_text` | 422 | `That is the field's own placeholder: word it differently.` |
 | `use_done` | 422 | `A chat leaves with Done for now.` |
 | `notices_only` | 422 | `Only notices can be marked read together.` |
 | `chat_unavailable` | 422 | `Chat with this session in the pane for now.` |
-| `resend_needs_pane` | 422 | `Session restarted: answer in the pane.` |
+| `resend_needs_pane` | 422 | `Not sent: the session is no longer listed.` (Send again to a session that the catalog no longer lists, C3.4) |
 | `risky_path` | 422 | `Risky: answer it on the item screen.` |
 | `risky_outbox` | 422 | `Offline: answer it when hera is reachable.` |
 | `risky_needs_unlock` | 422 | `Not sent: unlock to answer this one.` |
@@ -1522,7 +1705,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `refresh_too_soon` | 429 | `A refresh was asked for in the last 6 hours.` |
 | `internal` | 500 | `Gateway error: nothing sent.` |
 | `writes_disabled` | 503 | `Answers paused on hera.` |
-| `breaker_tripped` | 503 | `Answers paused: too many in a short time. Clear it with Face ID.` |
+| `breaker_tripped` | 503 | `Answers paused: too many in a short time. Clear it from a paired device's roster.` |
 | `router_drift` | 503 | `Answers paused on {path} until you approve the refresh.` |
 | `target_paused` | 503 | `Answers to {title} paused after a refusal: check the pane.` |
 | `host_unreachable` | 503 | `{host} unreachable: answer when it is back.` |
@@ -1532,6 +1715,9 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `receipt.state` | `code` | Strip and `receipt.text` |
 |---|---|---|
 | `held` | | `Answered {key} · {title} · Undo` |
+| `held` | `reply` (a Reply's hold) | `Replied · {title} · Undo` |
+| `held` | `chat` (a held Chat's hold, via `router-chat`) | `Chat · {title} · Undo` |
+| `held` | `no_then_chat` (a held Chat's hold, via `no-then-chat`) | `No, then chat · {title} · Undo` |
 | `sending` | | `Sending {key}`; from the outbox: `Sending {key}, given {time} offline` |
 | `recorded` | | `✓ Recorded` |
 | `sent` | | `Sent · the steward applies it at its next turn` |
@@ -1543,9 +1729,10 @@ A tap on the line opens the health view, which shows the whole snapshot.
 | `refused` | `claimed`, `not_pending` | C11.1's line for the winner, with the option it keyed, as the router's row names them, or as R1 named the winner when the row cannot be read; `Already answered in the pane` when neither names one |
 | `refused` | `label_mismatch` | `Labels differ: answer in the pane` |
 | `refused` | `session_changed` | `Changed in the pane: re-reading` |
+| `refused` | `draft_mismatch` (R6 and R8's draft that did not verify, cleared, C8.8) | `Not sent: the typed text did not match; nothing entered` |
 | `refused` | `closed` (S2's line) | `Already decided: {decision}` |
 | `refused` | `item_changed` | `Not sent: item changed` |
-| `refused` | `not_sent` (C8.2: the spent `publishing` wait; an `error` or a timeout settled to `pending`; `invalid_choice`, `custom_choice`, `bad_request` and `not_found`, whose reason goes only to the gateway's `router.bug` log) | `Not sent` |
+| `refused` | `not_sent` (C8.2: the spent `publishing` wait; an `error` or a timeout settled to `pending`; `invalid_choice`, `custom_choice`, `bad_request` and `not_found`, whose reason goes only to the gateway's `router.bug` log; an `expired` answer, whose dialog's own timer left no time for a key; and C8.8's `always_allow`) | `Not sent` |
 | `refused` | `router_drift` (C11.1's line) | `Answers paused on router until you approve the refresh` |
 | `not_applied` | | `Default applied {HH:MM}Z: {default}; your {key} was not applied` |
 | `dropped` | `resolved` (the hold of an item that resolved on outside evidence while it waited: `Not sent: ` and C11.1's line for the winner, its first letter lowered and its closing period dropped, as `Not sent: already answered on Discord: {key}`; `Not sent` alone when no winner is known) | `Not sent: already answered in the pane ({key})` |
@@ -1571,9 +1758,10 @@ C1.5.
 | `not_picked_up` | `Not yet picked up: check the bridge` |
 | `sending` | `Sending` |
 | `sent`, discussion | `Sent {time_s}`; on a remote host before its supervised test: `Sent {time_s} · outcome may be unconfirmed` |
-| `sent`, conductor route | `Sent; no reply matched yet` |
+| `sent`, conductor route | `Sent; no reply matched yet`; on a remote host before its supervised test: `Sent; no reply matched yet · outcome may be unconfirmed` |
+| `sent`, conductor route, `queued` (a working Claude session took it into its composer's queue, C8.6) | `Queued; the session is working`; on a remote host before its supervised test: `Queued; the session is working · outcome may be unconfirmed` |
 | `replied` | (no line) |
-| `held_unsent` | `Held: the session changed; nothing sent` |
+| `held_unsent` | `Held: the session changed; nothing sent`; on the direct route, for a send that agent-deck refused before typing (C8.6): `Not sent: the session is working`, or `Not sent: a menu or a draft is open in the session` |
 | `held_uncertain` | `Held: input may have landed; check the session` |
 | `held_no_reply` | `Held: no reply yet; check the session` |
 | `session_stopped` | `Session stopped {time}; your message was not sent`, or `Session stopped {time}; sent; no reply` |
@@ -1616,7 +1804,14 @@ These are the app's own (§5.3, §5.7, §9.5, §13.3, §14.3):
 - `Live · synced {n} s ago`;
 - `Stream clear · synced {time_s}`;
 - `End of stream · …`;
-- `Face ID changed: re-pair to approve or revoke devices`;
+- `Face ID changed: re-pair to approve or revoke devices`; on a Mac whose roster key Touch ID guards, `Touch ID changed: re-pair to approve or revoke devices`, and on one whose roster key Apple Watch approval guards, `Apple Watch changed: re-pair to approve or revoke devices` (C4.4);
+- `Paste the pairing link from agent-inbox pair on hera.` (a Mac's pairing screen, which has no scanner, C6.1), its control `Paste`, which reads the pasteboard, and `Not a pairing link.` for pasted text that is none;
+- `Touch ID is unavailable: open the lid or wake the keyboard, then pair again.` (a Mac with Touch ID enrolled whose `roster` key cannot be made under it now, C4.4), and beside a rekey's code, when its new key's guard is weaker than the one it replaces, `The new roster key is guarded by {new guard}, no longer by {old guard}.`, the guards named `Touch ID`, `Apple Watch approval` and `the login password` (C4.4);
+- `This code is for production: pair the Mac's Release build.` (a Mac's Debug build given a link with `env=prod`, C4.6); a Mac's Release build given `env=dev` reads the device build's `This code is for the development gateway.`;
+- the roster row's guard, after the key storage when it is not `biometry` (C6.5's `roster_guard`): `{platform} · {state} · {key storage} · Apple Watch` for `companion`, and `{platform} · {state} · {key storage} · login password` for `user-presence`; and the Approve confirmation for a device whose `roster_guard` is `user-presence` adds `Its roster key is guarded by the login password only.`;
+- `What should the agent do instead?`, the No, then chat sheet's prompt;
+- `One line, at most 2,000 characters`, the Reply sheet's and the No, then chat sheet's hint;
+- `Capabilities`, the health view's label for `router_copy.capabilities` (C10.1), its values shown as the names of those that are true, `R1 R2 R6 R8`, where R8 reads `R8 (answers only)` while `r8` is true and `no_then_chat` false;
 - `The audit was pruned past this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4's base rule, added 2026-11-08);
 - `The audit ends before this device's checkpoint at record {seq}.` (the alarm `chain:<seq>` of C2.4, for a page whose `audit.head` is below the checkpoint; acknowledging it resets the checkpoint);
 - `This build expires in {n} days` (`This build expires in 1 day` when one);
@@ -1781,22 +1976,22 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-6.** Identifier formats: device ids are 12 hex characters assigned at pairing; key ids; lowercase UUID v4 for every id the device or the gateway makes; the `pipe:` check names and their episodes.
 - **CC-7.** The error body (`code`, `reason`, `args`, `retry_after_s`) and the meaning of each status code.
 - **CC-8.** The item's JSON names and sub-objects, with `stream` as the authoritative run membership, `positron` and `withheld`, `notice_action`, `option.enabled` and `escapes.via`; the nonces' hashes stay on hera.
-- **CC-9.** The source `conductor`, for chats with stewards and conductors; a prose page is a `chat` with a `page:` id and `route` `pane`.
+- **CC-9.** The source `conductor`, for the chats of the direct route: with stewards, conductors and any other session, and a prose question's, which joins its session's `chat:` item; a `page:` item is a notice.
 - **CC-10.** The states, receipt states and reason codes on the wire, with their texts.
 - **CC-11.** The withheld text set for Positron items, and the four calls that alone return it.
 - **CC-12.** "Changed · Show new version" fires on a change of `display_digest`, not of `rev`.
 - **CC-13.** The event envelope `{seq, at, type, data}` with the types `item`, `message`, `hold` and `roster`; health, counts and fleet travel only as stream frames.
 - **CC-14.** Sync's query parameters (`audit_after`, `build`, `profile_expires`); its response; audit summaries carrying answer ids; resuming from the open-items `head` after a 410.
 - **CC-15.** The SSE framing, with ids for log events only, the cursor in the signed query, the reconnection backoff, and 410 before the stream opens.
-- **CC-16.** `POST /v1/presence`, since SSE carries nothing upstream.
+- **CC-16.** `POST /v1/presence`, since SSE carries nothing upstream; a key press in the app is a touch on any device with a hardware keyboard, text typed into the app's fields is one on any device, and on a Mac a click is too.
 - **CC-17.** Holds: `hold_ms` from 0 to 10,000; a uniform 202 body; only the originating device may cancel; a restart drops pending holds.
 - **CC-18.** Idempotency: only an accepted request binds an id; a binding tuple for each call; a replay answers 202 with `replayed`; every transmission is signed afresh.
 - **CC-19.** A steward's condition travels on the answer call; reply and drop carry `display_digest`; drop, undo and revoke need `confirmed: true`.
-- **CC-20.** Send again carries a new `resend_id`, which becomes the new turn's message id.
+- **CC-20.** Send again carries a new `resend_id`, which becomes the new message's id, and goes by the direct route to the session's current conversation.
 - **CC-21.** `GET /v1/chats/{chat_id}/messages`, for Positron chats and refilling after a resync.
 - **CC-22.** In slice 1, `GET /v1/fleet` returns the conductors only, under a `fleet_rev` kept in memory, with each steward's `text_version` and `text_ok`.
 - **CC-23.** A refresh is refused when it arrives through the WireGuard listener, more than once in 6 hours per device, or while one runs.
-- **CC-24.** Limits: 4,000 characters of text; conditions of 300 characters on one line; 200 ids in a batch read; 50 ids in `?ids=`; 500 events per sync; 200 history items per page.
+- **CC-24.** Limits: 4,000 characters of text; 2,000 on one line, with no line break, tab or other control character, for a Reply and a No, then chat's text, until a capture of a menu's real field sets another; conditions of 300 characters on one line; 200 ids in a batch read; 50 ids in `?ids=`; 500 events per sync; 200 history items per page.
 - **CC-25.** The signature profile: the label `inbox`, `@query` covered, the fixed order of components and parameters, the strict header patterns, raw `r ‖ s`, a nonce cache filled only after verification.
 - **CC-26.** Each call accepts exactly one key type; pairing signs with `pair:<sig key>`, and a rekey with `<device>.sig`.
 - **CC-27.** The display digest's document (`v: 1`, fixed keys, `null` where absent) and the canonical form, RFC 8785 restricted to integers, with no normalization.
@@ -1804,16 +1999,22 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-29.** The QR code as an `agentinbox://pair?…` URL.
 - **CC-30.** The comparison code: SHA-256 of a fixed text, its first 8 bytes modulo 1,000,000.
 - **CC-31.** Pairing states, with polling by sync's `device_pending`; the terminal's confirmation of the comparison code takes hera's factor again; every pairing uses keys never enrolled before (fresh ones after the first); `key_reused`; a 10-minute pending limit.
-- **CC-32.** The development gateway and the Simulator declare themselves (QR `env`, `key_storage`, `platform`), and production refuses them.
+- **CC-32.** The development gateway and the Simulator declare themselves (QR `env`, `key_storage`, `platform`), and production refuses them. A Mac's Debug build pairs with the development gateway and its Release build with production, each under its own keychain service and store directory.
 - **CC-33.** The tag and group derivations, the `group:` prefix, and the literal `health` group.
 - **CC-34.** The webhook's notify and clear bodies, the script's patterns and mapping; Later with a random nonce never stored; Open as Home Assistant's `URI` action; a Positron notification with an empty title and the body `Positron item`.
 - **CC-35.** The intake's secret header `X-Agent-Inbox-Secret`; its body with the source device's fields; the response's `notified` flag; the automation's two fallback lines.
 - **CC-36.** Every nonce failure is a 409, answered with a replacement notification.
 - **CC-37.** R1's stdin and stdout, its statuses and reasons, its replay rule, its task-log line, and the label rule: `expected_label` is the label as shown, compared after the same normalization the gateway's join uses, a wrapped pane label matching as a prefix.
 - **CC-38.** R2's `submit` entry, its statuses, the turn row's four new columns (`wait`, `wait_at`, `sent_at`, `hold`), and app turns kept off Discord but for the final line.
-- **CC-39.** The launcher's list of data constants (`TASK_LOG` among them, new in R1), so that the approved copy writes to the live stores.
+- **CC-39.** The launcher's list of data constants (`TASK_LOG` among them, R1's), so that the approved copy writes to the live stores; its subcommands, with `capabilities` read-only everywhere and the development fleet's `init-stores`, `dev-register`, `dev-bind`, `dev-scan` and `dev-tick` refused on live data; and the copy's files, the six modules with `command_judge.py` and `turn_reader.py` where the approved commit holds them.
 - **CC-40.** The steward's version line `Text version: <n>`, the integer `text_version`, a gate at 1 or more, S2's line `closed <q-id> D-<n>, nothing applied`, and both relay labels accepted in DECISIONS.md.
 - **CC-41.** Refresh by files: `approved.json`, `request.json`, `devices.json` and `results/`, with the vocabulary of causes.
 - **CC-42.** The `AIBuildCommit` key in `Info.plist`, and `build=dev` for development builds.
 - **CC-43.** The health snapshot's fields, the counts, and how the freshness line is built from them.
 - **CC-44.** The vocabulary as fixed strings, composed by the gateway in hera's local time zone.
+- **CC-45.** The direct route: every session the catalog lists, hera's and the remotes', takes John's text through agent-deck's `session send` with `--require-input-prompt`, named `conductor` on the wire (`chat.route`, `escapes.chat.via`, the source); `POST /v1/chats` opens any such session's chat, out of the stream until John sends in it or the agent writes; a working Claude session takes the message into its composer's queue (`delivery: queued`), which counts as sent, `Queued; the session is working`; a send that agent-deck refuses before typing leaves the message Not sent, its line by agent-deck's `delivery` and `error`, with Send again; the discussion route stays for the chats the director has bound.
+- **CC-46.** Chat on an item is held, op `chat`, only where it types into a menu or a dialog (`router-chat`, `no-then-chat`), bound to the display digest, its 202, and a replay's, carrying `chat_id`; elsewhere it is unheld and returns 200. A body whose form does not fit the item's current via is 409 `item_changed`, and so is a held Chat, as a Reply, while the router's row cannot be read or its snapshot marks no row for the via: that check comes after the via's body and the text and before the rate, and counts nothing toward the breaker. A held Chat's reply is read from a continuation baseline; a No, then chat's text becomes John's message only once the router records; and neither a Reply nor a held Chat waits in the outbox.
+- **CC-47.** R6 and R8 on R1's app path: the ops `text`, `chat` and `no-then-chat` with `body`; the snapshot's `escapes` and `one_time` marks; the reasons `no_text_path`, `draft_mismatch` and `always_allow`, with the receipt and the item state each gives; `body_typed`; a draft that does not verify cleared and never entered, its row back to `pending` with no `submissions` row; no part of `body` in the row's `result`, the task log, stdout's `response` or Discord; an `op` echoed on stdout; and the markers `APP_OPS`, for the ops, and `APP_ONE_TIME`, for R8's one-time answers.
+- **CC-48.** The gateway learns R1, R2, R6 and R8 from the approved copy's markers by the launcher's `capabilities`, fails closed, and shows them in health.
+- **CC-49.** The Mac: platform `macos`, the pairing body's and the roster's `roster_guard`, a link opened or pasted for pairing, the Mac's build report from `embedded.provisionprofile`, and presence from clicks and key presses.
+- **CC-50.** A Reply's and a No, then chat's text is one line of at most 2,000 characters, and a line break, a tab or any other control character in it, as John sent it, is refused `one_line`, after `empty_text` and `text_too_long`, which are judged on the sanitized text; a text that is exactly its field's own placeholder is refused `placeholder_text` after them. The text then goes with its ends trimmed and each run of spaces made one (C3.3, C8.8).

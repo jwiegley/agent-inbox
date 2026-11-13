@@ -260,6 +260,9 @@ public final class StreamModel {
         if !self.holding { releaseHeld() }
     }
 
+    /// Whether the list holds its arrivals now, for any holder (`setHolding(_:by:)`).
+    public var isHolding: Bool { holding }
+
     /// Shows the held arrivals and clears the pill; holding stays as it is. With nothing held, nothing changes, and the rows
     /// the list observes are left as they are.
     public func releaseHeld() {

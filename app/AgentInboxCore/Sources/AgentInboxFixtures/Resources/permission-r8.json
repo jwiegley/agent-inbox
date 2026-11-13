@@ -1,0 +1,32 @@
+{
+  "id": "qna:4e7a1c9b0d2f", "seq": 1043, "rev": 1,
+  "kind": "yesno", "source": "permission", "shape": "derived",
+  "positron": false, "withheld": false,
+  "asker": {"session_id": "c3d4e5f6-1794010000", "title": "ingest-worker-2", "tool": "claude", "host": "andoria-08",
+            "group": "my-sessions", "conductor": null, "steward": null, "topic": null},
+  "since": "2026-11-07T22:14:00.000Z",
+  "ask": "Do you want to proceed?",
+  "context": "⏺ Running the gateway's tests before the commit.",
+  "context_format": "pane",
+  "options": [
+    {"key": "1", "label": "Yes", "description": null, "recommended": false, "enabled": true, "disabled_reason": null},
+    {"key": "3", "label": "No, and tell Claude what to do differently (esc)", "description": null,
+     "recommended": false, "enabled": true, "disabled_reason": null}
+  ],
+  "escapes": {"reply": null, "chat": {"enabled": true, "via": "no-then-chat", "reason": null},
+              "more": null, "drop": null},
+  "blocking": {"value": true, "how": "modal", "blocks": null},
+  "time_sensitive": {"value": false, "how": null},
+  "deadline": null, "default": null,
+  "risk": {"level": "risky", "rule": "permission-dialog", "context_word": null},
+  "command": {"text": "pytest -q gateway/tests", "warning": null, "clipped": false},
+  "fingerprint": "1f600669757bc380cae10aea980be6d6170eba1048a7c4e2c7f784fb5ebea9e7",
+  "display_digest": "244896248a500b2a3b0499088e6633cb5a7ed33b80db2017a14e4d13ef084cd9",
+  "native": {"router_id": "4e7a1c9b0d2f", "router_status": "pending", "question_index": 0,
+             "tool_use_id": "toolu_01Rb7mK4nQ2sT9vW3xY5zA8c", "steward": null, "q_id": null,
+             "discussion_ids": [], "request_id": null, "dedupe_key": null, "location": "andoria-08/ingest-worker-2", "kind": null},
+  "form": null, "chat": null,
+  "state": "open", "stream": "blocking", "reason": null, "answer": null,
+  "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false},
+  "notice_action": null, "tag": "7ad9a88bc6837f22", "notified": null
+}

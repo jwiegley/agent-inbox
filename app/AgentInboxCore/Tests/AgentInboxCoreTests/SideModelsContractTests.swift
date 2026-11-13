@@ -844,6 +844,43 @@ import Testing
         #expect(t.sent.map(\.request.method) == ["GET", "GET", "GET", "GET"])
     }
 
+    /// A router file one side lacks, an optional copy file HEAD adds or drops, comes with `null` for that side's hash
+    /// (C3.2), and changes nothing of what the phone may approve: the review lists it with its diff as hera sent it, the
+    /// head is offered and its approval goes, as with any file; and while such a file's diff is altered nothing is offered,
+    /// as with any file.
+    @Test func aFileOneSideLacksIsListedAndApprovedAsAnyOther() async {
+        func reply(altered: Bool) -> String {
+            #"""
+            {"approved": {"commit": "\#(Self.older)", "approved_at": "2026-11-07T20:00:00.000Z", "approved_by": "terminal"},
+             "head": "\#(Self.newest)", "commits": [],
+             "files": [
+               {"path": "director/command_judge.py", "approved_sha256": null, "head_sha256": "\#(String(repeating: "b", count: 64))",
+                "diff": "--- /dev/null\n+++ b/director/command_judge.py\n@@ -0,0 +1 @@\n+x = 1\n", "diff_truncated": false, "diff_altered": \#(altered)},
+               {"path": "director/turn_reader.py", "approved_sha256": "\#(String(repeating: "c", count: 64))", "head_sha256": null,
+                "diff": "--- a/director/turn_reader.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x = 1\n", "diff_truncated": false, "diff_altered": false}],
+             "drift": {"files": false, "stores": false}}
+            """#
+        }
+        let t = ScriptedTransport()
+        t.on("GET", "/v1/router", status: 200, json: reply(altered: false))
+        t.on("POST", "/v1/router/approve", status: 200, json: approvedReply(Self.newest))
+        t.on("GET", "/v1/router", status: 200, json: reply(altered: true))
+        let m = ReviewModel(kind: .router, client: client(t))
+        await m.load()
+        #expect(m.files == [
+            FileDiff(path: "director/command_judge.py", approvedSha256: nil, headSha256: String(repeating: "b", count: 64),
+                     diff: "--- /dev/null\n+++ b/director/command_judge.py\n@@ -0,0 +1 @@\n+x = 1\n", diffTruncated: false),
+            FileDiff(path: "director/turn_reader.py", approvedSha256: String(repeating: "c", count: 64), headSha256: nil,
+                     diff: "--- a/director/turn_reader.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x = 1\n", diffTruncated: false),
+        ])
+        #expect(m.line == nil && !m.diffAltered && m.approvable == Self.newest)
+        #expect(await m.approve(Self.newest))
+        #expect(t.sent.map(\.request.path) == ["/v1/router", "/v1/router/approve", "/v1/router"])
+        // Read again with the added file's diff altered: nothing is offered, and nothing more is sent.
+        #expect(m.files.count == 2 && m.diffAltered && m.approvable == nil && m.line == nil)
+        #expect(await !m.approve(Self.newest) && t.sent.count == 3)
+    }
+
     /// While a diff of the review is altered, nothing is offered to approve: any one router file's, or the builds' diff. Only
     /// hera's terminal approves it, as `Lines.reviewAltered` says in Approve's place.
     @Test func anAlteredReviewOffersNothingToApprove() async {
@@ -968,7 +1005,10 @@ import Testing
         await router.load()
         await builds.load()
         #expect(router.commits.map(\.subject) == ["fix(discord): route contextual prose questions into source discussions"])
-        #expect(router.files.isEmpty && router.diff == nil)
+        // Two optional copy files, each of which one side lacks (C3.2): HEAD adds one, and drops one the copy holds.
+        #expect(router.files.map(\.path) == ["director/command_judge.py", "director/turn_reader.py"] && router.diff == nil)
+        #expect(router.files.map(\.approvedSha256?.count) == [nil, 64] && router.files.map(\.headSha256?.count) == [64, nil])
+        #expect(router.files.allSatisfy { !$0.diff.isEmpty && !$0.diffTruncated && !$0.diffAltered })
         let head = try #require(router.approvable)
         #expect(head == Self.outside && router.commits.first?.commit != head)
         #expect(builds.commits.map(\.subject) == ["app: note how to regenerate the project after editing project.yml"])
@@ -976,6 +1016,9 @@ import Testing
         #expect(builds.diffAltered && builds.approvable == nil)
         #expect(await router.approve(head))
         #expect(router.commits.isEmpty && router.approved == head && router.approvable == nil && router.line == nil)
+        // The copy now holds what HEAD holds: the added file with no change left, and the dropped one listed no more.
+        #expect(router.files.map(\.path) == ["director/command_judge.py"] && router.files[0].diff.isEmpty)
+        #expect(router.files[0].approvedSha256 == router.files[0].headSha256 && router.files[0].headSha256 != nil)
         #expect(fake.requests.map(\.path) == ["/v1/router", "/v1/builds", "/v1/router/approve", "/v1/router"])
         #expect(String(decoding: fake.requests[2].body, as: UTF8.self) == #"{"commit":"\#(head)"}"#)
     }

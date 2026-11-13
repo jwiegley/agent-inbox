@@ -3,12 +3,13 @@
     <conductor>/venv/bin/python3 -I -B launcher.py --code <copy>/director --data <conductor>/director <subcommand>
 
 It runs under the conductor venv's interpreter in isolated mode, so it imports only the standard library and the
-copy's modules. `--code` goes first on `sys.path`, so `monitor_sessions`, `discord_qna` and `direct_threads` are the
-copy's own. C8.7's data constants are then pointed into `--data`, and every `ROOT` and `CWD` stays at the copy, where
-the modules find the code they read beside themselves (`thread_transcript.py`, `pi_goal_context.py`). No bytecode is
-written, by `-B` and again by `sys.dont_write_bytecode` before the copy is imported, so `--code` keeps only the copy's
-files: the gateway counts anything else there as drift (`routercopy.verify`), since CPython would import a cached
-`.pyc` there in place of the source the gateway checked.
+copy's modules. `--code` goes first on `sys.path`, so `monitor_sessions`, `discord_qna` and `direct_threads`, and
+J7's `command_judge` where the copy holds it, are the copy's own. C8.7's data constants are then pointed into
+`--data`, and every `ROOT` and `CWD` stays at the copy, where the modules find the code they read beside themselves
+(`thread_transcript.py`, `pi_goal_context.py`). No bytecode is written, by `-B` and again by
+`sys.dont_write_bytecode` before the copy is imported, so `--code` keeps only the copy's files: the gateway counts
+anything else there as drift (`routercopy.verify`), since CPython would import a cached `.pyc` there in place of the
+source the gateway checked.
 
 Subcommands, each with at most one JSON object on stdin and one on stdout:
 - `router`: R1, `discord_qna.main()`.
@@ -28,25 +29,50 @@ Subcommands, each with at most one JSON object on stdin and one on stdout:
   `task_log`, `discussion_db`, `state` and `log`, each as a string, and `question_ids`, the ids of the router store's
   questions in rowid order, read through the copy's own `discord_qna.connect()`; a store not there has none, and is
   not made.
+- `capabilities`, read-only and allowed everywhere: C8.9's markers of R1, R2, R6 and R8 in the copy,
+  `{"r1", "r2", "r6", "r8", "no_then_chat"}`, each a bool: `discord_qna` defines `app_main`; `direct_threads` defines
+  `submit_main`; `discord_qna.APP_OPS` holds `text` and `chat`; `discord_qna.APP_ONE_TIME` is True; `APP_OPS` holds
+  `no-then-chat`. It reads no store.
 
-The development fleet's three (Task 39), each refused, exit 3 and nothing imported, for a `--data` inside the live
-conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, by whatever name (`in_live_conductor`):
+The development fleet's five (Task 39; Task 13 of the dialog plan), each refused, exit 3 and nothing imported, for a
+`--data` inside the live conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, by whatever name
+(`in_live_conductor`):
 - `init-stores`: both stores made, empty, by the copy's own `connect()`.
 - `dev-register`: stdin `{"where", "session", "text", "question"}`; the copy's `discord_qna.register`, called as the
   scanner calls it, `session` the agent-deck row; `{"question_id"}`, null when it registered none.
 - `dev-bind`: stdin `{"where", "identity", "context", "request"}`; the copy's `direct_threads.save`, then the
   discussion marked `active`, the state that a thread's opening leaves it in, its `thread` left unset;
-  `{"discussion_id"}`, or exit 1 and no stdout when the save left no discussion of that id to mark."""
+  `{"discussion_id"}`, or exit 1 and no stdout when the save left no discussion of that id to mark.
+- `dev-scan`: the scanner's stand-in, one pass. Stdin `{"questions": [{"where", "session", "text", "question",
+  "kind"}], "sessions": {<where>: <id>}}`, `session` the agent-deck row as `dev-register` takes it, `kind` C1.2's
+  page kind, and `sessions` every session the pass monitors, asking or not, each `where` with its agent-deck id; each
+  `question` is offered to the copy's `discord_qna.register` as the scanner offers it, and the pass then replaces
+  `last_full_monitor_pass` in `monitor_sessions.STATE`, every other key kept, the whole file written by a temporary
+  file and a rename. The pass is the scanner's (`readers.scanstate`): its `timestamp` and `completed_at`, naive and
+  local as the scanner writes them, no error of a host's listing, `session_ids` mapping the `where` of every
+  monitored session, `sessions`' and each entry's own, to its agent-deck id, and each entry in its section, a
+  `question` as `{"where", "question"}` with the `question_id` the copy gave, a `stall` as `{"where"}`, a `steward`
+  as `{"where", "kind": "steward", "detail"}` and an `error` as `{"where", "error"}`, the last two taking the entry's
+  `question`. Where the copy registered a question, the pass completes in a later second than the registration, at
+  most a second on, as the scanner's pass runs on after it registers: the gateway holds a permission dialog's card
+  until a pass has completed after its row was made (§4.3 rows 6 to 8). `{"question_ids": [<id or null>, ...],
+  "at"}`, `at` the pass's `completed_at`. A kind of no section, `sessions` that are no such map, or a STATE that is
+  not a JSON object, ends it, exit 1, no stdout and STATE as it was.
+- `dev-tick`: the discussion worker's stand-in, the copy's `direct_threads.tick()` once; `{}`."""
 import argparse
 import json
+import math
 import os
 import sqlite3
 import sys
 import tempfile
+import time
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 REASON_CHARS = 300  # of a transcript read's held reason
+SCAN_KINDS = ("question", "stall", "steward", "error")  # the page kinds that `dev-scan` takes (C1.2)
 LIVE_CONDUCTOR = (".local", "share", "agent-deck", "conductor")  # under Path.home()
 REFUSED_LIVE = 3  # the exit of a development subcommand given the live conductor's data
 # The exit of `discussion-submit` from a copy without R2, whose `direct_threads` has no `submit_main`: the discussion
@@ -54,13 +80,16 @@ REFUSED_LIVE = 3  # the exit of a development subcommand given the live conducto
 COPY_LACKS_R2 = 4
 
 
-def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads) -> None:
-    """Point C8.7's data constants into `data`, leaving every ROOT and CWD at the copy."""
+def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads, command_judge=None) -> None:
+    """Point C8.7's data constants into `data`, leaving every ROOT and CWD at the copy: `command_judge`'s too, J7's,
+    for a copy that holds it."""
     monitor_sessions.STATE = data / "state.json"
     monitor_sessions.LOG = data / "task-log.md"
     discord_qna.DB = data / "discord-qna.sqlite3"
     discord_qna.TASK_LOG = data / "task-log.md"  # R1's constant, set whether or not the copy defines it yet
     direct_threads.DB = data / "direct-threads.sqlite3"
+    if command_judge is not None:
+        command_judge.JUDGMENT_LOG = data / "command-judgments.log"
 
 
 def run_router(monitor_sessions, discord_qna, direct_threads) -> None:
@@ -118,7 +147,7 @@ def run_schema(monitor_sessions, discord_qna, direct_threads) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)
         # every data constant, so that no connect() reaches a live file; direct_threads.connect() takes no path
-        point_data_at(scratch, monitor_sessions, discord_qna, direct_threads)
+        point_data_at(scratch, monitor_sessions, discord_qna, direct_threads, sys.modules.get("command_judge"))
         with closing(discord_qna.connect(scratch / "discord-qna.sqlite3")) as db:
             router = table_columns(db)
         with closing(direct_threads.connect()) as db:
@@ -134,6 +163,18 @@ def run_probe(monitor_sessions, discord_qna, direct_threads) -> None:
     print(json.dumps({"router_db": str(discord_qna.DB), "task_log": str(discord_qna.TASK_LOG),
                       "discussion_db": str(direct_threads.DB), "state": str(monitor_sessions.STATE),
                       "log": str(monitor_sessions.LOG), "question_ids": ids}))
+
+
+def run_capabilities(monitor_sessions, discord_qna, direct_threads) -> None:
+    """C8.9's markers of R1, R2, R6 and R8 in the copy. A copy with no `APP_OPS` takes `answer` alone, and one whose
+    `APP_OPS` is no collection of names, a text among them, takes none of R6's and R8's ops. R8's one-time answers are
+    marked by `APP_ONE_TIME` being True itself, and its No, then chat by `APP_OPS` holding the op, each without the
+    other, since the director's landing candidate carries the first alone."""
+    ops = getattr(discord_qna, "APP_OPS", ("answer",))
+    ops = set(ops) if isinstance(ops, (tuple, list, set, frozenset)) else set()
+    print(json.dumps({"r1": hasattr(discord_qna, "app_main"), "r2": hasattr(direct_threads, "submit_main"),
+                      "r6": {"text", "chat"} <= ops, "r8": getattr(discord_qna, "APP_ONE_TIME", False) is True,
+                      "no_then_chat": "no-then-chat" in ops}))
 
 
 def run_init_stores(monitor_sessions, discord_qna, direct_threads) -> None:
@@ -159,10 +200,79 @@ def run_dev_bind(monitor_sessions, discord_qna, direct_threads) -> None:
     print(json.dumps({"discussion_id": key}))
 
 
+def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
+    event = json.load(sys.stdin)
+    questions, monitored = event["questions"], event.get("sessions", {})
+    unknown = sorted({entry["kind"] for entry in questions} - set(SCAN_KINDS))
+    if unknown:  # before any question is registered
+        raise SystemExit(f"dev-scan: not a page kind: {', '.join(map(str, unknown))}")
+    if not (isinstance(monitored, dict) and all(isinstance(session_id, str) for session_id in monitored.values())):
+        raise SystemExit("dev-scan: sessions maps each where to its session's id")
+    result = {"timestamp": _scanner_time(), "questions": [], "stalled_sessions": [], "steward_alerts": [],
+              "actions": [], "errors": [], "session_ids": dict(monitored)}
+    question_ids = []
+    registered_at = None
+    for entry in questions:
+        where, kind, said = entry["where"], entry["kind"], entry["question"]
+        result["session_ids"][where] = entry["session"]["id"]
+        question_id = None
+        if kind == "question":
+            question_id = discord_qna.register(where, entry["session"], entry["text"], said)
+            if question_id is not None:
+                registered_at = time.time()  # at or after the row's own `created`
+            page = {"where": where, "question": said}
+            result["questions"].append(page if question_id is None else {**page, "question_id": question_id})
+        elif kind == "stall":
+            result["stalled_sessions"].append({"where": where})
+        elif kind == "steward":
+            result["steward_alerts"].append({"where": where, "kind": "steward", "detail": said})
+        else:
+            result["errors"].append({"where": where, "error": said})
+        question_ids.append(question_id)
+    state_path = Path(monitor_sessions.STATE)
+    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
+    if not isinstance(state, dict):
+        raise SystemExit("dev-scan: the scanner's state is not a JSON object")
+    if registered_at is not None:  # into the next whole second, since a pass's times are stamped to the second
+        while (left := math.floor(registered_at) + 1 - time.time()) > 0:
+            time.sleep(left)
+    result["completed_at"] = _scanner_time()
+    state["last_full_monitor_pass"] = result
+    replace_whole(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
+    print(json.dumps({"question_ids": question_ids, "at": result["completed_at"]}))
+
+
+def _scanner_time() -> str:
+    """Now as the scanner writes a pass's times: naive, in the host's own zone, to the second."""
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def replace_whole(path: Path, text: str) -> None:
+    """`text` made the file at `path`, mode 0600 as the scanner's state is: written whole to a temporary file beside
+    it, then renamed over it, so that a reader finds the old file or the new one and never a part."""
+    descriptor, temp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with open(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def run_dev_tick(monitor_sessions, discord_qna, direct_threads) -> None:
+    direct_threads.tick()
+    print(json.dumps({}))
+
+
 SUBCOMMANDS = {"router": run_router, "discussion-submit": run_discussion_submit, "transcript": run_transcript,
-               "identity": run_identity, "schema": run_schema, "probe": run_probe, "init-stores": run_init_stores,
-               "dev-register": run_dev_register, "dev-bind": run_dev_bind}
-DEV_ONLY = ("init-stores", "dev-register", "dev-bind")  # the development fleet's, which live data refuses
+               "identity": run_identity, "schema": run_schema, "probe": run_probe, "capabilities": run_capabilities,
+               "init-stores": run_init_stores, "dev-register": run_dev_register, "dev-bind": run_dev_bind,
+               "dev-scan": run_dev_scan, "dev-tick": run_dev_tick}
+# the development fleet's, which live data refuses
+DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-scan", "dev-tick")
 
 
 def in_live_conductor(data: Path) -> bool:
@@ -203,7 +313,10 @@ def main(argv: list[str] | None = None) -> int:
     sys.dont_write_bytecode = True  # before the copy is imported, even when run without -B: -I alone writes bytecode
     sys.path.insert(0, str(args.code))
     import monitor_sessions, discord_qna, direct_threads  # the copy's, from --code
-    point_data_at(args.data, monitor_sessions, discord_qna, direct_threads)
+    command_judge = None
+    if (args.code / "command_judge.py").exists():  # J7's, which its discord_qna imports (C8.7)
+        import command_judge
+    point_data_at(args.data, monitor_sessions, discord_qna, direct_threads, command_judge)
     if args.subcommand == "discussion-submit" and not hasattr(direct_threads, "submit_main"):
         print("refused: the copy's direct_threads has no submit_main (R2)", file=sys.stderr)
         return COPY_LACKS_R2

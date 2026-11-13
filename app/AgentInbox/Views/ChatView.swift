@@ -11,8 +11,12 @@ import os
 /// of the chat's session, or of its steward, each on the item screen's pinned panel, answered with path `screen`, and kept
 /// at the version John read when it changes, under `Changed · Show new version`, until he takes the new one (§6.8), and kept
 /// in place once it resolves, with Next, until the screen closes; while John writes, each collapses to its question's line
-/// and its bar, so that the messages keep their room. Then come the chips, the composer, the line about the last send, and
-/// Done for now, or Next straight after a send. A chat that takes no text from the device, such as a page's, has the item
+/// and its bar, so that the messages keep their room. A pinned question's Chat is offered only where it is held: Chat about
+/// this, after which the chat stays as it is, or No, then chat's sheet over it (§6.9, C3.3); a held Chat's Undo on a chat it
+/// opened over the item's screen goes back to that screen. Then come the chips, the composer, the line about the last send, and,
+/// while the composer is empty, Next for a chat out of the stream (just made, done for now, or held), on which hera would
+/// refuse Done for now (C3.4), and for any other chat Next straight after a send and Done for now otherwise
+/// (`ChatModel.bottom`). A chat that takes no text from the device, such as a page's, has the item
 /// screen's needs-the-pane bar in their place, Pane and Not a question (`AnswerBarView`), then Mark read, or Done for now for
 /// a `chat:` id. A confirmation hera asks for shows as a dialog, `Send as a command?` or `Confirm: {effect}.` (C3.4).
 ///
@@ -23,9 +27,10 @@ import os
 /// unopened dot (§5.2, UX-9). A chat the store holds no snapshot of, which hera does not give, shows why, hera's refusal or
 /// the offline line, and is tried again as the screen appears and as the app comes back to the front.
 ///
-/// When the app leaves the front, a Positron chat's text goes from its model, and the pinned Positron questions' text from
-/// memory (C1.6, §13.13). The model loads again once the app is back, and the questions are fetched again. The screen keeps
-/// of a Positron chat only its withheld form, so that no text of it stays in the screen's own state.
+/// When the app leaves the front, idles or the Mac's screen locks, a Positron chat's text goes from its model, and the pinned
+/// Positron questions' text from memory (C1.6, §13.13). The model loads again once the window shows Positron text again, and
+/// the questions are fetched again. The screen keeps of a Positron chat only its withheld form, so that no text of it stays
+/// in the screen's own state.
 ///
 /// Next, Done for now, Mark read and Not a question go on (§5.7). From a chat opened over another screen, as the item screen
 /// Chat was tapped on, they go back to it. From the stream they go to the item screen of the first item a pass would come
@@ -42,6 +47,8 @@ struct ChatView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @Environment(\.openWindow) private var openWindow
+    /// Pops the chat off the stack it was pushed on (`returnAfterUndo(_:)`).
+    @Environment(\.dismiss) private var dismiss
     /// Whether going on from the chat, opened alone on its stack, goes to the pass's next item: from the stream, yes; on the
     /// iPad, from the conductors or the history beside it, no, it goes back to them.
     @Environment(\.chatGoesOnToThePass) private var goesOnToThePass
@@ -60,15 +67,24 @@ struct ChatView: View {
     /// Counts the app's returns to the front while the screen is shown, each of which loads the chat again, in a task tied to
     /// the screen's life (M34).
     @State private var returns = 0
-    /// Whether the app is in front, as the scene last said.
+    /// Whether the screen holds Positron text, from its opening or its last return (`cameBack()`) to the app's leaving the
+    /// front, an idle purge or a screen lock (`forgetPositronText()`).
     @State private var inFront = true
     /// The pinned Positron questions' whole copies, in memory only (C1.6), and the version of each pinned question the screen
     /// shows (§6.8).
     @State private var copies = ItemCopies()
     /// The confirmation hera asked for, as the dialog shows it.
     @State private var asked: ChatPrompt?
-    /// The pinned steward question the reply sheet is open on.
+    /// The pinned question a Reply's sheet, or No, then chat's, is open on.
     @State private var replying: PinnedReply?
+    /// A line shown for 2 s on the panel of the pinned question whose Chat about this was refused (`ChatOpening`), and that
+    /// question's id.
+    @State private var notice = TransientLine()
+    @State private var noticeOn: String?
+    /// The held Chat that opened this chat's screen over the item screen it was asked on, as the screen took it when it first
+    /// appeared (`InboxApp.heldChatPushed`); `nil` for a chat opened any other way. Its Undo takes the screen back to the item
+    /// (`returnAfterUndo(_:)`).
+    @State private var openedBy: HeldChatReturn?
     /// Counts the answers given on the pinned bars, each a light haptic (§6.5).
     @State private var answers = 0
     /// The questions pinned above the composer, as the store held them at the stream's last update (`refreshPinned()`), never
@@ -113,7 +129,7 @@ struct ChatView: View {
             .onChange(of: openings) { scrollToReading(proxy) }
         }
         .safeAreaBar(edge: .top) {
-            StripView(app: app)
+            StripView(app: app, undone: returnAfterUndo)
                 .padding(.horizontal)
         }
         .safeAreaBar(edge: .bottom) {
@@ -137,9 +153,7 @@ struct ChatView: View {
             }
         }
         .sheet(item: $replying) { request in
-            StewardReplySheet(item: request.item) { key, condition in
-                answer(request.item, key: key, condition: condition)
-            }
+            replySheet(request)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: answers)
         .task { await open() }
@@ -153,7 +167,9 @@ struct ChatView: View {
                 await open()
             }
         }
-        .task(id: WholeLoad(positron, inFront: inFront, live: isLive)) { await loadWhole(positron, drawn: pinned) }
+        .task(id: WholeLoad(positron, inFront: inFront && app.showsPositronText(at: scenePhase), live: isLive)) {
+            await loadWhole(positron, drawn: pinned)
+        }
         // The pinned questions follow the stream's updates, each of which follows every change to the items.
         .onChange(of: PinnedSource(chat: chat?.id, generation: app.stream.generation), initial: true) { refreshPinned() }
         // Each pinned question as drawn is the version shown, unless its display digest differs from the one John read.
@@ -163,10 +179,19 @@ struct ChatView: View {
         // A model InboxApp kept while a hold was pending comes back holding the prompt it asked (ruling on Task 34's dialog,
         // Task 35b).
         .onChange(of: model?.prompt, initial: true) { _, prompt in asked = prompt }
-        .onChange(of: scenePhase) { _, phase in phaseChanged(phase) }
+        // Back in front, or past an idle purge or a screen lock, the chat loads again.
+        .onChange(of: app.showsPositronText(at: scenePhase)) { _, shows in
+            if shows { cameBack() }
+        }
+        // A purge that comes while the window shows Positron text, as when the app was back in front before it ended, loads
+        // the chat again at once.
+        .forgetsPositronText(app, forgetPositronText) {
+            if app.showsPositronText(at: scenePhase) { cameBack() }
+        }
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: writing, armed: false),
             front: path.last == .chat(chatId), active: path.last == .chat(chatId), screen: KeyResponder(commands, keyCommand))
+        .onAppear(perform: takeHeldChat)
         .onDisappear(perform: disappeared)
         .background(WindowReader(place: place))
         .onReceive(Self.editingBegan) { note in
@@ -253,8 +278,9 @@ struct ChatView: View {
             item: item, version: copies.version(of: item.id), now: app.now(), timeZone: app.timeZone,
             size: TypeSize(typeSize), local: app.local, connection: app.connection)
         return PinnedPanelView(
-            screen: shown.content, bar: Self.pinned(shown.bar), hasDeadline: shown.item.deadline != nil, notice: nil,
-            actions: pinnedActions(item), swiped: { _ in }, collapsed: writing, offlineLine: shown.offlineLine)
+            screen: shown.content, bar: Self.pinned(shown.bar, of: item), hasDeadline: shown.item.deadline != nil,
+            notice: noticeOn == item.id ? notice.text : nil, actions: pinnedActions(item), swiped: { _ in },
+            collapsed: writing, offlineLine: shown.offlineLine)
     }
 
     /// The chat's own panel. A chat that takes text has the chips while the composer is empty, the composer, the line about
@@ -273,7 +299,8 @@ struct ChatView: View {
                 leaveButton
             case let bottom:
                 chips(model)
-                ComposerView(draft: Binding(get: { model.draft }, set: { model.draft = $0 }), composing: $composing) {
+                // The field writes John's own edits, each a key press (`ChatModel.typed(_:)`, CC-16).
+                ComposerView(draft: Binding(get: { model.draft }, set: { model.typed($0) }), composing: $composing) {
                     Task { await model.send() }
                 }
                 composerLine(model.line)
@@ -315,8 +342,9 @@ struct ChatView: View {
         }
     }
 
-    /// Done for now while the composer is empty, and Next straight after a send (§7.2). While the composer holds text, Send
-    /// is the primary control and nothing sits under it.
+    /// What sits under the empty composer, as the model decides it (`ChatModel.bottom`; §7.2, C3.4): Next for a chat out of
+    /// the stream, whatever was sent, and for any other chat Next straight after a send and Done for now otherwise. While the
+    /// composer holds text, Send is the primary control and nothing sits under it.
     @ViewBuilder
     private func control(_ bottom: ChatBottom) -> some View {
         switch bottom {
@@ -346,12 +374,15 @@ struct ChatView: View {
     }
 
     /// The bar's title: the model's (`ChatModel.navigationTitle`); until the model is made, the stored chat's
-    /// (`RowPresentation.navigationTitle(of:)`); else the chat's id. A Positron chat's is `Positron item` whatever memory
-    /// holds, since iPadOS hands it to the system, which shows it in App Exposé, the window switcher and the Window menu (F3);
-    /// its asker shows over each agent message, in the content.
+    /// (`RowPresentation.navigationTitle(of:)`); else, before anything of the chat is loaded, `Positron item` for a chat asked
+    /// for a Positron item and `Chat` for any other (`RowPresentation.navigationTitleBeforeLoading(positron:)`), never the
+    /// chat's id (M23). A Positron chat's is `Positron item` whatever memory holds, since iPadOS hands it to the system, which
+    /// shows it in App Exposé, the window switcher and the Window menu (F3); its asker shows over each agent message, in the
+    /// content.
     private var title: String {
         if let model { return model.navigationTitle }
-        return app.items(ids: [chatId]).first.map(RowPresentation.navigationTitle(of:)) ?? chatId
+        return app.items(ids: [chatId]).first.map(RowPresentation.navigationTitle(of:))
+            ?? RowPresentation.navigationTitleBeforeLoading(positron: ChatOpening.askedByPositron(chatId))
     }
 
     /// What leaving the chat is called: Done for now for a `chat:` id, and Mark read for a page's chat (§7.3).
@@ -397,6 +428,9 @@ struct ChatView: View {
         chat = found.positron ? found.withheldForm() : found
         self.model = model
         app.markOpened(chatId)
+        // A chat opened while the window may show no Positron text, as by a link once the app has idled, holds none until it
+        // may (`cameBack()`).
+        inFront = app.showsPositronText(at: scenePhase)
         await model.load()
         guard !Task.isCancelled else { return }
         openings += 1
@@ -425,23 +459,22 @@ struct ChatView: View {
         }
     }
 
-    /// The app left the front: a Positron chat's text goes from its model, the pinned Positron questions' from memory, and a
-    /// reply sheet on a Positron question closes (C1.6, §13.13). Back in front, the model loads again (`returns`), and the
-    /// questions are fetched again (`WholeLoad`).
-    private func phaseChanged(_ phase: ScenePhase) {
-        switch phase {
-        case .background:
-            inFront = false
-            model?.forgetPositronText()
-            copies.leftFront()
-            if replying?.item.positron == true { replying = nil }
-        case .active:
-            guard !inFront else { return }
-            inFront = true
-            returns += 1
-        default:
-            break
-        }
+    /// The app left the front, idled, or the Mac's screen locked: a Positron chat's text goes from its model, the pinned
+    /// Positron questions' from memory, and a reply sheet on a Positron question closes, one whose question turned Positron
+    /// since it opened among them (`InboxApp.sheetClosesAtPurge(on:)`) (C1.6, §13.13).
+    private func forgetPositronText() {
+        inFront = false
+        model?.forgetPositronText()
+        copies.leftFront()
+        if let request = replying, app.sheetClosesAtPurge(on: request.item) { replying = nil }
+    }
+
+    /// The window shows Positron text again (`InboxApp.showsPositronText(at:)`) after the app left the front, idled or the
+    /// screen locked: the model loads again (`returns`), and the questions are fetched again (`WholeLoad`).
+    private func cameBack() {
+        guard !inFront else { return }
+        inFront = true
+        returns += 1
     }
 
     /// What the loading of the pinned Positron questions follows: their ids and stored `rev`s, the app in front, and hera
@@ -464,10 +497,10 @@ struct ChatView: View {
     /// front, since only that copy can be answered (C1.6). Then it lets go of the copies, and the versions, of the questions
     /// no longer `drawn`.
     private func loadWhole(_ items: [Item], drawn: [Item]) async {
-        guard inFront else { return }
+        guard inFront, app.showsPositronText(at: scenePhase) else { return }
         for item in items where copies.needsWhole(item.id, stored: item) {
             let copy = await app.whole(item.id)
-            guard !Task.isCancelled, inFront else { return }
+            guard !Task.isCancelled, inFront, app.showsPositronText(at: scenePhase) else { return }
             copies.took(copy, for: item.id, live: isLive)
         }
         copies.keep(only: drawn.map(\.id))
@@ -510,12 +543,93 @@ struct ChatView: View {
     private func pinnedActions(_ item: Item) -> AnswerBarActions {
         AnswerBarActions(
             answer: { option in answer(item, key: option.key, condition: nil) },
-            reply: { replying = PinnedReply(item: item) },
+            reply: { reply(on: item) },
+            chat: { chat(on: item) },
             more: { write(.more, on: item) },
             pane: openPane(of: item),
             notAQuestion: { write(.noise, on: item) },
             next: { goOn() },
             showNewVersion: { copies.takeNewVersion(item) })
+    }
+
+    /// Reply on a pinned question, `item`, as `EscapeAction.reply(for:)` decides it (§6.4, §6.9): a steward's letter sheet,
+    /// the text sheet, or nothing.
+    private func reply(on item: Item) {
+        let action = EscapeAction.reply(for: item)
+        guard action != .none else { return }
+        replying = PinnedReply(item: item, action: action)
+    }
+
+    /// The sheet `request` opens over the chat: the steward's letters and condition, answered as an option is; the text
+    /// sheet, sent as a held Reply; or No, then chat's, sent as a held Chat. After either text the chat stays as it is, for
+    /// the chat a pinned question's No, then chat opens is its session's, this one; another that hera names opens over it.
+    @ViewBuilder
+    private func replySheet(_ request: PinnedReply) -> some View {
+        switch request.action {
+        case .letterSheet:
+            StewardReplySheet(item: request.item) { key, condition in
+                answer(request.item, key: key, condition: condition)
+            }
+        case .textSheet, .noThenChatSheet:
+            if let flow = app.flow {
+                let form: SheetDraft.Form = request.action == .textSheet ? .reply : .noThenChat
+                ReplySheet(item: request.item, form: form, flow: flow) { opened in
+                    guard let opened, opened != chatId, path.last == .chat(chatId) else { return }
+                    ChatOpening.push(
+                        .chat(opened), heldOn: nil, positron: request.item.positron, app: app, path: $path)
+                }
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    /// Chat on a pinned question, `item`, as `EscapeAction.chat(for:)` decides it (§6.9, C3.3): Chat about this is held
+    /// through `ChatOpening`, and the chat stays as it is, its one composer with it, since the chat hera names is this one;
+    /// No, then chat opens its text sheet over the chat. The bar offers no other Chat (`pinned(_:of:)`).
+    private func chat(on item: Item) {
+        switch EscapeAction.chat(for: item) {
+        case .heldChat:
+            noticeOn = item.id
+            Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
+        case .noThenChatSheet:
+            replying = PinnedReply(item: item, action: .noThenChatSheet)
+        default:
+            return
+        }
+    }
+
+    /// The held Chat that pushed this chat over an item screen, taken once, as the screen first appears over that item screen
+    /// (`ChatOpening.push`); a screen that shows again, after the pane over it, keeps what it took.
+    private func takeHeldChat() {
+        guard openedBy == nil, let pushed = app.heldChatPushed, pushed.chatId == chatId, path.last == .chat(chatId),
+              itemScreenBeneath
+        else { return }
+        openedBy = pushed
+        app.heldChatPushed = nil
+    }
+
+    /// Whether an item screen, the pager, lies beneath the chat on its stack.
+    private var itemScreenBeneath: Bool {
+        if case .item = path.dropLast().last { true } else { false }
+    }
+
+    /// Undo on the strip, or Z, asked to undo the write to `target`, with `outcome`: the Undo of the held Chat that opened this
+    /// chat over the item screen beneath it takes the screen back to that item, which the pager still shows, whichever item of
+    /// the pass it is, once the Undo took effect or waits for its 202 or a sync (`HeldChatReturn`; M8). Any other Undo leaves
+    /// the screen as it is: one hera refused, as `Too late to undo: already sent.`, whose held Chat goes ahead here; one of
+    /// another write, as a Reply held on an earlier item under a chat opened unheld; and one of a pinned question's Chat
+    /// about this in its own session's chat. The chat is
+    /// popped by `dismiss`, not by a write to `path`: in the iPad's detail column, whose stack is `path` past its first screen
+    /// through a computed binding, a write that keeps the first screen left the chat on screen (iOS 26.4.1 Simulator), and the
+    /// pop writes `path` back through that binding.
+    private func returnAfterUndo(_ target: String, _ outcome: UndoOutcome) {
+        guard path.last == .chat(chatId),
+              HeldChatReturn.returns(
+                openedBy, afterUndoOf: target, on: chatId, itemScreenBeneath: itemScreenBeneath, outcome: outcome)
+        else { return }
+        openedBy = nil
+        dismiss()
     }
 
     /// What Pane does on the chat's bars (§6.9): on the needs-the-pane bar it opens the pane of the chat's session, and on a
@@ -546,16 +660,26 @@ struct ChatView: View {
     /// screen, and so it does on the iPad from the conductors or the history beside it, whose detail it leaves empty
     /// (`chatGoesOnToThePass`). Opened from the stream, it goes to the item screen of the first item a pass would come to, the
     /// chat passed over (`ItemPager`), or back to the stream when none is left. A screen John has already left does nothing.
+    /// The chat goes back by `goBack()`.
     private func goOn() {
         guard path.last == .chat(chatId) else { return }
-        guard path.count == 1, goesOnToThePass else {
-            path.removeLast()
-            return
-        }
+        guard path.count == 1, goesOnToThePass else { return goBack() }
         var pager = ItemPager(first: chatId)
         pager.skip()
         // The stream's rows, as the pager walks them, never a read of the store whose failure left the walk empty (M18).
         path = pager.next(in: app.walk(of: pager)).map { [.item($0)] } ?? []
+    }
+
+    /// Goes back from the chat to the screen under it. A chat pushed over another screen, as over the item screen, is popped
+    /// by `dismiss`, as `returnAfterUndo(_:_:)` pops it, never by a write to `path` that keeps the first screen, which in the
+    /// iPad's detail column left the chat on screen (S2); a chat that is the first screen of the iPad's detail column, beside
+    /// the conductors or the history, leaves it by a write that empties it.
+    private func goBack() {
+        if path.count > 1 {
+            dismiss()
+        } else {
+            path.removeLast()
+        }
     }
 
     // MARK: The keys (§11)
@@ -592,7 +716,7 @@ struct ChatView: View {
             case .send, .next: return nil
             }
         case .undo:
-            return app.undoCommand()
+            return app.undoCommand(then: returnAfterUndo)
         case .escape:
             if writing {
                 return {
@@ -601,7 +725,7 @@ struct ChatView: View {
                 }
             }
             guard path.last == .chat(chatId) else { return nil }
-            return { path.removeLast() }
+            return goBack
         default:
             return nil
         }
@@ -609,12 +733,13 @@ struct ChatView: View {
 
     // MARK: Values
 
-    /// Reads the questions pinned above the composer again (§6.8, §7.1, §7.8), at each update of the stream: those
-    /// `ChatModel.pinnedItems` pins among the unread stream's items, as the store holds them, with each one drawn that has
+    /// Reads the questions pinned above the composer again (§6.8, §7.1, §7.8), at each update of the stream: those the
+    /// model pins among the unread stream's items, by the chat's asker as it stands now (`ChatModel.pinnedItems(in:)`), not
+    /// by the snapshot the screen opened with, as the store holds them, with each one drawn that has
     /// resolved since, which keeps its place with Next until the screen closes (`ChatModel.pinned(open:drawn:stored:)`).
     private func refreshPinned() {
-        guard let chat else { return }
-        let open = ChatModel.pinnedItems(for: chat, in: (try? app.store.unreadItems()) ?? [])
+        guard let model else { return }
+        let open = model.pinnedItems(in: (try? app.store.unreadItems()) ?? [])
         let openIds = Set(open.map(\.id))
         let left = pinned.map(\.id).filter { !openIds.contains($0) }
         pinned = ChatModel.pinned(open: open, drawn: pinned, stored: app.items(ids: left))
@@ -626,12 +751,14 @@ struct ChatView: View {
         let generation: Int
     }
 
-    /// A pinned question's bar: the item screen's, without the Chat that would open this same chat, and stacked from AX3 up
-    /// without the Context button the item screen keeps there, since the chat shows no context.
-    private static func pinned(_ bar: AnswerBar) -> AnswerBar {
-        guard case .options(let buttons, let all, let reply, _, let more, let style, let armed) = bar else { return bar }
+    /// A pinned question's bar, `item`'s: the item screen's, and stacked from AX3 up without the Context button the item
+    /// screen keeps there, since the chat shows no context. It keeps Chat where Chat is held, Chat about this or No, then
+    /// chat (`EscapeAction.chat(for:)`), and drops it where Chat would only open this same chat.
+    private static func pinned(_ bar: AnswerBar, of item: Item) -> AnswerBar {
+        guard case .options(let buttons, let all, let reply, let chat, let more, let style, let armed) = bar else { return bar }
+        let held = [.heldChat, .noThenChatSheet].contains(EscapeAction.chat(for: item))
         return .options(
-            buttons: buttons, moreSheet: all, reply: reply, chat: nil, more: more,
+            buttons: buttons, moreSheet: all, reply: reply, chat: held ? chat : nil, more: more,
             style: style == .fullWidth ? .stacked : style, armed: armed)
     }
 
@@ -644,9 +771,11 @@ struct ChatView: View {
     }
 }
 
-/// The pinned steward question the reply sheet is open on.
+/// The pinned question a Reply's sheet, or No, then chat's, is open on, and which sheet (`EscapeAction.reply(for:)`,
+/// `EscapeAction.chat(for:)`).
 private struct PinnedReply: Identifiable {
     let item: Item
+    let action: EscapeAction
     var id: String { item.id }
 }
 

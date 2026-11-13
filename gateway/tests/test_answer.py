@@ -3,6 +3,7 @@ import copy
 import json
 from pathlib import Path
 import pytest
+from agent_inbox import copycaps
 from agent_inbox.api.app import build_app
 from agent_inbox.store import put_item, get_item
 from agent_inbox.model import blank_item, option
@@ -93,7 +94,8 @@ def test_an_item_protected_by_a_word_in_one_option_alone_refuses_the_swipe(tmp_p
         transcript = json.loads((FIX / "transcript_menu.json").read_text())
         transcript["pending_questions"][0]["questions"][0]["options"][1]["label"] = "Delete skipped lanes"
         shaped = shape_card(RouterRow(**router_row(id="5a5a5a5a5a5a", snapshot=snapshot)),
-                            join=join_claude(snapshot, transcript), session=None, positron_hosts=())
+                            join=join_claude(snapshot, transcript), session=None, positron_hosts=(),
+                            caps=copycaps.Capabilities(True, True, False, False))
         item_id, choice = "qna:5a5a5a5a5a5a", "1"
     else:
         steward = StewardReader(ctx.cfg.conductor_dir).scan()["nix-steward"]
@@ -897,3 +899,29 @@ def test_the_accepted_answers_record_keeps_its_signed_body_its_tap_and_its_outbo
     assert content_digest(base64.b64decode(accepted["body_base64"])) == accepted["content_digest"]
     assert (accepted["given_at"], accepted["outbox"], accepted["replayed"]) == ("2026-11-07T22:20:01.500Z", True, False)
     assert "body_base64" not in replayed  # the answer's record is the accepted one's
+
+
+def test_an_always_allow_key_is_invalid_choice(tmp_path):
+    # C1.2: the gateway drops a permission card's always-allow row whatever `one_time` says, so its key is no option of
+    # the item: refused before any hold, though the card also needs the pane.
+    from tests.helpers import set_capabilities
+    ctx, d, _ = setup(tmp_path)
+    set_capabilities(ctx, copycaps.Capabilities(True, True, True, True))
+    snapshot = {"body": "Bash command\n\n  pytest -q gateway/tests\n\nDo you want to proceed?",
+                "question": "Do you want to proceed?", "selected": 1, "command_permission": True,
+                "options": {"1": "Yes", "2": "Yes, and don't ask again for pytest commands",
+                            "3": "No, and tell Claude what to do differently (esc)"},
+                "one_time": {"yes": "2", "no": "3"}, "fingerprint": "f" * 64}
+    shaped = shape_card(RouterRow(**router_row(id="4e7a1c9b0d2f", snapshot=snapshot)), join=None, session=None,
+                        positron_hosts=(), caps=copycaps.of(ctx.db))
+    assert [o["key"] for o in shaped["options"]] == ["1", "3"]
+    shaped.update(seq=0, rev=0, display_digest="", tag="")
+    digest = put_item(ctx.db, shaped, float(NOW), ctx.tag_key)["display_digest"]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post_to(c, d, "qna:4e7a1c9b0d2f", choice="2", display_digest=digest)
+            assert await refusal(r) == (422, "invalid_choice")
+            r = await post_to(c, d, "qna:4e7a1c9b0d2f", choice="1", display_digest=digest)
+            assert await refusal(r) == (422, "needs_pane")
+    run(go())
+    assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0 and routed(ctx) == []

@@ -33,9 +33,40 @@ public enum Lines {
     }
 
     public static let faceIDChanged = "Face ID changed: re-pair to approve or revoke devices"
+    /// `faceIDChanged` on a Mac whose `roster` key Touch ID guards (C4.4, C11.7).
+    public static let touchIDChanged = "Touch ID changed: re-pair to approve or revoke devices"
+    /// `faceIDChanged` on a Mac whose `roster` key Apple Watch approval guards (C4.4, C11.7).
+    public static let appleWatchChanged = "Apple Watch changed: re-pair to approve or revoke devices"
+
+    /// A Mac's pairing stopped because its Touch ID, enrolled, could not be used to make the `roster` key now (C4.4, C11.7).
+    public static let touchIDUnavailable = "Touch ID is unavailable: open the lid or wake the keyboard, then pair again."
+
+    /// Beside the code of a rekey whose new `roster` key is under a weaker guard than the one it replaces (C4.4, C11.7): `The
+    /// new roster key is guarded by the login password, no longer by Apple Watch approval.`
+    public static func rosterGuardWeakened(_ rosterGuard: RosterGuard, was before: RosterGuard) -> String {
+        func name(_ rosterGuard: RosterGuard) -> String {
+            switch rosterGuard {
+            case .biometry: "Touch ID"
+            case .companion: "Apple Watch approval"
+            case .userPresence: "the login password"
+            }
+        }
+        return "The new roster key is guarded by \(name(rosterGuard)), no longer by \(name(before))."
+    }
+
+    /// The line for a change of the enrolment that guards the `roster` key, for the alarm and the roster's line: Face ID's,
+    /// on a Mac Touch ID's, Apple Watch's; none for the login password, whose change invalidates no key (C4.4, C11.7).
+    public static func rosterGuardChanged(_ rosterGuard: RosterGuard, mac: Bool) -> String? {
+        switch rosterGuard {
+        case .biometry: mac ? touchIDChanged : faceIDChanged
+        case .companion: appleWatchChanged
+        case .userPresence: nil
+        }
+    }
+
     /// A roster act whose `roster` key could not sign, so that nothing went: a keychain that cannot be read, Face ID locked
     /// out, or any other failure but John's own cancel of the prompt, which shows nothing, and a changed enrolment, which shows
-    /// `faceIDChanged` (ruling on F24, an appendix A row).
+    /// its guard's line, `rosterGuardChanged(_:mac:)` (ruling on F24, an appendix A row).
     public static let rosterCouldNotSign = "Not sent: this device could not sign the request."
 
     /// The health view's line. `days` is `BuildExpiry.daysLeft`, which rounds up, so the last day of a valid build is 1 and
@@ -424,6 +455,16 @@ public enum Lines {
     /// The pairing screen's line above Scan, which says what to scan and where it comes from (M57; an appendix A
     /// row).
     public static let scanHint = "Run agent-inbox pair on hera, then scan its code."
+
+    /// A Mac's pairing screen, which has no scanner: the line above Paste (C6.1, C11.7).
+    public static let pasteHint = "Paste the pairing link from agent-inbox pair on hera."
+    /// The Mac's paste control, the system's `PasteButton`, which draws this word itself (C11.7).
+    public static let paste = "Paste"
+    /// Pasted text that is no pairing link (C6.1, C11.7).
+    public static let notAPairingLink = "Not a pairing link."
+    /// A Mac's Debug build, the development gateway's, given a production gateway's code (C4.6, C11.7). A Mac's Release build
+    /// given a development code reads `codeForTheDevelopmentGateway`.
+    public static let macDebugGivenProductionCode = "This code is for production: pair the Mac's Release build."
 
     // MARK: The strip (§6.5, §6.6, §9.5; C11.2; appendix A)
 
@@ -910,11 +951,23 @@ public enum Lines {
     }
 
     /// A device on the roster (C6.5): `ipados · pending · secure-enclave`, its platform, state and key storage as the gateway
-    /// sent them, then `this device` for the one the app runs on.
-    public static func rosterDevice(platform: String, state: String, keyStorage: String, isThisDevice: Bool) -> String {
-        let parts = [platform, state, keyStorage] + (isThisDevice ? ["this device"] : [])
+    /// sent them, then its roster guard when it is not `biometry` (`Apple Watch` for `companion`, `login password` for
+    /// `user-presence`; C11.7), then `this device` for the one the app runs on.
+    public static func rosterDevice(
+        platform: String, state: String, keyStorage: String, rosterGuard: String? = nil, isThisDevice: Bool
+    ) -> String {
+        let guardName: [String] = switch rosterGuard.flatMap(RosterGuard.init(rawValue:)) {
+        case .companion: ["Apple Watch"]
+        case .userPresence: ["login password"]
+        case .biometry, nil: []
+        }
+        let parts = [platform, state, keyStorage] + guardName + (isThisDevice ? ["this device"] : [])
         return parts.joined(separator: " · ")
     }
+
+    /// The title of Approve's confirmation for a device whose roster key the login password alone guards (C6.5's
+    /// `user-presence`, C11.7).
+    public static let loginPasswordOnly = "Its roster key is guarded by the login password only."
 
     /// The question asked before a revocation goes, which C3.6's `confirmed` stands for: `Revoke iPad?`, the device's name as it
     /// stands (an appendix A row).
@@ -1192,4 +1245,64 @@ public enum Lines {
         formatter.dateFormat = format
         return formatter.string(from: date)
     }
+
+    // MARK: Phase 2A: dialog
+
+    // The dialog plan's Appendix A, which extends the slice-1 plan's appendix A.
+
+    /// A Reply in its hold, C11.2's `held`/`reply` template: `Replied · ares-pipeline · Undo`, and `Replied · Undo` when no title
+    /// shows, as for a Positron item or an asker without one. The strip shows it from the tap until the 202's receipt text.
+    public static func replied(_ title: String?) -> String {
+        held("Replied", title)
+    }
+
+    /// A Chat about this in its hold, C11.2's `held`/`chat` template: `Chat · ares-pipeline · Undo`, or `Chat · Undo`.
+    public static func chatHeld(_ title: String?) -> String {
+        held("Chat", title)
+    }
+
+    /// A No, then chat in its hold, C11.2's `held`/`no_then_chat` template: `No, then chat · ingest-worker-2 · Undo`, or
+    /// `No, then chat · Undo`.
+    public static func noThenChatHeld(_ title: String?) -> String {
+        held("No, then chat", title)
+    }
+
+    /// `{word} · {title} · Undo`, or `{word} · Undo` with no title: a dialog write's held line (C11.0, C11.2).
+    private static func held(_ word: String, _ title: String?) -> String {
+        [word, title, undo].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// C11.1's `one_line` line, which the device shows itself in the Reply and No, then chat sheet (CC-50).
+    public static let oneLine = "One line only: no line break or tab."
+
+    /// C11.1's `text_too_long` with `{n}` 2000, the limit of a Reply's and a No, then chat's text, shown by the device in the
+    /// sheet (CC-50).
+    public static let replyTooLong = "Too long: at most 2000 characters."
+
+    /// The No, then chat sheet's prompt (C11.7).
+    public static let noThenChatPrompt = "What should the agent do instead?"
+
+    /// Under the field of the Reply sheet and of the No, then chat sheet (C11.7).
+    public static let oneLineHint = "One line, at most 2,000 characters"
+
+    /// The health view's label for the router copy's capabilities (C11.7, C10.1).
+    public static let capabilities = "Capabilities"
+
+    /// The router copy's capabilities as the health view shows them: the names of those that are true, `R1 R2 R6 R8`, R8
+    /// named only when No, then chat comes with it and `R8 (answers only)` when the copy carries the one-time answers
+    /// without it (S7); and `noValue` when none is, or when the gateway reports none (C11.7, C10.1).
+    public static func capabilityNames(_ c: RouterCapabilities?) -> String {
+        guard let c else { return noValue }
+        let r8 = c.noThenChat ? "R8" : r8AnswersOnly
+        let names = [(c.r1, "R1"), (c.r2, "R2"), (c.r6, "R6"), (c.r8, r8)].filter(\.0).map(\.1)
+        return names.isEmpty ? noValue : names.joined(separator: " ")
+    }
+
+    /// The health view's name for R8 when the router copy carries its one-time answers without No, then chat (`r8` true,
+    /// `no_then_chat` false; S7, C10.1).
+    public static let r8AnswersOnly = "R8 (answers only)"
+
+    /// The item screen's ⋯ menu entry that opens a chat with the item's session (§7.8; this plan's entry point until the
+    /// dashboard).
+    public static let chatWithSession = "Chat with the session"
 }

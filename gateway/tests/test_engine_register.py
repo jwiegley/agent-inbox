@@ -1,7 +1,7 @@
 # gateway/tests/test_engine_register.py
 import json
 from pathlib import Path
-from agent_inbox.clock import ts
+from agent_inbox.clock import parse_ts, ts
 from agent_inbox.engine import Engine, merge
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import parse_pass, StateView
@@ -36,6 +36,10 @@ T0 = 1794090010.0
 TRANSCRIPT = json.loads((FIX / "transcript_menu.json").read_text())
 SESSIONS = {s.id: s for s in (parse_session(r, "hera", None) for r in json.loads((FIX / "catalog_list.json").read_text()))}
 PASS = parse_pass(json.loads((FIX / "state_pass.json").read_text())["last_full_monitor_pass"], "America/Los_Angeles")
+
+# Each host of the fixture pass, listed: a prose question whose session only the scanner's record names is folded at
+# once, where one whose host was never listed waits for that host's first listing (`Engine._fold_prose`).
+LISTED_HOSTS = {"hera": HostState(True, 0.0, T0), "andoria-08": HostState(True, 0.0, T0)}
 
 def sources(rows, state_changed=False):
     return FakeSources(now=T0, router_rows=[RouterRow(**r) for r in rows], sessions=SESSIONS,
@@ -516,7 +520,7 @@ def test_pages_are_read_from_a_new_pass_only_and_one_in_a_discussion_is_its_chat
     ctx = make_ctx(tmp_path)
     bound = {"question": "Which of the two archive layouts should I keep?", "status": "waiting",
              "where": "local/ingest-worker-3", "discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}
-    fake = FakeSources(now=T0, router_rows=[], sessions=SESSIONS, stewards={},
+    fake = FakeSources(now=T0, router_rows=[], sessions=SESSIONS, stewards={}, hosts=LISTED_HOSTS,
                        state=view(1, questions=[*RAW["questions"], bound]))
     run(Engine(ctx, fake).tick())
     assert [item["id"] for item in open_items(ctx.db)] == []
@@ -629,6 +633,35 @@ def test_a_menu_marked_read_stays_read(tmp_path):
     fake.now = T0 + 300
     run(engine.tick())
     assert get_item(ctx.db, f"menu:{ARES}")["state"] == "marked_read"
+
+def test_no_missed_menu_the_moment_a_forms_tab_is_answered(tmp_path):
+    # The session in interactive-menu for 10 minutes with an open qna item; a tick at T-1 sees the item open; the item
+    # closes at T and a tick at T sees it closed, so _asked_until is T-1 and the menu is due at T+179; a tick at T+178
+    # makes no menu: item; the tick at T+185 makes "Menu open 13 min, not read by the scanner".
+    t = T0 + 600
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[RouterRow(**router_row())], stewards={}, sessions={ARES: SESSIONS[ARES]},
+                       hosts={"hera": HostState(True, 0.0, T0)}, question=TRANSCRIPT)
+    engine = Engine(ctx, fake)
+    for now in (T0, t - 1):
+        fake.now = now
+        run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+    put_item(ctx.db, close(get_item(ctx.db, "qna:2b3b5c56de32"), "resolved_elsewhere", "question_gone", t,
+                           "America/Los_Angeles"), t, ctx.tag_key)
+    fake.now = t
+    fake.router_rows = [RouterRow(**router_row(
+        status="recorded", reply="app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"))]
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["stream"] is None
+    assert get_item(ctx.db, f"menu:{ARES}") is None
+    fake.now = t + 178
+    run(engine.tick())
+    assert get_item(ctx.db, f"menu:{ARES}") is None
+    fake.now = t + 185
+    run(engine.tick())
+    menu = get_item(ctx.db, f"menu:{ARES}")
+    assert (menu["ask"], menu["stream"]) == ("Menu open 13 min, not read by the scanner", "blocking")
 
 @pytest.mark.parametrize("hosts,rows", [({}, []), ({"hera": HostState(False, T0, T0 - 600)}, []),
                                         ({"hera": HostState(True, 0.0, T0)}, [router_row()])])
@@ -917,7 +950,9 @@ def test_a_shaper_that_raises_loses_only_its_own_item(tmp_path, caplog, monkeypa
         return real(page, **kw)
     monkeypatch.setattr(engine_module, "shape_page", failing)
     ctx = make_ctx(tmp_path)
-    report = run(Engine(ctx, sources([router_row()], state_changed=True)).tick())
+    fake = sources([router_row()], state_changed=True)
+    fake.hosts = LISTED_HOSTS
+    report = run(Engine(ctx, fake).tick())
     stall = "page:43d7c292c192d038f8dc63e7bc0d86d9"
     assert get_item(ctx.db, stall) is None and get_item(ctx.db, "page:78e37fae28ad5fe631e18a68288d7f83") is not None
     assert report.created == len(open_items(ctx.db)) >= 5
@@ -1364,7 +1399,7 @@ def settles(monkeypatch, failing=None, notice=None):
     raises for `failing` and answers each other, with `notice`."""
     monkeypatch.setattr(engine_module, "settle_cut_off", lambda ctx, item, files, now: None)
     monkeypatch.setattr(engine_module, "sent_answer", lambda db, item: (item["answer"], None))
-    def settle(item, answer, files, reply, now, *, tz):
+    def settle(item, answer, files, reply, now, *, tz, reach):
         if item["id"] == failing:
             raise RuntimeError("one question's settle")
         return "answered", answered(item, now), notice
@@ -1481,25 +1516,27 @@ def test_a_chat_message_the_store_refuses_keeps_no_other_message_of_the_chat_fro
 
 
 def test_a_question_page_keeps_the_form_it_first_registered_in(tmp_path):
-    # M11 of the whole-branch review: the page's session moves into a menu and out of it; the page stays the chat it
-    # first was, its kind, source and display digest with it.
+    # M11 of the whole-branch review: the page's session moves out of its menu and into it again; the page stays the
+    # menu it first was, its kind, source and display digest with it. Amended for phase 2A's Task 6 (CC-9): a page
+    # that first registered as prose is now its session's chat, so the form kept is a menu's.
     ctx = make_ctx(tmp_path)
     idle = {**SESSIONS, ARES: dataclasses.replace(SESSIONS[ARES], substate="idle-at-empty-prompt")}
     menu = {**SESSIONS, ARES: dataclasses.replace(SESSIONS[ARES], substate="interactive-menu")}
     raw = {**RAW, "questions": [{"where": "local/ares-pipeline", "question": "Which layout do you want?",
                                  "status": "waiting"}], "stalled_sessions": [], "steward_alerts": [], "errors": []}
     (page,) = parse_pass(raw, "America/Los_Angeles").pages
-    engine = Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=idle, stewards={}, state=view(1, **raw),
+    engine = Engine(ctx, FakeSources(now=T0, router_rows=[], sessions=menu, stewards={}, state=view(1, **raw),
                                      state_changed=True))
     run(engine.tick())
     first = get_item(ctx.db, page.item_id)
-    for mtime, sessions in ((2, menu), (3, idle)):
+    for mtime, sessions in ((2, idle), (3, menu)):
         engine.sources = FakeSources(now=T0 + mtime, router_rows=[], sessions=sessions, stewards={},
                                      state=view(mtime, **raw), state_changed=True)
         run(engine.tick())
         item = get_item(ctx.db, page.item_id)
         assert (item["kind"], item["source"], item["display_digest"]) == (
-            "chat", "page", first["display_digest"]), mtime
+            "poll", "menu", first["display_digest"]), mtime
+    assert get_item(ctx.db, f"chat:{ARES}") is None
 
 
 def test_a_claude_cards_context_is_its_pane_above_the_menu_captured_once_a_fingerprint(tmp_path):
@@ -1521,3 +1558,539 @@ def test_a_claude_cards_context_is_its_pane_above_the_menu_captured_once_a_finge
     run(engine.tick())
     moved = get_item(ctx.db, "qna:2b3b5c56de32")
     assert (moved["context"], len(calls(fake, "pane"))) == ("⏺ Something else entirely.", 2)
+
+
+# Escapes (C1.2, C8.9).
+
+from agent_inbox.copycaps import Capabilities
+from tests.helpers import set_capabilities
+
+R6 = Capabilities(True, True, True, False)
+MARKED = router_row(snapshot={**router_row()["snapshot"], "escapes": {"text": "3", "chat": "4"}})
+ROUTED = {"reply": {"enabled": True, "via": "router-text", "reason": None},
+          "chat": {"enabled": True, "via": "router-chat", "reason": None}, "more": None, "drop": None}
+APP_REPLY = "app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"  # an answer of the app's, not yet settled
+PROSE = router_row(id="5b5b5b5b5b5b", snapshot={
+    "body": "Should I run the tests?\n\n1. Yes\n2. No", "question": "Should I run the tests?",
+    "options": {"1": "Yes", "2": "No"}, "selected": 1, "tool": "claude", "reply_mode": "text", "fingerprint": "b" * 64})
+
+def test_the_engine_shapes_escapes_from_the_copys_capabilities_read_each_tick(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, sources([MARKED]))
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"]["reply"]["via"] is None  # the slice-1 copy: no R6
+    set_capabilities(ctx, R6)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"] == ROUTED
+
+@pytest.mark.parametrize("status", ["submitting", "publishing"])
+def test_a_held_card_keeps_its_escapes_while_its_row_is_submitting(tmp_path, status):
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, R6)
+    engine = Engine(ctx, sources([MARKED]))
+    run(engine.tick())
+    before = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert before["escapes"] == ROUTED
+    for state in ("held", "sending", "awaiting_confirmation"):
+        put_item(ctx.db, {**get_item(ctx.db, "qna:2b3b5c56de32"), "state": state, "stream": None}, T0, ctx.tag_key)
+        engine.sources = sources([{**MARKED, "status": status, "reply": APP_REPLY}])
+        run(engine.tick())
+        assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"] == before["escapes"], state
+
+def test_a_closed_card_keeps_the_escapes_its_close_gave_it_while_its_row_stays_pending(tmp_path):
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, R6)
+    engine = Engine(ctx, sources([MARKED]))
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    put_item(ctx.db, close(item, "resolved_elsewhere", "question_gone", T0, "America/Los_Angeles",
+                           reach={"listed": True, "bound": False}), T0, ctx.tag_key)
+    run(engine.tick())
+    closed = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert closed["escapes"]["reply"] is None
+    assert closed["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+
+def test_a_prose_yes_no_of_a_session_whose_chat_is_bound_chats_by_its_discussion(tmp_path):
+    ctx = make_ctx(tmp_path)
+    bound = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ares-pipeline", identity={"session": ARES},
+                       context="Which constraints matter to you?", state="active", thread=None, created=T0 - 60,
+                       request="r1")
+    fake = sources([PROSE])
+    engine = Engine(ctx, fake)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:5b5b5b5b5b5b")["escapes"]["chat"]["via"] == "conductor"
+    fake.discussion_rows = ([bound], [])
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:5b5b5b5b5b5b")["escapes"]["chat"]["via"] == "discussion"
+
+def test_a_session_whose_only_discussion_is_new_chats_by_the_direct_route(tmp_path):
+    # C1.2: Chat via `discussion` is for a session whose chat holds an active binding, and R2's submit takes a
+    # discussion only while it is `opening` or `active` (C8.4). One still `new` binds nothing: the session's chat goes
+    # by the direct route (`newest_binding`), and so does the Chat of every item of the session.
+    ctx = make_ctx(tmp_path)
+    fake = sources([PROSE])
+    engine = Engine(ctx, fake)
+    for state, via in (("new", "conductor"), ("opening", "discussion"), ("active", "discussion")):
+        made = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ares-pipeline", identity={"session": ARES},
+                          context="Which constraints matter to you?", state=state, thread=None, created=T0 - 60,
+                          request="r1")
+        fake.discussion_rows = ([made], [])
+        run(engine.tick())
+        assert get_item(ctx.db, "qna:5b5b5b5b5b5b")["escapes"]["chat"]["via"] == via, state
+        assert get_item(ctx.db, f"chat:{ARES}")["chat"]["route"] == via, state
+
+def test_a_rule_closes_a_card_with_the_ticks_catalog_and_bindings(tmp_path):
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, R6)
+    engine = Engine(ctx, sources([MARKED]))
+    run(engine.tick())
+    engine.sources = sources([{**MARKED, "status": "resolved_elsewhere"}])
+    run(engine.tick())
+    gone = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert gone["state"] == "resolved_elsewhere" and gone["escapes"]["reply"] is None
+    assert gone["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+
+def test_a_missed_menu_detected_again_takes_its_shaped_escapes(tmp_path):
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[], stewards={}, sessions={ARES: SESSIONS[ARES]},
+                       hosts={"hera": HostState(True, 0.0, T0)})
+    engine = Engine(ctx, fake)
+    for now in (T0, T0 + 180):
+        fake.now = now
+        run(engine.tick())
+    menu = get_item(ctx.db, f"menu:{ARES}")
+    put_item(ctx.db, close(menu, "resolved_elsewhere", "question_gone", T0 + 190, "America/Los_Angeles",
+                           reach={"listed": True, "bound": False}), T0 + 190, ctx.tag_key)
+    for now, substate in ((T0 + 200, "idle-at-empty-prompt"), (T0 + 210, "interactive-menu"),
+                          (T0 + 390, "interactive-menu")):
+        fake.now, fake.sessions = now, {ARES: dataclasses.replace(SESSIONS[ARES], substate=substate)}
+        run(engine.tick())
+    again = get_item(ctx.db, f"menu:{ARES}")
+    assert (again["state"], again["escapes"]) == ("open", menu["escapes"])
+
+# Prose questions (phase 2A, Task 6; CC-9, §4.3 row 10): a prose question whose session the catalog or the scanner's
+# record names is a message of its session's chat, never a `page:` item.
+
+from agent_inbox.shape.pages import shape_page as shape_a_page
+from agent_inbox.executors.conductor import empty
+from agent_inbox.shape.chats import shape_session_chat
+from agent_inbox.store import get_messages
+from tests.helpers import open_ids
+
+PROSE_SESSION = "de0e0002-1794100000"  # the fixture fleet's dev-prose
+PROSE_TEXT = ("The buffered append path is about 40% faster on the fixture store, and the synchronous one never loses "
+              "a record when the host stops.\n\nHow would you weigh append speed against durability here, and why?")
+PROSE_ASK = "How would you weigh append speed against durability here, and why?"
+# no question_id, no discussion_id
+PROSE_PAGE = {"where": "local/dev-prose", "question": PROSE_TEXT, "status": "waiting"}
+DEV_PROSE = parse_session({**json.loads((FIX / "catalog_list.json").read_text())[0], "id": PROSE_SESSION,
+                           "title": "dev-prose", "substate": "idle-at-empty-prompt"}, "hera", None)
+PROSE_TZ = "America/Los_Angeles"
+
+
+class ProseFleet:
+    """A context and an engine over passes that page `questions` alone, each pass a new one a minute after the last,
+    begun after the tick before it; the catalog lists `sessions`."""
+
+    def __init__(self, tmp_path, sessions=None):
+        self.ctx = make_ctx(tmp_path)
+        self.sessions = {PROSE_SESSION: DEV_PROSE} if sessions is None else sessions
+        self.minute = 20
+        self.now = T0
+        self.engine = Engine(self.ctx, self.sources([]))
+
+    def sources(self, questions):
+        raw = {**RAW, "timestamp": f"2026-11-07T14:{self.minute}:40", "completed_at": f"2026-11-07T14:{self.minute}:50",
+               "questions": questions, "stalled_sessions": [], "steward_alerts": [], "errors": [], "actions": [],
+               "session_ids": {"local/dev-prose": PROSE_SESSION, "andoria-08/glm-5.2": "98b49bcc-1792520694"}}
+        return FakeSources(now=self.now, router_rows=[], stewards={}, sessions=self.sessions,
+                           hosts={"hera": HostState(True, 0.0, self.now)},
+                           state=StateView(self.minute, parse_pass(raw, PROSE_TZ), {}, {}), state_changed=True)
+
+    def tick(self, questions, *, new_pass=True):
+        """A tick a minute after the last, over a new pass, or, not `new_pass`, over the pass the last tick read."""
+        if new_pass:
+            self.minute += 1
+        self.now += 60
+        self.engine.sources = self.sources(questions)
+        self.engine.sources.state_changed = new_pass
+        run(self.engine.tick())
+
+    def restart(self):
+        self.engine = Engine(self.ctx, self.sources([]))
+
+
+def prose_page_of(fleet, question=PROSE_PAGE):
+    return next(p for p in fleet.sources([question]).state.pass_result.pages if p.where == question["where"])
+
+def agent_messages(ctx, chat_id):
+    return [m for m in get_messages(ctx.db, chat_id, None, 100)[0] if m["from"] == "agent"]
+
+def test_a_prose_page_of_a_listed_session_joins_its_chat(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    assert not [i for i in open_ids(fleet.ctx) if i.startswith("page:")]
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (chat["source"], chat["chat"]["route"], chat["chat"]["turn"], chat["stream"]) == (
+        "conductor", "conductor", "john", "rest")
+    assert chat["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+    assert (chat["native"]["location"], chat["native"]["kind"]) == ("local/dev-prose", "question")
+    assert (chat["ask"], chat["since"], chat["chat"]["last_agent_at"]) == (PROSE_ASK, ts(fleet.now), ts(fleet.now))
+    (newest,) = agent_messages(fleet.ctx, chat["id"])
+    assert (newest["format"], newest["ask"], newest["text"], newest["at"]) == (
+        "pane", PROSE_ASK, PROSE_TEXT, ts(fleet.now))
+
+def test_a_stored_prose_page_closes_superseded_and_never_doubles(tmp_path):  # Review Focus 4
+    fleet = ProseFleet(tmp_path)
+    page = prose_page_of(fleet)
+    first_read = T0 - 600
+    put_item(fleet.ctx.db, merge(None, shape_a_page(page, session=DEV_PROSE, positron_hosts=(), first_seen=first_read)),
+             first_read, fleet.ctx.tag_key)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([PROSE_PAGE])
+    fleet.restart()
+    fleet.tick([PROSE_PAGE])
+    old = get_item(fleet.ctx.db, page.item_id)
+    assert (old["state"], old["reason"]["code"], old["stream"]) == ("resolved_elsewhere", "superseded", None)
+    (message,) = agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")
+    assert message["at"] == ts(first_read)  # the page's first read, as the stored page kept it
+
+def test_a_session_named_only_by_the_scanner_gets_a_pane_chat(tmp_path):
+    fleet = ProseFleet(tmp_path, sessions={})
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (chat["source"], chat["chat"]["route"], chat["stream"]) == ("conductor", "pane", "rest")
+    assert chat["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+    assert (chat["marks"]["needs_pane"], chat["asker"]["session_id"], chat["asker"]["title"]) == (
+        ANSWER_IN_PANE, PROSE_SESSION, "dev-prose")
+    assert not [i for i in open_ids(fleet.ctx) if i.startswith("page:")]
+
+def test_a_prose_page_with_no_session_stays_a_notice(tmp_path):
+    fleet = ProseFleet(tmp_path, sessions={})
+    nameless = {**PROSE_PAGE, "where": "local/nobody-knows"}
+    fleet.tick([nameless])
+    (item_id,) = open_ids(fleet.ctx)
+    item = get_item(fleet.ctx.db, item_id)
+    assert (item_id[:5], item["kind"], item["marks"]["needs_pane"], item["escapes"]["chat"]) == (
+        "page:", "notice", "Answer in the pane", None)
+
+def test_a_question_page_of_a_session_in_its_menu_stays_a_page(tmp_path):
+    fleet = ProseFleet(tmp_path, sessions={PROSE_SESSION: dataclasses.replace(DEV_PROSE, substate="interactive-menu")})
+    fleet.tick([PROSE_PAGE])
+    (item_id,) = open_ids(fleet.ctx)
+    assert (item_id[:5], get_item(fleet.ctx.db, item_id)["source"]) == ("page:", "menu")
+
+def test_a_done_chat_comes_back_with_the_next_prose_question(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    put_down(fleet)
+    fleet.tick([PROSE_PAGE])  # the same question, still on screen, paged again: nothing new
+    assert get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")["state"] == "done_for_now"
+    fleet.tick([{**PROSE_PAGE, "question": "Which of the two paths should the fixture store keep?"}])
+    back = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (back["state"], back["stream"], back["reason"], back["chat"]["turn"], back["chat"]["parked"]) == (
+        "open", "rest", None, "john", False)
+    assert back["ask"] == "Which of the two paths should the fixture store keep?"
+    assert len(agent_messages(fleet.ctx, back["id"])) == 2
+
+
+# The same prose question asked again (CC-9). A page's key is its session and its text, so a session that ends each
+# step with "Shall I proceed?" pages one key again and again. The chat holds a key's message once while the question
+# stays on screen; once the question has left the pane and come back, the same key is a new asking, a message of its
+# own at its own time, and the chat comes back with it.
+
+def put_down(fleet):
+    """The prose session's chat as Done for now leaves it: out of the stream, parked on nothing."""
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    put_item(fleet.ctx.db, {**chat, "state": "done_for_now", "stream": None,
+                            "chat": {**chat["chat"], "parked": True, "turn": "agent"}}, fleet.now, fleet.ctx.tag_key)
+
+
+def prose_chat(fleet):
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    return chat["state"], chat["stream"], len(agent_messages(fleet.ctx, chat["id"]))
+
+
+def test_the_same_question_asked_again_after_it_was_answered_in_the_pane_comes_back(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([])  # a clean pass: answered at the desk
+    closed = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (closed["state"], closed["reason"]["code"]) == ("resolved_elsewhere", "answered_in_pane")
+    fleet.tick([PROSE_PAGE])  # and asked again, word for word
+    back = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (back["state"], back["stream"], back["reason"], back["ask"], back["since"]) == (
+        "open", "rest", None, PROSE_ASK, ts(fleet.now))
+    newest, first = agent_messages(fleet.ctx, back["id"])
+    assert (newest["text"], newest["at"], first["text"]) == (PROSE_TEXT, ts(fleet.now), PROSE_TEXT)
+    assert parse_ts(first["at"]) < parse_ts(newest["at"])
+    fleet.tick([PROSE_PAGE])  # paged again while it waits: the one asking
+    fleet.tick([PROSE_PAGE], new_pass=False)  # and the pass read again
+    fleet.restart()
+    fleet.tick([PROSE_PAGE])
+    assert prose_chat(fleet) == ("open", "rest", 2)
+
+
+def test_a_question_asked_again_after_a_close_by_hand_comes_back_only_by_a_pass_begun_after_the_close(tmp_path):
+    # the chat's own evidence: it closed `Answered in the pane`, so its question had left, and a pass begun after
+    # that close that pages the key pages a new asking, whether or not any clean pass was noted for the location
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    put_item(fleet.ctx.db, close(chat, "resolved_elsewhere", "answered_in_pane", fleet.now + 120, PROSE_TZ),
+             fleet.now + 120, fleet.ctx.tag_key)
+    fleet.tick([PROSE_PAGE])  # this pass began before the close: the question it pages is the one answered
+    assert prose_chat(fleet) == ("resolved_elsewhere", None, 1)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([PROSE_PAGE])  # begun after it
+    assert prose_chat(fleet) == ("open", "rest", 2)
+
+
+def test_a_chat_put_down_with_its_question_still_on_screen_stays_down(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    put_down(fleet)
+    for _ in range(3):
+        fleet.tick([PROSE_PAGE])
+    fleet.tick([PROSE_PAGE], new_pass=False)
+    fleet.restart()
+    fleet.tick([PROSE_PAGE])
+    assert prose_chat(fleet) == ("done_for_now", None, 1)
+
+
+def test_a_chat_put_down_comes_back_when_its_question_left_and_is_asked_again(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    put_down(fleet)
+    fleet.tick([])  # the question left the pane: a chat out of the stream is not closed for it, but the pass is noted
+    assert prose_chat(fleet) == ("done_for_now", None, 1)
+    fleet.tick([PROSE_PAGE])
+    assert prose_chat(fleet) == ("open", "rest", 2)
+    put_down(fleet)  # and put down again while it shows: it stays down
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([PROSE_PAGE])
+    assert prose_chat(fleet) == ("done_for_now", None, 2)
+    fleet.tick([])
+    fleet.tick([PROSE_PAGE])  # a third asking
+    assert prose_chat(fleet) == ("open", "rest", 3)
+    keys = [row["source_key"] for row in fleet.ctx.db.execute("SELECT source_key FROM messages ORDER BY seq")]
+    key = prose_page_of(fleet).key
+    assert keys == [f"prose:{key}", f"prose:{key}:1", f"prose:{key}:2"]
+
+
+def test_a_new_asking_is_at_its_own_time_whatever_page_was_once_stored_for_its_key(tmp_path):
+    # a `page:` item stored before the fold gives the first asking its time, and no later one
+    fleet = ProseFleet(tmp_path)
+    page = prose_page_of(fleet)
+    put_item(fleet.ctx.db, merge(None, shape_a_page(page, session=DEV_PROSE, positron_hosts=(), first_seen=T0 - 600)),
+             T0 - 600, fleet.ctx.tag_key)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([])
+    fleet.tick([PROSE_PAGE])
+    newest, first = agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")
+    assert (first["at"], newest["at"]) == (ts(T0 - 600), ts(fleet.now))
+    put_down(fleet)
+    fleet.tick([PROSE_PAGE])
+    assert prose_chat(fleet) == ("done_for_now", None, 2)
+
+
+def test_a_page_that_closed_before_the_fold_gives_its_questions_next_asking_the_folds_own_time(tmp_path):
+    # a store carried over from before the fold: the page closed when its question left the pane, a clean pass was
+    # noted since, and the same words are asked again. The asking is a new one, at the fold's time, stored once
+    fleet = ProseFleet(tmp_path)
+    page = prose_page_of(fleet)
+    shaped = merge(None, shape_a_page(page, session=DEV_PROSE, positron_hosts=(), first_seen=T0 - 600))
+    put_item(fleet.ctx.db, close(shaped, "resolved_elsewhere", "question_gone", T0 - 300, PROSE_TZ), T0 - 300,
+             fleet.ctx.tag_key)
+    fleet.tick([])  # a clean pass, begun after the page's first read
+    fleet.tick([PROSE_PAGE])  # the fold
+    folded_at = fleet.now
+    fleet.tick([PROSE_PAGE])  # and the question still on screen at the next pass
+    fleet.tick([PROSE_PAGE], new_pass=False)
+    (message,) = agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")
+    assert message["at"] == ts(folded_at)
+    assert prose_chat(fleet) == ("open", "rest", 1)
+    assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}  # one wait in the report, not two
+
+
+def test_a_question_asked_again_between_two_others_comes_back(tmp_path):
+    other = {**PROSE_PAGE, "question": "Which of the two paths should the fixture store keep?"}
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([])
+    fleet.tick([other])
+    fleet.tick([])
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (chat["state"], chat["ask"], len(agent_messages(fleet.ctx, chat["id"]))) == ("open", PROSE_ASK, 3)
+
+def test_a_prose_question_joins_the_chat_a_session_already_has(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    made = empty(shape_session_chat(PROSE_SESSION, DEV_PROSE, host="hera", route="conductor", binding=None,
+                                    positron_hosts=()), fleet.now)
+    put_item(fleet.ctx.db, made, fleet.now, fleet.ctx.tag_key)  # opened by John, empty and out of the stream
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    assert (chat["state"], chat["stream"], chat["ask"]) == ("open", "rest", PROSE_ASK)
+
+def test_a_listed_sessions_notice_offers_its_chat(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    stall = {**RAW, "stalled_sessions": [{"unchanged_seconds": 1900, "where": "local/dev-prose"}], "questions": [],
+             "steward_alerts": [], "errors": [], "session_ids": {"local/dev-prose": PROSE_SESSION}}
+    fleet.minute += 1
+    fleet.engine.sources = FakeSources(now=fleet.now, router_rows=[], stewards={}, sessions=fleet.sessions,
+                                       state=StateView(fleet.minute, parse_pass(stall, PROSE_TZ), {}, {}),
+                                       state_changed=True)
+    run(fleet.engine.tick())
+    (item_id,) = open_ids(fleet.ctx)
+    assert get_item(fleet.ctx.db, item_id)["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+
+
+# Fix round 1 of Task 6's review: a folded key stays folded whatever the session's substate (M11), and a reply of the
+# direct route that asks a question is the chat's one message of that question.
+
+REPLY_TEXT = ("Then the synchronous path stays the default.\n\n"
+              "Shall I write that into the fixture store's **README**?")
+# the same turn as the pane shows it: the emphasis rendered away, the line wrapped
+REPLY_PAGE = {"where": "local/dev-prose", "status": "waiting",
+              "question": "Then the synchronous path stays the default.\n\nShall I write that into the fixture\n"
+                          "store's README?"}
+
+
+def johns_answer_sent(fleet, transcript):
+    """A send of the gateway's direct route to dev-prose, John's answer, `sent` and awaiting its reply, which every
+    poll of its transcript gives as `transcript`."""
+    fleet.ctx.run = fake_runner({"transcript": transcript}, [])
+    baseline = {"identity": {"session": PROSE_SESSION, "tool": "claude"}, "state": {"cursor": 1}}
+    with txn(fleet.ctx.db):
+        fleet.ctx.db.execute(
+            "INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, baseline, sent_at, state, "
+            "created_at) VALUES ('s-1', ?, ?, 'message', 'Durability first.', ?, ?, 'sent', ?)",
+            (PROSE_SESSION, f"chat:{PROSE_SESSION}", json.dumps(baseline), fleet.now, fleet.now))
+
+
+def test_a_folded_prose_question_stays_its_chats_when_its_session_enters_a_menu(tmp_path):
+    # M11 of the whole-branch review, its first scenario restored for CC-9: the session idle, then in a menu, then idle
+    # again; the question stays its chat's one message, and no `page:` item is made for it.
+    fleet = ProseFleet(tmp_path)
+    page = prose_page_of(fleet)
+    for substate in ("idle-at-empty-prompt", "interactive-menu", "idle-at-empty-prompt"):
+        fleet.sessions = {PROSE_SESSION: dataclasses.replace(DEV_PROSE, substate=substate)}
+        fleet.tick([PROSE_PAGE])
+        assert get_item(fleet.ctx.db, page.item_id) is None, substate
+        assert open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"], substate
+    assert len(agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")) == 1
+
+
+def test_a_reply_that_asks_again_is_its_questions_one_message(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    johns_answer_sent(fleet, {"outcome": "completed", "content": REPLY_TEXT})
+    # The reply matched by a tick that reads no new pass: this fleet's passes begin after their ticks, and a clean pass
+    # begun after the reply would end its window (N1 of Task 6's second re-review), which a pass that pages it does not.
+    fleet.tick([PROSE_PAGE], new_pass=False)
+    fleet.tick([REPLY_PAGE])  # and paged by the scanner
+    reply_page = prose_page_of(fleet, REPLY_PAGE)
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    texts = [m["text"] for m in agent_messages(fleet.ctx, chat["id"])]
+    assert texts == [REPLY_TEXT, PROSE_TEXT]
+    assert (chat["native"]["location"], chat["native"]["kind"], chat["native"]["dedupe_key"]) == (
+        "local/dev-prose", "question", reply_page.key)
+    fleet.sessions = {PROSE_SESSION: dataclasses.replace(DEV_PROSE, substate="interactive-menu")}
+    fleet.tick([REPLY_PAGE])  # the page key is the chat's whatever the substate
+    assert open_ids(fleet.ctx) == [chat["id"]]
+    assert len(agent_messages(fleet.ctx, chat["id"])) == 2
+
+
+def test_a_prose_question_paged_while_johns_answer_awaits_its_reply_waits_for_it(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    johns_answer_sent(fleet, {"outcome": "pending", "state": {"cursor": 2}})
+    fleet.tick([REPLY_PAGE])  # paged before the reply is matched: nothing yet
+    assert open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"]
+    assert len(agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")) == 1
+    fleet.ctx.run = fake_runner({"transcript": {"outcome": "completed", "content": REPLY_TEXT}}, [])
+    fleet.tick([REPLY_PAGE])  # the reply matched after the pages were registered
+    fleet.tick([REPLY_PAGE])
+    assert [m["text"] for m in agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")] == [REPLY_TEXT, PROSE_TEXT]
+    assert open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"]
+
+
+# The report's waits at idle prose questions (design §4.5, §16.1, §16.2), from the fold to the report: a prose question
+# is a message of its session's chat, so its wait is read from the chat's messages and its leaving the stream.
+
+from agent_inbox.health import measurements
+from agent_inbox.model import blank_message
+from agent_inbox.store import put_message
+
+NO_WAITS = {"count": 0, "median_s": None, "p90_s": None, "waiting": 0}
+
+
+def prose_waits(fleet):
+    return measurements(fleet.ctx.db, PROSE_TZ, fleet.now + 1, 14)["prose_waits"]
+
+
+def test_a_folded_prose_question_is_counted_while_it_waits_and_once_it_was_answered_in_the_pane(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    assert prose_waits(fleet) == NO_WAITS
+    fleet.tick([PROSE_PAGE])
+    assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}
+    fleet.tick([PROSE_PAGE])
+    assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}  # one question, however many passes page it
+    fleet.tick([])  # a clean pass, two minutes after the fold
+    assert get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")["reason"]["code"] == "answered_in_pane"
+    assert prose_waits(fleet) == {"count": 1, "median_s": 120, "p90_s": 120, "waiting": 0}
+
+
+def test_a_prose_questions_wait_ends_at_johns_next_message_in_its_chat(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    answer = blank_message(f"chat:{PROSE_SESSION}", "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "john", ts(fleet.now + 90))
+    answer.update(via="app", text="Durability first.")
+    with txn(fleet.ctx.db):
+        put_message(fleet.ctx.db, answer, fleet.now + 90, "turn:app:7c1e2b9a40d3:x", False)
+    fleet.now += 600  # the chat is still in the stream: its question waits no longer all the same
+    assert prose_waits(fleet) == {"count": 1, "median_s": 90, "p90_s": 90, "waiting": 0}
+
+
+def test_each_asking_of_a_question_asked_again_has_its_own_wait(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([])  # answered at the desk a minute on
+    fleet.tick([PROSE_PAGE])  # asked again: the chat is open once more, and its first asking's wait is still its own
+    assert prose_waits(fleet) == {"count": 1, "median_s": 60, "p90_s": 60, "waiting": 1}
+    fleet.tick([])
+    assert prose_waits(fleet) == {"count": 2, "median_s": 60, "p90_s": 60, "waiting": 0}
+
+
+def test_a_question_that_the_sessions_next_question_overtakes_waits_no_longer(tmp_path):
+    # answered where no pass saw it leave: the session's next message in the chat ends its wait
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([{**PROSE_PAGE, "question": "Which of the two paths should the fixture store keep?"}])
+    assert prose_waits(fleet) == {"count": 1, "median_s": 60, "p90_s": 60, "waiting": 1}
+
+
+def test_a_chat_put_down_with_done_for_now_ends_its_questions_wait(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    put_item(fleet.ctx.db, close(chat, "done_for_now", "done_for_now", fleet.now + 45, PROSE_TZ), fleet.now + 45,
+             fleet.ctx.tag_key)
+    fleet.now += 600
+    assert prose_waits(fleet) == {"count": 1, "median_s": 45, "p90_s": 45, "waiting": 0}
+
+
+def test_a_page_stored_before_the_fold_is_counted_once_as_its_chats_question(tmp_path):
+    # the stored `page:` item closes superseded when its question joins the chat: the question is the chat's
+    # message from then on, at the page's own first read, and the page's close is no answer
+    fleet = ProseFleet(tmp_path)
+    page = prose_page_of(fleet)
+    first_read = fleet.now - 600
+    put_item(fleet.ctx.db, merge(None, shape_a_page(page, session=DEV_PROSE, positron_hosts=(), first_seen=first_read)),
+             first_read, fleet.ctx.tag_key)
+    fleet.tick([PROSE_PAGE])
+    assert get_item(fleet.ctx.db, page.item_id)["reason"]["code"] == "superseded"
+    assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}
+    fleet.tick([])
+    assert prose_waits(fleet) == {"count": 1, "median_s": 720, "p90_s": 720, "waiting": 0}  # from its first read

@@ -23,4 +23,16 @@ public enum DeepLink: Equatable, Sendable {
         if let tag = link.wholeMatch(of: #/agentinbox://item/([0-9a-f]{16})/#)?.1 { return .item(tag: String(tag)) }
         return nil
     }
+
+    /// The pairing link pasted `text` is, as a terminal hands it over, or `nil` when it is none (C6.1): the text with the
+    /// whitespace and newlines around it trimmed must be one `agentinbox://pair?` link and nothing else, so that a link broken
+    /// by a newline inside it, or a prompt line before it, is no pairing link. It is read with `encodingInvalidCharacters`
+    /// off, since a plain `URL(string:)` percent-encodes what it cannot take and would read such text as a link all the same.
+    public static func pastedPairingLink(_ text: String) -> URL? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, t.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.union(.controlCharacters)) == nil,
+              let url = URL(string: t, encodingInvalidCharacters: false), case .pair = parse(url)
+        else { return nil }
+        return url
+    }
 }

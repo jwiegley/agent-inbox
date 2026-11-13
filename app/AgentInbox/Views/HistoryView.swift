@@ -79,7 +79,7 @@ struct HistoryView: View {
         }
         .navigationTitle(Text(verbatim: Lines.history))
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, isPresented: $searchPresented, prompt: Text(verbatim: Lines.search))
+        .searchable(text: $query.notingKeys, isPresented: $searchPresented, prompt: Text(verbatim: Lines.search))
         .safeAreaBar(edge: .top) { header }
         .confirmationDialog(
             Text(verbatim: undoing.map { History.undoConfirmation($0.decision) } ?? ""),
@@ -102,7 +102,7 @@ struct HistoryView: View {
                 searchPresented = true
             }
         }
-        .task(id: StoreRead(active: scenePhase == .active, updates: app.updates)) { await readStore() }
+        .task(id: StoreRead(active: !FrontRule.covered(phase: scenePhase), updates: app.updates)) { await readStore() }
         .task(id: trimmed) { await search(trimmed) }
     }
 
@@ -209,19 +209,20 @@ struct HistoryView: View {
 
     // MARK: The store's history
 
-    /// While the app is in front, reads the history as the screen opens and the app comes back to the front, and again at
-    /// each of InboxApp's updates (`InboxApp.updates`), each of which follows what the store has taken: an item that left the
-    /// stream, or was marked unread, or whose hold has been applied (ruling on Task 35's history, Task 35b). A read that a
-    /// later update overtakes is dropped for that update's own.
+    /// While the window is in sight as the front's rule reads it (`FrontRule.covered`: on an iPhone and an iPad at `.active`,
+    /// on a Mac also with another app in front), reads the history as the screen opens and the app comes back to the front,
+    /// and again at each of InboxApp's updates (`InboxApp.updates`), each of which follows what the store has taken: an item
+    /// that left the stream, or was marked unread, or whose hold has been applied (ruling on Task 35's history, Task 35b). A
+    /// read that a later update overtakes is dropped for that update's own.
     private func readStore() async {
-        guard scenePhase == .active,
+        guard !FrontRule.covered(phase: scenePhase),
               let history = await HistoryReader.read(store: app.store, timing: app.timing, now: app.now(), timeZone: app.timeZone),
               !Task.isCancelled
         else { return }
         kept = history
     }
 
-    /// What the history is read again on: the app in front, and InboxApp's updates.
+    /// What the history is read again on: the window in sight, and InboxApp's updates.
     private struct StoreRead: Equatable {
         let active: Bool
         let updates: Int

@@ -419,6 +419,32 @@ import AgentInboxFixtures
         try body(try #require(Bundle(path: directory.path)))
     }
 
+    /// A bundle directory laid out as macOS lays out an app, `<name>.app/Contents/Info.plist` with the profile beside it as
+    /// `Contents/embedded.provisionprofile`, removed after `body`. A `nil` leaves that file out.
+    func withMacBundle(info: [String: Any]?, profile: Data?, _ body: (Bundle) throws -> Void) throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("freshness-\(UUID().uuidString).app")
+        let contents = directory.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        if let info {
+            let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            try plist.write(to: contents.appendingPathComponent("Info.plist"))
+        }
+        if let profile {
+            try profile.write(to: contents.appendingPathComponent("embedded.provisionprofile"))
+        }
+        try body(try #require(Bundle(path: directory.path)))
+    }
+
+    @Test func aMacBundleReportsTheExpiryOfItsContentsProfile() throws {
+        try withMacBundle(info: ["AIBuildCommit": hex], profile: envelope(plist())) { bundle in
+            #expect(BuildInfo.report(bundle: bundle) == BuildReport(commit: hex, profileExpiresAt: WireTime(millis: 1_794_520_800_000)))
+        }
+        try withMacBundle(info: ["AIBuildCommit": hex], profile: nil) { bundle in
+            #expect(BuildInfo.report(bundle: bundle) == BuildReport(commit: hex, profileExpiresAt: nil))
+        }
+    }
+
     @Test func aBundleReportsItsCommitAndItsProfilesExpiry() throws {
         let info: [String: Any] = ["AIBuildCommit": hex, "CFBundleIdentifier": "com.newartisans.agentinbox"]
         try withBundle(info: info, profile: envelope(plist())) { bundle in

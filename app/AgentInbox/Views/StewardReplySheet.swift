@@ -47,7 +47,7 @@ struct StewardReplySheet: View {
                     }
                 }
                 Section {
-                    TextField(text: $condition) {
+                    TextField(text: $condition.notingKeys) {
                         Text(verbatim: Lines.condition)
                     }
                     .focused($typing)

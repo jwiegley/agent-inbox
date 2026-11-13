@@ -58,16 +58,19 @@ public struct HoldAccepted: Codable, Hashable, Sendable {
     public var target: String
     /// For an answer.
     public var answerId: String?
-    /// For a reply and a message (C3.3, C3.4).
+    /// For a reply, a held Chat and a message (C3.3, C3.4).
     public var messageId: String?
     /// `true` when the id was already bound and this is the current receipt (C3.1, CC-18).
     public var replayed: Bool
-    /// An answer's receipt (C3.3); `nil` for the other writes.
+    /// The receipt of an answer, a reply or a held Chat (C3.3); `nil` for the other writes.
     public var receipt: Receipt?
+    /// For a held Chat: the session's chat, `chat:<session>`, so that the app can open it at once (C3.3); `nil` for the
+    /// other writes.
+    public var chatId: String?
 
     public init(
         holdId: String, dueAt: WireTime?, op: HoldOp, target: String, answerId: String?, messageId: String?, replayed: Bool,
-        receipt: Receipt?
+        receipt: Receipt?, chatId: String? = nil
     ) {
         self.holdId = holdId
         self.dueAt = dueAt
@@ -77,6 +80,7 @@ public struct HoldAccepted: Codable, Hashable, Sendable {
         self.messageId = messageId
         self.replayed = replayed
         self.receipt = receipt
+        self.chatId = chatId
     }
 }
 
@@ -257,13 +261,16 @@ public struct CommitInfo: Codable, Hashable, Sendable {
     }
 }
 
-/// A vendored file of the router copy and how it changed (C3.2 `files[]`).
+/// A vendored file of the router copy and how it changed (C3.2 `files[]`). hera lists each file that the approved copy or
+/// HEAD holds, so one of the two may lack it, as an optional copy file HEAD adds or drops: that side's hash is `nil`, and
+/// the diff is git's of a file added or deleted, which says so itself. No screen reads the hashes: the review shows the
+/// path and the diff as sent, for such a file as for any other, and what the phone may approve does not turn on them.
 public struct FileDiff: Codable, Hashable, Sendable {
     public var path: String
-    /// 64 hex.
-    public var approvedSha256: String
-    /// 64 hex.
-    public var headSha256: String
+    /// 64 hex; `nil` when the approved copy lacks the file.
+    public var approvedSha256: String?
+    /// 64 hex; `nil` when HEAD lacks the file.
+    public var headSha256: String?
     /// A unified diff, capped at 256 KiB by the gateway.
     public var diff: String
     public var diffTruncated: Bool
@@ -271,7 +278,7 @@ public struct FileDiff: Codable, Hashable, Sendable {
     public var diffAltered: Bool
 
     public init(
-        path: String, approvedSha256: String, headSha256: String, diff: String, diffTruncated: Bool, diffAltered: Bool = false
+        path: String, approvedSha256: String?, headSha256: String?, diff: String, diffTruncated: Bool, diffAltered: Bool = false
     ) {
         self.path = path
         self.approvedSha256 = approvedSha256

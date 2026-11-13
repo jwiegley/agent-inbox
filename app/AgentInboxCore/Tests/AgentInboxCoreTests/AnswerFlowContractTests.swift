@@ -614,7 +614,7 @@ import AgentInboxFixtures
         try await deleting.arrived()
         h.holdsChanged([hold(id, .message, chat, .cancelled)])
         deleting.open()
-        await undoing.value
+        _ = await undoing.value
         h.holdsChanged([hold(id, .message, chat, .cancelled)])
         #expect(calls.count == 3 && deletes(both).count == 1 && h.strip == nil)
     }
@@ -710,7 +710,7 @@ import AgentInboxFixtures
             #expect(f.sending.isEmpty, "\(state.rawValue)")
             #expect(await f.answer(item(poll), key: "1", condition: nil, path: .screen) == .held(holdId: second), "\(state.rawValue)")
             deleting.open()
-            await undoing.value
+            _ = await undoing.value
             #expect(f.sending == [poll], "\(state.rawValue): the answer stays sending until its receipt")
         }
     }
@@ -770,7 +770,7 @@ import AgentInboxFixtures
         #expect(f.strip == nil, "the strip stops offering Undo once one is under way")
         await f.undo()
         deleting.open()
-        await first.value
+        _ = await first.value
         #expect(deletes(t) == ["/v1/holds/\(b)"] && f.sending == [notice])
         await f.undo()
         #expect(deletes(t) == ["/v1/holds/\(b)", "/v1/holds/\(a)"] && f.sending.isEmpty)
@@ -1610,7 +1610,7 @@ import AgentInboxFixtures
                 u.fail(.wg, with: .lost)
             }
             deleting.open()
-            await undoing.value
+            _ = await undoing.value
             #expect(g.strip == newer && newer.holdId == live, "\(reply)")
         }
     }

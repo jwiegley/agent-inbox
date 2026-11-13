@@ -513,6 +513,21 @@ private func canonicalBytes(_ body: some JSONBody) -> [UInt8] {
                 at: time("2026-11-07T21:00:00.000Z"))],
             files: [FileDiff(path: "director/direct_threads.py", approvedSha256: hex("c", 64),
                              headSha256: hex("d", 64), diff: "@@ -1 +1 @@\n-a\n+b\n", diffTruncated: true, diffAltered: true)]))
+        // A file one side lacks, an optional copy file HEAD adds or drops, has `null` for that side's hash (C3.2).
+        let sides = try decode(RouterResponse.self, #"""
+            {"approved": {"commit": "\#(hex("a", 40))", "approved_at": "2026-11-06T12:00:00.000Z", "approved_by": "terminal"},
+             "head": "\#(hex("b", 40))", "commits": [],
+             "files": [{"path": "director/command_judge.py", "approved_sha256": null, "head_sha256": "\#(hex("d", 64))",
+                        "diff": "+x\n", "diff_truncated": false, "diff_altered": false},
+                       {"path": "director/turn_reader.py", "approved_sha256": "\#(hex("c", 64))", "head_sha256": null,
+                        "diff": "-x\n", "diff_truncated": false, "diff_altered": true}],
+             "drift": {"files": false, "stores": false}}
+            """#)
+        #expect(sides.files == [
+            FileDiff(path: "director/command_judge.py", approvedSha256: nil, headSha256: hex("d", 64), diff: "+x\n",
+                     diffTruncated: false),
+            FileDiff(path: "director/turn_reader.py", approvedSha256: hex("c", 64), headSha256: nil, diff: "-x\n",
+                     diffTruncated: false, diffAltered: true)])
         let builds = try decode(BuildsResponse.self, #"""
             {"approved": null, "head": "\#(hex("b", 40))", "commits": [], "diff": null, "diff_truncated": false, "diff_altered": false}
             """#)
