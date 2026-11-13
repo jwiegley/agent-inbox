@@ -4,7 +4,7 @@ from agent_inbox.config import load_config
 from agent_inbox.store import open_store
 from agent_inbox.pairing import (pair_url, issue_pair_code, comparison_code, begin_pairing, confirm_pairing,
                                  approve_device, revoke_device, expire_pending, lookup_key)
-from agent_inbox.vocab import GatewayError
+from agent_inbox.vocab import GatewayError, pair_confirm_prompt
 from tests.helpers import point_of, b64url
 import hashlib, io, json, os, re, shutil, sqlite3, subprocess, sys, threading, time, types, urllib.parse
 from pathlib import Path
@@ -379,16 +379,38 @@ def test_the_roster_guard_is_kept_as_declared_and_none_reads_as_biometry(tmp_pat
     assert [d["roster_guard"] for d in roster(db) if d["device_id"] == device_id] == [kept]
 
 
+def audit_bodies(db, op):
+    return [json.loads(row[0]) for row in db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq", (op,))]
+
+
 def test_a_rekey_takes_its_roster_guard_with_its_key_once_the_terminal_confirms(tmp_path):
     db, cfg = setup(tmp_path)
     first = pair(db, cfg, (1, 2), T0, platform="macos", roster_guard="companion")["device_id"]
+    assert audit_bodies(db, "pair-begin")[-1]["roster_guard"] == "companion"  # a Mac's declared guard is recorded
     confirm_pairing(db, first, T0 + 5)
     t = issue_pair_code(db, cfg, PIN, T0 + 10, rekey=first)
     begin_pairing(db, cfg, body(t.code, roster=b64url(point_of(3)), platform="macos", rekey=first,
                                 roster_guard="user-presence"), first + ".sig", PIN, T0 + 11)
+    assert audit_bodies(db, "pair-begin")[-1]["roster_guard"] == "user-presence"
     assert roster(db)[0]["roster_guard"] == "companion"
     confirm_pairing(db, first, T0 + 12)
     assert roster(db)[0]["roster_guard"] == "user-presence"
+    assert audit_bodies(db, "pair-confirm")[-1]["roster_guard"] == "user-presence"
+
+
+def test_a_dropped_or_overtaken_rekey_leaves_the_device_its_guard(tmp_path):
+    db, cfg = setup(tmp_path)
+    first = pair(db, cfg, (1, 2), T0, platform="macos", roster_guard="companion")["device_id"]
+    confirm_pairing(db, first, T0 + 5)
+    rekey(db, cfg, first, (1, 3), T0 + 11, platform="macos", roster_guard="user-presence")
+    assert expire_pending(db, T0 + 11 + PENDING_TTL_S + 1) == 1  # dropped 10 minutes after its post
+    assert roster(db)[0]["roster_guard"] == "companion" and not rekey_pending(db, first)
+    at = T0 + 11 + PENDING_TTL_S + 10
+    rekey(db, cfg, first, (1, 4), at, platform="macos", roster_guard="user-presence")
+    rekey(db, cfg, first, (1, 5), at + 1, platform="macos", roster_guard="companion")  # overtakes the first
+    confirm_pairing(db, first, at + 2)
+    assert roster(db)[0]["roster_guard"] == "companion"
+    assert lookup_key(db, first + ".roster").point == point_of(5)
 
 
 def test_build_report_is_the_one_reading_of_c65s_build_for_pairing_and_the_sync():
@@ -700,13 +722,14 @@ def qrencode_on_path(tmp_path, monkeypatch, script):
     monkeypatch.setenv("PATH", str(path))
 
 
-def scanning_device(db, cfg, keys=(1, 2), rekey=None, keyid=None):
+def scanning_device(db, cfg, keys=(1, 2), rekey=None, keyid=None, **kw):
     """A device that scans the link `agent-inbox pair` printed and posts the keys whose private scalars are `keys`
-    (C6.2), with `rekey` for a rekey (C6.4). It keeps the 202 body it got as `accepted`."""
+    (C6.2), with `rekey` for a rekey (C6.4) and the body's other fields from `kw`. It keeps the 202 body it got as
+    `accepted`."""
     def post(url, now):
         fields = {name: values[0] for name, values in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
         s, r = (b64url(point_of(scalar)) for scalar in keys)
-        post.accepted = begin_pairing(db, cfg, body(fields["code"], s, r, rekey=rekey), keyid or "pair:" + s,
+        post.accepted = begin_pairing(db, cfg, body(fields["code"], s, r, rekey=rekey, **kw), keyid or "pair:" + s,
                                       fields["pin"], now)
     return post
 
@@ -749,8 +772,8 @@ def test_pair_shows_the_qr_code_then_the_link_and_confirms_after_the_factor_agai
     shown = comparison_code(code, SIG, ROSTER, pin)
     assert url == pair_url(cfg, code, pin, 1794090300)
     assert out.splitlines() == [f"QR[-t ANSIUTF8 -o - {url}]", url,
-                                f"Confirm on the phone: {shown[:3]} {shown[3:]} matches? [y/N] "
-                                f"paired {device.accepted['device_id']}"]
+                                f"Confirm on iPhone (ios, roster key: Face ID): {shown[:3]} {shown[3:]} matches? "
+                                f"[y/N] paired {device.accepted['device_id']}"]
     assert (status, err, factor.reasons) == (0, "", ["Pair iPhone with the agent inbox"] * 2)
     assert (roster(db)[0]["state"], roster(db)[0]["approved_by"]) == ("active", "terminal")
 
@@ -873,6 +896,31 @@ def test_pair_rekey_registers_the_new_roster_key_once_the_terminal_confirms(tmp_
     assert factor.reasons == ["Pair iPhone with the agent inbox"] * 2
 
 
+def test_pair_names_the_device_and_a_rekeys_weaker_guard_before_john_confirms(tmp_path, monkeypatch, capsys):
+    # The terminal confirms a pairing or a rekey that no other device approves: the prompt names the device as it named
+    # itself, its platform and the guard its roster key takes, and the guard a rekey replaces when it changes it.
+    db, cfg = setup(tmp_path)
+    first = pair(db, cfg, (1, 2), T0, name="Mac\nConfirm", platform="macos", roster_guard="companion")["device_id"]
+    confirm_pairing(db, first, T0 + 1)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR\\n"')
+    device = scanning_device(db, cfg, (1, 6), rekey=first, keyid=first + ".sig", platform="macos",
+                             roster_guard="user-presence", name="Mac")
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "Mac", "--rekey", first],
+                               FakeFactor(True, True), "y\n", device)
+    assert (status, err) == (0, "")
+    assert "Confirm on Mac Confirm (macos, roster key: login password, was Apple Watch): " in out
+    assert roster(db)[0]["roster_guard"] == "user-presence"
+
+
+def test_the_prompts_guard_words():
+    assert pair_confirm_prompt("239620", "iPhone", "ios", "biometry") == (
+        "Confirm on iPhone (ios, roster key: Face ID): 239 620 matches? [y/N] ")
+    assert pair_confirm_prompt("239620", "hera", "macos", "biometry", "biometry") == (
+        "Confirm on hera (macos, roster key: Touch ID): 239 620 matches? [y/N] ")
+    assert pair_confirm_prompt("239620", "hera", "macos", "companion", "biometry") == (
+        "Confirm on hera (macos, roster key: Apple Watch, was Touch ID): 239 620 matches? [y/N] ")
+
+
 @pytest.mark.parametrize("which", ["unknown", "pending", "revoked"])
 def test_pair_rekey_refuses_a_device_not_active_before_asking_the_factor(tmp_path, monkeypatch, capsys, which):
     db, cfg = setup(tmp_path)
@@ -985,7 +1033,8 @@ def test_pair_end_to_end_through_a_pipe_with_the_device_in_another_process(tmp_p
                 process.kill()
     shown = accepted["comparison_code"]
     assert process.returncode == 0
-    assert out.endswith(f"Confirm on the phone: {shown[:3]} {shown[3:]} matches? [y/N] paired {accepted['device_id']}\n")
+    assert out.endswith(f"Confirm on Simulator (simulator, roster key: Face ID): {shown[:3]} {shown[3:]} matches? [y/N] "
+                        f"paired {accepted['device_id']}\n")
     assert lookup_key(db, accepted["device_id"] + ".sig").state == "active"
 
 

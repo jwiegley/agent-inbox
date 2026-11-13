@@ -277,8 +277,9 @@ def expire_pending(db: sqlite3.Connection, now: float) -> int:
 
 def rekey_pending(db: sqlite3.Connection, device_id: str) -> bool:
     """Whether the device has posted a new roster key that the terminal has yet to confirm (C6.4). While it has, its
-    roster calls are refused `roster_required`: its old roster key died with the Face ID enrolment that the rekey
-    replaces (the coordinator's ruling on Task 10)."""
+    roster calls are refused `roster_required`: its old roster key died with the enrolment of its guard that the rekey
+    replaces, Face ID's, or a Mac's Touch ID's, Apple Watch approval's or login password's (C4.4; the coordinator's
+    ruling on Task 10)."""
     return _pending_rekey(db, device_id) is not None
 
 
@@ -324,6 +325,16 @@ def code_used_by(db: sqlite3.Connection, code: str) -> tuple[str, str] | None:
     row = db.execute("SELECT device_id, p.comparison_code FROM pair_codes AS p JOIN devices USING (device_id) "
                      "WHERE code_sha256 = ?", (sha256_hex(code.encode("ascii")),)).fetchone()
     return None if row is None else (row["device_id"], row["comparison_code"])
+
+
+def awaiting_terminal(db: sqlite3.Connection, device_id: str) -> tuple[str, str, str, str | None]:
+    """The device the terminal is to confirm (C6.3): its name, its platform, the guard of the roster key the
+    confirmation gives it, and, for a rekey, the guard of the roster key it replaces (C4.4); a guard stored as null reads
+    as `biometry`."""
+    row, waiting = _device_row(db, device_id), _pending_rekey(db, device_id)
+    if row["state"] == "active" and waiting is not None:
+        return row["name"], row["platform"], waiting["roster_guard"] or "biometry", row["roster_guard"] or "biometry"
+    return row["name"], row["platform"], row["roster_guard"] or "biometry", None
 
 
 def _pairing_fields(body: object) -> tuple[str, str, str, str, dict | None]:

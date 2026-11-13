@@ -252,6 +252,29 @@ class GatewayError(Exception):
         self.retry_after_s = retry_after_s
 
 
+# The terminal's question before it confirms a pairing or a rekey (C6.3), which no other device approves: the device as
+# it named itself, on one line, its platform, and the guard of the roster key the confirmation gives it, with the guard
+# a rekey replaces when it changes it (C4.4, C6.2), named as the app's roster names them.
+_ROSTER_GUARD_WORDS = {"companion": "Apple Watch", "user-presence": "login password"}
+
+
+def roster_guard_words(guard: str, platform: str) -> str:
+    """The words for a roster guard (C4.4): `Touch ID` for a Mac's biometry and `Face ID` for any other's, `Apple
+    Watch` and `login password`."""
+    if guard == "biometry":
+        return "Touch ID" if platform == "macos" else "Face ID"
+    return _ROSTER_GUARD_WORDS[guard]
+
+
+def pair_confirm_prompt(shown: str, name: str, platform: str, guard: str, was: str | None = None) -> str:
+    """`Confirm on Mac (macos, roster key: login password, was Apple Watch): 239 620 matches? [y/N] `: `was` is the
+    guard a rekey replaces, named only when it differs from `guard`."""
+    key = roster_guard_words(guard, platform)
+    if was is not None and was != guard:
+        key += f", was {roster_guard_words(was, platform)}"
+    return f"Confirm on {' '.join(name.split())} ({platform}, roster key: {key}): {shown[:3]} {shown[3:]} matches? [y/N] "
+
+
 def line(template: str, tz: str, **args: object) -> str:
     """Fill `template` from `args`. A value for `time` or `time_s` is a C0.3 timestamp, printed as `HH:MM` or
     `HH:MM:SS` in the zone `tz` (C11.0). A placeholder with no value, absent or None, is a KeyError."""

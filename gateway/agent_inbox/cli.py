@@ -26,7 +26,8 @@ from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
 from agent_inbox.logrule import log_event, setup_logging
-from agent_inbox.pairing import PairTicket, code_used_by, confirm_pairing, issue_pair_code, revoke_device, roster
+from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, confirm_pairing, issue_pair_code,
+                                 revoke_device, roster)
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
 from agent_inbox.routercopy import PATHSPECS, _blob, _hashes, approve, router_status
 from agent_inbox.sanitize import sanitize
@@ -34,7 +35,7 @@ from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import WrongEnvironment, open_ro, open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
-from agent_inbox.vocab import GatewayError, error_body
+from agent_inbox.vocab import GatewayError, error_body, pair_confirm_prompt
 
 Handler = Callable[[argparse.Namespace, Config | StatePaths], int]
 QRENCODE_TIMEOUT_S = 10
@@ -229,7 +230,7 @@ def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> 
         return 1
     device_id, shown = used
     try:
-        answer = input(f"Confirm on the phone: {shown[:3]} {shown[3:]} matches? [y/N] ")
+        answer = input(pair_confirm_prompt(shown, *awaiting_terminal(db, device_id)))
     except EOFError:
         answer = ""
     # An unconfirmed rekey leaves its device active with the roster key it had (the coordinator's ruling on Task 10)
