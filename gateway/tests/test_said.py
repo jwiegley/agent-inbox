@@ -151,7 +151,7 @@ FAILED = RunResult(1, {"success": False, "error": "failed to get response"}, 0, 
     ({"content": "x", "content_version": "v", "timestamp": "2026-11-12T13:39:12-08:00"}, kept("x", "x", "v", 1794519552.0)),
     ({"content": ""}, kept(None, None)),                                                             # it has no last response
     ({"content": "\x1b[0m\n \n"}, kept(None, "\n \n")),                                              # no line of it holds more
-    ({"content": "Pins " + TOKEN + "\r\nmore‮\n"}, kept("Pins ghp_⟨masked 44⟩C3d4", "Pins ghp_⟨masked 44⟩C3d4\nmore\n")),
+    ({"content": "Pins " + TOKEN + "\r\nmore\u202e\n"}, kept("Pins ghp_⟨masked 44⟩C3d4", "Pins ghp_⟨masked 44⟩C3d4\nmore\n")),
     ({"content": "line\n" * 13107 + "tail" * 100}, kept("line", "line\n" * 13107, truncated=True)),  # 65,535 bytes of lines, then more
     ({"content": "é" * 40000}, kept("é" * 199 + "…", "é" * 32768, truncated=True)),
     ({"success": True}, None), ("junk", None), (FAILED, None), (RunResult(None, None, 0, "0" * 64, True), None),
