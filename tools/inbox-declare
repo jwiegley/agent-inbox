@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""inbox-declare: a session declares the question it is about to ask John (contracts C8.12).
+
+A session runs it just before it asks. It names the ask, the options with the one it recommends,
+whether other work waits, and a deadline with the option it then takes; the tool makes one record
+of them for the gateway to read.
+
+read_arguments checks the command line, and build_record makes the record from it. Loading this
+file runs nothing.
+"""
+from __future__ import annotations
+
+# os, subprocess and uuid as modules, and Path by its name: the tests patch them through this module.
+import os
+import re
+import subprocess
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+KEYS = ("v", "id", "at", "tmux_session", "ask", "options", "recommended", "blocking",
+        "deadline", "default", "protected", "risky", "time_sensitive")
+VALUE_FLAGS = ("--ask", "--option", "--recommended", "--deadline", "--default")
+PLAIN_FLAGS = ("--blocking", "--protected", "--risky", "--time-sensitive")
+LETTERS = "ABCD"
+MAX_DEADLINE_MINUTES = 7 * 24 * 60
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+class Refused(ValueError):
+    """What exit 2 reports. str() of it is the clause the tool prints, and holds no value given."""
+
+
+def read_arguments(argv: list[str]) -> dict | None:
+    """The command line as checked fields; None when --help stands where a flag may.
+
+    A value is taken as it stands: `--flag=VALUE` gives the value, and after `--flag` the next
+    argument is the value, whatever it is. The first failure is the one raised: the walk's, left
+    to right, then the record table's order.
+    """
+    given = {}
+    option_values = []
+    place = 0
+    while place < len(argv):
+        flag, equals, value = argv[place].partition("=")
+        place += 1
+        if flag == "--help":
+            if equals:
+                raise Refused("--help takes no value")
+            return None
+        if flag not in VALUE_FLAGS and flag not in PLAIN_FLAGS:
+            raise Refused("argument %d is no flag of inbox-declare" % place)
+        if flag in given:
+            raise Refused("%s is given twice" % flag)
+        if flag in PLAIN_FLAGS:
+            if equals:
+                raise Refused("%s takes no value" % flag)
+            given[flag] = True
+            continue
+        if not equals:
+            if place == len(argv):
+                raise Refused("%s needs a value" % flag)
+            value = argv[place]
+            place += 1
+        if flag == "--option":
+            option_values.append(value)
+        else:
+            given[flag] = value
+
+    if "--ask" not in given:
+        raise Refused("--ask is required")
+
+    if len(option_values) not in (0, 2, 3, 4):
+        raise Refused("--option must be given not at all, or 2 to 4 times")
+    options = []
+    for n, value in enumerate(option_values, 1):
+        letter = LETTERS[n - 1]
+        parts = value.split("|", 2)
+        if len(parts) < 2 or parts[0] != letter:
+            raise Refused("--option %d must begin with the letter %s and a bar" % (n, letter))
+        options.append({"letter": letter, "label": parts[1], "consequence": parts[2] if len(parts) == 3 else None})
+    letters = [option["letter"] for option in options]
+
+    recommended = given.get("--recommended")
+    if recommended is not None and recommended not in letters:
+        raise Refused("--recommended must be one of the options' letters")
+
+    deadline_minutes = None
+    if "--deadline" in given:
+        match = re.fullmatch(r"([1-9][0-9]{0,4})([mh])", given["--deadline"])
+        minutes = int(match.group(1)) * (60 if match.group(2) == "h" else 1) if match else 0
+        if not 1 <= minutes <= MAX_DEADLINE_MINUTES:
+            raise Refused("--deadline must be whole minutes or hours, as 90m or 2h, from 1 minute to 7 days")
+        deadline_minutes = minutes
+
+    default = given.get("--default")
+    if default is not None:
+        if deadline_minutes is None:
+            raise Refused("--default is given only with --deadline")
+        if default not in letters:
+            raise Refused("--default must be one of the options' letters")
+
+    return {"ask": given["--ask"], "options": options, "recommended": recommended,
+            "blocking": "--blocking" in given, "deadline_minutes": deadline_minutes, "default": default,
+            "protected": "--protected" in given, "risky": "--risky" in given,
+            "time_sensitive": "--time-sensitive" in given}
+
+
+def _stamp(ms: int) -> str:
+    """Milliseconds since the epoch as a C0.3 timestamp: UTC, three fractional digits and Z."""
+    return (EPOCH + timedelta(milliseconds=ms)).replace(tzinfo=None).isoformat(timespec="milliseconds") + "Z"
+
+
+def build_record(argv: list[str], tmux_session: str, now: datetime | float) -> dict:
+    """The record of C8.12 for this command line, with a new id.
+
+    `now` is an aware datetime, truncated to the millisecond, or Unix seconds, rounded to it. Raises
+    Refused for what exit 2 reports, --help among it, and TypeError for a datetime with no zone.
+    """
+    fields = read_arguments(argv)
+    if fields is None:
+        raise Refused("--help makes no record")
+    if isinstance(now, datetime):
+        at_ms = (now - EPOCH) // timedelta(milliseconds=1)
+    else:
+        at_ms = round(now * 1000)
+    minutes = fields["deadline_minutes"]
+    return {"v": 1, "id": str(uuid.uuid4()), "at": _stamp(at_ms), "tmux_session": tmux_session,
+            "ask": fields["ask"], "options": fields["options"], "recommended": fields["recommended"],
+            "blocking": fields["blocking"], "deadline": None if minutes is None else _stamp(at_ms + minutes * 60000),
+            "default": fields["default"], "protected": fields["protected"], "risky": fields["risky"],
+            "time_sensitive": fields["time_sensitive"]}
