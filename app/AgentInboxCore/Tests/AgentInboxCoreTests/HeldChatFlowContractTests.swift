@@ -138,6 +138,19 @@ import AgentInboxFixtures
         #expect(bodies.map { $0["as_command"] as? Bool } == [false, true])
     }
 
+    /// M6, M25, M30: the gate is hera's `looks_like_command`, the first non-blank character, so that a command after a
+    /// space asks first, as hera does, and John's Yes then goes as a command rather than being asked again for ever.
+    @Test func aCommandAfterASpaceAsksFirstAndKeepsJohnsYes() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        let asked = await f.heldChat(on: item(permission), text: " /compact", asCommand: false)
+        #expect(asked == HeldChat(result: .refused(line: "Send as a command?"), chatId: nil, asksCommand: true))
+        let confirmed = await f.heldChat(on: item(permission), text: " /compact", asCommand: true)
+        #expect(heldId(confirmed.result) != nil && !confirmed.asksCommand)
+        #expect(chatBodies(fake, permission).map { $0["as_command"] as? Bool } == [false, true])
+        #expect(ReplyText.looksLikeCommand("  !ls") && ReplyText.looksLikeCommand("\u{200B}/x"))
+        #expect(!ReplyText.looksLikeCommand("a /x") && !ReplyText.looksLikeCommand(""))
+    }
+
     /// `as_command` is `true` only for text that starts with `!` or `/` (C3.3), whatever the caller asks.
     @Test func plainTextNeverGoesAsACommand() async throws {
         let fake = fake(), (f, _, _) = try make(fake)

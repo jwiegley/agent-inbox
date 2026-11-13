@@ -923,7 +923,7 @@ private struct Gateway {
     /// `escapes.chat` null or disabled, 422 `chat_unavailable`, and one via `conductor` or `discussion`, 409 `item_changed`;
     /// via `router-chat` a text or `as_command` true, and via `no-then-chat` no text, 400 `malformed`; a digest other than
     /// the item's, 409 `item_changed`; and for `no-then-chat` the text's own checks (`oneLine`), then 422 `confirm_command`
-    /// for text that starts with `!` or `/` without `as_command`. Accepted, it holds the item with an answer of path `chat`
+    /// for text whose first non-blank character is `!` or `/` without `as_command` (hera's `looks_like_command`). Accepted, it holds the item with an answer of path `chat`
     /// and the row the router will choose: the No's for `no-then-chat`, and for `router-chat` "Chat about this", the row
     /// after "Type something.", itself after the options.
     private mutating func heldChat(_ id: String, _ body: JSONValue) throws(Refusal) -> Reply {
@@ -948,7 +948,8 @@ private struct Gateway {
         guard digest == item["display_digest"]?.stringValue else { throw refused("item_changed") }
         if noThenChat, let given = text {
             let line = try oneLine(given)
-            if given.hasPrefix("!") || given.hasPrefix("/"), !asCommand { throw refused("confirm_command") }
+            // hera's `looks_like_command`, of the line `outbound` returned: its first non-blank character.
+            if line.hasPrefix("!") || line.hasPrefix("/"), !asCommand { throw refused("confirm_command") }
             text = line
         }
         let options = withText(item, context: false)["options"]?.arrayValue ?? []

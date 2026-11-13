@@ -462,8 +462,8 @@ public final class AnswerFlow {
     /// chat; hera's refusal shows its `error.reason`, and for 422 `confirm_command` asks first (`asksCommand`), its text and
     /// `message_id` kept, so that the Yes goes again with `asCommand` under the same id; and a call that comes back with no
     /// status is refused with `Not sent · Send`, unless John asked to undo it meanwhile, when its Undo waits for a sync.
-    /// `as_command` is `true` only for a No, then chat's text that starts with `!` or `/`, and only when `asCommand` says
-    /// John confirmed it.
+    /// `as_command` is `true` only for a No, then chat's text whose first non-blank character is `!` or `/`, as hera's
+    /// `looks_like_command` reads it (`ReplyText.looksLikeCommand`), and only when `asCommand` says John confirmed it.
     public func heldChat(on item: Item, text: String?, asCommand: Bool) async -> HeldChat {
         func refused(_ line: String) -> HeldChat {
             HeldChat(result: .refused(line: line), chatId: nil, asksCommand: false)
@@ -489,7 +489,7 @@ public final class AnswerFlow {
         }
         if Self.showsPositronText(item) { write.withheldLine = heldLine(nil) }
         begin(write, line: heldLine(Self.shownTitle(of: item)))
-        let command = noThenChat && asCommand && (text.map { $0.hasPrefix("!") || $0.hasPrefix("/") } ?? false)
+        let command = noThenChat && asCommand && text.map(ReplyText.looksLikeCommand) == true
         let body = HeldChatBody(
             messageId: messageId, displayDigest: digest, text: noThenChat ? text : nil, asCommand: command, holdMs: holdMs)
         let outcome = await send(write, .heldChat(itemId: item.id, body: body), draft: draft)
