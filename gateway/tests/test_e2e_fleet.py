@@ -21,7 +21,7 @@ from agent_inbox.devfleet import fleet, panes
 from agent_inbox.server import build_context
 from agent_inbox.store import head_seq
 from agent_inbox.vocab import FLEET_SOURCES
-from tests.helpers import client_for, dialog_config, enrol, nothing_posted, run, signed
+from tests.helpers import client_for, dialog_config, enrol, nothing_posted, run, signed, until
 from tests.test_e2e import begun
 from tests.test_sync import frames
 
@@ -89,6 +89,17 @@ async def get(c, device: str, path: str, query: str = "") -> dict:
     return got
 
 
+async def get_read(ctx: Context, c, device: str, path: str, query: str = "") -> dict:
+    """`get` for one of the two session reads, judged once the said reads that it started have ended. Those routes
+    wait `said.WAIT_S`, 5 s, for the stand-in's `session output` programs, which a loaded hera may take longer to
+    run: so the read is asked for, every said read is waited for until it has ended, and the answer judged is the
+    one asked for again after that, served from the cache those reads filled (M39 of the dashboard's whole-branch
+    review)."""
+    await get(c, device, path, query)
+    await until(lambda: ctx.fleet.said.in_flight() + ctx.fleet.said.queued() == 0, timeout=60)
+    return await get(c, device, path, query)
+
+
 async def refused(c, device: str, path: str) -> tuple[int, str]:
     """`path` asked for and refused: its status, and the code of its error (C0.6)."""
     r = await asked(c, device, path)
@@ -145,7 +156,7 @@ def test_the_whole_snapshot_and_each_detail(tmp_path):
                 # the on-screen read: an archived session is left out, and a Positron session's words are served
                 archived = fleet.session_id(cfg, "dev-archived")
                 ids = [rows[t]["id"] for t in ("dev-workflow", "dev-doorbell", "dev-remote-workflow", "dev-positron")]
-                seen = await get(c, device, "/v1/sessions", "ids=" + ",".join([*ids, archived]))
+                seen = await get_read(ctx, c, device, "/v1/sessions", "ids=" + ",".join([*ids, archived]))
                 assert [s["id"] for s in seen["sessions"]] == ids
                 assert all(s["said"] and s["said_at"] and s["as_of"] for s in seen["sessions"])
                 assert [s["doing"] for s in seen["sessions"]] == [
@@ -153,12 +164,12 @@ def test_the_whole_snapshot_and_each_detail(tmp_path):
                     None]
 
                 # a session's detail
-                prose = await get(c, device, f"/v1/sessions/{rows['dev-prose']['id']}")
+                prose = await get_read(ctx, c, device, f"/v1/sessions/{rows['dev-prose']['id']}")
                 assert (prose["session"]["title"], prose["session"]["status"], prose["doing"]) == (
                     "dev-prose", "needs_you", None)
                 assert prose["last_response"] == {"text": panes.PROSE, "format": "markdown", "at": prose["said_at"],
                                                   "truncated": False}
-                positron = await get(c, device, f"/v1/sessions/{rows['dev-positron']['id']}")
+                positron = await get_read(ctx, c, device, f"/v1/sessions/{rows['dev-positron']['id']}")
                 assert positron["session"]["positron"] is True
                 assert positron["last_response"]["text"] == panes.POSITRON
                 assert await refused(c, device, f"/v1/sessions/{archived}") == (404, "session_not_listed")
