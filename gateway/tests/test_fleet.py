@@ -382,6 +382,24 @@ def test_a_time_c0_3_cannot_carry_is_left_out_of_its_row_and_fails_no_build(tmp_
     assert [ares["session"], positron["session"], nix["session"]] == [session_of(body, one) for one in (ARES, POSITRON, NIX)]
     assert steward["conductor"] == body["conductors"][1]
 
+def test_the_reviews_three_times_at_the_calendars_edge_leave_every_call_at_200(tmp_path):   # F2's own vectors
+    # Through the readers themselves, each written as a steward or agent-deck would write it: a STATUS stamped in the
+    # last second of 9999 with a fraction, a pause whose offset takes it past 9999, a row last active before year 1.
+    ex = example_fleet(tmp_path); ctx = ex.ctx; d = enrol(ctx); nix = ctx.cfg.conductor_dir / "nix-steward"
+    (nix / "STATUS").write_text("99991231T235959.999999Z tick=15 open=6 active=2 waiting-john=1 last-post=20261112T220012Z doorbell=ok\n")
+    (nix / "steward-state.json").write_text('{"text_version": 1, "paused": "9999-12-31T23:59:59-08:00"}')
+    relist(ex, ARES, last_activity_at="0001-01-01T00:00:00+01:00"); feed(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            read = [await get(ctx, c, d, path) for path in ("/v1/fleet", f"/v1/sessions/{ARES}", f"/v1/sessions/{NIX}",
+                                                            "/v1/stewards/nix-steward")]
+            assert [r.status for r in read] == [200] * 4
+            return await read[0].json()
+    body = run(go()); steward = body["conductors"][1]["steward"]
+    assert (steward["status"], steward["stale"], steward["paused_since"]) == (None, False, None)
+    assert session_of(body, ARES)["last_activity_at"] is None and session_of(body, ARES)["status"] == "needs_you"
+    assert [row["id"] for row in body["sessions"]] == [ARES, POSITRON, DIRECTOR, NIX, LEDGER, PI]   # every row served
+
 def test_a_topics_steward_is_the_first_by_name_whose_open_topic_it_is(tmp_path):
     ex = example_fleet(tmp_path); ctx = ex.ctx; conductor = ctx.cfg.conductor_dir
     def named(*names):
