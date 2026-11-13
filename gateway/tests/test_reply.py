@@ -256,6 +256,57 @@ def test_a_replay_answers_202_and_another_text_is_a_mismatch(tmp_path):
         ("accepted", False, None), ("accepted", True, None), ("refused", None, "idempotency_mismatch")]
 
 
+@pytest.mark.parametrize("change,status,code", [
+    ({"display_digest": "0" * 64}, 422, "idempotency_mismatch"),  # the digest is of the tuple (CC-18)
+    ("another_item", 422, "idempotency_mismatch"),  # and so is the item
+    ("bound_to_an_answer", 422, "idempotency_mismatch"),  # an id bound to another op
+    ("as_a_chat", 422, "idempotency_mismatch"),  # the same item, text and digest, by another call
+    ("item_gone", 202, None),  # idempotency comes before the item's checks
+    ("writes_disabled", 503, "writes_disabled"),  # and after the switches
+])
+def test_a_replys_id_is_bound_to_its_item_and_its_digest_too(tmp_path, change, status, code):
+    ctx, d = menu_ctx(tmp_path)
+    other = blank_item("qna:0000000000d1", "poll", "menu")
+    other.update(since=ts(CTX_NOW), stream="rest")
+    other["native"].update(router_id="2b3b5c56de32")
+    other["escapes"]["reply"] = {"enabled": True, "via": "router-text", "reason": None}
+    other = put_item(ctx.db, other, CTX_NOW, ctx.tag_key)
+    answer_id = "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            payload, item_id = body_for(ctx), MENU_ID
+            if change == "bound_to_an_answer":
+                item = get_item(ctx.db, other["id"])
+                given = {"answer_id": answer_id, "choice": "1", "condition": None, "path": "screen", "outbox": False,
+                         "display_digest": item["display_digest"], "given_at": ts(CTX_NOW), "hold_ms": 3000}
+                put_item(ctx.db, {**item, "kind": "poll", "options": [
+                    {"key": "1", "label": "Yes", "description": None, "enabled": True, "disabled_reason": None,
+                     "recommended": False}]}, CTX_NOW, ctx.tag_key)
+                given["display_digest"] = get_item(ctx.db, other["id"])["display_digest"]
+                assert (await post(c, d, f"/v1/items/{other['id']}/answer", given)).status == 202
+                return 202, None, await answered(await reply(c, d, {**payload, "message_id": answer_id}))
+            first = await answered(await reply(c, d, payload))
+            if isinstance(change, dict):
+                payload = {**payload, **change}
+            elif change == "another_item":  # the same id, text and digest: only the item differs
+                item_id = other["id"]
+            elif change == "as_a_chat":
+                return *first, await answered(await post(c, d, f"/v1/items/{MENU_ID}/chat",
+                                                         {**payload, "as_command": False}))
+            elif change == "item_gone":
+                ctx.db.execute("DELETE FROM items WHERE id = ?", (MENU_ID,))
+            else:
+                ctx.cfg.kill_switch_path.write_text("")
+            return *first, await answered(await reply(c, d, payload, item_id))
+    first_status, first, (got_status, body) = run(go())
+    assert (first_status, got_status) == (202, status)
+    if code is None:
+        assert body == {**first, "replayed": True}
+    else:
+        assert body["error"]["code"] == code
+    assert len(holds(ctx)) == 1
+
+
 def test_a_risky_item_takes_a_reply_on_its_screen(tmp_path):
     ctx, d = menu_ctx(tmp_path)
     item = get_item(ctx.db, MENU_ID)

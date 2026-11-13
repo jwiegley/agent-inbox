@@ -34,7 +34,7 @@ from agent_inbox.readers.run import RunResult
 from agent_inbox.receipts import new_receipt
 from agent_inbox.server import startup
 from agent_inbox.shape.escapes import card_escapes
-from agent_inbox.store import get_item, put_item, put_message, txn
+from agent_inbox.store import events_after, get_item, put_item, put_message, txn
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, router_row, run, set_capabilities, signed, until
 
@@ -433,6 +433,46 @@ def test_a_replay_after_the_item_closed_still_replays(tmp_path):
     assert len(ctx.programs.launched("router")) == 1
 
 
+@pytest.mark.parametrize("change,status,code", [
+    ({}, 202, None),  # the same tuple: a replay
+    ({"text": "Run the slow tests."}, 422, "idempotency_mismatch"),
+    ({"display_digest": "0" * 64}, 422, "idempotency_mismatch"),  # the digest is of the tuple (CC-18)
+    ("another_item", 422, "idempotency_mismatch"),  # and so is the item
+    ("bound_to_a_message", 422, "idempotency_mismatch"),  # an id bound to another op
+    ("as_a_reply", 422, "idempotency_mismatch"),  # the same item, text and digest, by another call
+    ("item_gone", 202, None),  # idempotency comes before the item's checks
+    ("writes_disabled", 503, "writes_disabled"),  # and after the switches
+])
+def test_a_held_chats_id_is_bound_to_its_item_its_text_and_its_digest(tmp_path, change, status, code):
+    ctx, d = setup(tmp_path)
+    stewards_cards(ctx)
+    path, payload = chat_of(ctx, PERMISSION_ID, text=TEXT)
+    first = calls(ctx, d, ("/v1/chats", {"session": WORKER}), (f"/v1/chats/{CHAT}/messages", msg()),
+                  (path, payload))[-1]
+    assert first[0] == 202
+    if isinstance(change, dict):
+        payload = {**payload, **change}
+    elif change == "another_item":  # the same id, text and digest: only the item differs
+        path = f"/v1/items/{STEWARDS_DIALOG}/chat"
+    elif change == "bound_to_a_message":
+        payload = {**payload, "message_id": OTHER_MID}
+    elif change == "as_a_reply":
+        path = f"/v1/items/{PERMISSION_ID}/reply"
+        payload = {name: payload[name] for name in ("message_id", "text", "display_digest", "hold_ms")}
+    elif change == "item_gone":
+        with txn(ctx.db):
+            ctx.db.execute("DELETE FROM items WHERE id = ?", (PERMISSION_ID,))
+    else:
+        ctx.cfg.kill_switch_path.write_text("")
+    ((got_status, body),) = calls(ctx, d, (path, payload))
+    assert got_status == status
+    if code is None:
+        assert body == {**first[1], "replayed": True}
+    else:
+        assert body["error"]["code"] == code
+    assert [hold["op"] for hold in holds(ctx)] == ["message", "chat"]
+
+
 def test_a_message_to_the_chat_during_the_hold_is_already_answered(tmp_path):
     ctx, d = setup(tmp_path)
     held_chat, message = calls(ctx, d, chat_of(ctx, MENU_ID), (f"/v1/chats/{CHAT}/messages", msg()))
@@ -567,6 +607,105 @@ def test_undo_leaves_the_chat_empty_and_out_of_the_stream(tmp_path):
     assert replayed["receipt"]["state"] == "cancelled" and ctx.programs.launched("router") == []
     assert message_status == 202  # the chat takes John's messages once no held Chat holds it
     assert [m["from"] for m in messages(ctx)] == ["john"]
+
+
+# The switches on the held Chat (§13.9), and a Positron item's (C1.6).
+
+def test_three_held_chats_refused_for_their_digest_trip_the_breaker(tmp_path):
+    ctx, d = setup(tmp_path)
+    got = calls(ctx, d, *[chat_of(ctx, MENU_ID, display_digest="0" * 64, message_id=mid)
+                          for mid in (MID, OTHER_MID, EARLIER_MID)])
+    assert [body["error"]["code"] for _, body in got] == ["item_changed"] * 3
+    assert ctx.switches.breaker()["tripped"] is True
+
+
+PAUSED = "Answers to ares-pipeline paused after a refusal: check the pane"
+
+
+@pytest.mark.parametrize("op", ["reply", "chat"])
+def test_a_write_whose_session_is_paused_when_its_hold_falls_due_is_sent_nothing(tmp_path, op):
+    # the router refused three other answers to the session while the hold waited (§13.9): the applier types nothing
+    ctx, d = setup(tmp_path)
+    digest = get_item(ctx.db, MENU_ID)["display_digest"]
+    request = (chat_of(ctx, MENU_ID) if op == "chat" else
+               (f"/v1/items/{MENU_ID}/reply", {"message_id": MID, "text": "Strict.", "display_digest": digest,
+                                               "hold_ms": 3000}))
+    assert calls(ctx, d, request)[0][0] == 202
+    for _ in range(3):
+        ctx.switches.note_refusal(WORKER, CTX_NOW)
+    run(ctx.holds.tick(CTX_NOW + 4))
+    not_sent = {"state": "dropped", "code": "not_sent", "text": PAUSED, "at": ts(CTX_NOW)}
+    item = get_item(ctx.db, MENU_ID)
+    assert (item["state"], item["stream"] is not None, item["answer"]["receipt"]) == ("open", True, not_sent)
+    assert answers_receipt(ctx, d) == (op, not_sent) and ctx.programs.calls == []
+    assert holds(ctx) == [{"op": op, "target": MENU_ID, "state": "dropped"}]
+
+
+def test_a_held_chat_on_a_card_whose_session_is_no_longer_listed_is_unavailable(tmp_path):
+    ctx, d = setup(tmp_path)
+    item = get_item(ctx.db, MENU_ID)
+    item["asker"]["session_id"] = "ffffffff-1794000000"  # its escape as shaped while the session was listed
+    with txn(ctx.db):
+        put_item(ctx.db, item, CTX_NOW, ctx.tag_key)
+    ((status, body),) = calls(ctx, d, chat_of(ctx, MENU_ID))
+    assert (status, body["error"]["code"]) == (422, "chat_unavailable") and holds(ctx) == []
+
+
+def test_an_unheld_chat_takes_an_empty_body_alone(tmp_path):
+    ctx, d = setup(tmp_path)
+    card(ctx, PROSE_ID, "yesno", "prose-yesno", {"options": {}}, ALL, ask="Shall I go on?")
+    other, empty = calls(ctx, d, (f"/v1/items/{PROSE_ID}/chat", {"hold_ms": 0}), (f"/v1/items/{PROSE_ID}/chat", {}))
+    assert (other[0], other[1]["error"]["code"]) == (400, "malformed")
+    assert empty == (200, {"chat_id": CHAT, "created": True})
+
+
+TRON = "9b8a7c6d-1794005000"  # the fixture fleet's tron-kernels, in the Positron group
+TRON_QID = "4e7a1c9b0d31"
+TRON_DIALOG, TRON_MENU = f"qna:{TRON_QID}", "qna:0000000000c1"
+TRON_CHAT = f"chat:{TRON}"
+
+
+def positron_cards(ctx):
+    """A permission dialog and a menu of the Positron session, as cards, their rows readable."""
+    for item_id, kind, source, snapshot, ask, extra in (
+            (TRON_DIALOG, "yesno", "permission", PERMISSION_SNAPSHOT, PERMISSION_ASK,
+             {"command": {"text": COMMAND, "warning": None, "clipped": False}}),
+            (TRON_MENU, "poll", "menu", MENU_SNAPSHOT, ASK, {})):
+        item = card(ctx, item_id, kind, source, snapshot, ALL, ask=ask, **extra)
+        item["asker"].update(session_id=TRON, title="tron-kernels")
+        item["positron"] = True
+        with txn(ctx.db):
+            put_item(ctx.db, item, float(NOW), ctx.tag_key)
+        ctx.rows[item_id.removeprefix("qna:")] = RouterRow(**router_row(id=item_id.removeprefix("qna:"),
+                                                                        snapshot=snapshot))
+
+
+def message_events(ctx, chat_id):
+    return [event["data"] for event in events_after(ctx.db, 0, 1000)
+            if event["type"] == "message" and event["data"]["chat_id"] == chat_id]
+
+
+@pytest.mark.parametrize("item_id,text,line", [(TRON_MENU, None, "Chat · Undo"),
+                                               (TRON_DIALOG, TEXT, "No, then chat · Undo")])
+def test_a_positron_items_held_chat_names_no_title_and_withholds_its_messages(tmp_path, item_id, text, line):
+    # C1.6: the strip's line carries no title, and the question and John's text, once recorded, are whole in the
+    # store and withheld in every event
+    ctx, d = setup(tmp_path)
+    positron_cards(ctx)
+    op = "chat" if text is None else "no-then-chat"
+    ctx.programs.router.append(recorded(op, **({} if text is None else {"body_typed": True})))
+    ((status, body),) = calls(ctx, d, chat_of(ctx, item_id, text=text, hold_ms=0),
+                              until_done=lambda: get_item(ctx.db, item_id)["state"] == "answered")
+    assert (status, body["receipt"]["text"], body["chat_id"]) == (202, line, TRON_CHAT)
+    assert get_item(ctx.db, TRON_CHAT)["positron"] is True
+    stored = messages(ctx, TRON_CHAT)
+    assert [m["from"] for m in stored] == (["agent"] if text is None else ["agent", "john"])
+    assert all(m["text"] for m in stored)  # whole in the store
+    pushed = message_events(ctx, TRON_CHAT)
+    assert len(pushed) >= len(stored) and all(event["text"] is None and event["withheld"] for event in pushed)
+    everything = json.dumps(events_after(ctx.db, 0, 1000))
+    assert TEXT not in everything and "tron-kernels" not in everything
+    assert stored[0]["text"] not in json.dumps(pushed)
 
 
 # After the hold: the router, the baseline and the chat (C3.3, C8.8).
