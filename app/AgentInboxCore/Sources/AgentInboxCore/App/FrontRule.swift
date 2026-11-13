@@ -70,6 +70,14 @@ public struct FrontRule: Sendable {
         return .cameToFront
     }
 
+    /// Whether a desktop tells the rule a screen lock read as the app starts, `locked`, `nil` when it could not be read: only
+    /// one read as locked, and only where the unlock can be heard, `hearsUnlock`. A lock told with no unlock to follow would
+    /// keep the app out of the front until its next launch (`phase(_:)`), so where none can be heard the screen is taken as
+    /// unlocked, and the background's purge and the idle purge still hold (§9.4, §13.13).
+    public static func tellsLockAtLaunch(locked: Bool?, hearsUnlock: Bool) -> Bool {
+        hearsUnlock && locked == true
+    }
+
     /// Whether the cover lies over a window in `phase` with the screen `locked`.
     public static func covered(phase: WindowPhase, locked: Bool, desktop: Bool) -> Bool {
         desktop ? phase == .background || locked : phase != .active

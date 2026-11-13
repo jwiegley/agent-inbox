@@ -192,6 +192,20 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(r.screenLocked(true) == nil && r.screenLocked(false) == nil)
     }
 
+    /// A lock read as a Mac's app starts is told only when it was read as locked and the unlock can be heard: told with no
+    /// unlock to follow, it would keep the app out of the front until its next launch, since no phase comes to the front
+    /// while the screen is locked.
+    @Test func aLockReadAtLaunchIsToldOnlyWhereTheUnlockCanBeHeard() {
+        #expect(FrontRule.tellsLockAtLaunch(locked: true, hearsUnlock: true))
+        #expect(!FrontRule.tellsLockAtLaunch(locked: true, hearsUnlock: false))
+        for hears in [true, false] {
+            #expect(!FrontRule.tellsLockAtLaunch(locked: false, hearsUnlock: hears))
+            #expect(!FrontRule.tellsLockAtLaunch(locked: nil, hearsUnlock: hears))
+        }
+        var told = FrontRule(desktop: true)
+        #expect(told.screenLocked(true) == nil && told.phase(.inactive) == nil && told.phase(.active) == nil && !told.isInFront)
+    }
+
     /// The rule tells whether the app is in front: not after the screen's lock, nor after the background, on a Mac; and on an
     /// iPhone not after the background.
     @Test func theRuleTellsWhetherTheAppIsInFront() {
