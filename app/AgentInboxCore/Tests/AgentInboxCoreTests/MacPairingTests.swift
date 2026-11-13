@@ -114,7 +114,7 @@ import AgentInboxFixtures
         #expect(a.alarms.map(\.text) == ["Apple Watch changed: re-pair to approve or revoke devices"])
     }
     /// The roster's line for a key that could not sign after its guard's enrolment changed names that guard, as the alarm
-    /// does: a Mac's Touch ID, or Apple Watch.
+    /// does: a Mac's Touch ID, or Apple Watch. Only the Watch's change is kept beside its alarm: Touch ID's kills the key.
     @Test func aMacsRosterNamesTheGuardThatChanged() async throws {
         for (rosterGuard, line) in [(RosterGuard.biometry, Lines.touchIDChanged), (.companion, Lines.appleWatchChanged)] {
             let a = try await app(FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) }),
@@ -123,6 +123,7 @@ import AgentInboxFixtures
                 try $0.store.setMeta(.faceIDState, Data([7]))
             }
             #expect(a.alarms.map(\.text) == [line])
+            #expect(try a.store.meta(.companionChanged, as: Bool.self) == (rosterGuard == .companion ? true : nil))
             let roster = try #require(a.rosterModel())
             #expect(await !roster.resetBreaker() && roster.line == line)
         }
@@ -147,7 +148,8 @@ import AgentInboxFixtures
     }
     /// A `roster` key under Apple Watch approval has no form that a change of the Mac's companions invalidates, so once the
     /// companions differ from those saved at pairing, now or at any time since, acknowledged or not, the roster's acts refuse
-    /// before they sign: nothing reaches hera, and the roster shows the Watch's line, until a re-pairing.
+    /// before they sign: nothing reaches hera, and the roster shows the Watch's line, until a re-pairing. The change is kept
+    /// beside the alarm, so that the refusal outlives the acknowledged alarm, which the retention prunes after 30 days.
     @Test func aChangedWatchStopsTheRosterBeforeItSigns() async throws {
         final class Companions: @unchecked Sendable { var state = Data([8]) }
         let companions = Companions()
@@ -173,6 +175,14 @@ import AgentInboxFixtures
         a.acknowledge(try #require(a.alarms.first))
         companions.state = Data([7])
         try await refusesAll()
+        // Past the retention's window the acknowledged alarm is pruned, and the change still stops it.
+        try a.store.prune(now: WireTime(date: Date(timeIntervalSince1970: 1_794_090_005 + 31 * 86_400)))
+        #expect(try a.store.alarms().isEmpty && !a.faceIDChangedSincePairing)
+        try await refusesAll()
+        // A re-pairing, which saves the companions anew, is the way back.
+        try a.faceIDEnrolmentReplaced()
+        #expect(await roster.resetBreaker())
+        #expect(fake.requests.filter { $0.path == "/v1/breaker/reset" }.count == 1)
     }
     @Test func aMacsRosterUnderTouchIDStillSigns() async throws {
         let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })

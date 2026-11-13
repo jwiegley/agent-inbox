@@ -1315,12 +1315,14 @@ public final class InboxApp {
     /// once for that enrolment, and again for the next, and shows it among the alarms at once, with the guard's own line
     /// (`rosterGuardChangedLine`); and says whether it differs. Before a pairing nothing is saved, and there is nothing to
     /// compare; nor is there under the login password, which saves no enrolment. It runs at each launch and foreground, and
-    /// when a roster act's key could not sign (`rosterModel()`; F24).
+    /// when a roster act's key could not sign (`rosterModel()`; F24). Under Apple Watch approval the first change seen is
+    /// also kept (`MetaKey.companionChanged`), since no alarm is kept for good.
     @discardableResult
     private func noteFaceIDChange() -> Bool {
         guard let saved = try? store.meta(.faceIDState, as: Data.self),
               BiometryWatch.changed(saved: saved, current: platform.enrolmentState(of: savedRosterGuard))
         else { return false }
+        if savedRosterGuard == .companion, !companionChangeKept { try? store.setMeta(.companionChanged, true) }
         try? store.raise(.faceIDChanged(at: WireTime(date: now()), epoch: faceIDEpoch, text: rosterGuardChangedLine))
         if let standing = try? store.alarms().filter({ $0.acknowledgedAt == nil }), standing != alarms { alarms = standing }
         return true
@@ -1353,19 +1355,29 @@ public final class InboxApp {
     }
 
     /// Whether the `roster` key is under Apple Watch approval and the Mac's companions differ from those saved at pairing:
-    /// now, raising the `faceid` alarm, or at any time since the pairing or rekey that saved them, acknowledged or not
-    /// (`faceIDChangedSincePairing`). No form of the companion guard is invalidated by such a change, as Touch ID's and Face
-    /// ID's are, so the roster's acts refuse it themselves until a re-pairing moves the epoch on (§13.3, C4.4).
+    /// now, raising the `faceid` alarm, or at any time since the pairing or rekey that saved them, acknowledged or not, by
+    /// the change kept at its first sighting (`MetaKey.companionChanged`) or the alarm of the epoch
+    /// (`faceIDChangedSincePairing`), which the retention prunes once acknowledged. No form of the companion guard is
+    /// invalidated by such a change, as Touch ID's and Face ID's are, so the roster's acts refuse it themselves until a
+    /// re-pairing saves the companions anew (§13.3, C4.4).
     var companionChangedSincePairing: Bool {
         guard savedRosterGuard == .companion else { return false }
-        return noteFaceIDChange() || faceIDChangedSincePairing
+        return noteFaceIDChange() || companionChangeKept || faceIDChangedSincePairing
+    }
+
+    /// Whether a change of the Mac's companions since the pairing is kept (`MetaKey.companionChanged`).
+    private var companionChangeKept: Bool {
+        (try? store.meta(.companionChanged, as: Bool.self)) == true
     }
 
     /// A pairing or a rekey has saved Face ID's enrolment anew, at `.paired` (§13.3; Task 31): when the `faceid` alarm was
     /// raised for the enrolment it replaced, that alarm is acknowledged, if it stands, and the epoch moves on, so that a change
     /// of the new enrolment raises an alarm of its own, as one per device would not once acknowledged (ruling carried to Task
-    /// 31). It can be made again: once the epoch has moved on, its alarm is not raised yet. Throws when the store does.
+    /// 31). A change of the Mac's companions kept since the enrolment it replaced (`MetaKey.companionChanged`) is forgotten,
+    /// whether or not its alarm is still kept. It can be made again: once the epoch has moved on, its alarm is not raised
+    /// yet. Throws when the store does.
     func faceIDEnrolmentReplaced() throws {
+        try store.setMeta(.companionChanged, nil as Bool?)
         let epoch = try store.meta(.faceIDEpoch, as: Int.self) ?? 0
         let id = DeviceAlarm.faceIDId(epoch: epoch)
         guard let raised = try store.alarms().first(where: { $0.id == id }) else { return }
