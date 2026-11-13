@@ -2,15 +2,15 @@ import AgentInboxCore
 import SwiftUI
 import UIKit
 
-/// Where the stream leads (§5, §5.3, §5.4, §6.9, §7.8, §10.6, §12.1, §14.3): an item's screen, a chat's, the read history, the
-/// health view, the conductors, the settings, a session's pane, a review and a session's detail. An item opens the item
-/// screen's pager and a chat its screen; the history is its screen, which `search` opens with its search field in use (⌕);
-/// the pane opens from an item's row, its screen, a chat and a session's detail, the router's and the builds' reviews from
-/// the health view, and a session's detail, named by the session's id, from the header of an item it asks (§10.7), over that
-/// item's screen.
+/// Where the stream leads (§5, §5.3, §5.4, §6.9, §7.8, §10.5, §10.6, §12.1, §14.3): an item's screen, a chat's, the read
+/// history, the health view, the conductors, the settings, a session's pane, a review, a session's detail and a steward's.
+/// An item opens the item screen's pager and a chat its screen; the history is its screen, which `search` opens with its
+/// search field in use (⌕); the pane opens from an item's row, its screen, a chat and a session's detail, the router's and
+/// the builds' reviews from the health view, and a session's detail, named by the session's id, or a steward's, named by
+/// the steward's name, from the header of an item it asks (§10.7), over that item's screen.
 enum Destination: Hashable {
     case item(String), chat(String), history, search, health, conductors, settings
-    case pane(PaneSession), review(ReviewModel.Kind), session(String)
+    case pane(PaneSession), review(ReviewModel.Kind), session(String), steward(String)
 
     /// Where `item` opens: a chat's screen for a chat, a `page:` chat among them (§7.1), else the item screen, which shows an
     /// item of a kind this build does not know as needing the pane.
@@ -239,7 +239,7 @@ struct RootView: View {
         case .conductors:
             searching = false
             section = .conductors
-        case .item, .chat, .pane, .health, .settings, .review, .session:
+        case .item, .chat, .pane, .health, .settings, .review, .session, .steward:
             path = [destination]
             opened += 1
             compactColumn = .detail
@@ -276,12 +276,12 @@ struct RootView: View {
         return session
     }
 
-    /// Whether the screen on top of the detail column draws the strip, an item's pager, a chat or a session's detail, which
-    /// the content column's screen then leaves to it (`StripView`). A narrow window's detail holds no screen behind the
-    /// stream, which then draws its own (`emptyTheDetailBehind()`).
+    /// Whether the screen on top of the detail column draws the strip, an item's pager, a chat, a session's detail or a
+    /// steward's, which the content column's screen then leaves to it (`StripView`). A narrow window's detail holds no
+    /// screen behind the stream, which then draws its own (`emptyTheDetailBehind()`).
     private var detailDrawsStrip: Bool {
         switch path.last {
-        case .item?, .chat?, .session?: true
+        case .item?, .chat?, .session?, .steward?: true
         default: false
         }
     }
@@ -505,6 +505,8 @@ struct DestinationScreen: View {
             ReviewView(app: app, kind: kind)
         case .session(let id):
             SessionDetailView(app: app, sessionId: id, path: $path)
+        case .steward(let name):
+            StewardDetailView(app: app, name: name, path: $path)
         }
     }
 }

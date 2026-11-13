@@ -80,7 +80,7 @@ private final class FleetCount {
 /// The way from an item to the detail of the session, or the steward, that asks it (§10.7): the item screen's header line
 /// opens it in one tap.
 enum FleetOpening {
-    /// Opens the detail of the session that asks `item`, over the screen that asked, on `path`.
+    /// Opens the detail of the steward, or the session, that asks `item`, over the screen that asked, on `path`.
     ///
     /// The snapshot is read first when none is held, since only a fleet that serves the sessions has a detail to show
     /// (C3.7): against an older gateway nothing opens and nothing is said. When that read failed, its line, hera's reason
@@ -101,12 +101,14 @@ enum FleetOpening {
         path.wrappedValue.append(destination)
     }
 
-    /// Where the header of `item` leads: the detail of the session that asks it. A steward's question leads to the session
-    /// of the fleet's Conductor of that name, where it has one, and any other item to its `asker.sessionId`'s; `nil` for an
-    /// item neither names.
+    /// Where the header of `item` leads: an item whose `asker.steward` names a Conductor of the fleet's leads to that
+    /// steward's detail, whether or not the steward has a session, and any other item to the detail of its
+    /// `asker.sessionId`'s session; `nil` for an item that names neither.
     @MainActor
     private static func destination(of item: Item, in fleet: FleetModel) -> Destination? {
-        let stewards = item.asker.steward.flatMap(fleet.conductor)?.sessionId
-        return (stewards ?? item.asker.sessionId).map(Destination.session)
+        if let steward = item.asker.steward, fleet.conductor(steward) != nil {
+            return .steward(steward)
+        }
+        return item.asker.sessionId.map(Destination.session)
     }
 }

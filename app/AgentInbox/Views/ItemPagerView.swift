@@ -26,8 +26,8 @@ import UIKit
 /// again (§6.6).
 ///
 /// A notice is drawn by `NoticeView` (§8.3), whose Next marks it read and goes on, and every other item by `ItemScreenView`.
-/// The header line of either, for an item that a session or a steward asks, opens that session's detail (§10.7;
-/// `FleetOpening`) over the pager, on the iPhone's stack and in the iPad's detail column alike.
+/// The header line of either, for an item that a session or a steward asks, opens that session's detail, or that steward's
+/// (§10.7; `FleetOpening`), over the pager, on the iPhone's stack and in the iPad's detail column alike.
 ///
 /// Each item it draws is loaded whole through `InboxApp.whole`, again after its `rev` changes, since only that fetch brings
 /// the context and a Positron item's text, and the copies stay in memory only. When the app leaves the front they go, with

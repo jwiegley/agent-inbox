@@ -6,8 +6,8 @@ import SwiftUI
 /// context mark, the context as its `context_format` says, and the Options block with each option's whole description —
 /// under the pinned panel, which holds the question and the answers (`PinnedPanelView`). From AX3 up the panel may cover the
 /// context, and its Context button opens it in a sheet (§6.2). The header line of an item that a session or a steward asks
-/// is a button, which opens that session's detail (§10.7; `ItemHeaderLine`), in the Context sheet too, which closes for it,
-/// since there the panel may cover the screen's own.
+/// is a button, which opens that session's detail, or that steward's (§10.7; `ItemHeaderLine`), in the Context sheet too,
+/// which closes for it, since there the panel may cover the screen's own.
 ///
 /// While the screen is the one John sees, it marks the item opened, which takes the row's unopened dot (§5.2), times it in
 /// the time log from each appearance, and reports how far down its text he has seen (§6.12): `reportsReading`, which a
@@ -167,9 +167,9 @@ private struct ItemText: View {
 }
 
 /// The header line of an item's screen and of a notice's (§6.2, §8.3), its words as `ItemScreen.header` gives them. With
-/// `open`, as for an item that a session or a steward asks, it is a plain button that opens that session's detail in one tap
-/// (§10.7), at least 44 pt tall and as wide as the screen's text (§15); with none it is the text alone. Either is identified
-/// `item-header`.
+/// `open`, as for an item that a session or a steward asks, it is a plain button that opens that session's detail, or that
+/// steward's, in one tap (§10.7), at least 44 pt tall and as wide as the screen's text (§15); with none it is the text
+/// alone. Either is identified `item-header`.
 struct ItemHeaderLine: View {
     let text: String
     let open: (@MainActor () -> Void)?

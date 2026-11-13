@@ -1,7 +1,8 @@
 import UIKit
 import XCTest
 
-/// Phase 2B's details, on the fixture `fleet-basic`: a session's, opened from the header of an item it asks (§10.6, §10.7).
+/// Phase 2B's details, on the fixture `fleet-basic`: a session's, opened from the header of an item it asks (§10.6, §10.7),
+/// and a steward's, opened from the header of a question of its own (§10.5).
 @MainActor
 final class FleetDetailUITests: XCTestCase {
     // XCTest's `setUp()` is nonisolated, so the class's `@MainActor` does not reach its override, which sets `app`. XCTest
@@ -120,5 +121,86 @@ final class FleetDetailUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["session-word"].label, "Needs you")
         XCTAssertEqual(app.staticTexts["session-reason"].label, "1 waiting on you")
         XCTAssertGreaterThan(app.staticTexts["session-word"].frame.height, 30)
+    }
+
+    /// Opens the question of nix-steward, and the steward's detail by the item's header.
+    private func openStewardDetail() {
+        app.row("stq:nix-steward:nix-4").tap()
+        XCTAssertTrue(app.buttons["item-header"].waitForExistence(timeout: 60))
+        app.buttons["item-header"].tap()
+        XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
+    }
+
+    /// §10.5: STATUS's fields, the purpose, the members and the newest decisions.
+    func testAStewardsDetailShowsItsStatusMembersAndDecisions() {
+        openStewardDetail()
+        XCTAssertTrue(app.navigationBars["nix-steward"].exists)
+        let status = app.descendants(matching: .any).matching(identifier: "steward-status").firstMatch
+        XCTAssertTrue(status.label.contains("tick 15 · open 6 · active 2 · last post 19m ago"))
+        XCTAssertTrue(status.label.contains("Needs you") && status.label.contains("1 waiting on you") && status.label.contains("+nix-config"))
+        // In the screen's order, top to bottom, so that each swipe only goes on down.
+        for text in ["Purpose", "Open questions", "Members", "nix-1 · hera · claude", "ares-1 · andoria-08 · claude", "Decisions",
+                     "D-7 21:40Z · nix-4 A · by John", "D-6 19:05Z · by steward default"] {
+            let found = app.staticTexts[text]
+            for _ in 0..<4 where !found.exists { app.swipeTheDetail(up: true) }
+            XCTAssertTrue(found.exists, text)
+        }
+    }
+
+    /// §10.5: its open questions with their answer bars inline.
+    func testAStewardsOpenQuestionIsAnsweredInItsDetail() {
+        openStewardDetail()
+        let option = app.buttons["option-A"]
+        for _ in 0..<4 where !option.exists { app.swipeTheDetail(up: true) }
+        option.tap()
+        XCTAssertTrue(app.staticTexts["Answered A · nix-steward"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
+    }
+
+    /// Ruling 11: the typed Digest stays as built, and DIGEST.md is read only when John asks.
+    func testDigestIsHeldAndDigestMdIsReadOnRequest() {
+        openStewardDetail()
+        let read = app.buttons["steward-read-digest"]
+        for _ in 0..<6 where !read.isHittable { app.swipeTheDetail(up: true) }
+        XCTAssertFalse(app.staticTexts["Two workers idle."].exists)
+        read.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Two workers idle.'")).firstMatch.waitForExistence(timeout: 60))
+        app.buttons["steward-digest"].tap()
+        XCTAssertTrue(app.staticTexts["Digest · nix-steward"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
+    }
+
+    /// §10.6, §11: Chat by the direct route from a steward's detail, at least 44 pt tall (§15); and the key C does what the
+    /// button does, in the iPad's detail column, where the detail holds the keys.
+    func testChatOpensFromAStewardsDetail() {
+        openStewardDetail()
+        XCTAssertGreaterThanOrEqual(app.buttons["steward-chat"].frame.height, 44)
+        app.buttons["steward-chat"].tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["steward-chat"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
+        app.typeKey("c", modifierFlags: [])
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+    }
+
+    /// C1.6, §13.13: the detail holds no DIGEST.md of its own, so the purge as the app leaves the front, which empties the
+    /// fleet's model, leaves none on screen; back in front the detail is read again, and DIGEST.md only when John asks.
+    func testAPurgeLeavesNoDigestOnScreen() throws {
+        try XCTSkipIf(onTheMac, "the Mac has no Home button: its purges are the runbook's (README, rows L4 and L21)")
+        openStewardDetail()
+        let read = app.buttons["steward-read-digest"]
+        for _ in 0..<6 where !read.isHittable { app.swipeTheDetail(up: true) }
+        read.tap()
+        let digest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Two workers idle.'")).firstMatch
+        XCTAssertTrue(digest.waitForExistence(timeout: 60))
+        #if !targetEnvironment(macCatalyst)
+        XCUIDevice.shared.press(.home)
+        #endif
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 60) || app.wait(for: .runningBackgroundSuspended, timeout: 60))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60))
+        XCTAssertTrue(read.waitForExistence(timeout: 60), "the detail was not read again")
+        XCTAssertTrue(digest.waitForNonExistence(timeout: 60), "DIGEST.md stayed on screen across the background")
+        XCTAssertTrue(app.staticTexts["D-7 21:40Z · nix-4 A · by John"].waitForExistence(timeout: 60))
     }
 }

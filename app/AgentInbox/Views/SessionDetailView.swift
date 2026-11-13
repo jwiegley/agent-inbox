@@ -330,8 +330,9 @@ struct SessionDetailView: View {
 }
 
 /// Draws `content` again at each tick of the fleet's model (`FleetModel.ticks`), so that the ages and the grey in it follow
-/// the clock (C3.7) while the screen around it, a long last response among it, is not drawn again each second.
-private struct AtEachTick<Content: View>: View {
+/// the clock (C3.7) while the screen around it, a long last response or a DIGEST.md among it, is not drawn again each
+/// second. A session's detail and a steward's draw their ages in it.
+struct AtEachTick<Content: View>: View {
     let fleet: FleetModel
     @ViewBuilder let content: () -> Content
 
