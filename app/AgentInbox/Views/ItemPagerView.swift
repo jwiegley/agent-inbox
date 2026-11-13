@@ -292,7 +292,7 @@ struct ItemPagerView: View {
             }
             if item.kind != .chat, let session = item.asker.sessionId {
                 Button {
-                    chatWithSession(session)
+                    chatWithSession(session, positron: item.positron)
                 } label: {
                     Text(verbatim: Lines.chatWithSession)
                 }
@@ -436,22 +436,26 @@ struct ItemPagerView: View {
         }
     }
 
-    /// A text sheet's write on `item` is held (C3.3). A Reply's, with no chat to open, goes on from the item, as after an
-    /// answer, and the time log closes it as answered; a No, then chat's opens the session's chat hera names, `chatId`, over
-    /// the pager, whose Undo comes back to the item while the pager still shows it (`ChatView`, `ChatOpening.push`).
+    /// A text sheet's write on `item` is held (C3.3), and the time log closes the item shown as answered (M11). A Reply's,
+    /// with no chat to open, goes on from the item, as after an answer; a No, then chat's opens the session's chat hera names,
+    /// `chatId`, over the pager while the pager is the screen shown, whose Undo comes back to the item while the pager still
+    /// shows it (`ChatView`, `ChatOpening.push`).
     private func sent(_ chatId: String?, from item: Item) {
+        let shown = item.id == pager.current
+        if shown { close(item.id, .answered) }
         if let chatId {
             guard path.last == .item(first) else { return }
-            ChatOpening.push(.chat(chatId), heldOn: item.id == pager.current ? item.id : nil, app: app, path: $path)
+            ChatOpening.push(
+                .chat(chatId), heldOn: shown ? item.id : nil, positron: item.positron, app: app, path: $path)
             return
         }
-        guard item.id == pager.current else { return }
-        close(item.id, .answered)
+        guard shown else { return }
         go(to: pager.next(in: walk()), forward: true)
     }
 
     /// Chat on `item` (§6.9, C3.3, C3.4), as `EscapeAction.chat(for:)` decides it: No, then chat's text sheet; else its chat's
-    /// screen, a held Chat about this's among them, or the refusal for 2 s (`ChatOpening`).
+    /// screen, a held Chat about this's among them, or the refusal for 2 s (`ChatOpening`). A Chat about this hera holds
+    /// closes the item shown as answered in the time log, as a Reply's does (M11).
     private func openChat(from item: Item) {
         switch EscapeAction.chat(for: item) {
         case .noThenChatSheet:
@@ -459,20 +463,24 @@ struct ItemPagerView: View {
         case .none:
             return
         default:
-            Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
+            Task {
+                let placed = await ChatOpening.chat(from: item, app: app, path: $path, line: notice)
+                if placed, item.id == pager.current { close(item.id, .answered) }
+            }
         }
     }
 
     /// The ⋯ menu's Chat with the session (§7.8, C3.4): the chat hera opens for `session` (`SessionChat`), over the pager while
     /// the pager is the screen shown, or hera's refusal, or the offline line, on the panel's line for 2 s, as Chat shows one.
-    /// Nothing is held: the chat is out of the stream until John sends or the agent writes.
-    private func chatWithSession(_ session: String) {
+    /// Nothing is held: the chat is out of the stream until John sends or the agent writes. It is titled `Positron item`
+    /// until it loads when `positron`, the item's, says so (M23).
+    private func chatWithSession(_ session: String, positron: Bool) {
         guard let client = app.client else { return }
         Task {
             let opened = await SessionChat.open(session: session, client: client, offlineLine: { app.offlineLine })
             if let chatId = opened.chatId {
                 guard path.last == .item(first) else { return }
-                ChatOpening.push(.chat(chatId), heldOn: nil, app: app, path: $path)
+                ChatOpening.push(.chat(chatId), heldOn: nil, positron: positron, app: app, path: $path)
             } else if let line = opened.line {
                 notice.show(line, sleep: app.sleep)
             }

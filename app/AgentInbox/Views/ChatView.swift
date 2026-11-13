@@ -358,12 +358,15 @@ struct ChatView: View {
     }
 
     /// The bar's title: the model's (`ChatModel.navigationTitle`); until the model is made, the stored chat's
-    /// (`RowPresentation.navigationTitle(of:)`); else the chat's id. A Positron chat's is `Positron item` whatever memory
-    /// holds, since iPadOS hands it to the system, which shows it in App Exposé, the window switcher and the Window menu (F3);
-    /// its asker shows over each agent message, in the content.
+    /// (`RowPresentation.navigationTitle(of:)`); else, before anything of the chat is loaded, `Positron item` for a chat asked
+    /// for a Positron item and `Chat` for any other (`RowPresentation.navigationTitleBeforeLoading(positron:)`), never the
+    /// chat's id (M23). A Positron chat's is `Positron item` whatever memory holds, since iPadOS hands it to the system, which
+    /// shows it in App Exposé, the window switcher and the Window menu (F3); its asker shows over each agent message, in the
+    /// content.
     private var title: String {
         if let model { return model.navigationTitle }
-        return app.items(ids: [chatId]).first.map(RowPresentation.navigationTitle(of:)) ?? chatId
+        return app.items(ids: [chatId]).first.map(RowPresentation.navigationTitle(of:))
+            ?? RowPresentation.navigationTitleBeforeLoading(positron: ChatOpening.askedByPositron(chatId))
     }
 
     /// What leaving the chat is called: Done for now for a `chat:` id, and Mark read for a page's chat (§7.3).
@@ -554,7 +557,8 @@ struct ChatView: View {
                 let form: SheetDraft.Form = request.action == .textSheet ? .reply : .noThenChat
                 ReplySheet(item: request.item, form: form, flow: flow) { opened in
                     guard let opened, opened != chatId, path.last == .chat(chatId) else { return }
-                    path.append(.chat(opened))
+                    ChatOpening.push(
+                        .chat(opened), heldOn: nil, positron: request.item.positron, app: app, path: $path)
                 }
             }
         default:

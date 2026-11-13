@@ -577,30 +577,63 @@ private struct SceneCover: UIViewRepresentable {
 /// the offline line when no listener answered. A 2xx that cannot be read, or a pairing that has ended, opens nothing and
 /// says nothing, and so do No, then chat, whose sheet only the item screen and a chat's pinned bar open, and an item
 /// without a Chat the app carries.
+///
+/// A chat is pushed only while the app is in front (`InboxApp.mayPushChat`; M21), so that a call that comes back after the
+/// app left the front opens no chat that would load Positron text after the purge; the strip's line is then all.
 enum ChatOpening {
     case opened(Destination)
     case refused(String)
     case nothing
 
-    /// Chat on `item` for the screen that asked: its chat's screen goes on `path`, unless it is the screen shown already, as
-    /// for Chat about this on a question pinned in its own session's chat, which then stays as it is; and a refusal, or the
-    /// offline line, shows on `line` for 2 s. Every screen that offers Chat opens it through here, so that they open it alike.
+    /// The chats last pushed for a Positron item, by id, whose screen is titled `Positron item` until anything of the chat is
+    /// loaded (`RowPresentation.navigationTitleBeforeLoading(positron:)`; M23). Ids alone, never text.
+    @MainActor private static var positronChats: Set<String> = []
+
+    /// Whether the chat `chatId` was last pushed for a Positron item (`push`), which its screen's title takes before anything
+    /// of the chat is loaded (M23).
     @MainActor
-    static func chat(from item: Item, app: InboxApp, path: Binding<[Destination]>, line: TransientLine) async {
+    static func askedByPositron(_ chatId: String) -> Bool {
+        positronChats.contains(chatId)
+    }
+
+    /// Chat on `item` for the screen that asked: its chat's screen goes on `path`, unless it is the screen shown already, as
+    /// for Chat about this on a question pinned in its own session's chat, which then stays as it is, or the screen that asked
+    /// is no longer the one on top once the call comes back, as when John went Back or opened another item meanwhile, when
+    /// the strip's line is all (M9); and a refusal, or the offline line, shows on `line` for 2 s. Every screen that offers
+    /// Chat opens it through here, so that they open it alike. Returns whether hera holds a Chat about this it placed, which
+    /// the item screen's time log closes as answered (M11).
+    @MainActor
+    @discardableResult
+    static func chat(from item: Item, app: InboxApp, path: Binding<[Destination]>, line: TransientLine) async -> Bool {
+        let asking = path.wrappedValue.last
+        let held = EscapeAction.chat(for: item) == .heldChat
         switch await open(item, app: app) {
         case .opened(let destination):
-            guard path.wrappedValue.last != destination else { break }
-            push(destination, heldOn: EscapeAction.chat(for: item) == .heldChat ? item.id : nil, app: app, path: path)
-        case .refused(let text): line.show(text, sleep: app.sleep)
-        case .nothing: break
+            if path.wrappedValue.last == asking, asking != destination {
+                push(destination, heldOn: held ? item.id : nil, positron: item.positron, app: app, path: path)
+            }
+            return held
+        case .refused(let text):
+            line.show(text, sleep: app.sleep)
+            return false
+        case .nothing:
+            return false
         }
     }
 
-    /// Pushes `destination` on `path`. A chat a held Chat on the item `heldOn` opened over that item's screen is kept for the
-    /// chat's screen to take as it appears (`InboxApp.heldChatPushed`), so that the Undo of that held Chat on it takes the
-    /// screen back to the item, whichever item of the pass the pager shows (`ChatView`); any other push keeps none.
+    /// Pushes `destination` on `path`, while the app is in front (`InboxApp.mayPushChat`; M21). A chat asked for a Positron
+    /// item, `positron`, is titled `Positron item` until it loads (M23). A chat a held Chat on the item `heldOn` opened over
+    /// that item's screen is kept for the chat's screen to take as it appears (`InboxApp.heldChatPushed`), so that the Undo of
+    /// that held Chat on it takes the screen back to the item, whichever item of the pass the pager shows (`ChatView`); any
+    /// other push keeps none.
     @MainActor
-    static func push(_ destination: Destination, heldOn itemId: String?, app: InboxApp, path: Binding<[Destination]>) {
+    static func push(
+        _ destination: Destination, heldOn itemId: String?, positron: Bool, app: InboxApp, path: Binding<[Destination]>
+    ) {
+        guard app.mayPushChat else { return }
+        if case .chat(let chatId) = destination {
+            if positron { positronChats.insert(chatId) } else { positronChats.remove(chatId) }
+        }
         if case .chat(let chatId) = destination, let itemId, case .item = path.wrappedValue.last {
             app.heldChatPushed = HeldChatReturn(itemId: itemId, chatId: chatId)
         } else {
