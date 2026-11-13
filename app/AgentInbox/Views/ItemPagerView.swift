@@ -27,7 +27,7 @@ import UIKit
 ///
 /// A notice is drawn by `NoticeView` (§8.3), whose Next marks it read and goes on, and every other item by `ItemScreenView`.
 /// The header line of either, for an item that a session or a steward asks, opens that session's detail (§10.7;
-/// `FleetOpening`): over the pager on a stack, and in the pager's place in the iPad's detail column.
+/// `FleetOpening`) over the pager, on the iPhone's stack and in the iPad's detail column alike.
 ///
 /// Each item it draws is loaded whole through `InboxApp.whole`, again after its `rev` changes, since only that fetch brings
 /// the context and a Positron item's text, and the copies stay in memory only. When the app leaves the front they go, with
@@ -49,8 +49,6 @@ struct ItemPagerView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// Whether a session's detail the pager opens takes the pager's place, as in the iPad's detail column.
-    @Environment(\.fleetDetailTakesColumn) private var detailTakesColumn
 
     /// The pass and the item shown (§5.7).
     @State private var pager: ItemPager
@@ -513,15 +511,15 @@ struct ItemPagerView: View {
     }
 
     /// What the header line of `item`'s screen opens (§10.7): the detail of the session, or the steward, that asks it, over
-    /// the pager, or in the iPad's detail column in the pager's place, while the pager is the screen shown (`FleetOpening`);
-    /// a read that failed shows its line in the panel for 2 s, as a chat's refusal does. `nil`, which leaves the header a
-    /// text, for an item neither asks, as the gateway's own notices.
+    /// the pager, while the pager is the screen shown (`FleetOpening`); a read that failed shows its line in the panel for
+    /// 2 s, as a chat's refusal does. `nil`, which leaves the header a text, for an item neither asks, as the gateway's own
+    /// notices.
     private func openSession(of item: Item) -> (@MainActor () -> Void)? {
         guard item.asker.sessionId != nil || item.asker.steward != nil else { return nil }
         return {
             guard path.last == .item(first) else { return }
             Task {
-                await FleetOpening.detail(of: item, app: app, path: $path, line: notice, takesColumn: detailTakesColumn)
+                await FleetOpening.detail(of: item, app: app, path: $path, line: notice)
             }
         }
     }

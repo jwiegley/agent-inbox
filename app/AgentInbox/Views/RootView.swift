@@ -6,8 +6,8 @@ import UIKit
 /// health view, the conductors, the settings, a session's pane, a review and a session's detail. An item opens the item
 /// screen's pager and a chat its screen; the history is its screen, which `search` opens with its search field in use (⌕);
 /// the pane opens from an item's row, its screen, a chat and a session's detail, the router's and the builds' reviews from
-/// the health view, and a session's detail, named by the session's id, from the header of an item it asks (§10.7): over the
-/// item on the iPhone's stack, and in its place in the iPad's detail column (`EnvironmentValues.fleetDetailTakesColumn`).
+/// the health view, and a session's detail, named by the session's id, from the header of an item it asks (§10.7), over that
+/// item's screen.
 enum Destination: Hashable {
     case item(String), chat(String), history, search, health, conductors, settings
     case pane(PaneSession), review(ReviewModel.Kind), session(String)
@@ -31,10 +31,13 @@ enum Destination: Hashable {
 /// picked there, the stream, the history or the conductors; and the detail column, what they open: an item's pager, a chat, a
 /// session's pane or its detail, the health view, the settings or a review, with what those open pushed over it. `path` is the
 /// iPhone's stack and the iPad's detail column alike, whose first destination is the column's screen, so that the screens there
-/// go on as they do on the iPhone. A screen of the content column takes as its path itself alone (`columnPath(_:)`), as its
-/// column always shows it; what it opens over itself goes to the sidebar's entry for it, as the history, a search and the
-/// conductors do, or to the detail column, in place of what it showed (`show(_:)`), a row opened from the stream a new pass
-/// each time. The stream's selection follows the item or chat the detail shows (`shown`), which the pager tells as it moves
+/// go on as they do on the iPhone. The column's stack is bound to the destination pushed over that screen alone, and each
+/// screen pushed there presents the next of `path` itself (`PushedScreen`), since the stack reads `path` only while the
+/// column's own screen is the one on top. A screen of the content column takes as its path itself alone
+/// (`columnPath(_:)`), as its column always shows it; what it opens over itself goes to the sidebar's entry for it, as the
+/// history, a search and the conductors do, or to the detail column, in place of what it showed (`show(_:)`), a row opened
+/// from the stream a new pass each time. The stream's selection follows the item or chat the detail shows (`shown`), which
+/// the pager tells as it moves
 /// (§5.7), so that an answer moves the selection to the next item with the detail. The inspector, beside the detail column,
 /// shows the selected item's status line and its pane (`InspectorView`). In a narrow window, in Slide Over or a small Stage
 /// Manager window, or a Mac window narrower than the columns need (`SplitColumns`), the columns collapse into one stack with
@@ -138,7 +141,7 @@ struct RootView: View {
                 .environment(\.stripShownBeside, detailDrawsStrip)
                 .navigationSplitViewColumnWidth(min: SplitColumns.content, ideal: 380, max: 560)
         } detail: {
-            NavigationStack(path: detailStack) {
+            NavigationStack(path: $path.firstPushed) {
                 Group {
                     if let screen = path.first {
                         DestinationScreen(app: app, destination: screen, path: $path) { pagerShows = $0 }
@@ -151,13 +154,9 @@ struct RootView: View {
                     }
                 }
                 .navigationDestination(for: Destination.self) { destination in
-                    DestinationScreen(app: app, destination: destination, path: $path)
+                    PushedScreen(app: app, destination: destination, depth: 1, path: $path)
                 }
             }
-            // A session's detail that a screen here opens takes the column in that screen's place, and leaves the keys
-            // to the stream beside it while the stream holds them, as it does while the detail shows no item or chat.
-            .environment(\.fleetDetailTakesColumn, true)
-            .environment(\.listBesideHoldsKeys, section == .inbox && shown == nil)
             .inspector(isPresented: $inspecting) {
                 // Made only while it shows, so that its pane reads nothing, and puts no Copy in the bar, while it is hidden.
                 if inspecting {
@@ -185,7 +184,7 @@ struct RootView: View {
 
     /// In a narrow window the columns are the phone's stack (§11), and the detail column keeps a screen only while it is in
     /// front. Back from the detail's screen, to the stream or past it to the sidebar, moves the column in front and pops
-    /// nothing of `detailStack`, since that screen is the column's own; it empties the detail, as the phone's Back pops its
+    /// nothing of the detail's stack, since that screen is the column's own; it empties the detail, as the phone's Back pops its
     /// stack, and so does a window that narrows with another column in front. The stream then draws the strip and its Undo
     /// again, and selects no row (`detailDrawsStrip`, `shown`), and the pager or chat that showed there goes, as on the phone.
     private func emptyTheDetailBehind() {
@@ -245,13 +244,6 @@ struct RootView: View {
             opened += 1
             compactColumn = .detail
         }
-    }
-
-    /// The detail column's stack over its screen, `path`'s first destination.
-    private var detailStack: Binding<[Destination]> {
-        Binding(
-            get: { Array(path.dropFirst()) },
-            set: { pushed in path = Array(path.prefix(1)) + pushed })
     }
 
     /// The sidebar's selection: a pick there shows its entry's screen, the history without its search field in use, in front
@@ -392,6 +384,53 @@ struct RootView: View {
         case .pairing:
             break
         }
+    }
+}
+
+extension [Destination] {
+    /// What the iPad's detail column's stack is bound to of the window's path: the destination pushed over the column's own
+    /// screen, alone (`SplitColumns.firstPushed(of:)`). The stack sets it as it pushes and pops there, which keeps the
+    /// column's screen, and what lies further up while the stack sets what it already has
+    /// (`SplitColumns.path(_:settingFirstPushed:)`).
+    fileprivate var firstPushed: [Destination] {
+        get { SplitColumns.firstPushed(of: self) }
+        set { self = SplitColumns.path(self, settingFirstPushed: newValue) }
+    }
+}
+
+/// A screen pushed in the iPad's detail column, `destination`, `depth` screens over the column's own, which presents the
+/// destination after it in `path`, if any, over itself, as such a screen itself (`SplitColumns.next(after:at:in:)`).
+///
+/// In that column the stack follows a change of the path it is bound to only while the column's own screen is the one on
+/// top: under a pushed screen that screen is out of the window and reads nothing (iOS 26.4.1 Simulator), so that a
+/// destination a pushed screen appended to the path, as a session's detail its pane or its chat, was never shown, and a
+/// write that took one off left its screen where it was (the dialog plan's S2, which a chat pops itself for). So the stack
+/// is bound to the first pushed destination alone (`firstPushed`), and each pushed screen, which is in the window while it
+/// is on top, presents the next. Back from that one, the system's or the screen's own `dismiss`, cuts `path` after this
+/// screen (`SplitColumns.path(_:cutAfter:at:)`).
+private struct PushedScreen: View {
+    let app: InboxApp
+    let destination: Destination
+    let depth: Int
+    @Binding var path: [Destination]
+
+    var body: some View {
+        DestinationScreen(app: app, destination: destination, path: $path)
+            .navigationDestination(item: next) { next in
+                PushedScreen(app: app, destination: next, depth: depth + 1, path: $path)
+            }
+    }
+
+    /// The destination this screen presents over itself, the one after its own in `path`. The system sets it to `nil` once
+    /// the screen presented has gone, which cuts `path` after this screen.
+    private var next: Binding<Destination?> {
+        Binding(
+            get: { SplitColumns.next(after: destination, at: depth, in: path) },
+            set: { next in
+                guard next == nil else { return }
+                let cut = SplitColumns.path(path, cutAfter: destination, at: depth)
+                if cut != path { path = cut }
+            })
     }
 }
 

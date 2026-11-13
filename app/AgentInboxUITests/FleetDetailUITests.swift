@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Phase 2B's details, on the fixture `fleet-basic`: a session's, opened from the header of an item it asks (§10.6, §10.7).
@@ -53,6 +54,45 @@ final class FleetDetailUITests: XCTestCase {
         app.buttons["option-1"].tap()
         XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Undo"].exists && app.staticTexts["session-word"].exists)
+    }
+
+    /// The detail lies over its item, on the iPhone's stack and in the iPad's detail column alike (§10.7): Back goes back to
+    /// the item, which the pager under it still shows. On the iPad the stream beside it keeps the item's row selected
+    /// meanwhile, the pass going on from where it was.
+    func testTheDetailLiesOverItsItem() {
+        openAresDetail()
+        if app.showsColumns { XCTAssertTrue(app.row("qna:2b3b5c56de32").isSelected) }
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["session-word"].waitForNonExistence(timeout: 60))
+        XCTAssertEqual(app.staticTexts["item-question"].label, "Write the migration for file (2) only, or both?")
+        if app.showsColumns { XCTAssertTrue(app.row("qna:2b3b5c56de32").isSelected) }
+    }
+
+    /// §11: on the detail P opens the pane and C the chat, as its buttons do, in the iPad's detail column too, where the
+    /// detail, the screen on top there, holds the keys and the stream beside it does not. The chat lies over the detail
+    /// and opens the pane over itself in its turn, and Back from each goes back to the screen under it, down to the item.
+    func testTheKeysPAndCOpenThePaneAndTheChat() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        openAresDetail()
+        app.typeKey("p", modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
+        back.tap()
+        XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
+        app.typeKey("c", modifierFlags: [])
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        app.typeKey("p", modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
+        back.tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForNonExistence(timeout: 60))
+        back.tap()
+        XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
+        back.tap()
+        XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["session-word"].waitForNonExistence(timeout: 60))
     }
 
     /// §10.6, ruling 1: Chat by the direct route, and the pane read-only.

@@ -6,7 +6,8 @@ import SwiftUI
 /// open items, each with its answer bar (`OpenQuestionsView`); and its whole last response, as Markdown when hera says it
 /// is, with its time. Pinned at the foot are Pane, the session's pane, read-only (§6.9), and Chat, which opens the chat
 /// hera holds for the session by the direct route (§7.8; `FleetModel.openChat(session:)`), or says for 2 s why it could
-/// not. The keys P and C do the same (§11), but in the iPad's detail column while the list beside it holds the keys.
+/// not. The keys P and C do the same (§11), in the iPad's detail column too, where the detail lies over its item, whose row
+/// stays the selection of the stream beside it, so that the stream leaves the keys to the screen on top there.
 ///
 /// The screen is a fleet view (`showsFleet`), and it draws the fleet's model and holds nothing of the fleet itself: the
 /// session as its detail serves it, else as the snapshot lists it (`FleetRow`), and the model's line, why the detail's
@@ -31,8 +32,6 @@ struct SessionDetailView: View {
     @State private var opening = false
     /// The screen's commands, which its keys and the menu bar read as they act (§11).
     @State private var commands = ScreenCommands()
-    /// Whether the list beside the detail, in the iPad's content column, holds the keys, which the detail then leaves to it.
-    @Environment(\.listBesideHoldsKeys) private var listHoldsKeys
 
     var body: some View {
         let fleet = app.fleet
@@ -95,7 +94,7 @@ struct SessionDetailView: View {
         }
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: false),
-            front: isShown, active: isShown && !listHoldsKeys, screen: KeyResponder(commands) { keyCommand($0, on: session) })
+            front: isShown, active: isShown, screen: KeyResponder(commands) { keyCommand($0, on: session) })
     }
 
     // MARK: What it draws

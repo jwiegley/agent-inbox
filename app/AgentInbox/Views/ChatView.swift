@@ -492,9 +492,10 @@ struct ChatView: View {
     /// the screen as it is: one hera refused, as `Too late to undo: already sent.`, whose held Chat goes ahead here; one of
     /// another write, as a Reply held on an earlier item under a chat opened unheld; and one of a pinned question's Chat
     /// about this in its own session's chat. The chat is
-    /// popped by `dismiss`, not by a write to `path`: in the iPad's detail column, whose stack is `path` past its first screen
-    /// through a computed binding, a write that keeps the first screen left the chat on screen (iOS 26.4.1 Simulator), and the
-    /// pop writes `path` back through that binding.
+    /// popped by `dismiss`, not by a write to `path`: in the iPad's detail column, whose stack follows `path` only while the
+    /// column's own screen is the one on top (`SplitColumns`), a write that keeps the first screen left the chat on screen
+    /// (iOS 26.4.1 Simulator), and the pop writes `path` back through the stack's binding, or the binding of the screen
+    /// that presented the chat.
     private func returnAfterUndo(_ target: String, _ outcome: UndoOutcome) {
         guard path.last == .chat(chatId),
               HeldChatReturn.returns(

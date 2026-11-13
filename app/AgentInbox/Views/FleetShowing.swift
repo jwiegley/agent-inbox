@@ -77,37 +77,17 @@ private final class FleetCount {
     }
 }
 
-extension EnvironmentValues {
-    /// Whether a fleet detail that this screen opens takes the screen's place: so in the iPad's detail column (`RootView`),
-    /// where the detail becomes the column's own screen; not on a stack, the iPhone's or a window's own, where the detail
-    /// is pushed over the screen.
-    ///
-    /// In that column the stack follows `path` only from the column's own screen: a change made while another screen lies
-    /// over that one is not followed (the dialog plan's S2, which a chat pops itself for). A detail pushed over the item
-    /// there could open neither its pane nor its chat, and went when the item's row left the list beside it. As the
-    /// column's own screen it opens both over itself, and the list beside it is the way back to the item.
-    @Entry var fleetDetailTakesColumn = false
-    /// Whether the list beside this screen, in the iPad's content column, holds the keys (§11): the stream's does while the
-    /// detail column shows no item and no chat. A fleet detail there then leaves the keys to it, so that one screen of the
-    /// window holds them.
-    @Entry var listBesideHoldsKeys = false
-}
-
 /// The way from an item to the detail of the session, or the steward, that asks it (§10.7): the item screen's header line
 /// opens it in one tap.
 enum FleetOpening {
-    /// Opens the detail of the session that asks `item`: over the screen that asked, on `path`; or in that screen's place,
-    /// as `path`'s only screen, when it `takesColumn`, as in the iPad's detail column
-    /// (`EnvironmentValues.fleetDetailTakesColumn`).
+    /// Opens the detail of the session that asks `item`, over the screen that asked, on `path`.
     ///
     /// The snapshot is read first when none is held, since only a fleet that serves the sessions has a detail to show
     /// (C3.7): against an older gateway nothing opens and nothing is said. When that read failed, its line, hera's reason
-    /// or the offline line, shows on `line` for 2 s. The detail opens only if the screen that asked is still the one on
+    /// or the offline line, shows on `line` for 2 s. The detail is pushed only if the screen that asked is still the one on
     /// top once the read has ended, as when John did not go Back or open another item meanwhile.
     @MainActor
-    static func detail(
-        of item: Item, app: InboxApp, path: Binding<[Destination]>, line: TransientLine, takesColumn: Bool = false
-    ) async {
+    static func detail(of item: Item, app: InboxApp, path: Binding<[Destination]>, line: TransientLine) async {
         guard let fleet = app.fleet else { return }
         let asking = path.wrappedValue.last
         if fleet.snapshot == nil {
@@ -118,11 +98,7 @@ enum FleetOpening {
         }
         guard fleet.servesSessions, let destination = destination(of: item, in: fleet), path.wrappedValue.last == asking
         else { return }
-        if takesColumn {
-            path.wrappedValue = [destination]
-        } else {
-            path.wrappedValue.append(destination)
-        }
+        path.wrappedValue.append(destination)
     }
 
     /// Where the header of `item` leads: the detail of the session that asks it. A steward's question leads to the session

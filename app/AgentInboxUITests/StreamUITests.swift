@@ -113,7 +113,8 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(cover.waitForNonExistence(timeout: 60))
     }
     /// F3: a Positron item's screen is titled `Positron item` even once its whole copy, with its text, has come, since iPadOS
-    /// hands the navigation title to the system's window lists (C1.6); the asker shows in the screen's header instead.
+    /// hands the navigation title to the system's window lists (C1.6); the asker shows in the screen's header instead, which
+    /// is a button for an item a session asks (§10.7).
     func testAPositronItemsScreenIsTitledPositronItem() {
         let positron = app.row("qna:7d0e4b1c9a2f")
         XCTAssertTrue(positron.waitForExistence(timeout: 60))
@@ -123,7 +124,7 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(context.waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["Positron item"].exists)
         XCTAssertFalse(app.navigationBars["pos-train"].exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' · pos-train · '")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["item-header"].label.contains(" · pos-train · "))
     }
     /// The cover lies over a sheet open on a Positron item too, not only over the window's own screens: here the item
     /// screen's context sheet, which from AX3 up holds the context (§6.2), the fixture's Positron context and options, and

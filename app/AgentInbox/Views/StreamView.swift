@@ -524,8 +524,14 @@ struct StreamView: View {
     /// last read them, each update's, each of whose rows is kept where it was for 2 s while a finger is down, and each row
     /// whose item changed, or moved while a finger is down, drawn anew. A change that changes nothing of what is drawn redraws
     /// nothing.
+    ///
+    /// The selection lets go of the rows that left, but the row of the item the iPad's detail column still shows, `shown`,
+    /// so that a screen pushed over that item's own there stays when John answers the item from it
+    /// (`SplitColumns.selection(_:amongRows:shown:)`). That row gives up its selection when the detail moves on
+    /// (`selectRowShown`).
     private func streamChanged() {
-        selection.formIntersection(app.stream.displayedIDs)
+        let selected = SplitColumns.selection(selection, amongRows: app.stream.displayedIDs, shown: shown)
+        if selected != selection { selection = selected }
         #if DEBUG
         seedPick()
         #endif
