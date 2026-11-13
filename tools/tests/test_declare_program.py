@@ -30,6 +30,8 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.spool = self.tmp / "spool"
         self.calls = []
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.tmp)   # a relative path that got past the tool's checks would be written here, not in the checkout
 
     def ask(self, argv):
         self.calls.append(argv)
@@ -210,7 +212,8 @@ class ProgramTests(Base):
         old = "/usr/bin/python3"   # on a Mac with Xcode this is Xcode's own, 3.9.6 on hera; without Xcode it is a stub
         if not (Path("/Applications/Xcode.app").exists() and Path(old).exists()):
             self.skipTest("no Xcode python on this host")
-        version = subprocess.run([old, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+        bare = {"PATH": str(self.tmp / "bin"), "HOME": str(self.tmp / "home")}   # run without -I, Xcode's Python caches bytecode under HOME
+        version = subprocess.run([old, "-I", "-B", "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], env=bare,
                                  stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.strip()
         if version != "3.9":
             self.skipTest("this host's /usr/bin/python3 is %s" % version)
