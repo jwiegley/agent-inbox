@@ -53,3 +53,30 @@ extension EscapeAction {
         return escape
     }
 }
+
+/// The chat a held Chat on an item opened over that item's screen (§6.6, C3.3): Chat about this, or No, then chat, asked from
+/// the item screen, whose 202 named `chatId`. The chat's screen keeps it from when it is pushed, so that the Undo of that
+/// held Chat takes the screen back to the item, whichever item of the pass it is, and no other Undo does.
+public struct HeldChatReturn: Equatable, Sendable {
+    /// The item the held Chat was asked on, the item screen's item at the time.
+    public let itemId: String
+    /// The chat hera's 202 named, which was pushed over the item screen.
+    public let chatId: String
+
+    public init(itemId: String, chatId: String) {
+        self.itemId = itemId
+        self.chatId = chatId
+    }
+
+    /// Whether the Undo of the write to `target`, asked on the screen of the chat `chatId`, takes the screen back to the item
+    /// beneath it: only when that chat's screen was opened by a held Chat, `opened`, on `target` itself, and an item screen
+    /// still lies beneath the chat (`itemScreenBeneath`). The Undo of another write, to that item or any other, as a Reply
+    /// held on an earlier item under a chat opened unheld, leaves the screen as it is; so does the Undo of a pinned question's
+    /// held Chat in its own session's chat, which pushed nothing (`opened` `nil`).
+    public static func returns(
+        _ opened: HeldChatReturn?, afterUndoOf target: String, on chatId: String, itemScreenBeneath: Bool
+    ) -> Bool {
+        guard let opened, itemScreenBeneath, target != chatId else { return false }
+        return opened.itemId == target && opened.chatId == chatId
+    }
+}

@@ -91,4 +91,24 @@ import AgentInboxFixtures
         #expect(trailing("qna:4a5b6c7d8e9f") == [.read, .chat], "the prose yes/no's Chat goes by the conductor")
         #expect(trailing("chat:0a1b2c3d-1794000000") == [.doneForNow, .chat], "the prose chat's own")
     }
+
+    /// The Undo of a held Chat on the chat it opened over the item screen takes the screen back to the item, whichever item of
+    /// the pass it was asked on; no other Undo does (review 1 of Task 8). The pass here opened on the poll A and went on to the
+    /// permission dialog B, whose No, then chat opened its session's chat C.
+    @Test func onlyTheUndoOfTheHeldChatThatOpenedTheChatReturnsToTheItem() {
+        let a = "qna:2b3b5c56de32", b = "qna:4e7a1c9b0d2f", c = "chat:c3d4e5f6-1794010000"
+        let opened = HeldChatReturn(itemId: b, chatId: c)
+        #expect(HeldChatReturn.returns(opened, afterUndoOf: b, on: c, itemScreenBeneath: true),
+                "the held Chat on the pass's later item, B, goes back to B")
+        #expect(!HeldChatReturn.returns(opened, afterUndoOf: a, on: c, itemScreenBeneath: true),
+                "a write to the pass's first item, A, is not the held Chat that opened the chat")
+        #expect(!HeldChatReturn.returns(nil, afterUndoOf: a, on: c, itemScreenBeneath: true),
+                "a Reply held on A under a chat opened unheld from B leaves the chat as it is")
+        #expect(!HeldChatReturn.returns(opened, afterUndoOf: b, on: "chat:0a1b2c3d-1794000000", itemScreenBeneath: true),
+                "another chat's screen was not opened by it")
+        #expect(!HeldChatReturn.returns(opened, afterUndoOf: b, on: c, itemScreenBeneath: false),
+                "with no item screen beneath, the chat stays")
+        #expect(!HeldChatReturn.returns(nil, afterUndoOf: a, on: "chat:0a1b2c3d-1794000000", itemScreenBeneath: false),
+                "a pinned question's Chat about this in its own session's chat pushed nothing")
+    }
 }

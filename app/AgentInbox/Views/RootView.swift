@@ -589,10 +589,24 @@ enum ChatOpening {
     static func chat(from item: Item, app: InboxApp, path: Binding<[Destination]>, line: TransientLine) async {
         switch await open(item, app: app) {
         case .opened(let destination):
-            if path.wrappedValue.last != destination { path.wrappedValue.append(destination) }
+            guard path.wrappedValue.last != destination else { break }
+            push(destination, heldOn: EscapeAction.chat(for: item) == .heldChat ? item.id : nil, app: app, path: path)
         case .refused(let text): line.show(text, sleep: app.sleep)
         case .nothing: break
         }
+    }
+
+    /// Pushes `destination` on `path`. A chat a held Chat on the item `heldOn` opened over that item's screen is kept for the
+    /// chat's screen to take as it appears (`InboxApp.heldChatPushed`), so that the Undo of that held Chat on it takes the
+    /// screen back to the item, whichever item of the pass the pager shows (`ChatView`); any other push keeps none.
+    @MainActor
+    static func push(_ destination: Destination, heldOn itemId: String?, app: InboxApp, path: Binding<[Destination]>) {
+        if case .chat(let chatId) = destination, let itemId, case .item = path.wrappedValue.last {
+            app.heldChatPushed = HeldChatReturn(itemId: itemId, chatId: chatId)
+        } else {
+            app.heldChatPushed = nil
+        }
+        path.wrappedValue.append(destination)
     }
 
     @MainActor

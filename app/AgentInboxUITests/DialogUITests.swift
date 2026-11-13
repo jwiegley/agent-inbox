@@ -117,6 +117,46 @@ final class DialogUITests: XCTestCase {
         XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))   // the chat has gone, once it slides out
     }
 
+    /// The Undo of a held Chat asked on an item of the pass other than the one the pass opened on goes back to that item
+    /// (review 1 of Task 8). The pass opens on the prose yes/no, and ∧ goes back past the Positron poll to the poll.
+    func testUndoOfAHeldChatOnAnotherItemOfThePassReturnsToIt() {
+        app.row("qna:4a5b6c7d8e9f").tap()
+        XCTAssertTrue(app.staticTexts["Shall I restart ingest-worker on andoria-08 now?"].waitForExistence(timeout: 60))
+        app.buttons["prev-button"].tap()
+        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 60))
+        app.buttons["prev-button"].tap()
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
+        app.buttons["Chat"].tap()
+        XCTAssertTrue(app.staticTexts["Chat · ares-pipeline"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))   // the chat has gone, once it slides out
+    }
+
+    /// The Undo of a Reply held on the pass's first item, asked on a chat opened unheld from a later item, undoes the Reply
+    /// and leaves the chat as it is: no held Chat opened it (review 1 of Task 8).
+    func testUndoOfAnotherWriteLeavesAChatOpenedUnheld() {
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
+        app.buttons["Reply"].tap()
+        let field = app.textFields["reply-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
+        field.typeText("Both.")
+        app.buttons["reply-send"].tap()
+        XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 60))   // the pass went on
+        app.buttons["next-button"].tap()
+        XCTAssertTrue(app.staticTexts["Shall I restart ingest-worker on andoria-08 now?"].waitForExistence(timeout: 60))
+        app.buttons["Chat"].tap()
+        let composer = app.textFields["composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].exists)
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(app.buttons["Undo"].waitForNonExistence(timeout: 60))
+        XCTAssertFalse(composer.waitForNonExistence(timeout: 5))   // the chat stays: no pop follows the Undo
+    }
+
     /// No, then chat on the permission dialog takes John's text under the command, holds it, and opens the session's chat.
     /// Run on the iPad Pro 13-inch (M5) as well.
     func testNoThenChatTakesTextThenHolds() {

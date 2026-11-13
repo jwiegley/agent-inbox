@@ -77,6 +77,10 @@ struct ChatView: View {
     /// question's id.
     @State private var notice = TransientLine()
     @State private var noticeOn: String?
+    /// The held Chat that opened this chat's screen over the item screen it was asked on, as the screen took it when it first
+    /// appeared (`InboxApp.heldChatPushed`); `nil` for a chat opened any other way. Its Undo takes the screen back to the item
+    /// (`returnAfterUndo(_:)`).
+    @State private var openedBy: HeldChatReturn?
     /// Counts the answers given on the pinned bars, each a light haptic (§6.5).
     @State private var answers = 0
     /// The questions pinned above the composer, as the store held them at the stream's last update (`refreshPinned()`), never
@@ -173,6 +177,7 @@ struct ChatView: View {
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: writing, armed: false),
             front: path.last == .chat(chatId), active: path.last == .chat(chatId), screen: KeyResponder(commands, keyCommand))
+        .onAppear(perform: takeHeldChat)
         .onDisappear(perform: disappeared)
         .background(WindowReader(place: place))
         .onReceive(Self.editingBegan) { note in
@@ -572,14 +577,33 @@ struct ChatView: View {
         }
     }
 
-    /// Undo on the strip, or Z, asked to undo the write to `target`: a held Chat's on the item screen beneath the chat it
-    /// opened takes the screen back to that item, whose pager shows it again. Any other Undo, as one of a pinned question's
-    /// Chat about this in its own session's chat, with no item beneath, leaves the screen as it is. The chat is popped by
-    /// `dismiss`, not by a write to `path`: in the iPad's detail column, whose stack is `path` past its first screen through
-    /// a computed binding, a write that keeps the first screen left the chat on screen (iOS 26.4.1 Simulator), and the pop
-    /// writes `path` back through that binding.
+    /// The held Chat that pushed this chat over an item screen, taken once, as the screen first appears over that item screen
+    /// (`ChatOpening.push`); a screen that shows again, after the pane over it, keeps what it took.
+    private func takeHeldChat() {
+        guard openedBy == nil, let pushed = app.heldChatPushed, pushed.chatId == chatId, path.last == .chat(chatId),
+              itemScreenBeneath
+        else { return }
+        openedBy = pushed
+        app.heldChatPushed = nil
+    }
+
+    /// Whether an item screen, the pager, lies beneath the chat on its stack.
+    private var itemScreenBeneath: Bool {
+        if case .item = path.dropLast().last { true } else { false }
+    }
+
+    /// Undo on the strip, or Z, asked to undo the write to `target`: the Undo of the held Chat that opened this chat over the
+    /// item screen beneath it takes the screen back to that item, which the pager still shows, whichever item of the pass it
+    /// is (`HeldChatReturn`). Any other Undo leaves the screen as it is: one of another write, as a Reply held on an earlier
+    /// item under a chat opened unheld, and one of a pinned question's Chat about this in its own session's chat. The chat is
+    /// popped by `dismiss`, not by a write to `path`: in the iPad's detail column, whose stack is `path` past its first screen
+    /// through a computed binding, a write that keeps the first screen left the chat on screen (iOS 26.4.1 Simulator), and the
+    /// pop writes `path` back through that binding.
     private func returnAfterUndo(_ target: String) {
-        guard target != chatId, path.last == .chat(chatId), path.dropLast().last == .item(target) else { return }
+        guard path.last == .chat(chatId),
+              HeldChatReturn.returns(openedBy, afterUndoOf: target, on: chatId, itemScreenBeneath: itemScreenBeneath)
+        else { return }
+        openedBy = nil
         dismiss()
     }
 

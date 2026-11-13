@@ -167,6 +167,10 @@ public final class InboxApp {
     /// The pairing the app target sets up, with its Local Network probe, which a pairing link runs (`open(_:)`, Task 31).
     /// The flow holds the app and the app holds the flow, so that the two live as long as the app runs.
     public var pairingFlow: PairingFlow?
+    /// The held Chat whose chat was just pushed over the item screen it was asked on, until that chat's screen takes it as it
+    /// first appears (`HeldChatReturn`); `nil` while none waits. Each push from an item screen's Chat sets it anew, to `nil`
+    /// for a chat opened unheld, so that no chat's screen takes an older one.
+    @ObservationIgnored public var heldChatPushed: HeldChatReturn?
     /// A pairing link that came while the device keeps a pairing, which waits for John's answer to
     /// `Lines.confirmReplacePairing` before anything of the pairing in force, or of an attempt in flight, is touched
     /// (`answerPairingLink(_:replace:)`); `nil` while none waits. A link from anywhere can be a pairing link, as an `https`

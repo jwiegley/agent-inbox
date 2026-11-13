@@ -431,11 +431,11 @@ struct ItemPagerView: View {
 
     /// A text sheet's write on `item` is held (C3.3). A Reply's, with no chat to open, goes on from the item, as after an
     /// answer, and the time log closes it as answered; a No, then chat's opens the session's chat hera names, `chatId`, over
-    /// the pager, whose Undo comes back to the item (`ChatView`).
+    /// the pager, whose Undo comes back to the item while the pager still shows it (`ChatView`, `ChatOpening.push`).
     private func sent(_ chatId: String?, from item: Item) {
         if let chatId {
             guard path.last == .item(first) else { return }
-            path.append(.chat(chatId))
+            ChatOpening.push(.chat(chatId), heldOn: item.id == pager.current ? item.id : nil, app: app, path: $path)
             return
         }
         guard item.id == pager.current else { return }
