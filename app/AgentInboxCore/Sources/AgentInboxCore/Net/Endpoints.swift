@@ -204,6 +204,27 @@ extension Endpoint where Response == FleetResponse {
     }
 }
 
+extension Endpoint where Response == SessionsRead {
+    /// `GET /v1/sessions?ids=`, the on-screen read, the ids joined by commas; the caller sends at most 50 (CC-53).
+    public static func sessions(ids: [String]) -> Self {
+        get("/v1/sessions", [QueryItem("ids", ids.joined(separator: ","))])
+    }
+}
+
+extension Endpoint where Response == SessionDetail {
+    /// `GET /v1/sessions/{session_id}`, a session's detail (CC-54).
+    public static func session(id: String) -> Self {
+        get("/v1/sessions/\(id)")
+    }
+}
+
+extension Endpoint where Response == StewardDetail {
+    /// `GET /v1/stewards/{name}`, a steward's detail (CC-55), with `digest=1` only when DIGEST.md's text is asked for.
+    public static func steward(name: String, digest: Bool = false) -> Self {
+        get("/v1/stewards/\(name)", digest ? [QueryItem("digest", "1")] : [])
+    }
+}
+
 extension Endpoint where Response == PaneResponse {
     /// `GET /v1/sessions/{session_id}/pane`.
     public static func pane(sessionId: String) -> Self {
