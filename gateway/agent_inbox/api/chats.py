@@ -95,6 +95,7 @@ from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_respo
 from agent_inbox.api.writes import (_IN_FLIGHT, _already_answered, _held_by_write, _hold_body, _hold_ms, _named_item,
                                     _steward_files, bind_write, binding_sha256, place_typed, replay_bound,
                                     steward_route)
+from agent_inbox.api.dialog import held_chat_of
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
@@ -285,7 +286,9 @@ def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str
 
 def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str:
     """The chat's checks and the text's, in their order, and the text as it will be typed (§7.4): `not_found`; a chat
-    held or being sent, `already_answered` with the winner, as an answer to it would be; no text path, `needs_pane`: a
+    held or being sent, `already_answered` with the winner, as an answer to it would be; a held Chat on an item of the
+    chat's session under way (`dialog.held_chat_of`), `already_answered` with that Chat as the winner, so that no text
+    of John's reaches the open menu or dialog (C3.3); no text path, `needs_pane`: a
     chat whose route is `pane`, or `discussion` with no discussion bound or while the approved copy lacks R2 (C8.9); on
     the direct route, `host_unreachable` while the catalog's last listing of the chat's host failed (C3.4), after the
     chat's checks and before the text's; the text through the sanitizer of outbound text (`empty_text`,
@@ -297,6 +300,9 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str
         raise GatewayError("not_found")
     if chat["state"] in _IN_FLIGHT:
         raise _chat_taken(ctx, chat, now)
+    holding = held_chat_of(ctx.db, chat["chat"]["session_id"])
+    if holding is not None:
+        raise _already_answered(ctx.db, holding, None, None, now)
     route = chat["chat"]["route"]
     if route not in _ROUTES or (route == "discussion" and (chat["chat"]["binding"] is None
                                                            or not copycaps.of(ctx.db).r2)):

@@ -97,7 +97,9 @@ before it that may have typed something, agent-deck called for it and no refusal
 request, or there is none, nothing marks the reply, since any request would then read as other input (rule 5 makes no
 read then either). Other input after the baseline is never passed over: the copy's poll takes only the watched prompt
 as the first human request after the baseline, and holds when another comes before it or after it
-(`thread_transcript.py`'s `_accept`). A poll that the copy holds ends the row, `held`, since no reply can be matched
+(`thread_transcript.py`'s `_accept`). A send that follows the gateway's own write into the session, a No, then chat's,
+whose baseline is marked so (`own_write`), is never marked, the request before its prompt being the router's typed No
+or the dialog's interrupt record (C3.3). A poll that the copy holds ends the row, `held`, since no reply can be matched
 from that baseline any more, and John's message reads `Held: no reply yet; check the session`. While a send to a chat
 waits for its reply the chat's turn is the agent's.
 
@@ -190,6 +192,10 @@ _UNCERTAIN_LINE = DELIVERY[("held_uncertain", None)]  # "Held: input may have la
 _HELD_UNSENT = ("session_changed", "working", "menu")  # the refusals that hold John's message with Send again (C8.6)
 _CONTINUATION = ""  # a continuation's prompt (`add_continuation`): no text of the gateway's, polled for none
 _NO_REPLY_LINE = DELIVERY[("held_no_reply", None)]  # "Held: no reply yet; check the session"
+# The baseline's mark of a send that follows the gateway's own write into the session, a No, then chat's (C3.3): its
+# reply is never `after_other_input` (`_after_other_input`). No store migration: the mark rides in the JSON.
+_OWN_WRITE = "own_write"
+_OWN_WRITE_MARK = {True: {_OWN_WRITE: True}, False: {}}
 # C11.1's line for a write paused on the conductor path, as C11.4's lines print theirs, without a closing period.
 _PAUSED = REFUSALS["router_drift"][1].format(path="conductor").removesuffix(".")
 
@@ -278,19 +284,20 @@ _LATE_POLLED: dict[str, float] = {}
 async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: str, item_id: str | None,
                 message_id: str | None, device_id: str | None, hold_id: str | None, conductor: str | None,
                 send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None,
-                host: str | None = None) -> dict:
+                host: str | None = None, own_write: bool = False) -> dict:
     """`send` for the session `session_id` on the host `host` of the conductor `conductor`, the ones its write was
     accepted for, None for a session of no conductor's: its row of `conductor_sends`, `sending` with no baseline yet,
     written before anything is awaited, so that the send is settled from it wherever it is cut off (`settle_cut_off`);
     then the send itself, under the session's lock (`_locked`), made only while its write is `wanted`. The row's id is
-    `send_id`, else a new one."""
+    `send_id`, else a new one. `own_write` marks the row's baseline as following the gateway's own write into the
+    session, a No, then chat's (`_after_other_input`)."""
     attempt = _Send(session_id, chat_id, op, item_id, message_id, device_id, hold_id, conductor, host)
     send_id = send_id or new_uuid()
     with txn(ctx.db):
         _insert(ctx.db, send_id, attempt, text, ctx.clock.now())
     flight = _FLIGHTS[send_id] = _Flight(attempt)
     try:
-        settled = await _locked(ctx, send_id, attempt, text, flight, wanted)
+        settled = await _locked(ctx, send_id, attempt, text, flight, wanted, own_write)
     finally:  # a send that ends otherwise than by its settle leaves its row to `settle_cut_off`
         flight.awaited = False
     _FLIGHTS.pop(send_id, None)
@@ -298,7 +305,7 @@ async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: s
 
 
 async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight: _Flight,
-                  wanted: Callable[[sqlite3.Connection], bool] | None = None) -> dict:
+                  wanted: Callable[[sqlite3.Connection], bool] | None = None, own_write: bool = False) -> dict:
     """The send whose row is `send_id`, under its session's lock, and its outcome (`_settle`): the checks, each a
     refusal with nothing typed, then the identity and the baseline, kept in the row with the fresh-context divider
     while the write is still `wanted` (`_baselined`), and last agent-deck's call, made once. The session read again
@@ -325,7 +332,8 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
         if taken is None or taken.get("outcome") == "held" or not isinstance(taken.get("state"), dict):
             log_event("conductor.no_baseline", session=attempt.session_id, op=attempt.op)
             return _settle(ctx, send_id, attempt, "refused", "session_changed", ctx.clock.now())
-        refused = _baselined(ctx, send_id, attempt, {"identity": identity, "state": taken["state"]}, wanted)
+        baseline = {"identity": identity, "state": taken["state"], **_OWN_WRITE_MARK[own_write]}
+        refused = _baselined(ctx, send_id, attempt, baseline, wanted)
         if refused is not None:
             # never to be made: refused by its code, its write no longer wanted or the switches set meanwhile, or,
             # settled meanwhile, what that settle gave the row, which `_settle` returns
@@ -572,12 +580,14 @@ def _divider_at(ctx: Context, attempt: _Send) -> str | None:
 
 # John's message by the conductor route (C3.4, C2.2, C11.4): the executor of the chat's `conductor` route.
 
-async def send_message(ctx: Context, chat: dict, message: dict) -> dict | None:
+async def send_message(ctx: Context, chat: dict, message: dict, *, own_write: bool = False) -> dict | None:
     """Send John's `message`, `sending` as its applier left it, to the session of `chat`, any session that the catalog
     lists, on the host and for the conductor, if any, that the chat names (`send`), and return the message's delivery
     as the send left it (`delivery_of`), None for a message no longer stored. The send writes it, with its outcome, on
-    the message's row of `answers` and on the message while that is still `sending` (`_johns_outcome`)."""
-    return await _send_johns(ctx, chat, message, "message")
+    the message while that is still `sending` and on its row of `answers`, unless that row is a held Chat's
+    (`_johns_outcome`). `own_write` marks the send as following the gateway's own write into the session, a No, then
+    chat's whose text R8 did not type, so that its reply is never `after_other_input` (C3.3)."""
+    return await _send_johns(ctx, chat, message, "message", own_write=own_write)
 
 
 async def send_again(ctx: Context, chat: dict, message: dict) -> dict | None:
@@ -589,39 +599,50 @@ async def send_again(ctx: Context, chat: dict, message: dict) -> dict | None:
     return await _send_johns(ctx, chat, message, "resend")
 
 
-async def _send_johns(ctx: Context, chat: dict, message: dict, op: str) -> dict | None:
+async def _send_johns(ctx: Context, chat: dict, message: dict, op: str, *, own_write: bool = False) -> dict | None:
     """John's `message` sent once for his write `op`, `message` or `resend`, into the session of `chat` on the host and
     for the conductor, if any, that the chat names, under the hold that its row of `answers` names, and its delivery as
     the send left it, None for a message no longer stored."""
     await _send(ctx, chat["chat"]["session_id"], message["text"], chat_id=chat["id"], op=op, item_id=None,
                 message_id=message["message_id"], device_id=message["device_id"], hold_id=_hold_of(ctx.db, message),
-                conductor=chat["asker"]["conductor"], host=chat["asker"]["host"])
+                conductor=chat["asker"]["conductor"], host=chat["asker"]["host"], own_write=own_write)
     stored = stored_message(ctx.db, turn_key(app_event(message["device_id"], message["message_id"])))
     return None if stored is None else stored["delivery"]
 
 
 def _hold_of(db: sqlite3.Connection, message: dict) -> str | None:
-    """The hold that carried John's `message`, as its row of `answers` names it (`_johns_write`); None for none."""
+    """The hold that carried John's `message`, as its row of `answers` names it (`_johns_write`), a held Chat's for a
+    No, then chat's message; None for none."""
     bound = _johns_write(db, message)
     return None if bound is None else bound["hold_id"]
 
 
 def _johns_write(db: sqlite3.Connection, message: dict) -> sqlite3.Row | None:
-    """The row of `answers` of John's write that carries `message`, a message's or a Send again's, with its `op` and
-    its `hold_id`; None for none."""
+    """The row of `answers` of John's write that carries `message`, a message's or a Send again's, or the held Chat's
+    whose No, then chat wrote it (C3.3), with its `op` and its `hold_id`; None for none."""
     return db.execute("SELECT op, hold_id FROM answers WHERE device_id = ? AND answer_id = ? AND op IN ('message', "
-                      "'resend')", (message["device_id"], message["message_id"])).fetchone()
+                      "'resend', 'chat')", (message["device_id"], message["message_id"])).fetchone()
+
+
+def _rides_held_chat(db: sqlite3.Connection, device_id: str, message_id: str) -> bool:
+    """Whether John's message `message_id` is a No, then chat's, its row of `answers` the held Chat's (op `chat`), which
+    keeps the held Chat's receipt for a replay (C3.1): its delivery is then kept on the message alone (C3.3)."""
+    return db.execute("SELECT 1 FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'chat'",
+                      (device_id, message_id)).fetchone() is not None
 
 
 def settle_cut_off_message(ctx: Context, chat_id: str, message: dict, now: float) -> bool:
-    """John's `message` in the chat `chat_id`, a message's or a Send again's, `sending` by this route when the gateway
-    stopped, settled at the gateway's startup, never sent (§4.7, UX-16); and whether it was settled here. One that a
-    send's row names is that row's, which `settle_cut_off` settles with it, and is left as it is. One that none names
-    was cut off between its applier's write and its send's row, which `_send` writes before anything is awaited, so
-    that only a crash leaves it, and agent-deck was never called for it: it is settled as `_cut_off` settles a send cut
-    off before its baseline, in one transaction (`_ended`): `refused`, `not_sent`, `Not sent`, on the message and its
-    row of `answers`, the chat's turn and its `parked` following, and the `conductor-send` record, its code `cut_off`,
-    naming the write's op, its hold and the device and no send. A message no longer `sending` is left as it is."""
+    """John's `message` in the chat `chat_id`, a message's or a Send again's, or a No, then chat's, `sending` by this
+    route when the gateway stopped, settled at the gateway's startup, never sent (§4.7, UX-16); and whether it was
+    settled here. One that a send's row names is that row's, which `settle_cut_off` settles with it, and is left as it
+    is. One that none names was cut off between its applier's write and its send's row, which `_send` writes before
+    anything is awaited, so that only a crash leaves it, and agent-deck was never called for it: it is settled as
+    `_cut_off` settles a send cut off before its baseline, in one transaction (`_ended`): `refused`, `not_sent`, `Not
+    sent`, on the message and its row of `answers`, the chat's turn and its `parked` following, and the
+    `conductor-send` record, its code `cut_off`, naming the write's op, its hold and the device and no send. A No, then
+    chat's, whose row of `answers` is the held Chat's (op `chat`), is held with Send again, `held_unsent`, `Held: the
+    session changed; nothing sent`, on the message alone, since the dialog it answered has closed and John's text was
+    never typed (C3.3). A message no longer `sending` is left as it is."""
     key = turn_key(app_event(message["device_id"], message["message_id"]))
     db = ctx.db
     with txn(db):
@@ -635,7 +656,8 @@ def settle_cut_off_message(ctx: Context, chat_id: str, message: dict, now: float
         bound = _johns_write(db, message)
         op, hold_id = ("message", None) if bound is None else (bound["op"], bound["hold_id"])
         attempt = _Send(session_id, chat_id, op, None, message["message_id"], message["device_id"], hold_id)
-        _ended(ctx, None, attempt, "refused", "not_sent", now, recorded="cut_off")
+        code = "session_changed" if op == "chat" else "not_sent"  # a No, then chat's: held with Send again
+        _ended(ctx, None, attempt, "refused", code, now, recorded="cut_off")
     log_event("conductor.cut_off", chat=chat_id, message=message["message_id"], op=op, state="refused")
     return True
 
@@ -667,7 +689,8 @@ def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, n
                    remote_unproven: bool = False) -> None:
     """In the caller's transaction: John's message that the send carries, if any, given the delivery of the send's
     outcome (`delivery_of`), on the message and on its row of `answers`, while the message is still `sending`, as its
-    applier left it; a message settled meanwhile keeps what it was given, and its row of `answers` with it."""
+    applier left it; a message settled meanwhile keeps what it was given, and its row of `answers` with it. A No, then
+    chat's message keeps its delivery on the message alone (`_rides_held_chat`)."""
     if attempt.message_id is None or attempt.device_id is None:
         return
     given, kept = delivery_of(state, code, now, ctx.cfg.tz, remote_unproven=remote_unproven)
@@ -676,7 +699,8 @@ def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, n
     if stored is not None and (stored["delivery"] or {}).get("state") != "sending":
         log_event("conductor.settled_elsewhere", chat=attempt.chat_id, message=attempt.message_id)
         return
-    record_delivery(ctx.db, attempt.device_id, attempt.message_id, given, kept, now)
+    if not _rides_held_chat(ctx.db, attempt.device_id, attempt.message_id):
+        record_delivery(ctx.db, attempt.device_id, attempt.message_id, given, kept, now)
     if stored is not None:
         chat = get_item(ctx.db, attempt.chat_id)
         put_message(ctx.db, {**stored, "delivery": given}, now, key, True if chat is None else chat["positron"])
@@ -882,19 +906,21 @@ async def _first_chat(ctx: Context, session_id: str, now: float) -> dict | None:
 # Continuations (C8.8): the reply to text that the router typed into a session for a `chat` or a `no-then-chat`.
 
 def add_continuation(ctx: Context, *, session_id: str, chat_id: str, item_id: str | None, message_id: str | None,
-                     device_id: str | None, hold_id: str | None, baseline: dict, now: float) -> str:
+                     device_id: str | None, hold_id: str | None, baseline: dict, now: float,
+                     own_write: bool = False) -> str:
     """A continuation of the session `session_id` in the chat `chat_id`, from `baseline`, the identity and the
     snapshot's state taken before the router's write that `item_id`, `message_id`, `device_id` and `hold_id` name, and
     its id: in one transaction, a row of `conductor_sends`, op `chat`, its prompt `_CONTINUATION`, `sent` at `now`,
     with its `conductor-send` record, and the chat's turn following (the agent's while it waits). Nothing is typed by
     it: `match_replies` polls the row for the session's next completed turn, no prompt named (`_poll`), whose reply
-    joins the chat as any send's does. No store migration: the row is told apart by its prompt alone."""
+    joins the chat as any send's does. No store migration: the row is told apart by its prompt alone. `own_write` marks
+    the baseline as following the gateway's own write, a No, then chat's text that R8 typed (`_after_other_input`)."""
     send_id = new_uuid()
     attempt = _Send(session_id, chat_id, "chat", item_id, message_id, device_id, hold_id)
     with txn(ctx.db):
         _insert(ctx.db, send_id, attempt, _CONTINUATION, now)
         ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ?",
-                       (json.dumps(baseline, ensure_ascii=False), send_id))
+                       (json.dumps({**baseline, **_OWN_WRITE_MARK[own_write]}, ensure_ascii=False), send_id))
         _move(ctx.db, send_id, "sent", now)
         _record(ctx, send_id, attempt, "sent", None, now)
         _turn_follows(ctx, chat_id, now)
@@ -1116,8 +1142,11 @@ def _after_other_input(db: sqlite3.Connection, row: sqlite3.Row, observed: str |
     previous send to the session, the newest before this one that may have typed something (agent-deck called for it,
     which its baseline tells, and no refusal its outcome), so that a human request the gateway did not send came between
     the two. False when the copy saw no request before the prompt, when there is no previous send, and when no poll gave
-    its request, or its row cannot be read, since any request would then read as other input."""
-    if observed is None:
+    its request, or its row cannot be read, since any request would then read as other input. False too for a row
+    whose baseline is marked as following the gateway's own write (`own_write`), a No, then chat's, the request just
+    before its prompt being the router's (the typed No, or the dialog's interrupt record), which the gateway cannot
+    name by its id (C3.3); the request that the row learns still serves the next send's comparison."""
+    if observed is None or _own_write(row):
         return False
     previous = db.execute("SELECT baseline FROM conductor_sends WHERE session_id = ? AND baseline IS NOT NULL "
                           "AND state != 'refused' AND rowid < (SELECT rowid FROM conductor_sends WHERE send_id = ?) "
@@ -1129,6 +1158,15 @@ def _after_other_input(db: sqlite3.Connection, row: sqlite3.Row, observed: str |
     except (ValueError, AttributeError):  # a row that cannot be read tells nothing, and keeps no reply from its chat
         return False
     return isinstance(known, str) and known != observed
+
+
+def _own_write(row: sqlite3.Row) -> bool:
+    """Whether the send's row is marked, in its baseline, as following the gateway's own write into the session
+    (`own_write`); false for a baseline that cannot be read."""
+    try:
+        return json.loads(row["baseline"]).get(_OWN_WRITE) is True
+    except (TypeError, ValueError, AttributeError):  # a row that cannot be read is marked nothing
+        return False
 
 
 def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dict | None, baseline: dict,
@@ -1200,7 +1238,8 @@ def _awaiting(db: sqlite3.Connection, send_id: str) -> bool:
 
 def _johns_delivery(ctx: Context, row: sqlite3.Row, state: str, line: str | None, now: float, positron: bool) -> None:
     """In the caller's transaction: John's message that the row carried, if any, in `state` with `line`, its send's time
-    kept and, once replied, the reply's; on the message and on its row of `answers`."""
+    kept and, once replied, the reply's; on the message and on its row of `answers`, unless that row is a held Chat's,
+    whose receipt it keeps (`_rides_held_chat`)."""
     if row["message_id"] is None:
         return
     found = ctx.db.execute("SELECT source_key, data FROM messages WHERE chat_id = ? AND message_id = ?",
@@ -1211,7 +1250,8 @@ def _johns_delivery(ctx: Context, row: sqlite3.Row, state: str, line: str | None
     given = {**delivery(state, line), "sent_at": (message["delivery"] or {}).get("sent_at"),
              "replied_at": ts(now) if state == "replied" else None}
     put_message(ctx.db, {**message, "delivery": given}, now, found["source_key"], positron)
-    record_delivery(ctx.db, message["device_id"], message["message_id"], given, None, now)
+    if not _rides_held_chat(ctx.db, message["device_id"], message["message_id"]):
+        record_delivery(ctx.db, message["device_id"], message["message_id"], given, None, now)
 
 
 def _with_reply(chat: dict, reply: dict | None, turn: str, *, bring_back: bool) -> dict:

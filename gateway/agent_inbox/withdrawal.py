@@ -27,11 +27,12 @@ import json
 import re
 import sqlite3
 import zlib
+from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.executors.router import answered_reason, call_age, row_winner, settle_from_row
+from agent_inbox.executors.router import answered_reason, body_typed_of_row, call_age, row_winner, settle_from_row
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
@@ -116,12 +117,14 @@ class Withdrawal:
         self._returns(snap)
 
     def _close(self, item: dict, state: str, code: str, now: float, winner: dict | None, *, variant: int = 0,
-               receipt: dict | None = None, decision: str | None = None, **args: object) -> dict:
+               receipt: dict | None = None, decision: str | None = None,
+               then: Callable[[dict], None] | None = None, **args: object) -> dict:
         """`item` in `state` for the reason `code` (`lifecycle.close`, with this tick's reach, `_reach`), written, and
         told to the listeners with `winner` when it left `open`, `held` or `sending`. `receipt`, when one is given, is
         the receipt of the item's answer, given it by the shared helpers (`receipts`) in the item's own transaction: on
         the answer's row of `answers`, as the answer call's replay returns it (C3.1), and on the item while the item
-        holds that answer, with `decision`, when one is given, as the answer's `D-<n>`."""
+        holds that answer, with `decision`, when one is given, as the answer's `D-<n>`. `then`, when given, is called
+        with the item as written, in the same transaction."""
         closed = close(item, state, code, now, self.ctx.cfg.tz, variant=variant, reach=self._reach(item), **args)
         answer = item["answer"]
         with txn(self.ctx.db):
@@ -131,6 +134,8 @@ class Withdrawal:
                 if decision is not None and closed["answer"] is not None:
                     closed["answer"]["decision"] = decision
             written = self._store(closed, item, now)
+            if then is not None:
+                then(written)
         if item["state"] in _HEARD and state != item["state"]:
             self._tell(item["id"], winner)
         return written
@@ -171,12 +176,30 @@ class Withdrawal:
                 outcome = self._row_outcome(item, row, snap, timed)
                 if outcome is not None:
                     state, code, winner, variant, args, receipt = outcome
+                    then = self._chat_recorded(item, row, winner, snap.now) if state == "answered" else None
                     written.append(self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
-                                               **args))
+                                               then=then, **args))
             except Exception as error:  # one item that no rule can read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         self._row_first_seen = timed
         return written
+
+    def _chat_recorded(self, item: dict, row: RouterRow, winner: dict | None, now: float
+                       ) -> Callable[[dict], None] | None:
+        """For a held Chat of the item's own that its row settles `recorded`, what opens its session's chat on the
+        question in the close's transaction (`api.dialog.chat_recorded`, C3.3), with no baseline, which only the
+        applier takes, and for a No, then chat the row's word on whether R8 typed John's text
+        (`executors.router.body_typed_of_row`), held uncertain when it cannot tell. None for any other answer, and
+        while this process's call of the router for it is in flight (`call_age`), whose applier opens the chat itself
+        once its call returns, with the baseline it took."""
+        answer = item["answer"] or {}
+        if (answer.get("path") != "chat" or winner is None
+                or not holds_answer(item, winner.get("device_id"), winner.get("answer_id"))
+                or call_age(self.ctx, answer.get("device_id"), answer.get("answer_id")) is not None):
+            return None
+        from agent_inbox.api.dialog import chat_recorded  # the web layer's, which imports this module
+        typed = None if answer.get("text") is None else body_typed_of_row(row)
+        return lambda closed: chat_recorded(self.ctx, closed, body_typed=typed, baseline=None, now=now)
 
     def _row_outcome(self, item: dict, row: RouterRow, snap: Snapshot, timed: dict[tuple[str, str], float]
                      ) -> tuple[str, str, dict | None, int, dict, dict | None] | None:

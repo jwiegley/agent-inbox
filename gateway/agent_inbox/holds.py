@@ -79,8 +79,8 @@ if TYPE_CHECKING:  # the engine takes a context, so its module is imported here 
     from agent_inbox.engine import Engine
 
 HOLD_MS_MOST = 10_000  # C3.1: `hold_ms` is an integer from 0 to 10,000, the 0-to-5 s setting doubled under VoiceOver
-OPS = ("answer", "reply", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest",
-       "undo-decision")  # C2.3
+OPS = ("answer", "reply", "chat", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done",
+       "digest", "undo-decision")  # C2.3
 POLL_S = 0.25  # `run` looks for holds due this often, so a hold takes effect at most this long after its due time
 # Every op's bound: an applier writes its first transaction, its items out of `held` or its send's row, before its first
 # await, within the store's busy timeout; a hold applied here this long ago whose applier wrote nothing is settled as a

@@ -81,6 +81,7 @@ from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.transcripts import Transcripts
+from agent_inbox.receipts import holds_answer
 from agent_inbox.routercopy import STORES, CopyGuard, current
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import compact, get_item, open_store, prune, txn
@@ -301,13 +302,35 @@ def _sending(ctx: Context, prefix: str) -> list[dict]:
 async def _settle_cards(ctx: Context, now: float) -> None:
     """Each card left `sending`, settled from its router row by the router executor's settle of a call cut off
     (`executors.router.settle_cut_off`), which reads the row off the event loop and writes the answer's receipt, the
-    item's state and the call's record in one transaction. One that cannot be settled is logged, and keeps no other
-    from its settle."""
+    item's state and the call's record in one transaction; and a held Chat that it closes `answered` opens its chat on
+    the question (`_held_chat_settled`). One that cannot be settled is logged, and keeps no other from its settle."""
     for item in _sending(ctx, "qna:"):
         try:
-            await router.settle_cut_off(ctx, item, now)
+            if await router.settle_cut_off(ctx, item, now):
+                await _held_chat_settled(ctx, item, now)
         except Exception as error:
             log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
+
+
+async def _held_chat_settled(ctx: Context, item: dict, now: float) -> None:
+    """A held Chat that the start's settle closed `answered` from its router row: its session's chat opens on the
+    question (`dialog.chat_recorded`, C3.3), with no baseline, and for a No, then chat the row's word on whether R8
+    typed John's text, the row read again off the event loop, `executors.router.body_typed_of_row` for the write's own
+    row, else unknown, which holds John's message uncertain (the coordinator's ruling on Task 8). Any other card, and
+    one that the settle left otherwise, writes nothing more."""
+    answer = item["answer"] or {}
+    if answer.get("path") != "chat":
+        return
+    typed = None
+    if answer.get("text") is not None:
+        row = await router.read_router_row(ctx, item["native"]["router_id"])
+        if row is not None and row.reply == router.reply_of(answer["device_id"], "chat", answer["answer_id"]):
+            typed = router.body_typed_of_row(row)
+    with txn(ctx.db):
+        stored = get_item(ctx.db, item["id"])
+        if stored is not None and stored["state"] == "answered" and holds_answer(stored, answer["device_id"],
+                                                                                 answer["answer_id"]):
+            dialog.chat_recorded(ctx, stored, body_typed=typed, baseline=None, now=now)
 
 
 async def _settle_steward_answers(ctx: Context, now: float) -> None:
@@ -343,7 +366,9 @@ async def _settle_messages(ctx: Context, now: float) -> None:
     """Each message of John's still `sending`, settled by the route that its row of `answers` names, from that route's
     record: a discussion's from its turn's row in the discussion store (`executors.discussion.settle_cut_off`, C8.4),
     and a conductor's that no send of the conductor route names, which agent-deck was therefore never called for, as
-    the route settles a send cut off before its baseline (`executors.conductor.settle_cut_off_message`); the conductor
+    the route settles a send cut off before its baseline (`executors.conductor.settle_cut_off_message`), and so is a No,
+    then chat's, whose row of `answers` is the held Chat's (op `chat`) and names no route, since its text goes only by
+    the direct route (C3.3); the conductor
     route's settle gave each message that a send carried its delivery already. A discussion's message whose call began
     less than R2's bound ago, whose turn the stopped gateway's R2 may insert yet, stays `sending` until the engine's
     tick settles it once the bound has passed (`executors.discussion.settle_left`). One that cannot be settled, its
@@ -353,7 +378,9 @@ async def _settle_messages(ctx: Context, now: float) -> None:
         try:
             message = json.loads(row["data"])
             route = None if row["payload"] is None else json.loads(row["payload"]).get("route")
-            if route == "discussion":
+            if row["op"] == "chat":
+                conductor.settle_cut_off_message(ctx, chat_id, message, now)
+            elif route == "discussion":
                 await discussion.settle_cut_off(ctx, chat_id, message)
             elif route == "conductor":
                 conductor.settle_cut_off_message(ctx, chat_id, message, now)
@@ -366,12 +393,13 @@ async def _settle_messages(ctx: Context, now: float) -> None:
 
 def _sending_messages(ctx: Context) -> list[sqlite3.Row]:
     """The row of each message of John's still `sending`, in the order of their last change: its chat, its id, its
-    data and the payload of its row of `answers`, a message's or a Send again's, which names its route (a Send again's
-    always `conductor`, C3.4), None when it has none; a row whose data is not JSON passed over (`_json_at`)."""
+    data, and the op and the payload of its row of `answers`, a message's or a Send again's, which names its route (a
+    Send again's always `conductor`, C3.4), or the held Chat's whose No, then chat wrote it, which names none, each None
+    when it has none; a row whose data is not JSON passed over (`_json_at`)."""
     return ctx.db.execute(
-        "SELECT m.chat_id, m.message_id, m.data, a.payload FROM messages AS m LEFT JOIN answers AS a "
+        "SELECT m.chat_id, m.message_id, m.data, a.op, a.payload FROM messages AS m LEFT JOIN answers AS a "
         f"ON a.device_id = {_json_at('m.data', '$.device_id')} AND a.answer_id = m.message_id "
-        "AND a.op IN ('message', 'resend') "
+        "AND a.op IN ('message', 'resend', 'chat') "
         f"WHERE {_json_at('m.data', '$.delivery.state')} = 'sending' ORDER BY m.seq").fetchall()
 
 

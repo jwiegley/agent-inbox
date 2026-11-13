@@ -42,8 +42,9 @@ hold falls due its applier marks the item read
 (`agent-inbox noise`); a batch's applier does so for each of its notices, and no notice's resolving drops its hold. An
 unread from the history leaves its item marked read while held, so that an undo leaves it there, and its applier
 brings it back. Each keeps `marks.returned`, as the holds do, so that an item comes back after Mark read once. A Reply
-(`POST /v1/items/{item_id}/reply`) is `api.dialog`'s, which this module's handler hands it to. Chat on an item
-(`POST /v1/items/{item_id}/chat`) via `conductor` or `discussion` types nothing, so it is no hold (C3.3, CC-46): it
+(`POST /v1/items/{item_id}/reply`) is `api.dialog`'s, which this module's handler hands it to, and so is the held
+Chat, Chat on an item (`POST /v1/items/{item_id}/chat`) whose body names a `message_id` (`dialog.accept_held_chat`).
+Chat on an item via `conductor` or `discussion` types nothing, so it is no hold (C3.3, CC-46): it
 takes `{}` alone, an item whose `escapes.chat` is null or disabled is `chat_unavailable`, and one whose via is now
 `router-chat` or `no-then-chat` is `item_changed`, so that the app reads it again; then a steward question opens its
 steward's conductor chat, made when absent, a `chat:` item returns its own id, and any other item opens its session's
@@ -206,13 +207,26 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return json_response(accepted, 202)
 
     async def chat(request: web.Request) -> web.Response:
-        """C3.3: the chat that the item opens, unheld, 200 with `{"chat_id", "created"}`, or the first refusal of
-        `_open_chat`. It takes `{}` alone, types nothing and is not held: any other body is `malformed` (the held Chat,
-        whose body names a `message_id`, is not taken yet). Each is recorded as `chat`, with the device and the item,
-        where the request names it in its form."""
+        """C3.3: Chat on the item, by the form of its body. The held body, which names a `message_id`, is the held
+        Chat on a menu or a dialog (`dialog.accept_held_chat`): 202 with C3.1's body, its `message_id`, its receipt and
+        its `chat_id`, a replay's included. `{}` opens the chat that the item opens, unheld, 200 with `{"chat_id",
+        "created"}` (`_open_chat`); it types nothing and is not held. Any other body is `malformed`. Each refusal is
+        recorded as `chat`, with the device, the item and the message id, each where the request names one in its
+        form."""
+        from agent_inbox.api import dialog  # imported here, so that `dialog`, which imports this module, meets it whole
         device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
-        with _refusal_recorded(ctx, request, "chat", device_id=device_id, target=_named_item(item_id)):
-            if json_body(request) != {}:
+        named = {"device_id": device_id, "target": _named_item(item_id)}
+        with _refusal_recorded(ctx, request, "chat", **named):
+            body = json_body(request)
+        if "message_id" in body:
+            message_id = body["message_id"]
+            named["message_id"] = (message_id if isinstance(message_id, str) and ids.UUID4.fullmatch(message_id)
+                                   else None)
+            with _refusal_recorded(ctx, request, "chat", **named):
+                accepted = await dialog.accept_held_chat(ctx, request, device_id, item_id, body)
+            return json_response(accepted, 202)
+        with _refusal_recorded(ctx, request, "chat", **named):
+            if body != {}:
                 raise GatewayError("malformed")
             opened = await _open_chat(ctx, request, device_id, item_id)
         return json_response(opened)

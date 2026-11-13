@@ -1,0 +1,591 @@
+# gateway/tests/test_held_chat.py
+"""Task 10 of the dialog plan: Chat from a card as a held write (C3.3 chat, CC-46): `router-chat` on a menu's "Chat
+about this" row (R6) and `No, then chat` on a permission dialog's No (R8's own op), its text typed by the router or
+sent after it by the direct route; the chat during the hold; the continuation that carries the session's reply; John's
+No, then chat message, which keeps its delivery on the message alone, its row of `answers` the held Chat's; the reply
+to that text never `after_other_input` for the dialog's own interrupt record; and the settles from the row and at a
+restart.
+
+Each test's context carries R6 and R8, the No, then chat op among them, before its cards are registered;
+`menu_without_r6` and `permission_without_r8` register theirs under R1 and R2 alone. A row-settled No, then chat whose
+row does not say `with typed text` is `held_uncertain`, never `held_unsent` (the coordinator's ruling on Task 8, and the
+amended C3.3 and C8.8)."""
+import json
+from unittest.mock import ANY
+
+import pytest
+
+from agent_inbox.api import dialog
+from agent_inbox.api.app import build_app
+from agent_inbox.api.writes import _sending
+from agent_inbox.clock import ts
+from agent_inbox.copycaps import Capabilities
+from agent_inbox.engine import Engine
+from agent_inbox.executors.conductor import match_replies
+from agent_inbox.executors.discussion import app_event, stored_message, turn_key
+from agent_inbox.launch import LAUNCHER
+from agent_inbox.lifecycle import stream_of
+from agent_inbox.model import blank_item, option
+from agent_inbox.readers.catalog import HostState
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.run import RunResult
+from agent_inbox.receipts import new_receipt
+from agent_inbox.server import startup
+from agent_inbox.shape.escapes import card_escapes
+from agent_inbox.store import get_item, put_item, put_message, txn
+from tests.fakes import FakeSources
+from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, router_row, run, set_capabilities, signed, until
+
+NOW = int(CTX_NOW)
+WORKER = "0a1b2c3d-1794000000"  # hera's ares-pipeline, a session of no conductor's, which the fixture fleet lists
+CHAT = f"chat:{WORKER}"
+MID = "5a9c2e7b-3d1f-4a6e-8b0c-9d2e4f6a8b1c"
+OTHER_MID = "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"
+EARLIER_MID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+MENU_QID, PERMISSION_QID = "2b3b5c56de32", "4e7a1c9b0d2f"
+MENU_ID, PERMISSION_ID = f"qna:{MENU_QID}", f"qna:{PERMISSION_QID}"
+PROSE_ID, MENU_WITHOUT_R6, PERMISSION_WITHOUT_R8 = "qna:0000000000a1", "qna:0000000000a2", "qna:0000000000a3"
+ALL = Capabilities(True, True, True, True, True)  # R1, R2, R6, R8's one-time answers and its No, then chat
+SLICE_1 = Capabilities(True, True)
+MENU_SNAPSHOT = {**router_row()["snapshot"], "escapes": {"text": "3", "chat": "4"}}
+PERMISSION_SNAPSHOT = {"body": "Bash command\n\n  pytest -q gateway/tests\n\nDo you want to proceed?",
+                       "question": "Do you want to proceed?", "selected": 1, "command_permission": True,
+                       "options": {"1": "Yes", "3": "No, and tell Claude what to do differently (esc)"},
+                       "one_time": {"yes": "1", "no": "3"}, "fingerprint": "f" * 64}
+ROWS = {MENU_QID: router_row(snapshot=MENU_SNAPSHOT),
+        PERMISSION_QID: router_row(id=PERMISSION_QID, snapshot=PERMISSION_SNAPSHOT)}
+ASK = "Which policy should be used for this evaluation?"
+PERMISSION_ASK = "Do you want to proceed?"
+COMMAND = "pytest -q gateway/tests"
+TEXT = "Run only the fast tests: pytest -q -m 'not slow'."
+SENT = {"success": True, "tagged": False, "delivery": "submitted", "submitted": True}
+PENDING = {"outcome": "pending", "state": {"cursor": 1}}
+
+
+def result(reply) -> RunResult:
+    stdout = json.dumps(reply).encode("utf-8")
+    return RunResult(0, json.loads(stdout), len(stdout), "", False)
+
+
+def recorded(op, **extra):
+    """R6's or R8's stdout for a write the router recorded (C8.8)."""
+    return {"handled": True, "status": "recorded", "reason": None, "op": op, "replayed": False, **extra}
+
+
+class Programs:
+    """A stand-in for `run_json` that notes each call as `(argv, stdin)`: the launcher's `router` answers with the next
+    of `router`, its `identity` with the session it is asked of, unless `identity` says otherwise, and its `transcript`
+    with `snapshot` for a baseline and the next of `polls` for a poll, else a pending read; agent-deck's send answers
+    with the next of `sends`, else as one typed and submitted. Any other call is a KeyError, the test's mistake."""
+
+    def __init__(self):
+        self.calls, self.router, self.polls, self.sends = [], [], [], []
+        self.identity, self.snapshot = None, PENDING
+
+    async def __call__(self, argv, *, stdin=None, timeout, env=None):
+        self.calls.append((list(argv), stdin))
+        if str(LAUNCHER) in argv:
+            sub = argv[-1]
+            if sub == "router":
+                reply = self.router.pop(0)
+                return reply if isinstance(reply, RunResult) else result(reply)
+            if sub == "identity":
+                if self.identity is not None:
+                    return self.identity
+                return result({"session": json.loads(stdin)["session"]["id"], "tool": "claude", "thread": "t-1"})
+            if sub == "transcript":
+                if json.loads(stdin)["request"]["op"] == "snapshot":
+                    return self.snapshot if isinstance(self.snapshot, RunResult) else result(self.snapshot)
+                return result(self.polls.pop(0) if self.polls else {"outcome": "pending", "state": {"cursor": 2}})
+        if "send" in argv:
+            return self.sends.pop(0) if self.sends else result(SENT)
+        raise KeyError(tuple(argv))
+
+    def launched(self, sub):
+        return [json.loads(stdin) for argv, stdin in self.calls if str(LAUNCHER) in argv and argv[-1] == sub]
+
+    def agent_deck_sends(self):
+        return [(argv, stdin) for argv, stdin in self.calls if str(LAUNCHER) not in argv and "send" in argv]
+
+
+def card(ctx, item_id, kind, source, snapshot, caps, *, ask, command=None):
+    """A router card of `source` from the worker's session, its escapes as the shaper gives them with `caps`, its row
+    pending, stored."""
+    item = blank_item(item_id, kind, source)
+    item.update(since=ts(NOW), ask=ask, command=command,
+                options=[option(key, label) for key, label in snapshot.get("options", {}).items()])
+    item["asker"].update(session_id=WORKER, title="ares-pipeline", tool="claude")
+    item["native"].update(router_id=item_id.removeprefix("qna:"), router_status="pending")
+    item["escapes"] = card_escapes(source, snapshot, joined=True, multi_select=False, tool="claude", listed=True,
+                                   bound=False, caps=caps, row_pending=True)
+    item["stream"] = stream_of(item)
+    with txn(ctx.db):
+        return put_item(ctx.db, item, float(NOW), ctx.tag_key)
+
+
+def setup(tmp_path):
+    """A context of the fixture fleet whose copy carries every capability, the menu and the permission dialog
+    registered as cards, the rows the router reads at apply time, the programs answering as `Programs`; and an
+    enrolled device."""
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    set_capabilities(ctx, ALL)
+    card(ctx, MENU_ID, "poll", "menu", MENU_SNAPSHOT, ALL, ask=ASK)
+    card(ctx, PERMISSION_ID, "yesno", "permission", PERMISSION_SNAPSHOT, ALL, ask=PERMISSION_ASK,
+         command={"text": COMMAND, "warning": None, "clipped": False})
+    ctx.rows = {qid: RouterRow(**row) for qid, row in ROWS.items()}
+    ctx.read_row = lambda qid: ctx.rows.get(qid)
+    ctx.programs = Programs()
+    ctx.run = ctx.programs
+    return ctx, enrol(ctx)
+
+
+def held(text=None, as_command=False, **kw):
+    return {"message_id": MID, "display_digest": None, "text": text, "as_command": as_command, "hold_ms": 3000, **kw}
+
+
+def body_for(ctx, item_id, **kw):
+    """`held(**kw)` bound to the item's display digest as it stands, unless `kw` names one."""
+    return {**held(), "display_digest": get_item(ctx.db, item_id)["display_digest"], **kw}
+
+
+def post(c, d, path, payload, scalar=1):
+    return signed(c, "POST", path, body=json.dumps(payload).encode(), keyid=d + ".sig", scalar=scalar, created=NOW)
+
+
+def calls(ctx, d, *requests, tick=None, until_done=None):
+    """Each of `requests`, `(path, payload)`, posted in turn, as `(status, body)`; then the holds' tick at `tick`, and
+    a wait for `until_done` to hold."""
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            got = []
+            for path, payload in requests:
+                r = await post(c, d, path, payload)
+                got.append((r.status, await r.json()))
+            if tick is not None:
+                await ctx.holds.tick(tick)
+            if until_done is not None:
+                await until(until_done)
+            return got
+    return run(go())
+
+
+def chat_of(ctx, item_id, **kw):
+    return (f"/v1/items/{item_id}/chat", body_for(ctx, item_id, **kw))
+
+
+def msg(text="Append speed most.", mid=OTHER_MID):
+    return {"message_id": mid, "text": text, "as_command": False, "confirm": None, "hold_ms": 3000}
+
+
+def messages(ctx, chat_id=CHAT):
+    rows = ctx.db.execute("SELECT data FROM messages WHERE chat_id = ? ORDER BY at, seq", (chat_id,))
+    return [json.loads(row["data"]) for row in rows]
+
+
+def agent_messages(ctx, chat_id=CHAT):
+    return [message for message in messages(ctx, chat_id) if message["from"] == "agent"]
+
+
+def john_message(ctx, d, mid=MID):
+    return stored_message(ctx.db, turn_key(app_event(d, mid)))
+
+
+def answers_receipt(ctx, d, mid=MID):
+    row = ctx.db.execute("SELECT op, receipt FROM answers WHERE device_id = ? AND answer_id = ?", (d, mid)).fetchone()
+    return row["op"], json.loads(row["receipt"])
+
+
+def sends(ctx):
+    return [dict(row) for row in ctx.db.execute("SELECT * FROM conductor_sends ORDER BY rowid")]
+
+
+def continuations(ctx):
+    return [row for row in sends(ctx) if row["prompt"] == ""]
+
+
+def holds(ctx):
+    return [dict(row) for row in ctx.db.execute("SELECT op, target, state FROM holds")]
+
+
+def records(ctx, op):
+    return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = ? ORDER BY seq",
+                                                               (op,))]
+
+
+def answered(content, request, observed):
+    """A completed poll whose copy took the prompt as the request `request`, the newest request that the session took
+    before the prompt being `observed`."""
+    return {"outcome": "completed", "content": content, "request_id": request,
+            "state": {"cursor": 9, "completed": True, "observed_request_id": observed}}
+
+
+# The call (C3.3).
+
+def test_chat_on_a_menu_is_held_and_names_the_chat(tmp_path):
+    ctx, d = setup(tmp_path)
+    ((status, body),) = calls(ctx, d, chat_of(ctx, MENU_ID))
+    assert status == 202 and body == {
+        "hold_id": ANY, "due_at": ANY, "op": "chat", "target": MENU_ID, "answer_id": None, "message_id": MID,
+        "replayed": False, "chat_id": CHAT,
+        "receipt": {"state": "held", "code": "chat", "text": "Chat · ares-pipeline · Undo", "at": ANY}}
+    item = get_item(ctx.db, MENU_ID)
+    assert (item["state"], item["stream"]) == ("held", None)
+    assert item["answer"] == {"answer_id": MID, "by": "app", "device_id": d, "via": None, "path": "chat",
+                              "choice": "4", "condition": None, "text": None, "given_at": ts(CTX_NOW),
+                              "hold_id": body["hold_id"], "due_at": body["due_at"], "receipt": body["receipt"],
+                              "decision": None}
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["stream"], chat["reason"], chat["chat"]["turn"]) == ("done_for_now", None, None, "john")
+    assert messages(ctx) == [] and holds(ctx) == [{"op": "chat", "target": MENU_ID, "state": "held"}]
+    assert answers_receipt(ctx, d) == ("chat", body["receipt"])
+    (record,) = records(ctx, "chat")
+    assert (record["verdict"], record["message_id"], record["target"], record["chat_id"], record["hold_id"]) == (
+        "accepted", MID, MENU_ID, CHAT, body["hold_id"])
+    assert ctx.programs.calls == []  # nothing typed while held
+
+
+def test_no_then_chat_carries_the_text_and_its_own_strip(tmp_path):
+    ctx, d = setup(tmp_path)
+    ((status, body),) = calls(ctx, d, chat_of(ctx, PERMISSION_ID, text="  Run only the fast tests:  pytest -q.  "))
+    assert (status, body["receipt"]["text"], body["chat_id"]) == (202, "No, then chat · ares-pipeline · Undo", CHAT)
+    answer = get_item(ctx.db, PERMISSION_ID)["answer"]
+    assert (answer["path"], answer["choice"], answer["text"]) == ("chat", "3", "Run only the fast tests: pytest -q.")
+    assert messages(ctx) == []  # John's text is no message before the router records
+    assert TEXT not in json.dumps(records(ctx, "chat")) and "pytest -q." not in json.dumps(records(ctx, "chat"))
+
+
+@pytest.mark.parametrize("item,change,status,code", [
+    ("menu", {"text": "x"}, 400, "malformed"), ("menu", {"as_command": True}, 400, "malformed"),
+    ("menu", {"message_id": MID.upper()}, 400, "malformed"), ("menu", {"display_digest": "x"}, 400, "malformed"),
+    ("menu", {"as_command": None}, 400, "malformed"), ("menu", {"text": 3}, 400, "malformed"),
+    ("menu", {"hold_ms": 10001}, 422, "invalid_hold"), ("menu", "writes_disabled", 503, "writes_disabled"),
+    ("missing", {}, 404, "not_found"),
+    ("permission", {"text": None}, 400, "malformed"), ("permission", {"text": "a\nb"}, 422, "one_line"),
+    ("permission", {"text": "   "}, 422, "empty_text"), ("permission", {"text": "x" * 2001}, 422, "text_too_long"),
+    ("permission", {"text": "/compact"}, 422, "confirm_command"),
+    ("permission", {"text": "!ls"}, 422, "confirm_command"),
+    ("prose_yesno", {}, 409, "item_changed"),
+    ("menu_without_r6", {}, 422, "chat_unavailable"), ("permission_without_r8", {"text": "x"}, 422, "chat_unavailable"),
+    ("menu", {"display_digest": "0" * 64}, 409, "item_changed"),
+    ("menu", {"display_digest": "0" * 64, "text": "x"}, 400, "malformed"),  # the via's body comes before the digest
+    ("permission", {"display_digest": "0" * 64, "text": "a\nb"}, 409, "item_changed"),  # the digest before the text
+])
+def test_held_chat_checks(tmp_path, item, change, status, code):
+    ctx, d = setup(tmp_path)
+    card(ctx, PROSE_ID, "yesno", "prose-yesno", {"options": {}}, ALL, ask="Shall I go on?")
+    card(ctx, MENU_WITHOUT_R6, "poll", "menu", MENU_SNAPSHOT, SLICE_1, ask=ASK)
+    card(ctx, PERMISSION_WITHOUT_R8, "yesno", "permission", PERMISSION_SNAPSHOT, SLICE_1, ask=PERMISSION_ASK)
+    item_id = {"menu": MENU_ID, "permission": PERMISSION_ID, "prose_yesno": PROSE_ID, "missing": "qna:00000000000f",
+               "menu_without_r6": MENU_WITHOUT_R6, "permission_without_r8": PERMISSION_WITHOUT_R8}[item]
+    payload = body_for(ctx, MENU_ID if item == "missing" else item_id)
+    if item == "permission":
+        payload["text"] = "Run only the fast tests."
+    if change == "writes_disabled":
+        ctx.cfg.kill_switch_path.write_text("")
+    else:
+        payload.update(change)
+    ((got_status, body),) = calls(ctx, d, (f"/v1/items/{item_id}/chat", payload))
+    assert (got_status, body["error"]["code"]) == (status, code)
+    assert holds(ctx) == [] and get_item(ctx.db, CHAT) is None and messages(ctx) == []
+    if item != "missing":
+        assert get_item(ctx.db, item_id)["state"] == "open"
+    (record,) = records(ctx, "chat")
+    assert (record["verdict"], record["code"]) == ("refused", code)
+
+
+def test_the_device_rate_comes_last_and_a_refused_chat_spends_no_token(tmp_path):
+    ctx, d = setup(tmp_path)
+    for _ in range(5):  # the device's burst of typed operations, spent (§13.9)
+        ctx.switches.take_typed(d, False, CTX_NOW)
+    refused, rated = calls(ctx, d, chat_of(ctx, PERMISSION_ID, text="a\nb"), chat_of(ctx, MENU_ID))
+    assert (refused[1]["error"]["code"], rated[0], rated[1]["error"]["code"]) == ("one_line", 429, "device_rate")
+
+
+def test_a_replay_after_the_item_closed_still_replays(tmp_path):
+    ctx, d = setup(tmp_path)
+    sent = apply(ctx, d, MENU_ID, router=recorded("chat"))
+    assert get_item(ctx.db, MENU_ID)["escapes"]["chat"]["via"] == "conductor"  # the item's escapes are now unheld
+    again, other = calls(ctx, d, (f"/v1/items/{MENU_ID}/chat", sent),
+                         (f"/v1/items/{MENU_ID}/chat", {**sent, "text": "x"}))
+    assert again[0] == 202
+    assert again[1] == {"hold_id": ANY, "due_at": ANY, "op": "chat", "target": MENU_ID, "answer_id": None,
+                        "message_id": MID, "replayed": True, "chat_id": CHAT,
+                        "receipt": {"state": "recorded", "code": None, "text": ANY, "at": ANY}}
+    assert (other[0], other[1]["error"]["code"]) == (422, "idempotency_mismatch")
+    assert len(ctx.programs.launched("router")) == 1
+
+
+def test_a_message_to_the_chat_during_the_hold_is_already_answered(tmp_path):
+    ctx, d = setup(tmp_path)
+    held_chat, message = calls(ctx, d, chat_of(ctx, MENU_ID), (f"/v1/chats/{CHAT}/messages", msg()))
+    assert held_chat[0] == 202
+    status, body = message
+    assert (status, body["error"]["code"], body["winner"]["by"]) == (409, "already_answered", "app")
+    assert (body["winner"]["device_id"], body["winner"]["choice"]) == (d, "4")
+    assert messages(ctx) == []
+
+
+def test_undo_leaves_the_chat_empty_and_out_of_the_stream(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, f"/v1/items/{PERMISSION_ID}/chat", body_for(ctx, PERMISSION_ID, text="Stop."))
+            placed = await r.json()
+            r = await signed(c, "DELETE", f"/v1/holds/{placed['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
+            assert r.status == 200
+            await ctx.holds.tick(CTX_NOW + 4)
+            again = await post(c, d, f"/v1/items/{PERMISSION_ID}/chat", body_for(ctx, PERMISSION_ID, text="Stop."))
+            message = await post(c, d, f"/v1/chats/{CHAT}/messages", msg())
+            return await again.json(), message.status
+    replayed, message_status = run(go())
+    item = get_item(ctx.db, PERMISSION_ID)
+    assert (item["state"], item["stream"] is not None) == ("open", True)
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["stream"], chat["reason"]) == ("done_for_now", None, None)
+    assert replayed["receipt"]["state"] == "cancelled" and ctx.programs.launched("router") == []
+    assert message_status == 202  # the chat takes John's messages once no held Chat holds it
+    assert [m["from"] for m in messages(ctx)] == ["john"]
+
+
+# After the hold: the router, the baseline and the chat (C3.3, C8.8).
+
+def apply(ctx, d, item_id, *, text=None, router=None, state="answered"):
+    """The held Chat on `item_id` with a hold of 0, its router call answered by `router`, and the wait for the item to
+    reach `state`; the body it posted, which a replay posts again."""
+    if router is not None:
+        ctx.programs.router.append(router)
+    path, payload = chat_of(ctx, item_id, text=text, hold_ms=0)
+    ((status, _),) = calls(ctx, d, (path, payload), until_done=lambda: get_item(ctx.db, item_id)["state"] == state)
+    assert status == 202
+    return payload
+
+
+def test_router_chat_recorded_opens_the_chat_on_the_question(tmp_path):
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, MENU_ID, router=recorded("chat"))
+    run(until(lambda: continuations(ctx)))
+    order = [argv[-1] for argv, _ in ctx.programs.calls]
+    assert order == ["identity", "transcript", "router"]  # the baseline is taken before the router writes
+    assert [t["request"] for t in ctx.programs.launched("transcript")] == [{"op": "snapshot", "mode": "continuation"}]
+    payload = ctx.programs.launched("router")[0]
+    assert (payload["op"], payload["text"], payload["body"], payload["message"]) == (
+        "chat", "4", None, f"app:{d}:chat:{MID}")
+    item = get_item(ctx.db, MENU_ID)
+    assert (item["state"], item["reason"]["text"]) == ("answered", "Continued in the chat")
+    (first,) = agent_messages(ctx)
+    assert (first["text"], first["format"], first["at"]) == (ASK, "plain", ts(CTX_NOW))
+    chat = get_item(ctx.db, CHAT)
+    assert chat["chat"]["turn"] == "agent" and chat["stream"] is not None  # the chat opens on the question
+    (row,) = continuations(ctx)
+    assert (row["op"], row["state"], row["message_id"], row["item_id"]) == ("chat", "sent", None, MENU_ID)
+    assert json.loads(row["baseline"]) == {"identity": {"session": WORKER, "tool": "claude", "thread": "t-1"},
+                                           "state": {"cursor": 1}}
+    assert [m["from"] for m in messages(ctx)] == ["agent"]  # no message of John's for a router-chat
+    ctx.programs.polls.append(answered("Strict, then: say why.", "native-1:r2", "native-1:r1"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    assert [m["text"] for m in agent_messages(ctx)] == [ASK, "Strict, then: say why."]
+    assert get_item(ctx.db, CHAT)["chat"]["turn"] == "john"
+    assert answers_receipt(ctx, d)[1]["state"] == "recorded"
+
+
+def test_a_held_chat_opens_its_chat_once_whoever_settles_it_first(tmp_path):
+    # the applier and withdrawal's rule 1, or the settle at a start, may each find the write recorded
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, MENU_ID, router=recorded("chat"))
+    run(until(lambda: continuations(ctx)))
+    baseline = json.loads(continuations(ctx)[0]["baseline"])
+    with txn(ctx.db):
+        dialog.chat_recorded(ctx, get_item(ctx.db, MENU_ID), body_typed=None, baseline=baseline, now=CTX_NOW + 1)
+    assert [m["text"] for m in agent_messages(ctx)] == [ASK] and len(continuations(ctx)) == 1
+
+
+def test_no_then_chat_typed_by_r8_is_sent(tmp_path):
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=True))
+    run(until(lambda: continuations(ctx)))
+    payload = ctx.programs.launched("router")[0]
+    assert (payload["op"], payload["text"], payload["body"]) == ("no-then-chat", "3", TEXT)
+    item = get_item(ctx.db, PERMISSION_ID)
+    assert (item["state"], item["reason"]["text"]) == ("answered", "Answered 3, then chat")
+    (first,) = agent_messages(ctx)
+    assert (first["text"], first["format"]) == (f"{PERMISSION_ASK}\n\n{COMMAND}", "plain")
+    john = john_message(ctx, d)
+    assert (john["from"], john["via"], john["device_id"], john["message_id"], john["text"]) == (
+        "john", "app", d, MID, TEXT)
+    assert (john["delivery"]["state"], john["delivery"]["line"]) == ("sent", "Sent; no reply matched yet")
+    (row,) = continuations(ctx)
+    assert (row["message_id"], row["device_id"]) == (MID, d) and json.loads(row["baseline"])["own_write"] is True
+    assert ctx.programs.agent_deck_sends() == [] and get_item(ctx.db, CHAT)["chat"]["turn"] == "agent"
+    ctx.programs.polls.append(answered("Running the fast tests.", "native-1:r3", "native-1:r2"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    assert john_message(ctx, d)["delivery"]["state"] == "replied"
+    assert answers_receipt(ctx, d) == ("chat", {**answers_receipt(ctx, d)[1], "state": "recorded"})
+
+
+def test_no_then_chat_not_typed_goes_by_the_direct_route(tmp_path):
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=False))
+    run(until(lambda: (john_message(ctx, d) or {}).get("delivery", {}).get("state") == "sent"))
+    ((argv, stdin),) = ctx.programs.agent_deck_sends()
+    assert stdin == TEXT and argv[-1] == WORKER and "--require-input-prompt" in argv
+    assert continuations(ctx) == []  # that send's own baseline and poll carry its reply
+    (row,) = sends(ctx)
+    assert (row["message_id"], row["prompt"], row["state"]) == (MID, TEXT, "sent")
+    assert json.loads(row["baseline"])["own_write"] is True
+    assert [t["request"]["op"] for t in ctx.programs.launched("transcript")] == ["snapshot", "snapshot"]
+    assert ctx.programs.launched("transcript")[1]["request"]["mode"] == "prompt"
+    assert get_item(ctx.db, CHAT)["chat"]["turn"] == "agent"
+
+
+def test_a_baseline_that_cannot_be_had_does_not_stop_the_call(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.programs.identity = RunResult(1, None, 0, "", False)
+    apply(ctx, d, MENU_ID, router=recorded("chat"))
+    assert len(ctx.programs.launched("router")) == 1 and ctx.programs.launched("transcript") == []
+    assert [m["text"] for m in agent_messages(ctx)] == [ASK]
+    assert continuations(ctx) == [] and get_item(ctx.db, CHAT)["chat"]["turn"] == "john"
+
+
+def test_a_held_snapshot_gives_no_baseline(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.programs.snapshot = {"outcome": "held", "reason": "No active request within snapshot window"}
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=True))
+    assert continuations(ctx) == [] and get_item(ctx.db, CHAT)["chat"]["turn"] == "john"
+    assert john_message(ctx, d)["delivery"]["state"] == "sent"
+
+
+@pytest.mark.parametrize("router,state", [
+    ({"handled": True, "status": "refused", "reason": "draft_mismatch", "op": "no-then-chat"}, "open"),
+    ({"handled": True, "status": "unconfirmed", "reason": "draft_mismatch", "op": "no-then-chat"}, "uncertain"),
+    ({"handled": True, "status": "awaiting_confirmation", "reason": None, "op": "no-then-chat"},
+     "awaiting_confirmation"),
+    ({"handled": True, "status": "refused", "reason": "changed", "op": "no-then-chat"}, "refused"),
+])
+def test_draft_mismatch_and_refusals_write_no_message(tmp_path, router, state):
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=router, state=state)
+    assert messages(ctx) == [] and continuations(ctx) == [] and ctx.programs.agent_deck_sends() == []
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["stream"]) == ("done_for_now", None)
+    assert get_item(ctx.db, PERMISSION_ID)["answer"]["text"] == TEXT
+
+
+def test_a_no_then_chat_message_keeps_the_held_chats_receipt(tmp_path):
+    ctx, d = setup(tmp_path)
+    sent = apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=False))
+    run(until(lambda: (john_message(ctx, d) or {}).get("delivery", {}).get("state") == "sent"))
+    ((status, replayed),) = calls(ctx, d, (f"/v1/items/{PERMISSION_ID}/chat", sent))
+    assert (status, replayed["replayed"], replayed["receipt"]["state"]) == (202, True, "recorded")
+    assert john_message(ctx, d)["delivery"]["state"] == "sent"
+    assert answers_receipt(ctx, d)[0] == "chat"
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_no_then_chat_reply_is_not_after_other_input(tmp_path, typed):
+    # an earlier gateway send to the session took its prompt as native-1:r1; the dialog's No, then its interrupt
+    # record (native-1:r2), come before the reply's prompt: the gateway's own write, never other input (C3.3, C2.2)
+    ctx, d = setup(tmp_path)
+    calls(ctx, d, ("/v1/chats", {"session": WORKER}), (f"/v1/chats/{CHAT}/messages", msg(mid=EARLIER_MID)),
+          tick=CTX_NOW + 4)
+    ctx.programs.polls.append(answered("Earlier reply.", "native-1:r1", "native-1:r0"))
+    assert run(match_replies(ctx, CTX_NOW + 10)) == 1
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=typed))
+    run(until(lambda: any(row["state"] == "sent" for row in sends(ctx))))
+    ctx.programs.polls.append(answered("Running the fast tests.", "native-1:r3", "native-1:r2"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    newest = agent_messages(ctx)[-1]
+    assert (newest["text"], newest["after_other_input"]) == ("Running the fast tests.", False)
+    assert json.loads(sends(ctx)[-1]["baseline"])["request_id"] == "native-1:r3"  # it serves the next comparison
+
+
+# Settled from the row, and at a restart (C3.3, C8.8; the coordinator's ruling on Task 8).
+
+def sending_held_chat(ctx, d, item_id, text):
+    """The held Chat on `item_id` accepted, its hold applied and the item `sending`, as its applier leaves it before
+    the router's call returns."""
+    ((status, body),) = calls(ctx, d, chat_of(ctx, item_id, text=text))
+    assert status == 202
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE holds SET state = 'applied' WHERE hold_id = ?", (body["hold_id"],))
+        put_item(ctx.db, _sending(get_item(ctx.db, item_id), new_receipt("sending", None, "Sending", CTX_NOW)),
+                 CTX_NOW, ctx.tag_key)
+
+
+def recorded_row(qid, d, result):
+    return RouterRow(**{**ROWS[qid], "status": "recorded", "reply": f"app:{d}:chat:{MID}", "result": result,
+                        "choice": 3 if qid == PERMISSION_QID else 4})
+
+
+UNCERTAIN = ("held_uncertain", "Held: input may have landed; check the session")
+
+
+@pytest.mark.parametrize("result,delivery", [
+    ("Q:4e7a1c9b0d2f: chose 3 with typed text. The dialog closed.", ("sent", "Sent; no reply matched yet")),
+    ("Q:4e7a1c9b0d2f: chose 3. The dialog closed.", UNCERTAIN),  # a plain No's line, or a copy without F7's words
+    (None, UNCERTAIN),
+])
+def test_a_no_then_chat_settled_from_the_row_takes_the_rows_word(tmp_path, result, delivery):
+    # withdrawal's rule 1 settles the row recorded: typed exactly when the row says so, else held_uncertain, and never
+    # sent by the gateway itself
+    ctx, d = setup(tmp_path)
+    sending_held_chat(ctx, d, PERMISSION_ID, TEXT)
+    sources = FakeSources(now=CTX_NOW + 5, router_rows=[recorded_row(PERMISSION_QID, d, result)],
+                          sessions={s.id: s for s in ctx.catalog.sessions().values()},
+                          hosts={"hera": HostState(True, 0.0, CTX_NOW)})
+    run(Engine(ctx, sources).tick())
+    item = get_item(ctx.db, PERMISSION_ID)
+    assert (item["state"], item["reason"]["text"]) == ("answered", "Answered 3, then chat")
+    john = john_message(ctx, d)
+    assert (john["delivery"]["state"], john["delivery"]["line"], john["delivery"]["resend"]) == (*delivery, False)
+    assert [m["text"] for m in agent_messages(ctx)] == [f"{PERMISSION_ASK}\n\n{COMMAND}"]
+    assert ctx.programs.agent_deck_sends() == [] and continuations(ctx) == []
+    assert answers_receipt(ctx, d) == ("chat", {**answers_receipt(ctx, d)[1], "state": "recorded"})
+    run(Engine(ctx, sources).tick())  # settled once
+    assert len(agent_messages(ctx)) == 1
+
+
+def test_a_held_chat_cut_off_by_a_stop_is_settled_from_its_row_at_the_start(tmp_path):
+    ctx, d = setup(tmp_path)
+    sending_held_chat(ctx, d, PERMISSION_ID, TEXT)
+    ctx.rows[PERMISSION_QID] = recorded_row(PERMISSION_QID, d, "Q:4e7a1c9b0d2f: chose 3 with typed text. The dialog "
+                                                               "closed.")
+    run(startup(ctx))
+    assert get_item(ctx.db, PERMISSION_ID)["state"] == "answered"
+    assert john_message(ctx, d)["delivery"]["state"] == "sent"
+    assert [m["text"] for m in agent_messages(ctx)] == [f"{PERMISSION_ASK}\n\n{COMMAND}"]
+    assert ctx.programs.agent_deck_sends() == [] and ctx.programs.launched("router") == []
+
+
+def test_restart_settles_an_orphaned_no_then_chat_message_held_unsent(tmp_path, monkeypatch, caplog):  # Review Focus 5
+    # a no-then-chat message stored sending with no conductor_sends row, its only row of answers the held Chat's (op
+    # chat, its payload naming no route): the stop came between the router's record and the direct route's send
+    caplog.set_level("INFO", logger="agent_inbox")
+    ctx, d = setup(tmp_path)
+    async def cut_off(*args, **kwargs):
+        return None
+    monkeypatch.setattr(dialog, "send_message", cut_off)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=False))
+    assert john_message(ctx, d)["delivery"]["state"] == "sending" and sends(ctx) == []
+    run(startup(ctx))
+    delivery = john_message(ctx, d)["delivery"]
+    assert (delivery["state"], delivery["line"], delivery["resend"]) == (
+        "held_unsent", "Held: the session changed; nothing sent", True)
+    assert ctx.programs.agent_deck_sends() == []
+    assert "startup.message_unrouted" not in caplog.text
+    assert answers_receipt(ctx, d) == ("chat", {**answers_receipt(ctx, d)[1], "state": "recorded"})
+    (cut,) = [r for r in records(ctx, "conductor-send") if r["code"] == "cut_off"]
+    assert (cut["message_id"], cut["send_op"]) == (MID, "chat")
+
+
+def test_any_other_message_left_sending_with_no_send_stays_not_sent(tmp_path):
+    ctx, d = setup(tmp_path)
+    ((status, body), _) = calls(ctx, d, ("/v1/chats", {"session": WORKER}), (f"/v1/chats/{CHAT}/messages", msg()))
+    assert status == 200
+    message = john_message(ctx, d, OTHER_MID)
+    with txn(ctx.db):
+        put_message(ctx.db, {**message, "delivery": {**message["delivery"], "state": "sending", "hold_id": None}},
+                    CTX_NOW, turn_key(app_event(d, OTHER_MID)), False)
+        ctx.db.execute("UPDATE holds SET state = 'applied'")
+    run(startup(ctx))
+    delivery = john_message(ctx, d, OTHER_MID)["delivery"]
+    assert (delivery["state"], delivery["line"], delivery["resend"]) == ("refused", "Not sent", False)
