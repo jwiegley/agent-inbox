@@ -31,7 +31,7 @@ snapshot leaves out of the files held: TOPIC.md's members and the newest of DECI
 snapshot and is read by no build: the detail reads it, bounded and off the event loop, only when it is asked for, and
 serves it cut at DIGEST_MOST."""
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -120,6 +120,15 @@ def _digest(steward_dir: Path) -> dict | None:
         return None
     text, shortened = cut_bytes(sanitize(read.text), DIGEST_MOST)
     return {"text": text, "at": at, "truncated": shortened or not read.whole}
+
+
+def _shown(session: Session | None) -> Session | None:
+    """A conductor's picked session, when the snapshot lists it: None for no pick and for one that agent-deck lists
+    `archived`, which `sessions` leaves out, so that no Conductor's `session_id` or `chat_id` names a session the
+    snapshot does not hold (M20 of the dashboard's whole-branch review). The pick itself is not made again among the
+    sessions shown: it is the conductor route's own, and a Conductor that named another session than that route
+    types into would point the app at a chat whose sends go elsewhere."""
+    return None if session is None or session.archived else session
 
 
 def _role_of(name: str) -> str | None:
@@ -252,8 +261,9 @@ class FleetCollector:
         by_host = [] if catalog is None else catalog.by_host()
         listed = {} if catalog is None else catalog.sessions()
         # The Conductors: the director and the stewards among the conductors named, each with the listing's session
-        # that agent-deck names its own, picked by the one evidence rule whether or not conductors are enabled.
-        picked = {name: session_of_conductor(listed.values(), name)
+        # that agent-deck names its own, picked by the one evidence rule whether or not conductors are enabled. A pick
+        # that is archived is no session of the snapshot, so its Conductor names none (`_shown`).
+        picked = {name: _shown(session_of_conductor(listed.values(), name))
                   for name in ([] if catalog is None else catalog.conductors()) if _role_of(name) is not None}
         enabled = catalog is not None and catalog.conductors_enabled()
         roles = {session.id: name for name, session in picked.items() if session is not None}
@@ -285,7 +295,7 @@ class FleetCollector:
                 "hosts": host_rows, "sessions": session_rows,
                 "conductors": [self._conductor(name, session if enabled else None, opened, now)
                                for name, session in picked.items()],
-                "topics": [self._topic(channel) for channel in self.mail.channels()]}
+                "topics": [self._topic(channel, picked) for channel in self.mail.channels()]}
 
     def _session(self, session: Session, host: HostState, conductor: str | None, items: list[dict], chats: set[str],
                  now: float) -> dict:
@@ -331,8 +341,9 @@ class FleetCollector:
         `session` is the listing's session that agent-deck names the conductor's
         (`executors.conductor.session_of_conductor`, the one evidence rule by which the conductor route types into
         it), never the one `conductor status` names, so that the fleet never points the app at a chat whose sends
-        would type elsewhere; and none at all while `conductor status` says conductors are not enabled (the residual
-        round's ruling on the conductor-status clause). Its `title` is as the conductor's chat shows it (C1.2,
+        would type elsewhere; none where that pick is archived, since the snapshot leaves such a session out
+        (`_shown`); and none at all while `conductor status` says conductors are not enabled (the residual round's
+        ruling on the conductor-status clause). Its `title` is as the conductor's chat shows it (C1.2,
         `shape_conductor_chat`): a steward under its own name, the director by its session's title, sanitized (§12.2
         item 2), else by its name. Its `host` is its session's, else hera's, whose sessions the conductors are; it is
         `running` while its session is running, waiting or idle, as agent-deck itself judges a conductor's; its chat
@@ -375,12 +386,14 @@ class FleetCollector:
                 "open_questions": [item["id"] for item in opened if item["id"].startswith(prefix)],
                 "purpose": None if purpose is None else cut(sanitize(purpose), PURPOSE_MOST)}
 
-    def _topic(self, channel: Channel) -> dict:
+    def _topic(self, channel: Channel, conductors: Iterable[str]) -> dict:
         """C3.7's Topic of one channel that agent-mail listed, what it printed sanitized. Its `steward` is the first
-        steward, by name, among those whose files are held and whose name is C0.5's `<steward>`, whose TOPIC.md
-        names the channel while its topic is open; None when none does."""
-        steward = next((name for name in sorted(self._stewards)
-                        if STEWARD.fullmatch(name) and self._stewards[name].channel == channel.name), None)
+        steward, by name, among `conductors`, the snapshot's Conductors' names, whose files are held and whose
+        TOPIC.md names the channel while its topic is open; None when none does. So a Topic names no steward that
+        the snapshot has no Conductor for, such as one whose directory was left behind with its topic open, whose
+        detail would answer `not_a_steward` (M27 of the dashboard's whole-branch review)."""
+        steward = next((name for name in sorted(conductors) if STEWARD.fullmatch(name) and name in self._stewards
+                        and self._stewards[name].channel == channel.name), None)
         return {"channel": sanitize(channel.name), "purpose": sanitize(channel.purpose), "posts_7d": channel.posts_7d,
                 "last_post_at": _time(channel.last_post),
                 "subscribers": [sanitize(name) for name in channel.subscribers], "steward": steward}

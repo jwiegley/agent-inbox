@@ -361,12 +361,57 @@ def test_a_time_c0_3_cannot_carry_is_left_out_of_its_row_and_fails_no_build(tmp_
 
 def test_a_topics_steward_is_the_first_by_name_whose_open_topic_it_is(tmp_path):
     ex = example_fleet(tmp_path); ctx = ex.ctx; conductor = ctx.cfg.conductor_dir
+    def named(*names):
+        ex.deck[("conductor", "status")] = {"enabled": True, "conductors": [{"name": name} for name in names]}
+        run(ctx.catalog.refresh_conductors())
     for name in ("fleet-steward", "ares-steward"):
         (conductor / name).mkdir(); (conductor / name / "TOPIC.md").write_text("# +fleet\n")
-    feed(ctx)
+    named("director", "nix-steward", "fleet-steward", "ares-steward"); feed(ctx)
     assert [topic["steward"] for topic in body_of(ctx)["topics"]] == ["ares-steward", "nix-steward"]
     (conductor / "nix-steward" / "steward-state.json").write_text('{"text_version": 1, "closed": true}'); feed(ctx)
     assert [topic["steward"] for topic in body_of(ctx)["topics"]] == ["ares-steward", None]   # a closed topic has none
+
+def test_a_topic_names_no_steward_that_is_no_conductor_of_the_snapshot(tmp_path):   # M27 of the review
+    # a steward's directory left behind with its topic open, which `conductor status` names no more: GET /v1/stewards/{name}
+    # would answer `not_a_steward` for it, so no Topic names it
+    ex = example_fleet(tmp_path); ctx = ex.ctx; conductor = ctx.cfg.conductor_dir
+    def named(*names):
+        ex.deck[("conductor", "status")] = {"enabled": True, "conductors": [{"name": name} for name in names]}
+        run(ctx.catalog.refresh_conductors())
+    def read():
+        body = body_of(ctx)
+        assert all(topic["steward"] is None or topic["steward"] in [c["name"] for c in body["conductors"]] for topic in body["topics"])
+        return [topic["steward"] for topic in body["topics"]]
+    for name in ("fleet-steward", "ares-steward"):
+        (conductor / name).mkdir(); (conductor / name / "TOPIC.md").write_text("# +fleet\n")
+    named("director", "nix-steward", "fleet-steward"); feed(ctx)
+    assert read() == ["fleet-steward", "nix-steward"]                           # ares-steward, first by name, is not named
+    named("director"); assert read() == [None, None]
+    named("director", "nix-steward"); assert read() == [None, "nix-steward"]
+    async def detail():
+        async with client_for(build_app(ctx)) as c:
+            return (await get(ctx, c, d, "/v1/stewards/fleet-steward")).status
+    d = enrol(ctx); assert run(detail()) == 404
+
+def test_a_conductor_names_no_session_that_the_snapshot_leaves_out(tmp_path):    # M20 of the review
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); second = "aaaa0002-1794000002"
+    def read(*rows):
+        ctx.catalog = listed_catalog(ctx, [{"name": "director"}, NIX_ROW], *rows); body = body_of(ctx)
+        listed = [row["id"] for row in body["sessions"]]
+        assert all(c["session_id"] is None or c["session_id"] in listed for c in body["conductors"])
+        director = body["conductors"][0]
+        return (director["session_id"], director["title"], director["running"], director["chat_id"]), {
+            row["id"]: row["role"] for row in body["sessions"] if row["conductor"] == "director"}
+    assert read(director_row()) == (("0d1e2c3f-1793990000", "conductor-director", True, "chat:0d1e2c3f-1793990000"),
+                                    {"0d1e2c3f-1793990000": "director"})
+    archived = {**director_row(), "archived": True}
+    assert read(archived) == ((None, "director", False, None), {})              # its only session archived: not running
+    # An archived session that is not stopped, listed ahead of a live one, is still the pick of the one evidence rule,
+    # where the conductor route would type: the Conductor names neither, and the live one is a conductor's session.
+    assert read(archived, director_row(session_id=second)) == ((None, "director", False, None), {second: "conductor"})
+    # A stopped one, archived or not, is passed over by that rule for the live one.
+    assert read({**archived, "status": "stopped"}, director_row(session_id=second)) == (
+        (second, "conductor-director", True, "chat:" + second), {second: "director"})
 
 def test_a_row_is_the_snapshots_and_none_for_one_not_listed(tmp_path):
     ex = example_fleet(tmp_path); ctx = ex.ctx; now = ctx.clock.now(); body = body_of(ctx)
