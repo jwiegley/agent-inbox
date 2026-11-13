@@ -290,8 +290,10 @@ final class DialogUITests: XCTestCase {
 
     /// M22, Review Focus 5 on the screen: the text typed into a Positron item's open sheet goes when the app leaves the front.
     /// The sheet on the Positron poll closes at background, and is gone once the app is back; opened again, its field is
-    /// empty, since the flow kept the draft in memory only and dropped it.
+    /// empty, since the flow kept the draft in memory only and dropped it. The Mac has no Home button, and its purges, the
+    /// screen's lock and the idle purge among them, are the runbook's (README, rows L4 and L21).
     func testAPositronReplySheetClosesAndForgetsAtBackground() throws {
+        try XCTSkipIf(onTheMac, "the Mac has no Home button: its purges are the runbook's (README, rows L4 and L21)")
         try XCTSkipIf(app.showsColumns, "iPhone only")
         app.row("qna:7d0e4b1c9a2f").tap()
         detailShows("Retry the shard on gpu-7?")
@@ -302,7 +304,9 @@ final class DialogUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 60))
         field.typeText("Shard 7 only.")
         XCTAssertEqual(field.value as? String, "Shard 7 only.")
+        #if !targetEnvironment(macCatalyst)
         XCUIDevice.shared.press(.home)
+        #endif
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 60) || app.wait(for: .runningBackgroundSuspended, timeout: 60))
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60))
