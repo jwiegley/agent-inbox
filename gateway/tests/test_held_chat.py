@@ -886,6 +886,54 @@ def test_a_no_then_chat_with_no_stored_choice_is_settled_at_the_start_by_the_row
     assert "startup.settle_failed" not in caplog.text
 
 
+def asks(ctx):
+    """What the chat serves as its question: its `ask`, its quick replies, and its newest agent message's own `ask`."""
+    chat = get_item(ctx.db, CHAT)
+    return chat["ask"], chat["chat"]["quick_replies"], agent_messages(ctx)[-1]["ask"]
+
+
+TYPED_ROW = "Q:4e7a1c9b0d2f: chose 3 with typed text. The dialog closed."
+
+
+@pytest.mark.parametrize("path", ["typed", "direct", "no_baseline", "row", "start"])
+def test_the_chat_a_no_then_chat_opens_asks_nothing_until_the_session_does(tmp_path, path):
+    # the chat opens on the dialog's question, which John has just refused: no Yes and No under it (C1.2: the chips
+    # are the newest agent message's own ask, and that message has none)
+    ctx, d = setup(tmp_path)
+    if path == "row":
+        sending_held_chat(ctx, d, PERMISSION_ID, TEXT)
+        run(Engine(ctx, FakeSources(now=CTX_NOW + 5, router_rows=[recorded_row(PERMISSION_QID, d, TYPED_ROW)],
+                                    sessions={s.id: s for s in ctx.catalog.sessions().values()},
+                                    hosts={"hera": HostState(True, 0.0, CTX_NOW)})).tick())
+    elif path == "start":
+        sending_held_chat(ctx, d, PERMISSION_ID, TEXT)
+        ctx.rows[PERMISSION_QID] = recorded_row(PERMISSION_QID, d, TYPED_ROW)
+        run(startup(ctx))
+    else:
+        if path == "no_baseline":
+            ctx.programs.snapshot = {"outcome": "held", "reason": "No active request within snapshot window"}
+        apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=path != "direct"))
+        if path == "direct":
+            run(until(lambda: (john_message(ctx, d) or {}).get("delivery", {}).get("state") == "sent"))
+    assert agent_messages(ctx)[-1]["text"].startswith(PERMISSION_ASK)
+    assert asks(ctx) == (None, [], None)
+    run(Engine(ctx, FakeSources(now=CTX_NOW + 9, sessions={s.id: s for s in ctx.catalog.sessions().values()},
+                                hosts={"hera": HostState(True, 0.0, CTX_NOW)})).tick())
+    assert asks(ctx) == (None, [], None)  # and a tick leaves it so
+
+
+def test_the_sessions_next_turn_sets_the_chats_question_and_chips(tmp_path):
+    ctx, d = setup(tmp_path)
+    card(ctx, MENU_ID, "poll", "menu", MENU_SNAPSHOT, ALL, ask="Should I use the strict policy?")
+    apply(ctx, d, MENU_ID, router=recorded("chat"))
+    run(until(lambda: continuations(ctx)))
+    assert asks(ctx) == (None, [], None)  # a menu's question that reads as a yes/no gives no chips either
+    ctx.programs.polls.append(answered("The strict policy is slower.\n\nShall I use it anyway?", "native-1:r2",
+                                       "native-1:r1"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    assert asks(ctx) == ("Shall I use it anyway?", ["Yes", "No"], "Shall I use it anyway?")
+
+
 def test_restart_settles_an_orphaned_no_then_chat_message_held_unsent(tmp_path, monkeypatch, caplog):  # Review Focus 5
     # a no-then-chat message stored sending with no conductor_sends row, its only row of answers the held Chat's (op
     # chat, its payload naming no route): the stop came between the router's record and the direct route's send
