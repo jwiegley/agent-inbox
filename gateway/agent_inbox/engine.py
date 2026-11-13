@@ -352,8 +352,8 @@ class Engine(Withdrawal):
     def _feed_fleet(self, snap: Snapshot) -> None:
         """The tick's snapshot fed to the fleet collector, when the context has one (`fleet.FleetCollector.feed`): its
         stewards' files and its scanner state, from which, with the catalog and the items as the tick left them, the
-        collector builds C3.7's snapshot again (ruling 23 of phase 2B). A failure is logged by its class, and the tick
-        ends as it would."""
+        collector builds C3.7's snapshot again (ruling 23 of phase 2B), at the clock's time as the tick ends, not at
+        the snapshot's, when it began. A failure is logged by its class, and the tick ends as it would."""
         if self.ctx.fleet is None:
             return
         try:
