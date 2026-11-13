@@ -8,6 +8,7 @@ copy lacks R2; and John's message, once it goes `sending`, brings an empty chat 
 Task 5b: Send again (C3.4, CC-20) takes C3.4's checks in their order, holds a new message under `resend_id` with the
 original's text, and sends it by the direct route; and Chat on an item without a hold (C3.3) opens its session's chat,
 unheld, while a held via is `item_changed` and a disabled Chat `chat_unavailable`."""
+import dataclasses
 import json
 
 import pytest
@@ -15,16 +16,18 @@ import pytest
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
 from agent_inbox.copycaps import Capabilities
+from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.launch import LAUNCHER
 from agent_inbox.model import blank_item, blank_message
 from agent_inbox.readers.catalog import Catalog, HostState
+from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.run import RunResult
 from agent_inbox.lifecycle import close
 from agent_inbox.server import startup
 from agent_inbox.shape.escapes import card_escapes
 from agent_inbox.store import get_item, put_item, put_message, txn
-from tests.fakes import FIXTURES
+from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import (client_for, discussion_store_of, enrol, fake_runner, make_ctx, make_discussion_db, run,
                            set_capabilities, signed)
 
@@ -315,6 +318,13 @@ def resend_path(chat_id, mid=ORIGINAL):
     return f"/v1/chats/{chat_id}/messages/{mid}/resend"
 
 
+def spend_typed(ctx, d, left=0):
+    """The device's burst of five typed operations spent but for `left` (§13.9), the original message having taken
+    one of them."""
+    for _ in range(4 - left):
+        ctx.switches.take_typed(d, False, float(NOW))
+
+
 def unreachable(ctx, host):
     hosts = ctx.catalog.hosts()
     ctx.catalog.set_hosts({**hosts, host: HostState(False, NOW - 60, hosts[host].listed_at)})
@@ -325,11 +335,13 @@ def unreachable(ctx, host):
     (f"chat:{REMOTE}", {"resend_id": RESEND.upper(), "hold_ms": 11000}, ("kill",), 400, "malformed"),
     (UNKNOWN_CHAT, {"resend_id": RESEND, "hold_ms": 11000}, ("kill",), 422, "invalid_hold"),
     (UNKNOWN_CHAT, AGAIN, ("kill",), 503, "writes_disabled"),
+    (UNKNOWN_CHAT, AGAIN, ("drift",), 503, "router_drift"),  # the conductor path's pause, before the chat
     (UNKNOWN_CHAT, AGAIN, ("unlist", "unreachable"), 404, "not_found"),
     (f"chat:{REMOTE}", AGAIN, ("done", "unlist"), 409, "already_answered"),
     (f"chat:{REMOTE}", AGAIN, ("sent", "unlist", "unreachable"), 409, "resend_unavailable"),
     (f"chat:{REMOTE}", AGAIN, ("unlist", "unreachable"), 422, "resend_needs_pane"),
-    (f"chat:{REMOTE}", AGAIN, ("unreachable",), 503, "host_unreachable"),
+    (f"chat:{REMOTE}", AGAIN, ("unreachable", "rate"), 503, "host_unreachable"),
+    (f"chat:{REMOTE}", AGAIN, ("rate",), 429, "device_rate"),  # the device's rate comes last (§13.9)
 ])
 def test_send_again_checks_in_order(tmp_path, chat, payload, after, status, code):
     ctx, d = setup(tmp_path)
@@ -343,6 +355,10 @@ def test_send_again_checks_in_order(tmp_path, chat, payload, after, status, code
         unreachable(ctx, "andoria-08")
     if "kill" in after:
         ctx.cfg.kill_switch_path.write_text("")
+    if "drift" in after:
+        ctx.switches.pause_path("conductor", "router_drift", float(NOW))
+    if "rate" in after:
+        spend_typed(ctx, d)
     placed = holds(ctx)
     ((got_status, body),) = calls(ctx, d, (resend_path(chat), payload))
     assert (got_status, body["error"]["code"]) == (status, code)
@@ -389,6 +405,33 @@ def test_send_again_holds_a_new_message_and_sends_it_by_the_direct_route(tmp_pat
     assert tuple(row) == ("resend", RESEND_2, d, again["hold_id"], "sent")
 
 
+def test_send_again_takes_a_typed_operations_token(tmp_path):
+    ctx, d = setup(tmp_path)
+    chat_id = not_sent_original(ctx, d)
+    spend_typed(ctx, d, left=1)  # one token of the burst, which the accepted Send again spends
+    first, other = calls(ctx, d, (resend_path(chat_id), AGAIN), (f"/v1/chats/{chat_id}/messages", msg(mid=RESEND_2)))
+    assert first[0] == 202 and (other[0], other[1]["error"]["code"]) == (429, "device_rate")
+
+
+def test_send_again_replays_whatever_the_chat_is_now_and_binds_its_id_to_its_original(tmp_path):
+    # idempotency comes before the chat's checks (C3.4): a replay answers 202 though a Done for now holds the chat
+    # since, and the same `resend_id` for another message, or for a write that is no Send again, is a mismatch
+    ctx, d = setup(tmp_path)
+    chat_id = not_sent_original(ctx, d)
+    other = "9f3a4b5c-6d7e-4f8a-9b0c-1d2e3f4a5b6c"
+    ((status, first),) = calls(ctx, d, (resend_path(chat_id), AGAIN))
+    assert status == 202 and calls(ctx, d, (f"/v1/chats/{chat_id}/done", {"hold_ms": 10000}))[0][0] == 202
+    assert get_item(ctx.db, chat_id)["state"] == "held"
+    replay, another, message_id = calls(ctx, d, (resend_path(chat_id), AGAIN), (resend_path(chat_id, other), AGAIN),
+                                        (resend_path(chat_id), {"resend_id": ORIGINAL, "hold_ms": 3000}))
+    assert replay == (202, {**first, "replayed": True})
+    assert (another[0], another[1]["error"]["code"]) == (422, "idempotency_mismatch")
+    assert (message_id[0], message_id[1]["error"]["code"]) == (422, "idempotency_mismatch")  # bound to a message
+    assert [(r["verdict"], r.get("replayed"), r.get("code")) for r in records(ctx, "resend")] == [
+        ("accepted", None, None), ("accepted", True, None), ("refused", None, "idempotency_mismatch"),
+        ("refused", None, "idempotency_mismatch")]
+
+
 def test_send_again_on_a_discussion_chat_goes_by_the_direct_route(tmp_path):
     # C3.4: whatever the chat's route; the message takes the direct route's delivery and binds no discussion
     ctx, d = setup(tmp_path)
@@ -412,6 +455,94 @@ def blank_message_of(chat_id, message_id, device_id):
     out = blank_message(chat_id, message_id, "john", ts(NOW))
     out.update(via="app", device_id=device_id, delivery=delivery("held_unsent", None))
     return out
+
+
+# Send again of a discussion turn held before its send, whose message the engine shapes again from R2's row whenever
+# the chat's read moves, and at each start (C3.4: the original's `resend` turns false at acceptance, and back to true
+# only if the hold is undone or dropped).
+
+def held_turn_sources(ctx, d, now, *, status="waiting"):
+    """The engine's sources at `now`: BOUND's discussion with John's turn ORIGINAL held `not-sent` by R2, and the
+    catalog's sessions, BOUND's row in `status`, so that a change of it moves the chat's read."""
+    discussion = Discussion(id=DISC, location="local/ingest-worker-3", identity={"session": BOUND},
+                            context="Which layout?", state="active", thread=None, created=NOW - 3600, request="r1")
+    held = Turn(event=f"app:{d}:{ORIGINAL}", discussion=DISC, body=ORIGINAL_TEXT, state="held", created=NOW - 100,
+                result=None, wait=None, wait_at=None, sent_at=None, hold="not-sent", request=None)
+    sessions = dict(ctx.catalog.sessions())
+    sessions[BOUND] = dataclasses.replace(sessions[BOUND], status=status)
+    return FakeSources(now=now, router_rows=[], discussions=([discussion], [held]), stewards={}, sessions=sessions,
+                       hosts=ctx.catalog.hosts())
+
+
+def held_turn(ctx, d):
+    """An engine that has shaped BOUND's chat with the held turn, which offers Send again; and the chat's id."""
+    engine = Engine(ctx, held_turn_sources(ctx, d, NOW))
+    run(engine.tick())
+    offered = message(ctx, ORIGINAL)["delivery"]
+    assert (offered["state"], offered["line"], offered["resend"]) == (
+        "held_unsent", "Held: the session changed; nothing sent", True)
+    return engine, f"chat:{BOUND}"
+
+
+def reshaped(ctx, d, engine, now, status):
+    """The engine's tick at `now` with BOUND's row moved to `status`, which shapes the chat's messages again."""
+    engine.sources = held_turn_sources(ctx, d, now, status=status)
+    run(engine.tick())
+    return message(ctx, ORIGINAL)["delivery"]
+
+
+def test_send_again_of_a_discussion_turn_is_offered_once_whatever_the_engine_shapes(tmp_path):
+    ctx, d = setup(tmp_path)
+    engine, chat_id = held_turn(ctx, d)
+    ((status, _),) = calls(ctx, d, (resend_path(chat_id), AGAIN))
+    assert status == 202 and message(ctx, ORIGINAL)["delivery"]["resend"] is False
+    # during the hold: the session's row moves, the chat is shaped again, and the original still offers nothing
+    assert reshaped(ctx, d, engine, NOW + 1, "running")["resend"] is False
+    ((status, body),) = calls(ctx, d, (resend_path(chat_id), {"resend_id": RESEND_2, "hold_ms": 3000}), tick=NOW + 4)
+    assert (status, body["error"]["code"]) == (409, "resend_unavailable")
+    assert message(ctx, RESEND)["delivery"]["state"] == "sent"
+    # after the send: again shaped, by this engine and by a fresh one, as at a start
+    assert reshaped(ctx, d, engine, NOW + 6, "waiting")["resend"] is False
+    run(Engine(ctx, held_turn_sources(ctx, d, NOW + 8, status="running")).tick())
+    assert message(ctx, ORIGINAL)["delivery"]["resend"] is False
+    ((status, body),) = calls(ctx, d, (resend_path(chat_id), {"resend_id": RESEND_2, "hold_ms": 0}), tick=NOW + 12)
+    assert (status, body["error"]["code"]) == (409, "resend_unavailable")
+    assert [stdin for _, stdin in agent_deck_sends(ctx)] == [ORIGINAL_TEXT]  # typed once
+
+
+def test_a_stale_offer_is_no_second_send_again(tmp_path):
+    # the stored flag put back by hand, as any writer of the message might: the call's own look at the Send again that
+    # stands refuses it
+    ctx, d = setup(tmp_path)
+    _, chat_id = held_turn(ctx, d)
+    assert calls(ctx, d, (resend_path(chat_id), AGAIN), tick=NOW + 4)[0][0] == 202
+    original = message(ctx, ORIGINAL)
+    with txn(ctx.db):
+        put_message(ctx.db, {**original, "delivery": {**original["delivery"], "resend": True}}, NOW + 5,
+                    f"turn:app:{d}:{ORIGINAL}", False)
+    ((status, body),) = calls(ctx, d, (resend_path(chat_id), {"resend_id": RESEND_2, "hold_ms": 0}), tick=NOW + 8)
+    assert (status, body["error"]["code"]) == (409, "resend_unavailable") and len(agent_deck_sends(ctx)) == 1
+
+
+@pytest.mark.parametrize("ended", ["undo", "restart"])
+def test_send_again_undone_or_dropped_is_offered_again_and_stays_so(tmp_path, ended):
+    ctx, d = setup(tmp_path)
+    engine, chat_id = held_turn(ctx, d)
+    ((_, body),) = calls(ctx, d, (resend_path(chat_id), AGAIN))
+    assert reshaped(ctx, d, engine, NOW + 1, "running")["resend"] is False
+    if ended == "undo":
+        async def undo():
+            async with client_for(build_app(ctx)) as c:
+                r = await signed(c, "DELETE", f"/v1/holds/{body['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
+                assert r.status == 200
+        run(undo())
+    else:
+        run(startup(ctx))
+    assert message(ctx, ORIGINAL)["delivery"]["resend"] is True
+    assert reshaped(ctx, d, engine, NOW + 6, "waiting")["resend"] is True  # and a reshape leaves it offered
+    ((status, _),) = calls(ctx, d, (resend_path(chat_id), {"resend_id": RESEND_2, "hold_ms": 0}), tick=NOW + 8)
+    assert status == 202 and [stdin for _, stdin in agent_deck_sends(ctx)] == [ORIGINAL_TEXT]
+    assert reshaped(ctx, d, engine, NOW + 10, "running")["resend"] is False
 
 
 def test_a_restart_drops_send_again_and_offers_the_original_again(tmp_path):
@@ -500,5 +631,5 @@ def test_chat_on_an_item_of_an_unlisted_session_or_with_a_body_is_refused(tmp_pa
     unlisted, held_body = calls(ctx, d, (f"/v1/items/{UNLISTED_PROSE}/chat", {}),
                                 (f"/v1/items/{PROSE_YESNO_ID}/chat", {"message_id": MID, "text": None}))
     assert (unlisted[0], unlisted[1]["error"]["code"]) == (422, "chat_unavailable")
-    assert (held_body[0], held_body[1]["error"]["code"]) == (400, "malformed")  # the held form is Task 10's
+    assert (held_body[0], held_body[1]["error"]["code"]) == (400, "malformed")  # the held body, without its digest
     assert get_item(ctx.db, f"chat:{WORKER}") is None and get_item(ctx.db, "chat:ffffffff-1794000000") is None

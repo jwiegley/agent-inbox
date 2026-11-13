@@ -63,7 +63,7 @@ from dataclasses import dataclass
 from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import REPLY_KEY, empty, match_replies, session_of_conductor
+from agent_inbox.executors.conductor import REPLY_KEY, empty, match_replies, sent_again, session_of_conductor
 from agent_inbox.executors.discussion import settle_left
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
@@ -801,8 +801,10 @@ class Engine(Withdrawal):
         moved since it last ran: a discussion, a turn, the session's row (but for its activity times, which move with
         every keystroke and which no chat shows), the hosts that the session is absent from (`_absent_from`), or the
         clock while a turn of John's is `received`, whose delivery line counts its age (C11.4) or says that its session
-        stopped (§7.6). A chat that takes an agent's message the store did not hold is noted for withdrawal's rule 5
-        (`_new_agent_messages`)."""
+        stopped (§7.6). A turn held before its send offers Send again by its row alone, so a message of John's that
+        a Send again names, accepted and neither undone nor dropped (`executors.conductor.sent_again`), is stored
+        offering none, however often it is shaped (C3.4). A chat that takes an agent's message the store did not hold
+        is noted for withdrawal's rule 5 (`_new_agent_messages`)."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
         absent = self._absent_from(session_id, snap)
@@ -819,6 +821,9 @@ class Engine(Withdrawal):
         written = self._store(merge(stored, item), stored, snap.now)
         for source_key, message in messages:
             try:
+                if (message["delivery"] or {}).get("resend") and sent_again(self.ctx.db, item["id"],
+                                                                            message["message_id"]):
+                    message = {**message, "delivery": {**message["delivery"], "resend": False}}
                 kept = put_message(self.ctx.db, message, snap.now, source_key, written["positron"])
             except Exception as error:  # one message the store refuses is not the chat's others
                 log_event("message.failed", item=written["id"], error=type(error).__name__.lower())

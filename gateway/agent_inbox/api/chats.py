@@ -51,7 +51,8 @@ body's shape (`resend_id` a lowercase UUID v4, `malformed`; `hold_ms`, `invalid_
 on the `conductor` path (`executors.router.writable_copy`), since Send again goes by the direct route whatever the
 chat's route; idempotency, by the device and `resend_id` over the chat id and the original message's id, a replay
 answering its 202 again; the chat, `not_found`, and one held or being sent, `already_answered`; `resend_unavailable`
-unless the original message's delivery offers `resend`; `resend_needs_pane` for a session that the catalog no longer
+unless the original message's delivery offers `resend` and no Send again of it stands (`executors.conductor.sent_again`:
+one accepted and neither undone nor dropped); `resend_needs_pane` for a session that the catalog no longer
 lists, a context with no catalog listing none; `host_unreachable` while the catalog's last listing of the chat's host
 failed; and last the device's rate. Accepted, in one transaction: its hold, op `resend`, on the chat; the new message,
 John's, stored at once under `resend_id` with the original's text, `in_hold` with the hold, binding no discussion; its
@@ -100,8 +101,8 @@ from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import (apply_typed, open_chat, send_again, send_message, session_chat,
-                                             steward_note)
+from agent_inbox.executors.conductor import (apply_typed, give_back, open_chat, send_again, send_message,
+                                             sent_again, session_chat, steward_note)
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, app_event, delivery, record_delivery,
                                               repark, stored_message, submit_turn, turn_key, unfinished)
 from agent_inbox.executors.router import writable_copy
@@ -447,7 +448,9 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
     the switches, the copy and the `conductor` path's pause (`executors.router.writable_copy`); idempotency, by the
     device and `resend_id`, bound to the chat id and `message_id`, a replay answering C3.1's body again; the chat,
     `not_found`, and one held or being sent, `already_answered` with the winner; the original message,
-    `resend_unavailable` unless its delivery offers Send again, one the chat lacks included; the session,
+    `resend_unavailable` unless its delivery offers Send again, one the chat lacks included, and while a Send again of
+    it stands, held, sent or ended otherwise than by an undo or a drop, whatever the stored flag says
+    (`executors.conductor.sent_again`); the session,
     `resend_needs_pane` while the catalog does not list it; the host, `host_unreachable` (`_check_host`); and last the
     device's rate. Nothing is awaited, so that the checks that read the store and the write see one state of it."""
     resend_id = _uuid(body.get("resend_id"))
@@ -469,7 +472,8 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
     if chat["state"] in _IN_FLIGHT:
         raise _chat_taken(ctx, chat, now)
     original = _original(ctx.db, chat_id, message_id)
-    if original is None or not (original[1]["delivery"] or {}).get("resend"):
+    if (original is None or not (original[1]["delivery"] or {}).get("resend")
+            or sent_again(ctx.db, chat_id, message_id)):
         raise GatewayError("resend_unavailable")
     if ctx.catalog is None or ctx.catalog.session(chat["chat"]["session_id"]) is None:
         raise GatewayError("resend_needs_pane")
@@ -519,9 +523,11 @@ def _offer_again(ctx: Context, key: str, message: dict, offered: bool, positron:
 
 def _resend_dropped(ctx: Context, hold: dict) -> None:
     """The `on_drop` of Send again, in the transaction that ends its hold: the new message settled as a message's
-    drop settles it (`_message_dropped`), and the original, while the chat still holds it, offering Send again once
+    drop settles it (`_message_dropped`), its row of `answers` marked as standing no longer
+    (`executors.conductor.give_back`), and the original, while the chat still holds it, offering Send again once
     more (C3.4). A hold that no Send again placed settles nothing."""
     _message_dropped(ctx, hold)
+    give_back(ctx.db, hold["hold_id"])
     bound = _bound(ctx.db, hold["hold_id"])
     original = None if bound is None else _original(ctx.db, hold["target"],
                                                     json.loads(bound["payload"])["resend_of"])

@@ -195,6 +195,7 @@ _NO_REPLY_LINE = DELIVERY[("held_no_reply", None)]  # "Held: no reply yet; check
 # The baseline's mark of a send that follows the gateway's own write into the session, a No, then chat's (C3.3): its
 # reply is never `after_other_input` (`_after_other_input`). No store migration: the mark rides in the JSON.
 _OWN_WRITE = "own_write"
+_GIVEN_BACK = "given_back"  # the mark, in its row of `answers`, of a Send again whose hold was undone or dropped
 _OWN_WRITE_MARK = {True: {_OWN_WRITE: True}, False: {}}
 # C11.1's line for a write paused on the conductor path, as C11.4's lines print theirs, without a closing period.
 _PAUSED = REFUSALS["router_drift"][1].format(path="conductor").removesuffix(".")
@@ -608,6 +609,30 @@ async def _send_johns(ctx: Context, chat: dict, message: dict, op: str, *, own_w
                 conductor=chat["asker"]["conductor"], host=chat["asker"]["host"], own_write=own_write)
     stored = stored_message(ctx.db, turn_key(app_event(message["device_id"], message["message_id"])))
     return None if stored is None else stored["delivery"]
+
+
+def sent_again(db: sqlite3.Connection, chat_id: str, message_id: str | None) -> bool:
+    """Whether a Send again of the chat's message `message_id` stands (C3.4): a row of `answers`, op `resend`, on the
+    chat names the message as its `resend_of`, and its hold was neither undone nor dropped, which marks the row
+    (`give_back`). While one stands, held, sent or ended any other way, the original offers no Send again, whoever
+    writes the message: the call that would accept a second (`api.chats._resend`), and the engine, which shapes a
+    discussion turn's message again from R2's row, where a turn held before its send always offers it
+    (`engine._register_chat`). Never for no message id."""
+    if message_id is None:
+        return False
+    return db.execute(
+        "SELECT 1 FROM answers WHERE op = 'resend' AND target = ? AND CASE WHEN json_valid(payload) THEN "
+        f"json_extract(payload, '$.resend_of') = ? AND json_extract(payload, '$.{_GIVEN_BACK}') IS NULL END LIMIT 1",
+        (chat_id, message_id)).fetchone() is not None
+
+
+def give_back(db: sqlite3.Connection, hold_id: str) -> None:
+    """In the caller's transaction: the Send again that the hold `hold_id` held marked as ended with no effect, undone
+    or dropped, on its row of `answers`, so that it no longer stands (`sent_again`) and its original offers Send again
+    once more (C3.4). The mark is the row's own, since a hold's row is pruned long before the row of a chat still in
+    the stream."""
+    db.execute(f"UPDATE answers SET payload = json_set(payload, '$.{_GIVEN_BACK}', json('true')) WHERE hold_id = ? AND "
+               "op = 'resend' AND json_valid(payload)", (hold_id,))
 
 
 def _hold_of(db: sqlite3.Connection, message: dict) -> str | None:
