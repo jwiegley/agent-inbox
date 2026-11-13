@@ -6,21 +6,27 @@ whether other work waits, and a deadline with the option it then takes; the tool
 of them for the gateway to read.
 
 read_arguments checks the command line, each text by the record's bounds, and build_record makes
-the record from it. Loading this file runs nothing.
+the record from it. spool_dir says where the records go, and write_record writes one there as the
+file <id>.json. Loading this file runs nothing.
 """
 from __future__ import annotations
 
 # os, subprocess and uuid as modules, and Path by its name: the tests patch them through this module.
+import json
 import os
 import re
 import subprocess
 import unicodedata
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 KEYS = ("v", "id", "at", "tmux_session", "ask", "options", "recommended", "blocking",
         "deadline", "default", "protected", "risky", "time_sensitive")
+SPOOL_ENV = "AGENT_INBOX_DECLARE_DIR"
+MAX_BYTES = 8192
+UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 VALUE_FLAGS = ("--ask", "--option", "--recommended", "--deadline", "--default")
 PLAIN_FLAGS = ("--blocking", "--protected", "--risky", "--time-sensitive")
 LETTERS = "ABCD"
@@ -156,3 +162,63 @@ def build_record(argv: list[str], tmux_session: str, now: datetime | float) -> d
             "blocking": fields["blocking"], "deadline": None if minutes is None else _stamp(at_ms + minutes * 60000),
             "default": fields["default"], "protected": fields["protected"], "risky": fields["risky"],
             "time_sensitive": fields["time_sensitive"]}
+
+
+def spool_dir(env: Mapping[str, str], home: Path) -> Path:
+    """Where the records go (C8.12): env's AGENT_INBOX_DECLARE_DIR, or the spool under home.
+
+    The variable counts when it is set and not empty; it must then be an absolute path, and one
+    that is not raises OSError. No other variable is read.
+    """
+    given = env.get(SPOOL_ENV)
+    if not given:
+        return home / ".local" / "state" / "agent-inbox" / "declarations"
+    if not os.path.isabs(given):
+        raise OSError("%s is not an absolute path" % SPOOL_ENV)
+    return Path(given)
+
+
+def write_record(record: dict, spool: str | os.PathLike) -> Path:
+    """Write record into spool as <id>.json, mode 0600, and return that path (C8.12).
+
+    The file is json.dumps(record, ensure_ascii=False) and a line feed, in UTF-8. It is written
+    whole as .<id>.json.tmp in the spool, synced, and renamed into place. The spool and each
+    missing parent are made with mode 0700, whatever the umask; a directory already there is left
+    as it is. Raises ValueError when the id is no lowercase UUID v4 or a text cannot be UTF-8,
+    Refused when the file would be over MAX_BYTES, and OSError when the spool cannot be made or
+    written. The first two make nothing, and after any of them the spool holds no file of this call.
+    """
+    record_id = record.get("id")
+    if not (isinstance(record_id, str) and re.fullmatch(UUID4, record_id)):
+        raise ValueError("the record's id is no lowercase UUID v4")
+    data = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
+    if len(data) > MAX_BYTES:
+        raise Refused("the record is over 8 KiB")
+
+    spool = Path(spool)
+    missing = []
+    for directory in (spool, *spool.parents):
+        if directory.exists():
+            break
+        missing.append(directory)
+    for directory in reversed(missing):
+        os.mkdir(directory, 0o700)
+        os.chmod(directory, 0o700)
+
+    final = spool / (record_id + ".json")
+    tmp = spool / ("." + record_id + ".json.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+            rest = data
+            while rest:
+                rest = rest[os.write(fd, rest):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, final)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return final
