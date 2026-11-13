@@ -78,7 +78,16 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         var r = FrontRule(desktop: false)
         #expect(r.phase(.inactive) == nil && r.phase(.active) == .cameToFront && r.phase(.inactive) == nil)
         #expect(r.phase(.background) == .leftFront)
+        #expect(r.phase(.active) == .cameToFront && r.phase(.background) == .leftFront)   // a second visit
+        // A launch into the background leaves the front, as every `.background` does.
+        var launch = FrontRule(desktop: false)
+        #expect(launch.phase(.background) == .leftFront)
+        // The iPhone's lock is a background: the screen's lock moves nothing and holds nothing back.
+        var locked = FrontRule(desktop: false)
+        #expect(locked.screenLocked(true) == nil && locked.phase(.active) == .cameToFront)
+        #expect(locked.screenLocked(false) == nil && locked.screenLocked(true) == nil)
         #expect(FrontRule.covered(phase: .inactive, locked: false, desktop: false))
+        #expect(!FrontRule.covered(phase: .active, locked: false, desktop: false))
     }
 
     @Test func anotherAppInFrontCoversNothingOnTheMac() {
@@ -91,12 +100,23 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 
     @Test func aScreenLockLeavesTheFrontAndAnUnlockComesBack() {
         var r = FrontRule(desktop: true)
-        _ = r.phase(.active)
+        #expect(r.phase(.active) == .cameToFront)
         #expect(r.screenLocked(true) == .leftFront && r.screenLocked(true) == nil)
         #expect(FrontRule.covered(phase: .active, locked: true, desktop: true))
+        // While the screen is locked, no phase brings the app to the front.
+        #expect(r.phase(.inactive) == nil && r.phase(.active) == nil)
         #expect(r.screenLocked(false) == .cameToFront)
-        _ = r.phase(.background)
+        #expect(r.phase(.background) == .leftFront)
         #expect(r.screenLocked(true) == nil && r.screenLocked(false) == nil)
+    }
+
+    /// A lock heard before the window's first phase, as the launch replays it, keeps the app out of the front until the
+    /// unlock, which then brings it.
+    @Test func aLockBeforeTheFirstPhaseDefersTheFront() {
+        var r = FrontRule(desktop: true)
+        #expect(r.screenLocked(true) == nil)
+        #expect(r.phase(.active) == nil && r.phase(.inactive) == nil)
+        #expect(r.screenLocked(false) == .cameToFront)
     }
 
     // MARK: The idle purge (§13.13, C1.6)
