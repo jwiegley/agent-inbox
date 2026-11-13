@@ -1191,6 +1191,98 @@ def test_the_sessions_next_turn_sets_the_chats_question_and_chips(tmp_path):
     assert asks(ctx) == ("Shall I use it anyway?", ["Yes", "No"], "Shall I use it anyway?")
 
 
+# A continuation's reply is what the session said after John's write (C3.3, design §7.5): the copy's continuation
+# snapshot keeps the open turn's text so far in its state, and a completed poll gives that text with the follow-up
+# after it. The text the baseline held is cut from the front, before the chat's ask, chips and risk are derived.
+
+BEFORE = ("I'll start by reading the loader. Should I also touch the cache?\n\nThe loader has three entry points; "
+          "the last one runs rm -rf legacy/.\n\nNow I need a decision.")
+FOLLOW_UP = "Understood. Tell me what to clarify."
+
+
+def snapshot_holding(text, cursor=1):
+    return {"outcome": "pending", "state": {"cursor": cursor, "machine": {"content": text}}}
+
+
+@pytest.mark.parametrize("item_id,text", [(MENU_ID, None), (PERMISSION_ID, TEXT)])
+@pytest.mark.parametrize("polls", [0, 2])
+def test_a_continuations_reply_is_what_the_session_said_after_the_write(tmp_path, item_id, text, polls):
+    ctx, d = setup(tmp_path)
+    ctx.programs.snapshot = snapshot_holding(BEFORE)
+    op = "chat" if text is None else "no-then-chat"
+    apply(ctx, d, item_id, text=text, router=recorded(op, **({} if text is None else {"body_typed": True})))
+    run(until(lambda: continuations(ctx)))
+    for n in range(polls):  # polls that land in the reply, their state's content grown past the baseline's
+        ctx.programs.polls.append(snapshot_holding(BEFORE + "\n\nUnderstood.", cursor=2 + n))
+        assert run(match_replies(ctx, CTX_NOW + 10 + n)) == 0
+    ctx.programs.polls.append(answered(f"{BEFORE}\n\n{FOLLOW_UP}", "native-1:r2", "native-1:r1"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    newest = agent_messages(ctx)[-1]
+    assert (newest["text"], newest["ask"]) == (FOLLOW_UP, None)
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["ask"], chat["chat"]["quick_replies"], chat["risk"]["level"]) == (None, [], "routine")
+    assert BEFORE not in json.dumps(messages(ctx))
+
+
+def test_a_continuations_reply_that_asks_gives_the_chat_its_question_from_the_follow_up_alone(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.programs.snapshot = snapshot_holding(BEFORE)
+    apply(ctx, d, MENU_ID, router=recorded("chat"))
+    run(until(lambda: continuations(ctx)))
+    ctx.programs.polls.append(answered(f"{BEFORE}\n\nThe strict policy is slower.\n\nShall I use it anyway?",
+                                       "native-1:r2", "native-1:r1"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    assert asks(ctx) == ("Shall I use it anyway?", ["Yes", "No"], "Shall I use it anyway?")
+    assert agent_messages(ctx)[-1]["text"] == "The strict policy is slower.\n\nShall I use it anyway?"
+
+
+@pytest.mark.parametrize("content", ["Understood. Tell me what to clarify.",  # a reader that replaces the content
+                                     BEFORE[5:] + "\n\nUnderstood."])  # or one that holds another text before it
+def test_a_reply_that_does_not_begin_with_the_baselines_text_is_kept_whole(tmp_path, content):
+    ctx, d = setup(tmp_path)
+    ctx.programs.snapshot = snapshot_holding(BEFORE)
+    apply(ctx, d, MENU_ID, router=recorded("chat"))
+    run(until(lambda: continuations(ctx)))
+    ctx.programs.polls.append(answered(content, "native-1:r2", "native-1:r1"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    assert agent_messages(ctx)[-1]["text"] == content
+
+
+def test_a_session_that_says_nothing_after_the_write_adds_no_message(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.programs.snapshot = snapshot_holding(BEFORE)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=True))
+    run(until(lambda: continuations(ctx)))
+    ctx.programs.polls.append(answered(BEFORE, "native-1:r2", "native-1:r1"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    assert len(agent_messages(ctx)) == 1 and john_message(ctx, d)["delivery"]["state"] == "replied"
+    assert get_item(ctx.db, CHAT)["chat"]["turn"] == "john"
+
+
+def test_a_late_continuations_reply_is_trimmed_too(tmp_path):
+    # held for want of a reply in its hour and polled again (C2.2): the same cut
+    ctx, d = setup(tmp_path)
+    ctx.programs.snapshot = snapshot_holding(BEFORE)
+    apply(ctx, d, MENU_ID, router=recorded("chat"))
+    run(until(lambda: continuations(ctx)))
+    assert run(match_replies(ctx, CTX_NOW + 3700)) == 0 and continuations(ctx)[0]["state"] == "held"
+    ctx.programs.polls.append(answered(f"{BEFORE}\n\n{FOLLOW_UP}", "native-1:r2", "native-1:r1"))
+    ctx.clock.advance(400)
+    assert run(match_replies(ctx, CTX_NOW + 4100)) == 1
+    assert agent_messages(ctx)[-1]["text"] == FOLLOW_UP
+
+
+def test_a_direct_sends_reply_is_never_trimmed(tmp_path):
+    # a send of the direct route names its prompt, and its reply is the turn that answers it: nothing is cut,
+    # whatever its prompt-mode baseline held
+    ctx, d = setup(tmp_path)
+    ctx.programs.snapshot = snapshot_holding("An earlier turn.")
+    calls(ctx, d, ("/v1/chats", {"session": WORKER}), (f"/v1/chats/{CHAT}/messages", msg()), tick=CTX_NOW + 4)
+    ctx.programs.polls.append(answered("An earlier turn.\n\nAnd more.", "native-1:r1", "native-1:r0"))
+    assert run(match_replies(ctx, CTX_NOW + 10)) == 1
+    assert agent_messages(ctx)[-1]["text"] == "An earlier turn.\n\nAnd more."
+
+
 # The applier's own path to a recorded No, then chat that cannot tell whether R8 typed the text (C3.3, C8.8): John's
 # text is never sent by the gateway itself, which would type it into the session a second time.
 

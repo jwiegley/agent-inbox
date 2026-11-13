@@ -198,6 +198,11 @@ _NO_REPLY_LINE = DELIVERY[("held_no_reply", None)]  # "Held: no reply yet; check
 # The baseline's mark of a send that follows the gateway's own write into the session, a No, then chat's (C3.3): its
 # reply is never `after_other_input` (`_after_other_input`). No store migration: the mark rides in the JSON.
 _OWN_WRITE = "own_write"
+# The baseline's own key for what the session's open turn had said when a continuation's baseline was taken, the
+# snapshot's `state.machine.content` (`add_continuation`): kept apart from `state`, which each pending poll replaces
+# with its own, grown, and cut from the front of the completed reply (`_said_after`).
+_SAID_BEFORE = "said_before"
+_TURNS_APART = "\n\n"  # what the copy's reader puts between two assistant messages of one turn (`_add_text`)
 _GIVEN_BACK = "given_back"  # the mark, in its row of `answers`, of a Send again whose hold was undone or dropped
 _OWN_WRITE_MARK = {True: {_OWN_WRITE: True}, False: {}}
 # C11.1's line for a write paused on the conductor path, as C11.4's lines print theirs, without a closing period.
@@ -1021,17 +1026,48 @@ def add_continuation(ctx: Context, *, session_id: str, chat_id: str, item_id: st
     with its `conductor-send` record, and the chat's turn following (the agent's while it waits). Nothing is typed by
     it: `match_replies` polls the row for the session's next completed turn, no prompt named (`_poll`), whose reply
     joins the chat as any send's does. No store migration: the row is told apart by its prompt alone. `own_write` marks
-    the baseline as following the gateway's own write, a No, then chat's text that R8 typed (`_after_other_input`)."""
+    the baseline as following the gateway's own write, a No, then chat's text that R8 typed (`_after_other_input`).
+
+    The menu's or the dialog's turn is still open when the baseline is taken, and the copy's continuation snapshot
+    keeps what that turn has said so far in its state, to which a completed poll appends the rest: the row keeps that
+    text under a key of its own (`_SAID_BEFORE`), so that the reply stored is what the session said after John's
+    write (`_said_after`; design §7.5)."""
     send_id = new_uuid()
     attempt = _Send(session_id, chat_id, "chat", item_id, message_id, device_id, hold_id)
+    kept = {**baseline, **_OWN_WRITE_MARK[own_write], **_said_before(baseline)}
     with txn(ctx.db):
         _insert(ctx.db, send_id, attempt, _CONTINUATION, now)
         ctx.db.execute("UPDATE conductor_sends SET baseline = ? WHERE send_id = ?",
-                       (json.dumps({**baseline, **_OWN_WRITE_MARK[own_write]}, ensure_ascii=False), send_id))
+                       (json.dumps(kept, ensure_ascii=False), send_id))
         _move(ctx.db, send_id, "sent", now)
         _record(ctx, send_id, attempt, "sent", None, now)
         _turn_follows(ctx, chat_id, now)
     return send_id
+
+
+def _said_before(baseline: dict) -> dict:
+    """What a continuation's row keeps, beside its baseline, of the text that the session's open turn had said when
+    the baseline was taken (`_SAID_BEFORE`): the snapshot's `state.machine.content`, where it is a text that says
+    anything; `{}` for a state that holds none, as Codex's and Pi's, whose readers give a turn's last message
+    alone."""
+    machine = baseline["state"].get("machine") if isinstance(baseline.get("state"), dict) else None
+    said = machine.get("content") if isinstance(machine, dict) else None
+    return {_SAID_BEFORE: said} if isinstance(said, str) and said.strip() else {}
+
+
+def _said_after(baseline: dict, content: str) -> tuple[str, dict]:
+    """The reply that a completed poll's `content` is for the row whose baseline is `baseline`, and that baseline
+    without the text it kept for this: for a continuation that kept what its turn had said before John's write
+    (`_SAID_BEFORE`), `content` less that text, cut only where `content` begins with exactly it, and less the
+    reader's separator after it, so that the chat takes what the session said after the write, and its ask, its chips
+    and its risk come from that alone (design §7.5, C3.3). A content that does not begin with the kept text, as
+    from a reader that replaces the content, is the reply whole; so is every send's that names its prompt, whose row
+    keeps no such text."""
+    said = baseline.get(_SAID_BEFORE)
+    rest = {key: value for key, value in baseline.items() if key != _SAID_BEFORE}
+    if not isinstance(said, str) or not content.startswith(said):
+        return content, rest
+    return content[len(said):].removeprefix(_TURNS_APART), rest
 
 
 # Sends cut off before their settle (§7.4, §7.6).
@@ -1156,7 +1192,9 @@ async def _poll(transcripts: Transcripts, row: sqlite3.Row) -> dict:
 
 
 async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int:
-    """What one row's poll `result` makes of the row: 1 when the row turned `replied`, else 0. A pending poll keeps its
+    """What one row's poll `result` makes of the row: 1 when the row turned `replied`, else 0. A completed poll's
+    content is the reply, a continuation's less what its turn had said before John's write (`_said_after`), cut before
+    anything is derived from it. A pending poll keeps its
     state as the row's baseline; one that the launcher failed is made again a minute on; a completed one to a More or a
     Digest whose chat cannot be begun yet, its session naming no conductor (`_first_chat`), waits for it; each of the
     three, an hour after the send, ends the row `held` (`_unmatched`), the last logged as `conductor.no_chat`, once, so
@@ -1175,8 +1213,8 @@ async def _match(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> in
                 if expired:  # keeping the request that the poll gave, for the session's next reply (C2.2)
                     _unmatched(ctx, row, now, baseline=_learned(baseline, result), event="conductor.no_chat")
                 return 0
-        return _replied(ctx, row, sanitize(result["content"]), now, made=made, baseline=_learned(baseline, result),
-                        observed=_observed_request(result))
+        said, kept = _said_after(_learned(baseline, result), result["content"])
+        return _replied(ctx, row, sanitize(said), now, made=made, baseline=kept, observed=_observed_request(result))
     if outcome == "pending" and isinstance(result.get("state"), dict):
         kept = {**_learned(baseline, result), "state": result["state"]}
         if expired:  # held, and polled again from what it kept for a reply that comes later (M22)
@@ -1215,8 +1253,9 @@ async def _late(ctx: Context, row: sqlite3.Row, result: dict, now: float) -> int
             made = await _first_chat(ctx, row["session_id"], now)
             if made is None:
                 return 0
-        replied = {key: value for key, value in _learned(baseline, result).items() if key != _LATE}
-        return _replied(ctx, row, sanitize(result["content"]), now, made=made, baseline=replied,
+        said, kept = _said_after(_learned(baseline, result), result["content"])
+        replied = {key: value for key, value in kept.items() if key != _LATE}
+        return _replied(ctx, row, sanitize(said), now, made=made, baseline=replied,
                         observed=_observed_request(result))
     if outcome == "pending" and isinstance(result.get("state"), dict):
         kept = {**_learned(baseline, result), "state": result["state"]}
