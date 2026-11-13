@@ -91,7 +91,13 @@ written as the executor writes its outcome, with the answer's `steward-answer` r
 A narrow cost stands, which the coordinator accepted (Task 26's review): in the minute in which a steward that had none
 first records its topic's `topic_since`, an answer in flight to a question asked in that minute is closed
 `question_gone` by `asked_again` and the question registered afresh, so that when the steward applies the answer, rule 4
-credits it to the pane on the fresh item."""
+credits it to the pane on the fresh item.
+
+An answer from a notification (C7.3, C7.7) is the pseudo device's write: its executor is handed it with `ha` as its
+device, under which its row of `answers`, its `steward-answer` records and its place in `_SENDING` stand, and with no
+signature, since no request of a device's carried it. The item serves it with no device, so each reading here that
+starts from the item's own answer takes it as a write first (`receipts.as_write`), and an answer applied closes its
+item with C1.5's `Answered {key} from the {via}` (`_applied`)."""
 import json
 import sqlite3
 
@@ -105,11 +111,12 @@ from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import close
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.stewards import Decision, StewardFiles, ready
-from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
+from agent_inbox.receipts import (HA_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
+                                  with_receipt)
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape import escapes
 from agent_inbox.store import get_item, put_item, txn
-from agent_inbox.vocab import RECEIPTS, line, positron_line
+from agent_inbox.vocab import RECEIPTS, VIA_WORDS, line, positron_line
 # Rule 4's reading of a steward's files, taken from its own module so that the last look, the settle and rule 4 read a
 # question's evidence in one order (`question_evidence`).
 from agent_inbox.withdrawal import decision_outcome, question_evidence, reply_receipt, send_reply
@@ -223,15 +230,16 @@ def answer_in_call(ctx: Context, item: dict) -> bool:
     answer = item["answer"]
     if answer is None or item["state"] != "sending":
         return False
-    linked = _linked_send(ctx, answer)
+    linked = _linked_send(ctx, as_write(answer))
     return linked is not None and linked[2]
 
 
 def _linked_send(ctx: Context, answer: dict) -> tuple[sqlite3.Row, str | None, bool] | None:
     """The one reading of an answer's linked send, which `answer_in_call` and `settle_cut_off` share, so that the two
-    never part on whether an answer is in a call: its row of `answers` while it is `sending`, the id of the send that
-    `_link` kept on it, None before one was kept, and whether agent-deck is called for that send in this process now
-    (`executors.conductor.in_call`). None for an answer whose row is not `sending`, or that the store has no row of."""
+    never part on whether an answer is in a call, `answer` as a write names it (`receipts.as_write`): its row of
+    `answers` while it is `sending`, the id of the send that `_link` kept on it, None before one was kept, and whether
+    agent-deck is called for that send in this process now (`executors.conductor.in_call`). None for an answer whose
+    row is not `sending`, or that the store has no row of."""
     row = ctx.db.execute("SELECT state, payload, signature FROM answers WHERE device_id = ? AND answer_id = ? AND "
                          "op = 'answer'", (answer["device_id"], answer["answer_id"])).fetchone()
     if row is None or row["state"] != "sending":
@@ -323,15 +331,17 @@ def _write(ctx: Context, item_id: str, answer: dict, receipt: dict, state: str |
 
 def sent_answer(db: sqlite3.Connection, item: dict) -> tuple[dict, str | None] | None:
     """The app's answer that the steward question `item` holds, once the conductor route has sent it, its row of
-    `answers` reading `sent`: the item's answer with when the send returned (`sent_at`, Unix seconds), the send's id
-    (`send_id`), as `send_steward_answer` kept them, and the state of the send's row of `conductor_sends`
-    (`send_state`: `sent` while its turn runs, `replied` or `held` once it has completed); and the text of the steward's
-    reply to the send, once `executors.conductor.match_replies` has matched one into the steward's chat, else None. None
-    for an item that holds no answer, and for an answer still being sent, or whose send ended otherwise; one whose
-    executor was cut off is `settle_cut_off`'s."""
+    `answers` reading `sent`: the item's answer as a write names it (`receipts.as_write`), under whose device its row
+    stands, the pseudo device for one from a notification, with when the send returned (`sent_at`, Unix seconds), the
+    send's id (`send_id`), as `send_steward_answer` kept them, and the state of the send's row of `conductor_sends`
+    (`send_state`: `sent` while its turn runs, `replied` or `held` once it has completed); and the text of the
+    steward's reply to the send, once `executors.conductor.match_replies` has matched one into the steward's chat, else
+    None. None for an item that holds no answer, and for an answer still being sent, or whose send ended otherwise;
+    one whose executor was cut off is `settle_cut_off`'s."""
     answer = item["answer"]
     if answer is None:
         return None
+    answer = as_write(answer)
     row = db.execute("SELECT state, payload FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'answer'",
                      (answer["device_id"], answer["answer_id"])).fetchone()
     if row is None or row["state"] != "sent":
@@ -364,7 +374,8 @@ def settle_cut_off(ctx: Context, item: dict, files: StewardFiles | None, now: fl
     settles first (`executors.conductor.settle_cut_off`). An answer settled here while its send still waits for the
     session's lock is typed by no one: the conductor route reads it again just before agent-deck is called
     (`_unsettled`)."""
-    answer, db = item["answer"], ctx.db
+    own, db = item["answer"], ctx.db
+    answer = None if own is None else as_write(own)  # as its executor was handed it: the pseudo device's, or its own
     if answer is None or _at_work(ctx, answer):
         return None
     linked = _linked_send(ctx, answer)
@@ -468,11 +479,17 @@ def settle(item: dict, answer: dict, files: StewardFiles, reply: str | None, now
 def _applied(item: dict, answer: dict, decided: Decision | None, now: float, tz: str, reach: dict | None
              ) -> tuple[str, dict, tuple[str, dict] | None]:
     """The answer applied: `✓ Applied`, the item answered, `Answered {key} · {secs} s` counted from the tap, else from
-    the send, and the line that recorded it, when one is known, the answer's decision."""
-    given = answer.get("given_at")
-    begun = answer["sent_at"] if given is None else parse_ts(given)
-    closed = close(item, "answered", "answered", now, tz, key=answer["choice"], secs=max(0, round(now - begun)),
-                   reach=reach)
+    the send, or for a write of the pseudo device's, an answer from a notification, C1.5's `Answered {key} from the
+    {via}`, the iPhone or the Watch by the write's `path`, its via (`receipts.as_write`), as rule 4 credits one
+    (`withdrawal._credited`); and the line that recorded it, when one is known, the answer's decision."""
+    if answer.get("device_id") == HA_DEVICE:
+        closed = close(item, "answered", "answered", now, tz, variant=1, key=answer["choice"],
+                       via=VIA_WORDS.get(answer["path"], answer["path"]), reach=reach)
+    else:
+        given = answer.get("given_at")
+        begun = answer["sent_at"] if given is None else parse_ts(given)
+        closed = close(item, "answered", "answered", now, tz, key=answer["choice"], secs=max(0, round(now - begun)),
+                       reach=reach)
     return _settled(item, closed, line_receipt("applied", None, now, tz), None if decided is None else f"D-{decided.n}")
 
 

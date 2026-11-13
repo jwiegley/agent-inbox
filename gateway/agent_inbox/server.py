@@ -88,6 +88,7 @@ from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.transcripts import Transcripts
+from agent_inbox.receipts import writer_sql
 from agent_inbox.routercopy import STORES, CopyGuard, current
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import compact, get_item, open_store, prune, txn
@@ -397,10 +398,13 @@ def _sending_messages(ctx: Context) -> list[sqlite3.Row]:
     """The row of each message of John's still `sending`, in the order of their last change: its chat, its id, its
     data, and the op and the payload of its row of `answers`, a message's or a Send again's, which names its route (a
     Send again's always `conductor`, C3.4), or the held Chat's whose No, then chat wrote it, which names none, each None
-    when it has none; a row whose data is not JSON passed over (`_json_at`)."""
+    when it has none; a row whose data is not JSON passed over (`_json_at`). The row of `answers` is the one that the
+    store keeps under the message's writer, the pseudo device for a reply from a notification, which serves no device
+    (`receipts.writer_sql`, C7.7)."""
     return ctx.db.execute(
         "SELECT m.chat_id, m.message_id, m.data, a.op, a.payload FROM messages AS m LEFT JOIN answers AS a "
-        f"ON a.device_id = {_json_at('m.data', '$.device_id')} AND a.answer_id = m.message_id "
+        f"ON a.device_id = CASE WHEN json_valid(m.data) THEN {writer_sql('m.data')} END "
+        "AND a.answer_id = m.message_id "
         "AND a.op IN ('message', 'resend', 'chat') "
         f"WHERE {_json_at('m.data', '$.delivery.state')} = 'sending' ORDER BY m.seq").fetchall()
 

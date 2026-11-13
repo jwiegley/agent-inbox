@@ -113,7 +113,7 @@ from agent_inbox.grammar import check_steward_text
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
-from agent_inbox.receipts import new_receipt
+from agent_inbox.receipts import new_receipt, writer_of
 from agent_inbox.sanitize import looks_like_command, outbound, sanitize
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import GatewayError
@@ -443,12 +443,12 @@ def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict
            now: float) -> None:
     """In the caller's transaction: John's `message`, stored under `key`, given the delivery `given`, announced
     withheld for a Positron chat, and for a chat no longer stored, which the gateway can no longer tell (C1.6); its row
-    of `answers`, keyed by the message's own device and id, given it too, with `code` its receipt's; and the chat's
-    `parked` as the turn's end leaves it (`discussion.repark`; the coordinator's ruling on Task 33, in 35c). The one
-    settle of a message that never reached its route: a drop of its hold here, and the start's settle of one still
-    `in_hold` (`server._settle_in_hold`; the coordinator's ruling on Task 40c)."""
+    of `answers`, keyed by the message's writer (`receipts.writer_of`) and its id, given it too, with `code` its
+    receipt's; and the chat's `parked` as the turn's end leaves it (`discussion.repark`; the coordinator's ruling on
+    Task 33, in 35c). The one settle of a message that never reached its route: a drop of its hold here, and the
+    start's settle of one still `in_hold` (`server._settle_in_hold`; the coordinator's ruling on Task 40c)."""
     put_message(ctx.db, {**message, "delivery": given}, now, key, True if chat is None else chat["positron"])
-    record_delivery(ctx.db, message["device_id"], message["message_id"], given, code, now)
+    record_delivery(ctx.db, writer_of(message), message["message_id"], given, code, now)
     if chat is not None:
         repark(ctx, chat["id"], now)
 

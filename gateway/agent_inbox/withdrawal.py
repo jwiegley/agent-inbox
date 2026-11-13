@@ -40,7 +40,7 @@ from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import PassResult, host_of, location_clean
 from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles, parse_receipt
-from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt
+from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt, writer_of
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.chats import BINDABLE
 from agent_inbox.shape.risk import norm_label
@@ -130,15 +130,16 @@ class Withdrawal:
         """`item` in `state` for the reason `code` (`lifecycle.close`, with this tick's reach, `_reach`), written, and
         told to the listeners with `winner` when it left `open`, `held` or `sending`. `receipt`, when one is given, is
         the receipt of the item's answer, given it by the shared helpers (`receipts`) in the item's own transaction: on
-        the answer's row of `answers`, as the answer call's replay returns it (C3.1), and on the item while the item
-        holds that answer, with `decision`, when one is given, as the answer's `D-<n>`. `then`, when given, is called
-        with the item as written, in the same transaction."""
+        the answer's row of `answers`, as the answer call's replay returns it (C3.1), the row that the store keeps
+        under the answer's writer, the pseudo device for one from a notification (`receipts.writer_of`), and on the
+        item while the item holds that answer, with `decision`, when one is given, as the answer's `D-<n>`. `then`,
+        when given, is called with the item as written, in the same transaction."""
         closed = close(item, state, code, now, self.ctx.cfg.tz, variant=variant, reach=self._reach(item), **args)
         answer = item["answer"]
         with txn(self.ctx.db):
             if receipt is not None and answer is not None:
-                record_receipt(self.ctx.db, answer["device_id"], answer["answer_id"], receipt)
-                closed = with_receipt(closed, answer["device_id"], answer["answer_id"], receipt)
+                record_receipt(self.ctx.db, writer_of(answer), answer["answer_id"], receipt)
+                closed = with_receipt(closed, writer_of(answer), answer["answer_id"], receipt)
                 if decision is not None and closed["answer"] is not None:
                     closed["answer"]["decision"] = decision
             written = self._store(closed, item, now)
@@ -203,7 +204,7 @@ class Withdrawal:
         answer = item["answer"] or {}
         if (answer.get("path") != "chat" or winner is None
                 or not holds_answer(item, winner.get("device_id"), winner.get("answer_id"))
-                or call_age(self.ctx, answer.get("device_id"), answer.get("answer_id")) is not None):
+                or call_age(self.ctx, writer_of(answer), answer.get("answer_id")) is not None):
             return None
         from agent_inbox.api.dialog import chat_recorded  # the web layer's, which imports this module
         typed = None if answer.get("text") is None else body_typed_of_row(row)
@@ -232,7 +233,8 @@ class Withdrawal:
         first; `uncertain` once `unconfirmed`; `awaiting_confirmation` while the row is, until 120 s after the engine
         first saw it so, and `uncertain` then; and `uncertain` once `submitting` has lasted 90 s, counted while the
         item is sending from the start of this process's call of R1 for its own answer, while one is in flight
-        (`executors.router.call_age`, on the monotonic clock; M44 of the whole-branch review), else from the item's
+        (`executors.router.call_age`, on the monotonic clock, under the answer's writer, `receipts.writer_of`; M44 of
+        the whole-branch review), else from the item's
         entry into `sending` (its latest event), and else from the first tick that saw the row submitting, never from
         the row's `created` (P-F3). When the reply names the item's own answer, that answer takes the receipt of the
         same reading (C11.2), as it would from the executor, so the strip follows the row (§12.4 A step 7); but while
@@ -290,7 +292,7 @@ class Withdrawal:
             called_at = first
             if row.status == "submitting" and item["state"] == "sending":
                 own = item["answer"] or {}
-                age = call_age(self.ctx, own.get("device_id"), own.get("answer_id"))
+                age = call_age(self.ctx, writer_of(own), own.get("answer_id"))
                 entered = written_at(self.ctx.db, item) if age is None else snap.now - age
                 called_at = first if entered is None else entered
             settled = settle_from_row(row, snap.now, called_at, launcher_dead=False)  # rule 1 reads no row still open
@@ -420,14 +422,15 @@ class Withdrawal:
         """The `not-applied` notice of a steward's default, named by `winner`, that closes a question whose answer of
         the app's was typed, or may have been, its receipt `sent` or `uncertain`, when the default is stamped after the
         send, as the settle raises it from `sending` (the coordinator's ruling on Task 35, C2, in 35c); None otherwise.
-        The send's time is when it returned, as the answer's row of `answers` keeps it, else, for a send that never
-        returned, the time of its receipt, after which the default was surely stamped after the send."""
+        The send's time is when it returned, as the answer's row of `answers` keeps it, under the answer's writer
+        (`receipts.writer_of`), else, for a send that never returned, the time of its receipt, after which the default
+        was surely stamped after the send."""
         answer = item["answer"]
         if (winner is None or winner["by"] != "steward-default" or answer is None
                 or (answer.get("receipt") or {}).get("state") not in _TYPED_RECEIPTS):
             return None
         row = self.ctx.db.execute("SELECT payload FROM answers WHERE device_id = ? AND answer_id = ?",
-                                  (answer["device_id"], answer["answer_id"])).fetchone()
+                                  (writer_of(answer), answer["answer_id"])).fetchone()
         returned = None if row is None else json.loads(row["payload"]).get("sent_at")
         sent_at = parse_ts(answer["receipt"]["at"] if returned is None else returned)
         if parse_ts(winner["at"]) <= sent_at:
@@ -844,12 +847,14 @@ def question_evidence(item: dict, files: StewardFiles, now: float) -> tuple[str,
 def _credited(answer: dict, line: Decision, now: float) -> tuple[str, str, dict, int, dict, tuple[str, dict]]:
     """Rule 4's outcome, as `steward_outcome` gives it, of the app's own answer `answer`, typed, that John's `line`
     for its letter records: the item `answered`, credited to the answer itself, its winner the app's, by its device
-    and its answer id, at the line's stamp; its reason the letter and the seconds from the tap to `now`, or for a
-    notification's answer the iPhone or the Watch, as rule 1 credits a recorded answer (`_answered`); and the line's
-    `D-<n>`, which `_steward_evidence` gives the answer beside its `applied` receipt."""
-    winner = {"by": answer.get("by") or "app", "device_id": answer.get("device_id"), "via": answer.get("via"),
+    and its answer id, at the line's stamp, or for a notification's answer `by` `ha` with no device, as C3.1 serves
+    one and as a router row's winner names it, whatever its write's device; its reason the letter and the seconds
+    from the tap to `now`, or for a notification's answer the iPhone or the Watch, as rule 1 credits a recorded answer
+    (`_answered`); and the line's `D-<n>`, which `_steward_evidence` gives the answer beside its `applied` receipt."""
+    by = answer.get("by") or "app"
+    winner = {"by": by, "device_id": None if by == "ha" else answer.get("device_id"), "via": answer.get("via"),
               "choice": line.letter, "at": ts(line.at), "answer_id": answer.get("answer_id")}
-    if winner["by"] == "ha":
+    if by == "ha":
         variant, args = 1, {"key": line.letter, "via": VIA_WORDS.get(answer.get("via"), answer.get("via"))}
     else:
         given = answer.get("given_at")
@@ -920,10 +925,11 @@ def send_reply(db: sqlite3.Connection, send_id: str) -> tuple[str | None, str | 
 def _own_hold_pending(db: sqlite3.Connection, item: dict) -> bool:
     """Whether the hold of the answer that `item` holds is still pending: the answer's row of `answers` still `held`,
     or the hold that the item's answer, or else that row, names still `held` in `holds`; read in the caller's
-    transaction. False once the hold is applied, dropped or cancelled, whatever later write holds the item."""
+    transaction. False once the hold is applied, dropped or cancelled, whatever later write holds the item, and for an
+    answer from a notification, whose row, the pseudo device's (`receipts.writer_of`), never has a hold (C7.7)."""
     answer = item["answer"] or {}
     row = db.execute("SELECT hold_id, state FROM answers WHERE device_id = ? AND answer_id = ?",
-                     (answer.get("device_id"), answer.get("answer_id"))).fetchone()
+                     (writer_of(answer), answer.get("answer_id"))).fetchone()
     if row is not None and row["state"] == "held":
         return True
     hold_id = answer.get("hold_id") or (None if row is None else row["hold_id"])
@@ -933,13 +939,14 @@ def _own_hold_pending(db: sqlite3.Connection, item: dict) -> bool:
 
 def _closed_by_reply(db: sqlite3.Connection, item: dict) -> str | None:
     """The decision `D-<n>` that S2's `closed <q-id> D-<n>, nothing applied` names in the steward's reply to the send
-    of the app's answer that the steward question `item` holds (`reply_receipt`), read in the caller's transaction;
-    None for none, an answer with no send, and a reply not matched yet."""
+    of the app's answer that the steward question `item` holds (`reply_receipt`), its send named by the answer's row
+    of `answers`, under its writer (`receipts.writer_of`), read in the caller's transaction; None for none, an answer
+    with no send, and a reply not matched yet."""
     answer = item["answer"]
     if answer is None:
         return None
     row = db.execute("SELECT payload FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'answer'",
-                     (answer["device_id"], answer["answer_id"])).fetchone()
+                     (writer_of(answer), answer["answer_id"])).fetchone()
     send_id = None if row is None else json.loads(row["payload"]).get("send_id")
     found = None if send_id is None else reply_receipt(send_reply(db, send_id)[1], item["native"]["q_id"])
     return found[3] if found is not None and found[0] == "closed" else None

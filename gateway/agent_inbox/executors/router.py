@@ -72,10 +72,11 @@ from agent_inbox.logrule import log_event
 from agent_inbox.pairing import roster
 from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_row, winner_of
 from agent_inbox.readers.run import RunResult
-from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
+from agent_inbox.receipts import (HA_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
+                                  with_receipt)
 from agent_inbox.shape import escapes
 from agent_inbox.store import get_item, put_item, txn
-from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, SENDING_LINE, GatewayError, already_answered_line
+from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, SENDING_LINE, VIA_WORDS, GatewayError, already_answered_line
 
 R1_TIMEOUT_S = 90.0  # C8.2: R1 is given as long as the bridge gives the router (bridge.py:2552-2558)
 PUBLISHING_POLL_S = 5.0  # C8.2: while the scanner posts the card, its row is read this often
@@ -256,7 +257,9 @@ def body_typed_of_row(row: RouterRow) -> bool | None:
 
 def reply_of(device_id: str, path: str, answer_id: str) -> str:
     """The reply that names the app's answer `answer_id`, given on `device_id` by `path`: C8.2's `message`,
-    `app:<device>:<path>:<answer_id>`, with which R1 claims the answer's row before it presses any key."""
+    `app:<device>:<path>:<answer_id>`, with which R1 claims the answer's row before it presses any key. An answer from
+    a notification, as its write names it, the pseudo device and its via (`receipts.as_write`), is
+    `app:ha:<via>:<answer_id>`."""
     return f"app:{device_id}:{path}:{answer_id}"
 
 
@@ -675,8 +678,10 @@ def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str, rea
     answer's path's (`answered_reason`, C8.8), the answer the item's own while it holds this one, else the write's
     path and body: a Reply's `Answered (text)`, a held Chat's `Continued in the chat` or `Answered {key}, then chat`,
     and an answer's `Answered {key} · {secs} s`, counted from the tap (`given_at`) while the item holds this answer,
-    else from the item's `since`; `reach` is `lifecycle.close`'s, for the escapes of an item answered; an answer that
-    the item holds with no `choice` takes the write's, the row's number. A draft that did
+    else from the item's `since`, or for a write of the pseudo device's, an answer from a notification, C1.5's
+    `Answered {key} from the {via}`, the iPhone or the Watch by the write's `path`, its via (`receipts.as_write`), as
+    rule 1 credits a recorded one (`withdrawal._answered`); `reach` is `lifecycle.close`'s, for the escapes of an item
+    answered; an answer that the item holds with no `choice` takes the write's, the row's number. A draft that did
     not verify puts the item back `open` in its run, with no reason, its row `pending` again (C8.8). Any other state
     closes the item with the outcome's own reason, `question_gone` for an `expired` write, else the state's. A
     `label_mismatch`
@@ -686,7 +691,9 @@ def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str, rea
         held = holds_answer(item, answer["device_id"], answer["answer_id"])
         own = item["answer"] if held else {"path": answer.get("path"), "text": answer.get("body")}
         code, variant, args = answered_reason({**item, "answer": own}, answer["choice"])
-        if code == "answered":
+        if code == "answered" and answer["device_id"] == HA_DEVICE:
+            variant, args = 1, {**args, "via": VIA_WORDS.get(answer["path"], answer["path"])}
+        elif code == "answered":
             tapped = held and item["answer"].get("given_at")
             given = parse_ts(item["answer"]["given_at"] if tapped else item["since"])
             args = {**args, "secs": max(0, round(now - given))}
@@ -777,14 +784,16 @@ def _heard(call: Call) -> _Reply:
 def _cut_off_answer(item: dict, row: RouterRow | None) -> tuple[dict, str | None]:
     """The answer of the app's whose call the stop cut off for the card `item`, as `_write` and `_moved` take one, and
     the reply with which R1 claims the row for it (`reply_of`, C8.2's `message`): the item's own, as its applier left
-    it, one stored with no `choice` taking the option that the row keyed under that reply, as rule 1 reads it. A card
-    that holds none, which no applier leaves, since only an answer of the app's takes a card `sending`
-    (C1.4), has no answer to settle: its device and its id are None, so that no receipt is written, its choice is the
-    option that the row keyed, and its reply is the row's own reply of the app's, if it has one, so that the item
-    follows the row as rule 1 reads an answer of the app's."""
+    it and as an executor takes a write (`receipts.as_write`), so that one from a notification is found under the
+    pseudo device, by its `app:ha:<via>:<answer_id>` reply; one stored with no `choice` takes the option that the row
+    keyed under that reply, as rule 1 reads it. A card that holds none, which no applier leaves, since only an answer
+    of the app's takes a card `sending` (C1.4), has no answer to settle: its device and its id are None, so that no
+    receipt is written, its choice is the option that the row keyed, and its reply is the row's own reply of the
+    app's, if it has one, so that the item follows the row as rule 1 reads an answer of the app's."""
     own = item["answer"]
     choice = None if row is None or row.choice is None else str(row.choice)
     if own is not None:
+        own = as_write(own)
         mine = reply_of(own["device_id"], own["path"], own["answer_id"])
         if own.get("choice") is None and row is not None and row.reply == mine:
             own = {**own, "choice": choice}

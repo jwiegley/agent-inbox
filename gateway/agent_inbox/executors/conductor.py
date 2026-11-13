@@ -131,8 +131,8 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.config import Config
 from agent_inbox.context import Context
-from agent_inbox.executors.discussion import (NOT_SENT_LINE, app_event, delivery, record_delivery, still_parked,
-                                              stored_message, turn_key)
+from agent_inbox.executors.discussion import (NOT_SENT_LINE, delivery, event_of, record_delivery, still_parked,
+                                              stored_message, turn_key, write_event)
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.ids import STEWARD, new_uuid
 from agent_inbox.launch import call_launcher, development_env
@@ -144,6 +144,7 @@ from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, TIMEOUT_S, Transcripts
+from agent_inbox.receipts import writer_of
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
                                      shape_conductor_chat, shape_session_chat)
@@ -255,7 +256,9 @@ class _Send:
     John's that no send was made for, its chat no longer stored (`settle_cut_off_message`). `conductor` is the
     conductor that the chat or the call was accepted for, None for a session of no conductor's, and `host` the host,
     which the row read again under the lock must still name (`_still_its`); a cut-off send's settle, which types
-    nothing, reads neither."""
+    nothing, reads neither. `device_id` is the device that the store keeps the send's write under, the pseudo device
+    for an answer or a reply from a notification (`receipts.writer_of`, C7.7), and with `message_id` it names John's
+    message that the send carries (`discussion.write_event`)."""
     session_id: str | None
     chat_id: str
     op: str
@@ -583,7 +586,7 @@ def _divider_at(ctx: Context, attempt: _Send) -> str | None:
     for a send that carries none, whose divider is drawn at the send."""
     if attempt.message_id is None or attempt.device_id is None:
         return None
-    message = stored_message(ctx.db, turn_key(app_event(attempt.device_id, attempt.message_id)))
+    message = stored_message(ctx.db, turn_key(write_event(ctx.db, attempt.device_id, attempt.message_id)))
     return None if message is None else ts(parse_ts(message["at"]) - _BEFORE_S)
 
 
@@ -611,16 +614,17 @@ async def send_again(ctx: Context, chat: dict, message: dict) -> dict | None:
 async def _send_johns(ctx: Context, chat: dict, message: dict, op: str, *, own_write: bool = False) -> dict | None:
     """John's `message` sent once for his write `op`, `message` or `resend`, into the session of `chat` on the host and
     for the conductor, if any, that the chat names, under the hold that its row of `answers` names, and its delivery as
-    the send left it, None for a message no longer stored. The conductor that the chat was accepted for is read by
+    the send left it, None for a message no longer stored. The send is the message's writer's, the pseudo device's for a
+    reply from a notification (`receipts.writer_of`). The conductor that the chat was accepted for is read by
     the one evidence rule (`conductor_name_of`): a chat on hera whose asker names one, since a chat's asker keeps
     whatever name its session's row carried, a remote's row and an empty name among them, and a remote's session, or
     one named by no text, is no conductor's for the check under the lock (`_still_its`)."""
     asker = chat["asker"]
     conductor = (asker["conductor"] or None) if asker["host"] == HERA else None
     await _send(ctx, chat["chat"]["session_id"], message["text"], chat_id=chat["id"], op=op, item_id=None,
-                message_id=message["message_id"], device_id=message["device_id"], hold_id=_hold_of(ctx.db, message),
+                message_id=message["message_id"], device_id=writer_of(message), hold_id=_hold_of(ctx.db, message),
                 conductor=conductor, host=asker["host"], own_write=own_write)
-    stored = stored_message(ctx.db, turn_key(app_event(message["device_id"], message["message_id"])))
+    stored = stored_message(ctx.db, turn_key(event_of(ctx.db, message)))
     return None if stored is None else stored["delivery"]
 
 
@@ -659,9 +663,10 @@ def _hold_of(db: sqlite3.Connection, message: dict) -> str | None:
 
 def _johns_write(db: sqlite3.Connection, message: dict) -> sqlite3.Row | None:
     """The row of `answers` of John's write that carries `message`, a message's or a Send again's, or the held Chat's
-    whose No, then chat wrote it (C3.3), with its `op` and its `hold_id`; None for none."""
+    whose No, then chat wrote it (C3.3), with its `op` and its `hold_id`, under the message's writer
+    (`receipts.writer_of`); None for none."""
     return db.execute("SELECT op, hold_id FROM answers WHERE device_id = ? AND answer_id = ? AND op IN ('message', "
-                      "'resend', 'chat')", (message["device_id"], message["message_id"])).fetchone()
+                      "'resend', 'chat')", (writer_of(message), message["message_id"])).fetchone()
 
 
 def _rides_held_chat(db: sqlite3.Connection, device_id: str, message_id: str) -> bool:
@@ -679,23 +684,24 @@ def settle_cut_off_message(ctx: Context, chat_id: str, message: dict, now: float
     anything is awaited, so that only a crash leaves it, and agent-deck was never called for it: it is settled as
     `_cut_off` settles a send cut off before its baseline, in one transaction (`_ended`): `refused`, `not_sent`, `Not
     sent`, on the message and its row of `answers`, the chat's turn and its `parked` following, and the
-    `conductor-send` record, its code `cut_off`, naming the write's op, its hold and the device and no send. A No, then
-    chat's, whose row of `answers` is the held Chat's (op `chat`), is held with Send again, `held_unsent`, `Held: the
-    session changed; nothing sent`, on the message alone, since the dialog it answered has closed and John's text was
-    never typed (C3.3). A message no longer `sending` is left as it is."""
-    key = turn_key(app_event(message["device_id"], message["message_id"]))
+    `conductor-send` record, its code `cut_off`, naming the write's op, its hold and the device, the message's writer
+    (`receipts.writer_of`), and no send. A No, then chat's, whose row of `answers` is the held Chat's (op `chat`), is
+    held with Send again, `held_unsent`, `Held: the session changed; nothing sent`, on the message alone, since the
+    dialog it answered has closed and John's text was never typed (C3.3). A message no longer `sending` is left as it
+    is."""
+    key, writer = turn_key(event_of(ctx.db, message)), writer_of(message)
     db = ctx.db
     with txn(db):
         stored = stored_message(db, key)
         named = db.execute("SELECT 1 FROM conductor_sends WHERE message_id = ? AND device_id = ? LIMIT 1",
-                           (message["message_id"], message["device_id"])).fetchone()
+                           (message["message_id"], writer)).fetchone()
         if stored is None or (stored["delivery"] or {}).get("state") != "sending" or named is not None:
             return False
         chat = get_item(db, chat_id)
         session_id = None if chat is None or chat["chat"] is None else chat["chat"]["session_id"]
         bound = _johns_write(db, message)
         op, hold_id = ("message", None) if bound is None else (bound["op"], bound["hold_id"])
-        attempt = _Send(session_id, chat_id, op, None, message["message_id"], message["device_id"], hold_id)
+        attempt = _Send(session_id, chat_id, op, None, message["message_id"], writer, hold_id)
         code = "session_changed" if op == "chat" else "not_sent"  # a No, then chat's: held with Send again
         _ended(ctx, None, attempt, "refused", code, now, recorded="cut_off")
     log_event("conductor.cut_off", chat=chat_id, message=message["message_id"], op=op, state="refused")
@@ -734,7 +740,7 @@ def _johns_outcome(ctx: Context, attempt: _Send, state: str, code: str | None, n
     if attempt.message_id is None or attempt.device_id is None:
         return
     given, kept = delivery_of(state, code, now, ctx.cfg.tz, remote_unproven=remote_unproven)
-    key = turn_key(app_event(attempt.device_id, attempt.message_id))
+    key = turn_key(write_event(ctx.db, attempt.device_id, attempt.message_id))
     stored = stored_message(ctx.db, key)
     if stored is not None and (stored["delivery"] or {}).get("state") != "sending":
         log_event("conductor.settled_elsewhere", chat=attempt.chat_id, message=attempt.message_id)
@@ -1395,8 +1401,8 @@ def _awaiting(db: sqlite3.Connection, send_id: str) -> bool:
 
 def _johns_delivery(ctx: Context, row: sqlite3.Row, state: str, line: str | None, now: float, positron: bool) -> None:
     """In the caller's transaction: John's message that the row carried, if any, in `state` with `line`, its send's time
-    kept and, once replied, the reply's; on the message and on its row of `answers`, unless that row is a held Chat's,
-    whose receipt it keeps (`_rides_held_chat`)."""
+    kept and, once replied, the reply's; on the message and on its row of `answers`, the message's writer's
+    (`receipts.writer_of`), unless that row is a held Chat's, whose receipt it keeps (`_rides_held_chat`)."""
     if row["message_id"] is None:
         return
     found = ctx.db.execute("SELECT source_key, data FROM messages WHERE chat_id = ? AND message_id = ?",
@@ -1407,8 +1413,8 @@ def _johns_delivery(ctx: Context, row: sqlite3.Row, state: str, line: str | None
     given = {**delivery(state, line), "sent_at": (message["delivery"] or {}).get("sent_at"),
              "replied_at": ts(now) if state == "replied" else None}
     put_message(ctx.db, {**message, "delivery": given}, now, found["source_key"], positron)
-    if not _rides_held_chat(ctx.db, message["device_id"], message["message_id"]):
-        record_delivery(ctx.db, message["device_id"], message["message_id"], given, None, now)
+    if not _rides_held_chat(ctx.db, writer_of(message), message["message_id"]):
+        record_delivery(ctx.db, writer_of(message), message["message_id"], given, None, now)
 
 
 def _with_reply(chat: dict, reply: dict | None, turn: str, *, bring_back: bool) -> dict:

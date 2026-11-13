@@ -4,7 +4,12 @@ it, by the one set of helpers that every writer of a receipt uses, the holds (`h
 asked again closes, each through `Withdrawal._close`), so that the answers row and the item never take it in two ways.
 A receipt goes on the answer's row of `answers`, which the answer call's replay returns (C3.1), and on the `answer` of
 the item while the item still holds that answer, the one its device gave under its id (a form's next tab may hold a
-later one). Both writes belong in the caller's transaction."""
+later one). Both writes belong in the caller's transaction.
+
+An answer and a message from a notification serve no device (C1.2, C2.2), and the store keeps their writes under the
+pseudo device (C7.7): `writer_of` names the device that a served answer's or message's row of `answers`, its audit
+records and its call in flight are keyed by, and `as_write` gives an item's own answer as the executors take a write,
+so that a settle that starts from what an item serves finds what the executor wrote."""
 import copy
 import json
 import sqlite3
@@ -30,17 +35,46 @@ def line_receipt(state: str, code: str | None, now: float, tz: str, **args: obje
     return new_receipt(state, code, line(RECEIPTS[(state, code)], tz, **args), now)
 
 
+def writer_of(record: dict) -> str | None:
+    """The device under which the store keeps the write that `record` came from, `record` an item's `answer` (C1.2)
+    or one of John's messages (C2.2): the pseudo device for one from a notification, an answer `by` `ha` or a message
+    `via` `ha`, each of which serves a `device_id` of null (C7.7); else its `device_id`."""
+    if record.get("by") == "ha" or record.get("via") == "ha":
+        return HA_DEVICE
+    return record.get("device_id")
+
+
+def writer_sql(data: str) -> str:
+    """`writer_of` as SQL, over `data`, an expression that is a message's JSON (C2.2), for a query that joins each
+    message to the row of `answers` that keeps its write: the pseudo device for a message `via` `ha`, else its
+    `device_id`. `data` must be valid JSON where it is evaluated, which the caller's CASE sees to."""
+    return (f"CASE WHEN json_extract({data}, '$.via') = 'ha' THEN '{HA_DEVICE}' "
+            f"ELSE json_extract({data}, '$.device_id') END")
+
+
+def as_write(answer: dict) -> dict:
+    """An item's own `answer` as the executors take a write, whose `device_id` and `path` name its row of `answers`
+    and its reply: for an answer from a notification, `by` `ha`, a copy with the pseudo device as its `device_id` and
+    its `via`, `iphone` or `watch`, as its `path`, so that `executors.router.reply_of` of the three is C8.2's
+    `app:ha:<via>:<answer_id>`; any other answer as it is. The item's own answer is left as it is served."""
+    if answer.get("by") != "ha":
+        return answer
+    return {**answer, "device_id": HA_DEVICE, "path": answer["via"]}
+
+
 def holds_answer(item: dict, device_id: str | None, answer_id: str | None) -> bool:
-    """Whether the item's answer is the one `device_id` gave under `answer_id`, an answer from Home Assistant having no
-    device (C1.2); never for an `answer_id` of None, which names no answer."""
+    """Whether the item's answer is the one `device_id` gave under `answer_id`; never for an `answer_id` of None,
+    which names no answer. An answer from Home Assistant has no device (C1.2), and is asked for by either spelling:
+    with no device, as a router row's winner names it, or with the pseudo device, as its write does (`writer_of`)."""
     answer = item["answer"]
-    return (answer_id is not None and answer is not None
-            and (answer.get("device_id"), answer.get("answer_id")) == (device_id, answer_id))
+    return (answer_id is not None and answer is not None and answer.get("answer_id") == answer_id
+            and device_id in (answer.get("device_id"), writer_of(answer)))
 
 
 def with_receipt(item: dict, device_id: str | None, answer_id: str | None, receipt: dict) -> dict:
     """`item` with `receipt` as its answer's, as a copy, while its answer is the one `device_id` gave under `answer_id`
-    (`holds_answer`); else `item` itself, so that a caller writes the item only when this changed it."""
+    (`holds_answer`, by either spelling of an answer from a notification); else `item` itself, so that a caller writes
+    the item only when this changed it."""
     if not holds_answer(item, device_id, answer_id):
         return item
     out = copy.deepcopy(item)
@@ -52,7 +86,8 @@ def record_receipt(db: sqlite3.Connection, device_id: str | None, answer_id: str
                    unsettled_only: bool = False) -> None:
     """Give the answer `answer_id` of `device_id` `receipt` on its row of `answers`, if it has one, the receipt's state
     in the row's `state`, as the answer call's replay returns it (C3.1); with `unsettled_only`, only while the row's
-    receipt is still `held` or `sending`. An `answer_id` of None names no row, and nothing is written."""
+    receipt is still `held` or `sending`. An `answer_id` of None names no row, and nothing is written. `device_id` is
+    the row's own: for an item's own answer, or a message's, its `writer_of`."""
     if answer_id is None:
         return
     where, params = "device_id = ? AND answer_id = ?", [device_id, answer_id]

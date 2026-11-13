@@ -79,7 +79,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.transcripts import Transcripts
-from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt
+from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, writer_of
 from agent_inbox.sanitize import looks_like_command, one_line, reads_as_empty
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, HELD_UNTITLED, SENDING_LINE, GatewayError, line
@@ -536,9 +536,12 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: flo
     continuation waits, else John's; that message is stored with no `ask` of its own, so the chat serves no question
     and no quick replies on what John has just answered, until the session's next turn gives one (C1.2). The question
     and John's text are the item's words, so both messages are withheld in their events when the item or the chat is
-    Positron's (C1.6). A chat no longer stored, and a held Chat already recorded, write nothing."""
+    Positron's (C1.6). A chat no longer stored, and a held Chat already recorded, write nothing. The held Chat's row of
+    `answers` is read under the answer's writer (`receipts.writer_of`), which is its device: a held Chat is the app's
+    own, and no notification carries one (C7.3)."""
     answer, db = item["answer"], ctx.db
     device_id, message_id, text = answer["device_id"], answer["answer_id"], answer["text"]
+    writer = writer_of(answer)
     session_id = item["asker"]["session_id"]
     chat_id = f"chat:{session_id}"
     asked_key = f"{_ASKED}{device_id}:{message_id}"
@@ -547,7 +550,7 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: flo
         if chat is None or chat["chat"] is None or stored_message(db, asked_key) is not None:
             log_event("chat.recorded_before", target=item["id"], message=message_id, chat=chat is not None)
             return
-        baseline = _kept_baseline(db, device_id, message_id)
+        baseline = _kept_baseline(db, writer, message_id)
         positron = bool(chat["positron"] or item["positron"])
         asked = blank_message(chat_id, None, "agent", ts(now))
         asked.update(text=_asked_text(item), format="plain")
@@ -555,7 +558,7 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: flo
         if baseline is not None and not (text is not None and body_typed is False):
             typed = text is not None and body_typed is True
             bound = db.execute("SELECT hold_id FROM answers WHERE device_id = ? AND answer_id = ?",
-                               (device_id, message_id)).fetchone()
+                               (writer, message_id)).fetchone()
             add_continuation(ctx, session_id=session_id, chat_id=chat_id, item_id=item["id"],
                              message_id=message_id if typed else None, device_id=device_id,
                              hold_id=None if bound is None else bound["hold_id"], baseline=baseline, now=now,
