@@ -13,7 +13,7 @@ from agent_inbox.readers.stewards import StewardReader, parse_receipt, parse_sta
 
 S = "4f1c2d3e-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
 NOW = 1794090010.0  # 2026-11-07T22:20:10Z
-MENU_ID, PROSE_ID, STEWARD_ID = (fixture.id for fixture in fleet.FLEET)
+MENU_ID, PROSE_ID, STEWARD_ID, _ = (fixture.id for fixture in fleet.FLEET)  # amended for Task 12: dev-permission
 DECISION = ("D-1 20261107T222010Z dev-1 A pin 24.11 | by: John, in my session (pane, Discord or app, not "
             "distinguishable) | post: - | mail: -\n")
 

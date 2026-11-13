@@ -768,6 +768,19 @@ def dev_fleet_register(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(register)
 
 
+@command("dev-fleet menu", "open a fresh menu or permission dialog on a fixture session that has answered its own",
+         (("title",), {"help": "the fixture session: dev-menu or dev-permission"}))
+def dev_fleet_menu(args: argparse.Namespace, cfg: Config) -> int:
+    """Open a fresh menu on the fixture session `title` (`devfleet.fleet.rearm_menu`): a new call in its transcript and
+    its pane started again. Print `<title>: a fresh menu is open` and return 0, or say why not on stderr and return
+    1."""
+    def rearm() -> int:
+        fleet.rearm_menu(cfg, args.title)
+        print(f"{args.title}: a fresh menu is open")
+        return 0
+    return _dev_fleet(rearm)
+
+
 @command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")
 def dev_fleet_status(args: argparse.Namespace, cfg: Config) -> int:
     """Print the fixture fleet's status (`devfleet.fleet.status`) as one line of JSON and return 0, or say why not on

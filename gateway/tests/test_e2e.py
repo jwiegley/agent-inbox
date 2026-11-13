@@ -104,7 +104,8 @@ def test_answer_through_the_copy_types_into_the_fixture_pane(tmp_path):
                 assert receipt["state"] == "recorded", (
                     f"R1 must answer `recorded` for the fixture menu within its own call, not {receipt['state']}")
         run(go())
-        assert "RECORDED 2" in fleet.capture(cfg, "dev-menu")
+        # amended for Task 12 of the dialog plan: the menu answered on its second row becomes a composer
+        assert "Using Permissive for the evaluation." in fleet.capture(cfg, "dev-menu")
         row = read_row(data_dir(cfg) / "discord-qna.sqlite3", row_id)
         assert (row.status, row.reply) == ("recorded", f"app:{device}:screen:{ANSWER_ID}")
         assert get_item(ctx.db, f"qna:{row_id}")["answer"]["receipt"]["state"] == "recorded"

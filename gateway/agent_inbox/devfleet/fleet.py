@@ -1,4 +1,4 @@
-"""The development gateway's fixture fleet (Task 39; contracts C4.6; design §18): three fixture sessions on a tmux
+"""The development gateway's fixture fleet (Task 39; contracts C4.6; design §18): four fixture sessions on a tmux
 server of their own, under `<state>/tmux`, and a director directory of their own, `<state>/fleet/director`
 (`launch.data_dir`), whose stores the approved router copy makes, so that the development gateway reads and answers
 what the live scanner and router would make of the sessions, and nothing of hera's live fleet is read, typed into or
@@ -15,8 +15,9 @@ it is refused until John has approved one into the development gateway's own sto
 dev approve-router`), and while the copy's files do not match their hashes. `register` registers the menu as the scanner
 does, through the copy's own `discord_qna.register` (the launcher's `dev-register`), and writes a pass result that pages
 it, under the router row's `question_id`; `bind_discussion` binds a session a discussion through the copy's own
-`direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; and `down` kills the fleet's
-tmux server, and nothing else.
+`direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; `rearm_menu` opens a fresh
+menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`); and `down` kills the
+fleet's tmux server, and nothing else.
 
 Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
 Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that
@@ -77,14 +78,21 @@ class Fixture:
 
     @property
     def drawn(self) -> str:
-        """What its pane shows once its program has drawn: a menu's footer, or the last line of its response."""
-        return "Enter to select" if self.pane == "menu" else self.response.split("\n")[-1]
+        """What its pane shows once its program has drawn: a menu's footer, a permission dialog's question, or the last
+        line of its response."""
+        if self.pane == "menu":
+            return "Enter to select"
+        if self.pane == "permission":
+            return panes.PERMISSION_QUESTION
+        return self.response.split("\n")[-1]
 
 
 # The menu's AskUserQuestion call: MENU's question and its two real options, without Claude's own two.
 _MENU_ASK = {"questions": [{"question": panes.MENU_QUESTION, "header": "Policy", "multiSelect": False, "options": [
     {"label": "Strict (Recommended)", "description": "Reject skipped lanes."},
     {"label": "Permissive", "description": "Report skipped lanes."}]}]}
+# The permission dialog's Bash call: the command and the description its pane draws.
+_PERMISSION_CALL = {"command": panes.PERMISSION_COMMAND, "description": panes.PERMISSION_DESCRIPTION}
 
 FLEET = (
     Fixture(MENU_TITLE, "de0e0001-1794100000", "menu", "interactive-menu", "dev-fleet", None,
@@ -93,6 +101,8 @@ FLEET = (
             "Compare the fixture store's two append paths.", panes.PROSE, None),
     Fixture(f"conductor-{STEWARD}", "de0e0003-1794100000", "steward", "idle-at-empty-prompt", "conductor", STEWARD,
             "Heartbeat: read your files and say what waits on John.", panes.STEWARD, None),
+    Fixture("dev-permission", "de0e0004-1794100000", "permission", "interactive-menu", "dev-fleet", None,
+            "Run the fixture fleet's tests.", panes.PERMISSION_PREAMBLE, None),
 )
 
 
@@ -135,11 +145,11 @@ def up(cfg: Config) -> dict:
     for fixture in FLEET:
         if fixture.title not in running:
             started = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, sys.executable, "-u",
-                            str(PANES), fixture.pane)
+                            str(PANES), fixture.pane, str(cfg.state_dir), fixture.title)
             if started.returncode:
                 raise FleetError(f"tmux could not start {fixture.title}: "
                                  f"{started.stderr.strip() or f'exit {started.returncode}'}")
-    _wait_drawn(cfg)
+    _wait_drawn(cfg, FLEET)
     _launch(cfg, copy, "init-stores", None)
     state = data_dir(cfg) / STATE_FILE
     if not state.exists():
@@ -201,6 +211,36 @@ def bind_discussion(cfg: Config, title: str) -> str:
     if not isinstance(discussion, str) or not discussion:
         raise FleetError("the approved copy's dev-bind named no discussion")
     return discussion
+
+
+def rearm_menu(cfg: Config, title: str) -> None:
+    """A fresh menu on the fixture session `title`, once it has answered the one it had: for dev-menu a new
+    AskUserQuestion call, for dev-permission a new Bash call, appended to its transcript as the assistant's record
+    that waits on it; its live substate `interactive-menu`; and its pane's program started again (`tmux respawn-pane
+    -k`), which draws the menu or dialog that answers the new call. A session that asks nothing, a call still open and
+    a fleet that is down are each a FleetError, and nothing is written."""
+    _development(cfg)
+    fixture = _fixture(title)
+    call = _call(fixture)
+    if call is None:
+        raise FleetError(f"{title} asks nothing: dev-fleet menu takes "
+                         f"{', '.join(f.title for f in FLEET if _call(f) is not None)}")
+    if title not in _running(cfg):
+        raise FleetError("the fixture fleet is not up: run dev-fleet up first")
+    transcript = _transcript(cfg, fixture)
+    if panes.open_calls(transcript):
+        raise FleetError(f"{title} has a call still open: answer it first")
+    name, given = call
+    asked = talkback.assistant_record(
+        [{"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex, "name": name, "input": given}],
+        parent=talkback.last_uuid(transcript), session_uuid=_uuid(fixture, "thread"), now=time.time(), stop="tool_use")
+    talkback.append(transcript, [asked])
+    talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate)
+    respawned = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture))
+    if respawned.returncode:
+        raise FleetError(f"tmux could not start {title} again: "
+                         f"{respawned.stderr.strip() or f'exit {respawned.returncode}'}")
+    _wait_drawn(cfg, (fixture,))
 
 
 def session_id(cfg: Config, title: str) -> str:
@@ -282,10 +322,10 @@ def _running(cfg: Config) -> set[str]:
     return {fixture.title for fixture in FLEET if _target(fixture) in names}
 
 
-def _wait_drawn(cfg: Config) -> None:
-    """Until each fixture's pane shows what its program draws, for at most DRAWN_WITHIN_S."""
+def _wait_drawn(cfg: Config, fixtures: tuple[Fixture, ...]) -> None:
+    """Until each of `fixtures`' panes shows what its program draws, for at most DRAWN_WITHIN_S."""
     deadline = time.monotonic() + DRAWN_WITHIN_S
-    waiting = list(FLEET)
+    waiting = list(fixtures)
     while True:
         waiting = [fixture for fixture in waiting if fixture.drawn not in _pane_text(cfg, fixture)]
         if not waiting:
@@ -393,14 +433,26 @@ def _conductor(fixture: Fixture, at: str) -> dict:
             "last_activity_at": at, "profile": "default", "dir_exists": True, "session_registered": True}
 
 
+def _call(fixture: Fixture) -> tuple[str, dict] | None:
+    """The tool call that the fixture's response ends with, its name and input: a menu's AskUserQuestion, a permission
+    dialog's Bash; None for a session that asks nothing."""
+    if fixture.ask is not None:
+        return "AskUserQuestion", fixture.ask
+    if fixture.pane == "permission":
+        return "Bash", _PERMISSION_CALL
+    return None
+
+
 def _records(fixture: Fixture, now: float) -> list[dict]:
     """The fixture's transcript, as Claude writes one: the human request, then the response that answers it, which for
-    a menu ends with its AskUserQuestion call, still unanswered, and otherwise ends the turn."""
+    a menu ends with its AskUserQuestion call and for a permission dialog with its Bash call, still unanswered, and
+    otherwise ends the turn."""
     thread, request, response = (_uuid(fixture, part) for part in ("thread", "request", "response"))
     content = [{"type": "text", "text": fixture.response}]
-    if fixture.ask is not None:
+    call = _call(fixture)
+    if call is not None:
         content.append({"type": "tool_use", "id": "toolu_" + _uuid(fixture, "ask").replace("-", ""),
-                        "name": "AskUserQuestion", "input": fixture.ask})
+                        "name": call[0], "input": call[1]})
     common = {"sessionId": thread, "isSidechain": False, "timestamp": ts(now)}
     return [
         {"type": "user", "uuid": request, "parentUuid": None, **common,
@@ -408,7 +460,7 @@ def _records(fixture: Fixture, now: float) -> list[dict]:
         {"type": "assistant", "uuid": response, "parentUuid": request, **common,
          "message": {"role": "assistant", "id": "msg_" + _uuid(fixture, "message").replace("-", ""),
                      "type": "message", "content": content,
-                     "stop_reason": "tool_use" if fixture.ask is not None else "end_turn"}}]
+                     "stop_reason": "tool_use" if call is not None else "end_turn"}}]
 
 
 def _steward_files(now: float) -> dict[str, str]:
