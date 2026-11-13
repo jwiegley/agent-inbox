@@ -90,17 +90,18 @@ public enum StreamFrame: Sendable {
     case counts(Counts)
     /// `health`: C10.1's snapshot.
     case health(Health)
-    /// Any other name, which is all it carries: `fleet` from slice 4, or a frame this build does not know. Its data is not
-    /// read.
+    /// `fleet`: the fleet's revision and the gateway's clock, and nothing else (CC-52).
+    case fleet(FleetFrame)
+    /// Any other name, which is all it carries: a frame this build does not know. Its data is not read.
     case other(String)
 }
 
 /// Reads the stream's messages as frames (C2.4).
 public enum StreamFrames {
     /// `message` as the frame its `event:` names. A log event's type that this build lists (`EventType`) reads the data as an
-    /// `Event`, whose own `type` decides its payload; `counts` and `health` read theirs; any other name is `.other` with that
-    /// name, and a message with no `event:` line is `.other("")`. C2.4 names every frame the gateway sends, and the
-    /// event-stream format's default name for an unnamed one, `message`, would read it as a chat event.
+    /// `Event`, whose own `type` decides its payload; `counts`, `health` and `fleet` read theirs; any other name is `.other`
+    /// with that name, and a message with no `event:` line is `.other("")`. C2.4 names every frame the gateway sends, and
+    /// the event-stream format's default name for an unnamed one, `message`, would read it as a chat event.
     ///
     /// Throws `GatewayError.decoding` when the data cannot be read as the frame's type, saying which type, the kind of error
     /// and where it arose, never the value (C1.6). The failure is that frame's alone: the parser keeps no state between
@@ -114,6 +115,7 @@ public enum StreamFrames {
         switch name {
         case "counts": return .counts(try read(Counts.self, from: message.data))
         case "health": return .health(try read(Health.self, from: message.data))
+        case "fleet": return .fleet(try read(FleetFrame.self, from: message.data))
         default: return .other(name)
         }
     }

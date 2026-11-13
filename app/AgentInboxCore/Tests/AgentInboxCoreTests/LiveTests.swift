@@ -16,7 +16,7 @@ import Testing
         guard case .undecodable = e.payload else { Issue.record("an abbreviated item must not decode"); return }
         guard case .message(let c) = out[1], case .counts(let counts) = try StreamFrames.decode(c) else { Issue.record("no counts"); return }
         #expect(counts.unread == 45 && counts.badge == 10)
-        guard case .other("fleet") = try StreamFrames.decode(SSEMessage(id: nil, event: "fleet", data: "{}")) else { Issue.record("fleet"); return }
+        guard case .fleet(let frame) = try StreamFrames.decode(SSEMessage(id: nil, event: "fleet", data: #"{"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}"#)), frame.fleetRev == 13 else { Issue.record("fleet"); return }
     }
     @Test func joinsDataLines() {
         var p = SSEParser(); _ = p.feed(line: "data: a"); _ = p.feed(line: "data:b")

@@ -124,7 +124,7 @@ import AgentInboxFixtures
         #expect(snapshot.scanner?.silentS == 40 && snapshot.scanner?.hostsFailed == ["clio"] && snapshot.sources == ["router_store": "ok"])
     }
     @Test func anyOtherNameIsOtherAndItsDataIsNotRead() throws {
-        for name in ["fleet", "notice", "Item", "counts ", "keepalive"] {
+        for name in ["notice", "Item", "counts ", "keepalive"] {
             guard case .other(let other) = try StreamFrames.decode(SSEMessage(id: "9", event: name, data: "not JSON")) else {
                 Issue.record("\(name) was read")
                 continue
