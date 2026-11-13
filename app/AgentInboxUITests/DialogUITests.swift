@@ -17,8 +17,9 @@ final class DialogUITests: XCTestCase {
             return app
         }
     }
-    /// The health view's router copy names the capabilities the approved copy carries (C10.1, C11.7): `dialog-basic`'s carries
-    /// all four. The router copy is below the fold on an iPhone, reached by swiping the view up.
+    /// The health view's router copy names the capabilities the approved copy carries (C10.1, C11.7; S7): `dialog-basic`'s
+    /// serves the gateway's five keys, all true, No, then chat among them, so R8 is named plain, never `R8 (answers only)`.
+    /// The router copy is below the fold on an iPhone, reached by swiping the view up.
     func testHealthShowsTheCopysCapabilities() {
         app.buttons["freshness"].tap()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 60))
@@ -26,6 +27,7 @@ final class DialogUITests: XCTestCase {
         for _ in 0..<6 where !label.exists { app.swipeTheDetail(up: true) }
         XCTAssertTrue(label.waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["R1 R2 R6 R8"].exists)
+        XCTAssertFalse(app.staticTexts["R1 R2 R6 R8 (answers only)"].exists)
     }
 
     // MARK: Reply on a menu (Task 7)
