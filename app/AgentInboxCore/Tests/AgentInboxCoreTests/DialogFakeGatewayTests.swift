@@ -63,6 +63,13 @@ import AgentInboxFixtures
             == "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a")
     }
 
+    /// S7: dialog-basic's copy carries the five markers hera serves, No, then chat among them.
+    @Test func theDialogCopyCarriesNoThenChat() async throws {
+        let (_, c, _) = setup()
+        #expect(try await sync(c).health?.routerCopy?.capabilities
+            == RouterCapabilities(r1: true, r2: true, r6: true, r8: true, noThenChat: true))
+    }
+
     @Test func aReplyIsHeldThenRecorded() async throws {
         let (fake, c, clock) = setup()
         let body = reply("Rename the columns only; keep the index as it is.")

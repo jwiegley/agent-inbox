@@ -1215,6 +1215,7 @@ These extend the slice-1 plan's appendix A, which stays as it is. Each member is
 | `What should the agent do instead?` (`Lines.noThenChatPrompt`) | the No, then chat sheet's field | C11.7 |
 | `One line, at most 2,000 characters` (`Lines.oneLineHint`) | under the field of both sheets | C11.7 |
 | `Capabilities` (`Lines.capabilities`), its value the names of those true, `R1 R2 R6 R8`, or `—` when none (`Lines.capabilityNames(_:)`) | the health view's router copy | C11.7, C10.1 |
+| `R8 (answers only)` (`Lines.r8AnswersOnly`), R8's name in `Lines.capabilityNames(_:)` when the copy carries `r8` without `no_then_chat` | the health view's router copy | C10.1, C11.7 (the ruling on S7) |
 | `Chat with the session` (`Lines.chatWithSession`) | the item screen's ⋯ menu | §7.8 (this plan's entry point until the dashboard) |
 
 Lines this plan shows that already exist: `Sending` (`Lines.sending(key: nil)`, C11.0), `Not sent · Send` (`Lines.notSentSend`), `Nothing to send.`, `Needs the pane for now`, `Reply`, `Chat (No, then chat)`, `Send as a command?`, `Send again`, `Session restarted {time}: new conversation`. Every other new text on screen is the gateway's, shown as it stands.

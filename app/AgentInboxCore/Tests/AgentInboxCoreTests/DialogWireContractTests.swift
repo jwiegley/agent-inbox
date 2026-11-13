@@ -40,6 +40,9 @@ import AgentInboxFixtures
     @Test func routerCapabilitiesDecodeAndAreAbsentAsNil() throws {
         let copy = try WireCoding.decoder.decode(RouterCopy.self, from: Data(#"{"commit":null,"approved_at":null,"commits_since":0,"files_changed":0,"drift":false,"capabilities":{"r1":true,"r2":true,"r6":false,"r8":true}}"#.utf8))
         #expect(copy.capabilities == RouterCapabilities(r1: true, r2: true, r6: false, r8: true))
+        #expect(copy.capabilities?.noThenChat == false, "a four-key copy fails closed")
+        let five = try WireCoding.decoder.decode(RouterCopy.self, from: Data(#"{"commit":null,"approved_at":null,"commits_since":0,"files_changed":0,"drift":false,"capabilities":{"r1":true,"r2":true,"r6":true,"r8":true,"no_then_chat":true}}"#.utf8))
+        #expect(five.capabilities == RouterCapabilities(r1: true, r2: true, r6: true, r8: true, noThenChat: true))
         let old = try WireCoding.decoder.decode(RouterCopy.self, from: Data(#"{"commit":null,"approved_at":null,"commits_since":0,"files_changed":0,"drift":false}"#.utf8))
         #expect(old.capabilities == nil)
     }

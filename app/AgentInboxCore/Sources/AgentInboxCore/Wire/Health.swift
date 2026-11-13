@@ -165,17 +165,34 @@ public struct RouterCopy: Codable, Hashable, Sendable {
 }
 
 /// The router copy's capabilities (C10.1 `router_copy.capabilities`, C8.9): each `false` while its marker cannot be read.
+/// `r8` is R8's one-time answers (`APP_ONE_TIME`), and `noThenChat` (`no_then_chat`) the No, then chat that R8 carries
+/// besides them (S7): a gateway that serves four keys decodes it `false`, which fails closed.
 public struct RouterCapabilities: Codable, Hashable, Sendable {
     public var r1: Bool
     public var r2: Bool
     public var r6: Bool
     public var r8: Bool
+    public var noThenChat: Bool
 
-    public init(r1: Bool, r2: Bool, r6: Bool, r8: Bool) {
+    public init(r1: Bool, r2: Bool, r6: Bool, r8: Bool, noThenChat: Bool = false) {
         self.r1 = r1
         self.r2 = r2
         self.r6 = r6
         self.r8 = r8
+        self.noThenChat = noThenChat
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case r1, r2, r6, r8, noThenChat
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        r1 = try c.decode(Bool.self, forKey: .r1)
+        r2 = try c.decode(Bool.self, forKey: .r2)
+        r6 = try c.decode(Bool.self, forKey: .r6)
+        r8 = try c.decode(Bool.self, forKey: .r8)
+        noThenChat = try c.decodeIfPresent(Bool.self, forKey: .noThenChat) ?? false
     }
 }
 

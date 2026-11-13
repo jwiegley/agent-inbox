@@ -25,7 +25,7 @@
     "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
     "router_copy": {"commit": "5c7dd70579944159c140abf02bf4e6a3dbaa33d7", "approved_at": "2026-11-07T20:00:00.000Z",
                     "commits_since": 1, "files_changed": 0, "drift": false,
-                    "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true}},
+                    "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true}},
     "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"},
     "executors": {"router": 0, "discussion": 0, "conductor": 0},
     "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "dev", "profile_expires_at": null, "approved": true,

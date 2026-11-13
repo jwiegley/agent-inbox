@@ -293,6 +293,24 @@ import AgentInboxFixtures
         #expect(other.sheetDrafts.isEmpty && fake.requests.isEmpty)
     }
 
+    // MARK: Capabilities
+
+    /// S7, M4: a copy that carries R8's one-time answers but not No, then chat (`r8` true, `no_then_chat` false), as the
+    /// director's landing candidate does: hera serves the permission dialog's answers and its Chat disabled, so the answers
+    /// go, Chat is refused at the tap, and Health names R8 as answers only.
+    @Test func r8WithoutNoThenChatAnswersTheDialogAndDisablesItsChat() async throws {
+        let copy = try WireCoding.decoder.decode(RouterCopy.self, from: Data(#"{"commit":null,"approved_at":null,"commits_since":0,"files_changed":0,"drift":false,"capabilities":{"r1":true,"r2":true,"r6":true,"r8":true,"no_then_chat":false}}"#.utf8))
+        #expect(copy.capabilities?.r8 == true && copy.capabilities?.noThenChat == false)
+        #expect(Lines.capabilityNames(copy.capabilities) == "R1 R2 R6 R8 (answers only)")
+        var dialog = item(permission)
+        dialog.escapes.chat = Escape(enabled: false, via: nil, reason: "Needs the pane for now")
+        #expect(EscapeAction.chat(for: dialog) == .none)
+        let fake = fake(), (f, _, _) = try make(fake)
+        #expect(await f.heldChat(on: dialog, text: fastTests, asCommand: false).result == .refused(line: "Needs the pane for now"))
+        #expect(chatBodies(fake, permission).isEmpty)
+        #expect(heldId(await f.answer(dialog, key: "1", condition: nil, path: .screen)) != nil)
+    }
+
     // MARK: Risk
 
     @Test func aRiskyItemsHeldChatGoesFromTheScreen() async throws {
