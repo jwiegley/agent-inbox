@@ -17,8 +17,8 @@ comes from, and its checks run in C7.3's order, the first failure its refusal:
   `nonce_expired`;
 - H6, the binding: the item's display digest is still the one the nonce was issued for, `item_changed`, which counts
   nothing toward the breaker, being a race with the gateway's own voiding and no sign of a forged answer;
-- then the checks of the nonce's kind and its acceptance (`KINDS`): this module's own are `read`, Mark read, and
-  `done`, Done for now.
+- then the checks of the nonce's kind and its acceptance (`KINDS`): this module's own are `answer`, an option of a
+  poll or a yes/no, and `read`, Mark read, and `done`, Done for now.
 
 Every refusal carries `notified` beside its error: false before H5, where nothing was consumed and nothing is sent;
 true from H5 on, where the nonce is spent whatever follows and the gateway itself queues the refusal's line under
@@ -33,7 +33,16 @@ refused or failed by a fault of the gateway's own (`_record`, C7.7). Nothing her
 An accepted tap is kept under the pseudo device `ha` (`receipts.HA_DEVICE`, C7.7): a row of `answers` with no hold
 and no signature, since the answer is not held and no device signed it. Mark read and Done for now type nothing:
 they take the kill switch and the breaker alone, the item as the app's own calls judge it, and no rate.
+
+An answer (`_answer_option`) takes the answer call's checks (C3.3), the iPhone's rate last among them, and is
+accepted at once: the item is `sending` from its acceptance, with the receipt `accepted`, and a task of this
+module's (`_dispatch`) then gives it C11.2's `Sending {key}` and hands it to its owner's executor, R1 for a card and
+the conductor route for a steward's question, as the applier of an app's answer does once its hold has fallen due
+(`writes._apply_answer`). No nonce is voided at the acceptance: `sending` is no close (C7.9), so a tap of another
+button meanwhile names the winner, and the item's nonces go when it closes or a line goes out under its tag.
 """
+import asyncio
+import copy
 import hashlib
 import hmac
 import re
@@ -46,13 +55,15 @@ from aiohttp import web
 from agent_inbox.api import chats, writes
 from agent_inbox.api.app import json_body, json_response, listener_of
 from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.ids import new_uuid
+from agent_inbox.lifecycle import stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.notify import nonces
 from agent_inbox.notify.policy import NO_LINE
-from agent_inbox.receipts import HA_DEVICE, new_receipt
-from agent_inbox.store import get_item, txn
+from agent_inbox.receipts import HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
+from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import GatewayError
 
 SECRET_HEADER = "X-Agent-Inbox-Secret"  # C7.3: the header that carries Home Assistant's secret
@@ -71,6 +82,10 @@ _PAUSED = ("writes_disabled", "breaker_tripped", "router_drift")  # C7.3: writes
 # via `iphone` or `watch`, each returns the `answer_id` it made or raises its refusal. Nothing awaits between H6's
 # read and the call. A kind with no entry is refused `not_answerable`.
 KINDS: dict[str, Callable[[Context, dict, sqlite3.Row, dict], Awaitable[str]]] = {}
+
+# The tasks that carry accepted answers to their owners (`_dispatch`), each kept from its start until it ends, so that
+# none is collected while it is at work.
+_DISPATCHES: set[asyncio.Task] = set()
 
 
 @dataclass
@@ -287,11 +302,144 @@ def _closed_by_card(ctx: Context, op: str, item_id: str, nonce: sqlite3.Row, giv
                       new_receipt("applied", None, None, now), payload, None, now)
     nonces.void_item(db, item_id)
     db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item_id))
-    taken = _Call(ha_user_id=given["user_id"], tag=nonce["tag"], choice=nonce["choice"], nonce_sha256=nonce["hash"],
-                  via=given["via"])
-    _record(ctx, taken, "accepted", now, answer_id)
+    _record_taken(ctx, nonce, given, answer_id, now)
     return answer_id
 
 
+def _record_taken(ctx: Context, nonce: sqlite3.Row, given: dict, answer_id: str, now: float) -> None:
+    """The `ha-answer` record of a tap accepted as `answer_id` (`_record`), in the caller's transaction: what the
+    consumed nonce's row and `given` say of the call, and the verdict `accepted`."""
+    taken = _Call(ha_user_id=given["user_id"], tag=nonce["tag"], choice=nonce["choice"], nonce_sha256=nonce["hash"],
+                  via=given["via"])
+    _record(ctx, taken, "accepted", now, answer_id)
+
+
+# An answer (C7.3's `answer`).
+
+async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> str:
+    """A tap of an answer button, the option that the nonce stands for: the answer call's checks (C3.3) without
+    idempotency, the digest, the path and the outbox, in C7.3's order, and then its acceptance.
+
+    What the checks read of the item's owner is read first, off the event loop (`writes._evidence`), and from there
+    nothing is awaited, so that the checks and the write see one state of the store. The item is read again, since
+    it may have changed while a steward's files were read: one whose display digest is no longer the one the nonce
+    was issued for is `item_changed`, as at H6 and counting nothing toward the breaker, or the answer would be typed
+    for words John never saw. Then the switches, the kill switch, the breaker, the copy's pause of the item's path,
+    its session's pause and its host's reach (`writes._check_switches`); the item, held, claimed or decided
+    `already_answered` with the winner, its kind, its needs-pane mark, its steward's readiness and the choice, an
+    enabled option (`writes._check_item`), and `not_answerable` for one that no executor carries; the rule for a
+    risky answer, `risky_needs_unlock` for an item not `routine` whose nonce was not issued for a button that asks
+    for the unlock and is destructive; and last the rate of the iPhone, whose buckets the pseudo device spends
+    (C7.7), so that a refused tap spends no token.
+
+    Accepted, in one transaction (C7.3, C7.7): its row of `answers` under the pseudo device (`writes.bind_write`),
+    bound to the nonce, with no hold and no signature, its receipt `accepted`, which C11.2 gives no line, and in its
+    payload the choice, the via, the nonce's hash, the user id, the tap's arrival and the path; the item `sending`
+    with the answer (`_answered`); and the accepted `ha-answer` record. No nonce is voided: `sending` is no close
+    (C7.9). The event streams are told, and the answer is handed to a task of its own (`_dispatch`), kept in
+    `_DISPATCHES` until it ends: as an executor takes a write, the pseudo device's, by its via, with the
+    notification's signature for R1, which writes it to its task log (C8.2), and none for a steward's, which no
+    request of a device's carried."""
+    db, cfg, item_id = ctx.db, ctx.cfg, item["id"]
+    arrived = ctx.clock.now()
+    row, files = await writes._evidence(ctx, item_id)
+    now = ctx.clock.now()
+    item = get_item(db, item_id)
+    if item is not None and item["display_digest"] != nonce["display_digest"]:
+        raise GatewayError("item_changed")
+    writes._check_switches(ctx, item_id, item, now)
+    choice, via = nonce["choice"], given["via"]
+    writes._check_item(ctx, item, {"choice": choice, "condition": None, "display_digest": nonce["display_digest"],
+                                   "path": "notification", "outbox": False}, row, files, now)
+    owner = item_id.partition(":")[0]
+    if owner not in writes._EXECUTORS:
+        raise GatewayError("not_answerable")
+    if item["risk"]["level"] != "routine" and not (nonce["auth"] and nonce["destructive"]):
+        raise GatewayError("risky_needs_unlock")
+    ctx.switches.take_typed(cfg.ha.iphone, item["risk"]["level"] == "risky", now)
+    answer_id, given_at = new_uuid(), ts(arrived)
+    path = "watch" if via == "watch" else "notification"
+    receipt = new_receipt("accepted", None, None, now)
+    payload = {"choice": choice, "via": via, "nonce_sha256": nonce["hash"], "ha_user_id": given["user_id"],
+               "given_at": given_at, "path": path}
+    with txn(db):
+        writes.bind_write(db, HA_DEVICE, answer_id, "answer", item_id,
+                          writes.binding_sha256(HA_DEVICE, item_id, choice, nonce["hash"]), None, receipt, payload,
+                          None, now)
+        put_item(db, _answered(item, {
+            "answer_id": answer_id, "by": HA_DEVICE, "device_id": None, "via": via, "path": path, "choice": choice,
+            "condition": None, "text": None, "given_at": given_at, "hold_id": None, "due_at": None,
+            "receipt": receipt, "decision": None}), now, ctx.tag_key)
+        _record_taken(ctx, nonce, given, answer_id, now)
+    ctx.bus.notify()
+    signature = None if owner == "stq" else {"ha_nonce_sha256": nonce["hash"], "ha_user_id": given["user_id"],
+                                             "ha_source": via}
+    task = asyncio.get_running_loop().create_task(_dispatch(ctx, item_id, {
+        "answer_id": answer_id, "device_id": HA_DEVICE, "path": via, "choice": choice, "condition": None,
+        "given_at": given_at, "outbox": False, "hold_id": None, "signature": signature}))
+    _DISPATCHES.add(task)
+    task.add_done_callback(_DISPATCHES.discard)
+    return answer_id
+
+
+def _answered(item: dict, answer: dict) -> dict:
+    """`item` as an answer from its card leaves it at its acceptance (C1.4, C7.3), as a copy: `sending`, out of the
+    stream, with no reason, since it has not left, and `answer` as its answer."""
+    out = copy.deepcopy(item)
+    out.update(state="sending", reason=None, answer=answer)
+    out["stream"] = stream_of(out)
+    return out
+
+
+async def _dispatch(ctx: Context, item_id: str, write: dict) -> None:
+    """The task of an accepted answer: `write`, the pseudo device's answer to `item_id` as an executor takes one,
+    carried to the item's owner, as the applier of an app's answer carries one whose hold fell due
+    (`writes._apply_answer`).
+
+    Before anything is awaited, in one transaction, the item that is still `sending` with this answer takes C11.2's
+    `Sending {key}` receipt, on the item and on the answer's row, and the event streams are woken; then its
+    executor is awaited (`writes._EXECUTORS`), which writes the outcome. An answer whose item no longer holds it in
+    `sending`, as when the engine closed the item on its own evidence before this task began, is sent nothing
+    (`_not_sent`). An executor's failure, and one of the write before it, is logged as `ha.dispatch_failed` by its
+    error's class alone, since what it says may quote a session; the item, left `sending`, is then the engine's to
+    settle, as an answer whose executor was cut off is. The event streams are woken once more when the task ends."""
+    db, now, answer_id = ctx.db, ctx.clock.now(), write["answer_id"]
+    try:
+        with txn(db):
+            item = get_item(db, item_id)
+            sending = item is not None and item["state"] == "sending" and holds_answer(item, HA_DEVICE, answer_id)
+            if sending:
+                receipt = writes._sending_receipt(write, now, ctx.cfg.tz)
+                item = put_item(db, with_receipt(item, HA_DEVICE, answer_id, receipt), now, ctx.tag_key)
+                record_receipt(db, HA_DEVICE, answer_id, receipt)
+            else:
+                log_event("ha.not_sent", target=item_id, answer=answer_id)
+                _not_sent(ctx, item, answer_id, now)
+        if sending:
+            ctx.bus.notify()
+            await writes._EXECUTORS[item_id.partition(":")[0]](ctx, item, write)
+    except Exception as error:
+        log_event("ha.dispatch_failed", target=item_id, answer=answer_id, error=type(error).__name__.lower())
+    finally:
+        ctx.bus.notify()
+
+
+def _not_sent(ctx: Context, item: dict | None, answer_id: str, now: float) -> None:
+    """In the caller's transaction: the answer `answer_id`, accepted and then sent nothing, given C11.2's receipt
+    of an answer that nothing was sent for, `refused`, `Not sent`, as the executors and the start's settle of a
+    cut-off answer give it, so that its outcome's line says so under the tag (C11.5). Only while its receipt is
+    still `accepted`, on its row and on the item that holds it: a receipt that the item's close gave it meanwhile
+    stands."""
+    receipt = line_receipt("refused", "not_sent", now, ctx.cfg.tz)
+    if (item is not None and holds_answer(item, HA_DEVICE, answer_id)
+            and item["answer"]["receipt"]["state"] == "accepted"):
+        put_item(ctx.db, with_receipt(item, HA_DEVICE, answer_id, receipt), now, ctx.tag_key)
+    row = ctx.db.execute("SELECT state FROM answers WHERE device_id = ? AND answer_id = ?",
+                         (HA_DEVICE, answer_id)).fetchone()
+    if row is not None and row["state"] == "accepted":
+        record_receipt(ctx.db, HA_DEVICE, answer_id, receipt)
+
+
+KINDS["answer"] = _answer_option
 KINDS["read"] = _read
 KINDS["done"] = _done

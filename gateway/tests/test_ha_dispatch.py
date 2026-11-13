@@ -1,11 +1,18 @@
 """An answer and a reply from a notification on their way (design §4.7, §12.7, §12.9; contracts C7.3, C7.7, C8.1,
 C8.2, C8.4): the store keeps each under the pseudo device `ha`, while the item's answer and John's message serve no
 device, and every executor and every settle that reads one of them finds its row of `answers`, its audit records and
-its call in flight under `ha`, and its reply or its event as `app:ha:<via>:<answer_id>`. Each test stands on
-`ha_ctx`, with time the context's clock."""
+its call in flight under `ha`, and its reply or its event as `app:ha:<via>:<answer_id>`. And the tap that leaves
+one there (C7.3's `answer`): the checks of an answer from a card, in their order, each refusal with its line; its
+acceptance, the item `sending` at once with the receipt `accepted`; and its task, which carries it through R1 or
+types it to its steward. Each test stands on `ha_ctx`, with time the context's clock."""
+import asyncio
 import json
 
-from agent_inbox import server
+import pytest
+
+from agent_inbox import limits, server
+from agent_inbox.api import ha, writes
+from agent_inbox.api.app import build_app
 from agent_inbox.audit import CALLING, append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.engine import Engine
@@ -15,18 +22,21 @@ from agent_inbox.executors.discussion import (CUT_OFF_BOUND_S, app_event, event_
                                               stored_message, submit_turn, turn_key, write_event)
 from agent_inbox.executors.router import send_router_answer, settle_cut_off
 from agent_inbox.executors.steward import answer_in_call, send_steward_answer, sent_answer
-from agent_inbox.lifecycle import stream_of
+from agent_inbox.lifecycle import close, stream_of
 from agent_inbox.model import option
+from agent_inbox.notify import nonces
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.receipts import HA_DEVICE, as_write
-from agent_inbox.store import get_item, get_messages, put_item, txn
+from agent_inbox.store import events_after, get_item, get_messages, head_seq, put_item, txn
+from agent_inbox.vocab import ANSWER_IN_PANE
 from agent_inbox.withdrawal import _credited, steward_outcome
 from tests.fakes import FakeSources
-from tests.helpers import (ARES, NIX, blocking_chat, fake_runner, ha_answer_row, ha_ctx, ha_due, ha_reply_row, ha_step,
-                           poll, router_row, run)
+from tests.helpers import (ARES, NIX, blocking_chat, client_for, fake_runner, ha_answer_row, ha_ctx, ha_due,
+                           ha_reply_row, ha_step, poll, router_row, run, until)
 from tests.test_conductor_route import IDENTITY, answering
+from tests.test_ha_intake import code_of, ha_answers, tap
 from tests.test_router_executor import r1, recording
 from tests.test_steward_answers import JOHN, SENT_AT, SESSIONS, STQ, sends, steward_file, stq
 
@@ -166,6 +176,16 @@ def test_rule_1_counts_a_submitting_row_from_the_pseudo_devices_call_in_flight(t
 
 # A steward's question answered from a card: the fixture steward's nix-4.
 
+def nix_4():
+    """The fixture steward's question nix-4, as an item not yet stored: asked at 22:10Z, as its Questions row has
+    it, by the steward's own conductor session, with the letters A and B."""
+    item = stq()
+    item.update(since="2026-11-07T22:10:00.000Z", ask="pin nixpkgs", options=[option("A", "pin"),
+                                                                              option("B", "follow unstable")])
+    item["asker"].update(title="nix-steward", conductor="nix-steward")
+    return item
+
+
 def steward_card(tmp_path):
     """A production context, whose stewards are the fixture conductor's (`sources.stewards_dir`), with nix-4 stored
     `sending` at SENT_AT with an answer A from a notification and its row of `answers`, as the intake leaves them,
@@ -175,10 +195,7 @@ def steward_card(tmp_path):
     ctx.clock.t = SENT_AT
     ctx.calls = []
     ctx.run = answering(ctx.calls)
-    item = stq()
-    item.update(since="2026-11-07T22:10:00.000Z", ask="pin nixpkgs", options=[option("A", "pin"),
-                                                                              option("B", "follow unstable")])
-    item["asker"].update(title="nix-steward", conductor="nix-steward")
+    item = nix_4()
     with txn(ctx.db):
         put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
     answer_id = ha_answer_row(ctx, item, "sending", "Sending A")
@@ -418,3 +435,433 @@ def test_the_start_settles_a_reply_left_sending_by_its_routes_record(tmp_path):
     assert [(r["device_id"], r["message_id"], r["send_op"], r["state"], r["code"])
             for r in records(ctx, "conductor-send")] == [("ha", mids[0], "message", "refused", "cut_off")]
     assert server._sending_messages(ctx) == []
+
+
+# An answer from a card (C7.3's `answer`): its checks, its acceptance and its task, through R1 or to its steward.
+
+# R1's reply to an answer that it recorded, as tests/test_answer.py has it.
+RECORDED = {"handled": True, "status": "recorded", "reason": None, "row_status": "recorded", "winner": None,
+            "replayed": False, "enter_sent": True, "response": ""}
+DISCORD = "1435990000000000000"  # a reply of Discord's, as a router row keeps one
+RISKY = {"level": "risky", "rule": "vocab:delete", "context_word": None}
+YES_NO = {"kind": "yesno", "options": [option("1", "Yes"), option("2", "No")]}
+
+
+def launcher(ctx, gate=None):
+    """Make the context's runner the router's launcher as tests/test_answer.py fakes it, `fake_runner` answering
+    `recorded`, and return `launched`, the list of its calls, each with its `stdin`. With `gate`, an event, a call
+    is recorded and then waits for the event before it answers."""
+    launched = []
+    r1 = fake_runner({"router": RECORDED}, [])
+
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        launched.append({"argv": list(argv), "stdin": stdin})
+        if gate is not None:
+            await gate.wait()
+        return await r1(argv, stdin=stdin, timeout=timeout, env=env)
+
+    ctx.run = runner
+    return launched
+
+
+def press(body, key):
+    """The id of the posted body's button that answers with the option `key`."""
+    return next(button["id"] for button in body["buttons"]
+                if button["kind"] == "answer" and button["id"].split(":")[2] == key)
+
+
+def nonce_states(ctx):
+    """The states of the store's nonces, sorted."""
+    return sorted(row["state"] for row in ctx.db.execute("SELECT state FROM ha_nonces"))
+
+
+def rewritten(ctx, item, **fields):
+    """The stored `item` with `fields` over it, written back at the clock's time."""
+    with txn(ctx.db):
+        return put_item(ctx.db, {**get_item(ctx.db, item["id"]), **fields}, ctx.clock.now(), ctx.tag_key)
+
+
+def test_a_routine_answer_reaches_r1_as_app_ha_with_the_notifications_signature(tmp_path):
+    ctx, posts = carded(tmp_path)
+    launched = launcher(ctx)
+    item, body = card(ctx)
+    nonce = press(body, "1")[-22:]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            reply = await tap(c, press(body, "1"))
+            assert (reply.status, (await reply.json())["notified"]) == (202, False)
+            answer_id = (await reply.json())["answer_id"]
+            await until(lambda: launched, timeout=60)
+            stdin = json.loads(launched[0]["stdin"])
+            assert stdin == {"principal": "app", "question_id": "2b3b5c56de32", "text": "1",
+                             "expected_label": "File (2) only", "message": f"app:ha:iphone:{answer_id}",
+                             "signature": {"ha_nonce_sha256": nonces.hash_of(nonce), "ha_user_id": "devuser",
+                                           "ha_source": "iphone"}}
+            await until(lambda: get_item(ctx.db, item["id"])["state"] == "answered", timeout=60)
+            done = get_item(ctx.db, item["id"])
+            assert done["reason"]["text"] == "Answered 1 from the iPhone"
+            assert done["answer"]["receipt"]["text"] == "✓ Recorded"
+            assert done["answer"] == {                                      # C7.3's answer, every key of C1.2's
+                "answer_id": answer_id, "by": "ha", "device_id": None, "via": "iphone", "path": "notification",
+                "choice": "1", "condition": None, "text": None, "given_at": ts(ctx.clock.now()), "hold_id": None,
+                "due_at": None, "receipt": done["answer"]["receipt"], "decision": None}
+            row = ctx.db.execute("SELECT * FROM answers WHERE device_id = 'ha'").fetchone()
+            assert (row["answer_id"], row["op"], row["state"], row["hold_id"], row["signature"]) == (
+                answer_id, "answer", "recorded", None, None)
+            assert (row["target"], row["binding_sha256"]) == (item["id"], writes.binding_sha256(
+                "ha", item["id"], "1", nonces.hash_of(nonce)))
+            assert json.loads(row["payload"]) == {
+                "choice": "1", "via": "iphone", "nonce_sha256": nonces.hash_of(nonce), "ha_user_id": "devuser",
+                "given_at": ts(ctx.clock.now()), "path": "notification"}
+            assert ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0   # the answer is not held
+            assert nonce_states(ctx) == ["unused", "unused", "used"]        # nothing was voided at the acceptance
+            await ctx.notifier.step()
+            assert len(posts) == 1                                          # recorded: nothing more is sent
+            # the tapped nonce was used at H5; the other two were voided by the close, not at the acceptance
+            assert {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} == {"used", "void"}
+            assert answers_row(ctx, answer_id)["payload"]["lined"] == "none"
+            return answer_id
+    answer_id = run(go())
+    assert len(launched) == 1 and ha._DISPATCHES == set()                   # its task ended, and is kept no longer
+    assert [(r["verdict"], r["device_id"], r["answer_id"], r["iphone"], r["tag"], r["choice"], r["via"],
+             r["ha_user_id"], r["nonce_sha256"]) for r in ha_answers(ctx)] == [
+        ("accepted", "ha", answer_id, ctx.cfg.ha.iphone, item["tag"], "1", "iphone", "devuser", nonces.hash_of(nonce))]
+    assert [(r["device_id"], r["answer_id"], r["status"]) for r in records(ctx, "router-call")] == [
+        ("ha", answer_id, "calling"), ("ha", answer_id, "recorded")]
+    assert nonce not in "\n".join(ctx.db.iterdump())                        # the nonce itself is kept nowhere
+
+
+def test_the_first_receipt_is_accepted_and_the_item_is_sending_before_r1_is_called(tmp_path):
+    ctx, posts = carded(tmp_path)
+    item, body = card(ctx)
+    head = head_seq(ctx.db)
+    async def go():
+        gate = asyncio.Event()                                              # the launcher waits on it: R1 is at work
+        launched = launcher(ctx, gate)
+        async with client_for(build_app(ctx)) as c:
+            reply = await tap(c, press(body, "1"))
+            assert reply.status == 202
+            answer_id = (await reply.json())["answer_id"]
+            first = get_item(ctx.db, item["id"])                            # after the 202, before the event is set
+            assert (first["state"], first["stream"], first["reason"]) == ("sending", None, None)
+            assert first["answer"]["receipt"]["state"] in ("accepted", "sending")
+            await until(lambda: launched, timeout=60)
+            # the item as each of its two writes announced it: accepted, with no line, and then C11.2's `Sending {key}`
+            seen = [event["data"] for event in events_after(ctx.db, head, 10) if event["type"] == "item"]
+            assert [(i["id"], i["state"], i["stream"], i["answer"]["receipt"]["state"], i["answer"]["receipt"]["code"],
+                     i["answer"]["receipt"]["text"]) for i in seen] == [
+                (item["id"], "sending", None, "accepted", None, None),
+                (item["id"], "sending", None, "sending", None, "Sending 1")]
+            row = answers_row(ctx, answer_id)
+            assert (row["state"], row["receipt"]) == ("sending", get_item(ctx.db, item["id"])["answer"]["receipt"])
+            # the other buttons' nonces stand: `sending` is no close (C7.9), so a tap of another passes H5
+            assert nonce_states(ctx) == ["unused", "unused", "used"]
+            await ctx.notifier.step()
+            assert len(posts) == 1
+            second = await tap(c, press(body, "2"))
+            refused = await second.json()
+            assert (second.status, refused["error"]["code"], refused["notified"]) == (409, "already_answered", True)
+            assert refused["winner"] == {"by": "ha", "device_id": None, "via": "iphone", "choice": "1",
+                                         "at": ts(ctx.clock.now())}
+            await ctx.notifier.step()
+            assert [(p["tag"], p["body"], p["level"], p["buttons"]) for p in posts[1:]] == [
+                (item["tag"], "Not sent: already answered from a notification: 1", "passive", [])]
+            assert len(launched) == 1 and get_item(ctx.db, item["id"])["answer"]["answer_id"] == answer_id
+            gate.set()
+            await until(lambda: get_item(ctx.db, item["id"])["state"] == "answered", timeout=60)
+            return answer_id
+    answer_id = run(go())
+    assert answers_row(ctx, answer_id)["state"] == "recorded"
+    assert [(r["verdict"], r["choice"]) for r in ha_answers(ctx)] == [("accepted", "1"), ("already_answered", "2")]
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 1   # the refused tap bound nothing
+
+
+def test_a_watch_answer_is_recorded_watch(tmp_path):                        # source_device_id == ha_watch_id
+    ctx, posts = carded(tmp_path)
+    launched = launcher(ctx)
+    item, body = card(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            reply = await tap(c, press(body, "1"), source_device_id="dev-watch")
+            assert reply.status == 202
+            answer_id = (await reply.json())["answer_id"]
+            await until(lambda: get_item(ctx.db, item["id"])["state"] == "answered", timeout=60)
+            return answer_id
+    answer_id = run(go())
+    stdin = json.loads(launched[0]["stdin"])
+    assert (stdin["message"], stdin["signature"]["ha_source"]) == (f"app:ha:watch:{answer_id}", "watch")
+    done = get_item(ctx.db, item["id"])
+    assert (done["answer"]["via"], done["answer"]["path"], done["answer"]["device_id"], done["reason"]["text"]) == (
+        "watch", "watch", None, "Answered 1 from the Watch")
+    row = answers_row(ctx, answer_id)
+    assert (row["state"], row["payload"]["via"], row["payload"]["path"]) == ("recorded", "watch", "watch")
+    assert [(r["verdict"], r["via"]) for r in ha_answers(ctx)] == [("accepted", "watch")]
+
+
+def test_an_empty_watch_id_records_every_answer_iphone(tmp_path):           # ha_ctx(tmp_path, watch_id="")
+    ctx, posts = carded(tmp_path, watch_id="")
+    launched = launcher(ctx)
+    cards = [card(ctx), card(ctx, item_id="qna:0000000000a2")]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for (item, body), source in zip(cards, ("", "dev-watch")):
+                assert (await tap(c, press(body, "1"), source_device_id=source)).status == 202
+                await until(lambda: get_item(ctx.db, item["id"])["state"] == "answered", timeout=60)
+    run(go())
+    for item, _ in cards:
+        done = get_item(ctx.db, item["id"])
+        assert (done["answer"]["via"], done["answer"]["path"], done["reason"]["text"]) == (
+            "iphone", "notification", "Answered 1 from the iPhone")
+    assert [json.loads(call["stdin"])["signature"]["ha_source"] for call in launched] == ["iphone", "iphone"]
+    assert all(json.loads(call["stdin"])["message"].startswith("app:ha:iphone:") for call in launched)
+    assert [(r["verdict"], r["via"]) for r in ha_answers(ctx)] == [("accepted", "iphone")] * 2
+
+
+@pytest.mark.parametrize("lacking", ["auth", "destructive"])
+def test_a_risky_answer_needs_a_nonce_of_a_destructive_auth_button(tmp_path, lacking):
+    ctx, posts = carded(tmp_path)
+    launched = launcher(ctx)
+    item, body = card(ctx, risk=RISKY, **YES_NO)
+    assert [(b["auth"], b["destructive"]) for b in body["buttons"] if b["kind"] == "answer"] == [(True, True)] * 2
+    # a second card, for the tap that is taken: a refusal's line goes out under the tag, and the tag's buttons with it
+    other, second = card(ctx, item_id="qna:0000000000a2", risk=RISKY, **YES_NO)
+    with txn(ctx.db):                                                       # as if issued for a button without them
+        ctx.db.execute(f"UPDATE ha_nonces SET {lacking} = 0 WHERE choice = '1'")
+    iphone = ctx.cfg.ha.iphone
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, press(body, "1"))) == (422, "risky_needs_unlock", True)
+            await ctx.notifier.step()
+            assert (posts[-1]["tag"], posts[-1]["body"], posts[-1]["buttons"]) == (item["tag"], "Not sent", [])
+            assert launched == [] and get_item(ctx.db, item["id"])["state"] == "open"
+            assert iphone not in ctx.switches._risky and iphone not in ctx.switches._typed   # refused before the rate
+            assert (await tap(c, press(second, "2"))).status == 202         # auth and destructive
+            await until(lambda: get_item(ctx.db, other["id"])["state"] == "answered", timeout=60)
+    run(go())
+    assert len(launched) == 1 and json.loads(launched[0]["stdin"])["expected_label"] == "No"
+    assert get_item(ctx.db, other["id"])["reason"]["text"] == "Answered 2 from the iPhone"
+    # the iPhone's risky bucket holds one token fewer, and its typed bucket too
+    assert ctx.switches._risky[iphone]._level == (limits.RISKY_BURST - 1) * limits.MS_PER_MINUTE
+    assert ctx.switches._typed[iphone]._level == (limits.TYPED_BURST - 1) * limits.MS_PER_MINUTE
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 1
+
+
+def test_a_protected_answer_needs_the_same_nonce_and_spends_no_risky_token(tmp_path):
+    ctx, posts = carded(tmp_path)
+    launched = launcher(ctx)
+    protected = {**RISKY, "level": "protected", "rule": "vocab:push"}
+    item, body = card(ctx, risk=protected, **YES_NO)
+    other, second = card(ctx, item_id="qna:0000000000a2", risk=protected, **YES_NO)
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE ha_nonces SET auth = 0 WHERE item_id = ?", (item["id"],))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, press(body, "2"))) == (422, "risky_needs_unlock", True)
+            assert (await tap(c, press(second, "2"))).status == 202
+            await until(lambda: get_item(ctx.db, other["id"])["state"] == "answered", timeout=60)
+    run(go())
+    assert len(launched) == 1 and ctx.cfg.ha.iphone not in ctx.switches._risky   # it counts in the first limit alone
+
+
+def test_a_tap_on_an_item_answered_meanwhile_names_the_winner(tmp_path):
+    ctx, posts = carded(tmp_path)
+    launched = launcher(ctx)
+    item, body = card(ctx)
+    now = ctx.clock.now()
+    # closed after its card, its nonces not yet voided (no step between); its router row names who decided it
+    rewritten(ctx, item, **close(get_item(ctx.db, item["id"]), "answered_on_discord", "answered_on_discord", now,
+                                 ctx.cfg.tz))
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="recorded", reply=DISCORD, choice=2))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            reply = await tap(c, press(body, "1"))
+            refused = await reply.json()
+            assert (reply.status, refused["error"]["code"], refused["notified"]) == (409, "already_answered", True)
+            assert refused["winner"] == {"by": "discord", "device_id": None, "via": None, "choice": "2", "at": ts(now)}
+            await ctx.notifier.step()
+    run(go())
+    assert [(p["op"], p["tag"], p.get("body"), p.get("level"), p.get("buttons")) for p in posts[1:]] == [
+        ("notify", item["tag"], "Not sent: already answered on Discord: 2", "passive", []),
+        ("notify", item["tag"], "Answered on Discord · 14:20", "passive", []),   # the withdrawal's replacement,
+        ("clear", item["tag"], None, None, None)]                                # and its clear
+    assert launched == [] and ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
+    assert get_item(ctx.db, item["id"])["state"] == "answered_on_discord"
+    assert nonce_states(ctx) == ["used", "void", "void"]
+
+
+@pytest.mark.parametrize("fault, code, status", [
+    ("needs_pane", "needs_pane", 422), ("disabled", "choice_needs_pane", 422), ("paused_path", "router_drift", 503),
+    ("host_down", "host_unreachable", 503), ("target_paused", "target_paused", 503), ("rate", "device_rate", 429)])
+def test_each_refusal_of_an_answers_checks_is_notified_true_with_its_line(tmp_path, fault, code, status):
+    ctx, posts = carded(tmp_path)
+    launched = launcher(ctx)
+    item, body = card(ctx)
+    now = ctx.clock.now()
+    if fault == "needs_pane":                                               # each fault is set after the card
+        rewritten(ctx, item, marks={**item["marks"], "needs_pane": ANSWER_IN_PANE})
+    elif fault == "disabled":
+        first, *rest = item["options"]
+        rewritten(ctx, item, options=[{**first, "enabled": False, "disabled_reason": "This option needs the pane."},
+                                      *rest])
+    elif fault == "paused_path":
+        ctx.switches.pause_path("router", "router_drift", now)
+    elif fault == "host_down":
+        ctx.catalog.set_hosts({"hera": HostState(False, now - 600, None)})
+    elif fault == "target_paused":
+        for _ in range(limits.REFUSALS):
+            ctx.switches.note_refusal(ARES, now)
+    else:                                                                   # the iPhone's typed bucket, emptied
+        for _ in range(limits.TYPED_BURST):
+            ctx.switches.take_typed(ctx.cfg.ha.iphone, False, now)
+    assert get_item(ctx.db, item["id"])["display_digest"] == item["display_digest"]   # the card still shows the item
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, press(body, "1"))) == (status, code, True)
+            await ctx.notifier.step()
+    run(go())
+    line = "Not sent: answers paused on hera" if code == "router_drift" else "Not sent"
+    assert [(p["tag"], p["body"], p["level"], p["buttons"]) for p in posts[1:]] == [(item["tag"], line, "passive", [])]
+    assert launched == [] and ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
+    left = get_item(ctx.db, item["id"])
+    assert (left["state"], left["answer"]) == ("open", None)
+    assert [(r["verdict"], r["answer_id"], r["choice"]) for r in ha_answers(ctx)] == [(code, None, "1")]
+    assert nonce_states(ctx) == ["used", "void", "void"]                    # spent at H5, the others gone with the line
+
+
+def asked(ctx):
+    """The fixture steward's nix-4 stored blocking, on a production context whose launcher and agent-deck answer
+    (`answering`, their calls in `ctx.calls`), and run due, so that its card stands: the item as the store then
+    holds it, and the body that was posted for it."""
+    ctx.calls = []
+    ctx.run = answering(ctx.calls)
+    item = nix_4()
+    item["blocking"] = {**item["blocking"], "value": True}
+    item["stream"] = stream_of(item)
+    with txn(ctx.db):
+        put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
+    ha_due(ctx)
+    return get_item(ctx.db, STQ), ctx.posts[-1]
+
+
+def test_a_stewards_question_takes_its_letter_and_is_applied_from_the_stewards_line(tmp_path):
+    ctx, posts = carded(tmp_path, env="prod")                               # its stewards: the fixture conductor's
+    item, body = asked(ctx)
+    assert [b["id"].split(":")[2] for b in body["buttons"] if b["kind"] == "answer"] == ["A", "B"]
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            reply = await tap(c, press(body, "A"))
+            assert reply.status == 202
+            answer_id = (await reply.json())["answer_id"]
+            await until(lambda: answers_row(ctx, answer_id)["state"] == "sent", timeout=60)
+            await ctx.notifier.step()
+            return answer_id
+    answer_id = run(go())
+    assert sends(ctx.calls) == ["nix-4 A"]                                  # the conductor route's send: no condition
+    sent = get_item(ctx.db, STQ)
+    assert (sent["state"], sent["answer"]["receipt"]["state"], sent["answer"]["receipt"]["text"]) == (
+        "sending", "sent", "Sent · the steward applies it at its next turn")
+    assert (sent["answer"]["by"], sent["answer"]["device_id"], sent["answer"]["via"], sent["answer"]["path"],
+            sent["answer"]["choice"], sent["answer"]["condition"]) == ("ha", None, "iphone", "notification", "A", None)
+    assert len(posts) == 1                                                  # `sent` is no end yet: no line is posted
+    assert [(r["device_id"], r["answer_id"], r["state"], "signature" in r) for r in records(ctx, "steward-answer")] == [
+        ("ha", answer_id, "sent", False)]                                   # no device signed it
+    (send_row,) = ctx.db.execute("SELECT device_id, op, item_id, hold_id, state FROM conductor_sends").fetchall()
+    assert tuple(send_row) == ("ha", "answer", STQ, None, "sent")
+    # then the steward's DECISIONS.md line for the letter: the engine's settle applies the answer
+    steward_file(ctx, "DECISIONS.md", append=f"D-4 20261107T222100Z nix-4 A pin | by: {JOHN} | post: - | mail: -\n")
+    engine, heard = heard_by(ctx)
+    done = tick(ctx, engine, ctx.clock.now() + 60)
+    assert (done["state"], done["reason"]["text"], done["answer"]["receipt"]["text"], done["answer"]["decision"]) == (
+        "answered", "Answered A from the iPhone", "✓ Applied", "D-4")
+    assert answers_row(ctx, answer_id)["state"] == "applied" and heard == [(STQ, None)]
+    ha_step(ctx)
+    assert len(posts) == 1 and nonce_states(ctx) == ["used", "void"]        # closed by its own card: nothing more
+
+
+def test_an_item_that_changes_while_the_evidence_is_read_is_refused(tmp_path):
+    ctx, posts = carded(tmp_path, env="prod")
+    item, body = asked(ctx)
+    read = ctx.sources.stewards
+
+    async def changing():                                                   # a new line, while its files are read
+        files = await read()
+        rewritten(ctx, item, ask="pin nixpkgs to 25.05")
+        return files
+
+    ctx.sources.stewards = changing
+    for _ in range(limits.STRIKES - 1):                                     # one more mismatch would trip the breaker
+        ctx.switches.note_digest_mismatch(ctx.clock.now())
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, press(body, "A"))) == (409, "item_changed", True)
+            await ctx.notifier.step()
+    run(go())
+    assert ctx.calls == []                                                  # nothing is typed, no launcher called
+    line, fresh = posts[1:]                                                 # its line, then C7.8's fresh card
+    assert (line["tag"], line["body"], line["level"], line["buttons"]) == (
+        item["tag"], "Not sent: the question changed", "passive", [])
+    assert (fresh["tag"], fresh["level"]) == (item["tag"], "passive")
+    assert fresh["body"].startswith("pin nixpkgs to 25.05")                 # with the new ask
+    assert [b["id"].split(":")[2] for b in fresh["buttons"] if b["kind"] == "answer"] == ["A", "B"]
+    assert press(fresh, "A") != press(body, "A")
+    assert ctx.switches.breaker()["tripped"] is False                       # it counts nothing toward the breaker
+    left = get_item(ctx.db, STQ)
+    assert (left["state"], left["answer"]) == ("open", None)
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
+    assert [r["verdict"] for r in ha_answers(ctx)] == ["item_changed"]
+
+
+# Beyond the brief: an answer whose item left `sending` before its task began, and one whose executor fails.
+
+def test_an_answer_whose_item_closed_before_its_task_began_is_sent_nothing_and_says_not_sent(tmp_path):
+    ctx, posts = carded(tmp_path)
+    launched = launcher(ctx)
+    item, _ = card(ctx)
+    now = ctx.clock.now()
+    answer_id = ha_answer_row(ctx, item, "accepted")                        # as the acceptance leaves the two
+    moved(ctx, item, "sending")
+    rewritten(ctx, item, **close(get_item(ctx.db, item["id"]), "answered_on_discord", "answered_on_discord", now,
+                                 ctx.cfg.tz))                               # Discord's answer, seen by the engine first
+    write = {"answer_id": answer_id, "device_id": "ha", "path": "iphone", "choice": "1", "condition": None,
+             "given_at": ts(now), "outbox": False, "hold_id": None, "signature": None}
+    run(ha._dispatch(ctx, item["id"], write))
+    not_sent = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(now)}
+    left = get_item(ctx.db, item["id"])
+    assert launched == [] and (left["state"], left["answer"]["receipt"]) == ("answered_on_discord", not_sent)
+    assert (answers_row(ctx, answer_id)["state"], answers_row(ctx, answer_id)["receipt"]) == ("refused", not_sent)
+    ha_step(ctx)
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == [
+        ("notify", "Answered on Discord · 14:20"), ("clear", None), ("notify", "Not sent")]
+    # a receipt that the item's close gave the answer meanwhile is left as it stands
+    again, _ = card(ctx, item_id="qna:0000000000a2")
+    answer_id = ha_answer_row(ctx, again, "refused", "Not sent: item changed")
+    rewritten(ctx, again, **close(get_item(ctx.db, again["id"]), "resolved_elsewhere", "question_gone", now,
+                                  ctx.cfg.tz))
+    run(ha._dispatch(ctx, again["id"], {**write, "answer_id": answer_id}))
+    assert launched == [] and answers_row(ctx, answer_id)["receipt"]["text"] == "Not sent: item changed"
+    assert get_item(ctx.db, again["id"])["answer"]["receipt"]["text"] == "Not sent: item changed"
+
+
+def test_an_executors_failure_is_logged_by_its_class_and_the_item_is_left_to_the_engine(tmp_path, monkeypatch, caplog):
+    ctx, posts = carded(tmp_path)
+    item, body = card(ctx)
+
+    async def failing(ctx, item, write):
+        raise ConnectionError("lost while sending 1")
+
+    monkeypatch.setitem(writes._EXECUTORS, "qna", failing)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            reply = await tap(c, press(body, "1"))
+            assert reply.status == 202
+            await until(lambda: not ha._DISPATCHES, timeout=60)
+            return (await reply.json())["answer_id"]
+    with caplog.at_level("INFO", logger="agent_inbox"):
+        answer_id = run(go())
+    lines = [json.loads(record.getMessage()) for record in caplog.records
+             if '"ha.dispatch_failed"' in record.getMessage()]
+    assert [{key: line[key] for key in line if key != "at"} for line in lines] == [
+        {"event": "ha.dispatch_failed", "target": item["id"], "answer": answer_id, "error": "connectionerror"}]
+    left = get_item(ctx.db, item["id"])
+    assert (left["state"], left["answer"]["receipt"]["text"]) == ("sending", "Sending 1")
+    assert answers_row(ctx, answer_id)["state"] == "sending"                # the engine's to settle, as one cut off
