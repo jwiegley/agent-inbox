@@ -37,6 +37,10 @@ TRANSCRIPT = json.loads((FIX / "transcript_menu.json").read_text())
 SESSIONS = {s.id: s for s in (parse_session(r, "hera", None) for r in json.loads((FIX / "catalog_list.json").read_text()))}
 PASS = parse_pass(json.loads((FIX / "state_pass.json").read_text())["last_full_monitor_pass"], "America/Los_Angeles")
 
+# Each host of the fixture pass, listed: a prose question whose session only the scanner's record names is folded at
+# once, where one whose host was never listed waits for that host's first listing (`Engine._fold_prose`).
+LISTED_HOSTS = {"hera": HostState(True, 0.0, T0), "andoria-08": HostState(True, 0.0, T0)}
+
 def sources(rows, state_changed=False):
     return FakeSources(now=T0, router_rows=[RouterRow(**r) for r in rows], sessions=SESSIONS,
                        state=StateView(1, PASS, {}, {}), state_changed=state_changed, question=TRANSCRIPT)
@@ -516,7 +520,7 @@ def test_pages_are_read_from_a_new_pass_only_and_one_in_a_discussion_is_its_chat
     ctx = make_ctx(tmp_path)
     bound = {"question": "Which of the two archive layouts should I keep?", "status": "waiting",
              "where": "local/ingest-worker-3", "discussion_id": "9a8b7c6d5e4f3a2b1c0d9e8f"}
-    fake = FakeSources(now=T0, router_rows=[], sessions=SESSIONS, stewards={},
+    fake = FakeSources(now=T0, router_rows=[], sessions=SESSIONS, stewards={}, hosts=LISTED_HOSTS,
                        state=view(1, questions=[*RAW["questions"], bound]))
     run(Engine(ctx, fake).tick())
     assert [item["id"] for item in open_items(ctx.db)] == []
@@ -946,7 +950,9 @@ def test_a_shaper_that_raises_loses_only_its_own_item(tmp_path, caplog, monkeypa
         return real(page, **kw)
     monkeypatch.setattr(engine_module, "shape_page", failing)
     ctx = make_ctx(tmp_path)
-    report = run(Engine(ctx, sources([router_row()], state_changed=True)).tick())
+    fake = sources([router_row()], state_changed=True)
+    fake.hosts = LISTED_HOSTS
+    report = run(Engine(ctx, fake).tick())
     stall = "page:43d7c292c192d038f8dc63e7bc0d86d9"
     assert get_item(ctx.db, stall) is None and get_item(ctx.db, "page:78e37fae28ad5fe631e18a68288d7f83") is not None
     assert report.created == len(open_items(ctx.db)) >= 5

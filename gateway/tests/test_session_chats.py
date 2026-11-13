@@ -633,3 +633,349 @@ def test_chat_on_an_item_of_an_unlisted_session_or_with_a_body_is_refused(tmp_pa
     assert (unlisted[0], unlisted[1]["error"]["code"]) == (422, "chat_unavailable")
     assert (held_body[0], held_body[1]["error"]["code"]) == (400, "malformed")  # the held body, without its digest
     assert get_item(ctx.db, f"chat:{WORKER}") is None and get_item(ctx.db, "chat:ffffffff-1794000000") is None
+
+
+# A stored chat follows the catalog (C1.2, C1.6; design §7.4 step 6, SEC-1). A chat is stamped when it is made, by a
+# call or by the fold of a prose question, and no shaper reads a chat of the direct route again: the engine's tick, a
+# call that opens the chat and a call that writes into it each read the catalog's row of its session first. So a
+# steward's own session's chat is its steward's whoever made it; a chat made with no text path while the catalog
+# lacked its session takes the direct route once it is listed; a session regrouped into Positron has its later
+# messages withheld; and a prose question waits for its host's first listing.
+
+from agent_inbox.executors.conductor import empty
+from agent_inbox.readers.scanstate import StateView, parse_pass
+from agent_inbox.shape.chats import shape_session_chat
+from agent_inbox.store import events_after, get_messages, open_items
+
+RAW_PASS = json.loads((FIXTURES / "state_pass.json").read_text())["last_full_monitor_pass"]
+HERA_LISTED = {"hera": HostState(True, 0.0, float(NOW))}
+BOTH_LISTED = {**HERA_LISTED, "andoria-08": HostState(True, 0.0, float(NOW))}
+STEWARDS_PAGE = {"where": "local/conductor-nix-steward", "status": "waiting",
+                 "question": "The ledger and the channel disagree about nix-4.\n\nWhich of the two should I trust?"}
+REMOTE_PAGE = {"where": "andoria-08/andoria-job", "status": "waiting",
+               "question": "The job finished with two warnings.\n\nShall I file them or fix them now?"}
+WORKER_PAGE = {"where": "local/ares-pipeline", "status": "waiting",
+               "question": "The pipeline is rebuilt.\n\nWhich stage should I run first, and why?"}
+RECORDED = {"local/conductor-nix-steward": STEWARD, "andoria-08/andoria-job": REMOTE, "local/ares-pipeline": WORKER}
+SECRET = "Positron words that no event may carry."
+
+
+def a_pass(number, *questions):
+    """A scanner's pass that pages `questions` as prose questions, its record naming each fixture session."""
+    raw = {**RAW_PASS, "timestamp": f"2026-11-07T14:{20 + number}:40", "questions": list(questions),
+           "completed_at": f"2026-11-07T14:{20 + number}:50", "stalled_sessions": [], "steward_alerts": [],
+           "errors": [], "actions": [], "session_ids": RECORDED}
+    return StateView(number, parse_pass(raw, "America/Los_Angeles"), {}, {})
+
+
+def tick(ctx, engine, at, *, state=None, sessions=None, hosts=BOTH_LISTED):
+    """One tick of `engine` at `at`, its catalog listing `sessions`, the context's own when not given, with `hosts`
+    as their listings stand; over the pass `state` when one is given, read as changed, else over none."""
+    listed = ctx.catalog.sessions() if sessions is None else sessions
+    engine.sources = FakeSources(now=at, router_rows=[], sessions=listed, hosts=hosts, state=state or engine.state,
+                                 state_changed=state is not None)
+    engine.state = engine.sources.state
+    run(engine.tick())
+
+
+def an_engine(ctx):
+    engine = Engine(ctx, FakeSources(now=float(NOW)))
+    engine.state = None
+    return engine
+
+
+async def relisted(ctx, hera=lambda row: row, andoria=None):
+    """The context's catalog listed again: each of hera's fixture rows as `hera` gives it, and andoria-08 listing
+    `andoria`, its andoria-job when not given."""
+    worker = next(row for row in LISTED if row["id"] == WORKER)
+    theirs = [{**worker, "id": REMOTE, "title": "andoria-job"}] if andoria is None else andoria
+    replies = {("list",): [hera(row) for row in LISTED], ("conductor", "status"): STATUS,
+               ("remote", "list"): [{"name": "andoria-08"}], ("remote", "sessions"): {"sessions": theirs, "errors": []}}
+    catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner(replies, []))
+    await catalog.refresh_local()
+    await catalog.refresh_remotes()
+    await catalog.refresh_conductors()
+    ctx.catalog = catalog
+
+
+def message_events(ctx, chat_id):
+    return [event["data"] for event in events_after(ctx.db, 0, 1000)
+            if event["type"] == "message" and event["data"]["chat_id"] == chat_id]
+
+
+def stewards_asker(ctx):
+    asker = get_item(ctx.db, f"chat:{STEWARD}")["asker"]
+    return asker["title"], asker["conductor"], asker["steward"], asker["topic"]
+
+
+def grammar_refusals(ctx, d, chat_id=f"chat:{STEWARD}"):
+    """What the steward's chat answers to a line of its answer grammar, to a control, and to an instruction."""
+    letter, control, plain = calls(ctx, d, *[(f"/v1/chats/{chat_id}/messages", msg(text, mid)) for text, mid in (
+        ("nix-4 a", MID), ("close", "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"),
+        ("Trust the ledger.", "5a9c2e7b-3d1f-4a6e-8b0c-9d2e4f6a8b1c"))])
+    return [(status, body.get("error", {}).get("code")) for status, body in (letter, control, plain)]
+
+
+GRAMMAR = [(422, "use_answer_bar"), (422, "confirm_control"), (202, None)]
+
+
+def test_a_prose_question_of_a_stewards_own_session_makes_the_stewards_chat(tmp_path):
+    ctx, d = setup(tmp_path)
+    tick(ctx, an_engine(ctx), NOW + 60.0, state=a_pass(1, STEWARDS_PAGE))
+    folded = get_item(ctx.db, f"chat:{STEWARD}")
+    assert (folded["state"], folded["stream"], folded["chat"]["route"]) == ("open", "rest", "conductor")
+    assert folded["ask"] == "Which of the two should I trust?"
+    assert stewards_asker(ctx) == ("nix-steward", "nix-steward", "nix-steward", "nix-config")
+    assert calls(ctx, d, ("/v1/chats", {"session": STEWARD})) == [(200, {"chat_id": folded["id"], "created": False})]
+    assert grammar_refusals(ctx, d) == GRAMMAR
+
+
+def test_the_fold_and_the_call_make_the_same_stewards_chat(tmp_path):
+    ctx, d = setup(tmp_path / "call")
+    calls(ctx, d, ("/v1/chats", {"session": STEWARD}))
+    by_call = get_item(ctx.db, f"chat:{STEWARD}")
+    other, _ = setup(tmp_path / "fold")
+    tick(other, an_engine(other), NOW + 60.0, state=a_pass(1, STEWARDS_PAGE))
+    by_fold = get_item(other.db, f"chat:{STEWARD}")
+    assert by_fold["asker"] == by_call["asker"] and by_fold["positron"] == by_call["positron"]
+    assert (by_fold["escapes"], by_fold["chat"]["route"]) == (by_call["escapes"], by_call["chat"]["route"])
+
+
+def stored_unnamed(ctx, **asker):
+    """The steward's chat as a maker that did not know its steward stored it: its session's title, no steward."""
+    session = ctx.catalog.session(STEWARD)
+    chat = empty(shape_session_chat(STEWARD, session, host="hera", route="conductor", binding=None,
+                                    positron_hosts=()), float(NOW))
+    chat["asker"].update(asker)
+    with txn(ctx.db):
+        put_item(ctx.db, chat, float(NOW), ctx.tag_key)
+    assert stewards_asker(ctx)[2] is None
+
+
+@pytest.mark.parametrize("asker", [{}, {"conductor": None}])
+def test_a_stewards_chat_stored_without_its_steward_takes_the_grammar_and_is_given_its_name(tmp_path, asker):
+    ctx, d = setup(tmp_path)
+    stored_unnamed(ctx, **asker)
+    assert grammar_refusals(ctx, d) == GRAMMAR
+    assert stewards_asker(ctx)[:3] == ("nix-steward", "nix-steward", "nix-steward")  # named at the first call
+    tick(ctx, an_engine(ctx), NOW + 5.0)
+    assert stewards_asker(ctx) == ("nix-steward", "nix-steward", "nix-steward", "nix-config")
+
+
+def test_the_tick_names_a_stewards_chat_stored_without_its_steward(tmp_path):
+    ctx, d = setup(tmp_path)
+    stored_unnamed(ctx)
+    tick(ctx, an_engine(ctx), NOW + 5.0)
+    assert stewards_asker(ctx) == ("nix-steward", "nix-steward", "nix-steward", "nix-config")
+    rev = get_item(ctx.db, f"chat:{STEWARD}")["rev"]
+    tick(ctx, an_engine(ctx), NOW + 10.0)
+    assert get_item(ctx.db, f"chat:{STEWARD}")["rev"] == rev  # written once
+
+
+def test_a_chat_whose_asker_names_a_steward_takes_the_grammar_though_the_catalog_lost_its_session(tmp_path):
+    # the union at the tap: the stored asker's conductor is of a steward's form, and no row is left to repair it by
+    ctx, d = setup(tmp_path)
+    stored_unnamed(ctx)
+    run(relisted(ctx, hera=lambda row: {**row, "id": "ffffffff-1794000000"} if row["id"] == STEWARD else row))
+    assert ctx.catalog.session(STEWARD) is None
+    assert grammar_refusals(ctx, d)[:2] == GRAMMAR[:2] and stewards_asker(ctx)[2] is None
+
+
+def pane_chat(ctx, engine):
+    """andoria-job's prose question folded while andoria-08's listing lacks the session: a chat with no text path."""
+    hera_only = {sid: s for sid, s in ctx.catalog.sessions().items() if sid != REMOTE}
+    tick(ctx, engine, NOW + 60.0, state=a_pass(1, REMOTE_PAGE), sessions=hera_only)
+    chat = get_item(ctx.db, f"chat:{REMOTE}")
+    assert (chat["chat"]["route"], chat["positron"], chat["marks"]["needs_pane"], chat["escapes"]["chat"]["enabled"],
+            chat["asker"]["title"], chat["asker"]["tool"]) == ("pane", True, "Answer in the pane", False,
+                                                               "andoria-job", None)
+    return chat
+
+
+def on_the_direct_route(ctx):
+    chat = get_item(ctx.db, f"chat:{REMOTE}")
+    return (chat["chat"]["route"], chat["positron"], chat["marks"]["needs_pane"], chat["escapes"]["chat"],
+            chat["asker"]["title"], chat["asker"]["tool"], chat["asker"]["group"], chat["asker"]["host"])
+
+
+DIRECT = ("conductor", False, None, {"enabled": True, "via": "conductor", "reason": None}, "andoria-job", "claude",
+          "my-sessions", "andoria-08")
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_pane_chat_takes_the_direct_route_at_the_first_tick_that_lists_its_session(tmp_path, closed):
+    ctx, d = setup(tmp_path)
+    engine = an_engine(ctx)
+    chat = pane_chat(ctx, engine)
+    if closed:
+        with txn(ctx.db):
+            put_item(ctx.db, close(chat, "resolved_elsewhere", "answered_in_pane", NOW + 70.0, "America/Los_Angeles"),
+                     NOW + 70.0, ctx.tag_key)
+    tick(ctx, engine, NOW + 75.0)  # no new pass: the listing alone
+    assert on_the_direct_route(ctx) == DIRECT
+    after = get_item(ctx.db, chat["id"])
+    assert (after["state"], after["ask"]) == ("resolved_elsewhere" if closed else "open", chat["ask"])
+    ((status, _),) = calls(ctx, d, (f"/v1/chats/{chat['id']}/messages", msg()))
+    assert status == 202
+
+
+def test_a_pane_chat_refuses_text_while_its_session_is_unlisted(tmp_path):
+    ctx, d = setup(tmp_path)
+    chat = pane_chat(ctx, an_engine(ctx))
+    run(relisted(ctx, andoria=[]))
+    ((status, body),) = calls(ctx, d, (f"/v1/chats/{chat['id']}/messages", msg()))
+    assert (status, body["error"]["code"]) == (422, "needs_pane") and on_the_direct_route(ctx)[0] == "pane"
+
+
+@pytest.mark.parametrize("call", ["open", "message"])
+def test_a_call_gives_a_pane_chat_the_direct_route_before_any_tick(tmp_path, call):
+    ctx, d = setup(tmp_path)
+    chat = pane_chat(ctx, an_engine(ctx))
+    with txn(ctx.db):
+        put_item(ctx.db, close(chat, "resolved_elsewhere", "answered_in_pane", NOW + 70.0, "America/Los_Angeles"),
+                 NOW + 70.0, ctx.tag_key)
+    request = ("/v1/chats", {"session": REMOTE}) if call == "open" else (f"/v1/chats/{chat['id']}/messages", msg())
+    ((status, body),) = calls(ctx, d, request)
+    assert (status, body.get("created")) == ((200, False) if call == "open" else (202, None))
+    assert on_the_direct_route(ctx) == DIRECT
+
+
+def test_a_prose_question_waits_for_the_first_listing_of_its_host(tmp_path):
+    # at a start the remotes are listed after the engine's first tick: folded then, the question would be a chat
+    # with no text path, withheld as a Positron item's
+    ctx, d = setup(tmp_path)
+    idle = {**next(row for row in LISTED if row["id"] == WORKER), "id": REMOTE, "title": "andoria-job",
+            "substate": "idle-at-empty-prompt"}  # at its prompt, so that its question is prose once it is listed
+    run(relisted(ctx, andoria=[idle]))
+    engine = an_engine(ctx)
+    hera_only = {sid: s for sid, s in ctx.catalog.sessions().items() if sid != REMOTE}
+    tick(ctx, engine, NOW + 60.0, state=a_pass(1, REMOTE_PAGE, STEWARDS_PAGE), sessions=hera_only, hosts=HERA_LISTED)
+    assert get_item(ctx.db, f"chat:{REMOTE}") is None  # andoria-08 was never listed: its question waits
+    assert get_item(ctx.db, f"chat:{STEWARD}")["stream"] == "rest"  # hera's is folded as ever
+    # and nothing stands in for the one that waits: no `page:` item, no other chat
+    assert [item["id"] for item in open_items(ctx.db) if item["id"][:4] != "stq:"] == [f"chat:{STEWARD}"]
+    tick(ctx, engine, NOW + 65.0, sessions=hera_only, hosts=HERA_LISTED)
+    assert get_item(ctx.db, f"chat:{REMOTE}") is None
+    tick(ctx, engine, NOW + 70.0)  # the first listing arrives: folded at that tick, with no new pass
+    assert on_the_direct_route(ctx) == DIRECT
+    (message,) = get_messages(ctx.db, f"chat:{REMOTE}", None, 100)[0]
+    assert message["text"] == REMOTE_PAGE["question"] and not message_events(ctx, f"chat:{REMOTE}")[0]["withheld"]
+    tick(ctx, engine, NOW + 75.0)
+    assert len(get_messages(ctx.db, f"chat:{REMOTE}", None, 100)[0]) == 1
+
+
+@pytest.mark.parametrize("hosts", [HERA_LISTED, {**HERA_LISTED, "andoria-08": HostState(False, float(NOW), None)}])
+def test_a_host_never_listed_holds_its_question_no_longer_than_the_first_round(tmp_path, hosts):
+    ctx, d = setup(tmp_path)
+    engine = an_engine(ctx)
+    hera_only = {sid: s for sid, s in ctx.catalog.sessions().items() if sid != REMOTE}
+    tick(ctx, engine, NOW + 60.0, state=a_pass(1, REMOTE_PAGE), sessions=hera_only, hosts=hosts)
+    tick(ctx, engine, NOW + 90.0, sessions=hera_only, hosts=hosts)
+    assert get_item(ctx.db, f"chat:{REMOTE}") is None  # 30 s on: the remotes' first round may still be out
+    tick(ctx, engine, NOW + 95.0, sessions=hera_only, hosts=hosts)
+    chat = get_item(ctx.db, f"chat:{REMOTE}")
+    assert (chat["chat"]["route"], chat["stream"], chat["positron"]) == ("pane", "rest", True)
+    tick(ctx, engine, NOW + 100.0, sessions=hera_only, hosts=hosts)  # folded once, and the pass read no more
+    assert len(get_messages(ctx.db, f"chat:{REMOTE}", None, 100)[0]) == 1 and engine._pages_wait is False
+
+
+def test_a_host_unlisted_after_the_first_round_gets_its_pane_chat_at_once(tmp_path):
+    ctx, d = setup(tmp_path)
+    engine = an_engine(ctx)
+    hera_only = {sid: s for sid, s in ctx.catalog.sessions().items() if sid != REMOTE}
+    tick(ctx, engine, float(NOW), sessions=hera_only, hosts=HERA_LISTED)
+    tick(ctx, engine, NOW + 60.0, state=a_pass(1, REMOTE_PAGE), sessions=hera_only, hosts=HERA_LISTED)
+    assert get_item(ctx.db, f"chat:{REMOTE}")["chat"]["route"] == "pane"
+
+
+def regrouped(group):
+    """The worker's row in `group`, idle at its prompt, so that a question it is paged with is prose."""
+    return lambda row: {**row, "group": group, "substate": "idle-at-empty-prompt"} if row["id"] == WORKER else row
+
+
+@pytest.mark.parametrize("by", ["tick", "open", "message"])
+def test_a_chat_follows_its_session_into_positron(tmp_path, by):
+    # C1.6: from the regroup on, every message of the chat is stored whole and served withheld
+    ctx, d = setup(tmp_path)
+    engine = an_engine(ctx)
+    chat_id = f"chat:{WORKER}"
+    calls(ctx, d, ("/v1/chats", {"session": WORKER}))
+    assert get_item(ctx.db, chat_id)["positron"] is False
+    run(relisted(ctx, hera=regrouped("Positron")))
+    if by == "tick":
+        tick(ctx, engine, NOW + 5.0)
+    elif by == "open":
+        calls(ctx, d, ("/v1/chats", {"session": WORKER}))
+    assert get_item(ctx.db, chat_id)["positron"] is (by != "message")
+    ((status, _),) = calls(ctx, d, (f"/v1/chats/{chat_id}/messages", msg(SECRET)), tick=NOW + 4)
+    assert status == 202 and get_item(ctx.db, chat_id)["positron"] is True
+    stored = get_messages(ctx.db, chat_id, None, 100)[0]
+    assert [m["text"] for m in stored if m["from"] == "john"] == [SECRET]  # whole in the store
+    pushed = message_events(ctx, chat_id)
+    assert pushed and all(event["withheld"] and event["text"] is None for event in pushed)
+    assert SECRET not in json.dumps(events_after(ctx.db, 0, 1000))
+
+
+def test_a_reply_and_a_prose_question_after_the_regroup_are_withheld(tmp_path):
+    ctx, d = setup(tmp_path)
+    engine = an_engine(ctx)
+    chat_id = f"chat:{WORKER}"
+    calls(ctx, d, ("/v1/chats", {"session": WORKER}), (f"/v1/chats/{chat_id}/messages", msg()), tick=NOW + 4)
+    before = len(message_events(ctx, chat_id))
+    run(relisted(ctx, hera=regrouped("Positron/kernels")))
+    real = ctx.run
+    async def replying(argv, **kw):
+        if argv[-1] == "transcript" and json.loads(kw["stdin"])["request"]["op"] == "poll":
+            return result({"outcome": "completed", "content": SECRET})
+        return await real(argv, **kw)
+    ctx.run = replying
+    tick(ctx, engine, NOW + 60.0)  # the tick that learns of the regroup is the tick that matches the reply
+    assert [m["text"] for m in get_messages(ctx.db, chat_id, None, 100)[0] if m["from"] == "agent"] == [SECRET]
+    tick(ctx, engine, NOW + 120.0, state=a_pass(1, WORKER_PAGE))  # and then the session's prose question, folded
+    assert sorted(m["text"] for m in get_messages(ctx.db, chat_id, None, 100)[0] if m["from"] == "agent") == [
+        SECRET, WORKER_PAGE["question"]]
+    later = message_events(ctx, chat_id)[before:]
+    assert len(later) >= 3 and all(event["withheld"] and event["text"] is None for event in later)
+    everything = json.dumps(events_after(ctx.db, 0, 1000))
+    assert SECRET not in everything and "Which stage should I run first" not in everything
+
+
+def test_a_chat_follows_its_session_out_of_positron(tmp_path):
+    ctx, d = setup(tmp_path)
+    run(relisted(ctx, hera=regrouped("Positron")))
+    calls(ctx, d, ("/v1/chats", {"session": WORKER}))
+    assert get_item(ctx.db, f"chat:{WORKER}")["positron"] is True
+    run(relisted(ctx))
+    tick(ctx, an_engine(ctx), NOW + 5.0)
+    assert get_item(ctx.db, f"chat:{WORKER}")["positron"] is False
+
+
+def test_a_chat_whose_session_the_catalog_does_not_list_keeps_its_flag(tmp_path):
+    ctx, d = setup(tmp_path)
+    calls(ctx, d, ("/v1/chats", {"session": WORKER}))
+    rev = get_item(ctx.db, f"chat:{WORKER}")["rev"]
+    tick(ctx, an_engine(ctx), NOW + 5.0, sessions={})
+    chat = get_item(ctx.db, f"chat:{WORKER}")
+    assert (chat["positron"], chat["rev"]) == (False, rev)
+
+
+# The conductor that a chat was accepted for (C8.6): by the one evidence rule, never by whatever name a row carried.
+# agent-deck 1.16.38 emits neither of these rows: its `remote sessions` rows carry no `conductor_name`, and hera's
+# listing omits an empty one. They guard against a later agent-deck that forwards the field.
+
+@pytest.mark.parametrize("session_id,listing", [
+    (REMOTE, {"andoria": [{**next(row for row in LISTED if row["id"] == WORKER), "id": REMOTE,
+                           "title": "andoria-job", "conductor_name": "andoria-cond"}]}),
+    (WORKER, {"hera": lambda row: {**row, "conductor_name": ""} if row["id"] == WORKER else row}),
+])
+def test_a_row_that_names_a_conductor_it_is_not_still_takes_johns_message(tmp_path, session_id, listing):
+    ctx, d = setup(tmp_path)
+    run(relisted(ctx, **listing))
+    chat_id = f"chat:{session_id}"
+    opened, sent = calls(ctx, d, ("/v1/chats", {"session": session_id}), (f"/v1/chats/{chat_id}/messages", msg()),
+                         tick=NOW + 4)
+    assert (opened[0], sent[0], get_item(ctx.db, chat_id)["chat"]["route"]) == (200, 202, "conductor")
+    (row,) = ctx.db.execute("SELECT state FROM conductor_sends").fetchall()
+    ((argv, stdin),) = agent_deck_sends(ctx)
+    assert (row["state"], stdin, argv[-1]) == ("sent", "Append speed most.", session_id)
+    assert (argv[1:3] == ["remote", "andoria-08"]) is (session_id == REMOTE)

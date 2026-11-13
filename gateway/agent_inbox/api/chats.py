@@ -99,13 +99,13 @@ from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_respo
 from agent_inbox.api.writes import (_IN_FLIGHT, _already_answered, _held_by_write, _hold_body, _hold_ms, _named_item,
                                     _steward_files, bind_write, binding_sha256, place_typed, replay_bound,
                                     steward_route)
-from agent_inbox.api.dialog import held_chat_of
+from agent_inbox.api.dialog import held_chat_of, steward_of
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import (apply_typed, give_back, open_chat, send_again, send_message,
-                                             sent_again, session_chat, steward_note)
+from agent_inbox.executors.conductor import (apply_typed, follow_catalog, give_back, open_chat, send_again,
+                                             send_message, sent_again, session_chat, steward_note)
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, app_event, delivery, record_delivery,
                                               repark, stored_message, submit_turn, turn_key, unfinished)
 from agent_inbox.executors.router import writable_copy
@@ -215,9 +215,12 @@ def _steward_name(name: str) -> str | None:
 
 
 def _chat(ctx: Context, chat_id: str) -> dict | None:
-    """The chat that `chat_id` names, whole; None for an id that names no stored chat, or an item that is none."""
+    """The chat that `chat_id` names, whole, as the catalog's row of its session has it now, written so when it moved
+    (`executors.conductor.follow_catalog`): its Positron flag, by which the call's message is stored and served
+    (C1.6), and the direct route for a chat made while the catalog lacked its session (C1.2). None for an id that
+    names no stored chat, or an item that is none."""
     item = get_item(ctx.db, chat_id) if chat_id.startswith("chat:") else None
-    return item if item is not None and item["chat"] is not None else None
+    return follow_catalog(ctx, item, ctx.clock.now()) if item is not None and item["chat"] is not None else None
 
 
 # A chat with any session (C3.4, §7.8; the coordinator's ruling 1 of phase 2A).
@@ -300,7 +303,9 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str
     Pi's composers each take such a line as a command, and a tool not known by name fails closed; and for a
     steward's chat by the conductor route, the steward's grammar on every line of the text (C8.6): `use_answer_bar`,
     or `confirm_control` for a control that `confirm` does not name, its effect naming the steward and its topic
-    (C11.6)."""
+    (C11.6). Whether the chat is a steward's is decided at the tap by the union of what names one (`dialog.steward_of`):
+    the stored asker's `steward`, its `conductor` of a steward's form, or the catalog's row of the session, so that a
+    chat stored without its steward's name still fails closed (design §7.4 step 6, SEC-1)."""
     if chat is None:
         raise GatewayError("not_found")
     if chat["state"] in _IN_FLIGHT:
@@ -317,9 +322,9 @@ def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str
     text = outbound(given["text"])
     if looks_like_command(text) and not given["as_command"]:
         raise GatewayError("confirm_command")
-    steward = chat["asker"]["steward"]
-    if route == "conductor" and steward is not None:
-        check_steward_text(text, given["confirm"], steward=steward, topic=chat["asker"]["topic"], tz=ctx.cfg.tz)
+    bound = steward_of(ctx, chat["chat"]["session_id"], chat) if route == "conductor" else None
+    if bound is not None:
+        check_steward_text(text, given["confirm"], steward=bound[0], topic=bound[1], tz=ctx.cfg.tz)
     return text
 
 

@@ -710,6 +710,24 @@ def test_a_positron_items_held_chat_names_no_title_and_withholds_its_messages(tm
     assert stored[0]["text"] not in json.dumps(pushed)
 
 
+@pytest.mark.parametrize("item_id,text", [(MENU_ID, None), (PERMISSION_ID, TEXT)])
+def test_a_positron_items_words_are_withheld_though_its_chat_is_not_yet_positrons(tmp_path, item_id, text):
+    # the question and John's text are the item's words (C1.6): withheld by the item's flag too, as when the item
+    # was shaped after its session moved into Positron and the chat, stamped before, has yet to follow the catalog
+    ctx, d = setup(tmp_path)
+    with txn(ctx.db):
+        put_item(ctx.db, {**get_item(ctx.db, item_id), "positron": True}, float(NOW), ctx.tag_key)
+    op = "chat" if text is None else "no-then-chat"
+    ctx.programs.router.append(recorded(op, **({} if text is None else {"body_typed": True})))
+    calls(ctx, d, chat_of(ctx, item_id, text=text, hold_ms=0),
+          until_done=lambda: get_item(ctx.db, item_id)["state"] == "answered")
+    assert get_item(ctx.db, CHAT)["positron"] is False
+    stored, pushed = messages(ctx), message_events(ctx, CHAT)
+    assert [m["from"] for m in stored] == (["agent"] if text is None else ["agent", "john"])
+    assert len(pushed) == len(stored) and all(event["text"] is None and event["withheld"] for event in pushed)
+    assert TEXT not in json.dumps(pushed) and stored[0]["text"] not in json.dumps(pushed)
+
+
 # After the hold: the router, the baseline and the chat (C3.3, C8.8).
 
 def apply(ctx, d, item_id, *, text=None, router=None, state="answered"):

@@ -138,7 +138,7 @@ from agent_inbox.launch import call_launcher, development_env
 from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
-from agent_inbox.readers.catalog import Session
+from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
@@ -603,10 +603,15 @@ async def send_again(ctx: Context, chat: dict, message: dict) -> dict | None:
 async def _send_johns(ctx: Context, chat: dict, message: dict, op: str, *, own_write: bool = False) -> dict | None:
     """John's `message` sent once for his write `op`, `message` or `resend`, into the session of `chat` on the host and
     for the conductor, if any, that the chat names, under the hold that its row of `answers` names, and its delivery as
-    the send left it, None for a message no longer stored."""
+    the send left it, None for a message no longer stored. The conductor that the chat was accepted for is read by
+    the one evidence rule (`conductor_name_of`): a chat on hera whose asker names one, since a chat's asker keeps
+    whatever name its session's row carried, a remote's row and an empty name among them, and a remote's session, or
+    one named by no text, is no conductor's for the check under the lock (`_still_its`)."""
+    asker = chat["asker"]
+    conductor = (asker["conductor"] or None) if asker["host"] == HERA else None
     await _send(ctx, chat["chat"]["session_id"], message["text"], chat_id=chat["id"], op=op, item_id=None,
                 message_id=message["message_id"], device_id=message["device_id"], hold_id=_hold_of(ctx.db, message),
-                conductor=chat["asker"]["conductor"], host=chat["asker"]["host"], own_write=own_write)
+                conductor=conductor, host=asker["host"], own_write=own_write)
     stored = stored_message(ctx.db, turn_key(app_event(message["device_id"], message["message_id"])))
     return None if stored is None else stored["delivery"]
 
@@ -814,29 +819,103 @@ def empty(chat: dict, now: float) -> dict:
     return out
 
 
+def made_chat(session: Session, files: StewardFiles | None, now: float, *, binding: str | None,
+              positron_hosts: tuple[str, ...]) -> dict:
+    """The chat of `session`, a session that the catalog lists, as its one maker makes it (C1.2, C3.4), for the call
+    that opens it (`session_chat`), for the fold of a prose question (`engine._fold_prose`) and for a stored chat
+    that follows the catalog (`following`) alike: a conductor's or a steward's own session, by the one evidence rule
+    (`conductor_name_of`), as its conductor (`new_chat`, with `files`, the steward's, for its topic), so that a
+    steward's chat names its steward whoever makes it and the grammar check of text bound for a steward finds it
+    (design §7.4 step 6, SEC-1); any other session's by `shape_session_chat`, its route by C1.2's rule
+    (`shape.chats.chat_route`): `discussion` with `binding`, the discussion bound, else `conductor`, the direct
+    route."""
+    name = conductor_name_of(session)
+    if name is not None:
+        return new_chat(name, session, files, now)
+    return shape_session_chat(session.id, session, host=session.host, route=chat_route(binding, True), binding=binding,
+                              positron_hosts=positron_hosts)
+
+
+def following(chat: dict, session: Session | None, files: StewardFiles | None, *,
+              positron_hosts: tuple[str, ...]) -> dict:
+    """The stored `chat` as the catalog's row of its session, `session`, now has it: `chat` itself when nothing of it
+    moved, and for a session that the catalog does not list, whose chat keeps what it has; else a copy. A chat is
+    stamped when it is made, and no shaper reads a chat of the direct route again, so each standing rule that the
+    stamp carries is read here, at each tick of the engine and wherever a call reads the chat first:
+    - `positron` (C1.6) is the session's as its group and its host say now, by each chat's own rule: a conductor's or
+      a steward's by its group alone (`shape_conductor_chat`), any other by `positron_hosts` too, so that the messages
+      written from then on are withheld for a session regrouped into Positron;
+    - a chat with no text path, `chat.route` `pane`, made while the catalog lacked the session, takes the direct
+      route once the catalog lists it (C1.2): its asker, its route, `escapes.chat` and `marks.needs_pane` as the
+      maker gives them (`made_chat`), in any state, closed ones included;
+    - a chat of a conductor's or a steward's own session whose asker does not name that conductor, as one made
+      before its conductor was known, takes the maker's asker, and with it `asker.steward` (SEC-1), and so does one
+      whose topic is no longer the one that `files`, the steward's, give. An asker is only ever given a conductor
+      here, never relieved of one, and the topic stays the stored one while `files` gives none.
+    A chat of the discussion route, which the engine shapes from its discussions while one is active, takes only the
+    Positron flag here."""
+    if session is None:
+        return chat
+    if chat["source"] != "conductor":
+        positron = is_positron(session, chat["asker"]["host"], positron_hosts)
+        return chat if positron == chat["positron"] else {**copy.deepcopy(chat), "positron": positron}
+    made = made_chat(session, files, 0.0, binding=None, positron_hosts=positron_hosts)
+    asker, theirs = chat["asker"], made["asker"]
+    pane = chat["chat"]["route"] == "pane"
+    unnamed = conductor_name_of(session) is not None and (
+        (asker["conductor"], asker["steward"]) != (theirs["conductor"], theirs["steward"])
+        or theirs["topic"] not in (None, asker["topic"]))
+    if not (pane or unnamed or made["positron"] != chat["positron"]):
+        return chat
+    out = copy.deepcopy(chat)
+    out["positron"] = made["positron"]
+    if pane or unnamed:
+        kept = asker["topic"] if theirs["topic"] is None and asker["steward"] == theirs["steward"] else theirs["topic"]
+        out["asker"] = {**theirs, "topic": kept}
+    if pane:
+        out["chat"].update(route=made["chat"]["route"], binding=made["chat"]["binding"])
+        out["escapes"]["chat"] = made["escapes"]["chat"]
+        out["marks"]["needs_pane"] = made["marks"]["needs_pane"]
+    return out
+
+
+def follow_catalog(ctx: Context, chat: dict | None, now: float, files: StewardFiles | None = None) -> dict | None:
+    """The stored `chat` made to follow the catalog's row of its session as it reads now (`following`), written when
+    anything of it moved, in a transaction of its own, the event streams woken; and the chat as the store then holds
+    it. None for no chat, which is left to its caller."""
+    if chat is None or chat["chat"] is None or ctx.catalog is None:
+        return chat
+    out = following(chat, ctx.catalog.session(chat["chat"]["session_id"]), files,
+                    positron_hosts=ctx.cfg.positron_hosts)
+    if out is chat:
+        return chat
+    with txn(ctx.db):
+        written = put_item(ctx.db, out, now, ctx.tag_key)
+    ctx.bus.notify()
+    return written
+
+
 async def session_chat(ctx: Context, session_id: str, now: float) -> dict | None:
     """The chat that a call of the app's opens for the session `session_id` (C3.4; the coordinator's ruling 1 of
     phase 2A): None while the catalog lists no such session, hera's or a remote's, and with no catalog; else the chat
-    the store holds; else one made now and `empty`: a conductor's or a steward's as its conductor (`new_chat`, by the
-    one evidence rule, `conductor_of`, with the steward's files read off the event loop for its topic), and any other
-    session's by `shape_session_chat`, its route by C1.2's rule (`shape.chats.chat_route`): `discussion` while the
-    discussion store holds an active binding for the session (`_bound_discussion`), else `conductor`, the direct route.
-    It stores nothing: the caller does, `open_chat` for the calls that only open it."""
+    the store holds, first made to follow the catalog's row as it reads now and written so when it moved
+    (`follow_catalog`): a chat made with no text path while the catalog lacked its session takes the direct route,
+    one whose session was regrouped takes its Positron flag, and a steward's names its steward; else one made now
+    and `empty` (`made_chat`): a conductor's or a steward's as its conductor, with the steward's files read off the
+    event loop for its topic, and any other session's by `shape_session_chat`, its route `discussion` while the
+    discussion store holds an active binding for the session (`_bound_discussion`), else `conductor`, the direct
+    route. A chat that it makes it does not store: the caller does, `open_chat` for the calls that only open it."""
     session = None if ctx.catalog is None else ctx.catalog.session(session_id)
     if session is None:
         return None
     chat_id = f"chat:{session_id}"
+    name = conductor_name_of(session)
+    files = None if name is None else await steward_files(ctx, name)
     stored = get_item(ctx.db, chat_id)
     if stored is not None:
-        return stored
-    found = conductor_of(ctx, session_id)
-    if found is not None:
-        name, conductor = found
-        return empty(new_chat(name, conductor, await steward_files(ctx, name), now), now)
-    binding = await _bound_discussion(ctx, session_id)
-    made = shape_session_chat(session_id, session, host=session.host, route=chat_route(binding, True),
-                              binding=binding, positron_hosts=ctx.cfg.positron_hosts)
-    return empty(made, now)
+        return follow_catalog(ctx, stored, now, files)
+    binding = None if name is not None else await _bound_discussion(ctx, session_id)
+    return empty(made_chat(session, files, now, binding=binding, positron_hosts=ctx.cfg.positron_hosts), now)
 
 
 async def _bound_discussion(ctx: Context, session_id: str) -> str | None:

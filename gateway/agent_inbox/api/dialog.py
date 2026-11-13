@@ -530,8 +530,9 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: flo
     delivery stays on the message alone: the row of `answers` under that id is the held Chat's, which keeps its
     receipt. The chat takes the question as its newest agent message, back in the stream, its turn the agent's while a
     continuation waits, else John's; that message is stored with no `ask` of its own, so the chat serves no question
-    and no quick replies on what John has just answered, until the session's next turn gives one (C1.2). A chat no
-    longer stored, and a held Chat already recorded, write nothing."""
+    and no quick replies on what John has just answered, until the session's next turn gives one (C1.2). The question
+    and John's text are the item's words, so both messages are withheld in their events when the item or the chat is
+    Positron's (C1.6). A chat no longer stored, and a held Chat already recorded, write nothing."""
     answer, db = item["answer"], ctx.db
     device_id, message_id, text = answer["device_id"], answer["answer_id"], answer["text"]
     session_id = item["asker"]["session_id"]
@@ -543,9 +544,10 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: flo
             log_event("chat.recorded_before", target=item["id"], message=message_id, chat=chat is not None)
             return
         baseline = _kept_baseline(db, device_id, message_id)
+        positron = bool(chat["positron"] or item["positron"])
         asked = blank_message(chat_id, None, "agent", ts(now))
         asked.update(text=_asked_text(item), format="plain")
-        asked = put_message(db, asked, now, asked_key, chat["positron"])
+        asked = put_message(db, asked, now, asked_key, positron)
         if baseline is not None and not (text is not None and body_typed is False):
             typed = text is not None and body_typed is True
             bound = db.execute("SELECT hold_id FROM answers WHERE device_id = ? AND answer_id = ?",
@@ -558,7 +560,7 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: flo
             john = blank_message(chat_id, message_id, "john", ts(now))
             john.update(via="app", device_id=device_id, text=text,
                         delivery=_johns_delivery(body_typed, baseline is not None, now, ctx.cfg.tz))
-            put_message(db, john, now, turn_key(app_event(device_id, message_id)), chat["positron"])
+            put_message(db, john, now, turn_key(app_event(device_id, message_id)), positron)
         put_item(db, _with_reply(get_item(db, chat_id), asked, _turn_of(db, chat_id), bring_back=True), now,
                  ctx.tag_key)
 
