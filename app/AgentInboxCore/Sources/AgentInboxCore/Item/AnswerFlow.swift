@@ -123,6 +123,11 @@ public final class AnswerFlow {
     /// `InboxApp` keeps a chat's `ChatModel` once its screen has closed while any hold of its is pending (`holdsPending(on:)`),
     /// so that its own Undo reaches it.
     @ObservationIgnored public var putBack: (@MainActor (_ chatId: String, _ text: String, _ line: String?) -> Bool)?
+    /// Reads the item `itemId` again from hera, whole, `nil` when it cannot be had. `InboxApp` sets it to its `whole(_:)`,
+    /// which keeps what it reads as it keeps any whole copy. The flow calls it when hera refuses a Reply or a held Chat with
+    /// 409 `item_changed` (C3.3): the item's digest is no longer the one the write carried, or the router's row could not
+    /// be read, and either way the app reads the item again (`sheetItem(for:)`).
+    @ObservationIgnored public var readAgain: (@MainActor (_ itemId: String) async -> Item?)?
 
     /// How long an outcome or a refusal stays on the strip (§6.5).
     private static let outcomeSeconds: TimeInterval = 2
@@ -188,6 +193,9 @@ public final class AnswerFlow {
     /// text cannot be read back from its answer, and goes when hera records it, and at background either way (C1.6).
     private var takenDrafts: [String: SheetDraft] = [:]
 
+    /// Each item as the flow read it again after hera's 409 `item_changed` on a Reply or a held Chat, by item id, in memory
+    /// only (`sheetItem(for:)`): it goes when hera takes a write on the item, and a Positron item's at the purge (C1.6).
+    private var rereadItems: [String: Item] = [:]
     /// The answer ids whose text the flow has put back into a sheet in this launch, so that a text John cleared after it came
     /// back does not come back again (`sheetDraft(for:form:)`).
     private var restoredAnswerIds: Set<String> = []
@@ -410,7 +418,10 @@ public final class AnswerFlow {
     /// Sends `write`, a Reply or a held Chat under its `message_id` (`write.answerId`), to `endpoint`, and settles what comes
     /// back, as both are settled (`reply(_:text:)`, `heldChat(on:text:asCommand:)`): hera's 202 binds the id, drops `draft`,
     /// the text the write carries, `nil` for Chat about this, and the unsent id kept for the item (`unsentChatIds`), and
-    /// starts the hold; hera's refusal ends the write and keeps the text under the same id with its `error.reason`; a 2xx that
+    /// starts the hold; hera's refusal ends the write and keeps the text under the same id with its `error.reason`, as it
+    /// stands, whatever its code, `placeholder_text`, `use_answer_bar` and `confirm_control` among them, the last asking
+    /// nothing, since neither call can confirm a control (C3.3), and 409 `item_changed` has the item read again
+    /// (`readItemAgain`); a 2xx that
     /// cannot be read drops the text and the kept id and settles `.uncertain`, after which the sheet closes, since the text
     /// may have been typed (M16); a call that comes back with no status keeps the text and the id with `Not sent · Send` and
     /// ends, or, when John asked to undo it meanwhile, waits for a sync. A refusal's line and `Not sent · Send` show on the
@@ -423,6 +434,7 @@ public final class AnswerFlow {
         func release() {
             if draft != nil { dropDraft(itemId, messageId: messageId) }
             if unsentChatIds[itemId]?.messageId == messageId { unsentChatIds[itemId] = nil }
+            if rereadItems[itemId] != nil { rereadItems[itemId] = nil }
         }
         switch await call(endpoint) {
         case .accepted(let accepted):
@@ -454,6 +466,8 @@ public final class AnswerFlow {
             // sheet is closed, says only that nothing was sent (R6).
             let asksCommand = refusal.error.code == "confirm_command"
             showUnsent(write, line: asksCommand ? Lines.notSentSend : refusal.error.reason)
+            // hera's `item_changed`: the item is read again, so that the next Send goes against it as it stands (C3.3).
+            if refusal.error.code == "item_changed" { await readItemAgain(itemId) }
             return DialogOutcome(result: .refused(line: refusal.error.reason), code: refusal.error.code)
         case .unreadable:
             release()
@@ -470,6 +484,25 @@ public final class AnswerFlow {
         case .dropped:
             return DialogOutcome(result: .refused(line: Lines.deviceRevoked))
         }
+    }
+
+    /// Reads the item `itemId` again after hera's 409 `item_changed` on a Reply or a held Chat (C3.3), through `readAgain`,
+    /// and keeps the copy for the sheet (`sheetItem(for:)`): a copy with its text, since a withheld one could not be
+    /// answered, and a Positron item's as a Positron draft is kept, in memory until the purge. A read that brings nothing
+    /// leaves what the flow held; a pairing that ended meanwhile keeps nothing.
+    private func readItemAgain(_ itemId: String) async {
+        guard let readAgain, let item = await readAgain(itemId), !closed, item.id == itemId, !item.withheld else { return }
+        rereadItems[itemId] = item
+        if item.positron { turnPositron(itemId) }
+    }
+
+    /// The item a Reply's or a No, then chat's sheet opened on `item` shows and sends against: `item`, or the copy the flow
+    /// read again after hera's 409 `item_changed` (`readItemAgain`), when that is no older, so that the question John reads
+    /// before he sends again is the item as it now stands, and the write carries its digest. The text he typed stays in
+    /// the sheet's draft meanwhile.
+    public func sheetItem(for item: Item) -> Item {
+        guard let read = rereadItems[item.id], read.rev >= item.rev else { return item }
+        return read
     }
 
     /// Shows `line`, why `write` was not sent, on the strip for 2 s, where it carries a sheet's text and no newer write's Undo
@@ -646,8 +679,9 @@ public final class AnswerFlow {
         setDraft(draft, for: itemId)
     }
 
-    /// The app left the front (C1.6): every Positron item's draft goes, and the text a write on a Positron item carries, so
-    /// that an Undo or a refused receipt after it puts no Positron text back.
+    /// The app left the front (C1.6): every Positron item's draft goes, the copy of one read again (`sheetItem(for:)`), and
+    /// the text a write on a Positron item carries, so that an Undo or a refused receipt after it puts no Positron text
+    /// back.
     public func forgetPositronDrafts() {
         for write in writes + onTheirWay where write.sheet?.positron == true {
             write.sheet = nil
@@ -655,6 +689,8 @@ public final class AnswerFlow {
         let kept = sheetDrafts.filter { !$0.value.positron }
         if kept.count != sheetDrafts.count { sheetDrafts = kept }
         takenDrafts = [:]
+        let read = rereadItems.filter { !$0.value.positron }
+        if read.count != rereadItems.count { rereadItems = read }
     }
 
     /// The `{title}` of a dialog write's held line (C11.0, C11.2): the asker's title, `nil` for a withheld Positron item or
@@ -1854,7 +1890,9 @@ public final class AnswerFlow {
         if !sheetDrafts.isEmpty { sheetDrafts = [:] }
         takenDrafts = [:]
         unsentChatIds = [:]
+        rereadItems = [:]
         putBack = nil
+        readAgain = nil
         clearStrip()
         if !sending.isEmpty { sending = [] }
         if !queued.isEmpty { queued = [] }

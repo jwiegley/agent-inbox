@@ -43,6 +43,7 @@ import AgentInboxFixtures
         let flow = AnswerFlow(
             client: client, outbox: outbox, holdMs: { 3000 }, connection: { .live(lastHeard: clock.now) },
             now: { clock.now }, timeZone: zone, deviceId: "7c1e2b9a40d3")
+        flow.readAgain = { id in try? await client.call(.item(id: id)).item }
         return World(fake: fake, client: client, store: store, outbox: outbox, flow: flow)
     }
 
@@ -123,6 +124,59 @@ import AgentInboxFixtures
         let item = try WireCoding.decoder.decode(Item.self, from: Data(text.utf8))
         text = text.replacingOccurrences(of: item.displayDigest, with: try #require(DisplayDigest.compute(for: item)))
         fake.emit(#"{"seq": \#(seq), "at": "2026-11-07T22:20:00.000Z", "type": "item", "data": \#(text)}"#)
+    }
+
+    // MARK: (b) item_changed reads the item again
+
+    /// F2(b): 409 `item_changed` on a Reply reads the item again, as after a digest that no longer matches, and keeps the
+    /// text: where the item did change, the sheet's item is the new version, which the next Send goes against; where only
+    /// the router's row could not be read, the same item goes again under the same id.
+    @Test func itemChangedReadsTheItemAgainAndKeepsTheText() async throws {
+        let w = try world()
+        try await sync(w)
+        let read = try item(w, poll)
+        // hera's copy moves on: the question's wording changes, and its digest with it.
+        try emit(w.fake, "c17-poll-r6") { $0.replacingOccurrences(of: "for file (2) only, or both?", with: "for both files?") }
+        let gets = { w.fake.requests.filter { $0.method == "GET" && $0.path == "/v1/items/\(self.poll)" }.count }
+        #expect(gets() == 0 && w.flow.sheetItem(for: read) == read)
+        #expect(await w.flow.reply(read, text: "Both, one migration.") == .refused(line: changedLine))
+        #expect(gets() == 1)
+        let draft = try #require(w.flow.sheetDrafts[poll])
+        #expect(draft.text == "Both, one migration." && draft.line == changedLine)
+        let now = w.flow.sheetItem(for: read)
+        #expect(now.ask == "Write the migration for both files?" && now.displayDigest != read.displayDigest)
+        #expect(isHeld(await w.flow.reply(now, text: "Both, one migration.")))
+        #expect(w.flow.sheetDrafts[poll] == nil)
+
+        let v = try world()
+        try await sync(v)
+        let dialog = try item(v, permission)
+        v.fake.routerRow(of: permission, .unreadable)
+        let refused = await v.flow.heldChat(on: dialog, text: "Skip the slow ones.", asCommand: false)
+        #expect(refused.result == .refused(line: changedLine) && !refused.asksCommand)
+        let kept = try #require(v.flow.sheetDrafts[permission])
+        #expect(kept.text == "Skip the slow ones." && kept.line == changedLine)
+        #expect(v.fake.requests.contains { $0.method == "GET" && $0.path == "/v1/items/\(permission)" })
+        #expect(v.flow.sheetItem(for: dialog).displayDigest == dialog.displayDigest)
+        v.fake.routerRow(of: permission, .marks(text: nil, chat: nil, no: "3"))
+        let held = await v.flow.heldChat(on: v.flow.sheetItem(for: dialog), text: "Skip the slow ones.", asCommand: false)
+        #expect(isHeld(held.result) && held.chatId == dialogChat)
+        let ids = posts(v.fake, "/chat").map { body($0)["message_id"] as? String }
+        #expect(ids.count == 2 && ids[0] == ids[1] && ids[0] == kept.messageId, "the refusal bound nothing")
+    }
+
+    /// F2(b): a Positron item's copy read again is held in memory only, and goes at the purge with its draft.
+    @Test func aPositronItemReadAgainGoesAtThePurge() async throws {
+        let w = try world()
+        try await sync(w)
+        let positron = "qna:7d0e4b1c9a2f"
+        let shown = try item(w, positron).withText(from: "positron-text")
+        w.fake.routerRow(of: positron, .unreadable)
+        #expect(await w.flow.reply(shown, text: "Retry it once.") == .refused(line: changedLine))
+        #expect(w.flow.sheetDrafts[positron]?.positron == true)
+        w.flow.forgetPositronDrafts()
+        #expect(try w.flow.sheetDrafts[positron] == nil && w.flow.sheetItem(for: item(w, positron)).withheld)
+        #expect(try w.store.draft(chatId: positron) == nil)
     }
 
     // MARK: (f) a chat follows its item events

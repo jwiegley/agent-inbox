@@ -770,6 +770,8 @@ public final class InboxApp {
             chat.takeBack(text: text, line: line)
             return true
         }
+        // hera's 409 `item_changed` on a Reply or a held Chat: the flow reads the item again, whole, as a screen does.
+        flow.readAgain = { [weak self] id in await self?.whole(id) }
         self.pairing = pairing
         self.token = token
         self.client = client

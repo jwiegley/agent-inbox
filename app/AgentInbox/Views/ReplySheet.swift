@@ -19,7 +19,11 @@ import SwiftUI
 /// and says so (`sent`), with the chat hera names for a No, then chat; after an outcome the device cannot tell
 /// (`uncertain`) it closes and says nothing, since the text may have been typed, and the strip and the item say Uncertain
 /// (M16), as it does on hera's replay of a write whose receipt is final and keeps the text, the receipt's line on the
-/// strip (R1); anything else keeps it open on the draft's line, which VoiceOver hears as it appears (M12). While the send is out
+/// strip (R1); anything else keeps it open on the draft's line, hera's as it stands, `placeholder_text`, `use_answer_bar`
+/// and a control's `Confirm: {effect}.` among them, for which the sheet asks nothing, since a control goes by the
+/// steward's chat (C3.3), which VoiceOver hears as it appears (M12). After hera's `Item changed: look again.` the flow reads
+/// the item again, and the sheet shows and sends against the item as it then stands, the text kept
+/// (`AnswerFlow.sheetItem(for:)`). While the send is out
 /// the field takes no typing, so that the text on screen is the one on its way (S3, M19); Cancel still closes the sheet,
 /// and the strip then says what became of the send.
 ///
@@ -41,7 +45,9 @@ struct ReplySheet: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        NavigationStack {
+        // The item as it stands: the one the sheet opened on, or hera's copy read again after `item_changed`.
+        let item = flow.sheetItem(for: item)
+        return NavigationStack {
             Form {
                 if item.ask != nil || item.command != nil {
                     Section {
@@ -145,6 +151,7 @@ struct ReplySheet: View {
         guard !text.isEmpty, !sending else { return }
         sending = true
         defer { sending = false }
+        let item = flow.sheetItem(for: item)
         let chatId: String?
         let result: FlowResult
         switch form {
