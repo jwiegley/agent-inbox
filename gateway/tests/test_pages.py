@@ -359,7 +359,8 @@ def test_a_prose_page_whole():
     assert (item["options"], item["command"], item["fingerprint"], item["form"]) == ([], None, None, None)
     assert item["blocking"] == {"value": False, "how": None, "blocks": None}  # undeclared prose blocks nothing (§4.5)
     assert item["time_sensitive"] == {"value": False, "how": None}
-    assert item["escapes"] == {"reply": None, "chat": {"enabled": False, "via": "discussion",
+    # an escape that the form offers and no route carries is present and disabled, its via null (C1.2)
+    assert item["escapes"] == {"reply": None, "chat": {"enabled": False, "via": None,
                                                        "reason": "Needs the pane for now"}, "more": None, "drop": None}
     assert item["chat"] == {"session_id": IDLE.id, "route": "pane", "binding": None, "turn": "john", "parked": False,
                             "live_line": None, "quick_replies": ["Yes", "No"], "last_agent_at": ts(T0)}

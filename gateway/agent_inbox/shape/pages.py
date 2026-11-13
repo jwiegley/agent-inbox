@@ -231,7 +231,7 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
         item.update(ask=ask, context=context, context_format=None if context is None else "pane",
                     risk=assess(ask=ask, options=[], command=None,
                                 context=None if found is None else around_ask(text)))
-        item["escapes"]["chat"] = needs_pane_escape("discussion")
+        item["escapes"]["chat"] = needs_pane_escape(None)  # no route carries it: present, disabled, via null (C1.2)
         item["chat"] = chat_block(asker["session_id"], "pane", binding=None, turn="john", live_line=None,
                                   quick_replies=quick_replies(ask), last_agent_at=item["since"])
         item["marks"]["needs_pane"] = ANSWER_IN_PANE
