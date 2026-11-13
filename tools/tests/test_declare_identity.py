@@ -27,6 +27,8 @@ class DescentTests(unittest.TestCase):
         self.assertEqual(d.pane_sessions("x y\n12\n12 \n\n 7 lead\n-3 minus\n9 ok\n"), {9: "ok"})
         self.assertEqual(d.pane_sessions("5 one\n5 one\n6 one\n6 two\n6 one\n"), {5: "one", 6: None})
         self.assertEqual(d.pane_sessions("4242 a\x0cb\n"), {4242: "a\x0cb"})   # split at line feeds alone
+        self.assertEqual(d.pane_sessions("7 name \n"), {7: "name "})           # a name is kept whole, the space at its end too
+        self.assertEqual(d.pane_sessions("7\tname\n"), {})                     # one space parts them, and no other white space
         self.assertEqual(d.process_table(TABLE), {1: 0, 4242: 1, 800: 4242, 900: 800, 777: 1})
         self.assertEqual(d.process_table("junk\n5 x\n7\n 8 2 extra\n\n  9   3\n"), {9: 3})
 

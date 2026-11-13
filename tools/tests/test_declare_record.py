@@ -46,6 +46,7 @@ class CommandLineTests(unittest.TestCase):
     def test_the_clock_is_a_datetime_or_unix_seconds(self):
         self.assertEqual(d.build_record(ASK, SESSION, 1794522005.412)["at"], "2026-11-12T22:20:05.412Z")
         self.assertEqual(d.build_record(ASK, SESSION, 1794522005)["at"], "2026-11-12T22:20:05.000Z")
+        self.assertEqual(d.build_record(ASK, SESSION, 1794522005.0006)["at"], "2026-11-12T22:20:05.001Z")   # rounded, not cut
         pst = datetime(2026, 11, 12, 14, 20, 5, 412000, tzinfo=timezone(timedelta(hours=-8)))
         self.assertEqual(d.build_record(ASK, SESSION, pst)["at"], "2026-11-12T22:20:05.412Z")
         with self.assertRaises(TypeError):
@@ -57,7 +58,7 @@ class CommandLineTests(unittest.TestCase):
                                 ("168h", "2026-11-19T22:20:05.412Z")):
             self.assertEqual(d.build_record(ASK + ["--deadline", given], SESSION, NOW)["deadline"], deadline)
         self.assertEqual(d.read_arguments(ASK + ["--deadline", "2h"])["deadline_minutes"], 120)
-        for given in ("0m", "10081m", "169h", "2d", "30min", "2H", "02h", "1.5h", "h", "", " 2h", "-5m", "\u0662h"):
+        for given in ("0m", "10081m", "169h", "2d", "30min", "2H", "02h", "1.5h", "h", "", " 2h", "-5m", "\u0662h", "1\u0662h"):
             with self.subTest(given=ascii(given)):
                 self.assertEqual(refusal(ASK + ["--deadline", given]), DEADLINE)
 

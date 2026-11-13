@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -110,6 +110,28 @@ class MainTests(Base):
         self.assertEqual([stat.S_IMODE(p.stat().st_mode) for p in (spool, spool.parent, spool.parent.parent, self.tmp / "home")],
                          [0o700] * 4)
 
+    def test_the_clock_is_read_in_utc_once_the_session_is_known(self):
+        order = []
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                order.append(("clock", tz))
+                return cls(2026, 11, 12, 22, 20, 5, 412999, tzinfo=tz)
+
+        def ask(argv):
+            order.append(argv[0])
+            return self.ask(argv)
+
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(d, "datetime", Clock):   # no `now` is given: the clock is main's own
+            code = d.main(ARGV, env={"AGENT_INBOX_DECLARE_DIR": str(self.spool)}, home=self.tmp / "home", ppid=900,
+                          ask=ask, stdout=out, stderr=err)
+        self.assertEqual((code, err.getvalue()), (0, ""))
+        self.assertEqual(order, ["tmux", "ps", ("clock", timezone.utc)])
+        record = json.loads((self.spool / (out.getvalue().strip() + ".json")).read_text(encoding="utf-8"))
+        self.assertEqual((record["at"], record["deadline"]), (EXAMPLE["at"], EXAMPLE["deadline"]))
+
     def test_help_asks_nothing_and_writes_nothing(self):
         for argv in (["--help"], ARGV + ["--help"], ["--help", "stray"]):
             self.assertEqual(self.main(argv), (0, d.HELP, ""))
@@ -161,13 +183,18 @@ class ProgramTests(Base):
         return done, [json.loads(line) for line in calls.read_text().splitlines()]
 
     def test_a_declaration_from_a_pane(self):
+        before = datetime.now(timezone.utc)
         done, calls = self.run_tool(ARGV)
+        after = datetime.now(timezone.utc)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         record = json.loads((self.spool / (done.stdout.strip() + ".json")).read_text(encoding="utf-8"))
         self.assertEqual({**record, "at": EXAMPLE["at"], "deadline": EXAMPLE["deadline"]}, {**EXAMPLE, "id": done.stdout.strip()})
         self.assertEqual(record["tmux_session"], SESSION)
         at, deadline = (datetime.strptime(record[key], STAMP) for key in ("at", "deadline"))
         self.assertEqual(deadline - at, timedelta(hours=2))
+        # `at` is the program's own clock, in UTC, cut to the millisecond: an ordering, and no bound on how long the run took.
+        self.assertLessEqual(before.replace(microsecond=before.microsecond // 1000 * 1000, tzinfo=None), at)
+        self.assertLessEqual(at, after.replace(tzinfo=None))
         self.assertEqual(calls, [{"tool": "tmux", "argv": ["list-panes", "-a", "-F", "#{pane_pid} #{session_name}"]},
                                  {"tool": "ps", "argv": ["-A", "-o", "pid=", "-o", "ppid="]}])
         self.assertEqual(stat.S_IMODE(self.spool.stat().st_mode), 0o700)
@@ -250,11 +277,18 @@ class ProgramTests(Base):
         self.assertEqual(os.listdir(self.tmp), ["bin"])
 
     def test_loading_the_file_runs_nothing(self):
-        out = io.StringIO()
-        with mock.patch.object(subprocess, "run", side_effect=AssertionError("ran a tool")), \
-                mock.patch.object(sys, "argv", ["inbox-declare", "--ask", "x"]), mock.patch.object(sys, "stdout", out):
+        # Were main run as the file is loaded, all of this would serve it: a command line, a parent that both
+        # listings give as a pane's process, and a home and a spool under self.tmp. So such a load is seen
+        # four ways, and main's own catch of every exception hides none of them.
+        out, err = io.StringIO(), io.StringIO()
+        listing = subprocess.CompletedProcess([], 0, stdout=("%d %s\n" % (os.getppid(), SESSION)).encode("utf-8"))
+        environ = {"HOME": str(self.tmp / "home"), "AGENT_INBOX_DECLARE_DIR": str(self.spool)}
+        with mock.patch.object(subprocess, "run", return_value=listing) as run, \
+                mock.patch.dict(os.environ, environ, clear=True), \
+                mock.patch.object(sys, "argv", ["inbox-declare", "--ask", "x"]), \
+                mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err):
             module = declare_fakes.load()
-        self.assertEqual(out.getvalue(), "")
+        self.assertEqual((run.call_count, out.getvalue(), err.getvalue(), os.listdir(self.tmp)), (0, "", "", []))
         self.assertTrue(callable(module.build_record) and callable(module.write_record))
 
     def test_the_source_is_the_standard_librarys_and_python_3_9s(self):

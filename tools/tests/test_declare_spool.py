@@ -145,6 +145,35 @@ class SpoolTests(unittest.TestCase):
                         d.write_record(self.record, spool)
                 self.assertEqual(os.listdir(spool), [])
 
+    def test_a_short_write_is_finished(self):
+        write = os.write
+        asked = []
+
+        def half(fd, data):   # what a filling disk does before it refuses: it takes less than it was given
+            asked.append(len(data))
+            return write(fd, bytes(data)[:max(1, len(data) // 2)])
+
+        with mock.patch.object(d.os, "write", half):
+            path = d.write_record(self.record, self.tmp / "spool")
+        self.assertEqual(path.read_bytes(), (json.dumps(self.record, ensure_ascii=False) + "\n").encode("utf-8"))
+        self.assertGreater(len(asked), 2)
+        self.assertEqual(os.listdir(self.tmp / "spool"), [self.name])
+
+    def test_a_write_that_fails_part_way_leaves_nothing(self):   # Review Focus 5
+        write = os.write
+        asked = []
+
+        def half_then_full(fd, data):
+            asked.append(len(data))
+            if len(asked) > 1:
+                raise OSError(28, "No space left on device")
+            return write(fd, bytes(data)[:len(data) // 2])
+
+        with mock.patch.object(d.os, "write", half_then_full):
+            with self.assertRaises(OSError):
+                d.write_record(self.record, self.tmp / "spool")
+        self.assertEqual((len(asked), os.listdir(self.tmp / "spool")), (2, []))
+
     def test_the_file_is_synced_before_it_is_renamed(self):
         order = []
         sync, rename = os.fsync, os.replace
@@ -190,6 +219,22 @@ class SpoolTests(unittest.TestCase):
             d.write_record({**self.record, "ask": "x" * 8192}, self.tmp / "spool")
         self.assertEqual(str(caught.exception), "the record is over 8 KiB")
         self.assertEqual(os.listdir(self.tmp), [])
+
+    def test_the_bound_is_8192_bytes_of_the_file(self):
+        def padded(pad):   # an ask beyond ASCII, two bytes for its first character, so that bytes and characters differ
+            return {**self.record, "ask": "\u00e9" + "x" * pad}
+
+        def size(record):
+            return len((json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
+
+        pad = 8192 - size(padded(0))
+        spool = self.tmp / "spool"
+        path = d.write_record(padded(pad), spool)   # the bound itself is written
+        self.assertEqual((path.stat().st_size, len(path.read_text(encoding="utf-8"))), (8192, 8191))
+        with self.assertRaises(d.Refused) as caught:
+            d.write_record(padded(pad + 1), spool)   # one byte over is not: 8,193 bytes, of 8,192 characters
+        self.assertEqual(str(caught.exception), "the record is over 8 KiB")
+        self.assertEqual(os.listdir(spool), [self.name])
 
     def test_text_that_cannot_be_utf_8_makes_nothing(self):
         with self.assertRaises(ValueError):
