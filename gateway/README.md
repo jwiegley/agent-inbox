@@ -48,6 +48,7 @@ Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-
 | `conductor_dir` | `"~/.local/share/agent-deck/conductor"` | John's conductor repository |
 | `app_repo` | `"/Users/johnw/src/sys/agent-inbox"` | the repository the app is built from |
 | `agent_deck` | `"agent-deck"` | the agent-deck command, in production. Development always runs `gateway/devbin/agent-deck`, the fixture fleet's stand-in, whatever the file says |
+| `agent_mail` | `"agent-mail"` | the agent-mail command, in production; the gateway runs `channels` and `doctor` of it and nothing else. Development always runs `gateway/devbin/agent-mail`, the fixture fleet's stand-in |
 | `remote_delivery_proven` | `false` | stays false until the supervised deliveries to andoria-08 of the design's §7.4 step 7 pass |
 
 The smallest file:

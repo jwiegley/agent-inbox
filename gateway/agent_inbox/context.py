@@ -14,7 +14,7 @@ from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import Turn
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.readers.run import RunResult, TextResult, run_json, run_text
 from agent_inbox.routercopy import CopyGuard
 
 if TYPE_CHECKING:  # the engine and the holds take a context, so their modules are imported only for the annotations
@@ -42,6 +42,7 @@ class Context:
     health: Callable[[], dict] = lambda: {}
     keepalive_s: float = 15.0  # C2.4: a stream with nothing to send sends a comment line this often
     run: Callable[..., Awaitable[RunResult]] = run_json  # the subprocess runner that every call path uses (§12.2)
+    run_text: Callable[..., Awaitable[TextResult]] = run_text  # the same runner for agent-mail's two calls (C3.7)
     holds: Holds | None = None  # the undo holds (§6.6): placed by the writes, applied as they fall due
     locks: SessionLocks = field(default_factory=SessionLocks)  # one write at a time for each session (§12.2 item 5)
     # The router's row by its id, read off the event loop, for the router executor's waits and settles (C8.2); None

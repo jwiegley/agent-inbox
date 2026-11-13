@@ -258,6 +258,70 @@ def test_run_json_logs_a_timeout_by_program_alone(caplog):
     assert "half an answer" not in record.getMessage()
 
 
+# The runner's text (the dashboard's Task 6): `run_text`, for agent-mail's two calls, which print text and no JSON
+
+from agent_inbox.readers.run import TextResult, run_text
+
+
+def test_run_text_gives_the_text_whatever_the_exit():
+    code = "import sys; sys.stdout.buffer.write('caf\\u00e9\\n'.encode('utf-8'))"
+    assert run(run_text([sys.executable, "-c", code], timeout=5)) == TextResult(0, "café\n", False)
+    failed = run(run_text([sys.executable, "-c", "print('finding: paused: p'); raise SystemExit(1)"], timeout=5))
+    assert failed == TextResult(1, "finding: paused: p\n", False)
+    assert run(run_text([sys.executable, "-c", "pass"], timeout=5)) == TextResult(0, "", False)
+    kept = "import sys; sys.stdout.buffer.write(b'one\\r\\ntwo\\x0b\\n\\n'); raise SystemExit(3)"
+    assert run(run_text([sys.executable, "-c", kept], timeout=5)) == TextResult(3, "one\r\ntwo\x0b\n\n", False)  # as printed
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        failed.text = "other"
+
+
+def test_run_text_gives_no_text_for_a_program_that_never_exited_or_printed_no_utf8(tmp_path):
+    slow = run(run_text([sys.executable, "-c", "import time; print('half', flush=True); time.sleep(5)"], timeout=0.5))
+    assert slow == TextResult(None, None, True)
+    for argv in ([str(tmp_path / "no-such-program")], [str(tmp_path)]):
+        assert run(run_text(argv, timeout=5)) == TextResult(None, None, False)
+    for bad in (b"\xff", b"caf\xe9\n", b"\xed\xa0\x80", b"ok\n\xc3"):  # Latin-1, a surrogate's bytes, a cut-off character
+        code = f"import sys; sys.stdout.buffer.write({bad!r})"
+        assert run(run_text([sys.executable, "-c", code], timeout=5)) == TextResult(0, None, False)
+
+
+def test_run_text_adds_env_and_gives_the_program_an_empty_stdin(monkeypatch):
+    monkeypatch.setenv("INBOX_TEST_KEPT", "kept")
+    code = ("import os, sys; "
+            "print(os.environ.get('INBOX_TEST_KEPT'), os.environ.get('INBOX_TEST_ADDED'), repr(sys.stdin.read()))")
+    assert run(run_text([sys.executable, "-c", code], timeout=5, env={"INBOX_TEST_ADDED": "added"})).text == "kept added ''\n"
+    assert run(run_text([sys.executable, "-c", code], timeout=5)).text == "kept None ''\n"
+
+
+def test_run_text_kills_a_child_that_outlives_its_timeout(tmp_path):
+    pid_file = tmp_path / "pid"
+    began = time.monotonic()
+    result = run(run_text([sys.executable, "-c", SLEEPS_AFTER_WRITING_ITS_PID, str(pid_file)], timeout=3))
+    assert time.monotonic() - began < 15  # the child sleeps for 20 s: the call did not wait for it to end
+    assert result == TextResult(None, None, True)
+    assert gone(int(pid_file.read_text()))
+
+
+def test_run_text_logs_what_run_json_logs_and_none_of_the_text(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    printed = "agent-mail: 1 channel(s)\n+positron: SECRET purpose caf\u00e9; 0 post(s) in 7 days\n".encode("utf-8")
+    stand_in(tmp_path / "agent-mail", f"import sys\nsys.stdout.buffer.write({printed!r})\nraise SystemExit(1)\n")
+    result = run(run_text(["agent-mail", "channels"], timeout=5,
+                          env={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "INBOX_TEST_ADDED": "PRIVATE"}))
+    assert result == TextResult(1, printed.decode("utf-8"), False)
+    run(run_text([sys.executable, "-c", "import time; print('half an answer', flush=True); time.sleep(5)"], timeout=1))
+    run(run_text([str(tmp_path / "no-such-program"), "doctor"], timeout=5))
+    done, timeout, unstarted = (json.loads(record.getMessage()) for record in caplog.records)
+    assert set(done) == {"at", "event", "argv0", "code", "stdout"}
+    assert (done["event"], done["argv0"], done["code"]) == ("run.done", "agent-mail", 1)
+    assert done["stdout"] == {"len": len(printed), "sha256": hashlib.sha256(printed).hexdigest()}  # bytes, hashed once
+    assert set(timeout) == {"at", "event", "argv0"} and timeout["event"] == "run.timeout"
+    assert set(unstarted) == {"at", "event", "argv0", "error"}
+    assert (unstarted["event"], unstarted["error"]) == ("run.unstarted", "filenotfounderror")
+    for private in ("SECRET", "positron", "purpose", "channels", "doctor", "PRIVATE", "half an answer"):
+        assert all(private not in record.getMessage() for record in caplog.records)
+
+
 # Time
 
 @pytest.mark.parametrize("text,expected", [

@@ -44,7 +44,7 @@ from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` 
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
-from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.readers.run import RunResult, TextResult, run_json
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
 from agent_inbox.server import build_context
@@ -280,6 +280,20 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
     return fake
 
 
+def fake_text_runner(replies: dict[str, str | TextResult], calls: list) -> Callable[..., Awaitable[TextResult]]:
+    """An async stand-in for `run_text` that appends each call to `calls` as `(argv, timeout, env)` and answers it by
+    `argv[1]`, agent-mail's call, from `replies` as they stand at the call: a string as a program that exits 0 and
+    prints it, a TextResult as it is, for an exit other than 0, a timeout, a program never started or text that is not
+    UTF-8. A call that no key answers is a KeyError: the test's mistake, never a program's failure."""
+    async def fake(argv: list[str], *, timeout: float, env: dict[str, str] | None = None) -> TextResult:
+        calls.append((list(argv), timeout, env))
+        if len(argv) < 2 or argv[1] not in replies:
+            raise KeyError(tuple(argv[1:]))
+        reply = replies[argv[1]]
+        return reply if isinstance(reply, TextResult) else TextResult(0, reply, False)
+    return fake
+
+
 # What `make_ctx` gives Task 12's context: the leaf certificate's pin of C12's vector P1, as tests/test_app.py has it,
 # and a clock standing at 2026-11-07T22:20:10Z, the time the engine's tests stand at.
 PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
@@ -404,7 +418,8 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     Its runner, `ctx.run`, refuses every program, as `fixture_sources` does (a call is a KeyError), so that no path of
     the gateway reaches agent-deck by PATH, the launcher or the live conductor's python by default: a test that runs a
     program through the context opts in, with `fake_runner`'s replies or the real `run_json` (the whole-branch
-    review's M57)."""
+    review's M57). Its text runner, `ctx.run_text`, refuses every program likewise (the dashboard's Task 6), so that
+    none reaches agent-mail, hera's own, by PATH: a test opts in with `fake_text_runner`'s replies."""
     _close_left_open()
     tmp_path.mkdir(parents=True, exist_ok=True)
     settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
@@ -418,7 +433,8 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     cfg = load_config(env, state_dir=tmp_path)
     db = open_store(cfg.store_path)
     ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)), pin=PIN,
-                  switches=Switches(db, cfg), addresses=AddressLimiter(), run=fake_runner({}, []))
+                  switches=Switches(db, cfg), addresses=AddressLimiter(), run=fake_runner({}, []),
+                  run_text=fake_text_runner({}, []))
     weakref.finalize(ctx, _close_store, db, threading.get_ident())
     ctx.holds = Holds(ctx)
     approve_copy(ctx)
