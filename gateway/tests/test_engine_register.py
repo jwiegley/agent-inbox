@@ -1979,3 +1979,83 @@ def test_a_prose_question_paged_while_johns_answer_awaits_its_reply_waits_for_it
     fleet.tick([REPLY_PAGE])
     assert [m["text"] for m in agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")] == [REPLY_TEXT, PROSE_TEXT]
     assert open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"]
+
+
+# The report's waits at idle prose questions (design §4.5, §16.1, §16.2), from the fold to the report: a prose question
+# is a message of its session's chat, so its wait is read from the chat's messages and its leaving the stream.
+
+from agent_inbox.health import measurements
+from agent_inbox.model import blank_message
+from agent_inbox.store import put_message
+
+NO_WAITS = {"count": 0, "median_s": None, "p90_s": None, "waiting": 0}
+
+
+def prose_waits(fleet):
+    return measurements(fleet.ctx.db, PROSE_TZ, fleet.now + 1, 14)["prose_waits"]
+
+
+def test_a_folded_prose_question_is_counted_while_it_waits_and_once_it_was_answered_in_the_pane(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    assert prose_waits(fleet) == NO_WAITS
+    fleet.tick([PROSE_PAGE])
+    assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}
+    fleet.tick([PROSE_PAGE])
+    assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}  # one question, however many passes page it
+    fleet.tick([])  # a clean pass, two minutes after the fold
+    assert get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")["reason"]["code"] == "answered_in_pane"
+    assert prose_waits(fleet) == {"count": 1, "median_s": 120, "p90_s": 120, "waiting": 0}
+
+
+def test_a_prose_questions_wait_ends_at_johns_next_message_in_its_chat(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    answer = blank_message(f"chat:{PROSE_SESSION}", "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "john", ts(fleet.now + 90))
+    answer.update(via="app", text="Durability first.")
+    with txn(fleet.ctx.db):
+        put_message(fleet.ctx.db, answer, fleet.now + 90, "turn:app:7c1e2b9a40d3:x", False)
+    fleet.now += 600  # the chat is still in the stream: its question waits no longer all the same
+    assert prose_waits(fleet) == {"count": 1, "median_s": 90, "p90_s": 90, "waiting": 0}
+
+
+def test_each_asking_of_a_question_asked_again_has_its_own_wait(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([])  # answered at the desk a minute on
+    fleet.tick([PROSE_PAGE])  # asked again: the chat is open once more, and its first asking's wait is still its own
+    assert prose_waits(fleet) == {"count": 1, "median_s": 60, "p90_s": 60, "waiting": 1}
+    fleet.tick([])
+    assert prose_waits(fleet) == {"count": 2, "median_s": 60, "p90_s": 60, "waiting": 0}
+
+
+def test_a_question_that_the_sessions_next_question_overtakes_waits_no_longer(tmp_path):
+    # answered where no pass saw it leave: the session's next message in the chat ends its wait
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    fleet.tick([{**PROSE_PAGE, "question": "Which of the two paths should the fixture store keep?"}])
+    assert prose_waits(fleet) == {"count": 1, "median_s": 60, "p90_s": 60, "waiting": 1}
+
+
+def test_a_chat_put_down_with_done_for_now_ends_its_questions_wait(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    put_item(fleet.ctx.db, close(chat, "done_for_now", "done_for_now", fleet.now + 45, PROSE_TZ), fleet.now + 45,
+             fleet.ctx.tag_key)
+    fleet.now += 600
+    assert prose_waits(fleet) == {"count": 1, "median_s": 45, "p90_s": 45, "waiting": 0}
+
+
+def test_a_page_stored_before_the_fold_is_counted_once_as_its_chats_question(tmp_path):
+    # the stored `page:` item closes superseded when its question joins the chat: the question is the chat's
+    # message from then on, at the page's own first read, and the page's close is no answer
+    fleet = ProseFleet(tmp_path)
+    page = prose_page_of(fleet)
+    first_read = fleet.now - 600
+    put_item(fleet.ctx.db, merge(None, shape_a_page(page, session=DEV_PROSE, positron_hosts=(), first_seen=first_read)),
+             first_read, fleet.ctx.tag_key)
+    fleet.tick([PROSE_PAGE])
+    assert get_item(fleet.ctx.db, page.item_id)["reason"]["code"] == "superseded"
+    assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}
+    fleet.tick([])
+    assert prose_waits(fleet) == {"count": 1, "median_s": 720, "p90_s": 720, "waiting": 0}  # from its first read

@@ -64,7 +64,7 @@ from agent_inbox.shape import escapes
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
-from agent_inbox.store import DAY, get_item, meta_get, meta_set, put_item, txn
+from agent_inbox.store import DAY, IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, txn
 from agent_inbox.vocab import NOTICE_ASKS, VIA_WORDS, line
 
 if TYPE_CHECKING:  # the context names this module's Health, so it is imported only for the annotations
@@ -834,11 +834,60 @@ def _wait(since: str, until: str) -> int:
     return max(0, round(parse_ts(until) - parse_ts(since)))
 
 
+def _prose_waits(db: sqlite3.Connection, start: str) -> tuple[list[int], int]:
+    """The waits, in whole seconds, of the idle prose questions that began waiting at or after `start`, a C0.3 time,
+    and wait no more, and how many still wait (design §4.5, §16.1). A prose question lives where the engine puts it:
+    - a question of a session that the catalog or the scanner's record names is a message of that session's chat,
+      one for each asking, under `prose:<key>` and `prose:<key>:<n>` (`engine._fold_prose`). Its wait runs from the
+      message's time to whichever comes first: John's next message in the chat; the chat's leaving the stream, by
+      its first event after the asking that shows it out of the stream and not merely held, else by its reason's
+      time while it is out of the stream now; or the session's next message in the chat, a question answered where
+      no pass saw it leave. One with none of these, its chat in the stream, still waits.
+    - a `page:` item of kind `chat`, as the store may hold from before the fold, counts as it always did, from its
+      `since` to its `reason.at`, and waits while it is in the stream; but not one that closed `superseded`, whose
+      question is its chat's message from then on, at the page's own first read.
+    A question for which the fold stores no message of its own is not counted: a page that is the reply the direct
+    route has just matched (`engine._asks_again`), and one paged while a send to its session awaits its reply, until a
+    later pass folds it."""
+    ended, waiting = [], 0
+    pages = _in_range(db, "SELECT stream, since, json_extract(data, '$.reason.at') AS left_at FROM items WHERE {ids} "
+                          "AND kind = 'chat' AND since >= ? AND COALESCE(json_extract(data, '$.reason.code'), '') != "
+                          "'superseded'", "page:", start)
+    for row in pages:
+        if row["stream"] is not None:
+            waiting += 1
+        elif row["left_at"] is not None:
+            ended.append(_wait(row["since"], row["left_at"]))
+    held = json.dumps(sorted(IN_FLIGHT_STATES))
+    asked = db.execute("SELECT chat_id, seq, at FROM messages WHERE source_key >= 'prose:' AND source_key < 'prose;' "
+                       "AND at >= ? ORDER BY at, seq", (start,)).fetchall()
+    for row in asked:
+        chat_id, at = row["chat_id"], row["at"]
+        (johns,) = db.execute("SELECT MIN(at) FROM messages WHERE chat_id = ? AND at > ? AND "
+                              "json_extract(data, '$.from') = 'john'", (chat_id, at)).fetchone()
+        (theirs,) = db.execute("SELECT MIN(at) FROM messages WHERE chat_id = ? AND seq != ? AND (at > ? OR (at = ? "
+                               "AND seq > ?)) AND json_extract(data, '$.from') = 'agent'",
+                               (chat_id, row["seq"], at, at, row["seq"])).fetchone()
+        (left,) = db.execute("SELECT MIN(at) FROM events WHERE target = ? AND type = 'item' AND seq > ? AND "
+                             "json_extract(data, '$.stream') IS NULL AND json_extract(data, '$.state') NOT IN "
+                             "(SELECT value FROM json_each(?))", (chat_id, row["seq"], held)).fetchone()
+        chat = db.execute("SELECT stream, json_extract(data, '$.reason.at') AS left_at FROM items WHERE id = ?",
+                          (chat_id,)).fetchone()
+        if left is None and chat is not None and chat["stream"] is None and (chat["left_at"] or "") >= at:
+            left = chat["left_at"]
+        ends = [end for end in (johns, theirs, left) if end is not None]
+        if ends:
+            ended.append(_wait(at, min(ends)))
+        elif chat is not None and chat["stream"] is not None:
+            waiting += 1
+    return ended, waiting
+
+
 def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict:
     """What `agent-inbox report` prints (§16.1), over the last `days` days before `now`: `resolve_times`, for each
     source the closed items (C1.4) that left the stream in that time, their number and the median and p90 of the
-    seconds from `since` to `reason.at`; `prose_waits`, the same for the idle prose questions that began waiting in it
-    (`page:` chats) and left the stream, with how many still wait; `noise`, the Not a question reports made in it;
+    seconds from `since` to `reason.at`; `prose_waits`, the waits of the idle prose questions that began waiting in
+    it and wait no more, with how many still wait (`_prose_waits`); `noise`, the Not a question reports made in it;
     `missed_menus`, the menus the scanner missed that began in it; `risk`, the items that began in it and ask something
     (all but notices), with each level's count, the protected share and the rules that fired, the most frequent first;
     and `reconciliation`, each kept day's reconciliation from the local day the time began, oldest first. Counts and
@@ -850,9 +899,7 @@ def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict
     by_source: dict[str, list[int]] = {}
     for row in closed:
         by_source.setdefault(row["source"], []).append(_wait(row["since"], row["left_at"]))
-    prose = _in_range(db, "SELECT stream, since, json_extract(data, '$.reason.at') AS left_at FROM items "
-                          "WHERE {ids} AND kind = 'chat' AND since >= ?", "page:", ts(start))
-    waiting = [row for row in prose if row["stream"] is not None]
+    prose_ended, prose_waiting = _prose_waits(db, ts(start))
     (noise,) = db.execute("SELECT COUNT(*) FROM noise WHERE at >= ?", (start,)).fetchone()
     (menus,) = _in_range(db, "SELECT COUNT(*) FROM items WHERE {ids} AND since >= ?", "menu:", ts(start))[0]
     levels: Counter[str] = Counter()
@@ -868,9 +915,7 @@ def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict
                       (DAY_KEY + _local_day(start, tz).isoformat(), DAY_KEY + _local_day(now, tz).isoformat()))
     return {
         "resolve_times": {source: _spread(waits) for source, waits in sorted(by_source.items())},
-        "prose_waits": {**_spread([_wait(row["since"], row["left_at"]) for row in prose
-                                   if row["stream"] is None and row["left_at"] is not None]),
-                        "waiting": len(waiting)},
+        "prose_waits": {**_spread(prose_ended), "waiting": prose_waiting},
         "noise": {"count": noise},
         "missed_menus": menus,
         "risk": {"items": asking, "protected": levels["protected"], "risky": levels["risky"],
