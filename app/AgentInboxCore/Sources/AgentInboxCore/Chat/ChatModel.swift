@@ -100,6 +100,9 @@ public final class ChatModel {
     private let timeZone: TimeZone
     /// Whether the app is in front, which a refill needs to start (`refillIfNeeded()`; M37, the re-review of slice A).
     private let inFront: @MainActor () -> Bool
+    /// Whether the app may show Positron text (`InboxApp.mayShowPositronText`), which a Positron chat's load needs to fetch
+    /// and hold its text (C1.6, §13.13).
+    private let mayShowPositronText: @MainActor () -> Bool
 
     /// The chat's messages as the store last gave them. A Positron chat's are withheld, and say only what hera has (C1.6).
     private var stored: [ChatMessage] = []
@@ -139,10 +142,12 @@ public final class ChatModel {
 
     /// A chat for `chat`, the item as its row or `InboxApp.whole(_:)` gave it. `now` stamps what John sends, and `timeZone`
     /// is the zone of the dividers' times. `inFront` says whether the app is in front, so that no refill starts after it has
-    /// left (`InboxApp` gives its own; a model on its own counts as in front).
+    /// left, and `mayShowPositronText` whether the app may show Positron text, so that no Positron chat's text is fetched
+    /// while it may not (`InboxApp` gives its own; a model on its own counts as in front and showing it).
     public init(
         chat: Item, client: GatewayClient, store: InboxStore, flow: AnswerFlow, outbox: Outbox,
-        now: @escaping @Sendable () -> Date, timeZone: TimeZone, inFront: @escaping @MainActor () -> Bool = { true }
+        now: @escaping @Sendable () -> Date, timeZone: TimeZone, inFront: @escaping @MainActor () -> Bool = { true },
+        mayShowPositronText: @escaping @MainActor () -> Bool = { true }
     ) {
         self.chat = chat
         self.client = client
@@ -152,6 +157,7 @@ public final class ChatModel {
         self.now = now
         self.timeZone = timeZone
         self.inFront = inFront
+        self.mayShowPositronText = mayShowPositronText
     }
 
     // MARK: What the screen shows
@@ -208,12 +214,15 @@ public final class ChatModel {
     /// (`refillIfNeeded()`, F12), and the chat is listed again once the refill ends (the re-review of slice A).
     /// A Positron chat's text is fetched into memory, the chat itself too when the copy held is
     /// withheld or older than the store's: the chat view calls this again when the app comes back to the foreground, after
-    /// `forgetPositronText`. A fetch hera refuses shows its `error.reason`, and one that gets no answer the offline line, until
-    /// a send or a fetch that succeeds.
+    /// `forgetPositronText`. While the app may not show Positron text, as once it has idled, a Positron chat fetches nothing
+    /// and holds no text, and keeps its withheld form until a load once it may (C1.6, §13.13). A fetch hera refuses shows its
+    /// `error.reason`, and one that gets no answer the offline line, until a send or a fetch that succeeds.
     public func load() async {
         if chat.positron {
-            holdsText = true
-            await fetchText().value
+            if mayShowPositronText() {
+                holdsText = true
+                await fetchText().value
+            }
         } else {
             takeStoredSnapshot()
             if let messages = try? store.messages(chatId: chat.id) { stored = messages }

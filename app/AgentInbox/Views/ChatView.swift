@@ -416,6 +416,9 @@ struct ChatView: View {
         chat = found.positron ? found.withheldForm() : found
         self.model = model
         app.markOpened(chatId)
+        // A chat opened while the window may show no Positron text, as by a link once the app has idled, holds none until it
+        // may (`cameBack()`).
+        inFront = app.showsPositronText(at: scenePhase)
         await model.load()
         guard !Task.isCancelled else { return }
         openings += 1
@@ -481,10 +484,10 @@ struct ChatView: View {
     /// front, since only that copy can be answered (C1.6). Then it lets go of the copies, and the versions, of the questions
     /// no longer `drawn`.
     private func loadWhole(_ items: [Item], drawn: [Item]) async {
-        guard inFront else { return }
+        guard inFront, app.showsPositronText(at: scenePhase) else { return }
         for item in items where copies.needsWhole(item.id, stored: item) {
             let copy = await app.whole(item.id)
-            guard !Task.isCancelled, inFront else { return }
+            guard !Task.isCancelled, inFront, app.showsPositronText(at: scenePhase) else { return }
             copies.took(copy, for: item.id, live: isLive)
         }
         copies.keep(only: drawn.map(\.id))

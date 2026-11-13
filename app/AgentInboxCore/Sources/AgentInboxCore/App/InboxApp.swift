@@ -557,7 +557,8 @@ public final class InboxApp {
         if let model = chats[chat.id] { return model }
         let model = ChatModel(
             chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: now, timeZone: timeZone,
-            inFront: { [weak self] in self?.inFront ?? false })
+            inFront: { [weak self] in self?.inFront ?? false },
+            mayShowPositronText: { [weak self] in self?.mayShowPositronText ?? false })
         chats[chat.id] = model
         return model
     }

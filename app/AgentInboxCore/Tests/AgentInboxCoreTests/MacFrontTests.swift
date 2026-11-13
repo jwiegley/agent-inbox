@@ -16,6 +16,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         gateway: "hera", env: .prod, lan: HostPort(host: "192.168.1.10", port: 7443),
         wg: HostPort(host: "10.100.0.1", port: 7443), pin: String(repeating: "a", count: 64), deviceId: "7c1e2b9a40d3",
         name: "Mac", keysEnrolled: true)
+    let positronId = "qna:7d0e4b1c9a2f"
+    let chatId = "chat:48d63b54-1793914207"
 
     func platform(
         _ transport: any HTTPTransport, platformName: String = "macos", idlePurgeAfter: TimeInterval? = nil,
@@ -143,6 +145,70 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(!a.mayShowPositronText)
         await a.foreground()
         #expect(a.mayShowPositronText)
+        await a.background()
+    }
+
+    /// A click ends the idle purge as a key does, holds the stream's arrivals as a touch does, and the purge comes again
+    /// 600 s after it.
+    @Test func aClickAfterTheIdlePurgeLetsTheTextBack() async throws {
+        let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
+        let a = try await launched(platform(f, platformName: "macos", idlePurgeAfter: 600, now: { clock.now },
+                                            sleep: { _ in try await ticks.sleep() }))
+        await a.foreground()
+        try await ticks.sleeping()
+        clock.advance(600); try await ticks.step()
+        #expect(!a.mayShowPositronText)
+        a.touched(by: "w")
+        #expect(a.mayShowPositronText && a.stream.isHolding)
+        a.stream.setHolding(false, by: "w")
+        clock.advance(599); try await ticks.step()
+        #expect(a.mayShowPositronText)                 // the clock counts from the click
+        clock.advance(1); try await ticks.step()
+        #expect(!a.mayShowPositronText)
+        await a.background()
+    }
+
+    /// A Positron item read whole while the app has idled is shown withheld and kept nowhere, so that a link opened from
+    /// outside puts no text back into memory; after a key the next read keeps it. Leaving the front purges once more.
+    @Test func aWholeFetchedWhileIdledKeepsNoPositronText() async throws {
+        let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
+        let a = try await launched(platform(f, platformName: "macos", idlePurgeAfter: 600, now: { clock.now },
+                                            sleep: { _ in try await ticks.sleep() }))
+        await a.networkChanged()
+        await a.foreground()
+        try await ticks.sleeping()
+        clock.advance(600); try await ticks.step()
+        #expect(!a.mayShowPositronText)
+        #expect(await a.whole(positronId)?.withheld == true)
+        #expect(await a.wholeOrLine(positronId).item?.withheld == true)
+        #expect(await a.positron.count == 0)
+        a.keyed()
+        #expect(await a.whole(positronId)?.withheld == false)
+        #expect(await a.positron.count == 1)
+        let purges = a.positronPurges
+        await a.background()
+        #expect(await a.positron.count == 0 && a.positronPurges == purges + 1)
+    }
+
+    /// A Positron chat opened while the app has idled, as by a link from outside, fetches nothing and holds no text: the
+    /// model refuses it itself. After a key its next load fetches the text.
+    @Test func aPositronChatOpenedWhileIdledHoldsNoText() async throws {
+        let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
+        let a = try await launched(platform(f, platformName: "macos", idlePurgeAfter: 600, now: { clock.now },
+                                            sleep: { _ in try await ticks.sleep() }))
+        await a.networkChanged()
+        await a.foreground()
+        try await ticks.sleeping()
+        clock.advance(600); try await ticks.step()
+        var chat = try #require(Fixtures.streamBasicItems().first { $0.id == chatId })
+        chat.positron = true
+        let model = try #require(a.chatModel(for: chat.withheldForm()))
+        await model.load()
+        #expect(model.entries.isEmpty && model.title == "Positron item")
+        #expect(f.requests.filter { $0.path == "/v1/chats/\(chatId)/messages" }.isEmpty)
+        a.keyed()
+        await model.load()
+        #expect(f.requests.filter { $0.path == "/v1/chats/\(chatId)/messages" }.count == 1)
         await a.background()
     }
 
