@@ -137,5 +137,76 @@ class CommandLineTests(unittest.TestCase):
         self.assertEqual(refusal(ASK + TWO + ["--default", "Q"]), "--default is given only with --deadline")
 
 
+def options(first, second="B|two"):
+    return ASK + ["--option", first, "--option", second]
+
+
+class BoundsTests(unittest.TestCase):
+    def test_the_ask(self):
+        self.assertEqual(len(d.build_record(["--ask", "x" * 500], SESSION, NOW)["ask"]), 500)
+        self.assertEqual(d.build_record(["--ask", "  padded?  "], SESSION, NOW)["ask"], "  padded?  ")
+        for ask in ("", "x" * 501, "   ", "\u00a0", "two\nlines", "a\ttab", "a\rb", "bell\x07", "del\x7f", "nel\x85",
+                    "ls\u2028", "ps\u2029", "half\udc80"):
+            with self.subTest(ask=ascii(ask)):
+                self.assertEqual(refusal(["--ask", ask]),
+                                 "--ask must be one line of 1 to 500 characters, not white space alone")
+
+    def test_text_beyond_ascii_is_kept_as_given(self):   # Review Focus 1
+        ask = declare_fakes.WIDE_ASK
+        record = d.build_record(["--ask", ask, "--option", "A|\u306f\u3044|\u2192 CI", "--option", "B|\u3044\u3044\u3048"],
+                                SESSION, NOW)
+        self.assertEqual(record["ask"], ask)
+        self.assertEqual(record["options"][0], {"letter": "A", "label": "\u306f\u3044", "consequence": "\u2192 CI"})
+        self.assertEqual(len(d.build_record(["--ask", "\U0001f680" * 500], SESSION, NOW)["ask"]), 500)   # characters, not bytes
+        self.assertIsNotNone(refusal(["--ask", "\U0001f680" * 501]))
+
+    def test_a_label(self):
+        made = d.build_record(options("A|" + "x" * 80 + "|" + "y" * 200, "B|  padded  "), SESSION, NOW)["options"]
+        self.assertEqual((len(made[0]["label"]), len(made[0]["consequence"]), made[1]["label"]), (80, 200, "  padded  "))
+        self.assertEqual(d.build_record(options("A|go! /now"), SESSION, NOW)["options"][0]["label"], "go! /now")
+        for first in ("A|", "A||then", "A|" + "x" * 81, "A|   ", "A|two\nlines", "A|a\tb", "A|half\udc80"):
+            with self.subTest(first=ascii(first)):
+                self.assertEqual(refusal(options(first)),
+                                 "--option 1: its label must be one line of 1 to 80 characters, not white space alone")
+        for first in ("A|!rm", "A|/clear", "A|  /compact", "A| !x|fine"):
+            with self.subTest(first=first):
+                self.assertEqual(refusal(options(first)), "--option 1: its label must not begin with ! or /")
+
+    def test_no_two_labels_are_equal(self):
+        for second in ("B|Push now", "B|Push   now", "B| Push now ", "B|Push\u00a0now"):
+            with self.subTest(second=ascii(second)):
+                self.assertEqual(refusal(options("A|Push now", second)), "--option 2: its label repeats another option's")
+        self.assertIsNone(refusal(options("A|Push now", "B|push now")))   # case is not folded
+        self.assertEqual(refusal(ASK + ["--option", "A|x", "--option", "B|y", "--option", "C|x"]),
+                         "--option 3: its label repeats another option's")
+
+    def test_a_consequence(self):
+        self.assertIsNone(d.build_record(options("A|one"), SESSION, NOW)["options"][0]["consequence"])
+        for second in ("B|two|", "B|two|" + "y" * 201, "B|two|a\nb", "B|two|a\tb", "B|two|half\udc80"):
+            with self.subTest(second=ascii(second)):
+                self.assertEqual(refusal(options("A|one", second)),
+                                 "--option 2: its consequence must be one line of 1 to 200 characters")
+
+    def test_the_tmux_sessions_name(self):
+        self.assertEqual(d.build_record(ASK, "s" * 128, NOW)["tmux_session"], "s" * 128)
+        self.assertEqual(d.build_record(ASK, "notes for john", NOW)["tmux_session"], "notes for john")
+        for name in ("", "s" * 129, "a\x1bb", "a\nb", "a\x0cb", "half\udc80", None):
+            with self.subTest(name=ascii(name)):
+                self.assertEqual(refusal(ASK, session=name), "the tmux session's name is out of its bounds")
+
+    def test_no_refusal_echoes_what_was_given(self):   # Review Focus 3
+        z = "ZEBRA"
+        for argv in ([z], ASK + [z], ASK + ["--" + z], ASK + ["--blocking=" + z], ["--ask", z + "\n" + z],
+                     ASK + ["--option", z], ASK + ["--option", "A|" + z * 20, "--option", "B|x"],
+                     ASK + ["--option", "A|/" + z, "--option", "B|x"], ASK + ["--option", "A|x|" + z + "\t", "--option", "B|x"],
+                     ASK + ["--option", "A|" + z, "--option", "B|" + z], ASK + ["--recommended", z],
+                     ASK + ["--deadline", z], ASK + ["--deadline", "1h", "--default", z], ASK + ["--default", z]):
+            with self.subTest(argv=argv):
+                clause = refusal(argv)
+                self.assertIsNotNone(clause)
+                self.assertNotIn(z, clause)
+                self.assertTrue(d.one_line(clause))
+
+
 if __name__ == "__main__":
     unittest.main()

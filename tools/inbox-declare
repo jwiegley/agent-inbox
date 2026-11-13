@@ -5,8 +5,8 @@ A session runs it just before it asks. It names the ask, the options with the on
 whether other work waits, and a deadline with the option it then takes; the tool makes one record
 of them for the gateway to read.
 
-read_arguments checks the command line, and build_record makes the record from it. Loading this
-file runs nothing.
+read_arguments checks the command line, each text by the record's bounds, and build_record makes
+the record from it. Loading this file runs nothing.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import unicodedata
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -29,6 +30,15 @@ EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
 class Refused(ValueError):
     """What exit 2 reports. str() of it is the clause the tool prints, and holds no value given."""
+
+
+def one_line(text: str) -> bool:
+    """Whether text is one line (C8.12): no line break, no tab and no other control character.
+
+    False for any character of the general categories Cc and Cs, a lone surrogate among them, and
+    for the line and paragraph separators, U+2028 and U+2029.
+    """
+    return not any(c in "\u2028\u2029" or unicodedata.category(c) in ("Cc", "Cs") for c in text)
 
 
 def read_arguments(argv: list[str]) -> dict | None:
@@ -69,6 +79,9 @@ def read_arguments(argv: list[str]) -> dict | None:
 
     if "--ask" not in given:
         raise Refused("--ask is required")
+    ask = given["--ask"]
+    if not (1 <= len(ask) <= 500 and one_line(ask) and ask.strip()):
+        raise Refused("--ask must be one line of 1 to 500 characters, not white space alone")
 
     if len(option_values) not in (0, 2, 3, 4):
         raise Refused("--option must be given not at all, or 2 to 4 times")
@@ -78,7 +91,17 @@ def read_arguments(argv: list[str]) -> dict | None:
         parts = value.split("|", 2)
         if len(parts) < 2 or parts[0] != letter:
             raise Refused("--option %d must begin with the letter %s and a bar" % (n, letter))
-        options.append({"letter": letter, "label": parts[1], "consequence": parts[2] if len(parts) == 3 else None})
+        label = parts[1]
+        consequence = parts[2] if len(parts) == 3 else None
+        if not (1 <= len(label) <= 80 and one_line(label) and label.strip()):
+            raise Refused("--option %d: its label must be one line of 1 to 80 characters, not white space alone" % n)
+        if label.strip()[0] in "!/":
+            raise Refused("--option %d: its label must not begin with ! or /" % n)
+        if consequence is not None and not (1 <= len(consequence) <= 200 and one_line(consequence)):
+            raise Refused("--option %d: its consequence must be one line of 1 to 200 characters" % n)
+        if any(" ".join(label.split()) == " ".join(option["label"].split()) for option in options):
+            raise Refused("--option %d: its label repeats another option's" % n)
+        options.append({"letter": letter, "label": label, "consequence": consequence})
     letters = [option["letter"] for option in options]
 
     recommended = given.get("--recommended")
@@ -100,7 +123,7 @@ def read_arguments(argv: list[str]) -> dict | None:
         if default not in letters:
             raise Refused("--default must be one of the options' letters")
 
-    return {"ask": given["--ask"], "options": options, "recommended": recommended,
+    return {"ask": ask, "options": options, "recommended": recommended,
             "blocking": "--blocking" in given, "deadline_minutes": deadline_minutes, "default": default,
             "protected": "--protected" in given, "risky": "--risky" in given,
             "time_sensitive": "--time-sensitive" in given}
@@ -115,8 +138,11 @@ def build_record(argv: list[str], tmux_session: str, now: datetime | float) -> d
     """The record of C8.12 for this command line, with a new id.
 
     `now` is an aware datetime, truncated to the millisecond, or Unix seconds, rounded to it. Raises
-    Refused for what exit 2 reports, --help among it, and TypeError for a datetime with no zone.
+    Refused for what exit 2 reports, --help and a tmux_session out of its bounds among it, and
+    TypeError for a datetime with no zone.
     """
+    if not (isinstance(tmux_session, str) and 1 <= len(tmux_session) <= 128 and one_line(tmux_session)):
+        raise Refused("the tmux session's name is out of its bounds")
     fields = read_arguments(argv)
     if fields is None:
         raise Refused("--help makes no record")
