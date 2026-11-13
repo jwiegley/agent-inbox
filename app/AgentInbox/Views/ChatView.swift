@@ -13,8 +13,10 @@ import os
 /// in place once it resolves, with Next, until the screen closes; while John writes, each collapses to its question's line
 /// and its bar, so that the messages keep their room. A pinned question's Chat is offered only where it is held: Chat about
 /// this, after which the chat stays as it is, or No, then chat's sheet over it (§6.9, C3.3); a held Chat's Undo on a chat it
-/// opened over the item's screen goes back to that screen. Then come the chips, the composer, the line about the last send, and
-/// Done for now, or Next straight after a send. A chat that takes no text from the device, such as a page's, has the item
+/// opened over the item's screen goes back to that screen. Then come the chips, the composer, the line about the last send, and,
+/// while the composer is empty, Next for a chat out of the stream (just made, done for now, or held), on which hera would
+/// refuse Done for now (C3.4), and for any other chat Next straight after a send and Done for now otherwise
+/// (`ChatModel.bottom`). A chat that takes no text from the device, such as a page's, has the item
 /// screen's needs-the-pane bar in their place, Pane and Not a question (`AnswerBarView`), then Mark read, or Done for now for
 /// a `chat:` id. A confirmation hera asks for shows as a dialog, `Send as a command?` or `Confirm: {effect}.` (C3.4).
 ///
@@ -327,8 +329,9 @@ struct ChatView: View {
         }
     }
 
-    /// Done for now while the composer is empty, and Next straight after a send (§7.2). While the composer holds text, Send
-    /// is the primary control and nothing sits under it.
+    /// What sits under the empty composer, as the model decides it (`ChatModel.bottom`; §7.2, C3.4): Next for a chat out of
+    /// the stream, whatever was sent, and for any other chat Next straight after a send and Done for now otherwise. While the
+    /// composer holds text, Send is the primary control and nothing sits under it.
     @ViewBuilder
     private func control(_ bottom: ChatBottom) -> some View {
         switch bottom {

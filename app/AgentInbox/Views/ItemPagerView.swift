@@ -20,9 +20,10 @@ import UIKit
 ///
 /// The navigation bar carries the item's place, `3 of 44` (`Advance.position`, of the gateway's `counts.unread`), the Pane
 /// button, which opens the pane of the session that asks the item shown, as the needs-the-pane bar's Pane does (§6.9), ∧, ∨
-/// and ⋯: Mark read, which the pass notes (`Pass.noteMarkedRead`), Not a question, Copy id, and a steward question's Drop
-/// once John has confirmed `Confirm: drop {q-id}.`. The strip sits at the top (`StripView`); its Undo goes back to the item
-/// once the stream has it again (§6.6).
+/// and ⋯: Mark read, which the pass notes (`Pass.noteMarkedRead`), Not a question, Copy id, Chat with the session, for an
+/// item other than a chat that a session asks (§7.8, C3.4), and a steward question's Drop once John has confirmed
+/// `Confirm: drop {q-id}.`. The strip sits at the top (`StripView`); its Undo goes back to the item once the stream has it
+/// again (§6.6).
 ///
 /// A notice is drawn by `NoticeView` (§8.3), whose Next marks it read and goes on, and every other item by `ItemScreenView`.
 ///
