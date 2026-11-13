@@ -7,7 +7,10 @@ import AgentInboxFixtures
 /// (j)), each through the fake gateway, which follows hera there (`FakeFollowsHeraTests`): the refusals a Reply's and a
 /// No, then chat's sheet shows as hera wrote them, the item read again after `item_changed`, a winner with no key, the
 /// command question for every tool, a dialog that expired, a chat that follows its item events, the same question twice,
-/// the direct route's delivery lines, and an item back in its run with its escapes disabled until hera's next tick.
+/// the direct route's delivery lines, and an item back in its run with its escapes disabled until hera's next tick. And
+/// what the slice's residual round ruled (FR1 to FR4): a Positron chat that stays Positron following its item events, the
+/// strip's line for a message's hold dropped after it was applied, and the outbox's messages of a chat that turns
+/// Positron, which go back to its composer and are never sent.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct HeraAsFixedContractTests {
