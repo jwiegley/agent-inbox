@@ -25,8 +25,10 @@ public enum ReplyText {
         removed.contains { $0.contains(scalar.value) }
     }
 
-    /// `text` as hera's `sanitize` leaves its length and its words: CRLF and CR made LF, then the removed set taken out. Its
-    /// credential masks keep a value's length, so they are not applied.
+    /// `text` as hera's `sanitize` leaves it, but for its credential masks: CRLF and CR made LF, then the removed set taken
+    /// out. The masks are not modelled, and they change a value's length (hera's `_mask` puts `⟨masked N⟩` in place of the
+    /// value, or between its first and last four characters from 16 on), so a text that holds a credential near the limit
+    /// may be judged differently at the tap than on hera: hera's refusal then shows, with the same line.
     static func sanitized(_ text: String) -> String {
         var kept = String.UnicodeScalarView()
         var afterCR = false
