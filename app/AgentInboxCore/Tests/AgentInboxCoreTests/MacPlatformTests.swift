@@ -14,6 +14,8 @@ import Testing
         #expect(PlatformNames.buildEnv(mac: true, simulator: false, debug: false) == .prod)
         #expect(PlatformNames.buildEnv(mac: false, simulator: true, debug: false) == .dev)
         #expect(PlatformNames.buildEnv(mac: false, simulator: false, debug: true) == .prod)
+        #expect(PlatformNames.buildEnv(mac: false, simulator: false, debug: false) == .prod)
+        #expect(PlatformNames.buildEnv(mac: false, simulator: true, debug: true) == .dev)
     }
 
     @Test func aMacDebugBuildNeverNamesTheReleaseBuildsKeysOrStore() {
@@ -24,6 +26,8 @@ import Testing
         // An iPhone or iPad keeps its one service and directory, in either environment.
         #expect(PlatformNames.keychainService(env: .dev, mac: false) == "agentinbox.keys")
         #expect(PlatformNames.storeDirectoryName(env: .dev, mac: false) == "AgentInbox")
+        #expect(PlatformNames.keychainService(env: .prod, mac: false) == "agentinbox.keys")
+        #expect(PlatformNames.storeDirectoryName(env: .prod, mac: false) == "AgentInbox")
     }
 
     @Test func theOSVersionReadsAsPairingSendsIt() {

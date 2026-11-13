@@ -16,6 +16,14 @@ import Testing
         #expect(Lines.approveRosterChange == "Approve this roster change")
     }
 
+    /// The factory an iPhone and an iPad make their keys with (`SecureEnclaveKeyFactory()`) makes `roster` under Face ID with
+    /// the enrolment of when it was made, as before the guard could be chosen.
+    @Test func theIPhonesRosterKeyDemandsTheFacesEnrolledNow() {
+        #expect(SecureEnclaveKeyFactory().rosterGuard == .biometry)
+        #expect(SecureEnclaveKeyFactory.flags(for: .roster, rosterGuard: SecureEnclaveKeyFactory().rosterGuard)
+                == [.privateKeyUsage, .biometryCurrentSet])
+    }
+
     @Test func keychainItemsStayOnThisDeviceInTheDataProtectionKeychain() {
         let item = KeychainSecretStore().item("sig")
         #expect(item[kSecClass as String] as? String == kSecClassGenericPassword as String)
