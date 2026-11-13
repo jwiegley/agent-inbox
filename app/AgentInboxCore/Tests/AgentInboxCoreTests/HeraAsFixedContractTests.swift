@@ -126,6 +126,45 @@ import AgentInboxFixtures
         fake.emit(#"{"seq": \#(seq), "at": "2026-11-07T22:20:00.000Z", "type": "item", "data": \#(text)}"#)
     }
 
+    // MARK: (a) hera's refusals of a text, shown as they stand
+
+    /// F2(a): hera's 422 `placeholder_text`, `use_answer_bar` and `confirm_control` on a Reply or a No, then chat show
+    /// hera's line as it stands, on the sheet's draft and for 2 s on the strip, and keep the text under its id; a
+    /// `confirm_control` asks nothing, since neither call can confirm a control: it goes by the steward's chat.
+    @Test func herasRefusalOfATextShowsAsItStandsAndKeepsTheText() async throws {
+        let w = try world()
+        try emit(w.fake, "c17-poll-r6") { $0.replacingOccurrences(of: pollSession, with: stewardSession) }
+        try emit(w.fake, "permission-r8", seq: 1013) { $0.replacingOccurrences(of: dialogSession, with: stewardSession) }
+        try await sync(w)
+        let placeholder = "That is the field's own placeholder: word it differently."
+        let rows: [(String, String)] = [
+            ("Type something.", placeholder),
+            ("nix-4 a", "Use the answer bar."),
+            ("pause", "Confirm: pause nix-steward: it stops nudging and offering."),
+        ]
+        for (text, line) in rows {
+            #expect(await w.flow.reply(try item(w, poll), text: text) == .refused(line: line), "\(text)")
+            let draft = try #require(w.flow.sheetDrafts[poll])
+            #expect(draft.text == text && draft.line == line && draft.form == .reply)
+            #expect(try lastBody(w, "/reply")["message_id"] as? String == draft.messageId)
+            #expect(w.flow.strip?.text == line && w.flow.strip?.undoable == false && w.flow.sending.isEmpty)
+            #expect(try w.store.draft(chatId: poll) == text)
+        }
+        let chatRows: [(String, String)] = [
+            ("and tell Claude what to do differently", placeholder),
+            ("drop pi", "Confirm: drop pi from the topic and orphan its items."),
+            ("digest", "Use the answer bar."),
+        ]
+        for (text, line) in chatRows {
+            let held = await w.flow.heldChat(on: try item(w, permission), text: text, asCommand: false)
+            #expect(held.result == .refused(line: line) && !held.asksCommand && held.chatId == nil, "\(text)")
+            let draft = try #require(w.flow.sheetDrafts[permission])
+            #expect(draft.text == text && draft.line == line && draft.form == .noThenChat)
+            #expect(w.flow.strip?.text == line)
+        }
+        #expect(try item(w, poll).state == .open && w.fake.requests.contains { $0.path.hasSuffix("/reply") })
+    }
+
     // MARK: (b) item_changed reads the item again
 
     /// F2(b): 409 `item_changed` on a Reply reads the item again, as after a digest that no longer matches, and keeps the
@@ -177,6 +216,112 @@ import AgentInboxFixtures
         w.flow.forgetPositronDrafts()
         #expect(try w.flow.sheetDrafts[positron] == nil && w.flow.sheetItem(for: item(w, positron)).withheld)
         #expect(try w.store.draft(chatId: positron) == nil)
+    }
+
+    // MARK: (c), (i) a winner's line
+
+    /// F2(c): a winner with a null `choice`, a Chat on a menu or a Reply, draws hera's line, which names no key.
+    @Test func aWinnerWithNoChoiceDrawsItsLineWithNoKey() async throws {
+        let w = try world()
+        try await sync(w)
+        _ = try await w.client.call(.heldChat(itemId: poll, body: HeldChatBody(
+            messageId: Ids.newUUID(), displayDigest: try item(w, poll).displayDigest, text: nil, asCommand: false, holdMs: 3000)))
+        // The device has not heard of the Chat yet: its Reply goes, and hera names the winner.
+        #expect(await w.flow.reply(try item(w, poll), text: "Both.") == .refused(line: "Already answered on iPhone."))
+        #expect(w.flow.sheetDrafts[poll]?.line == "Already answered on iPhone." && w.flow.sheetDrafts[poll]?.text == "Both.")
+        let answer = await w.flow.answer(try item(w, poll), key: "1", condition: nil, path: .screen)
+        #expect(answer == .refused(line: "Already answered on iPhone.") && w.flow.strip?.text == "Already answered on iPhone.")
+    }
+
+    /// F2(i): Send again's 409 `already_answered`, while a held Chat on an item of the chat's session is under way, shows
+    /// the winner's line under the composer, and so does a message's.
+    @Test func sendAgainRefusedForAHeldChatShowsTheWinnersLine() async throws {
+        let w = try world()
+        try await sync(w)
+        let model = try await chat(w, proseChat)
+        _ = try await w.client.call(.heldChat(itemId: poll, body: HeldChatBody(
+            messageId: Ids.newUUID(), displayDigest: try item(w, poll).displayDigest, text: nil, asCommand: false, holdMs: 3000)))
+        await model.resend(notSent)
+        #expect(model.line == "Already answered on iPhone." && w.flow.strip == nil)
+        #expect(message(notSent, in: model.entries)?.delivery?.resend == true)
+        model.draft = "Append speed, then."
+        await model.send()
+        #expect(model.line == "Already answered on iPhone." && model.draft == "Append speed, then." && model.prompt == nil)
+
+        let v = try world()
+        try await sync(v)
+        let dialog = try await chat(v, dialogChat)
+        _ = try await v.client.call(.heldChat(itemId: permission, body: HeldChatBody(
+            messageId: Ids.newUUID(), displayDigest: try item(v, permission).displayDigest, text: "Skip them.",
+            asCommand: false, holdMs: 3000)))
+        dialog.draft = "And the slow ones?"
+        await dialog.send()
+        #expect(dialog.line == "Already answered on iPhone: 3.")
+    }
+
+    // MARK: (d) the command question, for every tool
+
+    /// F2(d): text whose first non-blank character is `!` or `/` is asked about whatever the session's tool, hera's rule,
+    /// in a No, then chat's sheet and in a chat's composer alike, and goes with `as_command` only once John says so; the
+    /// device gates nothing by the tool itself.
+    @Test func aCommandIsAskedAboutWhateverTheSessionsTool() async throws {
+        for tool in ["codex", "pi", "aider"] {
+            let w = try world()
+            let named = #""tool": "\#(tool)""#
+            try emit(w.fake, "permission-r8") { $0.replacingOccurrences(of: #""tool": "claude""#, with: named) }
+            try emit(w.fake, "prose-chat", seq: 1013) { $0.replacingOccurrences(of: #""tool": "claude""#, with: named) }
+            try await sync(w)
+            #expect(try item(w, permission).asker.tool == tool && item(w, proseChat).asker.tool == tool)
+            let asked = await w.flow.heldChat(on: try item(w, permission), text: " /compact", asCommand: false)
+            #expect(asked.asksCommand && asked.result == .refused(line: "Send as a command?"), "\(tool)")
+            #expect(w.flow.strip?.text == "Not sent · Send")
+            let held = await w.flow.heldChat(on: try item(w, permission), text: " /compact", asCommand: true)
+            #expect(isHeld(held.result), "\(tool)")
+            let sent = posts(w.fake, "/chat").map { body($0)["as_command"] as? Bool }
+            #expect(sent == [false, true])
+
+            let model = try await chat(w, proseChat)
+            model.draft = "!ls"
+            await model.send()
+            #expect(model.prompt == .command && model.draft == "!ls", "\(tool)")
+            await model.confirmPrompt()
+            #expect(model.prompt == nil && model.draft == "" && model.line == nil)
+            let messages = posts(w.fake, "/messages").map { body($0)["as_command"] as? Bool }
+            #expect(messages == [false, true])
+        }
+    }
+
+    // MARK: (e) a dialog that expired
+
+    /// F2(e): a write that ends `refused`, `not_sent`, while its item closes `Question gone`, puts John's text back in the
+    /// sheet as after any refused receipt, under a new id; the strip says hera's `Not sent`, and the item hera's `Question
+    /// gone`, with Next.
+    @Test func anExpiredDialogPutsTheTextBackAndSaysWhatHeraSays() async throws {
+        let w = try world()
+        try await sync(w)
+        w.fake.nextTextOutcome(.expired)
+        let held = await w.flow.heldChat(on: try item(w, permission), text: "Run only the fast tests.", asCommand: false)
+        #expect(isHeld(held.result) && w.flow.sending == [permission])
+        let sent = try lastBody(w, "/chat")["message_id"] as? String
+        advance(w, 3)
+        try await sync(w)
+        #expect(w.flow.sending.isEmpty && w.flow.strip?.text == "Not sent" && w.flow.strip?.undoable == false)
+        let back = try #require(w.flow.sheetDrafts[permission])
+        #expect(back.text == "Run only the fast tests." && back.line == "Not sent" && back.messageId != sent)
+        #expect(try w.store.draft(chatId: permission) == "Run only the fast tests.")
+        let gone = try item(w, permission)
+        #expect(gone.state == .resolvedElsewhere && gone.stream == nil && gone.reason?.text == "Question gone")
+        let screen = ItemScreen.make(item: gone, displayedDigest: gone.displayDigest, now: clock.now, timeZone: zone, size: .standard)
+        #expect(screen.bar == .resolved(line: "Question gone"))
+        // After a relaunch the text is put back from the item's own answer, once.
+        let later = try world()
+        #expect(later.flow.sheetDraft(for: gone, form: .noThenChat)?.text == "Run only the fast tests.")
+        // The session's chat takes his messages again, and nothing of the dialog's is in it.
+        let model = try await chat(w, dialogChat)
+        #expect(!texts(model.entries).contains("Run only the fast tests."))
+        model.draft = "Then skip the slow ones."
+        await model.send()
+        #expect(model.line == nil && model.draft == "")
     }
 
     // MARK: (f) a chat follows its item events
@@ -271,5 +416,129 @@ import AgentInboxFixtures
         #expect(model.navigationTitle == "ares-pipeline" && model.title == "ares-pipeline")
         model.draft = "Size least."
         #expect(try w.store.draft(chatId: proseChat) == "Size least.")
+    }
+
+    // MARK: (g) the same question twice, and a reply that never comes
+
+    /// F2(g): the same prose question asked twice in one chat draws twice, each at its own time; and after a Chat on a
+    /// menu the chat stands as hera left it, on the question alone, when no reply of the agent's ever comes.
+    @Test func theSameQuestionDrawsTwiceAndAMissingReplyChangesNothing() async throws {
+        let w = try world()
+        try await sync(w)
+        let model = try await chat(w, proseChat)
+        let ask = "Shall I also migrate the 2025 archive now?", detail = "⏺ Done. \(ask)"
+        w.fake.proseQuestion(session: pollSession, detail: detail, ask: ask)
+        clock.advance(90)
+        w.fake.proseQuestion(session: pollSession, detail: detail, ask: ask)
+        try await bring(w, to: model, proseChat)
+        let asked = model.entries.compactMap { entry -> ChatMessage? in
+            if case .message(let message, _) = entry, message.text == detail { message } else { nil }
+        }
+        #expect(asked.count == 2 && Set(model.entries.map(\.id)).count == model.entries.count)
+        #expect(asked[0].at < asked[1].at && asked.allSatisfy { $0.ask == ask })
+
+        let held = await w.flow.heldChat(on: try item(w, poll), text: nil, asCommand: false)
+        #expect(isHeld(held.result) && held.chatId == proseChat)
+        advance(w, 3)
+        try await bring(w, to: model, proseChat)
+        let listed = model.entries
+        #expect(texts(listed).last == "Write the migration for file (2) only, or both?")
+        #expect(model.liveLine == nil && model.quickReplies.isEmpty)
+        // Time passes and nothing joins: the chat is as it stood, the agent's turn, and takes John's message all the same.
+        advance(w, 3600)
+        try await bring(w, to: model, proseChat)
+        #expect(try model.entries == listed && item(w, proseChat).chat?.turn == .agent)
+        w.fake.sessionReplies(pollSession, text: nil)
+        try await bring(w, to: model, proseChat)
+        #expect(try model.entries == listed && item(w, proseChat).chat?.turn == .john)
+    }
+
+    // MARK: (h) the direct route's lines
+
+    /// F2(h): a No, then chat's message written `held_no_reply` at once, and a message and a Send again that end
+    /// `refused`, `Not sent`, because a held Chat began while they were in their hold, each list with hera's line under
+    /// them, and with Send again exactly where hera offers it.
+    @Test func theDirectRoutesEndingsDrawHerasLines() async throws {
+        let w = try world()
+        try await sync(w)
+        w.fake.nextTextOutcome(.recordedNoBaseline)
+        let held = await w.flow.heldChat(on: try item(w, permission), text: "Run only the fast tests.", asCommand: false)
+        let id = try #require(try lastBody(w, "/chat")["message_id"] as? String)
+        #expect(isHeld(held.result))
+        advance(w, 3)
+        try await sync(w)
+        let dialog = try await chat(w, dialogChat)
+        let typed = try #require(message(id, in: dialog.entries))
+        #expect(typed.delivery?.state == .heldNoReply && typed.delivery?.line == "Held: no reply yet; check the session")
+        #expect(typed.delivery?.resend == false && typed.text == "Run only the fast tests.")
+
+        let model = try await chat(w, proseChat)
+        model.draft = "Append speed, then."
+        await model.send()
+        await model.resend(notSent)
+        let ids = (posts(w.fake, "/messages") + posts(w.fake, "/resend")).compactMap {
+            body($0)["message_id"] as? String ?? body($0)["resend_id"] as? String
+        }
+        #expect(ids.count == 2)
+        // A Chat about this begins on the session's menu while both are in their holds, and outlasts them.
+        _ = try await w.client.call(.heldChat(itemId: poll, body: HeldChatBody(
+            messageId: Ids.newUUID(), displayDigest: try item(w, poll).displayDigest, text: nil, asCommand: false, holdMs: 9000)))
+        advance(w, 3)
+        try await bring(w, to: model, proseChat)
+        for id in ids {
+            let dropped = try #require(message(id, in: model.entries))
+            #expect(dropped.delivery?.state == .refused && dropped.delivery?.line == "Not sent" && dropped.delivery?.resend == false)
+        }
+        #expect(message(notSent, in: model.entries)?.delivery?.resend == true, "hera offers Send again on the original once more")
+        #expect(w.flow.strip?.text == "Not sent")
+        // A send the session's state refused offers Send again on the message itself.
+        advance(w, 6)
+        w.fake.nextSendOutcome(.notSentMenu)
+        model.draft = "Size least."
+        await model.send()
+        let last = try #require(try lastBody(w, "/messages")["message_id"] as? String)
+        advance(w, 3)
+        try await bring(w, to: model, proseChat)
+        let unsent = try #require(message(last, in: model.entries))
+        #expect(unsent.delivery?.line == "Not sent: a menu or a draft is open in the session" && unsent.delivery?.resend == true)
+    }
+
+    // MARK: (j) back in its run, its escapes disabled until the next tick
+
+    /// F2(j): an item back in its run after Mark unread has its Reply and its Chat drawn disabled, under hera's reason,
+    /// until hera's next tick; the item event that tick brings enables them.
+    @Test func anItemBackInItsRunDrawsItsEscapesDisabledUntilTheItemEventComes() async throws {
+        let w = try world()
+        try await sync(w)
+        func bar() throws -> AnswerBar {
+            let item = try item(w, poll)
+            return ItemScreen.make(item: item, displayedDigest: item.displayDigest, now: clock.now, timeZone: zone, size: .standard).bar
+        }
+        func escapes(_ bar: AnswerBar) -> (reply: EscapeButton?, chat: EscapeButton?) {
+            if case .options(_, _, let reply, let chat, _, _, _) = bar { (reply, chat) } else { (nil, nil) }
+        }
+        let enabled = escapes(try bar())
+        #expect(enabled.reply == EscapeButton(title: "Reply", enabled: true, reason: nil) && enabled.chat?.enabled == true)
+        #expect(isHeld(await w.flow.write(.read, item: try item(w, poll))))
+        advance(w, 3)
+        try await sync(w)
+        #expect(isHeld(await w.flow.write(.unread, item: try item(w, poll))))
+        advance(w, 3)
+        try await sync(w)
+        let back = try item(w, poll)
+        #expect(back.state == .open && back.stream == .blocking)
+        let disabled = escapes(try bar())
+        #expect(disabled.reply == EscapeButton(title: "Reply", enabled: false, reason: "Needs the pane for now"))
+        #expect(disabled.chat?.enabled == false && disabled.chat?.reason == "Needs the pane for now")
+        #expect(EscapeAction.reply(for: back) == .none && EscapeAction.chat(for: back) == .none)
+        // The device refuses at the tap what hera would refuse, with hera's reason, and keeps the text.
+        #expect(await w.flow.reply(back, text: "Both.") == .refused(line: "Needs the pane for now"))
+        #expect(posts(w.fake, "/reply").isEmpty && w.flow.sheetDrafts[poll]?.text == "Both.")
+        advance(w, 1)
+        try await sync(w)
+        let shaped = escapes(try bar())
+        #expect(shaped.reply == enabled.reply && shaped.chat == enabled.chat)
+        #expect(EscapeAction.reply(for: try item(w, poll)) == .textSheet)
+        #expect(isHeld(await w.flow.reply(try item(w, poll), text: "Both.")))
     }
 }

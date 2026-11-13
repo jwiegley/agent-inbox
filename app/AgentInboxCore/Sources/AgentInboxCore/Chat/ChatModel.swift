@@ -38,7 +38,8 @@ public enum ChatBottom: Equatable, Sendable {
 /// A confirmation hera asks for before it takes a message (§7.4, C3.4). The screen asks it in `Lines.sendAsCommand` or
 /// `Lines.confirmControl(_:)`.
 public enum ChatPrompt: Equatable, Sendable {
-    /// Text that starts with `!` or `/`, to a Claude session: C11.1's `confirm_command`.
+    /// Text whose first non-blank character is `!` or `/`, to any session, whatever its tool, since hera asks for every
+    /// composer (C3.4): C11.1's `confirm_command`. The device gates nothing by the tool itself: hera's refusal asks.
     case command
     /// A steward's control (C8.6): `name` is the control, and `effect` what it does, C11.6's `{effect}`, both as hera gave them
     /// in C11.1's `confirm_control`.
