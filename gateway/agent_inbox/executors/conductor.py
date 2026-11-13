@@ -78,8 +78,9 @@ and then writes what they found in the order of the sends; its new state is kept
 is still pending, as the worker keeps it, and with it the request that the copy took the prompt as (`request_id`), once
 a poll gives it. A completed turn is the agent's message in the session's chat, its text sanitized first (§12.2 item 2,
 C0.4), under the source key `reply:send:<send_id>`, and the row turns `replied`. A reply to More or Digest begins the
-steward's chat when it has none (§7.1); a reply to John's own asks, his message, More and Digest, brings a chat done for
-now back to the stream (§7.3); any reply is the chat's newest agent message, its `since`, its ask and its chips (C1.1,
+steward's chat when it has none (§7.1); a reply to John's own asks, his message, Send again, More and Digest, and the
+text of a No, then chat that R8 typed, whose reply its continuation carries, brings a chat done for now back to the
+stream (§7.3, `_johns_ask`); any reply is the chat's newest agent message, its `since`, its ask and its chips (C1.1,
 C1.2). A row not settled an hour after its send ends `held`, as the discussion worker holds a turn after its hour
 (§7.6), so that no row is read for good (the coordinator's rulings on Task 34 and on Task 35c, in 40d): one whose poll
 is still pending or failed, logged as `conductor.no_reply`, and one whose reply has come, to a More or a Digest, for a
@@ -184,7 +185,9 @@ _LATE = "late"  # the baseline's mark of a row held for want of a reply in its h
 _MARKED_LATE = f"CASE WHEN json_valid(baseline) THEN json_extract(baseline, '$.{_LATE}') END = 1"
 _GONE = ("stopped", "deleted", "error")  # a session no longer active, as the copy's `Live.validate` reads one
 _BEGINS = ("more", "digest")  # the sends whose reply begins the steward's chat when it has none (§7.1)
-_JOHNS = ("message", "resend", "more", "digest")  # John's own asks, whose reply brings a chat done for now back (§7.3)
+# John's own asks, whose reply brings a chat done for now back (§7.3): the sends of these ops, and a continuation that
+# carries a message of his, a No, then chat's text that R8 typed (`_johns_ask`).
+_JOHNS = ("message", "resend", "more", "digest")
 _ON_QUESTION = ("more", "drop")  # the steward calls on a steward question, `<q-id> more` and `<q-id> drop` (C8.6)
 _DIVIDER = "fresh-context"  # C2.2: "Fresh context 14:40", which the app composes from the message's `at`
 _BEFORE_S = 0.001  # a divider stands this far before John's message, a C0.3 timestamp's one millisecond
@@ -1302,11 +1305,20 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
                    (None if reply is None else reply["message_id"], json.dumps(baseline, ensure_ascii=False),
                     row["send_id"]))
         if chat is not None and chat["chat"] is not None:
-            put_item(db, _with_reply(chat, reply, _turn_of(db, row["chat_id"]), bring_back=row["op"] in _JOHNS), now,
+            put_item(db, _with_reply(chat, reply, _turn_of(db, row["chat_id"]), bring_back=_johns_ask(row)), now,
                      ctx.tag_key)
     _POLL_FAILED.pop(row["send_id"], None)
     _LATE_POLLED.pop(row["send_id"], None)
     return 1
+
+
+def _johns_ask(row: sqlite3.Row) -> bool:
+    """Whether the send `row` carried an ask of John's own, whose reply brings a chat done for now back to the stream,
+    no longer parked (§7.3, UX-9): his message, a Send again, More or Digest (`_JOHNS`); and a continuation that
+    names a message of his, the text of a No, then chat that R8 typed into the dialog, which is the unfinished turn
+    that parked the chat (C3.3). A continuation with none, a Chat on a menu's, is no ask of his: its reply joins the
+    chat where John left it."""
+    return row["op"] in _JOHNS or (row["op"] == "chat" and row["message_id"] is not None)
 
 
 def _unmatched(ctx: Context, row: sqlite3.Row, now: float, *, baseline: dict | None = None,
@@ -1363,8 +1375,9 @@ def _with_reply(chat: dict, reply: dict | None, turn: str, *, bring_back: bool) 
     reply's time, its ask the reply's own, the `ask` that the message is stored with, and the chips and the risk that
     ask gives, as a discussion chat takes them from its newest agent message (Task 22), so that a message stored with
     no ask, the question that a recorded held Chat opens the chat on (`api.dialog.chat_recorded`), leaves the chat
-    asking nothing and offering no chip, its whole text read as context (C1.2); its `turn`; and, for a reply to John's own ask, back in the stream when it was
-    done for now or answered in the pane (§7.3), no longer parked. A reply with no text changes only the turn and
+    asking nothing and offering no chip, its whole text read as context (C1.2); its `turn`; and, for a reply to
+    John's own ask (`bring_back`; `_johns_ask`), back in the stream when it was done for now or answered in the pane
+    (§7.3), no longer parked. A reply with no text changes only the turn and
     that, and, with or without text, ends a prose question's hold on withdrawal's rule 3: the session has answered
     John since, so a question no longer at its location is no sign that it was answered in the pane (CC-9, Task 6's
     review); `native.kind` goes back to None until the scanner pages the session's next question."""

@@ -802,6 +802,44 @@ def test_no_then_chat_typed_by_r8_is_sent(tmp_path):
     assert answers_receipt(ctx, d) == ("chat", {**answers_receipt(ctx, d)[1], "state": "recorded"})
 
 
+def done_for_now(ctx, d):
+    """Done for now on the worker's chat, its hold of 0 applied; and the chat as that leaves it."""
+    calls(ctx, d, (f"/v1/chats/{CHAT}/done", {"hold_ms": 0}),
+          until_done=lambda: get_item(ctx.db, CHAT)["state"] == "done_for_now")
+    return get_item(ctx.db, CHAT)
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_the_reply_to_johns_no_then_chat_brings_a_parked_chat_back(tmp_path, typed):
+    # Done for now with John's instruction still unanswered parks the chat until that turn's reply (§7.3, UX-9),
+    # whichever way the text reached the session: typed by R8, its reply the continuation's, or sent after the No
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=typed))
+    run(until(lambda: (john_message(ctx, d) or {}).get("delivery", {}).get("state") == "sent"))
+    parked = done_for_now(ctx, d)
+    assert (parked["stream"], parked["chat"]["parked"]) == (None, True)
+    ctx.programs.polls.append(answered("Running the fast tests.", "native-1:r3", "native-1:r2"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    back = get_item(ctx.db, CHAT)
+    assert (back["state"], back["stream"], back["reason"], back["chat"]["parked"], back["chat"]["turn"]) == (
+        "open", "rest", None, False, "john")
+    assert john_message(ctx, d)["delivery"]["state"] == "replied"
+
+
+def test_the_reply_after_a_menus_chat_leaves_a_chat_done_for_now_where_john_put_it(tmp_path):
+    # Chat on a menu carries no message of John's: no turn of his is unfinished, the chat is not parked, and the
+    # session's next turn joins it without bringing it back
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, MENU_ID, router=recorded("chat"))
+    run(until(lambda: continuations(ctx)))
+    assert done_for_now(ctx, d)["chat"]["parked"] is False
+    ctx.programs.polls.append(answered("Strict, then: say why.", "native-1:r2", "native-1:r1"))
+    assert run(match_replies(ctx, CTX_NOW + 30)) == 1
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["stream"], chat["chat"]["parked"]) == ("done_for_now", None, False)
+    assert [m["text"] for m in agent_messages(ctx)] == [ASK, "Strict, then: say why."]
+
+
 def test_no_then_chat_not_typed_goes_by_the_direct_route(tmp_path):
     ctx, d = setup(tmp_path)
     apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=False))
