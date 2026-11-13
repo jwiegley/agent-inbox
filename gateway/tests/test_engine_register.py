@@ -630,6 +630,35 @@ def test_a_menu_marked_read_stays_read(tmp_path):
     run(engine.tick())
     assert get_item(ctx.db, f"menu:{ARES}")["state"] == "marked_read"
 
+def test_no_missed_menu_the_moment_a_forms_tab_is_answered(tmp_path):
+    # The session in interactive-menu for 10 minutes with an open qna item; a tick at T-1 sees the item open; the item
+    # closes at T and a tick at T sees it closed, so _asked_until is T-1 and the menu is due at T+179; a tick at T+178
+    # makes no menu: item; the tick at T+185 makes "Menu open 13 min, not read by the scanner".
+    t = T0 + 600
+    ctx = make_ctx(tmp_path)
+    fake = FakeSources(now=T0, router_rows=[RouterRow(**router_row())], stewards={}, sessions={ARES: SESSIONS[ARES]},
+                       hosts={"hera": HostState(True, 0.0, T0)}, question=TRANSCRIPT)
+    engine = Engine(ctx, fake)
+    for now in (T0, t - 1):
+        fake.now = now
+        run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "open"
+    put_item(ctx.db, close(get_item(ctx.db, "qna:2b3b5c56de32"), "resolved_elsewhere", "question_gone", t,
+                           "America/Los_Angeles"), t, ctx.tag_key)
+    fake.now = t
+    fake.router_rows = [RouterRow(**router_row(
+        status="recorded", reply="app:7c1e2b9a40d3:screen:0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"))]
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["stream"] is None
+    assert get_item(ctx.db, f"menu:{ARES}") is None
+    fake.now = t + 178
+    run(engine.tick())
+    assert get_item(ctx.db, f"menu:{ARES}") is None
+    fake.now = t + 185
+    run(engine.tick())
+    menu = get_item(ctx.db, f"menu:{ARES}")
+    assert (menu["ask"], menu["stream"]) == ("Menu open 13 min, not read by the scanner", "blocking")
+
 @pytest.mark.parametrize("hosts,rows", [({}, []), ({"hera": HostState(False, T0, T0 - 600)}, []),
                                         ({"hera": HostState(True, 0.0, T0)}, [router_row()])])
 def test_no_menu_is_missed_on_a_host_not_listed_or_in_a_session_with_an_item(tmp_path, hosts, rows):

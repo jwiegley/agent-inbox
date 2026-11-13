@@ -297,17 +297,21 @@ def shape_missed_menu(session: Session, *, minutes: int, pane_text: str | None, 
 
 
 def missed_menus(sessions: dict[str, Session], open_sessions: set[str], first_menu_at: dict[str, float],
-                 now: float) -> list[tuple[Session, int]]:
+                 now: float, *, asked_until: dict[str, float]) -> list[tuple[Session, int]]:
     """The sessions whose menu the scanner missed, each with the whole minutes it has been open (§4.3 row 19): `waiting`
-    in the substate `interactive-menu` since the time `first_menu_at` gives, 180 s ago or more, with no item open for
-    it (`open_sessions` holds the ids of the sessions that have one) and no viewer active in the last minute (§9.2:
-    John is at it, and sees the menu himself). A session that `first_menu_at` has no time for has not been watched yet,
-    so it is never missed. The caller keeps `first_menu_at`, the time each session was first seen in a menu, setting and
-    dropping it as the substate comes and goes; nothing here changes it. They come in the order of `sessions`."""
+    in the substate `interactive-menu`, with no item open for it (`open_sessions` holds the ids of the sessions that
+    have one) and no viewer active in the last minute (§9.2: John is at it, and sees the menu himself), 180 s or more
+    after the later of the time `first_menu_at` gives and the time `asked_until` gives, the last at which an item that
+    asked the session's question was seen open, so that a form's next tab or a substate that lags an answer raises
+    nothing. The minutes still count from `first_menu_at`.
+    A session that `first_menu_at` has no time for has not been watched yet, so it is never missed. The caller keeps
+    both maps, setting and dropping them as the substate and the items come and go; nothing here changes them. They
+    come in the order of `sessions`."""
     missed = []
     for session in sessions.values():
         first = first_menu_at.get(session.id)
-        if (first is not None and now - first >= MISSED_MENU_AFTER_S and session.status == "waiting"
+        if (first is not None and now - max(first, asked_until.get(session.id, first)) >= MISSED_MENU_AFTER_S
+                and session.status == "waiting"
                 and session.substate == _MENU_SUBSTATE and session.id not in open_sessions
                 and not present(session, now)):
             missed.append((session, int((now - first) // 60)))

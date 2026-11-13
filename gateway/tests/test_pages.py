@@ -64,13 +64,21 @@ def test_gateway_notices():
 
 def test_missed_menus():
     s = MENU_OPEN
-    assert missed_menus({s.id: s}, set(), {s.id: T0 - 200}, T0) == [(s, 3)]
-    assert missed_menus({s.id: s}, {s.id}, {s.id: T0 - 200}, T0) == []
-    assert missed_menus({s.id: s}, set(), {s.id: T0 - 100}, T0) == []
+    assert missed_menus({s.id: s}, set(), {s.id: T0 - 200}, T0, asked_until={}) == [(s, 3)]
+    assert missed_menus({s.id: s}, {s.id}, {s.id: T0 - 200}, T0, asked_until={}) == []
+    assert missed_menus({s.id: s}, set(), {s.id: T0 - 100}, T0, asked_until={}) == []
     watched = dataclasses.replace(s, viewer_activity=(T0 - 30,))
-    assert missed_menus({s.id: watched}, set(), {s.id: T0 - 200}, T0) == []
+    assert missed_menus({s.id: watched}, set(), {s.id: T0 - 200}, T0, asked_until={}) == []
     item = shape_missed_menu(s, minutes=4, pane_text="❯ 1. Strict", positron_hosts=(), first_seen=T0)
     assert (item["id"], item["ask"], item["context_format"]) == ("menu:0a1b2c3d-1794000000", "Menu open 4 min, not read by the scanner", "pane")
+
+def test_a_menu_is_missed_only_180_s_after_the_last_asking_item_closed():
+    s = MENU_OPEN
+    assert s.id == "0a1b2c3d-1794000000"
+    first = {s.id: T0 - 600}
+    assert missed_menus({s.id: s}, set(), first, T0, asked_until={s.id: T0 - 5}) == []
+    assert missed_menus({s.id: s}, set(), first, T0 + 174, asked_until={s.id: T0 - 5}) == []
+    assert missed_menus({s.id: s}, set(), first, T0 + 175, asked_until={s.id: T0 - 5}) == [(s, 12)]
 
 
 # Beyond the brief's tests: the rules of its Step 3, the controller's notes and the rulings that those leave unpinned.
@@ -675,10 +683,10 @@ def test_a_session_outside_c0_5_has_no_menu_item():
 def test_a_menu_is_missed_at_180_s_and_its_minutes_are_whole_ones():
     s = MENU_OPEN
     for age, minutes in ((180, 3), (200, 3), (239, 3), (240, 4), (3600, 60)):
-        got = missed_menus({s.id: s}, set(), {s.id: T0 - age}, T0)
+        got = missed_menus({s.id: s}, set(), {s.id: T0 - age}, T0, asked_until={})
         assert got == [(s, minutes)] and type(got[0][1]) is int  # C0.3: whole numbers, never a float
     for age in (0, 100, 179, 179.9, -30):
-        assert missed_menus({s.id: s}, set(), {s.id: T0 - age}, T0) == []
+        assert missed_menus({s.id: s}, set(), {s.id: T0 - age}, T0, asked_until={}) == []
 
 
 def test_only_a_waiting_session_in_an_interactive_menu_is_missed():
@@ -686,30 +694,30 @@ def test_only_a_waiting_session_in_an_interactive_menu_is_missed():
     for other in (dataclasses.replace(s, status="running"), dataclasses.replace(s, status="idle"),
                   dataclasses.replace(s, status="stopped"), dataclasses.replace(s, status=None),
                   dataclasses.replace(s, substate="idle-at-empty-prompt"), dataclasses.replace(s, substate=None)):
-        assert missed_menus({other.id: other}, set(), {other.id: T0 - 200}, T0) == []
+        assert missed_menus({other.id: other}, set(), {other.id: T0 - 200}, T0, asked_until={}) == []
 
 
 def test_a_session_with_an_open_item_is_not_missed_whichever_item_it_is():
     s = MENU_OPEN
-    assert missed_menus({s.id: s}, {s.id}, {s.id: T0 - 3600}, T0) == []
-    assert missed_menus({s.id: s}, {"another-1"}, {s.id: T0 - 3600}, T0) == [(s, 60)]
+    assert missed_menus({s.id: s}, {s.id}, {s.id: T0 - 3600}, T0, asked_until={}) == []
+    assert missed_menus({s.id: s}, {"another-1"}, {s.id: T0 - 3600}, T0, asked_until={}) == [(s, 60)]
 
 
 def test_a_session_the_caller_has_not_timed_is_not_missed_and_nothing_is_changed():
     s = MENU_OPEN
     sessions, open_sessions, first = {s.id: s}, set(), {}
-    assert missed_menus(sessions, open_sessions, first, T0) == []
-    assert missed_menus(sessions, open_sessions, {"another-1": T0 - 200}, T0) == []
+    assert missed_menus(sessions, open_sessions, first, T0, asked_until={}) == []
+    assert missed_menus(sessions, open_sessions, {"another-1": T0 - 200}, T0, asked_until={}) == []
     assert (sessions, open_sessions, first) == ({s.id: s}, set(), {})
     timed = {s.id: T0 - 200}
-    assert missed_menus(sessions, open_sessions, timed, T0) == [(s, 3)] and timed == {s.id: T0 - 200}
+    assert missed_menus(sessions, open_sessions, timed, T0, asked_until={}) == [(s, 3)] and timed == {s.id: T0 - 200}
 
 
 def test_a_session_john_is_at_is_not_missed_until_its_viewer_has_been_quiet_for_a_minute():
     s = MENU_OPEN
     for activity, is_missed in ((T0 - 59, False), (T0 - 60, True), (T0 + 59, False), (T0 + 60, True)):
         watched = dataclasses.replace(s, viewer_activity=(T0 - 5000, activity))
-        assert bool(missed_menus({s.id: watched}, set(), {s.id: T0 - 200}, T0)) is is_missed
+        assert bool(missed_menus({s.id: watched}, set(), {s.id: T0 - 200}, T0, asked_until={})) is is_missed
 
 
 def test_each_session_is_judged_alone_and_they_come_in_the_order_given():
@@ -718,9 +726,10 @@ def test_each_session_is_judged_alone_and_they_come_in_the_order_given():
     c = dataclasses.replace(a, id="1a2b3c4d-1794000002", title="c")
     d = dataclasses.replace(a, id="1a2b3c4d-1794000003", title="d", status="running")
     sessions = {s.id: s for s in (c, a, d, b)}
-    got = missed_menus(sessions, {b.id}, {a.id: T0 - 400, b.id: T0 - 400, c.id: T0 - 190, d.id: T0 - 400}, T0)
+    got = missed_menus(sessions, {b.id}, {a.id: T0 - 400, b.id: T0 - 400, c.id: T0 - 190, d.id: T0 - 400}, T0,
+                       asked_until={})
     assert got == [(c, 3), (a, 6)]
-    assert missed_menus({}, set(), {}, T0) == []
+    assert missed_menus({}, set(), {}, T0, asked_until={}) == []
 
 
 # The coordinator's ruling on Tasks 22 and 23 (applied in Task 25c): one asker block, one chat object and one disabled

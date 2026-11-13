@@ -196,6 +196,9 @@ class Engine(Withdrawal):
         # it, and how many clean listings in a row have (the coordinator's ruling on Task 25c).
         self._absent: dict[str, dict[str, tuple[float, int]]] = {}
         self._first_menu_at: dict[str, float] = {}  # by session id
+        # By session id, while `_first_menu_at` holds it: the time of the last tick at which an open item asked its
+        # question, from which its missed menu counts (§4.3 row 19).
+        self._asked_until: dict[str, float] = {}
         self._unknown_stewards: set[str] = set()  # those whose Q line was paged with no files read, logged once each
         # The first start: when its first tick was, the stores it has read since, what it last read of the router's
         # rows, and when it last said that it waits.
@@ -848,21 +851,27 @@ class Engine(Withdrawal):
         """A `menu:` item for each session that `missed_menus` finds, among the sessions of hosts whose listing is
         current: a remote that is down keeps its last listing, in which a session would sit in its menu for good. When
         each session entered its menu is kept here, from the first snapshot that showed it there to the first that
-        does not. A session holds its place only by an open item that asks its question (`withdrawal.asks`), an open
-        `menu:` item among them, since it is shaped once; a notice of the session's asks nothing, so a stale steward's
-        notice, shaped with its conductor session, never holds back that session's menu (the coordinator's ruling on
-        Task 25c). Nor does an item that cannot be read, which is logged as `shape.failed` and passed over
-        (`withdrawal.asked_sessions`), so that it stops no menu's registration and no tick (the review of Task 30c)."""
+        does not, and with it the last tick at which an open item asked the session's question, since the three
+        minutes count from the later of the two (§4.3 row 19). A session holds its place only by an open item that
+        asks its question (`withdrawal.asks`), an open `menu:` item among them, since it is shaped once; a notice of
+        the session's asks nothing, so a stale steward's notice, shaped with its conductor session, never holds back
+        that session's menu (the coordinator's ruling on Task 25c). Nor does an item that cannot be read, which is
+        logged as `shape.failed` and passed over (`withdrawal.asked_sessions`), so that it stops no menu's
+        registration and no tick (the review of Task 30c)."""
         listed = {session_id: session for session_id, session in snap.sessions.items()
                   if (host := snap.hosts.get(session.host)) is not None and host.reachable}
         for session_id in [session_id for session_id in self._first_menu_at
                            if session_id not in listed or listed[session_id].substate != _MENU_SUBSTATE]:
             del self._first_menu_at[session_id]
+            self._asked_until.pop(session_id, None)
         for session_id, session in listed.items():
             if session.substate == _MENU_SUBSTATE:
                 self._first_menu_at.setdefault(session_id, snap.now)
         asked = asked_sessions(open_items(self.ctx.db), "shape.failed")
-        for session, minutes in missed_menus(listed, asked, self._first_menu_at, snap.now):
+        for session_id in asked & self._first_menu_at.keys():
+            self._asked_until[session_id] = snap.now
+        for session, minutes in missed_menus(listed, asked, self._first_menu_at, snap.now,
+                                             asked_until=self._asked_until):
             try:
                 await self._register_menu(session, minutes, snap)
             except Exception as error:
