@@ -33,3 +33,9 @@ func fullFleet() -> FleetResponse {
 func fleetClient(_ t: any HTTPTransport, _ clock: TestClock) -> GatewayClient {
     GatewayClient(transport: t, identity: TestIdentity(), journal: nil, now: { clock.now })
 }
+
+/// A fleet model over `t` with the tests' identity and `clock`'s time, whose offline line is `Offline`.
+@MainActor
+func fleetModel(_ t: any HTTPTransport, _ clock: TestClock, mayRead: @escaping @MainActor () -> Bool = { true }) -> FleetModel {
+    FleetModel(client: fleetClient(t, clock), now: { clock.now }, offlineLine: { "Offline" }, mayRead: mayRead)
+}
