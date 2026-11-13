@@ -13,7 +13,7 @@ final class AccessibilityUITests: XCTestCase {
         }
     }
     func testLargestTextStacksThePanel() throws {
-        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX5) is the iPhone's and the iPad's")
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX5) is not yet tried on the Mac (README, the Mac's runbook)")
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
         app.row("qna:2b3b5c56de32").tap()
@@ -34,7 +34,7 @@ final class AccessibilityUITests: XCTestCase {
     /// default size, stack at full width, in the producer's order. The fixture's Positron item has two; its bar has them once
     /// its whole copy, its text, has come.
     func testFromAX3TwoOptionsStackAtFullWidth() throws {
-        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX3) is the iPhone's and the iPad's")
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX3) is not yet tried on the Mac (README, the Mac's runbook)")
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
         app.launch()
         let positron = app.row("qna:7d0e4b1c9a2f")
@@ -67,7 +67,7 @@ final class AccessibilityUITests: XCTestCase {
     /// 44 pt (§15). The navigation bar's are the system's, on its glass, and so is a disclosure group's chevron, which has no
     /// name of its own and which the label's row beside it opens as well; the composer's field has a test of its own.
     func testTheAppsButtonsAreAtLeast44PointsSquare() throws {
-        try XCTSkipIf(onTheMac, "the Mac's controls follow AppKit's metrics")
+        try XCTSkipIf(onTheMac, "the Mac draws the iPad's controls at 77 %: §15's 44 pt rule is read in the iPad's points")
         app.launch()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
         assertButtonsAreAtLeast44PointsSquare(on: "the stream")
@@ -91,9 +91,8 @@ final class AccessibilityUITests: XCTestCase {
     }
 
     /// The composer's capsule is 44 pt tall about a field one line of text tall: a tap on the capsule above the field puts
-    /// John in the field (§15).
+    /// John in the field (§15), on the Mac as on an iPhone or an iPad.
     func testATapOnTheComposersCapsuleFocusesItsField() throws {
-        try XCTSkipIf(onTheMac, "the Mac's controls follow AppKit's metrics")
         app.launch()
         let chat = app.row("chat:48d63b54-1793914207")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
@@ -104,7 +103,7 @@ final class AccessibilityUITests: XCTestCase {
         let field = composer.frame
         XCTAssertLessThan(field.height, 44)
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: field.midX, dy: field.minY - 7)).tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.waitForTheKeyboard(timeout: 5))
     }
 
     /// In light mode the accent's words keep 4.5:1 with what they stand on (§15), on each ground its controls stand on in the
@@ -113,8 +112,8 @@ final class AccessibilityUITests: XCTestCase {
     /// list. With Reduce Transparency on, the panels and the strip stand on a solid ground instead, and on a bordered button's
     /// fill there the accent reads lowest (README, "Increase Contrast and Reduce Transparency"). Dark mode's accent waits for
     /// John's word (README, "The dark-mode accent").
-    func testTheAccentKeepsItsContrastInLightMode() {
-        keepTheAppearance()
+    func testTheAccentKeepsItsContrastInLightMode() throws {
+        try keepTheAppearance()
         XCUIDevice.shared.appearance = .light
         var measured = accentContrasts()
         app.launch()
@@ -132,7 +131,7 @@ final class AccessibilityUITests: XCTestCase {
     /// and Mark read on the stream, and Undo D-3 and Chat on the history.
     func testTheSwipesWordsKeepTheirContrastInBothAppearances() throws {
         try XCTSkipIf(onTheMac, "a row's swipe is touch's: on the Mac a right-click opens its actions (§11)")
-        keepTheAppearance()
+        try keepTheAppearance()
         let stream = app.launchArguments
         for appearance in [XCUIDevice.Appearance.light, .dark] {
             XCUIDevice.shared.appearance = appearance
@@ -168,7 +167,7 @@ final class AccessibilityUITests: XCTestCase {
     /// and records nothing: the app did not take it, as a launch in the iOS 26.4.1 Simulator was seen not to.
     func testTheMacsColoursKeepTheirContrastInBothAppearances() throws {
         try XCTSkipUnless(onTheMac, "the Mac only: the iPhone's and the iPad's are measured in the Simulator (README)")
-        keepTheAppearance()
+        try keepTheAppearance()
         for appearance in [XCUIDevice.Appearance.light, .dark] {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .light ? "light" : "dark"
@@ -189,7 +188,7 @@ final class AccessibilityUITests: XCTestCase {
 
     /// The Mac's control sizes beside §15's 44 pt rule, which is the iPhone's and the iPad's (MAC-16): each named button of
     /// the app's own on the stream and on the item beside it, printed as a `mac-size` line for the README's record. No size
-    /// is asserted, since the Mac's controls follow AppKit's metrics.
+    /// is asserted, since the Mac draws the iPad's controls at 77 %, and the rule is read in the iPad's points.
     func testTheMacsButtonSizesAreRecorded() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         app.launch()
@@ -279,9 +278,12 @@ final class AccessibilityUITests: XCTestCase {
         measured.filter { $0.contrast.ratio < 4.5 }.map { "\($0.name): \($0.contrast)" }
     }
 
-    /// Puts the device's appearance back as it was when the test began, once the test ends, for the tests that set it.
-    private func keepTheAppearance() {
+    /// Puts the device's appearance back as it was when the test began, once the test ends, for the tests that set it. On the
+    /// Mac, whose appearance is the system's own, a start that reads `.unspecified` skips the test rather than leave the Mac
+    /// in dark mode; a Mac set to Auto comes back fixed at the appearance it read, which the README's pass puts back by hand.
+    private func keepTheAppearance() throws {
         let before = XCUIDevice.shared.appearance
+        try XCTSkipIf(onTheMac && before == .unspecified, "the Mac's appearance reads unspecified, so it could not be put back")
         addTeardownBlock { @MainActor in
             if before != .unspecified { XCUIDevice.shared.appearance = before }
         }

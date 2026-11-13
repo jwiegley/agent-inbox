@@ -1,13 +1,15 @@
 import UIKit
 import XCTest
 
+#if targetEnvironment(macCatalyst)
+private let macCatalyst = true
+#else
+private let macCatalyst = false
+#endif
+
 /// Whether these tests run in the Mac's Catalyst build, where the tests of the Mac alone run and those that need an iPhone's
 /// or an iPad's hardware, as the Home button, skip.
-#if targetEnvironment(macCatalyst)
-let onTheMac = true
-#else
-let onTheMac = false
-#endif
+let onTheMac = macCatalyst
 
 /// Opens `url`, as a click on a link or `open '<link>'` does: on the Mac by the app under test, since the system would hand
 /// the link to whichever build Launch Services names for the scheme; on an iPhone or an iPad by the system.
@@ -53,18 +55,9 @@ final class MacUITests: XCTestCase {
     /// A pairing link of the development gateway's, as `agent-inbox --env dev pair` prints it.
     static let devLink = "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305"
 
-    // On the Mac the runner's `UIPasteboard.general` is John's own clipboard: what it held goes back after each test. XCTest's
-    // `setUp()` and `tearDown()` are nonisolated, so the class's `@MainActor` does not reach their overrides, which XCTest
-    // calls on the main thread.
-    nonisolated(unsafe) private var pasteboardBefore: [[String: Any]] = []
-    override func setUp() {
-        super.setUp()
-        pasteboardBefore = UIPasteboard.general.items
-    }
-    override func tearDown() {
-        UIPasteboard.general.items = pasteboardBefore
-        super.tearDown()
-    }
+    // On the Mac the runner's `UIPasteboard.general` is John's own clipboard, which the paste tests replace: no test reads it,
+    // since a read made without his gesture may raise macOS's pasteboard prompt mid-pass, and John copies what he needs
+    // before the pass (README, "The UI test pass").
 
     /// The app launched in fixture mode on `fixture`, its clock standing at the fixtures' time.
     func launch(_ fixture: String) -> XCUIApplication {
@@ -155,6 +148,8 @@ final class MacUITests: XCTestCase {
         for link in ["agentinbox://stream", "agentinbox://item/2805c8d5d9dfcc11", "agentinbox://stream"] {
             app.open(URL(string: link)!)
             XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
+            // The item's link opened the item in this window, as `LinkUITests` sees on an iPad.
+            if link.contains("/item/") { XCTAssertTrue(app.navigationBars["ares-pipeline"].waitForExistence(timeout: 5)) }
         }
         XCTAssertEqual(app.windows.count, 1)
     }
@@ -170,17 +165,22 @@ final class MacUITests: XCTestCase {
         XCTAssertEqual(app.windows.count, 1)
     }
 
-    /// Another app in front leaves the inbox in sight on the Mac: no cover, and the rows as they were (§9.4, §11).
+    /// Another app in front leaves the inbox in sight on the Mac: no cover, the Positron row within reach and its text still
+    /// drawn, which the iPhone's rule would drop with the cover over it (§9.4, §11, C1.6).
     func testAnotherAppInFrontLeavesTheInboxUncovered() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("stream-basic")
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 10))
+        let positron = app.row("qna:7d0e4b1c9a2f")
+        let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
         XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
-        XCTAssertFalse(app.otherElements["inactive-cover"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists)
+        XCTAssertFalse(app.inactiveCover.waitForExistence(timeout: 3))
+        XCTAssertTrue(positron.isHittable)
+        XCTAssertTrue(positron.label.contains("Retry the shard on gpu-7?"))
     }
 
-    /// The inspector's pane goes on showing while another app is in front, so that John answers and watches it together (§11).
+    /// The inspector's pane goes on reading while another app is in front, so that John answers and watches it together
+    /// (§11): a read made since Finder came to the front, whose `as of` is later than the one shown before.
     func testTheInspectorsPaneFollowsWithAnotherAppInFront() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("stream-basic")
@@ -188,7 +188,47 @@ final class MacUITests: XCTestCase {
         app.row("qna:2b3b5c56de32").tap()
         app.typeKey("i", modifierFlags: [.command, .option])
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 5))
+        let asOf = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'as of '")).firstMatch
+        XCTAssertTrue(asOf.waitForExistence(timeout: 5))
+        let before = asOf.label
         XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
-        XCTAssertFalse(app.staticTexts["pane-text"].waitForNonExistence(timeout: 5))   // still there, with hera's pane beside
+        let later = NSPredicate(format: "label BEGINSWITH 'as of ' AND label > %@", before)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: later, evaluatedWith: asOf)], timeout: 10), .completed)
+        XCTAssertTrue(app.staticTexts["pane-text"].exists)
+    }
+
+    /// Hiding the app with ⌘H puts it in the background: the cover lies over the window, the Positron text goes, and showing
+    /// the app again lifts the cover (§9.4, §11, C1.6).
+    func testHidingTheAppCoversItAndShowingItUncovers() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("stream-basic")
+        let positron = app.row("qna:7d0e4b1c9a2f")
+        let drawn = NSPredicate(format: "label CONTAINS 'Retry the shard on gpu-7?'")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
+        app.typeKey("h", modifierFlags: .command)
+        XCTAssertTrue(app.inactiveCover.waitForExistence(timeout: 5))
+        app.activate()
+        XCTAssertTrue(app.inactiveCover.waitForNonExistence(timeout: 10))
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: drawn, evaluatedWith: positron)], timeout: 10), .completed)
+    }
+
+    /// The pane reads again when the app comes back from the background, here after ⌘H, as the iPhone's does after the Home
+    /// button (`SideUITests.testThePaneReadsAgainWhenTheAppComesBack`): a read made since, whose `as of` is later.
+    func testThePaneReadsAgainWhenTheHiddenAppComesBack() throws {
+        try XCTSkipUnless(onTheMac, "the Mac only")
+        let app = launch("stream-basic")
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+        app.row("qna:2b3b5c56de32").tap(); app.buttons["pane-button"].tap()
+        let paneText = app.staticTexts["pane-text"]
+        XCTAssertTrue(paneText.waitForExistence(timeout: 5))
+        let asOf = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'as of '")).firstMatch
+        XCTAssertTrue(asOf.waitForExistence(timeout: 5))
+        let before = asOf.label
+        app.typeKey("h", modifierFlags: .command)
+        XCTAssertTrue(app.inactiveCover.waitForExistence(timeout: 5))
+        app.activate()
+        XCTAssertTrue(paneText.waitForExistence(timeout: 10))
+        let later = NSPredicate(format: "label BEGINSWITH 'as of ' AND label > %@", before)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: later, evaluatedWith: asOf)], timeout: 10), .completed)
     }
 }

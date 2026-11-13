@@ -136,7 +136,7 @@ final class KeyMapUITests: XCTestCase {
     /// none of it is skipped, and the last page leaves the text's end, 16 pt under its last line, on the panel's edge (review
     /// 1 of Task 39). Pages Space typed past the end move nothing.
     func testSpaceAndShiftSpacePageTheText() throws {
-        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX3) is the iPhone's and the iPad's")
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX3) is not yet tried on the Mac (README, the Mac's runbook)")
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
         app.launch()
@@ -170,7 +170,7 @@ final class KeyMapUITests: XCTestCase {
     /// is opened and paged, and J skips it to the next item, the Positron poll, which is the one the pager draws ahead
     /// while the first shows (ruling on Task 39's page-turn premise). Every item's header stands at the same place at rest.
     func testAPageTurnStaysWithItsItem() throws {
-        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX5) is the iPhone's and the iPad's")
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX5) is not yet tried on the Mac (README, the Mac's runbook)")
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
