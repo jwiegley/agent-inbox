@@ -10,7 +10,7 @@ transaction: in the audit, `router-approve` with the commit, who approved it and
 
     {"commit": "<40 hex>", "sha256": {"discord_qna.py": "<64 hex>", ...}, "approved_at": "<C0.3 timestamp>",
      "approved_by": "terminal" | "device:<id>", "audit_seq": <n>,
-     "capabilities": {"r1": <bool>, "r2": <bool>, "r6": <bool>, "r8": <bool>}}
+     "capabilities": {"r1": <bool>, "r2": <bool>, "r6": <bool>, "r8": <bool>, "no_then_chat": <bool>}}
 
 A director's commit pauses nothing: answers go on through the approved copy, and `router_status` lists the commits
 since it, with each file's diff, for John's review (C3.2). He approves the refresh from his phone, which may approve

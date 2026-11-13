@@ -4,7 +4,8 @@ drift apart on them.
 
 A card's escapes come from the approved copy's capabilities (`copycaps.Capabilities`, C8.9) and the marks the router
 put in its snapshot (C8.1): `escapes`, R6's keys of a menu's "Type something." and "Chat about this" rows and of a Pi
-goal draft's "Continue chatting" row, and `one_time`, R8's keys of a permission dialog's one-time Yes and its No. Each
+goal draft's "Continue chatting" row, and `one_time`, R8's keys of a permission dialog's one-time Yes and its No, which
+R8's one-time answers serve, and its No, then chat, a capability of its own, the Chat. Each
 route is served only while the card's router row is `pending`. Where a form offers an escape that no route carries,
 the escape is present and disabled (`OFF`). A permission dialog's always-allow row is never served, whatever its
 `one_time` says (`PERSISTENT_CHOICE`). An item that leaves its run, answered or closed, keeps no Reply, and its Chat is
@@ -102,8 +103,9 @@ def card_escapes(source: str, snapshot: dict, *, joined: bool, multi_select: boo
     `pending`.
 
     - A prose yes/no: no Reply, its text goes by Chat, the session's chat (`session_chat_escape`).
-    - A permission dialog: no Reply; Chat via `no-then-chat` with R8, its one-time marks and its row pending, unless
-      it shows an always-allow row; else Chat disabled.
+    - A permission dialog: no Reply; Chat via `no-then-chat` with R8, the copy's `no-then-chat` op
+      (`no_then_chat`), its one-time marks and its row pending, unless it shows an always-allow row; else Chat
+      disabled.
     - A Claude menu, a form's tab included, joined and not multi-select: Reply via `router-text` where the snapshot
       marks its "Type something." row, Chat via `router-chat` where it marks "Chat about this", each with R6 and the row
       pending. A Pi goal draft: Chat via `router-chat` where it marks its "Continue chatting" row, with R6 and the row
@@ -111,7 +113,7 @@ def card_escapes(source: str, snapshot: dict, *, joined: bool, multi_select: boo
     if source == "prose-yesno":
         return _escapes(None, session_chat_escape(listed, bound))
     if source == "permission":
-        routed = (caps.r1 and caps.r8 and row_pending and not always_allow_keys(snapshot)
+        routed = (caps.r1 and caps.r8 and caps.no_then_chat and row_pending and not always_allow_keys(snapshot)
                   and _one_time(snapshot) is not None)
         return _escapes(None, _on("no-then-chat") if routed else _off())
     r6 = caps.r1 and caps.r6 and row_pending

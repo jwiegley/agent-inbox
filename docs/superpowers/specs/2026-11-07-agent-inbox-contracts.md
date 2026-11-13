@@ -183,7 +183,7 @@ Which escapes an item carries, and when each is enabled (CC-45, CC-48):
 - **`reply` via `steward-condition`**: a steward question, disabled until its steward has read S2 and S3. Its condition travels on the answer call (CC-19).
 - **`reply` via `discussion`**: no item carries it. A prose question is its session's chat (C1.3), and the chat's composer takes John's text.
 - **`chat` via `router-chat`**: a card that qualifies for `router-text` and whose snapshot marks a "Chat about this" row, or a Pi goal draft whose snapshot marks its "Continue chatting" row (`escapes.chat`), while the copy carries R6. It is a held write (C3.3).
-- **`chat` via `no-then-chat`**: a `qna:` card of a permission dialog whose snapshot marks its one-time Yes and No (C8.1's `one_time`), while the copy carries R8. It is a held write that carries John's text (C3.3).
+- **`chat` via `no-then-chat`**: a `qna:` card of a permission dialog whose snapshot marks its one-time Yes and No (C8.1's `one_time`), while the copy carries R8's one-time answers (`r8`) and its `no-then-chat` op (`no_then_chat`, C8.9), each a marker of its own. It is a held write that carries John's text (C3.3). A copy with `r8` alone, the director's landing candidate, answers the dialog's one-time Yes and No and serves this Chat disabled.
 - **`chat` via `discussion`**: an item whose session's chat holds an active discussion binding, and that chat itself.
 - **`chat` via `conductor`**: a steward question (its steward's chat); a prose yes/no card; a notice whose session the catalog lists; and a `chat:` item whose route is `conductor`. It types nothing.
 - **`more` and `drop` via `conductor`**: a steward question, `drop` disabled until its steward has read S2 and S3.
@@ -1428,7 +1428,7 @@ Each subcommand takes at most one JSON object on stdin and writes one on stdout:
 | `identity` | everywhere | stdin `{"where", "session"}`, `session` naming the session by its row's `id`: `direct_threads.identity_for(where, row)`, `row` the session's whole row as agent-deck lists it now, hera's or the remote's; a session the listing lacks, or a listing that fails, ends it with no stdout |
 | `schema` | everywhere | the tables and columns of both stores as the copy's own `connect()` makes them, in scratch stores |
 | `probe` | everywhere, read-only | the data constants as pointed, and the router store's question ids |
-| `capabilities` | everywhere, read-only | which of R1, R2, R6 and R8 the copy carries, by its markers (C8.9): `{"r1": <bool>, "r2": <bool>, "r6": <bool>, "r8": <bool>}`; it reads no store |
+| `capabilities` | everywhere, read-only | which of R1, R2, R6 and R8 the copy carries, by its markers (C8.9): `{"r1": <bool>, "r2": <bool>, "r6": <bool>, "r8": <bool>, "no_then_chat": <bool>}`, `r8` for R8's one-time answers and `no_then_chat` for its `no-then-chat` op; it reads no store |
 | `init-stores` | development only | both stores made, empty, by the copy's own `connect()` |
 | `dev-register` | development only | stdin `{"where", "session", "text", "question"}`: the copy's `discord_qna.register`, called as the scanner calls it; `{"question_id"}`, `null` when it registered none |
 | `dev-bind` | development only | stdin `{"where", "identity", "context", "request"}`: the copy's `direct_threads.save`, the discussion then marked `active` with no thread; `{"discussion_id"}` |
@@ -1485,7 +1485,7 @@ R1's step 2 checks both: an `op` other than the four, or a non-null `body` with 
 
 **A Reply or a held Chat settled from the row.** Wherever the gateway settles a Reply or a held Chat from the router's row rather than from R6's or R8's stdout (withdrawal's rule 1, the settle at a start, a call that told nothing), the item closes with the reason of the answer's `path`: `text` gives `answered_text`, and `chat` gives `answered_chat`, its second text, `Answered {key}, then chat`, for a `no-then-chat`, `{key}` the No's option key; never `answered` with the escape row's number. A `no-then-chat` so settled `recorded` has no `body_typed`, and John's message is written `held_unsent`, with Send again (C3.3).
 
-**The marker.** The copy's `discord_qna` defines `APP_OPS`, a tuple of the op names its `answer_app` takes: `("answer", "text", "chat")` with R6, and `"no-then-chat"` added with R8. A copy with no `APP_OPS` takes `answer` alone. The gateway sends an op only to a copy whose `APP_OPS` holds it (C8.9).
+**The markers.** The copy's `discord_qna` defines `APP_OPS`, a tuple of the op names its `answer_app` takes: `("answer", "text", "chat")` with R6, and `"no-then-chat"` added by R8's own later commit, once the director's capture of the No row confirms its drawing. A copy with no `APP_OPS` takes `answer` alone. The gateway sends an op only to a copy whose `APP_OPS` holds it (C8.9). R8's one-time answers, a `one_time` dialog's Yes and No by op `answer`, are marked apart, by `discord_qna.APP_ONE_TIME` being `True`, so that a copy may carry them without `no-then-chat`, as the director's landing candidate does.
 
 ### 8.9 What the approved copy carries (§12.1; CC-48)
 
@@ -1493,9 +1493,10 @@ The gateway learns which of R1, R2, R6 and R8 the approved copy carries from mar
 - `r1`: `discord_qna` defines `app_main`;
 - `r2`: `direct_threads` defines `submit_main`;
 - `r6`: `discord_qna.APP_OPS` holds `text` and `chat`;
-- `r8`: `discord_qna.APP_OPS` holds `no-then-chat`.
+- `r8`: `discord_qna.APP_ONE_TIME` is `True`, R8's one-time answers: a `one_time` dialog's one-time Yes and No served as options and answered by op `answer` (C1.2);
+- `no_then_chat`: `discord_qna.APP_OPS` holds `no-then-chat`, R8's Chat on a permission dialog (C1.2's `chat` via `no-then-chat`, C8.8).
 
-It reads them when a copy is approved and at each start, keeps them with the approved commit, and shows them in the health snapshot (C10.1). A copy whose capabilities cannot be read carries none, so that the gateway fails closed. The escapes of C1.2 follow them: a card whose route the copy lacks keeps `Needs the pane for now`, and its permission dialog keeps `marks.needs_pane`. With `r1` false, every `qna:` card's options are disabled with `Needs the pane for now`, and the card is marked `needs_pane`. With `r2` false, a chat whose route is `discussion` takes no text (422 `needs_pane`). The call-time checks stay as they are behind these: C8.2's `copy_lacks_r1` and C8.7's exit 4 for R2.
+It reads them when a copy is approved and at each start, keeps them with the approved commit, and shows them in the health snapshot (C10.1). A copy whose capabilities cannot be read carries none, so that the gateway fails closed, and so does a record kept under other keys than these five, as one kept before `no_then_chat` was a marker of its own, until the next start reads the copy again. The escapes of C1.2 follow them: a card whose route the copy lacks keeps `Needs the pane for now`, and its permission dialog keeps `marks.needs_pane`. With `r1` false, every `qna:` card's options are disabled with `Needs the pane for now`, and the card is marked `needs_pane`. With `r2` false, a chat whose route is `discussion` takes no text (422 `needs_pane`). The call-time checks stay as they are behind these: C8.2's `copy_lacks_r1` and C8.7's exit 4 for R2.
 
 ## 9. Refresh and builds (§14.3, §14.4; CC-41, CC-42)
 
@@ -1575,7 +1576,7 @@ It rides in every sync and in `health` stream frames:
   "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok"},
   "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
   "router_copy": {"commit": "<40 hex>", "approved_at": "<timestamp>", "commits_since": 3, "files_changed": 2, "drift": false,
-                  "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true}},
+                  "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true}},
   "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"},
   "executors": {"router": 0, "discussion": 0, "conductor": 0},
   "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "<40 hex>", "profile_expires_at": "<timestamp>", "approved": true,
@@ -1590,7 +1591,7 @@ It rides in every sync and in `health` stream frames:
 | `scanner.hosts_ok`, `scanner.hosts_failed` | the hosts the last pass listed and those it could not, each by name; `[]` before any pass. `last_pass_ok` is `true` when `hosts_failed` is empty, `null` before any pass |
 | `sources.*` | `ok`, `unreadable`, `locked`, `stale` |
 | `writes.paused[]` | `{path: "router" \| "discussion" \| "conductor", cause: "router_drift", since}`; `conductor` is the direct route's path (C8.6) |
-| `router_copy.capabilities` | C8.9's four markers of the approved copy, each `false` while they cannot be read |
+| `router_copy.capabilities` | C8.9's five markers of the approved copy, each `false` while they cannot be read |
 | `notifier.state` | `off` (slice 1), `ok`, `down` |
 | `notifier.mode` | `normal`, `summaries` (from 300 in a day), `health_only` (from 450) |
 

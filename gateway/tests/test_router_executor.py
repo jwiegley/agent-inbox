@@ -627,7 +627,8 @@ def test_make_ctx_approves_a_copy_whose_checks_run_nothing(tmp_path):
     # amended for Task 2 of the dialog plan: the slice-1 copy's markers, R1 and R2 (C8.9, C10.1)
     assert ctx.copy.status() == {"commit": APPROVED_COPY, "approved_at": ts(T0), "commits_since": 0,
                                  "files_changed": 0, "drift": False,
-                                 "capabilities": {"r1": True, "r2": True, "r6": False, "r8": False}}
+                                 "capabilities": {"r1": True, "r2": True, "r6": False, "r8": False,
+                                                  "no_then_chat": False}}
     assert ctx.switches.paused() == [] and ctx.db.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 0
 
 def test_make_ctx_reads_rows_from_the_router_store_that_its_data_dir_names(tmp_path):

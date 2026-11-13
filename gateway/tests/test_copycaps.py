@@ -10,9 +10,13 @@ from agent_inbox.store import meta_get, meta_set, open_store, txn
 from tests.helpers import APPROVED_COPY, CTX_NOW, make_ctx, run, set_capabilities
 
 def test_parse_fails_closed():
-    assert parse({"r1": True, "r2": True, "r6": True, "r8": True}) == Capabilities(True, True, True, True)
-    for bad in (None, [], {"r1": True}, {"r1": 1, "r2": True, "r6": True, "r8": True},
-                {"r1": True, "r2": True, "r6": True, "r8": True, "r9": True}):
+    assert parse({"r1": True, "r2": True, "r6": True, "r8": True, "no_then_chat": True}) == Capabilities(
+        True, True, True, True, True)
+    for bad in (None, [], {"r1": True}, {"r1": 1, "r2": True, "r6": True, "r8": True, "no_then_chat": False},
+                {"r1": True, "r2": True, "r6": True, "r8": True, "no_then_chat": True, "r9": True},
+                # amended for Task 8's ruling: a record of the four markers, kept before No, then chat had its own,
+                # carries none until the next start reads the copy again
+                {"r1": True, "r2": True, "r6": True, "r8": True}):
         assert parse(bad) == NONE
 
 OTHER_COPY = "89abcdef" * 5  # a commit of C0.5's form, not make_ctx's APPROVED_COPY
@@ -26,7 +30,7 @@ def test_approval_keeps_the_copys_capabilities_and_status_shows_them(tmp_path, m
     routercopy.approve(ctx.db, ctx.cfg, OTHER_COPY, "terminal", CTX_NOW, listed_only=False)
     assert of(ctx.db) == Capabilities(True, True, True, False)
     assert CopyGuard(ctx.db, ctx.cfg, ctx.switches).status()["capabilities"] == {
-        "r1": True, "r2": True, "r6": True, "r8": False}
+        "r1": True, "r2": True, "r6": True, "r8": False, "no_then_chat": False}
 
 def test_no_copy_carries_none(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -34,7 +38,7 @@ def test_no_copy_carries_none(tmp_path):
         ctx.db.execute("DELETE FROM meta WHERE key = 'router_copy'")
     assert of(ctx.db) == NONE
     assert CopyGuard(ctx.db, ctx.cfg, ctx.switches).status() == NO_COPY
-    assert NO_COPY["capabilities"] == {"r1": False, "r2": False, "r6": False, "r8": False}
+    assert NO_COPY["capabilities"] == {"r1": False, "r2": False, "r6": False, "r8": False, "no_then_chat": False}
 
 def test_an_unreadable_record_carries_none(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -77,7 +81,7 @@ def test_start_refreshes_the_capabilities_of_the_approved_commit(tmp_path, monke
     run(startup(ctx))
     assert copies == [ctx.cfg.router_copy_dir / APPROVED_COPY]
     assert json.loads(meta_get(ctx.db, COPY_KEY)) == {**before, "capabilities": {"r1": True, "r2": True, "r6": True,
-                                                                                 "r8": True}}
+                                                                                 "r8": True, "no_then_chat": False}}
 
 def test_a_refresh_that_cannot_read_records_none(tmp_path, monkeypatch):
     ctx = make_ctx(tmp_path)

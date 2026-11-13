@@ -1,8 +1,10 @@
-"""What the approved router copy carries (C8.9; design §12.1): which of R1, R2, R6 and R8 its code holds, learnt from
-the copy's own markers by the launcher's `capabilities` (C8.7), never from its commit's message or its date. They are
-read when a copy is approved and at each start, kept with the approved commit in `meta.router_copy` as
-`"capabilities": {"r1", "r2", "r6", "r8"}`, and shown in the health snapshot (C10.1). Whatever cannot be read carries
-none, so that the gateway fails closed: a card whose route the copy lacks keeps `Needs the pane for now`."""
+"""What the approved router copy carries (C8.9; design §12.1): which of R1, R2, R6 and R8 its code holds, and apart
+from R8's one-time answers, R8's No, then chat, learnt from the copy's own markers by the launcher's `capabilities`
+(C8.7), never from its commit's message or its date. They are read when a copy is approved and at each start, kept
+with the approved commit in `meta.router_copy` as `"capabilities": {"r1", "r2", "r6", "r8", "no_then_chat"}`, and
+shown in the health snapshot (C10.1). Whatever cannot be read carries none, so that the gateway fails closed: a card
+whose route the copy lacks keeps `Needs the pane for now`, and a record of other keys, one kept before No, then chat
+had its own, carries none until the next start reads the copy again."""
 import asyncio
 import json
 import sqlite3
@@ -27,7 +29,8 @@ class Capabilities:
     r1: bool = False  # discord_qna defines app_main
     r2: bool = False  # direct_threads defines submit_main
     r6: bool = False  # discord_qna.APP_OPS holds text and chat
-    r8: bool = False  # discord_qna.APP_OPS holds no-then-chat
+    r8: bool = False  # discord_qna.APP_ONE_TIME is True: a permission dialog's one-time Yes and No by op answer
+    no_then_chat: bool = False  # discord_qna.APP_OPS holds no-then-chat
 
     def as_json(self) -> dict:
         return asdict(self)
@@ -38,7 +41,7 @@ KEYS = frozenset(NONE.as_json())
 
 
 def parse(data: object) -> Capabilities:
-    """The capabilities that `data` gives, when it is an object of exactly the four keys, each a bool; else NONE."""
+    """The capabilities that `data` gives, when it is an object of exactly the five keys, each a bool; else NONE."""
     if not isinstance(data, dict) or data.keys() != KEYS or not all(type(value) is bool for value in data.values()):
         return NONE
     return Capabilities(**data)

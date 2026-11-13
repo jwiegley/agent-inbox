@@ -19,7 +19,8 @@ SESSION = parse_session(json.loads((FIX / "catalog_list.json").read_text())[0], 
 # slice 1's expectations hold; `shape_card`'s own default stays NONE, failing closed (C8.9).
 R1R2 = Capabilities(True, True, False, False)
 R6 = Capabilities(True, True, True, False)
-R8 = Capabilities(True, True, True, True)
+R8 = Capabilities(True, True, True, True)  # one-time answers (APP_ONE_TIME), as the director's landing candidate
+R8_CHAT = Capabilities(True, True, True, True, True)  # and No, then chat, its own capability (Task 8's ruling)
 OFF = {"enabled": False, "via": None, "reason": "Needs the pane for now"}
 
 def row(**kw):
@@ -639,12 +640,26 @@ def test_pi_goal_draft_chats_by_continue_chatting():
 
 
 def test_a_permission_card_with_r8_is_a_risky_yes_no_with_no_then_chat():
-    item = shape_card(row(snapshot=PERMISSION), join=None, session=SESSION, positron_hosts=(), caps=R8)
+    # amended for Task 8's ruling: Chat via no-then-chat needs the copy's APP_OPS to hold it (`no_then_chat`)
+    item = shape_card(row(snapshot=PERMISSION), join=None, session=SESSION, positron_hosts=(), caps=R8_CHAT)
     assert [(o["key"], o["label"]) for o in item["options"]] == [
         ("1", "Yes"), ("3", "No, and tell Claude what to do differently (esc)")]
     assert item["marks"]["needs_pane"] is None and item["escapes"]["reply"] is None
     assert item["escapes"]["chat"] == {"enabled": True, "via": "no-then-chat", "reason": None}
     assert item["risk"]["level"] == "risky" and item["command"]["text"] == "Bash command\n\n  pytest -q gateway/tests"
+
+
+def test_one_time_answers_are_served_without_no_then_chat():
+    # Task 8's ruling: the director's landing candidate carries APP_ONE_TIME and not `no-then-chat` in APP_OPS, so a
+    # permission card's one-time Yes and No are answered by R8 while its Chat stays disabled.
+    item = shape_card(row(snapshot=PERMISSION), join=None, session=SESSION, positron_hosts=(), caps=R8)
+    assert [(o["key"], o["label"]) for o in item["options"]] == [
+        ("1", "Yes"), ("3", "No, and tell Claude what to do differently (esc)")]
+    assert item["marks"]["needs_pane"] is None and item["escapes"]["chat"] == OFF
+    # and No, then chat's capability alone, without the one-time marker, serves neither
+    alone = Capabilities(True, True, True, False, True)
+    item = shape_card(row(snapshot=PERMISSION), join=None, session=SESSION, positron_hosts=(), caps=alone)
+    assert item["marks"]["needs_pane"] == "Answer in the pane" and item["escapes"]["chat"] == OFF
 
 
 def test_a_permission_card_with_r8_serves_only_its_one_time_rows_in_order():

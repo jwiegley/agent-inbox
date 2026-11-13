@@ -479,15 +479,25 @@ def test_discussion_submit_from_a_copy_without_submit_main_exits_with_its_own_co
 # Task 2 of the dialog plan: the copy's markers of R1, R2, R6 and R8 (C8.9), read by `capabilities`, which reads no
 # store, and J7's command_judge, its judgment log pointed into the data where the copy holds it (C8.7).
 
+# Amended for Task 8's ruling: R8's one-time answers are marked by `discord_qna.APP_ONE_TIME is True`, apart from
+# No, then chat, which `APP_OPS` holding `no-then-chat` marks as its own capability (C8.9).
+F, T = False, True
 @pytest.mark.parametrize("qna,threads,expected", [
-    ("", "", {"r1": False, "r2": False, "r6": False, "r8": False}),
-    ("def app_main(event): pass\n", "def submit_main(): pass\n", {"r1": True, "r2": True, "r6": False, "r8": False}),
-    ("APP_OPS = ('answer', 'text', 'chat')\n", "", {"r1": False, "r2": False, "r6": True, "r8": False}),
-    ("APP_OPS = ('answer', 'text', 'chat', 'no-then-chat')\n", "", {"r1": False, "r2": False, "r6": True, "r8": True}),
-    ("APP_OPS = ('answer', 'text')\n", "", {"r1": False, "r2": False, "r6": False, "r8": False}),
-    ("APP_OPS = ('answer', 'no-then-chat')\n", "", {"r1": False, "r2": False, "r6": False, "r8": True}),
+    ("", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+    ("def app_main(event): pass\n", "def submit_main(): pass\n", dict(r1=T, r2=T, r6=F, r8=F, no_then_chat=F)),
+    ("APP_OPS = ('answer', 'text', 'chat')\n", "", dict(r1=F, r2=F, r6=T, r8=F, no_then_chat=F)),
+    ("APP_OPS = ('answer', 'text', 'chat', 'no-then-chat')\n", "", dict(r1=F, r2=F, r6=T, r8=F, no_then_chat=T)),
+    ("APP_OPS = ('answer', 'text')\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+    ("APP_OPS = ('answer', 'no-then-chat')\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=T)),
     # a text is no tuple of op names, though each name is a part of it
-    ("APP_OPS = 'answer text chat no-then-chat'\n", "", {"r1": False, "r2": False, "r6": False, "r8": False}),
+    ("APP_OPS = 'answer text chat no-then-chat'\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+    # the director's landing candidate: one-time answers without No, then chat
+    ("APP_OPS = ('answer', 'text', 'chat')\nAPP_ONE_TIME = True\n", "", dict(r1=F, r2=F, r6=T, r8=T, no_then_chat=F)),
+    ("APP_ONE_TIME = True\nAPP_OPS = ('answer', 'text', 'chat', 'no-then-chat')\n", "",
+     dict(r1=F, r2=F, r6=T, r8=T, no_then_chat=T)),
+    # only the value True marks them: a truthy value of another kind does not
+    ("APP_ONE_TIME = 1\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+    ("APP_ONE_TIME = 'yes'\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
 ])
 def test_capabilities_reads_the_copys_markers_and_no_store(tmp_path, qna, threads, expected):
     got, code, data = launch(tmp_path, "capabilities", {}, extra={"discord_qna.py": qna, "direct_threads.py": threads})

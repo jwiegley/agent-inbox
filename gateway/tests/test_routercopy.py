@@ -98,7 +98,7 @@ PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
 NOW = 1794090005
 EMPTY = "0" * 64
 # C8.9's markers of a copy whose capabilities were not read (amended for Task 2 of the dialog plan)
-NONE_CAPS = {"r1": False, "r2": False, "r6": False, "r8": False}
+NONE_CAPS = {"r1": False, "r2": False, "r6": False, "r8": False, "no_then_chat": False}
 
 def commit_file(repo, name, text, subject):
     (repo / "director" / name).write_text(text)
@@ -1230,6 +1230,8 @@ def test_an_approval_through_the_real_launcher_keeps_the_copys_markers(tmp_path,
         f.write("def submit_main():\n    pass\n")
     git(repo, "commit", "-q", "-am", "R1, R2 and R6")
     approve(store, cfg, git(repo, "rev-parse", "HEAD"), "terminal", T0 + 1, listed_only=False)
-    assert current_record(store)["capabilities"] == {"r1": True, "r2": True, "r6": True, "r8": False}
+    assert current_record(store)["capabilities"] == {"r1": True, "r2": True, "r6": True, "r8": False,
+                                                       "no_then_chat": False}
     copy = CopyGuard(store, cfg, Switches(store, cfg))
-    assert copy.status()["capabilities"] == {"r1": True, "r2": True, "r6": True, "r8": False}
+    assert copy.status()["capabilities"] == {"r1": True, "r2": True, "r6": True, "r8": False,
+                                             "no_then_chat": False}

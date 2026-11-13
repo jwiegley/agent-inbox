@@ -314,7 +314,7 @@ def approve_copy(ctx: Context) -> None:
     is 0, before any record."""
     record = {"commit": APPROVED_COPY, "sha256": {name: hashlib.sha256(b"").hexdigest() for name in COPY_FILES},
               "approved_at": ts(CTX_NOW), "approved_by": "terminal", "audit_seq": 0,
-              "capabilities": {"r1": True, "r2": True, "r6": False, "r8": False}}
+              "capabilities": copycaps.NONE.as_json() | {"r1": True, "r2": True}}
     with txn(ctx.db):
         meta_set(ctx.db, COPY_KEY, json.dumps(record, separators=(",", ":")))
 
