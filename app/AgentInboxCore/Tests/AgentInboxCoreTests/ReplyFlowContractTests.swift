@@ -370,6 +370,41 @@ import AgentInboxFixtures
         #expect(try g.sheetDrafts[poll]?.text == "Both." && other.draft(chatId: poll) == "Both.")
     }
 
+    /// S4: a draft's Positron flag is judged every time: once a sync shows its item Positron, the store's copy goes and the
+    /// draft is in memory only, gone at the next purge.
+    @Test func aDraftWhoseItemTurnsPositronLeavesTheStore() throws {
+        let store = try InboxStore.inMemory(), (f, _, _) = try make(fake(), store: store)
+        f.keepTyping("Rename only", for: item(poll), form: .reply)
+        #expect(try store.draft(chatId: poll) == "Rename only" && !f.isPositronNow(poll))
+        let positron = item(poll) { $0.positron = true }
+        f.itemsChanged([positron])
+        #expect(try f.sheetDrafts[poll]?.positron == true && store.draft(chatId: poll) == nil && f.isPositronNow(poll))
+        // A keystroke in the sheet still open, with the item it was opened on, keeps the draft out of the store.
+        f.keepTyping("Rename only, please", for: item(poll), form: .reply)
+        #expect(try f.sheetDrafts[poll]?.text == "Rename only, please" && store.draft(chatId: poll) == nil)
+        f.forgetPositronDrafts()
+        #expect(try f.sheetDrafts[poll] == nil && store.draft(chatId: poll) == nil)
+    }
+
+    /// S4: a Reply sent once its item is Positron leaves no earlier personal copy of the draft in the store.
+    @Test func aPositronReplyLeavesNoPersonalCopyInTheStore() async throws {
+        let store = try InboxStore.inMemory(), (f, _, _) = try make(fake(), store: store)
+        f.keepTyping("old text", for: item(poll), form: .reply)
+        #expect(try store.draft(chatId: poll) == "old text")
+        let positron = item(poll) { $0.positron = true }
+        #expect(heldId(await f.reply(positron, text: "new text")) != nil)
+        #expect(try store.draft(chatId: poll) == nil && f.sheetDrafts[poll] == nil)
+    }
+
+    /// S4: the views ask, at background, whether a request's item is Positron now: its draft or its stored snapshot says so.
+    @Test func aStoredPositronSnapshotMakesTheItemPositronNow() throws {
+        let store = try InboxStore.inMemory(), (f, _, _) = try make(fake(), store: store)
+        #expect(!f.isPositronNow(poll))
+        try store.apply(SyncBatch(items: [item(poll) { $0.positron = true }], messages: [], holds: [], roster: nil, next: 1,
+                                  counts: nil, health: nil, audit: nil))
+        #expect(f.isPositronNow(poll))
+    }
+
     /// C1.6: a purge while a Positron item's Reply is held leaves no text for its Undo to put back.
     @Test func aPositronReplyUndoneAfterThePurgePutsNothingBack() async throws {
         let fake = fake(), (f, _, _) = try make(fake)

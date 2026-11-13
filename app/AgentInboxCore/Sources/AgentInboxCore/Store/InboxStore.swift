@@ -556,7 +556,7 @@ public final class InboxStore: AnswerJournal, Sendable {
     }
 
     /// Writes `stored` over any stored snapshot of its item, with the columns the store looks it up by. A Positron item is
-    /// written in its withheld form and loses any context saved for it. The new snapshot is whole, so the row is no longer
+    /// written in its withheld form and loses any context and any draft saved for it. The new snapshot is whole, so the row is no longer
     /// `pruned`.
     private static func write(_ stored: StoredItem, in db: Database) throws {
         let kept = stored.item
@@ -574,6 +574,8 @@ public final class InboxStore: AnswerJournal, Sendable {
         if kept.positron {
             try db.execute(
                 sql: "UPDATE item SET context = NULL, contextFormat = NULL, contextRev = NULL WHERE id = ?", arguments: [kept.id])
+            // An item that turns Positron loses the draft kept for it, a sheet's or a chat composer's (C1.6; S4).
+            try db.execute(sql: "UPDATE localMark SET draft = NULL WHERE id = ? AND draft IS NOT NULL", arguments: [kept.id])
         }
     }
 

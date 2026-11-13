@@ -22,9 +22,10 @@ public struct SheetDraft: Equatable, Sendable {
     public var displayDigest: String
     /// Why it was not sent, shown under the field: the device's line or the gateway's, as it stands (C11.0); `nil` for none.
     public var line: String?
-    /// The item's `positron` when the draft was made: a Positron item's draft lives in memory only and goes when the app
-    /// leaves the front (C1.6).
-    public let positron: Bool
+    /// Whether the draft is a Positron item's, judged from its item every time the flow sees it, so that a draft whose item
+    /// turns Positron becomes one (S4): a Positron item's draft lives in memory only and goes when the app leaves the front
+    /// (C1.6).
+    public var positron: Bool
 
     public init(form: Form, text: String, messageId: String, displayDigest: String, line: String?, positron: Bool) {
         self.form = form

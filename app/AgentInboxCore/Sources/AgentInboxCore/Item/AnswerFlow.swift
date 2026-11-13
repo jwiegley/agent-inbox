@@ -387,7 +387,7 @@ public final class AnswerFlow {
         let itemId = write.target, messageId = write.answerId ?? ""
         /// The text and the unsent id go: hera took the write.
         func release() {
-            if let draft { dropDraft(itemId, positron: draft.positron, messageId: messageId) }
+            if draft != nil { dropDraft(itemId, messageId: messageId) }
             if unsentChatIds[itemId]?.messageId == messageId { unsentChatIds[itemId] = nil }
         }
         switch await call(endpoint) {
@@ -561,10 +561,11 @@ public final class AnswerFlow {
     /// `text` drops the draft and the store's copy.
     public func keepTyping(_ text: String, for item: Item, form: SheetDraft.Form) {
         guard !closed else { return }
-        guard !text.isEmpty else { return dropDraft(item.id, positron: item.positron) }
+        guard !text.isEmpty else { return dropDraft(item.id) }
         if let kept = sheetDrafts[item.id], kept.form == form, kept.text == text { return }
         var draft = sheetDrafts[item.id].flatMap { $0.form == form ? $0 : nil } ?? newDraft(text, for: item, form: form)
         draft.text = text
+        draft.positron = draft.positron || item.positron
         setDraft(draft, for: item.id)
     }
 
@@ -618,7 +619,7 @@ public final class AnswerFlow {
         }
         return SheetDraft(
             form: form, text: text, messageId: reused ?? Ids.newUUID(), displayDigest: digest, line: nil,
-            positron: item.positron)
+            positron: item.positron || kept?.positron == true)
     }
 
     /// Keeps `text` in `item`'s sheet of `form` with `line`, the refusal's, under the kept draft's `message_id` or a new one,
@@ -627,6 +628,7 @@ public final class AnswerFlow {
         var draft = sheetDrafts[item.id].flatMap { $0.form == form ? $0 : nil } ?? newDraft(text, for: item, form: form)
         draft.text = text
         draft.line = line
+        draft.positron = draft.positron || item.positron
         setDraft(draft, for: item.id)
         return .refused(line: line)
     }
@@ -656,13 +658,14 @@ public final class AnswerFlow {
         guard let draft = write.sheet, let itemId = write.marks.first else { return }
         if Self.textBackStates.contains(receipt.state) { return putBackDraft(write, line: receipt.text) }
         write.sheet = nil
-        dropDraft(itemId, positron: draft.positron, messageId: draft.messageId)
+        dropDraft(itemId, messageId: draft.messageId)
     }
 
     /// A sync showed `item`, whose answer is the draft's text under its `message_id`, which hera took though the call came
     /// back with no answer: the draft goes, or, when the receipt puts the text back, comes back under a new id with the
     /// receipt's `text`. A Chat about this's unsent id that the item's answer names is bound likewise, and goes.
     private func learnDraft(from item: Item) {
+        if item.positron { turnPositron(item.id) }
         if let kept = unsentChatIds[item.id], item.answer?.answerId == kept.messageId {
             boundMessageIds.insert(kept.messageId)
             unsentChatIds[item.id] = nil
@@ -670,7 +673,7 @@ public final class AnswerFlow {
         guard let draft = sheetDrafts[item.id], let answer = item.answer, answer.answerId == draft.messageId else { return }
         boundMessageIds.insert(draft.messageId)
         guard Self.textBackStates.contains(answer.receipt.state) else {
-            return dropDraft(item.id, positron: draft.positron, messageId: draft.messageId)
+            return dropDraft(item.id, messageId: draft.messageId)
         }
         restoredAnswerIds.insert(draft.messageId)
         var back = draft
@@ -679,19 +682,37 @@ public final class AnswerFlow {
         setDraft(back, for: item.id)
     }
 
-    /// Keeps `draft` in `itemId`'s sheet, and its text in the store's draft unless it is a Positron item's (C1.6).
+    /// Keeps `draft` in `itemId`'s sheet, and its text in the store's draft unless it is a Positron item's, whose store copy,
+    /// one an earlier personal draft left, goes instead (C1.6; S4).
     private func setDraft(_ draft: SheetDraft, for itemId: String) {
         if sheetDrafts[itemId] != draft { sheetDrafts[itemId] = draft }
-        guard !draft.positron else { return }
-        try? outbox.store.setDraft(draft.text, chatId: itemId)
+        try? outbox.store.setDraft(draft.positron ? nil : draft.text, chatId: itemId)
     }
 
-    /// Drops `itemId`'s draft, or only the one under `messageId`, and the store's copy, which a Positron item never has.
-    private func dropDraft(_ itemId: String, positron: Bool, messageId: String? = nil) {
+    /// Drops `itemId`'s draft, or only the one under `messageId`, and the store's copy, every time (S4).
+    private func dropDraft(_ itemId: String, messageId: String? = nil) {
         if let messageId, let kept = sheetDrafts[itemId], kept.messageId != messageId { return }
         if sheetDrafts[itemId] != nil { sheetDrafts[itemId] = nil }
-        guard !positron else { return }
         try? outbox.store.setDraft(nil, chatId: itemId)
+    }
+
+    /// `itemId`'s item is Positron now (S4): its draft, and the text each write on it carries, are a Positron item's from
+    /// now on, in memory only, and the store's copy goes.
+    private func turnPositron(_ itemId: String) {
+        for write in writes + onTheirWay where write.marks.contains(itemId) && write.sheet?.positron == false {
+            write.sheet?.positron = true
+        }
+        guard var draft = sheetDrafts[itemId], !draft.positron else { return }
+        draft.positron = true
+        setDraft(draft, for: itemId)
+    }
+
+    /// Whether `itemId`'s item is Positron now, as the views ask when the app leaves the front, to close its Reply or No,
+    /// then chat sheet (C1.6; S4): its draft says so, or its stored snapshot does, whatever the item the sheet was opened on
+    /// said.
+    public func isPositronNow(_ itemId: String) -> Bool {
+        if sheetDrafts[itemId]?.positron == true { return true }
+        return ((try? outbox.store.item(id: itemId)) ?? nil)?.positron == true
     }
 
     /// Whether a write the flow tracks marks `itemId`.

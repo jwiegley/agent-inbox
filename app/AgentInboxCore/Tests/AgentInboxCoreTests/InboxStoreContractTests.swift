@@ -842,6 +842,20 @@ import AgentInboxFixtures
         #expect(try store.unreadItems().count == 1 && InboxStore.open(at: directory, protector: Unprotected()).unreadItems().count == 1)
     }
 
+    /// S4: an item that turns Positron loses the draft the store kept for it, a sheet's or a chat composer's (C1.6), and a
+    /// personal item keeps its own.
+    @Test func aPositronSnapshotTakesItsItemsStoredDraft() throws {
+        let store = try InboxStore.inMemory()
+        let personal = try poll("qna:aaaaaaaaaaaa"), other = try poll("qna:bbbbbbbbbbbb")
+        try store.apply(page(items: [personal, other]))
+        try store.setDraft("Rename only", chatId: personal.id)
+        try store.setDraft("Keep it", chatId: other.id)
+        var positron = personal
+        positron.positron = true
+        try store.apply(page(items: [positron]))
+        #expect(try store.draft(chatId: personal.id) == nil && store.draft(chatId: other.id) == "Keep it")
+    }
+
     /// F14 (for F7's pairing to another gateway): the checkpoint and the journal go together, and nothing else does.
     @Test func resettingTheAuditTakesTheCheckpointAndTheJournalOnly() throws {
         let store = try InboxStore.inMemory()
