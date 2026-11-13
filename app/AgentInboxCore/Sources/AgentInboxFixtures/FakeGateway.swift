@@ -144,7 +144,7 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
 }
 
 /// What the router does with a Reply or a held Chat when its hold falls due (C8.8's table, C3.3).
-public enum TextOutcome: Sendable {
+public enum TextOutcome: Equatable, Sendable {
     /// `recorded`, the text typed: a No, then chat's message `sent`.
     case recorded
     /// `recorded` with `body_typed` false: a No, then chat's message goes by the direct route, `sending` and then `sent`.
@@ -153,6 +153,9 @@ public enum TextOutcome: Sendable {
     case draftMismatch
     /// `unconfirmed`: the item is left `uncertain`.
     case unconfirmed
+    /// `refused` with the receipt's `code` and `line`, as the router's other refusals leave it (C8.8; M26): `changed` for a
+    /// form with no text path, `not_sent` for an always-allow row. The item is left `refused` in its run.
+    case refused(code: String, line: String)
 }
 
 // MARK: - The gateway's state
@@ -295,6 +298,8 @@ private struct Gateway {
     /// The manifest's `sessions`, each `{"session_id", "title", "host", "tool"}`: sessions hera's catalog lists that no item of
     /// the log names.
     let sessions: [JSONValue]
+    /// The chats the manifest logs, whose messages `chat-messages.json` holds (`messageList`; M3).
+    let manifestChats: Set<String>
 
     var holds: [String: HoldRecord] = [:]
     var holdOrder: [String] = []
@@ -321,11 +326,13 @@ private struct Gateway {
         }
         var log: [LoggedEvent] = []
         var contexts: [String: String] = [:]
+        var chats: Set<String> = []
         for entry in entries {
             let item = parse(Fixtures.data(entry["item"]?.stringValue ?? ""))
             guard let seq = entry["seq"]?.intValue, let id = item["id"]?.stringValue,
                   let at = item["since"]?.stringValue.flatMap(WireTime.init(string:))
             else { preconditionFailure("FakeGateway: \(fixture).json has an event that names no item file") }
+            if item["chat"]?.isNull == false { chats.insert(id) }
             contexts[id] = item["context"]?.stringValue
             log.append(LoggedEvent(seq: seq, at: at, type: "item", data: item.setting("seq", num(seq)).setting("context", .null)))
         }
@@ -342,6 +349,7 @@ private struct Gateway {
         self.counts = counts
         health = manifest["health"] ?? .null
         sessions = manifest["sessions"]?.arrayValue ?? []
+        manifestChats = chats
         let text = parse(Fixtures.data("positron-text"))
         positron = text["id"]?.stringValue.map {
             PositronText(id: $0, title: text["title"]?.stringValue ?? "", ask: text["ask"]?.stringValue ?? "",
@@ -755,10 +763,12 @@ private struct Gateway {
         return reply(200, obj(["messages": .array(Array(newest.prefix(limit))), "more": .bool(newest.count > limit)]))
     }
 
-    /// The messages of `chat`, each in its newest copy: those of `chat-messages.json` and those the log carries.
+    /// The messages of `chat`, each in its newest copy: those of `chat-messages.json`, for a chat the manifest logs, and
+    /// those the log carries. A chat the fake made holds none of the file's, which another manifest's chat of that id holds
+    /// (C3.4; M3).
     private func messageList(chat: String) -> [JSONValue] {
         var byId: [String: JSONValue] = [:]
-        let fixture = parse(Fixtures.data("chat-messages"))["messages"]?.arrayValue ?? []
+        let fixture = manifestChats.contains(chat) ? parse(Fixtures.data("chat-messages"))["messages"]?.arrayValue ?? [] : []
         for message in fixture where message["chat_id"]?.stringValue == chat {
             byId[message["message_id"]?.stringValue ?? ""] = message
         }
@@ -906,7 +916,7 @@ private struct Gateway {
         switch hold.state {
         case "applied": hold.settled ?? receiptJSON("recorded", text: "✓ Recorded", at: hold.dueAt)
         case "cancelled": receiptJSON("cancelled", text: nil, at: nil)
-        default: receiptJSON("held", code: hold.heldCode, text: hold.heldText, at: nil)
+        default: receiptJSON("held", code: hold.heldCode, text: hold.heldText, at: hold.placedAt)
         }
     }
 
@@ -1066,7 +1076,7 @@ private struct Gateway {
             "answer_id": .string(messageId), "by": .string("app"), "device_id": .string(Self.deviceId), "via": .null,
             "path": .string(path), "choice": str(choice), "condition": .null, "text": positron ? .null : str(text),
             "given_at": stamp(currentTime), "hold_id": .string(hold.id), "due_at": stamp(hold.dueAt),
-            "receipt": receiptJSON("held", code: hold.heldCode, text: hold.heldText, at: nil), "decision": .null,
+            "receipt": receiptJSON("held", code: hold.heldCode, text: hold.heldText, at: currentTime), "decision": .null,
         ])
         place(hold)
         if case .heldChat(let chatId, _, _, _) = hold.effect, let asker = item["asker"] {
@@ -1246,7 +1256,7 @@ private struct Gateway {
             "answer_id": .string(answerId), "by": .string("app"), "device_id": .string(Self.deviceId), "via": .null,
             "path": body["path"] ?? .null, "choice": .string(key), "condition": positron ? .null : body["condition"] ?? .null,
             "text": .null, "given_at": given, "hold_id": .string(hold.id), "due_at": stamp(hold.dueAt),
-            "receipt": receiptJSON("held", text: text, at: nil), "decision": .null,
+            "receipt": receiptJSON("held", text: text, at: currentTime), "decision": .null,
         ])
         // hera's `_accept`: the hold is placed, and announced, before the item that holds the answer (F25).
         place(hold)
@@ -1429,7 +1439,8 @@ private struct Gateway {
     /// A Reply's or a held Chat's item when its hold takes effect, as the router's outcome, `nextTextOutcome`, leaves it
     /// (C3.3, C8.8): first `sending` with C11.0's `Sending`, as the appliers set it before they call the router; then, when
     /// the router records it, `answered` with the reason `recorded` and `✓ Recorded`; on `draft_mismatch` back `open` in its
-    /// run with no reason, the receipt `refused`; and on `unconfirmed` `uncertain` in its run, the receipt `unconfirmed`.
+    /// run with no reason, the receipt `refused`; on `unconfirmed` `uncertain` in its run, the receipt `unconfirmed`; and on
+    /// another refusal `refused` in its run, the receipt `refused` with its code and line (C8.8's OUTCOMES).
     /// Returns the outcome, which only this hold takes.
     @discardableResult
     private mutating func settleText(_ hold: HoldRecord, recorded reason: JSONValue, at: WireTime) -> TextOutcome {
@@ -1446,6 +1457,7 @@ private struct Gateway {
             ("open", receiptJSON("refused", code: "draft_mismatch",
                                  text: "Not sent: the typed text did not match; nothing entered", at: at))
         case .unconfirmed: ("uncertain", receiptJSON("unconfirmed", text: "⚠ Unconfirmed: check the pane", at: at))
+        case .refused(let code, let line): ("refused", receiptJSON("refused", code: code, text: line, at: at))
         }
         changeItem(hold.target, at: at) {
             $0.setting("state", .string(state)).setting("stream", state == "answered" ? .null : .string(Self.run(of: $0)))
@@ -1558,9 +1570,10 @@ private struct Gateway {
         if id.hasPrefix("stq:") {
             let steward = String(id.split(separator: ":")[1])
             guard let found = stewardSession(steward, asking: item) else { throw chatUnavailable }
+            // hera's `_open_chat` stores `new_chat`, in its run, not made empty as `POST /v1/chats` makes it (M24).
             let created = logConductorChat(
                 session: found.session, title: steward, host: found.host, conductor: steward, steward: steward,
-                topic: found.topic)
+                topic: found.topic, inStream: true)
             return opened("chat:\(found.session)", created: created)
         }
         guard let session = item["asker"]?["session_id"]?.stringValue, let chat = sessionChat(session) else {
@@ -1688,23 +1701,26 @@ private struct Gateway {
         return hold(HoldRecord(op: "undo-decision", target: chat, dueAt: due(in: ms), effect: .nothing))
     }
 
-    /// Logs the conductor's chat item (`logChat`), as hera's `new_chat` makes it; says whether it did.
+    /// Logs the conductor's chat item (`logChat`), as hera's `new_chat` makes it, in the stream's `rest` run when `inStream`;
+    /// says whether it did.
     @discardableResult
     private mutating func logConductorChat(
-        session: String, title: String, host: String, conductor: String?, steward: String?, topic: String?
+        session: String, title: String, host: String, conductor: String?, steward: String?, topic: String?,
+        inStream: Bool = false
     ) -> Bool {
         let asker = obj(["session_id": .string(session), "title": .string(title), "tool": .string("claude"),
                          "host": .string(host), "group": .string("conductor"), "conductor": str(conductor),
                          "steward": str(steward), "topic": str(topic)])
-        return logChat("chat:\(session)", asker: asker, positron: false)
+        return logChat("chat:\(session)", asker: asker, positron: false, inStream: inStream)
     }
 
     /// Logs the chat item `id` of the session `asker` names (C1.3: source `conductor`, route `conductor` with no binding,
     /// John's turn, no ask) unless the log has that chat; says whether it did. It holds no message and is out of the stream
     /// until John sends or the agent writes, `done_for_now` with no reason, as every chat `POST /v1/chats` or a Chat makes
-    /// (C3.3, C3.4). A Positron session's is withheld, digested as shown.
+    /// (C3.3, C3.4); but `open` in the `rest` run when `inStream`, as Chat on a steward question makes its steward's (M24).
+    /// A Positron session's is withheld, digested as shown.
     @discardableResult
-    private mutating func logChat(_ id: String, asker: JSONValue, positron: Bool) -> Bool {
+    private mutating func logChat(_ id: String, asker: JSONValue, positron: Bool, inStream: Bool = false) -> Bool {
         guard snapshot(id) == nil, let session = asker["session_id"]?.stringValue else { return false }
         let at = currentTime
         let conductor = asker["conductor"]?.stringValue, steward = asker["steward"]?.stringValue
@@ -1725,7 +1741,7 @@ private struct Gateway {
             "form": .null,
             "chat": obj(["session_id": .string(session), "route": .string("conductor"), "binding": .null, "turn": .string("john"),
                          "parked": .bool(false), "live_line": .null, "quick_replies": .array([]), "last_agent_at": .null]),
-            "state": .string("done_for_now"), "stream": .null,
+            "state": .string(inStream ? "open" : "done_for_now"), "stream": inStream ? .string("rest") : .null,
             "reason": .null, "answer": .null,
             "marks": obj(["needs_pane": .null, "still_open": .bool(false), "reread_at": .null, "rereading": .bool(false),
                           "returned": .bool(false)]),

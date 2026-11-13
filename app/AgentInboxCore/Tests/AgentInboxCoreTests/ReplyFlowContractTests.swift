@@ -391,6 +391,18 @@ import AgentInboxFixtures
         #expect(g.strip?.text == "⚠ Unconfirmed: check the pane" && g.sheetDrafts[poll] == nil)
     }
 
+    /// M26: a receipt `refused` with `changed`, the router's for a form with no text path, puts the text back with its line,
+    /// as `draft_mismatch` does.
+    @Test func aChangedReceiptPutsTheTextBack() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        fake.nextTextOutcome(.refused(code: "changed", line: "Not sent: the menu changed"))
+        #expect(heldId(await f.reply(item(poll), text: "Both, one migration.")) != nil)
+        clock.advance(3); fake.advance(to: clock.now)
+        f.itemsChanged(try await syncedItems(fake))
+        let back = try #require(f.sheetDrafts[poll])
+        #expect(back.text == "Both, one migration." && back.line == "Not sent: the menu changed" && f.sending.isEmpty)
+    }
+
     @Test func aDroppedHoldPutsTheTextBackWithItsReason() async throws {
         let fake = fake(), (f, _, _) = try make(fake)
         let holdId = try #require(heldId(await f.reply(item(poll), text: "Both, one migration.")))

@@ -298,7 +298,9 @@ import AgentInboxFixtures
         #expect(held.state == .held && held.stream == nil && held.rev == 2 && held.seq == 1014 && held.reason == nil)
         #expect(held.answer?.answerId == body.answerId && held.answer?.by == .app && held.answer?.deviceId == "7c1e2b9a40d3")
         #expect(held.answer?.holdId == first.holdId && held.answer?.dueAt == first.dueAt && held.answer?.choice == "1")
-        #expect(held.answer?.receipt == Receipt(state: .held, code: nil, text: "Answered 1 · ares-pipeline · Undo", at: nil))
+        // hera stamps every receipt, a held one with the time of its acceptance (M27).
+        #expect(held.answer?.receipt == Receipt(state: .held, code: nil, text: "Answered 1 · ares-pipeline · Undo",
+                                                at: WireTime(date: clock.now)))
 
         let again = try await c.call(.answer(itemId: poll, body: body))
         #expect(again.replayed && again.holdId == first.holdId && again.receipt?.state == .held && again.dueAt == first.dueAt)
@@ -729,7 +731,8 @@ import AgentInboxFixtures
         let opened = try await c.call(.chatFromItem(itemId: "stq:nix-steward:nix-4"))
         #expect(opened == ChatOpened(chatId: "chat:5e6f7a8b-1794003600", created: true))
         let chat = try await c.call(.item(id: opened.chatId)).item
-        #expect(chat.kind == .chat && chat.source == .conductor && chat.stream == nil && chat.state == .doneForNow &&
+        // hera's `_open_chat` stores `new_chat` in its run, not made empty as `POST /v1/chats` makes it (M24).
+        #expect(chat.kind == .chat && chat.source == .conductor && chat.stream == .rest && chat.state == .open &&
                 chat.reason == nil && chat.seq == 1013 && chat.rev == 1)
         #expect(chat.chat == ChatInfo(sessionId: "5e6f7a8b-1794003600", route: .conductor, binding: nil, turn: .john, parked: false,
                                       liveLine: nil, quickReplies: [], lastAgentAt: nil))

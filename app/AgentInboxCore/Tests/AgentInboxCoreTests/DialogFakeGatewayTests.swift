@@ -216,6 +216,54 @@ import AgentInboxFixtures
         #expect(History.actions(for: answered).isEmpty)
     }
 
+    /// M3: a chat the fake makes holds no message (C3.4), though chat-messages.json holds messages under its id for
+    /// another manifest, which logs that chat.
+    @Test func aChatTheFakeMakesHoldsNoMessage() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "stream-basic", now: { clock.now })
+        let c = GatewayClient(transport: fake, identity: TestIdentity(), journal: nil, now: { clock.now })
+        #expect(try await c.call(.openChat(session: "0a1b2c3d-1794000000")) == ChatOpened(chatId: proseChat, created: true))
+        #expect(try await messages(c, proseChat).isEmpty)
+        let unsentGoes = await refused { try await c.call(.resend(chatId: proseChat, messageId: unsent, body: resendBody())) }
+        #expect(summary(unsentGoes) == "409 resend_unavailable Nothing to send again.")
+    }
+
+    /// M24: Chat on a steward question makes the steward's chat in the stream's rest run, as hera's `_open_chat` stores
+    /// `new_chat`, which is not made empty as `POST /v1/chats` makes it.
+    @Test func aStewardQuestionsChatIsMadeInTheRestRun() async throws {
+        let (_, c, _) = setup()
+        let opened = try await c.call(.chatFromItem(itemId: steward))
+        #expect(opened.created)
+        let chat = try #require(try await latest(c, opened.chatId))
+        #expect(chat.state == .open && chat.stream == .rest && chat.reason == nil)
+    }
+
+    /// M26: the router's refusals other than a draft that did not verify, `changed` (no text path) and `not_sent` (an
+    /// always-allow row), leave the item `refused` in its run with the receipt's code and line.
+    @Test func aRefusedTextOutcomeLeavesTheItemRefused() async throws {
+        let (fake, c, clock) = setup()
+        fake.nextTextOutcome(.refused(code: "changed", line: "Not sent: the menu changed"))
+        _ = try await c.call(.reply(itemId: poll, body: reply("Both.")))
+        advance(fake, clock, 3)
+        let after = try #require(try await latest(c, poll))
+        #expect(after.state == .refused && after.stream == .blocking && after.reason == nil)
+        #expect(after.answer?.receipt == Receipt(state: .refused, code: "changed", text: "Not sent: the menu changed",
+                                                 at: WireTime(date: clock.now)))
+    }
+
+    /// M27: every receipt the fake writes is stamped, a held one with the time of the tap, as hera's `new_receipt` does.
+    @Test func heldReceiptsCarryTheirTime() async throws {
+        let (_, c, clock) = setup()
+        let held = try await c.call(.reply(itemId: poll, body: reply("Both.")))
+        #expect(held.receipt?.state == .held && held.receipt?.at == WireTime(date: clock.now))
+        #expect(try await latest(c, poll)?.answer?.receipt.at == WireTime(date: clock.now))
+        let chat = try await c.call(.heldChat(itemId: permission, body: heldChat("Skip them.", digest: digest(permission))))
+        #expect(chat.receipt?.at == WireTime(date: clock.now))
+        let answer = try await c.call(.answer(itemId: proseYesNo, body: AnswerBody(
+            answerId: Ids.newUUID(), choice: "1", condition: nil, displayDigest: digest(proseYesNo),
+            givenAt: WireTime(date: clock.now), holdMs: 3000, outbox: false, path: .screen)))
+        #expect(answer.receipt?.at == WireTime(date: clock.now))
+    }
+
     @Test func aDraftMismatchPutsTheItemBackOpen() async throws {
         let (fake, c, clock) = setup()
         fake.nextTextOutcome(.draftMismatch)
