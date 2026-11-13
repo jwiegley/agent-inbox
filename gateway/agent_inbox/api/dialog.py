@@ -93,6 +93,10 @@ _HELD_CHAT_MARKS = {"router-chat": ("escapes", "chat"), "no-then-chat": ("one_ti
 _ASKED = "asked:"
 _BASELINE = "baseline"  # the key, in a held Chat's row of `answers`, of the continuation baseline its applier took
 _NO_REPLY_LINE = DELIVERY[("held_no_reply", None)]  # "Held: no reply yet; check the session"
+# The held Chats that the sweep could not settle (`sweep_recorded`), by the write's device and message id, each with
+# the class of the error that it last logged for the write, so that one that keeps failing is logged once in the
+# process and again when it fails otherwise. A write leaves it when the sweep settles it or finds it no more.
+_SWEEP_FAILED: dict[tuple[str, str], str] = {}
 
 
 async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
@@ -572,19 +576,26 @@ async def sweep_recorded(ctx: Context, now: float) -> int:
     the settle at a start, or a row that rule 1 read `recorded` while the applier's call was still out and that the
     call's own return then told nothing of, leaves the history saying `Answered 3, then chat` with John's text in no
     message. Each such write, found by its row of `answers` with no question message under its key, is settled as a
-    row settles one (`_settle_recorded`). One that cannot be settled is logged as `chat.sweep_failed` and keeps no
-    other from its turn."""
+    row settles one (`_settle_recorded`). One that cannot be settled keeps no other from its turn, and is logged as
+    `chat.sweep_failed` once in the process, and again only when it fails by another class of error
+    (`_SWEEP_FAILED`), since the sweep finds it again at every tick for as long as its item is stored."""
     found = ctx.db.execute(
         "SELECT a.device_id, a.answer_id, a.target FROM answers AS a JOIN items AS i ON i.id = a.target WHERE "
         "a.op = 'chat' AND i.state = 'answered' AND NOT EXISTS (SELECT 1 FROM messages AS m WHERE m.source_key = "
         "? || a.device_id || ':' || a.answer_id) ORDER BY a.created_at, a.rowid", (_ASKED,)).fetchall()
     opened = 0
+    for gone in _SWEEP_FAILED.keys() - {(row["device_id"], row["answer_id"]) for row in found}:
+        del _SWEEP_FAILED[gone]
     for row in found:
+        write = (row["device_id"], row["answer_id"])
         try:
             opened += await _settle_recorded(ctx, row["target"], row["device_id"], row["answer_id"], now)
+            _SWEEP_FAILED.pop(write, None)
         except Exception as error:
-            log_event("chat.sweep_failed", target=row["target"], message=row["answer_id"],
-                      error=type(error).__name__.lower())
+            failed = type(error).__name__.lower()
+            if _SWEEP_FAILED.get(write) != failed:
+                log_event("chat.sweep_failed", target=row["target"], message=row["answer_id"], error=failed)
+            _SWEEP_FAILED[write] = failed
     if opened:
         ctx.bus.notify()
     return opened

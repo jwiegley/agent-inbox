@@ -1379,6 +1379,36 @@ def test_a_recorded_no_then_chat_whose_chat_write_failed_is_swept(tmp_path, monk
     assert len(agent_messages(ctx)) == 1 and len(continuations(ctx)) == 1
 
 
+def test_a_write_the_sweep_cannot_settle_is_logged_once_and_again_when_its_error_changes(tmp_path, monkeypatch,
+                                                                                         caplog):
+    # the sweep runs at every tick: a write that keeps failing says so once in the process, and again only when it
+    # fails otherwise, never once a tick for as long as its item is stored
+    caplog.set_level("INFO", logger="agent_inbox")
+    monkeypatch.setattr(dialog, "_SWEEP_FAILED", {})
+    ctx, d = setup(tmp_path)
+    locked = sqlite3.OperationalError("database is locked")
+    failures = [locked] * 4 + [ValueError("no such message")] * 2  # the first is the applier's own
+    real = dialog.chat_recorded
+    def recorded_later(*args, **kwargs):
+        if failures:
+            raise failures.pop(0)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(dialog, "chat_recorded", recorded_later)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=True))
+    ctx.rows[PERMISSION_QID] = row = recorded_row(PERMISSION_QID, d, TYPED_ROW)
+    def said():
+        lines = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+        return [(line["message"], line["error"]) for line in lines if line["event"] == "chat.sweep_failed"]
+    for n in range(1, 4):
+        tick(ctx, CTX_NOW + 5 * n, [row])
+    assert said() == [(MID, "operationalerror")] and messages(ctx) == []
+    for n in range(4, 6):
+        tick(ctx, CTX_NOW + 5 * n, [row])
+    assert said() == [(MID, "operationalerror"), (MID, "valueerror")]
+    tick(ctx, CTX_NOW + 30, [row])  # and the write settles: nothing is kept of its failures
+    assert john_message(ctx, d)["text"] == TEXT and dialog._SWEEP_FAILED == {} and len(said()) == 2
+
+
 def test_a_recorded_menu_chat_whose_chat_write_failed_is_swept(tmp_path, monkeypatch):
     ctx, d = setup(tmp_path)
     failing_once(monkeypatch)
