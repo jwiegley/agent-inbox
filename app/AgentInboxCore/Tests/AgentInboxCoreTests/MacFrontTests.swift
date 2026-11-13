@@ -387,6 +387,10 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         var turned = asOpened
         turned.positron = true
         #expect(positron.positron && !personal.positron && !asOpened.positron)
+        // A Positron item whose row has left the store, as after a resync: the sheet's own item still closes it.
+        var gone = positron
+        gone.id = "qna:0d0d0d0d0d0d"
+        #expect(!flow.isPositronNow(gone.id))
         func type() throws {
             flow.keepTyping("Retry it.", for: positron, form: .reply)
             flow.keepTyping("Both.", for: personal, form: .reply)
@@ -400,6 +404,7 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
             #expect(a.positronPurges == purges + 1, purge)
             #expect(flow.sheetDrafts[positronId] == nil && flow.sheetDrafts[asOpened.id] == nil, purge)
             #expect(a.sheetClosesAtPurge(on: positron) && a.sheetClosesAtPurge(on: asOpened), purge)
+            #expect(a.sheetClosesAtPurge(on: gone), purge)
             #expect(!a.sheetClosesAtPurge(on: personal) && flow.sheetDrafts[personal.id]?.text == "Both.", purge)
             #expect(try a.store.draft(chatId: personal.id) == "Both.", purge)
         }
