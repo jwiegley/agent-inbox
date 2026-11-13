@@ -856,6 +856,31 @@ import AgentInboxFixtures
         #expect(try store.draft(chatId: personal.id) == nil && store.draft(chatId: other.id) == "Keep it")
     }
 
+    /// Slice F, F2(f): a chat that turns Positron drops its text as an item's does (C1.6): the messages the store kept of it
+    /// while it was personal are withheld from then on, their text and ask blanked, in the transaction that writes the
+    /// chat's Positron snapshot; another chat's stay whole, and a chat that turns back keeps what is stored.
+    @Test func aChatThatTurnsPositronLosesItsStoredMessagesText() throws {
+        let store = try InboxStore.inMemory()
+        let chat = try poll("chat:aaaaaaaa-1794000000"), other = try poll("chat:bbbbbbbb-1794000000")
+        try store.apply(page(items: [chat, other], messages: [
+            message(chat.id, "m-1", at: ago(1)), message(chat.id, "m-2", at: ago(1), seq: 2),
+            message(other.id, "m-3", at: ago(1), seq: 3),
+        ]))
+        #expect(try store.messages(chatId: chat.id).allSatisfy { $0.text != nil && !$0.withheld })
+        var positron = chat
+        positron.positron = true
+        positron.rev += 1
+        try store.apply(page(items: [positron]))
+        let kept = try store.messages(chatId: chat.id)
+        #expect(kept.count == 2 && kept.allSatisfy { $0.withheld && $0.text == nil && $0.ask == nil })
+        #expect(try store.messages(chatId: other.id).allSatisfy { $0.text == "Which constraints matter?" && !$0.withheld })
+        var back = chat
+        back.rev += 2
+        try store.upsert(items: [back])
+        #expect(try store.messages(chatId: chat.id).allSatisfy { $0.withheld && $0.text == nil })
+        #expect(try store.item(id: chat.id)?.positron == false)
+    }
+
     /// F14 (for F7's pairing to another gateway): the checkpoint and the journal go together, and nothing else does.
     @Test func resettingTheAuditTakesTheCheckpointAndTheJournalOnly() throws {
         let store = try InboxStore.inMemory()
