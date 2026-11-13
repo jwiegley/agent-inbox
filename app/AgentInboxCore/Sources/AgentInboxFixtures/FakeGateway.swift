@@ -9,6 +9,13 @@ import Foundation
 /// Its log starts as the fixture's events, and every write the app makes appends events to it, which `GET /v1/sync` serves
 /// and `GET /v1/stream` pushes.
 ///
+/// What stays hera's alone, for `script`: the switches that come before idempotency (`writes_disabled`, `breaker_tripped`,
+/// `router_drift`, `target_paused`, `host_unreachable`) and the device's rate (C3.1); the sanitizer's credential masks
+/// (C0.4), so that a text is held as typed but for the code points the sanitizer removes; and the loose readings of a
+/// steward's grammar (`checkStewardText`). The router's row of a card, which hera reads and the fake has no store of, is
+/// what a test sets (`routerRow(of:_:)`), else what the card's fixture implies; the catalog is the fake's own
+/// (`isListed`), less the sessions a test drops (`catalogDrops(session:)`).
+///
 /// Time is the injected clock's, and it moves only when a test says so: a hold takes effect at the first `advance(to:)` that
 /// reaches its `due_at`. The counts and the health snapshot are the fixture's and do not follow the writes. An item a write
 /// closes, answered, marked read or otherwise out of its run, takes a closed item's escapes, as hera's `lifecycle.close`
@@ -24,14 +31,18 @@ import Foundation
 ///   or out of its range, a parameter given twice, a history cursor this fake did not give) is 400 `malformed` (M23).
 /// - `GET /v1/items?state=open`, `/v1/history`, `/v1/items?ids=` and `/v1/items/{id}`: the log's newest snapshots. `?ids=`
 ///   (at most 50, each once) and `{id}` carry a Positron item's text set, and `{id}` the context.
-/// Every held write is logged in hera's order (C2.1; F25): its `hold` event, `held`, before any item it takes; when it falls
+/// Every held write needs its `hold_ms`, an integer from 0 to 10,000, else 422 `invalid_hold`, and its 202 carries a
+/// `receipt` only for an answer, a Reply and a held Chat. Every held write is logged in hera's order (C2.1; F25): its `hold` event, `held`, before any item it takes; when it falls
 /// due, the `hold` event `applied` before what it changes; and at an undo each item it took, back as it was, before the `hold`
 /// event `cancelled`.
 /// - `POST /v1/items/{id}/answer`: 202 held, and the item `held` with `stream` null. The same `answer_id` and body again is 202
 ///   `replayed`; another `answer_id` on a held item is 409 `already_answered`. When the hold is due, the item is `sending`
 ///   with C11.2's `Sending {key}`, then `answered` with `✓ Recorded`.
 /// - `POST /v1/items/{id}/reply` and `POST /v1/items/{id}/chat` with a `message_id`, the held Chat: refused in hera's order
-///   (C3.3), the digest checked against the item's; 202 held, op `reply` or `chat`, with C11.2's `Replied · {title} · Undo`,
+///   (C3.3), the digest checked against the item's, the text against its field's placeholder and, on a card of a steward's
+///   own session, the steward's grammar, and the row's mark read for the answer's `choice`; an id is bound to its call, and
+///   a replay whose hold was pruned (`pruneHolds()`) carries `due_at` `null`; 202 held, op `reply` or `chat`, with C11.2's
+///   `Replied · {title} · Undo`,
 ///   `Chat · {title} · Undo` or `No, then chat · {title} · Undo`, and for a Chat its `chat_id`, the session's chat made out
 ///   of the stream when the log holds none. When the hold is due, the item is `sending` with `Sending`, then as
 ///   `nextTextOutcome` says: `answered` (`Answered (text)`, `Continued in the chat`, `Answered {key}, then chat`) with
@@ -45,13 +56,14 @@ import Foundation
 ///   `…/drop`, `/v1/stewards/{name}/digest` and `/v1/decisions/{steward}/{decision}/undo`: 202 held, and no item changes.
 /// - `POST /v1/chats/{id}/messages`: 202, a `message` event from John, `in_hold`, then `sending` and `saved` when the hold is
 ///   due, a chat out of the stream with no reason coming back into its run then; 409 `already_answered` while a held Chat on
-///   an item of the chat's session is under way. `GET /v1/chats/{id}/messages` serves `chat-messages.json` and the
+///   an item of the chat's session is under way; the text checked as hera checks it, `empty_text`, `text_too_long`,
+///   `confirm_command` whatever the session's tool, and a steward's grammar on the direct route. `GET /v1/chats/{id}/messages` serves `chat-messages.json` and the
 ///   messages posted since.
 /// - `POST /v1/chats/{id}/messages/{message_id}/resend`, Send again: refused in hera's order (C3.4); 202 held, op `resend`,
 ///   John's new message under `resend_id` with the original's text, `in_hold`, and the original's `resend` false; when
 ///   the hold is due, the new message `sending`, then `sent` with `Sent; no reply matched yet`; an undo cancels it and
 ///   offers the original's Send again.
-/// - `POST /v1/chats` and `POST /v1/items/{id}/chat` with `{}`: the chat of any session the fake's catalog lists, which
+/// - `POST /v1/chats` and `POST /v1/items/{id}/chat` with `{}`, the only body it takes without a `message_id`: the chat of any session the fake's catalog lists, which
 ///   stands for hera's: the sessions the log's items that are no chat name, the fleet's conductors and the manifest's
 ///   `sessions` (422 `chat_unavailable` for any other, a stored chat's included once nothing else lists its session, as
 ///   hera's `session_chat` asks its catalog first). The stored chat is returned as it stands; one made is logged once, out of the
@@ -108,6 +120,26 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
         lock.withLock { gateway.textOutcome = outcome }
     }
 
+    /// Sets what the router's row of the card `itemId` reads, which a Reply's and a held Chat's `choice` come from (C3.3,
+    /// C8.1): the rows its snapshot marks, or a row that cannot be read. A card no test sets one for reads as its fixture
+    /// implies (`RouterRow`).
+    public func routerRow(of itemId: String, _ row: RouterRow) {
+        lock.withLock { gateway.rows[itemId] = row }
+    }
+
+    /// The catalog, which the fake's stands for, no longer lists `session`, whatever items name it: its chat is no longer
+    /// opened, a held Chat on a card of it is 422 `chat_unavailable`, and Send again of one of its messages 422
+    /// `resend_needs_pane` (C3.3, C3.4).
+    public func catalogDrops(session: String) {
+        lock.withLock { _ = gateway.unlisted.insert(session) }
+    }
+
+    /// Forgets every hold that is no longer pending, as hera prunes a hold some time after it was applied, cancelled or
+    /// dropped: a replay of the write that placed one then carries `due_at` `null` (C3.1), and its Undo finds no hold.
+    public func pruneHolds() {
+        lock.withLock { gateway.pruneHolds() }
+    }
+
     /// Confirms the pairing at hera's terminal, so that `GET /v1/sync` stops answering 403 `device_pending`.
     public func confirmPairing() {
         lock.withLock { gateway.pairing = .confirmed }
@@ -159,6 +191,18 @@ public enum TextOutcome: Equatable, Sendable {
     /// `refused` with the receipt's `code` and `line`, as the router's other refusals leave it (C8.8; M26): `changed` for a
     /// form with no text path, `not_sent` for an always-allow row. The item is left `refused` in its run.
     case refused(code: String, line: String)
+}
+
+/// What the router's row of a card reads when a Reply or a held Chat is taken (C3.3, C8.1), which the fake has no store
+/// of: a test sets it (`FakeGateway.routerRow(of:_:)`). A `qna:` card none is set for reads as its fixture implies: "Type
+/// something." the row after its options, "Chat about this" the one after that, and the dialog's No its last option whose
+/// label begins `No`, else its last.
+public enum RouterRow: Equatable, Sendable {
+    /// The row cannot be read: 409 `item_changed`.
+    case unreadable
+    /// The numbers of the rows the snapshot marks: `escapes.text`, `escapes.chat` and `one_time.no`, `nil` for one it does
+    /// not mark, for which the call that needs it is 409 `item_changed`.
+    case marks(text: String?, chat: String?, no: String?)
 }
 
 // MARK: - The gateway's state
@@ -260,6 +304,8 @@ private struct HoldRecord {
 
 /// What an `answer_id` or a `message_id` was accepted with, and the hold it made (C3.1, CC-18).
 private struct Binding {
+    /// The call that bound the id: a replay is of the same call (hera's `replay_bound`).
+    let op: String
     let tuple: JSONValue
     let holdId: String
 }
@@ -309,6 +355,18 @@ private struct Gateway {
     /// The escapes each item had before it closed, by its id, which Mark unread gives back (`closing`).
     var escapesBeforeClose: [String: JSONValue] = [:]
     var bindings: [String: Binding] = [:]
+    /// The holds hera no longer stores, by id (`pruneHolds`): kept here only for what a replay still answers (C3.1).
+    var pruned: Set<String> = []
+    /// What each card's router row reads, by item id, where a test set it (`RouterRow`).
+    var rows: [String: RouterRow] = [:]
+    /// The sessions the catalog no longer lists, whatever names them (`FakeGateway.catalogDrops(session:)`).
+    var unlisted: Set<String> = []
+    /// The originals a Send again stands for, by `message_id`: one accepted whose hold was neither undone nor dropped
+    /// (hera's `sent_again`; C3.4).
+    var sentAgain: Set<String> = []
+    /// John's text of a held Reply or a No, then chat on a Positron item, by item id, which no stored or pushed form
+    /// carries and the calls that return the text set serve (C1.6).
+    var answerTexts: [String: String] = [:]
     var approvals = 0
     /// The name the pairing gave this device, by which a 409 `already_answered` names it (C11.1).
     var deviceName = "iPhone"
@@ -865,10 +923,12 @@ private struct Gateway {
 
     // MARK: Holds
 
-    /// `hold_ms` of a held write's body, from 0 to 10,000 (C3.1).
+    /// `hold_ms` of a held write's body, an integer from 0 to 10,000 (C3.1), else 422 `invalid_hold`: a body that lacks it
+    /// is refused so too, since a key the body lacks reads as null (CC-3; hera's `_hold_ms`).
     private func holdMs(_ body: JSONValue) throws(Refusal) -> Int {
-        guard let ms = body["hold_ms"]?.intValue else { throw malformed }
-        guard (0...10_000).contains(ms) else { throw refusal(422, "invalid_hold", "The hold must be 0 to 10 seconds.") }
+        guard let ms = body["hold_ms"]?.intValue, (0...10_000).contains(ms) else {
+            throw refusal(422, "invalid_hold", "The hold must be 0 to 10 seconds.")
+        }
         return ms
     }
 
@@ -908,13 +968,16 @@ private struct Gateway {
         return accept(hold.id)
     }
 
-    /// C3.1's 202 body, with the `receipt` of an answer, a Reply or a held Chat, and a held Chat's `chat_id` (C3.3).
+    /// C3.1's 202 body, with the `receipt` of an answer, a Reply or a held Chat, which no other write's carries, a message's
+    /// and a Send again's among them (C3.1, C3.4), and a held Chat's `chat_id` (C3.3); `due_at` is `null` for a hold hera
+    /// no longer stores (`pruned`).
     private func accepted(_ hold: HoldRecord, replayed: Bool) -> JSONValue {
-        let body = obj([
-            "hold_id": .string(hold.id), "due_at": stamp(hold.dueAt), "op": .string(hold.op), "target": .string(hold.target),
+        var body = obj([
+            "hold_id": .string(hold.id), "due_at": pruned.contains(hold.id) ? .null : stamp(hold.dueAt),
+            "op": .string(hold.op), "target": .string(hold.target),
             "answer_id": str(hold.answerId), "message_id": str(hold.messageId), "replayed": .bool(replayed),
-            "receipt": ["answer", "reply", "chat"].contains(hold.op) ? receiptNow(of: hold) : .null,
         ])
+        if ["answer", "reply", "chat"].contains(hold.op) { body = body.setting("receipt", receiptNow(of: hold)) }
         guard case .heldChat(let chatId, _, _, _) = hold.effect else { return body }
         return body.setting("chat_id", .string(chatId))
     }
@@ -948,11 +1011,14 @@ private struct Gateway {
         return hold(HoldRecord(op: op, target: id, dueAt: due(in: ms), effect: .nothing))
     }
 
-    /// A Reply (C3.3; the gateway plan's `dialog.accept_reply`), checked in hera's order: the body's shape, `message_id` a
-    /// UUID, `text` a string and `display_digest` 64 hex, else 400 `malformed`; `hold_ms`; a replay by `message_id` over
-    /// the item, the text and the digest; 404 `not_found`; a taken item, 409 `already_answered`; an `escapes.reply` not
-    /// enabled, 422 `not_answerable`, and one via `steward-condition`, 422 `use_answer_bar`; a digest other than the item's,
-    /// 409 `item_changed`; and the text's own checks (`oneLine`). Accepted, it holds the item with an answer of path `text`.
+    /// A Reply (C3.3; hera's `dialog.accept_reply`), checked in hera's order: the body's shape, `message_id` a UUID, `text`
+    /// a string and `display_digest` 64 hex, else 400 `malformed`; `hold_ms`; a replay by `message_id` over the item, the
+    /// text and the digest; 404 `not_found`; a taken item, 409 `already_answered`; an `escapes.reply` not enabled, 422
+    /// `not_answerable`, one via `steward-condition`, 422 `use_answer_bar`, and one by any other via but `router-text`, 422
+    /// `not_answerable`; a digest other than the item's, 409 `item_changed`; the text's own checks (`oneLine`), then 422
+    /// `placeholder_text` for the field's own placeholder; for a card of a steward's own session the steward's grammar
+    /// (`checkSteward`); and the row's mark, 409 `item_changed` while the card's row cannot be read or marks no "Type
+    /// something." row (`marked`). Accepted, it holds the item with an answer of path `text`, its choice that row's number.
     private mutating func replyItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
         guard let messageId = body["message_id"]?.stringValue, Ids.isUUID(messageId), let text = body["text"]?.stringValue,
@@ -960,35 +1026,74 @@ private struct Gateway {
         else { throw malformed }
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(id), .string(text), .string(digest)])
-        if let replayed = try replay(messageId, tuple) { return replayed }
+        if let replayed = try replay(messageId, tuple, op: "reply") { return replayed }
         guard let item = snapshot(id) else { throw notFound }
         if taken(item) { throw alreadyAnswered(item) }
         let escape = item["escapes"]?["reply"]
         guard escape?["enabled"]?.boolValue == true else { throw refused("not_answerable") }
         if escape?["via"]?.stringValue == "steward-condition" { throw refused("use_answer_bar") }
+        guard escape?["via"]?.stringValue == "router-text" else { throw refused("not_answerable") }
         guard digest == item["display_digest"]?.stringValue else { throw refused("item_changed") }
         let line = try oneLine(text)
+        if line == Self.textPlaceholder { throw refused("placeholder_text") }
+        try checkSteward(of: item, chat: nil, text: line)
+        guard let choice = marked(item, \.text) else { throw refused("item_changed") }
         var hold = HoldRecord(op: "reply", target: id, dueAt: due(in: ms), effect: .reply)
         hold.heldCode = "reply"
         hold.heldText = heldLine("Replied", item)
-        return holdText(hold, messageId: messageId, item: item, tuple: tuple, path: "text", choice: nil, text: line)
+        return holdText(hold, messageId: messageId, item: item, tuple: tuple, path: "text", choice: choice, text: line)
     }
 
-    /// `POST /v1/items/{id}/chat`: the held Chat for a body with a `message_id`, else the Chat that types nothing.
+    /// The texts that draw exactly as their field does when it is empty (C8.8; hera's `sanitize._PLACEHOLDERS`): a menu's
+    /// "Type something." row, and a permission dialog's No row, with ` (esc)` or without.
+    private static let textPlaceholder = "Type something."
+    private static let noPlaceholders = ["and tell Claude what to do differently", "and tell Claude what to do differently (esc)"]
+
+    /// The numbers of the rows the router's row of a card marks (`RouterRow`).
+    private struct Marks {
+        var text: String?
+        var chat: String?
+        var no: String?
+    }
+
+    /// The number of the row that the router row of `item` marks as `which`, `nil` where the row cannot be read or marks
+    /// none (hera's `_marked_choice`): as a test set it (`rows`), else, for a `qna:` card, as its fixture implies, "Type
+    /// something." after its options, "Chat about this" after that, and the No its last option whose label begins `No`,
+    /// else its last. An item that is no card has no row.
+    private func marked(_ item: JSONValue, _ which: KeyPath<Marks, String?>) -> String? {
+        guard let id = item["id"]?.stringValue else { return nil }
+        if let row = rows[id] {
+            guard case .marks(let text, let chat, let no) = row else { return nil }
+            return Marks(text: text, chat: chat, no: no)[keyPath: which]
+        }
+        guard id.hasPrefix("qna:") else { return nil }
+        let options = withText(item, context: false)["options"]?.arrayValue ?? []
+        let no = options.last { $0["label"]?.stringValue?.hasPrefix("No") == true } ?? options.last
+        return Marks(text: String(options.count + 1), chat: String(options.count + 2),
+                     no: no?["key"]?.stringValue)[keyPath: which]
+    }
+
+    /// `POST /v1/items/{id}/chat`: the held Chat for a body with a `message_id`; else the Chat that types nothing, which
+    /// takes `{}` alone, any other body being 400 `malformed` (C3.3: the body's form says which form the app showed).
     private mutating func chat(fromItem id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
-        if let body = try? object(of: request), body["message_id"] != nil { return try heldChat(id, body) }
+        let body = try object(of: request)
+        if body["message_id"] != nil { return try heldChat(id, body) }
+        guard body.objectValue?.isEmpty == true else { throw malformed }
         return try chatFromItem(id)
     }
 
-    /// A held Chat (C3.3; the gateway plan's `dialog.accept_held_chat`), checked in hera's order: the body's shape, as a
-    /// Reply's with `text` a string or null and `as_command` a bool, else 400 `malformed`; `hold_ms`; a replay by
-    /// `message_id` over the item, the text and the digest; 404 `not_found`; a taken item, 409 `already_answered`; an
-    /// `escapes.chat` null or disabled, 422 `chat_unavailable`, and one via `conductor` or `discussion`, 409 `item_changed`;
-    /// via `router-chat` a text or `as_command` true, and via `no-then-chat` no text, 400 `malformed`; a digest other than
-    /// the item's, 409 `item_changed`; and for `no-then-chat` the text's own checks (`oneLine`), then 422 `confirm_command`
-    /// for text whose first non-blank character is `!` or `/` without `as_command` (hera's `looks_like_command`). Accepted, it holds the item with an answer of path `chat`
-    /// and the row the router will choose: the No's for `no-then-chat`, and for `router-chat` "Chat about this", the row
-    /// after "Type something.", itself after the options.
+    /// A held Chat (C3.3; hera's `dialog.accept_held_chat`), checked in hera's order: the body's shape, as a Reply's with
+    /// `text` a string or null and `as_command` a bool, else 400 `malformed`; `hold_ms`; a replay by `message_id` over the
+    /// item, the text and the digest; 404 `not_found`; a taken item, 409 `already_answered`; an `escapes.chat` null or
+    /// disabled, 422 `chat_unavailable`; one via `conductor` or `discussion`, 409 `item_changed`; a card with no session, or
+    /// one the catalog no longer lists, whose chat cannot be opened, 422 `chat_unavailable`; via `router-chat` a text or
+    /// `as_command` true, and via `no-then-chat` no text, 400 `malformed`; a digest other than the item's, 409
+    /// `item_changed`; for `no-then-chat` the text's own checks (`oneLine`), 422 `placeholder_text` for the No row's
+    /// placeholder words, 422 `confirm_command` for text whose first non-blank character is `!` or `/` without
+    /// `as_command` (hera's `looks_like_command`), and for a card of a steward's own session the steward's grammar
+    /// (`checkSteward`); and the row's mark, 409 `item_changed` while the card's row cannot be read or marks no row for
+    /// the via (`marked`). Accepted, it holds the item with an answer of path `chat` and the row the router will choose:
+    /// the snapshot's `escapes.chat` for `router-chat`, and its `one_time.no` for `no-then-chat`.
     private mutating func heldChat(_ id: String, _ body: JSONValue) throws(Refusal) -> Reply {
         guard let messageId = body["message_id"]?.stringValue, Ids.isUUID(messageId),
               let digest = body["display_digest"]?.stringValue, digest.wholeMatch(of: /[0-9a-f]{64}/) != nil,
@@ -996,29 +1101,28 @@ private struct Gateway {
         else { throw malformed }
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(id), given, .string(digest)])
-        if let replayed = try replay(messageId, tuple) { return replayed }
+        if let replayed = try replay(messageId, tuple, op: "chat") { return replayed }
         guard let item = snapshot(id) else { throw notFound }
         if taken(item) { throw alreadyAnswered(item) }
         let escape = item["escapes"]?["chat"]
-        guard escape?["enabled"]?.boolValue == true, let session = item["asker"]?["session_id"]?.stringValue else {
-            throw chatUnavailable
-        }
+        guard escape?["enabled"]?.boolValue == true else { throw chatUnavailable }
         let via = escape?["via"]?.stringValue
         guard via == "router-chat" || via == "no-then-chat" else { throw refused("item_changed") }
+        guard let session = item["asker"]?["session_id"]?.stringValue, isListed(session) else { throw chatUnavailable }
         let noThenChat = via == "no-then-chat"
         var text = given.stringValue
         if noThenChat ? text == nil : (text != nil || asCommand) { throw malformed }
         guard digest == item["display_digest"]?.stringValue else { throw refused("item_changed") }
+        let chatId = "chat:\(session)"
         if noThenChat, let given = text {
             let line = try oneLine(given)
+            if Self.noPlaceholders.contains(line) { throw refused("placeholder_text") }
             // hera's `looks_like_command`, of the line `outbound` returned: its first non-blank character.
             if line.hasPrefix("!") || line.hasPrefix("/"), !asCommand { throw refused("confirm_command") }
+            try checkSteward(of: item, chat: snapshot(chatId), text: line)
             text = line
         }
-        let options = withText(item, context: false)["options"]?.arrayValue ?? []
-        let no = options.last { $0["label"]?.stringValue?.hasPrefix("No") == true } ?? options.last
-        let key = noThenChat ? no?["key"]?.stringValue ?? "" : String(options.count + 2)
-        let chatId = "chat:\(session)"
+        guard let key = marked(item, noThenChat ? \.no : \.chat) else { throw refused("item_changed") }
         var hold = HoldRecord(op: "chat", target: id, dueAt: due(in: ms),
                               effect: .heldChat(chatId: chatId, noThenChat: noThenChat, key: key, text: text))
         hold.heldCode = noThenChat ? "no_then_chat" : "chat"
@@ -1026,38 +1130,150 @@ private struct Gateway {
         return holdText(hold, messageId: messageId, item: item, tuple: tuple, path: "chat", choice: key, text: text)
     }
 
-    /// The 202 again for an `answer_id`, `message_id` or `resend_id` bound already with `tuple`; `nil` for one not bound; 422
-    /// `idempotency_mismatch` for one bound with another (C3.1, CC-18).
-    private func replay(_ messageId: String, _ tuple: JSONValue) throws(Refusal) -> Reply? {
+    /// The 202 again for an `answer_id`, `message_id` or `resend_id` that the call `op` bound already with `tuple`, its
+    /// `due_at` `null` once the hold is no longer stored (`accepted`); `nil` for one not bound; 422 `idempotency_mismatch`
+    /// for one bound with another tuple or by another call, since a Reply's and a held Chat's ids share the device's id
+    /// space with its messages (C3.1, CC-18; hera's `replay_bound`).
+    private func replay(_ messageId: String, _ tuple: JSONValue, op: String) throws(Refusal) -> Reply? {
         guard let bound = bindings[messageId] else { return nil }
-        guard bound.tuple == tuple, let hold = holds[bound.holdId] else { throw idempotencyMismatch }
+        guard bound.op == op, bound.tuple == tuple, let hold = holds[bound.holdId] else { throw idempotencyMismatch }
         return reply(202, accepted(hold, replayed: true))
+    }
+
+    /// Forgets every hold no longer pending (`FakeGateway.pruneHolds()`).
+    mutating func pruneHolds() {
+        pruned.formUnion(holds.values.filter { $0.state != "held" }.map(\.id))
     }
 
     /// The most a Reply's or a No, then chat's text holds, in Unicode scalars (CC-24, CC-50).
     private static let textMost = 2000
 
-    /// A Reply's or a No, then chat's text checked as hera's `sanitize.one_line` checks it (C3.3; the ruling on Task 2's
-    /// parked one_line): more than 16,000 scalars as sent, 422 `text_too_long`; then, on the text sanitized, CRLF and CR made
-    /// LF and C0.4's forbidden code points taken out (`ReplyText.isRemoved`), nothing but white space, 422 `empty_text`, and
-    /// over 2,000 Unicode scalars, 422 `text_too_long` with `n`; then any control character (category Cc) or U+2028 or
-    /// U+2029 in the text as sent, 422 `one_line`. Returns the line hera holds, shows and types: the sanitized text trimmed,
-    /// each run of spaces made one.
-    private func oneLine(_ text: String) throws(Refusal) -> String {
-        let tooLong = refusal(422, "text_too_long", "Too long: at most 2000 characters.", args: obj(["n": num(Self.textMost)]))
-        if text.unicodeScalars.count > 16_000 { throw tooLong }
+
+    /// The most a message's text holds (CC-24).
+    private static let messageMost = 4000
+
+    /// `text` as hera's `sanitize` leaves it, but for its credential masks, which the fake does not model: CRLF and CR made
+    /// LF, and C0.4's forbidden code points taken out (`ReplyText.isRemoved`).
+    private static func sanitized(_ text: String) -> String {
         let lf = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         var clean = String.UnicodeScalarView()
         clean.append(contentsOf: lf.unicodeScalars.filter { !ReplyText.isRemoved($0) })
-        let sanitized = String(clean)
-        if sanitized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw refused("empty_text") }
-        if sanitized.unicodeScalars.count > Self.textMost { throw tooLong }
+        return String(clean)
+    }
+
+    /// The text John typed, sanitized, ready to send, as hera's `sanitize.outbound` returns it: more than 16,000 scalars as
+    /// sent, 422 `text_too_long` unread; nothing but white space left, 422 `empty_text`; and over `most` Unicode scalars,
+    /// 422 `text_too_long`, either naming `most` as its `n`.
+    private func outbound(_ text: String, most: Int) throws(Refusal) -> String {
+        let tooLong = refusal(422, "text_too_long", "Too long: at most \(most) characters.", args: obj(["n": num(most)]))
+        if text.unicodeScalars.count > 16_000 { throw tooLong }
+        let clean = Self.sanitized(text)
+        if clean.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw refused("empty_text") }
+        if clean.unicodeScalars.count > most { throw tooLong }
+        return clean
+    }
+
+    /// Whether a composer would take `text`, as `outbound` returned it, as a command: its first non-blank character is `!`
+    /// or `/` (hera's `looks_like_command`), whatever the session's tool (C3.4).
+    private static func looksLikeCommand(_ text: String) -> Bool {
+        let first = text.unicodeScalars.first { !$0.properties.isWhitespace }
+        return first == "!" || first == "/"
+    }
+
+    /// A Reply's or a No, then chat's text checked as hera's `sanitize.one_line` checks it (C3.3; the ruling on Task 2's
+    /// parked one_line): `outbound`'s refusals at 2,000 (CC-24, CC-50), each judged on the text sanitized; then any
+    /// control character (category Cc) or U+2028 or U+2029 in the text as sent, 422 `one_line`. Returns the line hera
+    /// holds, shows and types: the sanitized text trimmed, each run of spaces made one.
+    private func oneLine(_ text: String) throws(Refusal) -> String {
+        let sanitized = try outbound(text, most: Self.textMost)
         if text.unicodeScalars.contains(where: {
             $0 == "\u{2028}" || $0 == "\u{2029}" || $0.properties.generalCategory == .control
         }) {
             throw refused("one_line")
         }
         return sanitized.trimmingCharacters(in: .whitespacesAndNewlines).replacing(/\ {2,}/, with: " ")
+    }
+
+    // MARK: A steward's grammar (C8.6, C11.6)
+
+    /// The steward whose own session `session` is, and its topic where the chat knows it (hera's `dialog.steward_of`), by
+    /// the union of what names one, so that the check fails closed: the asker of `chat`, else of the session's stored
+    /// chat, by its `steward` or by a `conductor` of a steward's form; else the fleet's row of the session. `nil` for a
+    /// session none of them names a steward's.
+    private func steward(of session: String, chat: JSONValue?) -> (name: String, topic: String?)? {
+        let asker = (chat ?? snapshot("chat:\(session)"))?["asker"]
+        let listed = Self.conductors.first { $0["session_id"]?.stringValue == session }
+        let fleet = listed?["role"]?.stringValue == "steward" ? listed?["name"]?.stringValue : nil
+        for name in [asker?["steward"]?.stringValue, asker?["conductor"]?.stringValue, fleet] {
+            if let name, name.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,40}-steward/) != nil {
+                return (name, asker?["topic"]?.stringValue)
+            }
+        }
+        return nil
+    }
+
+    /// C3.3's check of a Reply's or a No, then chat's `text`, as it will be typed, on a card of a steward's own session
+    /// (hera's `_check_steward`): the steward's grammar, with nothing confirmed, since neither body has `confirm`.
+    private func checkSteward(of item: JSONValue, chat: JSONValue?, text: String) throws(Refusal) {
+        guard let session = item["asker"]?["session_id"]?.stringValue, let steward = steward(of: session, chat: chat) else {
+            return
+        }
+        try checkStewardText(text, confirm: nil, steward: steward.name, topic: steward.topic)
+    }
+
+    /// C8.6's three answer patterns, verbatim, case-insensitive, each matched against a whole line (hera's
+    /// `grammar.ANSWER_PATTERNS`).
+    nonisolated(unsafe) private static let answerPatterns: [Regex<AnyRegexOutput>] = [
+        #"\s*[a-z0-9-]+-[0-9]+\s+(?:[a-z](?:\s.*)?|more|drop)\s*"#,
+        #"\s*digest\s*"#,
+        #"\s*rate\s+(?:[a-z0-9-]+-[0-9]+|d-[0-9]+)\s+(?:useful|noise)\s*"#,
+    ].map { try! Regex($0).ignoresCase() }
+
+    /// C11.6's effect of each control, by its word (hera's `vocab.CONTROL_EFFECTS`).
+    private static let controlEffects = [
+        "pause": "pause {steward}: it stops nudging and offering", "resume": "resume {steward}",
+        "close": "close the topic +{topic}", "drop": "drop {name} from the topic and orphan its items",
+        "undo": "undo decision D-{n}", "purpose": "change the topic's purpose", "members": "add members to the topic",
+        "add": "add members to the topic", "channel": "change the steward's channel",
+    ]
+
+    /// Refuses text bound for `steward` that is no instruction, as hera's `grammar.check_steward_text` does for the
+    /// grammar's plain forms (C8.6, C3.4): 422 `use_answer_bar` when a line of it, at LF, is in the answer grammar
+    /// (`answerPatterns`), whatever `confirm` says; else 422 `confirm_control`, with `args.control` and `args.effect`,
+    /// C11.6's line for the steward and its topic, for the first line that is a control `confirm` does not name
+    /// (`control(of:)`). hera reads each line more loosely besides, past the marks, the emphasis, the quotation marks and
+    /// the addressee a reader may read past (`nix-4: a`, `**pause**`, `nix-steward: pause`): those readings are hera's
+    /// alone, for `script`.
+    private func checkStewardText(_ text: String, confirm: String?, steward: String, topic: String?) throws(Refusal) {
+        let lines = Self.sanitized(text).split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        if lines.contains(where: { line in Self.answerPatterns.contains { (try? $0.wholeMatch(in: line)) != nil } }) {
+            throw refused("use_answer_bar")
+        }
+        for line in lines {
+            guard let found = Self.control(of: line), found.control != confirm else { continue }
+            var effect = Self.controlEffects[found.control] ?? found.control
+            if topic == nil { effect = effect.replacingOccurrences(of: " +{topic}", with: "") }
+            for (name, value) in ["steward": steward, "topic": topic ?? "", "name": found.argument, "n": found.argument] {
+                effect = effect.replacingOccurrences(of: "{\(name)}", with: value)
+            }
+            throw refusal(422, "confirm_control", "Confirm: \(effect).",
+                          args: obj(["control": .string(found.control), "effect": .string(effect)]))
+        }
+    }
+
+    /// The control that `line` is, by its first word, in any case, and its argument (hera's `grammar.control_of`, its plain
+    /// forms): `channel`, `purpose`, `members`, `add`, `pause`, `resume` or `close`, whatever follows; `drop` followed by a
+    /// name, its argument; and `D-<n> undo`, its argument `<n>`. `nil` for any other line.
+    private static func control(of line: String) -> (control: String, argument: String)? {
+        guard let word = line.prefixMatch(of: /(\w+(?:-\w+)*)(.*)/) else { return nil }
+        let first = word.1.lowercased(), rest = word.2.split(whereSeparator: \.isWhitespace)
+        if ["channel", "purpose", "members", "add", "pause", "resume", "close"].contains(first) { return (first, "") }
+        if first == "drop", word.2.first?.isWhitespace == true, !rest.isEmpty { return ("drop", rest.joined(separator: " ")) }
+        if let decision = first.wholeMatch(of: /d-([0-9]+)/), rest.first?.lowercased() == "undo" {
+            return ("undo", String(decision.1))
+        }
+        return nil
     }
 
     /// C11.2's `held` line of a Reply or a held Chat, `{verb} · {title} · Undo`, its title left out for a Positron item or
@@ -1072,16 +1288,17 @@ private struct Gateway {
     /// stream; then the item `held`, its answer the call's, `answer_id` the `message_id` and `given_at` now, John's text
     /// withheld for a Positron item (C1.6).
     private mutating func holdText(
-        _ hold: HoldRecord, messageId: String, item: JSONValue, tuple: JSONValue, path: String, choice: String?, text: String?
+        _ hold: HoldRecord, messageId: String, item: JSONValue, tuple: JSONValue, path: String, choice: String, text: String?
     ) -> Reply {
         var hold = hold
         hold.before[hold.target] = item
         hold.messageId = messageId
-        bindings[messageId] = Binding(tuple: tuple, holdId: hold.id)
+        bindings[messageId] = Binding(op: hold.op, tuple: tuple, holdId: hold.id)
         let positron = item["positron"] == .bool(true)
+        answerTexts[hold.target] = positron ? text : nil
         let answer = obj([
             "answer_id": .string(messageId), "by": .string("app"), "device_id": .string(Self.deviceId), "via": .null,
-            "path": .string(path), "choice": str(choice), "condition": .null, "text": positron ? .null : str(text),
+            "path": .string(path), "choice": .string(choice), "condition": .null, "text": positron ? .null : str(text),
             "given_at": stamp(currentTime), "hold_id": .string(hold.id), "due_at": stamp(hold.dueAt),
             "receipt": receiptJSON("held", code: hold.heldCode, text: hold.heldText, at: currentTime), "decision": .null,
         ])
@@ -1097,8 +1314,11 @@ private struct Gateway {
 
     /// Send again (C3.4, CC-20; hera's `_resend`), checked in hera's order: `resend_id` a UUID, else 400 `malformed`;
     /// `hold_ms`; a replay by `resend_id` over the chat and the original's `message_id`; 404 `not_found` for no chat; a chat
-    /// held or being sent (a Done for now holds it), 409 `already_answered`; an original whose delivery does not offer Send
-    /// again, 409 `resend_unavailable`; a chat whose session the catalog no longer lists, 422 `resend_needs_pane`. Accepted,
+    /// held or being sent (a Done for now holds it), 409 `already_answered`, and while a held Chat on an item of its
+    /// session is under way (`heldChat(of:)`), 409 `already_answered` with that Chat as the winner (C3.3); an original
+    /// whose delivery does not offer Send again, and one a Send again stands for, accepted and neither undone nor dropped,
+    /// whatever its delivery then says (`sentAgain`), 409 `resend_unavailable`; a chat whose session the catalog no longer
+    /// lists, 422 `resend_needs_pane`. Accepted,
     /// it holds the chat, op `resend`, stores John's new message under `resend_id` with the original's text, `in_hold`, and
     /// turns the original's `resend` false.
     private mutating func resend(chat chatId: String, message original: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
@@ -1106,19 +1326,20 @@ private struct Gateway {
         guard let resendId = body["resend_id"]?.stringValue, Ids.isUUID(resendId) else { throw malformed }
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(chatId), .string(original)])
-        if let replayed = try replay(resendId, tuple) { return replayed }
+        if let replayed = try replay(resendId, tuple, op: "resend") { return replayed }
         guard let chat = self.chat(chatId) else { throw notFound }
         if ["held", "sending"].contains(chat["state"]?.stringValue ?? "") { throw alreadyAnswered(chat) }
-        guard let sent = message(chatId, original), sent["delivery"]?["resend"] == .bool(true) else {
-            throw refused("resend_unavailable")
-        }
+        if let held = chat["chat"]?["session_id"]?.stringValue.flatMap(heldChat(of:)) { throw alreadyAnswered(held) }
+        guard let sent = message(chatId, original), sent["delivery"]?["resend"] == .bool(true), !sentAgain.contains(original)
+        else { throw refused("resend_unavailable") }
         guard let session = chat["chat"]?["session_id"]?.stringValue, isListed(session) else {
             throw refused("resend_needs_pane")
         }
         var hold = HoldRecord(op: "resend", target: chatId, dueAt: due(in: ms),
                               effect: .resend(chatId: chatId, messageId: resendId, original: original))
         hold.messageId = resendId
-        bindings[resendId] = Binding(tuple: tuple, holdId: hold.id)
+        bindings[resendId] = Binding(op: "resend", tuple: tuple, holdId: hold.id)
+        sentAgain.insert(original)
         // hera's `_accept`: the hold is placed, and announced, before the messages change (F25).
         place(hold)
         append("message", johnsMessage(
@@ -1205,9 +1426,10 @@ private struct Gateway {
 
     /// An answer, checked in hera's order (`_given`, `_check_item`; M21): the body's shape, 400 `malformed`, and its
     /// `hold_ms`; a replay; then the item: 404 `not_found`; 409 `already_answered` for one held, being sent or decided
-    /// (`taken`); 422 `not_answerable` for a kind but poll and yes/no; a needs-pane mark, 409 `labels_differ` for the labels'
-    /// line, else 422 `needs_pane`; the choice, 422 `invalid_choice` for none of its options, and an option its own reason
-    /// disables refused by that reason; a condition on an item that is no steward question, 422 `condition_not_allowed`; and
+    /// (`taken`); 422 `not_answerable` for a kind but poll and yes/no; the choice, 422 `invalid_choice` for none of its
+    /// options, checked before the mark, so that a permission dialog's always-allow key, which a needs-pane card never
+    /// serves, is refused as no option (C1.2); a needs-pane mark, 409 `labels_differ` for the labels' line, else 422
+    /// `needs_pane`; an option its own reason disables refused by that reason; a condition on an item that is no steward question, 422 `condition_not_allowed`; and
     /// for a risky or protected item a swipe, 422 `risky_path`, or the outbox, 422 `risky_outbox`. The display digest and a
     /// steward's readiness are hera's evidence, which `script` stands for.
     private mutating func answerItem(_ id: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
@@ -1221,15 +1443,15 @@ private struct Gateway {
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(id), .string(key), body["condition"] ?? .null, body["display_digest"] ?? .null,
                                      body["path"] ?? .null])
-        if let replayed = try replay(answerId, tuple) { return replayed }
+        if let replayed = try replay(answerId, tuple, op: "answer") { return replayed }
         guard let item = snapshot(id) else { throw notFound }
         if taken(item) { throw alreadyAnswered(item) }
         guard ["poll", "yesno"].contains(item["kind"]?.stringValue ?? "") else { throw refused("not_answerable") }
+        let options = withText(item, context: false)["options"]?.arrayValue ?? []
+        guard let chosen = options.first(where: { $0["key"]?.stringValue == key }) else { throw refused("invalid_choice") }
         if let mark = item["marks"]?["needs_pane"]?.stringValue {
             throw refused(mark == Self.labelsDiffer ? "labels_differ" : "needs_pane")
         }
-        let options = withText(item, context: false)["options"]?.arrayValue ?? []
-        guard let chosen = options.first(where: { $0["key"]?.stringValue == key }) else { throw refused("invalid_choice") }
         if chosen["enabled"]?.boolValue == false {
             let reason = chosen["disabled_reason"]?.stringValue ?? ""
             throw refused(Self.disabledBy[reason] ?? "choice_needs_pane")
@@ -1251,7 +1473,7 @@ private struct Gateway {
         hold.heldText = text
         hold.givenAt = body["given_at"]?.stringValue.flatMap(WireTime.init(string:)) ?? currentTime
         hold.outbox = body["outbox"]?.boolValue == true
-        bindings[answerId] = Binding(tuple: tuple, holdId: hold.id)
+        bindings[answerId] = Binding(op: "answer", tuple: tuple, holdId: hold.id)
         let given = body["given_at"] ?? stamp(currentTime)
         let answer = obj([
             "answer_id": .string(answerId), "by": .string("app"), "device_id": .string(Self.deviceId), "via": .null,
@@ -1281,7 +1503,8 @@ private struct Gateway {
     /// C3.1's 409 for a taken `item` (hera's `_already_answered`): its winner beside it, and as args its choice, the item's
     /// default and its Positron flag, a Positron item's default left out (C1.6); the line by the winner's `by`, C11.1's six
     /// (M22). The winner is the Mark read, batch or Done for now that holds the item, by this device, with no choice; else the
-    /// answer the item holds or was decided by, at its tap; else an unknown one.
+    /// answer the item holds or was decided by, at its tap, a Reply and a Chat on a menu with no choice (C3.1); else an
+    /// unknown one.
     private func alreadyAnswered(_ item: JSONValue) -> Refusal {
         let winner: JSONValue
         let answer = item["answer"] ?? .null
@@ -1293,8 +1516,13 @@ private struct Gateway {
             winner = obj(["by": .string("app"), "device_id": .string(Self.deviceId), "via": .null, "choice": .null,
                           "at": stamp(holding.placedAt)])
         } else if Self.ownAnswer.contains(item["state"]?.stringValue ?? ""), !answer.isNull {
+            // hera's `_winning_choice`: a Reply, whose row is "Type something.", and a Chat on a menu, whose row is "Chat
+            // about this", win with no choice, neither row being an option the card showed; a No, then chat keeps its No's.
+            let path = answer["path"]?.stringValue
+            let text = answer["text"]?.stringValue ?? answerTexts[item["id"]?.stringValue ?? ""]
+            let noChoice = path == "text" || (path == "chat" && text == nil)
             winner = obj(["by": answer["by"] ?? .string("unknown"), "device_id": answer["device_id"] ?? .null,
-                          "via": answer["via"] ?? .null, "choice": answer["choice"] ?? .null,
+                          "via": answer["via"] ?? .null, "choice": noChoice ? .null : answer["choice"] ?? .null,
                           "at": answer["given_at"] ?? stamp(currentTime)])
         } else {
             winner = obj(["by": .string("unknown"), "device_id": .null, "via": .null, "choice": .null,
@@ -1329,7 +1557,7 @@ private struct Gateway {
     }
 
     private mutating func cancelHold(_ id: String) throws(Refusal) -> Reply {
-        guard var hold = holds[id] else { throw refusal(404, "hold_not_found", "Nothing to undo.") }
+        guard var hold = holds[id], !pruned.contains(id) else { throw refusal(404, "hold_not_found", "Nothing to undo.") }
         if hold.state == "held", hold.dueAt <= currentTime {
             apply(id)
             hold = holds[id]!
@@ -1351,6 +1579,7 @@ private struct Gateway {
             case .resend(let chatId, let messageId, let original):
                 changeMessage(chatId, messageId, at: at) { $0.setting("delivery", deliveryJSON("cancelled")) }
                 changeMessage(chatId, original, at: at) { $0.setting(["delivery", "resend"], .bool(true)) }
+                sentAgain.remove(original)
             default:
                 break
             }
@@ -1515,18 +1744,21 @@ private struct Gateway {
 
     /// John's message (C3.4; hera's `_message_given`, `_check_chat`; M21): the body's shape, 400 `malformed`; `hold_ms`; a
     /// replay; then 404 `not_found` for an id that names no chat; 409 `already_answered` for a chat held or being sent, and
-    /// while a held Chat on an item of the chat's session is under way (`heldChat(of:)`), its winner that Chat (C3.3); and 422
-    /// `needs_pane` for a chat with no text path, a `pane` route or a discussion that binds none. The text's own checks are
-    /// hera's (the sanitizer, a command, a steward's grammar), for `script`. A chat out of the stream comes back into its run
-    /// when the message goes (`apply`).
+    /// while a held Chat on an item of the chat's session is under way (`heldChat(of:)`), its winner that Chat (C3.3); 422
+    /// `needs_pane` for a chat with no text path, a `pane` route or a discussion that binds none; and the text's own
+    /// checks (`outbound`): 422 `empty_text`, 422 `text_too_long` above 4,000, 422 `confirm_command` for text whose first
+    /// non-blank character is `!` or `/` without `as_command`, whatever the session's tool and the chat's route, and for a
+    /// steward's chat by the direct route the steward's grammar (`checkStewardText`), a control going once `confirm` names
+    /// it. The message holds the text as it will be typed, sanitized. A chat out of the stream comes back into its run when
+    /// the message goes (`apply`).
     private mutating func postMessage(chat chatId: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
         guard let messageId = body["message_id"]?.stringValue, Ids.isUUID(messageId), let text = body["text"]?.stringValue,
-              body["as_command"]?.boolValue != nil, body["confirm"].map({ $0.isNull || $0.stringValue != nil }) ?? true
+              let asCommand = body["as_command"]?.boolValue, body["confirm"].map({ $0.isNull || $0.stringValue != nil }) ?? true
         else { throw malformed }
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(chatId), .string(text)])
-        if let replayed = try replay(messageId, tuple) { return replayed }
+        if let replayed = try replay(messageId, tuple, op: "message") { return replayed }
         guard let chat = self.chat(chatId) else { throw notFound }
         if ["held", "sending"].contains(chat["state"]?.stringValue ?? "") { throw alreadyAnswered(chat) }
         if let held = chat["chat"]?["session_id"]?.stringValue.flatMap(heldChat(of:)) { throw alreadyAnswered(held) }
@@ -1534,14 +1766,20 @@ private struct Gateway {
         if route != "conductor" && !(route == "discussion" && chat["chat"]?["binding"]?.isNull == false) {
             throw refused("needs_pane")
         }
+        let typed = try outbound(text, most: Self.messageMost)
+        if Self.looksLikeCommand(typed), !asCommand { throw refused("confirm_command") }
+        if route == "conductor", let session = chat["chat"]?["session_id"]?.stringValue,
+           let steward = steward(of: session, chat: chat) {
+            try checkStewardText(typed, confirm: body["confirm"]?.stringValue, steward: steward.name, topic: steward.topic)
+        }
         var hold = HoldRecord(op: "message", target: chatId, dueAt: due(in: ms),
                               effect: .message(chatId: chatId, messageId: messageId))
         hold.messageId = messageId
-        bindings[messageId] = Binding(tuple: tuple, holdId: hold.id)
+        bindings[messageId] = Binding(op: "message", tuple: tuple, holdId: hold.id)
         // hera's `_accept`: the hold is placed, and announced, before John's message is stored (F25).
         place(hold)
         append("message", johnsMessage(
-            chatId: chatId, messageId: messageId, text: .string(text), binding: chat["chat"]?["binding"] ?? .null,
+            chatId: chatId, messageId: messageId, text: .string(typed), binding: chat["chat"]?["binding"] ?? .null,
             delivery: deliveryJSON("in_hold", holdId: hold.id, dueAt: hold.dueAt), withheld: .bool(false), at: currentTime),
             at: currentTime)
         return accept(hold.id)
@@ -1636,9 +1874,10 @@ private struct Gateway {
     /// Whether the fake's catalog, which stands for hera's, lists the session `session`: a session an item of the log that
     /// is no chat names as its asker's, a conductor's of the fleet, or one of the manifest's `sessions`. A chat names its
     /// session without listing it, so that a chat whose session nothing else names is one hera no longer lists (the ruling
-    /// on Task 3's parked `resend_needs_pane`).
+    /// on Task 3's parked `resend_needs_pane`); and a session a test dropped is listed by none of them (`unlisted`).
     private func isListed(_ session: String) -> Bool {
-        snapshots.contains { $0["chat"]?.isNull != false && $0["asker"]?["session_id"]?.stringValue == session }
+        guard !unlisted.contains(session) else { return false }
+        return snapshots.contains { $0["chat"]?.isNull != false && $0["asker"]?["session_id"]?.stringValue == session }
             || Self.conductors.contains { $0["session_id"]?.stringValue == session }
             || sessions.contains { $0["session_id"]?.stringValue == session }
     }
@@ -1799,6 +2038,7 @@ private struct Gateway {
         "use_answer_bar": (422, "Use the answer bar."),
         "confirm_command": (422, "Send as a command?"),
         "empty_text": (422, "Nothing to send."),
+        "placeholder_text": (422, "That is the field's own placeholder: word it differently."),
         "one_line": (422, "One line only: no line break or tab."),
         "resend_needs_pane": (422, "Not sent: the session is no longer listed."),
         "resend_unavailable": (409, "Nothing to send again."),
