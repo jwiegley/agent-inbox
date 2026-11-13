@@ -64,6 +64,7 @@ DIRECTOR = "director"  # the director's conductor; a steward's is named by C0.5'
 _RUNNING = ("running", "waiting", "idle")  # the statuses of a conductor's session that agent-deck calls running
 _ASKING = ("poll", "yesno", "chat")  # C3.8: the kinds of an item that asks John something
 _SESSION_TIMES = ("as_of", "last_activity_at")  # of a Session, what the revision ignores
+_sleep = asyncio.sleep  # the loop's wait between rounds (`_every`): a name of its own, so that a test can read the wait
 
 
 def content_of(snapshot: dict) -> dict:
@@ -206,7 +207,7 @@ class FleetCollector:
                 self.refresh(self._ctx.clock.now())
             except Exception as error:
                 log_event("fleet.refresh_failed", source=source, error=type(error).__name__.lower())
-            await asyncio.sleep(max(0.0, PERIODS[source] - (loop.time() - started)))
+            await _sleep(max(0.0, PERIODS[source] - (loop.time() - started)))
 
     async def snapshot(self, now: float) -> dict:
         """`refresh(now)`, for a read. Once a tick has fed the collector it serves the tick's stewards' files and

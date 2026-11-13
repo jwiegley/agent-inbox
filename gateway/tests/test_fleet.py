@@ -22,8 +22,8 @@ from agent_inbox.sources import Snapshot
 from agent_inbox.store import get_item, put_item
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import (ARES, CHANNELS_TEXT, CTX_NOW, DIRECTOR, LEDGER, NIX, PI, POSITRON, client_for,
-                           contract_blocks, enrol, example_fleet, fake_runner, fake_text_runner, feed, make_ctx, run,
-                           session_item, signed, until)
+                           contract_blocks, enrol, example_fleet, fake_runner, fake_text_runner, feed, make_ctx,
+                           open_ids, run, session_item, signed, until)
 from tests.test_reads import ANDORIA, NIX_ROW, director_row, listed_catalog
 
 TOKEN = "ghp_" + "A1b2C3d4" * 5  # a GitHub token's shape, which the sanitizer masks as `ghp_⟨masked 44⟩C3d4`
@@ -477,6 +477,55 @@ def test_the_engine_feeds_the_collector_at_the_end_of_each_tick(tmp_path):
     run(engine.tick())
     assert ctx.fleet.rev == 1 and body_of(ctx)["sources"]["stewards"]["as_of"] == "2026-11-07T22:20:10.000Z"
 
+def test_every_tick_feeds_the_collector_and_a_tick_that_changes_a_stewards_files_moves_the_revision(tmp_path):   # F5
+    # The tick's feed is the one thing that hands the collector the stewards' files between reads (ruling 23): the
+    # first tick's, the second's, whose files changed, and the third's, which changes nothing.
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    sources = FakeSources(now=CTX_NOW, sessions=ctx.catalog.sessions(), hosts=ctx.catalog.hosts())
+    engine = Engine(ctx, sources); woken, fed, feed_it, notify = [], [], ctx.fleet.feed, ctx.bus.notify
+    def counted():
+        woken.append(ctx.fleet.rev); notify()
+    def feeding(snap):
+        before = len(woken); feed_it(snap); fed.append((snap.now, ctx.fleet.rev, len(woken) - before))
+    ctx.bus.notify = counted; ctx.fleet.feed = feeding
+    def steward():
+        return ctx.fleet.refresh(ctx.clock.now())["conductors"][0]["steward"]
+    run(engine.tick())
+    assert fed == [(CTX_NOW, 1, 1)] and steward()["status"]["tick"] == 15
+    nix = sources.steward_files["nix-steward"]
+    sources.steward_files = {"nix-steward": replace(nix, status=replace(nix.status, open=9))}   # STATUS rewritten
+    sources.now = CTX_NOW + 5; ctx.clock.advance(5); run(engine.tick())
+    assert fed[1:] == [(CTX_NOW + 5, 2, 1)]                                      # fed again: the revision moved, the bus woken
+    assert steward()["status"]["open"] == 9 and ctx.fleet.rev == 2               # and a read after it finds nothing newer
+    assert body_of(ctx)["sources"]["stewards"]["as_of"] == "2026-11-07T22:20:15.000Z"
+    sources.now = CTX_NOW + 10; ctx.clock.advance(5); run(engine.tick())
+    assert fed[2:] == [(CTX_NOW + 10, 2, 0)]                                     # fed still; nothing moved, no word
+    assert body_of(ctx)["sources"]["stewards"]["as_of"] == "2026-11-07T22:20:20.000Z"
+
+def test_the_ticks_feed_comes_after_every_item_of_the_tick_is_written(tmp_path):   # F5: its place in the tick
+    # The first tick registers the steward's question. The build that tick fed already holds it, among its session's
+    # open items and its steward's open questions: a read after the tick, with no tick between, moves nothing.
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+    sources = FakeSources(now=CTX_NOW, sessions=ctx.catalog.sessions(), hosts=ctx.catalog.hosts())
+    engine = Engine(ctx, sources); at_feed, feed_it = [], ctx.fleet.feed
+    def feeding(snap):
+        at_feed.append(open_ids(ctx)); feed_it(snap)
+    ctx.fleet.feed = feeding
+    run(engine.tick())
+    assert at_feed == [open_ids(ctx)] and "stq:nix-steward:nix-4" in at_feed[0]  # nothing of the tick is written after it
+    assert ctx.fleet.rev == 1
+    body = body_of(ctx)
+    assert body["fleet_rev"] == 1                                                # the tick's build was whole
+    assert session_of(body, NIX)["open_items"] == ["stq:nix-steward:nix-4"]
+    assert body["conductors"][0]["steward"]["open_questions"] == ["stq:nix-steward:nix-4"]
+    # The next tick finds the question gone from the ledger and withdraws it: the build it fed no longer holds it.
+    nix = sources.steward_files["nix-steward"]
+    sources.steward_files = {"nix-steward": replace(nix, ledger=replace(nix.ledger, questions=()))}
+    sources.now = CTX_NOW + 5; ctx.clock.advance(5); run(engine.tick())
+    assert at_feed[1] == open_ids(ctx) and "stq:nix-steward:nix-4" not in at_feed[1]
+    rev = ctx.fleet.rev; body = body_of(ctx)
+    assert (rev, body["fleet_rev"], body["conductors"][0]["steward"]["open_questions"]) == (2, 2, [])
+
 def test_a_feed_that_fails_is_logged_by_its_class_and_the_tick_ends(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
@@ -576,7 +625,46 @@ def test_a_build_that_fails_is_the_rounds_failure_and_ends_no_loop(tmp_path, cap
     assert failure["error"] == "valueerror" and failure["source"] in ("channels", "mail_doctor")
     assert "said so" not in caplog.text and all(now == ctx.clock.now() for now in built)   # each build at the clock's time
 
+def looping(tmp_path, monkeypatch):
+    """A fixture-fleet context whose two agent-mail reads each take 20 ms, and the waits its collector's loop asks for
+    between rounds: `fleet._sleep` in place of the loop's sleep records each as `(seconds asked, the loop's time)` and
+    then never returns, so that a round is run once and the test's own waits, which sleep by asyncio's, go on."""
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); asked = []; answer = fake_text_runner(
+        {"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, [])
+    async def slow(argv, **more):
+        await asyncio.sleep(0.02)
+        return await answer(argv, **more)
+    async def recorded(seconds):
+        asked.append((seconds, asyncio.get_running_loop().time())); await asyncio.Event().wait()
+    ctx.run_text = slow; monkeypatch.setattr(agent_inbox.fleet, "_sleep", recorded)
+    return ctx, asked
+
+def test_between_its_reads_the_loop_waits_out_what_is_left_of_sixty_and_of_three_hundred_seconds(tmp_path, monkeypatch):
+    # F6 of the review; C3.7 'What the gateway runs of agent-mail'. Each bound is by the test's own measure of the time
+    # that passed, so that no load breaks it: a round that began after `began` and asked at `then` ran for no longer
+    # than `then - began`, and for longer than nothing.
+    ctx, asked = looping(tmp_path, monkeypatch); stop = asyncio.Event()
+    async def go():
+        began = asyncio.get_running_loop().time(); loop = asyncio.create_task(ctx.fleet.run(stop))
+        await until(lambda: len(asked) == 2, timeout=60)
+        for (seconds, then), period in zip(sorted(asked), (60, 300)):          # the topics' round, then the doctor's
+            assert period - (then - began) <= seconds < period
+        assert ctx.fleet.rev == 2 and len(asked) == 2                            # one round of each, and then the wait
+        stop.set(); await asyncio.wait_for(loop, 60)
+    run(go())
+
+def test_a_round_that_outlasts_its_period_is_followed_at_once(tmp_path, monkeypatch):   # F6: never a wait below nothing
+    monkeypatch.setitem(PERIODS, "channels", 0); monkeypatch.setitem(PERIODS, "mail_doctor", 0)
+    ctx, asked = looping(tmp_path, monkeypatch); stop = asyncio.Event()
+    async def go():
+        loop = asyncio.create_task(ctx.fleet.run(stop))
+        await until(lambda: len(asked) == 2, timeout=60)
+        assert [seconds for seconds, _ in asked] == [0.0, 0.0]                   # each read took 20 ms of a period of none
+        stop.set(); await asyncio.wait_for(loop, 60)
+    run(go())
+
 def test_the_loop_reads_each_again_on_its_period_until_the_stop(tmp_path, monkeypatch):
+    # the periods are shortened here, so that rounds follow one another; what the loop waits is the two tests' above
     monkeypatch.setitem(PERIODS, "channels", 0.01); monkeypatch.setitem(PERIODS, "mail_doctor", 0.01)
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); calls = []; stop = asyncio.Event()
     ctx.run_text = fake_text_runner({"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, calls)
