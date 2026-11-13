@@ -6,8 +6,9 @@ whether other work waits, and a deadline with the option it then takes; the tool
 of them for the gateway to read.
 
 read_arguments checks the command line, each text by the record's bounds, and build_record makes
-the record from it. spool_dir says where the records go, and write_record writes one there as the
-file <id>.json. Loading this file runs nothing.
+the record from it. find_session says whose declaration it is: the tmux session of the first of the
+caller's ancestors that is a pane's process. spool_dir says where the records go, and write_record
+writes one there as the file <id>.json. Loading this file runs nothing.
 """
 from __future__ import annotations
 
@@ -32,6 +33,9 @@ PLAIN_FLAGS = ("--blocking", "--protected", "--risky", "--time-sensitive")
 LETTERS = "ABCD"
 MAX_DEADLINE_MINUTES = 7 * 24 * 60
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+TMUX_ARGV = ["tmux", "list-panes", "-a", "-F", "#{pane_pid} #{session_name}"]
+PS_ARGV = ["ps", "-A", "-o", "pid=", "-o", "ppid="]
+TOOL_TIMEOUT_S = 10
 
 
 class Refused(ValueError):
@@ -228,3 +232,88 @@ def write_record(record: dict, spool: str | os.PathLike) -> Path:
         tmp.unlink(missing_ok=True)
         raise
     return final
+
+
+def pane_sessions(text: str) -> dict[int, str | None]:
+    """Each pane's process and its session's name, from the output of TMUX_ARGV.
+
+    A line is ASCII digits, one space and a name that is not empty; any other line is passed over.
+    The text is split at line feeds alone, so that a name holding any other break stays whole and
+    fails one_line. A process listed under two different names is given as None: it is nobody's.
+    """
+    panes = {}
+    for line in text.split("\n"):
+        match = re.fullmatch(r"([0-9]+) (.+)", line, flags=re.S)
+        if not match:
+            continue
+        pid, name = int(match.group(1)), match.group(2)
+        panes[pid] = name if panes.get(pid, name) == name else None
+    return panes
+
+
+def process_table(text: str) -> dict[int, int]:
+    """Each process and its parent, from the output of PS_ARGV.
+
+    A line is two runs of ASCII digits, with white space before, between and after them and
+    nothing else; any other line is passed over.
+    """
+    parents = {}
+    for line in text.split("\n"):
+        match = re.fullmatch(r"\s*([0-9]+)\s+([0-9]+)\s*", line)
+        if match:
+            parents[int(match.group(1))] = int(match.group(2))
+    return parents
+
+
+def session_of(pid: int, parents: dict[int, int], panes: dict[int, str | None]) -> str | None:
+    """The session of the first of pid and its ancestors that is a pane's process (C8.12, SEC-4).
+
+    None when the ancestry ends, or comes round on itself, before a pane's process is met, and
+    when that process is listed under two names.
+    """
+    seen = set()
+    while pid > 0 and pid not in seen:
+        if pid in panes:
+            return panes[pid]
+        if pid not in parents:
+            return None
+        seen.add(pid)
+        pid = parents[pid]
+    return None
+
+
+def ask_tool(argv: list[str]) -> str | None:
+    """The command's stdout; None when it could not be run, ran past TOOL_TIMEOUT_S, or failed.
+
+    It runs with this process's own environment, so that tmux finds its server as any client in
+    the pane does, with no input, and with its stderr dropped. Bytes that are not UTF-8 come back
+    as lone surrogates, which one_line refuses, so that no other line is lost with them.
+    """
+    try:
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=TOOL_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.decode("utf-8", errors="surrogateescape")
+
+
+def find_session(ppid: int, ask=ask_tool) -> str | None:
+    """The record's tmux_session for a tool whose parent is ppid; None when it has none (exit 3).
+
+    tmux is asked for its panes, then ps for the process table. None when either could not be
+    asked (a table that could not be read is not an empty one: ppid may be the pane's own
+    process), when no ancestor is a pane's process, and when the session's name is not one line
+    of 1 to 128 characters.
+    """
+    panes_text = ask(TMUX_ARGV)
+    if panes_text is None:
+        return None
+    table_text = ask(PS_ARGV)
+    if table_text is None:
+        return None
+    name = session_of(ppid, process_table(table_text), pane_sessions(panes_text))
+    if name is not None and 1 <= len(name) <= 128 and one_line(name):
+        return name
+    return None
