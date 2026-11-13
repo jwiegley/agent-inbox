@@ -248,6 +248,27 @@ def test_digest_mismatches_600_s_apart_leave_the_breaker_alone(tmp_path, store):
     assert s.breaker() == {"tripped": False, "since": None, "cause": None}
 
 
+def test_three_refused_ha_answers_in_ten_minutes_trip_the_breaker(tmp_path, store):
+    told = []
+    s, _ = make(tmp_path, store)
+    s.on_trip = lambda cause, now: told.append((cause, now))
+    for t in (T0, T0 + 300, T0 + 601):  # the first and the third are more than 600 s apart
+        s.note_ha_refusal(t)
+    assert s.breaker() == {"tripped": False, "since": None, "cause": None}
+    s.note_roster_failure(T0 + 602); s.note_digest_mismatch(T0 + 603)  # each counted apart from it
+    assert s.breaker()["tripped"] is False
+    s.note_ha_refusal(T0 + 899)  # 300, 601 and 899: three within 600 s
+    assert s.breaker() == {"tripped": True, "since": ts(T0 + 899), "cause": "ha-refused"}
+    assert told == [("ha-refused", T0 + 899)] and refused(s.check_writes, T0 + 899) == "breaker_tripped"
+    s.reset_breaker(T0 + 900, by="terminal")
+    s.note_ha_refusal(T0 + 901)  # the refusals that tripped it do not trip it again at once
+    assert s.breaker()["tripped"] is False
+    again, _ = make(tmp_path, store)
+    for t in (T0, T0 + 300, T0 + 599):
+        again.note_ha_refusal(t)
+    assert again.breaker() == {"tripped": True, "since": ts(T0 + 599), "cause": "ha-refused"}
+
+
 def test_a_tripped_breaker_keeps_its_first_cause_and_is_told_once(tmp_path, store):
     told = []
     s, _ = make(tmp_path, store)

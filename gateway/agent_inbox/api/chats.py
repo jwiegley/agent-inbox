@@ -605,9 +605,17 @@ async def _apply_done(ctx: Context, hold: dict) -> None:
         if chat is None or chat["chat"] is None or not (chat["state"] == "held" or chat["stream"] is not None):
             log_event("done.not_held", target=hold["target"])
             return
-        out = close(chat, "done_for_now", "done_for_now", now, ctx.cfg.tz)
-        out["chat"]["parked"] = unfinished(db, chat["id"])
-        put_item(db, out, now, ctx.tag_key)
+        close_done(ctx, chat, now)
+
+
+def close_done(ctx: Context, chat: dict, now: float) -> None:
+    """In the caller's transaction: `chat`, still `held` or in its run of the stream, closed `done_for_now` at `now`,
+    `Done for now {time}` (C1.5), parked while a turn of John's is unfinished (`discussion.unfinished`). The close of
+    Done for now, the app's once its hold falls due (`_apply_done`) and a notification's at its tap (`api.ha`,
+    C7.3)."""
+    out = close(chat, "done_for_now", "done_for_now", now, ctx.cfg.tz)
+    out["chat"]["parked"] = unfinished(ctx.db, chat["id"])
+    put_item(ctx.db, out, now, ctx.tag_key)
 
 
 # Digest and D-n undo (C3.4, C8.6).

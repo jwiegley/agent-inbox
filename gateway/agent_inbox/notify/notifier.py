@@ -12,6 +12,10 @@ not end well is queued as its line (`policy`); the queue is pumped (`sender`); a
 brought up to date. While it is off a step forgets that it was on, does that upkeep, and nothing else: nothing is
 noted, composed, queued or posted, and no nonce is issued.
 
+The episodes are `ha-down`'s, the sender's (C7.9), and `ha-refused`'s (C7.4), which is the notifier's own: the
+intake tells it of each call refused for the secret, the host or the user (`refused`), and the upkeep ends the
+episode once a day has passed without one.
+
 The sender's `compose` is the notifier's: a row of the queue becomes a body, and its buttons take their nonces, at
 each attempt and never before (C7.5, C7.9), each new body voiding the nonces of the one before it under its tag.
 What the summary counts, the host it names and its level are judged then too, since each depends on the moment, and
@@ -27,7 +31,7 @@ from typing import TYPE_CHECKING
 
 from agent_inbox.clock import ts
 from agent_inbox.config import Webhook
-from agent_inbox.health import NOTIFIER_OFF
+from agent_inbox.health import NOTIFIER_OFF, Notices
 from agent_inbox.logrule import log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import nonces, policy, webhook
@@ -36,8 +40,8 @@ from agent_inbox.notify.compose import (_goes_as_it_stands, compose_clear, compo
 from agent_inbox.notify.sender import LIMIT, Composed, Sender
 from agent_inbox.pairing import roster
 from agent_inbox.receipts import HA_DEVICE
-from agent_inbox.store import txn
-from agent_inbox.vocab import REPLACEMENTS
+from agent_inbox.store import meta_get, meta_set, txn
+from agent_inbox.vocab import HA_REFUSED_WORDS, REPLACEMENTS
 from agent_inbox.vocab import line as vocab_line
 
 if TYPE_CHECKING:  # the context names the notifier, so its module is imported only for the annotations
@@ -46,6 +50,11 @@ if TYPE_CHECKING:  # the context names the notifier, so its module is imported o
 # The codes of a replacement's line beyond `vocab.REPLACEMENTS`' own (C11.5): the three whose text is no template's
 # but is read where it stands at each attempt, a receipt's, a delivery's and a winner's line.
 _READ_AT_THE_ATTEMPT = frozenset({"receipt", "delivery", "resolved"})
+_REFUSED = "ha-refused"  # C11.8: the check whose episode is a run of calls refused for the secret, the host or the user
+# meta: the open `ha-refused` episode (C7.4), `{"at": <its latest refusal>, "word": <the furthest check that one of
+# its refusals failed, a word of `vocab.HA_REFUSED_WORDS`>}`; absent while none is open.
+REFUSED_KEY = "ha_refused"
+REFUSED_ENDS_S = 86400.0  # C7.4: the episode ends once this long has passed without such a refusal
 
 
 class Notifier:
@@ -76,8 +85,9 @@ class Notifier:
 
     async def step(self, now: float | None = None) -> None:
         """One step at `now`, the clock's time unless given (see the module's docstring). The upkeep of the notices'
-        episodes runs in every step, on or off, and last: here `ha-down`'s, so that a failed-notify report opens it
-        and its 600 s end it while the iPhone is not active too (C7.4)."""
+        episodes runs in every step, on or off, and last: `ha-down`'s, so that a failed-notify report opens it and
+        its 600 s end it while the iPhone is not active too, and `ha-refused`'s, whose day runs out likewise
+        (C7.4)."""
         now = self.ctx.clock.now() if now is None else now
         db = self.ctx.db
         if not self.on():
@@ -138,6 +148,24 @@ class Notifier:
             nonces.void_tag(db, tag)
             self.sender.enqueue(tag, "replacement", now, line={"code": code, "args": args})
 
+    def refused(self, word: str, now: float) -> None:
+        """A call from Home Assistant was refused at `now` for `word`, its secret, its host or its user (`secret`,
+        `host`, `user`: C7.4's `ha-refused`, raised by `ha_secret`, `ha_source` and `ha_user` and by no other
+        refusal). The episode's notice is opened, `pipe:ha-refused:<n>`, or the open one kept, and its ask names the
+        furthest check that a refusal of the episode failed: the word moves only forward in
+        `vocab.HA_REFUSED_WORDS`, since a call refused at a later check passed the ones before it. The time of the
+        latest refusal is kept with the word (`meta.ha_refused`), from which the episode's day runs
+        (`_end_refused`). It is called whether the notifier is on or not, a refusal coming while the iPhone is
+        revoked too. Any other word is a ValueError, and nothing is written."""
+        place = HA_REFUSED_WORDS.index(word)
+        db = self.ctx.db
+        with txn(db):
+            kept = meta_get(db, REFUSED_KEY)
+            if kept is not None:
+                word = HA_REFUSED_WORDS[max(place, HA_REFUSED_WORDS.index(json.loads(kept)["word"]))]
+            meta_set(db, REFUSED_KEY, json.dumps({"at": now, "word": word}))
+            Notices(self.ctx).open(_REFUSED, now, what=word)
+
     def at_start(self, now: float) -> None:
         """What a start does with the queue it finds: the sender's (`Sender.at_start`, C7.9)."""
         self.sender.at_start(now)
@@ -153,8 +181,25 @@ class Notifier:
                 "sent_today": self.sender.sent_today(now), "limit": LIMIT, "mode": self.sender.mode(now)}
 
     def _upkeep(self, now: float) -> None:
-        """The episodes of the notifier's notices brought up to `now`: `ha-down`'s (`Sender.check_down`)."""
+        """The episodes of the notifier's notices brought up to `now`: `ha-down`'s (`Sender.check_down`) and
+        `ha-refused`'s (`_end_refused`)."""
         self.sender.check_down(now)
+        self._end_refused(now)
+
+    def _end_refused(self, now: float) -> None:
+        """The `ha-refused` episode ends once 86,400 s have passed since its latest refusal (C7.4): its notice is
+        settled, not cleared (`Notices.settle`), so that the one sign of a forged call stays in the stream until
+        John reads it, and the word is forgotten, so that the next such refusal opens a new episode with its own.
+        Nothing is written while no episode is kept or its day has not passed."""
+        db = self.ctx.db
+        kept = meta_get(db, REFUSED_KEY)
+        if kept is None or now - json.loads(kept)["at"] < REFUSED_ENDS_S:
+            return
+        notices = Notices(self.ctx)
+        with txn(db):
+            if _REFUSED in notices.open_checks():
+                notices.settle(_REFUSED, now, what=json.loads(kept)["word"])
+            db.execute("DELETE FROM meta WHERE key = ?", (REFUSED_KEY,))
 
     def _compose(self, row: sqlite3.Row, now: float) -> Composed | None:
         """The body of `row`, a row of the queue, for one attempt at `now` (the sender's `Compose`), or None, so that

@@ -1,0 +1,297 @@
+"""Home Assistant's calls (design §12.7 H0 to H6, §12.9, §14.2; contracts C7.3, C7.5, C7.7): the answer intake,
+`POST /v1/ha/answer`, by which a tap of a notification's button reaches hera.
+
+Home Assistant holds no key of the app's, so the intake is authenticated by what its call carries and where it
+comes from, and its checks run in C7.3's order, the first failure its refusal:
+- H0, the caps, and the listener: the middleware's (`api.app`), which answers 404 with no configuration for the
+  notifier and through any listener but the LAN's, before the body is read;
+- H1, the secret: exactly one `X-Agent-Inbox-Secret` header, whose value's SHA-256 is the one gateway.toml keeps,
+  compared in constant time, `ha_secret`;
+- H2, the source: the peer's address is `ha_host`, `ha_source`;
+- the body's shape, `malformed`;
+- H3, the user: `user_id` is `ha_user_id`, `ha_user`;
+- the iPhone: the device that `ha_iphone` names is an active one (`Notifier.on`), `ha_device`;
+- H4, the action: its form, and where `action_data` holds a `tag`, that tag the action's own, `ha_action`; then the
+  tag an item's, `unknown_tag`;
+- H5, the nonce, consumed in a transaction of its own (`nonces.consume`): `nonce_invalid`, `nonce_used`,
+  `nonce_expired`;
+- H6, the binding: the item's display digest is still the one the nonce was issued for, `item_changed`, which counts
+  nothing toward the breaker, being a race with the gateway's own voiding and no sign of a forged answer;
+- then the checks of the nonce's kind and its acceptance (`KINDS`): this module's own are `read`, Mark read, and
+  `done`, Done for now.
+
+Every refusal carries `notified` beside its error: false before H5, where nothing was consumed and nothing is sent;
+true from H5 on, where the nonce is spent whatever follows and the gateway itself queues the refusal's line under
+the tag (`refusal_line`, `Notifier.send_line`), so that the answer automation adds none. A second delivery of a tap,
+`nonce_used`, is refused in silence: its first use said what there was to say.
+
+A refusal for the secret, the host or the user raises `ha-refused` (`Notifier.refused`, C7.4), and one for the
+secret or the host counts toward the breaker (`Switches.note_ha_refusal`, C7.7). A call with a wrong secret is
+logged, by its code and its listener alone, and not audited; every other call is one `ha-answer` record, taken,
+refused or failed by a fault of the gateway's own (`_record`, C7.7). Nothing here logs or stores a nonce, the secret or its hash, or any text of the call.
+
+An accepted tap is kept under the pseudo device `ha` (`receipts.HA_DEVICE`, C7.7): a row of `answers` with no hold
+and no signature, since the answer is not held and no device signed it. Mark read and Done for now type nothing:
+they take the kill switch and the breaker alone, the item as the app's own calls judge it, and no rate.
+"""
+import hashlib
+import hmac
+import re
+import sqlite3
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+from aiohttp import web
+
+from agent_inbox.api import chats, writes
+from agent_inbox.api.app import json_body, json_response, listener_of
+from agent_inbox.audit import append_audit, audit_body
+from agent_inbox.context import Context
+from agent_inbox.ids import new_uuid
+from agent_inbox.logrule import log_event
+from agent_inbox.notify import nonces
+from agent_inbox.notify.policy import NO_LINE
+from agent_inbox.receipts import HA_DEVICE, new_receipt
+from agent_inbox.store import get_item, txn
+from agent_inbox.vocab import GatewayError
+
+SECRET_HEADER = "X-Agent-Inbox-Secret"  # C7.3: the header that carries Home Assistant's secret
+# C7.3's pattern of an action the answer automation posts, its tag, its choice and its nonce captured: Later is no
+# part of it, since the automation drops it. Used with `fullmatch`.
+ACTION = re.compile(r"AINBOX:([0-9a-f]{16}):([1-9][0-9]?|[A-Z]|reply|read|done):([A-Za-z0-9_-]{22})")
+
+_USER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")  # C7.6's form of a Home Assistant user id: what a record may keep of one
+# C7.3's body: its seven keys, each of which it must hold, and those of them that are text or null.
+_KEYS = ("v", "action", "reply_text", "action_data", "user_id", "source_device_id", "source_device_name")
+_TEXT_OR_NULL = ("reply_text", "user_id", "source_device_id", "source_device_name")
+_PAUSED = ("writes_disabled", "breaker_tripped", "router_drift")  # C7.3: writes paused, each a 503
+
+# By a nonce's kind (C7.5), the checks of a tap of its button and the tap's acceptance (C7.3), once H6 has passed:
+# given the context, the item as H6 read it, the consumed nonce's row and `{"via", "reply_text", "user_id"}`, the
+# via `iphone` or `watch`, each returns the `answer_id` it made or raises its refusal. Nothing awaits between H6's
+# read and the call. A kind with no entry is refused `not_answerable`.
+KINDS: dict[str, Callable[[Context, dict, sqlite3.Row, dict], Awaitable[str]]] = {}
+
+
+@dataclass
+class _Call:
+    """What one call's `ha-answer` record keeps of it (C7.7), each None until the check that reads it has: the
+    offered user id, at H3 and only in C7.6's form; the action's tag and choice, its nonce's hash and the via, at
+    H4. And whether the call reached H5, from where its nonce is spent and its refusal's line the gateway's."""
+    ha_user_id: str | None = None
+    tag: str | None = None
+    choice: str | None = None
+    nonce_sha256: str | None = None
+    via: str | None = None
+    at_nonce: bool = False
+
+
+def routes(ctx: Context) -> list[web.RouteDef]:
+    """Home Assistant's calls, which pass the caps and no signature check (`api.app`)."""
+    async def answer(request: web.Request) -> web.Response:
+        return await _answer(ctx, request)
+
+    return [web.post("/v1/ha/answer", answer)]
+
+
+def refusal_line(err: GatewayError) -> tuple[str, dict] | None:
+    """The line that a refusal from H5 on sends under the tag (C7.3's table, C11.5), as `Notifier.send_line` takes
+    it, its code and its arguments; None for `nonce_used`, a second delivery, which sends none. `item_changed` is
+    `changed`; `already_answered` the winner's line, `resolved`, or `not_sent` where it names no winner; writes
+    paused, by the kill switch, the breaker or the copy's drift, `paused`; and any other refusal `not_sent`."""
+    if err.code == "nonce_used":
+        return None
+    if err.code == "item_changed":
+        return "changed", {}
+    if err.code == "already_answered" and err.extra.get("winner"):
+        return "resolved", {"winner": err.extra["winner"]}
+    if err.code in _PAUSED:
+        return "paused", {}
+    return "not_sent", {}
+
+
+def check_secret(ctx: Context, request: web.Request, now: float, *, strikes: bool) -> None:
+    """H1: the call carries exactly one secret header, and the SHA-256 of its value, as sent, is the hash that
+    gateway.toml keeps, compared in constant time (C7.3); else `ha_secret`. The refusal is logged by its code and
+    its listener alone, raises `ha-refused` with `secret`, and, with `strikes`, the answer intake's, counts toward
+    the breaker. The value and its hash go nowhere."""
+    offered = request.headers.getall(SECRET_HEADER, ())
+    digest = hashlib.sha256(offered[0].encode("utf-8", "surrogateescape")).hexdigest() if len(offered) == 1 else ""
+    if hmac.compare_digest(digest, ctx.cfg.ha.secret_sha256):
+        return
+    log_event("ha.refused", code="ha_secret", listener=listener_of(request))
+    _forged(ctx, "secret", now, strikes)
+    raise GatewayError("ha_secret")
+
+
+def check_source(ctx: Context, request: web.Request, now: float, *, strikes: bool) -> None:
+    """H2: the peer's address is Home Assistant's, `ha_host` (C7.6); else `ha_source`, which raises `ha-refused`
+    with `host` and, with `strikes`, counts toward the breaker."""
+    if request.remote == ctx.cfg.ha.host:
+        return
+    _forged(ctx, "host", now, strikes)
+    raise GatewayError("ha_source")
+
+
+def _forged(ctx: Context, word: str, now: float, strikes: bool) -> None:
+    """A call refused for its secret or its source: `ha-refused` with `word`, and with `strikes` one count toward
+    the breaker, whose third within 600 s trips it (C7.7)."""
+    ctx.notifier.refused(word, now)
+    if strikes:
+        ctx.switches.note_ha_refusal(now)
+
+
+async def _answer(ctx: Context, request: web.Request) -> web.Response:
+    """`POST /v1/ha/answer`: C7.3's checks in their order, and the 202 of an accepted tap, `status`, the
+    `answer_id` and `notified` false. A refusal for the secret is raised as it is, with `notified` false. Any other
+    is first recorded, `ha-answer` with its code as the verdict (`_record`); then, from H5 on, its line is queued
+    under the tag, in a transaction of its own, for the notifier's next step to post; and it is raised with
+    `notified`, true from H5 on. A fault of the gateway's own is recorded too, by the code of the 500 it is answered
+    with, `internal`, and raised as it is: that answer carries no `notified` and the gateway sends no line, so the
+    answer automation says that hera did not answer."""
+    now = ctx.clock.now()
+    try:
+        check_secret(ctx, request, now, strikes=True)
+    except GatewayError as err:
+        raise _with_notified(err, False) from None
+    call = _Call()
+    try:
+        answer_id = await _checked(ctx, request, call, now)
+    except GatewayError as err:
+        _record(ctx, call, err.code, now)
+        line = refusal_line(err) if call.at_nonce else None
+        if line is not None:
+            code, args = line
+            ctx.notifier.send_line(call.tag, code, now, **args)
+        raise _with_notified(err, call.at_nonce) from None
+    except Exception:
+        _record(ctx, call, "internal", now)
+        raise
+    return json_response({"status": "accepted", "answer_id": answer_id, "notified": False}, 202)
+
+
+async def _checked(ctx: Context, request: web.Request, call: _Call, now: float) -> str:
+    """The checks from H2 on, in C7.3's order, and the tap's acceptance by its nonce's kind: the `answer_id`. `call`
+    takes what each check reads as it passes, for the record. Nothing awaits before the kind's own checks."""
+    cfg, db = ctx.cfg.ha, ctx.db
+    check_source(ctx, request, now, strikes=True)
+    body = _body(request)
+    user_id = body["user_id"]
+    call.ha_user_id = user_id if user_id is not None and _USER_ID.fullmatch(user_id) else None
+    if user_id != cfg.user_id:  # H3: one that no user's device fired, null, among them
+        ctx.notifier.refused("user", now)
+        raise GatewayError("ha_user")
+    if not ctx.notifier.on():
+        raise GatewayError("ha_device")
+    action = ACTION.fullmatch(body["action"])  # H4
+    if action is None:
+        raise GatewayError("ha_action")
+    tag, choice, nonce = action.groups()
+    via = "watch" if cfg.watch_id and body["source_device_id"] == cfg.watch_id else "iphone"
+    call.tag, call.choice, call.nonce_sha256, call.via = tag, choice, nonces.hash_of(nonce), via
+    its_tag = None if body["action_data"] is None else body["action_data"].get("tag")  # null holds no tag (C0.2)
+    if its_tag is not None and its_tag != tag:
+        raise GatewayError("ha_action")
+    named = db.execute("SELECT id FROM items WHERE tag = ?", (tag,)).fetchone()
+    if named is None:
+        raise GatewayError("unknown_tag")
+    call.at_nonce = True
+    row = nonces.consume(db, nonce, tag, choice, now)  # H5
+    item = get_item(db, named["id"])
+    if item["display_digest"] != row["display_digest"]:  # H6
+        raise GatewayError("item_changed")
+    accept = KINDS.get(row["kind"])
+    if accept is None:
+        raise GatewayError("not_answerable")
+    return await accept(ctx, item, row, {"via": via, "reply_text": body["reply_text"], "user_id": user_id})
+
+
+def _body(request: web.Request) -> dict:
+    """C7.3's body: a JSON object that holds each of its seven keys, `v` the integer 1, `action` text, `reply_text`,
+    `user_id` and the two source fields text or null, and `action_data` an object or null; anything else is
+    `malformed`. A key it does not know is ignored (C0.2)."""
+    body = json_body(request)
+    if not (all(key in body for key in _KEYS)
+            and type(body["v"]) is int and body["v"] == 1  # `true` is no 1
+            and isinstance(body["action"], str)
+            and all(body[key] is None or isinstance(body[key], str) for key in _TEXT_OR_NULL)
+            and (body["action_data"] is None or isinstance(body["action_data"], dict))):
+        raise GatewayError("malformed")
+    return body
+
+
+def _with_notified(err: GatewayError, notified: bool) -> GatewayError:
+    """`err` as the intake answers it: the same refusal with `notified` beside its error (C7.3)."""
+    return GatewayError(err.code, {**err.extra, "notified": notified}, err.retry_after_s, **err.args_)
+
+
+def _record(ctx: Context, call: _Call, verdict: str, now: float, answer_id: str | None = None) -> None:
+    """The `ha-answer` record of one call that carried the right secret (C7.7, §12.9), in the caller's transaction
+    where there is one: the pseudo device, the `answer_id`, None for a refusal, the iPhone's id, what `call` holds,
+    and `verdict`, `accepted` or the refusal's code. Ids, a key, a hash and codes: no text of the call."""
+    append_audit(ctx.db, audit_body("ha-answer", now, device_id=HA_DEVICE, answer_id=answer_id,
+                                    iphone=ctx.cfg.ha.iphone, tag=call.tag, choice=call.choice,
+                                    nonce_sha256=call.nonce_sha256, ha_user_id=call.ha_user_id, via=call.via,
+                                    verdict=verdict), now)
+
+
+# Mark read and Done for now (C7.3's `read` and `done`).
+
+async def _read(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> str:
+    """A tap of Mark read: the kill switch and the breaker, then the item as the app's Mark read judges it
+    (`writes._markable`), one held, claimed or decided `already_answered`. Accepted, in one transaction and at once,
+    since nothing is held: the item marked read with the reason `read` (`writes._mark_read`), and what every close
+    by a card leaves (`_closed_by_card`). The event streams are told."""
+    now = ctx.clock.now()
+    ctx.switches.check_writes(now)
+    writes._markable(ctx.db, item, True, now)
+    with txn(ctx.db):
+        writes._mark_read(ctx, item, HA_DEVICE, now, noise=False)
+        answer_id = _closed_by_card(ctx, "read", item["id"], nonce, given, now)
+    ctx.bus.notify()
+    return answer_id
+
+
+async def _done(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> str:
+    """A tap of Done for now: the kill switch and the breaker, then the chat as the app's Done for now judges it
+    (`chats._chat`): `not_found` for an item that is no chat, and for one out of the unread stream, held or being
+    sent among them, `already_answered` with the winner (`chats._chat_taken`). Accepted, in one transaction and at
+    once: the chat closed `done_for_now` (`chats.close_done`), and what every close by a card leaves
+    (`_closed_by_card`). The event streams are told."""
+    now = ctx.clock.now()
+    ctx.switches.check_writes(now)
+    chat = chats._chat(ctx, item["id"])
+    if chat is None:
+        raise GatewayError("not_found")
+    if chat["stream"] is None:
+        raise chats._chat_taken(ctx, chat, now)
+    with txn(ctx.db):
+        chats.close_done(ctx, chat, now)
+        answer_id = _closed_by_card(ctx, "done", chat["id"], nonce, given, now)
+    ctx.bus.notify()
+    return answer_id
+
+
+def _closed_by_card(ctx: Context, op: str, item_id: str, nonce: sqlite3.Row, given: dict, now: float) -> str:
+    """In the caller's transaction, what a Mark read or a Done for now from a card leaves beside the item it closed,
+    and the new `answer_id`: its row of `answers` under the pseudo device (`writes.bind_write`), bound to the nonce,
+    with no hold and no signature, `applied` from the start, and in its payload the via, the nonce's hash, the user
+    id and `lined` `none`, since its outcome sends no line (C7.9); the item's other nonces void, since it has closed
+    (C7.5); its close stamped as dealt with (`ha_arrivals.closed_at`), so that the withdrawal sends nothing for an
+    item closed by its own notification (`policy.closed_by_own`); and the accepted `ha-answer` record."""
+    db = ctx.db
+    answer_id = new_uuid()
+    payload = {"via": given["via"], "nonce_sha256": nonce["hash"], "ha_user_id": given["user_id"], "lined": NO_LINE}
+    writes.bind_write(db, HA_DEVICE, answer_id, op, item_id,
+                      writes.binding_sha256(HA_DEVICE, item_id, nonce["choice"], nonce["hash"]), None,
+                      new_receipt("applied", None, None, now), payload, None, now)
+    nonces.void_item(db, item_id)
+    db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item_id))
+    taken = _Call(ha_user_id=given["user_id"], tag=nonce["tag"], choice=nonce["choice"], nonce_sha256=nonce["hash"],
+                  via=given["via"])
+    _record(ctx, taken, "accepted", now, answer_id)
+    return answer_id
+
+
+KINDS["read"] = _read
+KINDS["done"] = _done

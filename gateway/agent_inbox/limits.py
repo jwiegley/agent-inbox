@@ -32,7 +32,8 @@ PANE_GAP_PER_MINUTE = 60  # C3.2: a device's pane reads one a second, a bucket t
 IN_FLIGHT_RETRY_S = 1  # the `retry_after_s` of a pane read refused while the device's capture is in flight
 BREAKER_MINUTE_MAX = 30  # typed operations across devices within 60 s; one more trips the breaker
 BREAKER_HOUR_MAX = 300  # and within 3,600 s
-STRIKES, STRIKES_WITHIN_S = 3, 600  # roster failures, or digest mismatches, that trip it
+# Roster failures, digest mismatches, or answers from a notification refused for the secret or the source, that trip it
+STRIKES, STRIKES_WITHIN_S = 3, 600
 REFUSALS, REFUSALS_WITHIN_S = 3, 600  # the router's refusals for one session that pause answers to it
 TARGET_PAUSE_S = 600  # for this long from the refusal that made them three
 PATHS = ("router", "discussion", "conductor")  # C10.1's write paths, in its order
@@ -147,6 +148,7 @@ class Switches:
         self._hour = _Latest(BREAKER_HOUR_MAX + 1, 3600)
         self._roster = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._digest = _Latest(STRIKES, STRIKES_WITHIN_S)
+        self._ha = _Latest(STRIKES, STRIKES_WITHIN_S)
         # One entry for each session the router has refused an answer to since the gateway started: refusals are
         # rare (a question that changed in the pane), so the tables stay small.
         self._refusals: dict[str, _Latest] = {}
@@ -208,9 +210,16 @@ class Switches:
         if self._digest.add(now):
             self._trip("digest", now)
 
+    def note_ha_refusal(self, now: float) -> None:
+        """Count a call of `/v1/ha/answer` refused for its secret or its source, `ha_secret` or `ha_source` (C7.7);
+        the third within 600 s trips the breaker, with the cause `ha-refused` (§13.9)."""
+        if self._ha.add(now):
+            self._trip("ha-refused", now)
+
     def breaker(self) -> dict:
         """C10.1's `writes.breaker`, as `meta.breaker` keeps it: `tripped`, `since`, the C0.3 time of the trip, and
-        `cause`, `rate-minute`, `rate-hour`, `roster` or `digest`, the two null while it is not tripped."""
+        `cause`, `rate-minute`, `rate-hour`, `roster`, `digest` or `ha-refused`, the two null while it is not
+        tripped."""
         value = meta_get(self.db, "breaker")
         return dict(UNTRIPPED) if value is None else json.loads(value)
 
@@ -229,7 +238,7 @@ class Switches:
             meta_set(self.db, "breaker", _json(UNTRIPPED))
             append_audit(self.db, audit_body("breaker", now, request_sig=request_sig, tripped=False, by=by,
                                              verdict="accepted"), now)
-        for latest in (self._minute, self._hour, self._roster, self._digest):
+        for latest in (self._minute, self._hour, self._roster, self._digest, self._ha):
             latest.clear()
         return self.breaker()
 

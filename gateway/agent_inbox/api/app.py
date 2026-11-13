@@ -5,21 +5,26 @@ Every request passes three middlewares, outermost first, and the first refusal e
 - errors: a refusal (`GatewayError`) becomes C0.6's body; a request that no route takes is `not_found`; any other
   exception is logged by its class name alone and answered 500 `internal`, so nothing of the fault reaches the client
   or the log;
-- caps, before authentication (§12.7 check 0, C3.1): the request line and headers at most 8 KiB, the body at most
-  64 KiB, 4 KiB for a pairing (`too_large`); the requests of each source address, at most PRE_AUTH_IN_FLIGHT of them
-  with a body still being read (`rate_limited`); `/v1/ha/*`, slice 2's Home Assistant calls, `not_found` on both
-  listeners for now (CC-1); and the body read within PRE_AUTH_READ_S, or the connection closed with no answer, as
+- caps, before authentication (§12.7 checks 0 and H0, C3.1): the request line and headers at most 8 KiB, the body at
+  most 64 KiB, 4 KiB for a pairing (`too_large`); the requests of each source address, at most PRE_AUTH_IN_FLIGHT of
+  them with a body still being read (`rate_limited`); `/v1/ha/*`, Home Assistant's calls, `not_found` before the
+  body is read while gateway.toml holds no configuration for the notifier, and through any listener but the LAN's
+  (CC-1; C7.3, C7.6); and the body read within PRE_AUTH_READ_S, or the connection closed with no answer, as
   aiohttp closes one whose head has not come whole within as long of its opening or of its last response (M38 of
-  the whole-branch review, ruled by the coordinator);
+  the whole-branch review, ruled by the coordinator). While there is such a configuration, a cap's own refusal of
+  `/v1/ha/answer` carries `"notified": false` beside its error, as every refusal of the intake does (C7.3);
 - authentication, in C4.3's order (checks 1 and 2): the signature headers' grammar, `created`, the key and the state
   of its device, the key's type for the call (CC-26), the body's digest, the signature, and last the nonce, so that
-  only a verified request takes a place in the nonce cache.
+  only a verified request takes a place in the nonce cache. A call of `/v1/ha/*` that the caps let through carries
+  no signature and passes unsigned: Home Assistant holds no key of the app's, and its calls are authenticated by
+  their handler, by the secret's hash and the source address (`api.ha`, H1 and H2).
 
 A handler then finds the key id that signed (`KEYID`), its device as C6.5 shows it (`DEVICE`, None for a pairing's
 `pair:` key) and the three signature headers whole (`SIG_HEADERS`), and parses the body with `json_body`. Requests
 keep these under `web.RequestKey`s, since aiohttp warns of a plain string key. A handler that writes passes
 `request_sig(request)` to the call that records the write, so that its audit record keeps the request's signature
-(design §12.9), and records a refusal of its own through `_refusal_recorded`, which every group of calls shares.
+(design §12.9), and records a refusal of its own through `_refusal_recorded`, which every group of calls shares. A
+handler of `/v1/ha/*` finds none of the three keys, only the body (`BODY`).
 """
 import asyncio
 import collections
@@ -89,7 +94,7 @@ _dumps = partial(json.dumps, ensure_ascii=False, allow_nan=False)
 def build_app(ctx: Context) -> web.Application:
     """The gateway's app over `ctx`: the three middlewares and every group of calls (C3)."""
     # Each group of calls imports this module's helpers, so it comes in here.
-    from agent_inbox.api import builds, chats, reads, roster, router, writes
+    from agent_inbox.api import builds, chats, ha, reads, roster, router, writes
     app = web.Application(middlewares=[_errors(ctx), _caps(ctx), _authenticate(ctx)],
                           handler_args={"keepalive_timeout": PRE_AUTH_READ_S})
     app[CTX] = ctx
@@ -100,6 +105,7 @@ def build_app(ctx: Context) -> web.Application:
     app.add_routes(reads.routes(ctx))
     app.add_routes(writes.routes(ctx))
     app.add_routes(chats.routes(ctx))
+    app.add_routes(ha.routes(ctx))
     return app
 
 
@@ -321,24 +327,27 @@ def _caps(ctx: Context):
     async def caps(request: web.Request, handler: Handler) -> web.StreamResponse:
         """The head's size and a stated length first, so that nothing is read of a request too large already; then
         the address's requests in flight, whose bodies are being read, and its rate, each `rate_limited`, the first
-        spending no request of the rate; then `/v1/ha/*`; then the body, read only up to its cap, since one sent in
+        spending no request of the rate; then `/v1/ha/*`, `not_found` with no configuration for the notifier or
+        through a listener other than the LAN's (CC-1); then the body, read only up to its cap, since one sent in
         chunks states no length, and within PRE_AUTH_READ_S, or the connection is closed with no answer: a body that
-        trickles is an attack or a network gone, and there is nothing to tell either."""
+        trickles is an attack or a network gone, and there is nothing to tell either. A size's or a rate's refusal
+        of the answer intake carries `beside` (`_beside_caps`)."""
         cap = PAIR_BODY_MAX if ROUTE_KEYS.get(_call_of(request)) == "pair" else BODY_MAX
+        beside = _beside_caps(ctx, request)
         if _head_size(request) > HEADERS_MAX or (request.content_length or 0) > cap:
-            raise GatewayError("too_large")
+            raise GatewayError("too_large", beside)
         address, in_flight = request.remote or "", request.app[IN_FLIGHT]
         if in_flight[address] >= PRE_AUTH_IN_FLIGHT:
-            raise GatewayError("rate_limited", retry_after_s=1, n=1)  # a body read ends within PRE_AUTH_READ_S
+            raise GatewayError("rate_limited", beside, retry_after_s=1, n=1)  # a body read ends in PRE_AUTH_READ_S
         if not ctx.addresses.take(address, ctx.clock.now()):
             wait = math.ceil(60 / ctx.addresses.per_minute)  # at most this long until the address earns a request
-            raise GatewayError("rate_limited", retry_after_s=wait, n=wait)
-        if request.rel_url.path.startswith("/v1/ha/"):
+            raise GatewayError("rate_limited", beside, retry_after_s=wait, n=wait)
+        if _ha_call(request) and (ctx.cfg.ha is None or listener_of(request) != "lan"):
             raise GatewayError("not_found")
         in_flight[address] += 1
         try:
             async with asyncio.timeout(PRE_AUTH_READ_S):
-                request[BODY] = await _read_body(request, cap)
+                request[BODY] = await _read_body(request, cap, beside)
         except TimeoutError:
             if request.transport is not None:
                 request.transport.close()
@@ -354,6 +363,8 @@ def _caps(ctx: Context):
 def _authenticate(ctx: Context):
     @web.middleware
     async def authenticate(request: web.Request, handler: Handler) -> web.StreamResponse:
+        if _ha_call(request):  # Home Assistant's, which the caps let through: its handler authenticates it (H1, H2)
+            return await handler(request)
         sig = parse_sig_headers(request.headers)  # unchanged, so that a repeated header reaches its check
         now = ctx.clock.now()
         check_created(sig.created, now)
@@ -376,6 +387,22 @@ def _authenticate(ctx: Context):
         request[SIG_HEADERS] = {name: request.headers[header] for name, header in _SIG_HEADERS}
         return await handler(request)
     return authenticate
+
+
+def _ha_call(request: web.Request) -> bool:
+    """Whether the request is one of Home Assistant's calls, `/v1/ha/*` (C7.3, C7.4), by the call it makes
+    (`_call_of`): the canonical path of the route that takes it, so that no path, however it is spelt, passes
+    unsigned to a route of the app's; or its own path when no route takes it, which ends `not_found`."""
+    return _call_of(request)[1].startswith("/v1/ha/")
+
+
+def _beside_caps(ctx: Context, request: web.Request) -> dict | None:
+    """What goes beside the error of a cap's own refusal of the request, a 413 or a 429 (C7.3's last row):
+    `{"notified": False}` for the answer intake, `POST /v1/ha/answer`, while gateway.toml holds the notifier's
+    configuration, so that the answer automation reads that hera sent no line of its own; None for every other
+    call, a report among them (C7.4), and with no configuration, when there is no intake (C7.6)."""
+    intake = ctx.cfg.ha is not None and _call_of(request) == ("POST", "/v1/ha/answer")
+    return {"notified": False} if intake else None
 
 
 def _key(ctx: Context, keyid: str, takes: str) -> pairing.KeyRef:
@@ -433,14 +460,14 @@ def _head_size(request: web.Request) -> int:
     return len(line.encode("utf-8", "surrogatepass")) + fields + 2
 
 
-async def _read_body(request: web.Request, cap: int) -> bytes:
-    """The request's body, read to its end, or `too_large` as soon as it runs past `cap` bytes, whether or not it
-    gave its length."""
+async def _read_body(request: web.Request, cap: int, beside: dict | None = None) -> bytes:
+    """The request's body, read to its end, or `too_large`, with `beside` beside its error, as soon as it runs past
+    `cap` bytes, whether or not it gave its length."""
     body = bytearray()
     while chunk := await request.content.read(cap + 1 - len(body)):
         body += chunk
         if len(body) > cap:
-            raise GatewayError("too_large")
+            raise GatewayError("too_large", beside)
     return bytes(body)
 
 

@@ -364,16 +364,17 @@ def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str
 
 
 def bind_write(db: sqlite3.Connection, device_id: str, write_id: str, op: str, target: str, binding: str,
-               hold_id: str, receipt: dict, payload: dict, sig: dict, now: float) -> None:
+               hold_id: str | None, receipt: dict, payload: dict, sig: dict | None, now: float) -> None:
     """In the caller's transaction: the id `write_id` of `device_id`'s write `op` to `target`, an answer's or a
     message's, bound in `answers` (C3.1, CC-18), the one statement that binds one, for the answer call and the
     message call alike (M6 of the whole-branch review): its binding tuple's hash, its hold, its state, which is its
     `receipt`'s, what its applier carries (`payload`) and the request's signature, which a replay finds
-    (`replay_bound`)."""
+    (`replay_bound`). A write of the pseudo device `ha`, from a notification, is not held and no device signed it
+    (C7.7): its `hold_id` and its `sig` are None, each kept as SQL NULL; an app's write gives both."""
     db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
                "payload, signature, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                (device_id, write_id, op, target, binding, hold_id, receipt["state"], _json(receipt), _json(payload),
-                _json(sig), now))
+                None if sig is None else _json(sig), now))
 
 
 def replay_bound(ctx: Context, request: web.Request, bound: sqlite3.Row, op: str, binding: str, now: float,

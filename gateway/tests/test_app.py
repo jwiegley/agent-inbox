@@ -47,7 +47,7 @@ def test_auth_order_and_key_types(tmp_path, store):
     d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await c.post("/v1/ha/answer", data=b"{}")
+            r = await c.post("/v1/ha/answer", data=b"{}")  # with no configuration for the notifier (C7.6)
             assert r.status == 404 and (await r.json())["error"]["code"] == "not_found"
             r = await c.post("/v1/breaker/reset", data=b"{}")
             assert r.status == 401 and (await r.json())["error"]["code"] == "signature_missing"
@@ -184,15 +184,15 @@ def test_requests_per_address_are_limited_before_any_signature(tmp_path, store):
             r = await c.post("/v1/breaker/reset", data=b"{}")
             assert (r.status, (await r.json())["error"]) == (429, {
                 "code": "rate_limited", "reason": "Too many requests: wait 3 s.", "args": {"n": 3}, "retry_after_s": 3})
-            r = await c.post("/v1/ha/answer", data=b"{}")  # the limit comes before slice 2's paths too
-            assert await refused(r) == (429, "rate_limited")
+            r = await c.post("/v1/ha/answer", data=b"{}")  # the limit comes before Home Assistant's paths too
+            assert await refused(r) == (429, "rate_limited") and "notified" not in await r.json()
             r = await c.post("/v1/breaker/reset", data=b"x" * (64 * 1024 + 1))  # and after the size caps
             assert await refused(r) == (413, "too_large")
             ctx.clock.advance(3)
             assert await refused(await c.post("/v1/breaker/reset", data=b"{}")) == (401, "signature_missing")
     run(go())
 
-def test_home_assistants_calls_are_not_found_on_this_slices_listeners_even_when_signed(tmp_path, store):
+def test_home_assistants_calls_are_not_found_with_no_configuration_even_when_signed(tmp_path, store):
     ctx = app_ctx(tmp_path, store)
     d = enrol(ctx)
     async def go():
