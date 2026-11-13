@@ -519,8 +519,10 @@ public final class ChatModel {
     /// John's own edit of the composer, which its field writes through: the draft becomes `text`, and the edit is a key press
     /// in the app, a touch for presence and the idle clocks, since a key typed into a field reaches no responder of the
     /// window's (CC-16, §13.13). Text the app itself puts in the composer, the stored draft at `load()` and what the flow
-    /// puts back (`takeBack(text:line:)`), sets `draft` and is no key press: nobody need be there for it.
+    /// puts back (`takeBack(text:line:)`), sets `draft` and is no key press: nobody need be there for it. Nor is a write of
+    /// the text the composer holds already, as a field may write back what the app put there: it changes nothing.
     public func typed(_ text: String) {
+        guard text != draft else { return }
         draft = text
         keyed()
     }

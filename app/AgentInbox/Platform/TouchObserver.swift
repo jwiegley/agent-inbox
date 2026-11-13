@@ -83,15 +83,17 @@ final class TouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
 }
 
 extension Binding where Value == String {
-    /// This text for a field to write through: each write is John's own edit of the field, a key typed into it, which
-    /// reaches no responder of the window's, and so a key press in the app (`KeyActivity`, CC-16). Text the app itself
-    /// puts there sets the state behind it and is no key press.
+    /// This text for a field to write through: each write that changes it is John's own edit of the field, a key typed
+    /// into it, which reaches no responder of the window's, and so a key press in the app (`KeyActivity.wrote(_:over:)`,
+    /// CC-16). Text the app itself puts there sets the state behind it and is no key press, and neither is the field's
+    /// write of that same text back.
     @MainActor var notingKeys: Binding<String> {
         Binding(
             get: { wrappedValue },
             set: {
+                let held = wrappedValue
                 wrappedValue = $0
-                KeyActivity.noted()
+                KeyActivity.wrote($0, over: held)
             })
     }
 }

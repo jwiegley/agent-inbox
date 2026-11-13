@@ -88,6 +88,29 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(a.stream.filter == nil)
     }
 
+    /// A field's write is John's own edit, a key press, only when it changes the text (`KeyActivity.wrote(_:over:)`): a write
+    /// of the text the field holds already, as a field may echo what the app put there, restarts no clock, and a write that
+    /// changes it restarts the filter's as a key does (CC-16). Nothing waits between the making and the writes.
+    @Test func aFieldsWriteIsAKeyOnlyWhenItChangesTheText() throws {
+        let clock = TestClock()
+        let a = try InboxApp(platform: platform(fake { clock.now }, now: { clock.now }))
+        let filter = StreamFilter(kinds: [], host: "andoria-08", group: nil, steward: nil, topic: nil, riskyOnly: false)
+        a.stream.filter = filter
+        clock.advance(300)
+        KeyActivity.wrote("kept", over: "kept")
+        a.stream.expireFilter(now: clock.now.addingTimeInterval(299))
+        #expect(a.stream.filter != nil)
+        a.stream.expireFilter(now: clock.now.addingTimeInterval(300))
+        #expect(a.stream.filter == nil)                // 600 s after the filter was set: the unchanged write was no key
+        a.stream.filter = filter
+        clock.advance(300)
+        KeyActivity.wrote("kept, and more", over: "kept")
+        a.stream.expireFilter(now: clock.now.addingTimeInterval(599))
+        #expect(a.stream.filter != nil)                // the changed write was one
+        a.stream.expireFilter(now: clock.now.addingTimeInterval(600))
+        #expect(a.stream.filter == nil)
+    }
+
     /// A key restarts the filter's idle clock where a touch started it (§5.5): 600 s after the touch, with a key between, the
     /// filter stands, and it goes 600 s after the key.
     @Test func aKeyRestartsTheFiltersIdleClock() async throws {
@@ -111,8 +134,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
 
     /// John's own edit of a chat's composer is a key press, since a key typed into a field reaches no responder of the
     /// window's: it ends an idle purge and tells hera that John is here. Text the app itself puts in the composer is none:
-    /// the stored draft a load brings and what the flow puts back leave an idled Mac idled and tell hera nothing (CC-16,
-    /// §13.13).
+    /// the stored draft a load brings and what the flow puts back leave an idled Mac idled and tell hera nothing, and so does
+    /// the field's write of that same text back, which changes nothing (CC-16, §13.13).
     @Test func onlyJohnsOwnEditOfTheComposerIsAKey() async throws {
         let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
         let a = try await launched(platform(f, idlePurgeAfter: 600, now: { clock.now }, sleep: { _ in try await ticks.sleep() }))
@@ -129,6 +152,8 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         model.takeBack(text: "put back", line: nil)
         #expect(model.draft == "put back\nkept")
         #expect(!a.mayShowPositronText && bodies(f, to: "/v1/presence").isEmpty)
+        model.typed(model.draft)
+        #expect(model.draft == "put back\nkept" && !a.mayShowPositronText && bodies(f, to: "/v1/presence").isEmpty)
         model.typed("put back\nkept, and more")
         #expect(model.draft == "put back\nkept, and more" && a.mayShowPositronText)
         await a.background()
