@@ -7,7 +7,7 @@ from agent_inbox.store import (open_store, put_item, get_item, events_after, com
                                prune, meta_get, head_seq)
 import pytest
 from agent_inbox.clock import ts
-from agent_inbox.pairing import roster
+from agent_inbox.pairing import confirm_pairing, roster
 from tests.helpers import point_of
 from agent_inbox.model import blank_item, blank_message, snapshot
 from agent_inbox.store import (append_event, due_returns, get_messages, items_by_ids, meta_set, open_items,
@@ -28,7 +28,7 @@ def test_open_store_modes_and_wal(tmp_path):
         assert stat.S_IMODE((tmp_path / "s" / "inbox.sqlite3").stat().st_mode) == 0o600
         assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
         # Amended for the coordinator's rulings on Task 10d, on Task 29 (in 30c), on Tasks 32 to 34 (in 35c) and on
-        # Tasks 36 and 37 (in 40c): the schema is version 5.
+        # Tasks 36 and 37 (in 40c): the schema is version 5; amended for work/mac: version 6.
         # amended for work/mac: version 6 adds roster_guard
         assert meta_get(db, "schema_version") == "6" and head_seq(db) == 0
 
@@ -166,7 +166,7 @@ def columns(db):
 @pytest.mark.parametrize("ddl", [SCHEMA_V1, SCHEMA_V1_AMENDED], ids=["made before Task 10d", "made since"])
 def test_a_version_1_store_opens_as_version_2_with_the_rekey_columns_and_its_rows(tmp_path, ddl):
     # Amended for the coordinator's rulings on Task 29 (in 30c), on Tasks 32 to 34 (in 35c) and on Tasks 36 and 37 (in
-    # 40c): it opens at version 5, by way of versions 2, 3 and 4.
+    # 40c): it opens at version 5, by way of versions 2, 3 and 4; amended for work/mac: at version 6, by way of 5.
     assert SCHEMA_V1_AMENDED.count("roster_key BLOB);") == 1
     path = tmp_path / "inbox.sqlite3"
     with closing(sqlite3.connect(path)) as db, db:
@@ -424,10 +424,10 @@ def test_a_version_2_store_opens_as_version_3_with_the_holds_indexes_and_its_row
     with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
         made = (meta_get(new, "schema_version"), columns(new), indexes(new))
     # amended for the rulings on Tasks 32 to 34 (in 35c) and on Tasks 36 and 37 (in 40c): it opens at version 5, by
-    # way of versions 3 and 4
+    # way of versions 3 and 4; amended for work/mac: at version 6, by way of 5
     # amended for work/mac: version 6 adds roster_guard
     assert made[0] == "6" and [name for name, _ in made[2]] == ["holds_held_due", "holds_target"]
-    for _ in range(2):  # and opened again, at version 5 now, it is left as it is
+    for _ in range(2):  # and opened again, at version 6 now (amended for work/mac), it is left as it is
         with closing(open_store(path)) as db:
             assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
             assert [tuple(row) for row in db.execute("SELECT hold_id, state, due_at FROM holds")] == [
@@ -493,7 +493,7 @@ def test_a_version_2_store_gives_each_item_the_native_kind_of_version_3_and_chan
         events = events_after(db, 0, 100)
         kept = [tuple(row) for row in db.execute(ITEM_COLUMNS)]
     assert not any("kind" in item["native"] for item in before) and len(events) == len(items)
-    for _ in range(2):  # and opened again, at version 5 now (the rulings on Tasks 36 and 37, in 40c), left as it is
+    for _ in range(2):  # and opened again, at version 6 now (amended for work/mac), left as it is
         with closing(open_store(path)) as db:
             # amended for work/mac: version 6 adds roster_guard
             assert meta_get(db, "schema_version") == "6"
@@ -516,7 +516,7 @@ CREATE INDEX holds_target ON holds (target);
 
 def test_a_new_store_is_version_4_and_its_holds_and_sends_carry_the_new_columns_last(store):
     # Amended for the coordinator's rulings on Tasks 36 and 37 (in 40c): the store is version 5, whose own column
-    # follows version 4's in the sends.
+    # follows version 4's in the sends; amended for work/mac: version 6, whose own column follows in the devices.
     # amended for work/mac: version 6 adds roster_guard
     assert meta_get(store, "schema_version") == "6"
     for table, added in ADDED_IN_4.items():
@@ -539,7 +539,7 @@ def test_a_version_3_store_opens_as_version_4_with_the_new_columns_and_its_rows(
         made = (meta_get(new, "schema_version"), columns(new), indexes(new))
     # amended for work/mac: version 6 adds roster_guard
     assert made[0] == "6"  # amended for the rulings on Tasks 36 and 37 (in 40c): by way of version 4
-    for _ in range(2):  # and opened again, at version 5 now, it is left as it is
+    for _ in range(2):  # and opened again, at version 6 now (amended for work/mac), it is left as it is
         with closing(open_store(path)) as db:
             assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
             assert [tuple(row) for row in db.execute("SELECT hold_id, state, note, prior_state FROM holds")] == [
@@ -774,7 +774,8 @@ def audit_indexes(db):
 
 
 def test_a_new_store_is_version_5_with_the_judged_build_the_sends_stamp_and_the_audits_op_index(store):
-    # amended for work/mac: version 6 adds roster_guard
+    # amended for work/mac: the name keeps version 5's introduction, and the assertions follow the current version, 6,
+    # which adds roster_guard
     assert meta_get(store, "schema_version") == "6"
     # amended for work/mac: version 6 adds roster_guard, last in the devices
     assert [row[1] for row in store.execute("PRAGMA table_info(devices)")][-3:] == ["build", "judged_build",
@@ -810,7 +811,7 @@ def test_a_version_4_store_opens_as_version_5_with_the_index_and_each_sends_own_
         assert (stamps["sent"], stamps["held"]) == (T0 + 9, T0)  # its own sent_at, else its hold's
         assert before <= stamps["gone"] <= after and before <= stamps["none"] <= after  # else the migration's time
         assert db.execute("SELECT judged_build FROM devices").fetchone()[0] is None  # judged at its next sync
-    with closing(open_store(path)) as db:  # opened again, at version 5 now, it is left as it is
+    with closing(open_store(path)) as db:  # opened again, at version 6 now (amended for work/mac), it is left as it is
         assert (meta_get(db, "schema_version"), columns(db), audit_indexes(db)) == made
         assert dict(db.execute("SELECT send_id, created_at FROM conductor_sends").fetchall()) == stamps
 
@@ -823,6 +824,9 @@ def test_a_version_5_store_opens_at_version_6_and_its_devices_read_as_biometry(t
         db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, roster_key, "
                    "created_at) VALUES (?, 'iPhone', 'ios', 'secure-enclave', 'active', '[]', ?, ?, ?)",
                    (DEVICE, point_of(1), point_of(2), T0))
+        # A rekey of the device that waits for the terminal across the upgrade: its code's row has no guard.
+        db.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey, used_at, device_id, comparison_code, "
+                   "roster_key) VALUES ('c0de', ?, ?, ?, ?, '239620', ?)", (T0 + 300, DEVICE, T0, DEVICE, point_of(3)))
         db.execute("ALTER TABLE devices DROP COLUMN roster_guard")
         db.execute("ALTER TABLE pair_codes DROP COLUMN roster_guard")
         meta_set(db, "schema_version", "5")
@@ -830,6 +834,15 @@ def test_a_version_5_store_opens_at_version_6_and_its_devices_read_as_biometry(t
         assert meta_get(db, "schema_version") == "6"
         assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(devices)")}
         assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(pair_codes)")}
+        assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
+        made = columns(db)
+        # The waiting rekey, its guard null, is confirmed as biometry, and the record names it so.
+        confirm_pairing(db, DEVICE, T0 + 1)
+        assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
+        confirmed = json.loads(db.execute("SELECT body FROM audit WHERE op = 'pair-confirm'").fetchone()[0])
+        assert confirmed["roster_guard"] == "biometry"
+    with closing(open_store(path)) as db:  # opened again, at version 6 now, it is left as it is
+        assert meta_get(db, "schema_version") == "6" and columns(db) == made
         assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
 
 

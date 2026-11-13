@@ -840,7 +840,7 @@ def test_a_history_read_waits_out_a_lock_held_on_the_store_as_the_stores_own_con
 
 def test_the_stores_read_only_opener_makes_no_store_and_writes_nothing(tmp_path):
     ctx = make_ctx(tmp_path)
-    with closing(open_ro(ctx.cfg.store_path)) as db:  # version 5 since the rulings on Tasks 36 and 37, in 40c
+    with closing(open_ro(ctx.cfg.store_path)) as db:  # version 6 (amended for work/mac)
         # amended for work/mac: version 6 adds roster_guard
         assert db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()["value"] == "6"
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
