@@ -237,6 +237,30 @@ final class DialogUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Open"].exists)
     }
 
+    // MARK: Send again (Task 11)
+
+    /// The prose chat's message under the restarted divider reads `Not sent: the session is working` and offers Send again,
+    /// which goes as a held write: the strip says `Message to ares-pipeline`, with its Undo (C3.4, §7.7). On an iPhone the chat
+    /// opens at its first unread message, the button under the pinned poll's panel, where XCTest still calls it hittable and
+    /// a tap answers the poll: the messages are dragged up until the button is above the poll's question, so that the tap
+    /// reaches the button.
+    func testSendAgainUnderTheRestartedDivider() {
+        app.row("chat:0a1b2c3d-1794000000").tap()
+        XCTAssertTrue(app.staticTexts["Session restarted 14:10: new conversation"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["Not sent: the session is working"].waitForExistence(timeout: 60))
+        let sendAgain = app.buttons["Send again"], question = app.staticTexts["item-question"]
+        XCTAssertTrue(sendAgain.waitForExistence(timeout: 60) && question.waitForExistence(timeout: 60))
+        let messages = app.scrollViews.firstMatch
+        for _ in 0..<3 where sendAgain.frame.maxY >= question.frame.minY {
+            messages.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+                .press(forDuration: 0.1, thenDragTo: messages.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)))
+        }
+        XCTAssertLessThan(sendAgain.frame.maxY, question.frame.minY)
+        sendAgain.tap()
+        XCTAssertTrue(app.staticTexts["Message to ares-pipeline"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["Undo"].exists)
+    }
+
     /// Opens the poll and taps its Chat, Chat about this: the strip says it is held, with its Undo.
     private func chatAboutThePoll() {
         app.row("qna:2b3b5c56de32").tap()

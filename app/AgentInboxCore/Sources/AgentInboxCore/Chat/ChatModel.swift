@@ -399,10 +399,14 @@ public final class ChatModel {
     }
 
     /// Asks hera to send John's held message `messageId` again, Send again under a message whose `delivery.resend` is true
-    /// (§7.7), with a new lowercase `resend_id` and the flow's `hold_ms`. hera decides whether it may go: in slice 1 it refuses
-    /// with `Session restarted: answer in the pane.`, which shows as it stands. Its 202 puts `Message to {title} · Undo` on
-    /// the strip. While hera cannot be reached, or when no answer comes, the offline line shows, as the connection's line,
-    /// until a fetch succeeds or a sync comes (ruling on the chat's lines, Task 25b).
+    /// (§7.7), with a new lowercase `resend_id` and the flow's `hold_ms` (C3.4, CC-20). hera decides whether it may go. Accepted,
+    /// it is a held write, op `resend`: hera stores John's new message under `resend_id` with the original's text, `in_hold`,
+    /// turns the original's `resend` false, and after the hold sends the text by the direct route to the session's current
+    /// conversation; the syncs bring both messages. Its 202 puts `Message to {title} · Undo` on the strip, whose Undo puts
+    /// nothing in the composer: the text never left the chat, and hera offers Send again on the original once more. A refusal
+    /// shows its `error.reason` as it stands: `Nothing to send again.` (`resend_unavailable`), `Not sent: the session is no
+    /// longer listed.` (`resend_needs_pane`), and the rest. While hera cannot be reached, or when no answer comes, the offline
+    /// line shows, as the connection's line, until a fetch succeeds or a sync comes (ruling on the chat's lines, Task 25b).
     public func resend(_ messageId: String) async {
         clearLines()
         if case .offline = flow.connection {
