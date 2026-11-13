@@ -109,6 +109,24 @@ import AgentInboxFixtures
             #expect(await !roster.resetBreaker() && roster.line == line)
         }
     }
+    /// A Mac whose Watch changed and that can now make its `roster` key under the login password alone rekeys under it: the
+    /// pair body declares it, and the store saves it.
+    @Test func aMacsRekeyDeclaresAndSavesTheGuardItsNewKeyIsMadeUnder() async throws {
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: RecordingGuards([.userPresence]),
+                         companionState: { Data([8]) })
+        try f.app.store.setMeta(.pairing, Pairing(gateway: "hera", env: .dev, lan: HostPort(host: "127.0.0.1", port: 7445),
+            wg: HostPort(host: "127.0.0.1", port: 7445), pin: pin, deviceId: "7c1e2b9a40d3", name: "Mac", keysEnrolled: true))
+        try f.app.store.setMeta(.rosterGuard, RosterGuard.companion)
+        try f.app.store.setMeta(.faceIDState, Data([7]))
+        await f.app.launched()
+        #expect(f.app.alarms.map(\.text) == [Lines.appleWatchChanged])
+        await f.handle(URL(string: link("dev"))!)
+        let pair = try #require(fake.requests.last { $0.path == "/v1/pair" })
+        let body = try JSONSerialization.jsonObject(with: pair.body) as! [String: Any]
+        #expect(body["rekey"] as? String == "7c1e2b9a40d3" && body["roster_guard"] as? String == "user-presence")
+        #expect(try f.app.store.meta(.rosterGuard, as: RosterGuard.self) == .userPresence)
+    }
     @Test func aPairingWithAnotherGatewayKeepsItsGuardThroughTheWipe() async throws {
         let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
         let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: GuardedSoftware(rosterGuard: .companion),

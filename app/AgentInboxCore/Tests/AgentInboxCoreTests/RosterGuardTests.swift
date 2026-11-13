@@ -1,5 +1,6 @@
 import Foundation
 import LocalAuthentication
+import Synchronization
 import Testing
 @testable import AgentInboxCore
 
@@ -29,6 +30,24 @@ import Testing
         // Read back by a factory of another guard, the kept key keeps its own.
         #expect(try KeyRing(store: store, factory: GuardedSoftware(rosterGuard: .userPresence)).current().rosterGuard == .companion)
         #expect(try KeyRing(store: store, factory: GuardedSoftware(rosterGuard: .userPresence)).keysForPairing(enrolledBefore: true).rosterGuard == .userPresence)
+    }
+    /// Each `roster` key is made under the guard the factory gave when it was made, read once for it, and the ring records
+    /// and declares that guard: for the first key, a later pairing's staged key once committed and read back by a fresh ring,
+    /// and a rekey's.
+    @Test func eachRosterKeyIsMadeUnderTheGuardTheRingRecordsAndDeclares() throws {
+        let store = MemorySecretStore()
+        let factory = RecordingGuards([.companion, .userPresence, .biometry])
+        let ring = KeyRing(store: store, factory: factory)
+        #expect(try ring.current().rosterGuard == .companion)
+        #expect(factory.made == [.companion] && factory.reads == 1)
+        #expect(try ring.keysForPairing(enrolledBefore: true).rosterGuard == .userPresence)
+        #expect(factory.made == [.companion, .userPresence] && factory.reads == 2)
+        try ring.commitPairing()
+        #expect(try KeyRing(store: store, factory: factory).current().rosterGuard == .userPresence)
+        #expect(factory.reads == 2)                                     // a key read back asks for no guard
+        #expect(try ring.keysForRekey().rosterGuard == .biometry)
+        #expect(factory.made == [.companion, .userPresence, .biometry] && factory.reads == 3)
+        #expect(try KeyRing(store: store, factory: factory).current().rosterGuard == .biometry)
     }
     @Test func aSlotKeptBeforeTheGuardReadsAsBiometry() throws {
         let store = MemorySecretStore()
@@ -82,6 +101,28 @@ import Testing
         #endif
         print("roster-guard-probe chosen=\(chosen.rawValue)")
     }
+}
+
+/// Software keys whose factory gives each guard of `guards` in turn, the last for ever, and records the guard each `roster`
+/// key was made under, so that what the ring records and declares can be checked against it.
+final class RecordingGuards: KeyFactory, Sendable {
+    private let state: Mutex<(guards: [RosterGuard], reads: Int, made: [RosterGuard])>
+    init(_ guards: [RosterGuard]) { state = Mutex((guards, 0, [])) }
+    var reads: Int { state.withLock { $0.reads } }
+    var made: [RosterGuard] { state.withLock { $0.made } }
+    var storage: KeyStorageKind { .software }
+    var rosterGuard: RosterGuard {
+        state.withLock { s in
+            defer { s.reads += 1 }
+            return s.guards[min(s.reads, s.guards.count - 1)]
+        }
+    }
+    func make(_ slot: KeySlot) throws -> (key: any SigningKey, persisted: Data) { try SoftwareKeyFactory().make(slot) }
+    func make(_ slot: KeySlot, rosterGuard: RosterGuard) throws -> (key: any SigningKey, persisted: Data) {
+        if slot == .roster { state.withLock { $0.made.append(rosterGuard) } }
+        return try make(slot)
+    }
+    func restore(_ slot: KeySlot, from persisted: Data) throws -> any SigningKey { try SoftwareKeyFactory().restore(slot, from: persisted) }
 }
 
 /// Software keys that say they carry `rosterGuard`, for the tests of a guard kept, declared and watched.
