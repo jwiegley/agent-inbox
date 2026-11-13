@@ -9,7 +9,7 @@ from agent_inbox.readers.catalog import parse_session
 from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.shape.chats import (prose_ask, quick_replies, delivery_of, shape_discussion_chat, shape_conductor_chat,
-                                     age_text)
+                                     shape_session_chat, age_text)
 
 FIX = Path(__file__).parent / "fixtures"
 TZ = "America/Los_Angeles"
@@ -373,12 +373,13 @@ def test_of_two_agent_messages_at_one_time_the_later_one_is_the_newest():
     assert (item["ask"], item["chat"]["quick_replies"]) == ("Shall I go on?", ["Yes", "No"])
 
 
+# Amended for phase 2A (C1.2): an escape that no route carries is disabled with `via` null.
 @pytest.mark.parametrize("state", ["new", "settled"])
 def test_a_chat_with_no_discussion_to_bind_needs_the_pane(state):
     item, messages = chat([dataclasses.replace(D, state=state)])
     assert (item["chat"]["binding"], item["chat"]["route"], item["fingerprint"]) == (None, "pane", None)  # C3.4: needs_pane
     assert item["marks"]["needs_pane"] == "Answer in the pane"
-    assert item["escapes"]["chat"] == {"enabled": False, "via": "discussion", "reason": "Needs the pane for now"}
+    assert item["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "Needs the pane for now"}
     assert [key for key, _ in messages] == ["disc:" + D.id] and messages[0][1]["binding"] == D.id
 
 
@@ -757,3 +758,56 @@ def test_a_catalogued_sessions_tool_outside_c1_2s_is_null():
     for tool, shown in (("claude", "claude"), ("codex", "codex"), ("pi", "pi"), ("gemini", None), ("shell", None),
                         (None, None)):
         assert chat(session=catalogued(0, tool=tool))[0]["asker"]["tool"] == shown
+
+
+# Phase 2A, Task 5a (the coordinator's ruling 1; C1.2's route rule): a chat with no discussion to bind takes the direct
+# route while the catalog lists its session, and the chat of any session that `POST /v1/chats` makes.
+
+def test_a_discussion_chat_without_a_binding_takes_the_direct_route_while_listed():
+    item, _ = chat([dataclasses.replace(D, state="new")], session=catalogued(0))
+    assert (item["chat"]["route"], item["chat"]["binding"], item["fingerprint"]) == ("conductor", None, None)
+    assert item["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+    assert item["marks"]["needs_pane"] is None
+    unlisted, _ = chat([dataclasses.replace(D, state="new")], session=None)
+    assert (unlisted["chat"]["route"], unlisted["escapes"]["chat"]["via"], unlisted["escapes"]["chat"]["enabled"]) == (
+        "pane", None, False)
+    bound, _ = chat(session=catalogued(0))  # an active binding goes first, listed or not
+    assert (bound["chat"]["route"], bound["chat"]["binding"], bound["escapes"]["chat"]["via"]) == (
+        "discussion", D.id, "discussion")
+
+
+def test_a_sessions_chat_on_the_direct_route():
+    worker = catalogued(0)
+    item = shape_session_chat(SESSION, worker, host="hera", route="conductor", binding=None, positron_hosts=())
+    assert tuple(item) == ITEM_KEYS
+    assert (item["id"], item["kind"], item["source"], item["state"], item["since"]) == (
+        "chat:" + SESSION, "chat", "conductor", "open", None)
+    assert item["asker"] == {"session_id": SESSION, "title": "ares-pipeline", "tool": "claude", "host": "hera",
+                             "group": "my-sessions", "conductor": None, "steward": None, "topic": None}
+    assert item["chat"] == {"session_id": SESSION, "route": "conductor", "binding": None, "turn": "john",
+                            "parked": False, "live_line": None, "quick_replies": [], "last_agent_at": None}
+    assert item["escapes"] == {"reply": None, "chat": {"enabled": True, "via": "conductor", "reason": None},
+                               "more": None, "drop": None}
+    assert (item["ask"], item["fingerprint"], item["native"]["discussion_ids"], item["marks"]["needs_pane"],
+            item["positron"]) == (None, None, [], None, False)
+
+
+def test_a_sessions_chat_by_its_discussion_on_a_remote_and_by_the_pane():
+    remote = dataclasses.replace(catalogued(0), host="andoria-08", remote="andoria-08", group="Positron")
+    bound = shape_session_chat(SESSION, remote, host="andoria-08", route="discussion", binding=D.id,
+                               positron_hosts=())
+    assert (bound["source"], bound["chat"]["route"], bound["chat"]["binding"], bound["asker"]["host"]) == (
+        "conductor", "discussion", D.id, "andoria-08")
+    assert bound["escapes"]["chat"] == {"enabled": True, "via": "discussion", "reason": None}
+    assert (bound["native"]["discussion_ids"], bound["positron"]) == ([D.id], True)
+    pane = shape_session_chat(SESSION, None, host="andoria-08", route="pane", binding=None, positron_hosts=())
+    assert (pane["asker"]["session_id"], pane["asker"]["host"], pane["chat"]["route"], pane["positron"]) == (
+        SESSION, "andoria-08", "pane", True)  # a session the catalog lacks counts as Positron
+    assert pane["escapes"]["chat"] == {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+    assert pane["marks"]["needs_pane"] == "Answer in the pane"
+    running = dataclasses.replace(catalogued(0), status="running", substate_detail="working " + SECRET)
+    shaped = shape_session_chat(SESSION, running, host="hera", route="conductor", binding=None,
+                                positron_hosts=("hera",))
+    assert (shaped["chat"]["live_line"], shaped["positron"]) == ("working " + MASKED, True)  # a Positron-only host
+    with pytest.raises(ValueError):
+        shape_session_chat("nope", None, host="hera", route="pane", binding=None, positron_hosts=())

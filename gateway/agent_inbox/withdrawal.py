@@ -9,7 +9,8 @@ are private methods of the engine, each named for its row of §4.8, given the sn
 
 1. `_router_left_pending`: a card whose router row has left `pending` (C8.1, C8.2).
 2. `_superseded_with_continuity`: a card asked again at its location keeps the place of the one it superseded (UX-15).
-3. `_question_gone`: a new pass that read a question's location cleanly and found no question there (§4.8).
+3. `_question_gone`: a new pass that read a question's location cleanly and found no question there (§4.8), and so a
+   prose question's chat, with no send of the gateway's to its session in flight (CC-9).
 4. `_steward_evidence`: a DECISIONS.md line that names a steward's q-id, its ledger row gone, or its topic closed.
 5. `_chat_evidence`: a human request the gateway did not send, and an agent's new message (§7.3).
 6. `_notices_clear`: a stall, an error or a stale steward STATUS that cleared, and a missed menu that left (§8.3).
@@ -26,11 +27,13 @@ import json
 import re
 import sqlite3
 import zlib
+from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.executors.router import call_age, row_winner, settle_from_row
+from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_of_row, call_age, row_winner,
+                                          settle_from_row)
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
@@ -39,6 +42,7 @@ from agent_inbox.readers.scanstate import PassResult, host_of, location_clean
 from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles, parse_receipt
 from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
+from agent_inbox.shape.chats import BINDABLE
 from agent_inbox.shape.risk import norm_label
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, get_item, items_by_ids, open_items, put_item,
@@ -82,6 +86,28 @@ class Withdrawal:
         self._chat_read_at: dict[str, float] = {}  # by chat id: when its session was last read
         self._new_cards: list[tuple[RouterRow, str]] = []  # rows registered as items of their own, until rule 5 ran
         self._new_agent_messages: set[str] = set()  # chats that took an agent's new message, until rule 5 ran
+        self._listed: frozenset[str] = frozenset()  # the sessions that the tick's catalog lists
+        self._bound_sessions: frozenset[str] = frozenset()  # those whose chat an active discussion binds, this tick
+
+    def _read_reach(self, snap: Snapshot) -> None:
+        """What a closed item's Chat can reach this tick (C1.2), read once from its snapshot: the sessions its catalog
+        lists, and those with a discussion in `opening` or `active`, the states in which a chat is bound
+        (`shape.chats.BINDABLE`), as the chat's own shaper and the calls read it; a discussion still `new` binds
+        nothing, and its session's Chat goes by the direct route. A discussion store that could not be read binds
+        none."""
+        self._listed = frozenset(snap.sessions)
+        discussions = () if snap.discussions is None else snap.discussions[0]
+        self._bound_sessions = frozenset(discussion.identity.get("session") for discussion in discussions
+                                         if discussion.state in BINDABLE)
+
+    def _bound(self, session_id: object) -> bool:
+        """Whether this tick's discussions bind the chat of `session_id`; false for no session."""
+        return session_id is not None and session_id in self._bound_sessions
+
+    def _reach(self, item: dict) -> dict:
+        """`lifecycle.close`'s reach for `item`, by this tick's catalog and bindings (`_read_reach`)."""
+        session_id = item["asker"]["session_id"]
+        return {"listed": session_id is not None and session_id in self._listed, "bound": self._bound(session_id)}
 
     async def _withdraw(self, snap: Snapshot) -> None:
         """The rules, in their order (§4.8); the cards that registration noted are done with once rule 5 has run."""
@@ -95,13 +121,15 @@ class Withdrawal:
         self._returns(snap)
 
     def _close(self, item: dict, state: str, code: str, now: float, winner: dict | None, *, variant: int = 0,
-               receipt: dict | None = None, decision: str | None = None, **args: object) -> dict:
-        """`item` in `state` for the reason `code` (`lifecycle.close`), written, and told to the listeners with `winner`
-        when it left `open`, `held` or `sending`. `receipt`, when one is given, is the receipt of the item's answer,
-        given it by the shared helpers (`receipts`) in the item's own transaction: on the answer's row of `answers`, as
-        the answer call's replay returns it (C3.1), and on the item while the item holds that answer, with `decision`,
-        when one is given, as the answer's `D-<n>`."""
-        closed = close(item, state, code, now, self.ctx.cfg.tz, variant=variant, **args)
+               receipt: dict | None = None, decision: str | None = None,
+               then: Callable[[dict], None] | None = None, **args: object) -> dict:
+        """`item` in `state` for the reason `code` (`lifecycle.close`, with this tick's reach, `_reach`), written, and
+        told to the listeners with `winner` when it left `open`, `held` or `sending`. `receipt`, when one is given, is
+        the receipt of the item's answer, given it by the shared helpers (`receipts`) in the item's own transaction: on
+        the answer's row of `answers`, as the answer call's replay returns it (C3.1), and on the item while the item
+        holds that answer, with `decision`, when one is given, as the answer's `D-<n>`. `then`, when given, is called
+        with the item as written, in the same transaction."""
+        closed = close(item, state, code, now, self.ctx.cfg.tz, variant=variant, reach=self._reach(item), **args)
         answer = item["answer"]
         with txn(self.ctx.db):
             if receipt is not None and answer is not None:
@@ -110,6 +138,8 @@ class Withdrawal:
                 if decision is not None and closed["answer"] is not None:
                     closed["answer"]["decision"] = decision
             written = self._store(closed, item, now)
+            if then is not None:
+                then(written)
         if item["state"] in _HEARD and state != item["state"]:
             self._tell(item["id"], winner)
         return written
@@ -150,12 +180,30 @@ class Withdrawal:
                 outcome = self._row_outcome(item, row, snap, timed)
                 if outcome is not None:
                     state, code, winner, variant, args, receipt = outcome
+                    then = self._chat_recorded(item, row, winner, snap.now) if state == "answered" else None
                     written.append(self._close(item, state, code, snap.now, winner, variant=variant, receipt=receipt,
-                                               **args))
+                                               then=then, **args))
             except Exception as error:  # one item that no rule can read is not the others'
                 log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
         self._row_first_seen = timed
         return written
+
+    def _chat_recorded(self, item: dict, row: RouterRow, winner: dict | None, now: float
+                       ) -> Callable[[dict], None] | None:
+        """For a held Chat of the item's own that its row settles `recorded`, what opens its session's chat on the
+        question in the close's transaction (`api.dialog.chat_recorded`, C3.3), with the baseline that its applier
+        kept with the write, and for a No, then chat the row's word on whether R8 typed John's text
+        (`executors.router.body_typed_of_row`), held uncertain when it cannot tell. None for any other answer, and
+        while this process's call of the router for it is in flight (`call_age`), whose applier opens the chat itself
+        once its call returns, by R8's own word."""
+        answer = item["answer"] or {}
+        if (answer.get("path") != "chat" or winner is None
+                or not holds_answer(item, winner.get("device_id"), winner.get("answer_id"))
+                or call_age(self.ctx, answer.get("device_id"), answer.get("answer_id")) is not None):
+            return None
+        from agent_inbox.api.dialog import chat_recorded  # the web layer's, which imports this module
+        typed = None if answer.get("text") is None else body_typed_of_row(row)
+        return lambda closed: chat_recorded(self.ctx, closed, body_typed=typed, now=now)
 
     def _row_outcome(self, item: dict, row: RouterRow, snap: Snapshot, timed: dict[tuple[str, str], float]
                      ) -> tuple[str, str, dict | None, int, dict, dict | None] | None:
@@ -166,8 +214,12 @@ class Withdrawal:
         catalog lists the session's host and not the session, or lists it stopped, and is gone otherwise; when its reply
         names the item's own answer, still `sending` or `awaiting_confirmation`, that answer is left uncertain
         (`settle_from_row`; the coordinators' rulings on Task 30, and on Tasks 30c and 31 in 35c), never sending, and
-        any other keeps its receipt. A Discord reply is `answered_on_discord` and a `policy:` one `policy`, whatever the
-        status. An answer of the app's is read as the router executor reads its row
+        any other keeps its receipt. A row `expired` (C8.1) was ended by its dialog's own timer with no Enter sent,
+        whoever's reply claimed it, Discord's, the standing policy's or the app's: the item goes out with its question,
+        `resolved_elsewhere`, `question_gone`, with no winner, so that nobody is credited with an answer that was never
+        entered, and the item's own answer, when the reply names it and no hold holds the item, is refused Not sent,
+        as the executor settles it (C8.2). For any other status, a Discord reply is `answered_on_discord` and a
+        `policy:` one `policy`. An answer of the app's is read as the router executor reads its row
         (`executors.router.settle_from_row`): `answered` once `recorded`, as the executor itself normally settles it
         first; `uncertain` once `unconfirmed`; `awaiting_confirmation` while the row is, until 120 s after the engine
         first saw it so, and `uncertain` then; and `uncertain` once `submitting` has lasted 90 s, counted while the
@@ -186,6 +238,11 @@ class Withdrawal:
         are told of no winner (F-7; the coordinator's ruling on Task 26). An item never goes back: an uncertain one
         stays so while its row waits, since `awaiting_confirmation` begins only before any outcome."""
         winner = row_winner(row.reply, row.choice, snap.now)
+        if row.status == EXPIRED:  # nothing was entered, whoever claimed the row: nobody won
+            own = (winner is not None and item["state"] != "held"
+                   and holds_answer(item, winner.get("device_id"), winner.get("answer_id")))
+            receipt = line_receipt("refused", "not_sent", snap.now, self.ctx.cfg.tz) if own else None
+            return "resolved_elsewhere", "question_gone", None, 0, {}, receipt
         if row.status == "resolved_elsewhere":
             code = ("superseded" if _newer_at(row, snap.router_rows) else
                     "session_ended" if _session_ended(row, snap) else "question_gone")
@@ -229,7 +286,7 @@ class Withdrawal:
             receipt_state, state = settled
             if state == "awaiting_confirmation" and snap.now - first >= AWAITING_CONFIRMATION_S:
                 receipt_state = state = "uncertain"
-            outcome = state, state, *(_answered(item, row, named, snap.now) if state == "answered" else (0, {}))
+            outcome = _answered(item, row, named, snap.now) if state == "answered" else (state, state, 0, {})
             if holds_answer(item, named.get("device_id"), named.get("answer_id")):  # the reply names its own answer
                 receipt = line_receipt(receipt_state, None, snap.now, self.ctx.cfg.tz)
         state, code, variant, args = outcome
@@ -272,9 +329,12 @@ class Withdrawal:
     def _question_gone(self, snap: Snapshot) -> list[dict]:
         """On a new pass only: each card whose row is still `pending`, and each question page, at a location that the
         pass read cleanly (`location_clean`) and where it found no question, is gone, provided the pass began after the
-        question did (`_waiting_since`). A card that a router refusal marked `rereading` has the mark cleared by the
-        first such pass that began after the refusal and found its question still there. Locations are compared as
-        the items hold them, sanitized (the ruling carried to Task 26, (d)). A card being sent is the executor's."""
+        question did (`_waiting_since`). A chat that holds a prose question's message, its location and kind kept in
+        `native` (CC-9), leaves the same way as `Answered in the pane`, but not while a send of the gateway's to its
+        session is `sending` or `sent` (`send_in_flight`), since John's own answer may be what took the question
+        away. A card that a router refusal marked `rereading` has the mark cleared by the first such pass that began
+        after the refusal and found its question still there. Locations are compared as the items hold them, sanitized
+        (the ruling carried to Task 26, (d)). A card being sent is the executor's."""
         if not snap.state_changed or snap.state is None or snap.state.pass_result is None:
             return []
         p = snap.state.pass_result
@@ -288,8 +348,12 @@ class Withdrawal:
                         or not location_clean(served, location)):
                     continue
                 if location not in served.question_locations:
-                    if p.started_at > begun:
+                    if p.started_at <= begun:
+                        continue
+                    if not item["id"].startswith("chat:"):
                         written.append(self._close(item, "resolved_elsewhere", "question_gone", snap.now, None))
+                    elif not send_in_flight(self.ctx.db, item["chat"]["session_id"]):
+                        written.append(self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now, None))
                 elif item["marks"]["rereading"] and p.started_at > _refused_at(item):
                     cleared = copy.deepcopy(item)
                     cleared["marks"]["rereading"] = False
@@ -554,18 +618,24 @@ def _choice(row: RouterRow) -> str | None:
     return None if row.choice is None else str(row.choice)
 
 
-def _answered(item: dict, row: RouterRow, winner: dict, now: float) -> tuple[int, dict]:
-    """The variant and the arguments of C1.5's `answered` for an answer of the app's that the router recorded: from a
+def _answered(item: dict, row: RouterRow, winner: dict, now: float) -> tuple[str, str, int, dict]:
+    """`answered`, C1.5's code, variant and arguments for an answer of the app's that the router recorded. A Reply or
+    a held Chat closes by its path (`executors.router.answered_reason`, C8.8): the item's own answer when the reply
+    names it, else the winner's path, whose text the item does not hold. Any other answer is `answered`: from a
     notification, the option and the iPhone or the Watch; else the option and the seconds from the tap to now, the
     answer's `given_at` when the item holds that answer, the one its device gave under its id (`holds_answer`), else
     from the row's `created`."""
     answer = item["answer"] or {}
     key = _choice(row) or answer.get("choice")
+    held = holds_answer(item, winner.get("device_id"), winner.get("answer_id"))
+    code, variant, args = answered_reason(
+        item if held else {**item, "answer": {"path": winner.get("path"), "text": None}}, key)
+    if code != "answered":
+        return "answered", code, variant, args
     if winner["by"] == "ha":
-        return 1, {"key": key, "via": VIA_WORDS.get(winner["via"], winner["via"])}
-    ours = holds_answer(item, winner.get("device_id"), winner.get("answer_id")) and answer.get("given_at")
-    given = parse_ts(answer["given_at"]) if ours else row.created
-    return 0, {"key": key, "secs": max(0, round(now - given))}
+        return "answered", "answered", 1, {"key": key, "via": VIA_WORDS.get(winner["via"], winner["via"])}
+    given = parse_ts(answer["given_at"]) if held and answer.get("given_at") else row.created
+    return "answered", "answered", 0, {"key": key, "secs": max(0, round(now - given))}
 
 
 def _newer_at(row: RouterRow, rows: list[RouterRow]) -> bool:
@@ -609,12 +679,25 @@ def _served_progress(progress: dict[str, float]) -> dict[str, float]:
 def _waiting_since(item: dict, rows: dict[str, RouterRow] | None) -> float | None:
     """When an item's question began, for rule 3: a card's while its row is still `pending`, the later of its `since`
     and its row's `created`, since a form's later step and a card asked again have rows newer than their `since`; a
-    question page's, its `since`. None for any other item, and for a card while the router's store cannot be read."""
+    question page's, its `since`; and a prose question's chat's (CC-9), its `since`, while its newest agent message
+    is a question that the scanner paged, `native.kind` `question`, which the engine sets with that message and the
+    direct route clears with the session's reply to John (`executors.conductor`), so that the reply never leaves as
+    answered in the pane (Task 6's review). None for any other item, and for a card while the router's store cannot be
+    read."""
     since = parse_ts(item["since"])
     if item["id"].startswith("qna:"):
         row = None if rows is None else rows.get(item["native"]["router_id"])
         return None if row is None or row.status != "pending" else max(since, row.created)
+    if item["id"].startswith("chat:"):
+        return since if item["native"].get("kind") == "question" else None
     return since if item["id"].startswith("page:") and _page_kind(item) == "question" else None
+
+
+def send_in_flight(db: sqlite3.Connection, session_id: str) -> bool:
+    """Whether a send of the gateway's direct route to the session `session_id` is `sending` or `sent`, its reply not
+    yet matched (CC-9)."""
+    return db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND state IN ('sending', 'sent') LIMIT 1",
+                      (session_id,)).fetchone() is not None
 
 
 def _refused_at(item: dict) -> float:

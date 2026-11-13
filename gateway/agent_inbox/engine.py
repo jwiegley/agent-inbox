@@ -18,8 +18,17 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   question (row 11, §12.4 B).
 - Each page of a new pass that no router row, discussion or steward holds is a `page:` item (§8.2), shaped with its
   owner's session, the one whose location the page's `where` is or lies under; a stale steward STATUS page, and an
-  error at a steward's conductor, with that steward's own conductor session.
+  error at a steward's conductor, with that steward's own conductor session. But a prose question whose session the
+  catalog or the scanner's record names is a message of that session's chat, once for each asking of its page key,
+  the same key paged again being a new asking only once its question has left the pane (`_asked_anew`), and no `page:`
+  item, whatever its session's substate later says; a `page:` item stored for it before then closes `superseded`
+  (§4.3 row 10, CC-9). One paged while a send to the session awaits its reply waits for a later pass, and one that
+  asks what the chat's newest agent message asks is that message (Task 6's review).
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
+- Each stored chat whose session the catalog lists follows that row, at every tick and before anything is registered
+  (`_follow_chats`, C1.2, C1.6): its Positron flag; the direct route, for one made with no text path while the catalog
+  lacked its session; and, for a steward's own session, its steward's name. A prose question whose session only the
+  scanner's record names waits for the first listing of its host, for at most `HOST_WAIT_S` from the first tick.
 - A menu that the scanner did not read is a `menu:` item (row 19), while no open item asks its session's question.
 - The replies to the conductor route's sends, which no source holds, are read from each send's transcript and joined to
   their chats (`executors.conductor.match_replies`, §7.5), once a tick, by this one scheduler (ruling F-10).
@@ -56,35 +65,50 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import match_replies, session_of_conductor
+from agent_inbox.executors.conductor import (REPLY_KEY, conductor_name_of, empty, following, made_chat, match_replies,
+                                             sent_again, session_of_conductor)
 from agent_inbox.executors.discussion import settle_left
+from agent_inbox.executors.router import EXPIRED
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
-from agent_inbox.lifecycle import close, reopen, stream_of
+from agent_inbox.lifecycle import ESCAPES_KEPT, close, reopen, stream_of
 from agent_inbox.logrule import log_event
-from agent_inbox.readers.catalog import Session
+from agent_inbox.readers.catalog import REMOTE_TIMEOUT_S, Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.readers.scanstate import Page, StateView
+from agent_inbox.readers.scanstate import Page, PassResult, StateView, host_of, location_clean
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_q_line
 from agent_inbox.receipts import record_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
-from agent_inbox.shape.chats import RETENTION_S, shape_discussion_chat
-from agent_inbox.shape.pages import missed_menus, page_form, shape_missed_menu, shape_page, steward_of
+from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick_replies, shape_discussion_chat,
+                                     shape_session_chat)
+from agent_inbox.shape.pages import (form_of, missed_menus, page_form, prose_message, recorded_session,
+                                     shape_missed_menu, shape_page, steward_of)
+from agent_inbox.shape.risk import assess
 from agent_inbox.shape.steward import shape_steward_question, steward_line_and_detail
 from agent_inbox.sources import Snapshot, Sources
-from agent_inbox.store import (get_item, head_seq, items_by_ids, meta_get, meta_set, open_items, put_item, put_message,
-                               txn)
-from agent_inbox.withdrawal import OPEN_ROWS, Withdrawal, asked_again, asked_sessions, is_open
+from agent_inbox.store import (get_item, head_seq, holds_message, items_by_ids, meta_get, meta_set, newest_message,
+                               open_items, put_item, put_message, txn)
+from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, _as_served, asked_again, asked_sessions,
+                                    is_open, send_in_flight)
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
 FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imported what was open (§12.11)
 FIRST_START_ROWS = "first_start_rows"  # meta's key: what the first start read of the router's rows (`_rows_read`)
+# meta's key: for each location, when the newest pass began that read it cleanly and found no question there
+# (`_clean_passes`), which ends the window in which a page is the reply that the direct route has just matched
+# (`_asks_again`; N1 of Task 6's second re-review)
+CLEAN_PASSES = "prose_clean_passes"
 HELD_READ_RETRY_S = 60.0  # a transcript read that came back held, which joins nothing, is made again this long after
 FIRST_START_WAIT_S = 60.0  # the first start ends this long after its first tick, its stores read or not (Task 25c)
+# A prose question whose session only the scanner's record names waits this long from the engine's first tick for the
+# first listing of its host, a remote's round and the tick that reads it, before it is folded with no text path
+# (`_fold_prose`).
+HOST_WAIT_S = REMOTE_TIMEOUT_S + TICK_S
 _READS = ("pending", "completed")  # `thread_transcript.py`'s outcomes of a `question` read that read the transcript
 _JOINED = ("menu", "review")  # the card sources joined with their transcript (§4.9), but for Pi's and Codex's
 _UNJOINED_TOOLS = ("pi", "codex")  # whose cards rest on the router's parse, as `shape_card` reads them (§4.9)
@@ -92,6 +116,7 @@ _LEAVING = ("held", "sending")  # the states that a form's later tab takes an it
 _MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose pane shows a menu (§4.3 row 19)
 _REDETECTED = "resolved_elsewhere"  # the state of a missed menu that closed; a new one in its session reopens it
 _STEWARD_PANE = re.compile(rf"local/conductor-({STEWARD.pattern})")  # a steward's own conductor session (UX-7, SEC-5)
+_IN_FLIGHT = ("held", "sending", "awaiting_confirmation")  # an answer on its way: the item keeps its escapes (C1.2)
 
 # What a shaper decides of an item, every field that its source says; the stored item keeps the rest (`merge`).
 _SHAPED = ("kind", "source", "positron", "asker", "ask", "context", "context_format", "options", "escapes", "blocking",
@@ -118,8 +143,10 @@ def merge(stored: dict | None, shaped: dict, *, keep: tuple[str, ...] = ()) -> d
     keeps its state. Two things are the shaper's all the same. A chat's `since` is its newest agent message (C1.1,
     §7.3). And the needs-pane mark is the shaper's (§4.9), but while the stored answer's receipt is R1's
     `label_mismatch` refusal and the item still shows the router row and fingerprint it refused, the item keeps its
-    own, since another answer would be refused the same (C8.2). Either way the stream is the one the item's state puts
-    it in (`lifecycle.stream_of`)."""
+    own, since another answer would be refused the same (C8.2). The stored item keeps its escapes while an answer is
+    on its way, `held`, `sending` or `awaiting_confirmation`, and once it has left its run, answered or closed, but for
+    a chat's, whose route the shaper says: the escapes its close gave it are read at the close and never again (C1.2).
+    Either way the stream is the one the item's state puts it in (`lifecycle.stream_of`)."""
     if stored is None:
         out = copy.deepcopy(shaped)
     else:
@@ -133,6 +160,8 @@ def merge(stored: dict | None, shaped: dict, *, keep: tuple[str, ...] = ()) -> d
         out["marks"] = {**stored["marks"], "needs_pane": marks["needs_pane"], "still_open": marks["still_open"]}
         if _label_refusal_stands(stored, shaped):
             out["marks"]["needs_pane"] = stored["marks"]["needs_pane"]
+        if stored["state"] in _IN_FLIGHT or (stored["state"] not in ESCAPES_KEPT and stored["chat"] is None):
+            out["escapes"] = copy.deepcopy(stored["escapes"])
     out["stream"] = stream_of(out)
     return out
 
@@ -178,6 +207,9 @@ class Engine(Withdrawal):
         # it, and how many clean listings in a row have (the coordinator's ruling on Task 25c).
         self._absent: dict[str, dict[str, tuple[float, int]]] = {}
         self._first_menu_at: dict[str, float] = {}  # by session id
+        # By session id, while `_first_menu_at` holds it: the time of the last tick at which an open item asked its
+        # question, from which its missed menu counts (§4.3 row 19).
+        self._asked_until: dict[str, float] = {}
         self._unknown_stewards: set[str] = set()  # those whose Q line was paged with no files read, logged once each
         # The first start: when its first tick was, the stores it has read since, what it last read of the router's
         # rows, and when it last said that it waits.
@@ -186,6 +218,13 @@ class Engine(Withdrawal):
         self._first_rows: dict | None = None
         self._first_waiting_at: float | None = None
         self._report: Counter = Counter()
+        self._caps = copycaps.NONE  # the approved copy's capabilities, read once a tick (C8.9)
+        self._began_at: float | None = None  # the engine's first tick
+        # When the approved copy's capabilities, recorded unread, were last read again, on the monotonic clock (C8.9).
+        self._caps_read_at: float | None = None
+        # Whether the pass last registered left a prose question unfolded for want of its host's first listing: the
+        # pass is then read again at the next tick, changed or not (`_fold_prose`).
+        self._pages_wait = False
 
     async def run(self, stop: asyncio.Event) -> None:
         """A tick every 5 s until `stop` is set, each starting 5 s after the one before it started, or at once when that
@@ -218,21 +257,32 @@ class Engine(Withdrawal):
                 self.ctx.bus.notify()
 
     async def _tick(self) -> TickReport:
-        """One pass: the router copy's check of the stores, then one snapshot, registered source by source; while the
+        """One pass: the router copy's check of the stores, and its capabilities read again while their last read
+        failed (`_read_capabilities`); then one snapshot, the stored chats made to follow its
+        catalog (`_follow_chats`), and the snapshot registered source by source, the pages of a pass whenever
+        `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`); while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
         (`_settle_steward_answers`); then John's discussion messages left `sending` (`_settle_messages`); then the
-        rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); and last the gateway's health
-        checks (`_check_health`). Every write of the tick, a matched reply's, a settle's and a notice's included, moves
-        the head, so `tick` wakes the streams for it."""
+        rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then the sweep of the held Chats
+        that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); and last the
+        gateway's health checks (`_check_health`). Every write of the tick, a matched reply's, a settle's and a
+        notice's included, moves the head, so `tick` wakes the streams for it."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
+        await self._read_capabilities()
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
+        self._caps = copycaps.of(self.ctx.db)
+        self._read_reach(snap)
+        if self._began_at is None:
+            self._began_at = snap.now
+        self._follow_chats(snap)
         seen = _first_start_read(self.ctx.db)
         if snap.router_rows is not None:
             await self._register_cards(snap, seen)
         await self._register_steward_questions(snap)
-        if snap.state_changed and snap.state is not None and snap.state.pass_result is not None:
+        if ((snap.state_changed or self._pages_wait) and snap.state is not None
+                and snap.state.pass_result is not None):
             self._register_pages(snap)
         if snap.discussions is not None:
             await self._register_chats(snap)
@@ -243,8 +293,44 @@ class Engine(Withdrawal):
         await self._settle_steward_answers(snap.now)
         await self._settle_messages()
         await self._withdraw(snap)
+        await self._sweep_held_chats(snap.now)
         await self._check_health(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
+
+    def _follow_chats(self, snap: Snapshot) -> None:
+        """Each stored chat whose session the tick's catalog lists, made to follow that row as it reads now
+        (`executors.conductor.following`), before anything of the tick is registered or matched, so that the fold of
+        a prose question and a matched reply write their messages by the chat's Positron flag as it now is (C1.6):
+        its Positron flag; for a chat made with no text path while the catalog lacked its session, the direct route
+        (C1.2), whatever its state; and for a steward's, its steward's name (SEC-1). It reads the store's chats at
+        every tick, whether or not `state.json` changed, and writes only what moved. One chat that cannot be read or
+        written is logged as `shape.failed` and is not the others'."""
+        listed = json.dumps(sorted(snap.sessions))
+        rows = self.ctx.db.execute("SELECT id, data FROM items WHERE id >= 'chat:' AND id < 'chat;' AND session_id IN "
+                                   "(SELECT value FROM json_each(?)) ORDER BY seq", (listed,)).fetchall()
+        for row in rows:
+            try:
+                chat = json.loads(row["data"])
+                if chat["chat"] is None:
+                    continue
+                session = snap.sessions[chat["chat"]["session_id"]]
+                out = following(chat, session, _steward_files(session, snap.stewards),
+                                positron_hosts=self.ctx.cfg.positron_hosts)
+                if out is not chat:
+                    self._store(out, chat, snap.now)
+            except Exception as error:
+                log_event("shape.failed", item=row["id"], error=type(error).__name__.lower())
+
+    async def _sweep_held_chats(self, now: float) -> None:
+        """The held Chats that closed their items answered and whose chats have yet to open on the question, opened
+        (`api.dialog.sweep_recorded`, C3.3): one whose chat write failed after the router's record, and one that rule
+        1 closed while its applier's call was still out. A failure, which the sweep keeps to one write where it can,
+        is logged, and the tick goes on."""
+        from agent_inbox.api.dialog import sweep_recorded  # the web layer's, which imports withdrawal's module
+        try:
+            await sweep_recorded(self.ctx, now)
+        except Exception as error:
+            log_event("engine.sweep_failed", error=type(error).__name__.lower())
 
     async def _check_health(self, snap: Snapshot) -> None:
         """The gateway's health checks over the tick's snapshot (`health.Health.evaluate`, Task 36), when the context
@@ -296,6 +382,23 @@ class Engine(Withdrawal):
             await self.ctx.copy.check_stores(now)
         except Exception as error:
             log_event("engine.copy_check_failed", error=type(error).__name__.lower())
+
+    async def _read_capabilities(self) -> None:
+        """The approved copy's capabilities read again while their record is marked unread (`copycaps.pending`,
+        C8.9): a read that failed at a start or at an approval recorded none, and is made again here, at the first
+        tick and then no more often than every `copycaps.RETRY_S` on the monotonic clock, until one succeeds, so
+        that a launcher's passing failure does not leave every router card needing the pane until the next start.
+        A failure of the reading itself is logged, and the tick goes on."""
+        try:
+            if not copycaps.pending(self.ctx):
+                return
+            at = self.ctx.clock.monotonic()
+            if self._caps_read_at is not None and at - self._caps_read_at < copycaps.RETRY_S:
+                return
+            self._caps_read_at = at
+            await copycaps.refresh(self.ctx)
+        except Exception as error:
+            log_event("engine.capabilities_failed", error=type(error).__name__.lower())
 
     async def _match_replies(self, now: float) -> None:
         """The conductor route's replies, matched into their chats (`match_replies`): writes of the tick like any
@@ -350,14 +453,15 @@ class Engine(Withdrawal):
         """Each router row that holds a question open, as its card or a step of its form, once the policy has had its
         turn; and each row the standing policy answered, into the history once. The first start imports nothing
         closed, so a policy answer waits for its end (`seen`, what it read of the router's rows, None while it lasts),
-        and one that it read closed is never imported (§12.11)."""
+        and one that it read closed is never imported (§12.11). Nor is a row that the policy claimed and that then
+        `expired`, its dialog's timer having ended it with no Enter sent (C8.1): nothing was approved."""
         rows = snap.router_rows
         for gone in self._cards.keys() - {row.id for row in rows if row.status in OPEN_ROWS}:
             del self._cards[gone]
         for row in rows:
             try:
                 if row.reply is not None and row.reply.startswith("policy:"):
-                    if (seen is not None and not _read_closed(row, seen)
+                    if (seen is not None and row.status != EXPIRED and not _read_closed(row, seen)
                             and get_item(self.ctx.db, f"qna:{row.id}") is None):
                         self._register_policy(row, snap)
                 elif row.status in OPEN_ROWS and not _awaits_policy(row, snap.state):
@@ -367,8 +471,10 @@ class Engine(Withdrawal):
 
     def _register_policy(self, row: RouterRow, snap: Snapshot) -> None:
         """A card that the standing policy answered, straight into the history, never into the stream (§4.3 row 6)."""
-        item = shape_card(row, join=None, session=_session(row, snap), positron_hosts=self.ctx.cfg.positron_hosts)
-        self._store(close(item, "policy", "policy", snap.now, self.ctx.cfg.tz), None, snap.now)
+        item = shape_card(row, join=None, session=_session(row, snap), positron_hosts=self.ctx.cfg.positron_hosts,
+                          caps=self._caps, bound=self._bound(row.identity.get("session")))
+        self._store(close(item, "policy", "policy", snap.now, self.ctx.cfg.tz, reach=self._reach(item)), None,
+                    snap.now)
 
     async def _register_card(self, row: RouterRow, snap: Snapshot) -> None:
         """Shape `row` as its own item, as the current step of its form, or as a later tab of its form, which returns
@@ -404,7 +510,8 @@ class Engine(Withdrawal):
         own = stored is None  # the row is an item of its own, new in this tick
         item = shape_card(row, join=join, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                           first_id=None if first is None else first["id"].removeprefix("qna:"),
-                          first_created=None if first is None else parse_ts(first["since"]), capture=pane)
+                          first_created=None if first is None else parse_ts(first["since"]), capture=pane,
+                          caps=self._caps, bound=self._bound(row.identity.get("session")))
         if (stored is not None and stored["form"] is not None and stored["native"]["router_id"] == row.id
                 and (join is None or not join.ok)):
             # A form's current step re-read to no join, a later step's (`stored` is then `first`) or the first tab's,
@@ -414,8 +521,8 @@ class Engine(Withdrawal):
                                   tool_use_id=stored["native"]["tool_use_id"])
         merged = merge(stored, item)
         later = first is not None and first["native"]["router_id"] != row.id
-        if later:
-            merged = reopen(merged)
+        if later:  # back in its run at a new step, with that step's escapes
+            merged = {**reopen(merged), "escapes": copy.deepcopy(item["escapes"])}
         written = self._store(merged, stored, snap.now)
         if later and first["state"] in _LEAVING:
             self._tell(written["id"], None)
@@ -586,7 +693,7 @@ class Engine(Withdrawal):
                 if found is None:
                     continue
                 answer, reply = found
-                settled = settle(item, answer, files, reply, now, tz=self.ctx.cfg.tz)
+                settled = settle(item, answer, files, reply, now, tz=self.ctx.cfg.tz, reach=self._reach(item))
                 if settled is None:
                     continue
                 _, fields, notice = settled
@@ -658,8 +765,20 @@ class Engine(Withdrawal):
         and an error at `steward/conductor-<name>`, which name no session, with the steward's own conductor session
         (`steward_of`), so that each is Positron's only as that session is (the coordinator's ruling on Tasks 23 and
         25). A page stored already keeps the form it first took (`pages.page_form`; M11 of the whole-branch
-        review)."""
-        for page in snap.state.pass_result.pages:
+        review). A notice of a session the catalog lists offers its chat, via its discussion while this tick's
+        discussions bind it (`_bound`). A prose question whose session the catalog or the scanner's record names is
+        no `page:` item but a message of that session's chat (`_fold_prose`, CC-9); and a page whose key its chat
+        holds already (`_folded`) stays the chat's whatever form its session's substate would now give it, so that a
+        folded question never becomes a menu's `page:` item beside its chat (M11, Task 6's review), and adds nothing
+        to it while its question has stayed on screen; once the question has left the pane and the same key is paged
+        again, it is a new asking, folded as one (`_asked_anew`, CC-9). The pass's pages
+        are read against the clean passes before it (`_clean_passes`), and then the pass is noted among them. A prose
+        question left unfolded for want of its host's first listing (`_fold_prose`) has the pass read again at the
+        next tick (`_pages_wait`)."""
+        p = snap.state.pass_result
+        clean = _clean_passes(self.ctx.db)
+        self._pages_wait = False
+        for page in p.pages:
             try:
                 if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
                     continue
@@ -667,12 +786,95 @@ class Engine(Withdrawal):
                 steward = steward_of(page)
                 session = (snap.sessions.get(page.owner) if steward is None
                            else _steward_session(steward, snap.sessions))
+                kept = None if stored is None else page_form(stored)
+                named = session.id if session is not None else recorded_session(page)
+                held = named is not None and _folded(self.ctx.db, page, named)
+                folded = held and not _asked_anew(self.ctx.db, page, named, p, clean)
+                if held or (named is not None and form_of(page, session, kept) == "prose"):
+                    self._fold_prose(page, named, session, stored, snap, folded=folded, anew=held and not folded,
+                                     clean=clean)
+                    continue
                 item = shape_page(page, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
-                                  first_seen=snap.now if stored is None else parse_ts(stored["since"]),
-                                  form=None if stored is None else page_form(stored))
+                                  first_seen=snap.now if stored is None else parse_ts(stored["since"]), form=kept,
+                                  bound=session is not None and self._bound(session.id))
                 self._store(merge(stored, item), stored, snap.now)
             except Exception as error:
                 log_event("shape.failed", item=page.item_id, error=type(error).__name__.lower())
+        try:
+            with txn(self.ctx.db):
+                meta_set(self.ctx.db, CLEAN_PASSES, json.dumps(_noted_clean(clean, p), separators=(",", ":")))
+        except sqlite3.Error as error:
+            log_event("shape.failed", item=CLEAN_PASSES, error=type(error).__name__.lower())
+
+    def _fold_prose(self, page: Page, session_id: str, session: Session | None, stored: dict | None,
+                    snap: Snapshot, *, folded: bool, anew: bool = False, clean: dict[str, float]) -> None:
+        """A prose question of the session `session_id` folded into its chat, `chat:<session_id>` (§4.3 row 10, CC-9):
+        the agent's message of the page (`pages.prose_message`), stored once for each page key, so that a pass that
+        pages the question again, and a restart, add nothing, and with it the chat, John's turn, its newest agent
+        message the question, back in the stream when it was done for now or answered in the pane (§7.3), keeping the
+        page's location, kind and key for withdrawal's rule 3 and for `_folded`; in one transaction. The chat is the
+        stored one, as the catalog's row of its session now has it (`executors.conductor.following`), or else one made
+        now (`executors.conductor.empty`): while the catalog lists the session (`session`), by the maker that a call's
+        chat has too (`executors.conductor.made_chat`), so that a steward's own session's chat is its steward's, with
+        the tick's files of that steward for its topic; else with no text path, the pane's (`shape_session_chat`),
+        which the first tick that finds the session listed gives the direct route (`_follow_chats`). The message is at
+        the page's first read: the `since` of a `page:` item stored for it before then, `stored`, which then closes
+        `superseded`, once, else the snapshot's time. A page that the chat holds already, `folded`, adds nothing; one
+        whose key the chat holds from an earlier asking, the question having left the pane since (`anew`,
+        `_asked_anew`), is a message of its own, at the snapshot's time whatever page was once stored for its key,
+        under the key's next source key (`_asking_key`), so that each asking keeps its own time.
+
+        A page whose session only the scanner's record names waits, unfolded, while its host has never been listed in
+        this process, the snapshot lacking the host or holding no listing of it, for at most HOST_WAIT_S from the
+        engine's first tick: the remotes' first listing comes after the first tick, and a question folded before it
+        would be withheld as a Positron item's and take no text. The pass is read again at each tick meanwhile
+        (`_pages_wait`), and past the bound the page is folded as it stands.
+
+        Two cases add no message (Task 6's review). A page paged while a send of the gateway's to the session is
+        `sending` or `sent` (`withdrawal.send_in_flight`) waits for a later pass: it is most likely the reply that the
+        send awaits, which the direct route stores itself. And a page of the reply that the direct route has just
+        matched, not yet paged and still in its window (`_asks_again`, `clean` the clean passes before this one), is
+        that reply: the chat takes only its location, kind and key, so that rule 3 holds while it is unanswered, and
+        comes back when it was parked, since its session asks John something. Any other page whose ask repeats an
+        older one, a session's "Shall I proceed?" after each step, is a new question (N1 of Task 6's re-reviews)."""
+        chat_id = f"chat:{session_id}"
+        now = snap.now
+        _, message = prose_message(page, chat_id, now if stored is None or anew else parse_ts(stored["since"]))
+        db = self.ctx.db
+        if not folded:
+            if send_in_flight(db, session_id):
+                return
+            location = sanitize(page.where)
+            if session is None and self._host_unlisted(host_of(location), snap):
+                self._pages_wait = True
+                return
+            files = _steward_files(session, snap.stewards)
+            with txn(db):
+                chat = before = get_item(db, chat_id)
+                if chat is None and session is not None:
+                    chat = empty(made_chat(session, files, now, binding=None,
+                                           positron_hosts=self.ctx.cfg.positron_hosts), now)
+                elif chat is None:  # the scanner's record names the session, and the location its title
+                    made = shape_session_chat(session_id, None, host=host_of(location), route="pane", binding=None,
+                                              positron_hosts=self.ctx.cfg.positron_hosts)
+                    made["asker"]["title"] = location.partition("/")[2] or None
+                    chat = empty(made, now)
+                else:
+                    chat = following(chat, session, files, positron_hosts=self.ctx.cfg.positron_hosts)
+                if _asks_again(chat, newest_message(db, chat_id, "agent"), message["text"], clean.get(location)):
+                    self._store(_asking_at(chat, location, page.key), before, now)
+                else:
+                    written = self._store(_with_prose(chat, message, location, page.key), before, now)
+                    put_message(db, message, now, _asking_key(db, page.key), written["positron"])
+        if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
+            self._close(stored, "resolved_elsewhere", "superseded", now, None)
+
+    def _host_unlisted(self, host: str, snap: Snapshot) -> bool:
+        """Whether `host` has never been listed in this process, the snapshot's catalog lacking it or holding no
+        listing of it, while the engine is no more than HOST_WAIT_S from its first tick: a prose question whose
+        session only the scanner's record names waits out that first listing (`_fold_prose`)."""
+        state = snap.hosts.get(host)
+        return (state is None or state.listed_at is None) and snap.now - self._began_at < HOST_WAIT_S
 
     # Chats (§7.1, §7.3, §7.5).
 
@@ -712,8 +914,10 @@ class Engine(Withdrawal):
         moved since it last ran: a discussion, a turn, the session's row (but for its activity times, which move with
         every keystroke and which no chat shows), the hosts that the session is absent from (`_absent_from`), or the
         clock while a turn of John's is `received`, whose delivery line counts its age (C11.4) or says that its session
-        stopped (§7.6). A chat that takes an agent's message the store did not hold is noted for withdrawal's rule 5
-        (`_new_agent_messages`)."""
+        stopped (§7.6). A turn held before its send offers Send again by its row alone, so a message of John's that
+        a Send again names, accepted and neither undone nor dropped (`executors.conductor.sent_again`), is stored
+        offering none, however often it is shaped (C3.4). A chat that takes an agent's message the store did not hold
+        is noted for withdrawal's rule 5 (`_new_agent_messages`)."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
         absent = self._absent_from(session_id, snap)
@@ -730,6 +934,9 @@ class Engine(Withdrawal):
         written = self._store(merge(stored, item), stored, snap.now)
         for source_key, message in messages:
             try:
+                if (message["delivery"] or {}).get("resend") and sent_again(self.ctx.db, item["id"],
+                                                                            message["message_id"]):
+                    message = {**message, "delivery": {**message["delivery"], "resend": False}}
                 kept = put_message(self.ctx.db, message, snap.now, source_key, written["positron"])
             except Exception as error:  # one message the store refuses is not the chat's others
                 log_event("message.failed", item=written["id"], error=type(error).__name__.lower())
@@ -762,21 +969,27 @@ class Engine(Withdrawal):
         """A `menu:` item for each session that `missed_menus` finds, among the sessions of hosts whose listing is
         current: a remote that is down keeps its last listing, in which a session would sit in its menu for good. When
         each session entered its menu is kept here, from the first snapshot that showed it there to the first that
-        does not. A session holds its place only by an open item that asks its question (`withdrawal.asks`), an open
-        `menu:` item among them, since it is shaped once; a notice of the session's asks nothing, so a stale steward's
-        notice, shaped with its conductor session, never holds back that session's menu (the coordinator's ruling on
-        Task 25c). Nor does an item that cannot be read, which is logged as `shape.failed` and passed over
-        (`withdrawal.asked_sessions`), so that it stops no menu's registration and no tick (the review of Task 30c)."""
+        does not, and with it the last tick at which an open item asked the session's question, since the three
+        minutes count from the later of the two (§4.3 row 19). A session holds its place only by an open item that
+        asks its question (`withdrawal.asks`), an open `menu:` item among them, since it is shaped once; a notice of
+        the session's asks nothing, so a stale steward's notice, shaped with its conductor session, never holds back
+        that session's menu (the coordinator's ruling on Task 25c). Nor does an item that cannot be read, which is
+        logged as `shape.failed` and passed over (`withdrawal.asked_sessions`), so that it stops no menu's
+        registration and no tick (the review of Task 30c)."""
         listed = {session_id: session for session_id, session in snap.sessions.items()
                   if (host := snap.hosts.get(session.host)) is not None and host.reachable}
         for session_id in [session_id for session_id in self._first_menu_at
                            if session_id not in listed or listed[session_id].substate != _MENU_SUBSTATE]:
             del self._first_menu_at[session_id]
+            self._asked_until.pop(session_id, None)
         for session_id, session in listed.items():
             if session.substate == _MENU_SUBSTATE:
                 self._first_menu_at.setdefault(session_id, snap.now)
         asked = asked_sessions(open_items(self.ctx.db), "shape.failed")
-        for session, minutes in missed_menus(listed, asked, self._first_menu_at, snap.now):
+        for session_id in asked & self._first_menu_at.keys():
+            self._asked_until[session_id] = snap.now
+        for session, minutes in missed_menus(listed, asked, self._first_menu_at, snap.now,
+                                             asked_until=self._asked_until):
             try:
                 await self._register_menu(session, minutes, snap)
             except Exception as error:
@@ -798,9 +1011,148 @@ class Engine(Withdrawal):
         item = shape_missed_menu(session, minutes=minutes, pane_text=pane_text,
                                  positron_hosts=self.ctx.cfg.positron_hosts, first_seen=snap.now)
         merged = merge(stored, item)
-        if stored is not None:
-            merged = {**reopen(merged), "since": item["since"]}
+        if stored is not None:  # a new wait, with its escapes as shaped
+            merged = {**reopen(merged), "since": item["since"], "escapes": copy.deepcopy(item["escapes"])}
         self._store(merged, stored, snap.now)
+
+
+def _folded(db: sqlite3.Connection, page: Page, session_id: str) -> bool:
+    """Whether the chat of the session `session_id` holds the prose question that `page` pages: its message, stored
+    under `prose:<the page's key>` (`pages.prose_message`), or the key kept in its `native.dedupe_key`, where the page
+    asked again what the direct route's reply just matched asks (`_asks_again`) and no message was stored for it."""
+    if holds_message(db, f"prose:{page.key}"):
+        return True
+    chat = get_item(db, f"chat:{session_id}")
+    return chat is not None and chat["native"].get("dedupe_key") == page.key
+
+
+def _askings(db: sqlite3.Connection, key: str) -> list[float]:
+    """When each asking of the prose question whose page key is `key` was stored, oldest first: its message under
+    `prose:<key>`, and one under `prose:<key>:<n>` for each time the same key was asked anew (`_asking_key`)."""
+    rows = db.execute("SELECT at FROM messages WHERE source_key = ? OR (source_key >= ? AND source_key < ?) "
+                      "ORDER BY at", (f"prose:{key}", f"prose:{key}:", f"prose:{key};"))
+    return [parse_ts(row["at"]) for row in rows]
+
+
+def _asking_key(db: sqlite3.Connection, key: str) -> str:
+    """The source key of the next asking of the page key `key`: `prose:<key>` for the first (`pages.prose_message`),
+    then `prose:<key>:<n>`, `n` the askings stored before it."""
+    asked = len(_askings(db, key))
+    return f"prose:{key}" if asked == 0 else f"prose:{key}:{asked}"
+
+
+def _asked_anew(db: sqlite3.Connection, page: Page, session_id: str, p: PassResult, clean: dict[str, float]) -> bool:
+    """Whether `page`, whose key the chat of the session `session_id` holds already (`_folded`), is a new asking of
+    its question (CC-9): the page's key is its session and its text, so a session that asks the same words again,
+    "Shall I proceed?" after each step, pages the same key. It is a new asking once the question has left the pane
+    and come back, which either of these shows:
+    - the chat closed `Answered in the pane`, which says that its question left, and the pass `p` that pages the key
+      began after that close, so that a pass read again, or one begun before the close, reopens nothing;
+    - a pass begun after the key's newest asking read the page's location cleanly and found no question there (`clean`,
+      the clean passes before `p`, `_clean_passes`).
+    The newest asking is the newest message stored for the key (`_askings`), else, for a key that the chat holds
+    only in `native.dedupe_key`, the reply of the direct route that the page first matched (`_asks_again`), the
+    chat's newest agent message. A chat put down with Done for now whose question never left stays put: each new
+    asking is stored at its own time, after which neither holds until the question leaves again."""
+    chat = get_item(db, f"chat:{session_id}")
+    if chat is None or chat["chat"] is None:
+        return False
+    reason = chat["reason"] or {}
+    if (chat["state"], reason.get("code")) == ("resolved_elsewhere", "answered_in_pane"):
+        if p.started_at > parse_ts(reason["at"]):
+            return True
+    askings = _askings(db, page.key)
+    newest = askings[-1] if askings else chat["chat"]["last_agent_at"] and parse_ts(chat["chat"]["last_agent_at"])
+    clean_at = clean.get(sanitize(page.where))
+    return clean_at is not None and newest is not None and clean_at > newest
+
+
+def _letters(text: str) -> str:
+    """The letters and digits of `text`, in order, case folded: what the pane keeps of a message whatever it wraps and
+    whatever markdown it renders."""
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at: float | None) -> bool:
+    """Whether a prose question's page, `text` as the pane showed it, is the reply of the direct route that `chat` has
+    just taken (Task 6's review: a reply that ends in a question, which the scanner then pages). Each of these holds:
+    - the chat's newest agent message, `newest` (`store.newest_message`), is a reply to a send (`REPLY_KEY`), and no
+      page has yet taken the chat's kind (the conductor executor's `_with_reply` clears it, `_asking_at` sets it);
+    - the reply's window is open: no pass begun after the reply has read the page's location cleanly and found no
+      question there, `clean_at` being when the newest such pass began (`_clean_passes`), None for none. Such a pass
+      shows that the reply's question left the pane, answered there, so that a page after it is a new question;
+    - the page is a part of the reply: its letters and digits stand among the reply's (`_letters`), since the pane
+      wraps the message and renders its markdown, and the scanner pages the question's paragraph alone.
+    So a session's new question that repeats an older ask, "Shall I proceed?" after each step, is a message of its
+    own, whether that ask was paged and answered in the pane, or answered there before any pass paged it (N1 of Task
+    6's re-reviews)."""
+    if newest is None or chat["native"].get("kind") is not None:
+        return False
+    source_key, message = newest
+    if not source_key.startswith(REPLY_KEY) or (clean_at is not None and clean_at > parse_ts(message["at"])):
+        return False
+    letters = _letters(text)
+    return bool(letters) and letters in _letters(message["text"] or "")
+
+
+def _asking_at(chat: dict, location: str, key: str) -> dict:
+    """`chat`, as a copy, whose newest agent message the scanner paged as a prose question at `location` under the
+    page key `key` (`_asks_again`): the location, the kind `question` and the key in `native`, for withdrawal's rule 3
+    and for `_folded`, and back in its run when it was done for now or answered in the pane (§7.3), since a reply to
+    an op not John's own joins such a chat without bringing it back (`executors.conductor._with_reply`), and its
+    session now asks John something (minor 1 of Task 6's second re-review); no message is stored, since the message
+    is the one the chat holds already."""
+    out = copy.deepcopy(chat)
+    out["native"].update(location=location, kind="question", dedupe_key=key)
+    return reopen(out) if out["state"] in _BROUGHT_BACK else out
+
+
+def _clean_passes(db: sqlite3.Connection) -> dict[str, float]:
+    """meta's `CLEAN_PASSES`: for each location, as an item's `native.location` holds it, sanitized, when the newest
+    pass began that read it cleanly and found no question there (`_noted_clean`); empty when meta has none, or holds
+    something else."""
+    try:
+        value = json.loads(meta_get(db, CLEAN_PASSES) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    return {where: at for where, at in value.items() if isinstance(at, (int, float)) and not isinstance(at, bool)}
+
+
+def _noted_clean(clean: dict[str, float], p: PassResult) -> dict[str, float]:
+    """`clean` (`_clean_passes`) with the pass `p`: each location it monitored, read cleanly (`location_clean`) and with
+    no question there, at `p.started_at`. Any other location keeps the time it had for the chats' 30 days
+    (`RETENTION_S`), counted back from the pass, and then goes."""
+    served = _as_served(p)
+    out = {where: at for where, at in clean.items() if at >= p.started_at - RETENTION_S}
+    for where in map(sanitize, p.session_ids):
+        if location_clean(served, where) and where not in served.question_locations:
+            out[where] = max(p.started_at, out.get(where, p.started_at))
+    return out
+
+
+def _with_prose(chat: dict, message: dict, location: str, key: str) -> dict:
+    """`chat` with a prose question's `message` (`pages.prose_message`), its page's key `key`, as a copy (§4.3 row 10,
+    CC-9): while no agent message of the chat is newer, John's turn; the question's location, its kind, `question`,
+    and its page's key in `native`, which withdrawal's rule 3 and `_folded` read; and its `since`, its ask, its chips
+    and its risk the message's, as a page of prose took them (`shape_page`). Rule 3 thus holds only while the question
+    is the chat's newest agent message (Task 6's review). And back in its run when it was done for now or answered in
+    the pane (§7.3), no longer parked."""
+    out = copy.deepcopy(chat)
+    newest = out["chat"]["last_agent_at"]
+    if newest is None or parse_ts(message["at"]) >= parse_ts(newest):
+        ask, text = message["ask"], message["text"]
+        out["native"].update(location=location, kind="question", dedupe_key=key)
+        out["chat"]["turn"] = "john"
+        out.update(since=message["at"], ask=ask,
+                   risk=assess(ask=ask, options=[], command=None,
+                               context=None if prose_parts(text)[0] is None else around_ask(text)))
+        out["chat"].update(last_agent_at=message["at"], quick_replies=quick_replies(ask))
+    if out["state"] in _BROUGHT_BACK:
+        out = reopen(out)
+    out["stream"] = stream_of(out)
+    return out
 
 
 def _menu_due(stored: dict | None) -> bool:
@@ -852,6 +1204,14 @@ def _session(row: RouterRow, snap: Snapshot) -> Session | None:
     """The catalog's row for the session a card is bound to (C8.1's identity), None when the catalog lacks it."""
     session_id = row.identity.get("session")
     return snap.sessions.get(session_id) if isinstance(session_id, str) else None
+
+
+def _steward_files(session: Session | None, stewards: dict[str, StewardFiles]) -> StewardFiles | None:
+    """The files of the steward whose own conductor session `session` is, by the one evidence rule
+    (`executors.conductor.conductor_name_of`), as the tick's snapshot read them; None for any other session, for a
+    conductor that is no steward, and for a steward whose files the snapshot lacks."""
+    name = conductor_name_of(session)
+    return None if name is None else stewards.get(name)
 
 
 def _steward_session(name: str, sessions: dict[str, Session]) -> Session | None:

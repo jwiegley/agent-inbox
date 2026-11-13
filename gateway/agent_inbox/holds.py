@@ -71,6 +71,7 @@ from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.pairing import roster
 from agent_inbox.receipts import holds_answer, new_receipt, record_receipt, with_receipt
+from agent_inbox.shape import escapes
 from agent_inbox.store import append_event, get_item, head_seq, items_by_ids, put_item, txn
 from agent_inbox.vocab import RECEIPTS, GatewayError, already_answered_line
 
@@ -78,8 +79,8 @@ if TYPE_CHECKING:  # the engine takes a context, so its module is imported here 
     from agent_inbox.engine import Engine
 
 HOLD_MS_MOST = 10_000  # C3.1: `hold_ms` is an integer from 0 to 10,000, the 0-to-5 s setting doubled under VoiceOver
-OPS = ("answer", "reply", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest",
-       "undo-decision")  # C2.3
+OPS = ("answer", "reply", "chat", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done",
+       "digest", "undo-decision")  # C2.3
 POLL_S = 0.25  # `run` looks for holds due this often, so a hold takes effect at most this long after its due time
 # Every op's bound: an applier writes its first transaction, its items out of `held` or its send's row, before its first
 # await, within the store's busy timeout; a hold applied here this long ago whose applier wrote nothing is settled as a
@@ -545,7 +546,8 @@ class Holds:
             item = get_item(db, item_id)
             if item is None or item["state"] != "held":
                 return 0
-            put_item(db, close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz), now, self.ctx.tag_key)
+            put_item(db, close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz, reach=self._reach(item)), now,
+                     self.ctx.tag_key)
         return 1
 
     def _uncertain(self, hold: dict, now: float, code: str) -> int:
@@ -565,7 +567,7 @@ class Holds:
             for item in items_by_ids(db, [hold["target"], *(hold["targets"] or ())]):
                 if ((item["state"] == "held" and self._holds(hold, item))
                         or (item["state"] == "sending" and holds_answer(item, hold["device_id"], hold["answer_id"]))):
-                    out = close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz)
+                    out = close(item, "uncertain", "uncertain", now, self.ctx.cfg.tz, reach=self._reach(item))
                     put_item(db, with_receipt(out, hold["device_id"], hold["answer_id"], receipt), now,
                              self.ctx.tag_key)
                     moved += 1
@@ -625,12 +627,16 @@ class Holds:
                 else:
                     out = reopen(item, returned=item["marks"]["returned"])
                     if restart:
-                        out = close(out, "open", "not_sent_restart", now, self.ctx.cfg.tz)
+                        out = close(out, "open", "not_sent_restart", now, self.ctx.cfg.tz, reach=self._reach(out))
             out = with_receipt(out, row["device_id"], row["answer_id"], receipt)
             if out is not item:
                 put_item(db, out, now, self.ctx.tag_key)
         record_receipt(db, row["device_id"], row["answer_id"], receipt)
         on_drop(self.ctx, _as_given(row))
+
+    def _reach(self, item: dict) -> dict:
+        """`lifecycle.close`'s reach for `item`'s session (`escapes.reach`)."""
+        return escapes.reach(self.ctx.db, self.ctx.catalog, item["asker"]["session_id"])
 
     def _holds(self, hold: sqlite3.Row | dict, item: dict) -> bool:
         """Whether `item`, `held`, is held by `hold`, a row of `holds` or the Hold its applier got: only when the hold's

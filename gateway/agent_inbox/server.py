@@ -15,10 +15,11 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    its text back in the composer, its hold dropped if its applier was cut off (`_settle_in_hold`).
 2. Each send of the conductor route cut off is settled from its row (`executors.conductor.settle_cut_off`), John's
    message that it carried with it; then each card left `sending` from its router row
-   (`executors.router.settle_cut_off`); each steward answer whose executor was cut off from DECISIONS.md and then its
-   send's row (`executors.steward.settle_cut_off`); and each message of John's still `sending` from its route's record
-   (`_settle_messages`). A thing that cannot be settled is logged and keeps no other from its settle; one whose record
-   says nothing yet is left to the engine, whose ticks read the same records.
+   (`executors.router.settle_cut_off`), and each held Chat that closed its card answered, now or before the stop, with
+   its chat still to open on the question (`api.dialog.sweep_recorded`); each steward answer whose executor was cut off
+   from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); and each message of John's still
+   `sending` from its route's record (`_settle_messages`). A thing that cannot be settled is logged and keeps no other
+   from its settle; one whose record says nothing yet is left to the engine, whose ticks read the same records.
 3. Each item still `held` is settled (`Holds.settle_cut_off`): through the applied hold that holds it, whose applier
    wrote nothing, dropped as a restart, `Not sent: gateway restarted`, the item back; or `uncertain` alone when no hold
    held or applied names it; and each applied steward call that no send names is dropped so too.
@@ -60,7 +61,8 @@ from pathlib import Path
 
 from aiohttp import web
 
-from agent_inbox.api import chats, writes
+from agent_inbox import copycaps
+from agent_inbox.api import chats, dialog, writes
 from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
 from agent_inbox.audit import verify_chain
 from agent_inbox.builds import read_results
@@ -86,10 +88,11 @@ from agent_inbox.store import compact, get_item, open_store, prune, txn
 from agent_inbox.tlsid import TlsPaths, ensure_tls, leaf_pin, server_context
 from agent_inbox.vocab import RECEIPTS
 
-# The modules whose import registers the held ops' appliers (`appliers.HOLD_APPLIERS`, Tasks 31 to 35): imported here,
-# so that the startup's drop tells each op's `on_drop` of its holds, and no due hold is dropped as having no applier,
-# whether or not the app is built first (the coordinator's rulings on Tasks 30c, 31 and 33).
-APPLIER_MODULES = (writes, chats)
+# The modules whose import registers the held ops' appliers (`appliers.HOLD_APPLIERS`, Tasks 31 to 35, and the dialog
+# plan's Reply in `dialog`): imported here, so that the startup's drop tells each op's `on_drop` of its holds, and no
+# due hold is dropped as having no applier, whether or not the app is built first (the coordinator's rulings on Tasks
+# 30c, 31 and 33).
+APPLIER_MODULES = (writes, chats, dialog)
 
 RESULTS_S = 60.0  # the refresh results are read, and the pending devices dropped, this often
 MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often
@@ -300,12 +303,20 @@ async def _settle_cards(ctx: Context, now: float) -> None:
     """Each card left `sending`, settled from its router row by the router executor's settle of a call cut off
     (`executors.router.settle_cut_off`), which reads the row off the event loop and writes the answer's receipt, the
     item's state and the call's record in one transaction. One that cannot be settled is logged, and keeps no other
-    from its settle."""
+    from its settle. Then the sweep of the held Chats (`dialog.sweep_recorded`, C3.3): each that a settle here has
+    just closed `answered` from its row, and each that an earlier run closed so and stopped or failed before the
+    chat's write, opens its session's chat on the question, with the baseline that its applier kept with the write,
+    if it took one, and for a No, then chat the row's word on whether R8 typed John's text, else unknown, which
+    holds John's message uncertain (the coordinator's ruling on Task 8)."""
     for item in _sending(ctx, "qna:"):
         try:
             await router.settle_cut_off(ctx, item, now)
         except Exception as error:
             log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
+    try:
+        await dialog.sweep_recorded(ctx, now)
+    except Exception as error:
+        log_event("startup.settle_failed", work="held_chats", error=type(error).__name__.lower())
 
 
 async def _settle_steward_answers(ctx: Context, now: float) -> None:
@@ -341,7 +352,9 @@ async def _settle_messages(ctx: Context, now: float) -> None:
     """Each message of John's still `sending`, settled by the route that its row of `answers` names, from that route's
     record: a discussion's from its turn's row in the discussion store (`executors.discussion.settle_cut_off`, C8.4),
     and a conductor's that no send of the conductor route names, which agent-deck was therefore never called for, as
-    the route settles a send cut off before its baseline (`executors.conductor.settle_cut_off_message`); the conductor
+    the route settles a send cut off before its baseline (`executors.conductor.settle_cut_off_message`), and so is a No,
+    then chat's, whose row of `answers` is the held Chat's (op `chat`) and names no route, since its text goes only by
+    the direct route (C3.3); the conductor
     route's settle gave each message that a send carried its delivery already. A discussion's message whose call began
     less than R2's bound ago, whose turn the stopped gateway's R2 may insert yet, stays `sending` until the engine's
     tick settles it once the bound has passed (`executors.discussion.settle_left`). One that cannot be settled, its
@@ -351,7 +364,9 @@ async def _settle_messages(ctx: Context, now: float) -> None:
         try:
             message = json.loads(row["data"])
             route = None if row["payload"] is None else json.loads(row["payload"]).get("route")
-            if route == "discussion":
+            if row["op"] == "chat":
+                conductor.settle_cut_off_message(ctx, chat_id, message, now)
+            elif route == "discussion":
                 await discussion.settle_cut_off(ctx, chat_id, message)
             elif route == "conductor":
                 conductor.settle_cut_off_message(ctx, chat_id, message, now)
@@ -364,11 +379,13 @@ async def _settle_messages(ctx: Context, now: float) -> None:
 
 def _sending_messages(ctx: Context) -> list[sqlite3.Row]:
     """The row of each message of John's still `sending`, in the order of their last change: its chat, its id, its
-    data and the payload of its row of `answers`, which names its route, None when it has none; a row whose data is
-    not JSON passed over (`_json_at`)."""
+    data, and the op and the payload of its row of `answers`, a message's or a Send again's, which names its route (a
+    Send again's always `conductor`, C3.4), or the held Chat's whose No, then chat wrote it, which names none, each None
+    when it has none; a row whose data is not JSON passed over (`_json_at`)."""
     return ctx.db.execute(
-        "SELECT m.chat_id, m.message_id, m.data, a.payload FROM messages AS m LEFT JOIN answers AS a "
-        f"ON a.device_id = {_json_at('m.data', '$.device_id')} AND a.answer_id = m.message_id AND a.op = 'message' "
+        "SELECT m.chat_id, m.message_id, m.data, a.op, a.payload FROM messages AS m LEFT JOIN answers AS a "
+        f"ON a.device_id = {_json_at('m.data', '$.device_id')} AND a.answer_id = m.message_id "
+        "AND a.op IN ('message', 'resend', 'chat') "
         f"WHERE {_json_at('m.data', '$.delivery.state')} = 'sending' ORDER BY m.seq").fetchall()
 
 
@@ -417,8 +434,10 @@ def _verify_audit(ctx: Context) -> None:
 
 async def _check_copy(ctx: Context, now: float) -> None:
     """The router copy's files checked against their hashes and the live stores against its schema
-    (`CopyGuard.check_files`, `CopyGuard.check_stores`), each settling the write paths; a check that fails is logged
-    as `startup.copy_check_failed` with what it checked, and the paths stay as the store holds them."""
+    (`CopyGuard.check_files`, `CopyGuard.check_stores`), each settling the write paths, then its capabilities read
+    again (C8.9, `copycaps.refresh`); a check that fails is logged as `startup.copy_check_failed` with what it checked,
+    and the paths and the capabilities stay as the store holds them. A read of the capabilities that fails is no such
+    failure: it records none, so that the gateway fails closed, marked unread, and the engine reads them again."""
     if ctx.copy is None:
         return
     try:
@@ -429,6 +448,10 @@ async def _check_copy(ctx: Context, now: float) -> None:
         await ctx.copy.check_stores(now)
     except Exception as error:
         log_event("startup.copy_check_failed", check="stores", error=type(error).__name__.lower())
+    try:
+        await copycaps.refresh(ctx)
+    except Exception as error:
+        log_event("startup.copy_check_failed", check="capabilities", error=type(error).__name__.lower())
 
 
 # Serving (§12.1, §12.2).

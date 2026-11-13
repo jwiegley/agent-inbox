@@ -414,13 +414,15 @@ def test_a_cut_off_batch_hold_settles_each_item_it_holds_once_and_a_held_item_no
 
 def test_importing_the_server_registers_every_held_ops_applier():
     # In a fresh interpreter, as `agent-inbox serve` starts: the restart's drop then tells each op's on_drop, and no due
-    # hold is dropped as having no applier (the coordinators' rulings on Tasks 30c, 31 and 33).
+    # hold is dropped as having no applier (the coordinators' rulings on Tasks 30c, 31 and 33). Amended for Task 9 of
+    # the dialog plan: the Reply's applier, which `api.dialog` registers, is among them; and for Task 10, the held
+    # Chat's, which it registers too.
     code = ("import agent_inbox.server; from agent_inbox.appliers import HOLD_APPLIERS; "
             "print(' '.join(sorted(HOLD_APPLIERS)))")
     out = subprocess.run([sys.executable, "-c", code], cwd=GATEWAY, env={**os.environ, "PYTHONPATH": str(GATEWAY)},
                          check=True, capture_output=True, text=True).stdout.split()
-    assert out == sorted(["answer", "read", "read-batch", "unread", "more", "drop", "message", "done", "digest",
-                          "undo-decision"])
+    assert out == sorted(["answer", "read", "read-batch", "unread", "more", "drop", "message", "resend", "done",
+                          "digest", "undo-decision", "reply", "chat"])
 
 def test_a_message_held_at_the_restart_is_not_sent_by_its_ops_on_drop(tmp_path):
     ctx = make_ctx(tmp_path); chat(ctx)

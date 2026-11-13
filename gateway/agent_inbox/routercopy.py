@@ -3,12 +3,14 @@ director that the gateway types through, vendored from git objects at a commit J
 tree; the review of what the director has committed since; the approval of a refresh; and the guard that pauses
 writes on drift.
 
-`approve` takes a commit's six files out of the conductor's repository (`vendor`) into
-`<state>/router/<commit>/director/`, then records the approval in one transaction: in the audit, `router-approve` with
-the commit, who approved it and the six files' SHA-256, and in `meta.router_copy`, which `current` reads back:
+`approve` takes a commit's six files, and `command_judge.py` and `turn_reader.py` where it holds them, out of the
+conductor's repository (`vendor`) into `<state>/router/<commit>/director/`, then records the approval in one
+transaction: in the audit, `router-approve` with the commit, who approved it and the files' SHA-256, and in
+`meta.router_copy`, which `current` reads back, with the copy's capabilities (C8.9, `copycaps`):
 
     {"commit": "<40 hex>", "sha256": {"discord_qna.py": "<64 hex>", ...}, "approved_at": "<C0.3 timestamp>",
-     "approved_by": "terminal" | "device:<id>", "audit_seq": <n>}
+     "approved_by": "terminal" | "device:<id>", "audit_seq": <n>,
+     "capabilities": {"r1": <bool>, "r2": <bool>, "r6": <bool>, "r8": <bool>, "no_then_chat": <bool>}}
 
 A director's commit pauses nothing: answers go on through the approved copy, and `router_status` lists the commits
 since it, with each file's diff, for John's review (C3.2). He approves the refresh from his phone, which may approve
@@ -40,7 +42,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent_inbox import ids
+from agent_inbox import copycaps, ids
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, replace_file
@@ -56,33 +58,43 @@ from agent_inbox.vocab import GatewayError
 # §12.1's six: the modules the gateway calls and those they load at runtime.
 COPY_FILES = ("discord_qna.py", "notify_discord.py", "direct_threads.py", "thread_transcript.py", "monitor_sessions.py",
               "pi_goal_context.py")
-PATHSPECS = tuple(f"director/{name}" for name in COPY_FILES)
+# The copy's too wherever the approved commit holds them (C8.7): J7's discord_qna imports the first, A15's
+# monitor_sessions the second.
+OPTIONAL_COPY_FILES = ("command_judge.py", "turn_reader.py")
+PATHSPECS = tuple(f"director/{name}" for name in COPY_FILES + OPTIONAL_COPY_FILES)
 SCHEMA_TIMEOUT_S = 30  # the launcher's `schema`, which makes two scratch stores
 # The store each write path writes through the copy (C8.7): C10.1's name of the path is the launcher's `schema` key.
 STORES = {"router": "discord-qna.sqlite3", "discussion": "direct-threads.sqlite3"}
 COPY_KEY = "router_copy"  # meta: the approved copy
 STORES_KEY = "router_copy_stores"  # meta: each store's last reading, with the commit it was read against
-NO_COPY = {"commit": None, "approved_at": None, "commits_since": 0, "files_changed": 0, "drift": False}  # CC-3
+NO_COPY = {"commit": None, "approved_at": None, "commits_since": 0, "files_changed": 0, "drift": False,  # CC-3
+           "capabilities": copycaps.NONE.as_json()}
 
 
 @dataclass(frozen=True)
 class CopyInfo:
     commit: str  # 40 hex
-    dir: Path  # <router_copy_dir>/<commit>, whose director/ holds the six files: the launcher's --code (C8.7)
-    sha256: dict[str, str]  # each file's SHA-256 as git holds it at the commit, by its name in COPY_FILES
+    dir: Path  # <router_copy_dir>/<commit>, whose director/ holds the copy's files: the launcher's --code (C8.7)
+    sha256: dict[str, str]  # each file's SHA-256 as git holds it at the commit, by its name: the six and the optional
+
+
+def copy_files(info: CopyInfo) -> tuple[str, ...]:
+    """The files that the copy's hashes cover, in the order of COPY_FILES and then OPTIONAL_COPY_FILES."""
+    return tuple(name for name in COPY_FILES + OPTIONAL_COPY_FILES if name in info.sha256)
 
 
 def vendor(conductor_dir: Path, commit: str, dest_root: Path) -> CopyInfo:
-    """Take the six files of `commit` from the conductor's git objects, never its working tree, into a new
-    `dest_root/<commit>/director/`: each file mode 0600, each directory 0700. A commit not of C0.5's form, one git does
-    not know, or one that lacks any of the six is `unknown_commit`. The files are written into a new directory, which
-    then takes the place of any copy of the commit already there, so a copy taken again holds the six and nothing
-    else."""
+    """Take the six files of `commit`, and each of OPTIONAL_COPY_FILES that it holds, from the conductor's git
+    objects, never its working tree, into a new `dest_root/<commit>/director/`: each file mode 0600, each directory
+    0700. A commit not of C0.5's form, one git does not know, or one that lacks any of the six is `unknown_commit`. The
+    files are written into a new directory, which then takes the place of any copy of the commit already there, so a
+    copy taken again holds its files and nothing else."""
     if not ids.COMMIT.fullmatch(commit) or run_git(conductor_dir, "cat-file", "-e", f"{commit}^{{commit}}").returncode:
         raise GatewayError("unknown_commit")
     files = {name: _blob(conductor_dir, commit, name) for name in COPY_FILES}
     if any(data is None for data in files.values()):
         raise GatewayError("unknown_commit")
+    files |= {name: data for name in OPTIONAL_COPY_FILES if (data := _blob(conductor_dir, commit, name)) is not None}
     _private_dir(dest_root)
     staging = Path(tempfile.mkdtemp(prefix=f".{commit}.", dir=dest_root))  # mode 0700
     try:
@@ -98,18 +110,20 @@ def vendor(conductor_dir: Path, commit: str, dest_root: Path) -> CopyInfo:
 
 
 def verify(info: CopyInfo) -> bool:
-    """Whether the copy's `director/` is a directory, not a link to one, that holds the six files and nothing else,
-    each a regular file with the SHA-256 recorded for it. The launcher puts `director/` first on `sys.path`, where
-    CPython imports a package directory, an extension module or a cached `.pyc` in place of the source hashed here,
-    and a module planted there in place of a standard one; so an entry added beside the six is drift, as an edit is.
-    A file that is missing or cannot be read has not its hash, nor has a link, a directory or a FIFO in its place."""
-    if set(info.sha256) != set(COPY_FILES):
+    """Whether the copy's `director/` is a directory, not a link to one, that holds the files its hashes cover, the
+    six and those of OPTIONAL_COPY_FILES its commit held, and nothing else, each a regular file with the SHA-256
+    recorded for it. The launcher puts `director/` first on `sys.path`, where CPython imports a package directory, an
+    extension module or a cached `.pyc` in place of the source hashed here, and a module planted there in place of a
+    standard one; so an entry added beside the hashed files is drift, as an edit is, an optional file the commit
+    lacked among them. A file that is missing or cannot be read has not its hash, nor has a link, a directory or a
+    FIFO in its place."""
+    if not set(COPY_FILES) <= set(info.sha256) <= set(COPY_FILES) | set(OPTIONAL_COPY_FILES):
         return False
     director = info.dir / "director"
     try:
-        if not stat.S_ISDIR(os.lstat(director).st_mode) or sorted(os.listdir(director)) != sorted(COPY_FILES):
+        if not stat.S_ISDIR(os.lstat(director).st_mode) or sorted(os.listdir(director)) != sorted(info.sha256):
             return False
-        return all(_regular_sha256(director / name) == info.sha256[name] for name in COPY_FILES)
+        return all(_regular_sha256(director / name) == info.sha256[name] for name in copy_files(info))
     except OSError:
         return False
 
@@ -153,7 +167,8 @@ def schema_drift(expected: dict[str, list], live: dict[str, list]) -> list[str]:
 
 def router_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = None) -> dict:
     """C3.2's `GET /v1/router` body: the approved copy; the conductor's HEAD; the commits since the copy that change
-    any of the six files, newest first; each file's SHA-256 in the copy and at HEAD, with its diff, capped at
+    any of its files, newest first; each file that the copy or HEAD holds, the six and those of OPTIONAL_COPY_FILES,
+    with its SHA-256 in the copy and at HEAD, null where one lacks it, and its diff, capped at
     `gitrepo.DIFF_CAP`, and whether the sanitizer altered that diff, `diff_altered` (`gitrepo.diff`); and the drift,
     of the files by `verify` and of the stores by the guard's last reading of them against this copy (a store not read
     against it yet shows none, though its path is held until it is). The commits' subjects and the diffs are the
@@ -170,10 +185,12 @@ def router_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = Non
     since, target = record["commit"], tip if upto is None else upto
     hashes = _hashes(cfg.conductor_dir, target)
     files = []
-    for name in COPY_FILES:
+    for name in COPY_FILES + OPTIONAL_COPY_FILES:
+        if name not in record["sha256"] and name not in hashes:
+            continue
         reviewed = diff(cfg.conductor_dir, since, target, (f"director/{name}",))
-        files.append({"path": f"director/{name}", "approved_sha256": record["sha256"][name],
-                      "head_sha256": hashes[name], "diff": reviewed.text, "diff_truncated": reviewed.truncated,
+        files.append({"path": f"director/{name}", "approved_sha256": record["sha256"].get(name),
+                      "head_sha256": hashes.get(name), "diff": reviewed.text, "diff_truncated": reviewed.truncated,
                       "diff_altered": reviewed.altered})
     return {"approved": {"commit": since, "approved_at": record["approved_at"], "approved_by": record["approved_by"]},
             "head": tip, "commits": commits(cfg.conductor_dir, since, target, PATHSPECS), "files": files,
@@ -184,12 +201,12 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
             request_sig: dict | None = None) -> dict:
     """Approve `commit` for the router copy, as `by`, `terminal` or `device:<id>` (any other is a ValueError), and
     return C3.5's `{"commit", "approved_at", "audit_seq"}`. The copy is taken by `vendor`, then the audit record and
-    `meta.router_copy` are written in one transaction. The record, `router-approve`, holds the commit, `by`, the six
-    files' SHA-256 and the verdict `accepted`, and keeps `request_sig`, the signature of a device's request
-    (`audit_body`); a refusal writes nothing here. The same transaction settles the write paths for the new copy, as
-    the guard does (`_settle`): a store not yet read against the commit holds its path from this moment until the
-    guard's reading of it, and a path that the commit's own last readings leave clear, or the first copy's
-    `conductor`, goes on at once.
+    `meta.router_copy`, with the copy's capabilities (`_checked_copy`), are written in one transaction. The record,
+    `router-approve`, holds the commit, `by`, the copy's files' SHA-256 and the verdict `accepted`, and keeps
+    `request_sig`, the signature of a device's request (`audit_body`); a refusal writes nothing here. The same
+    transaction settles the write paths for the new copy, as the guard does (`_settle`): a store not yet read against
+    the commit holds its path from this moment until the guard's reading of it, and a path that the commit's own last
+    readings leave clear, or the first copy's `conductor`, goes on at once.
 
     Refused, in this order: a commit not of C0.5's form, `unknown_commit`; with `listed_only`, as for the phone, any
     commit before the first approval, which is the terminal's (§16.0), and a commit that is neither the conductor's
@@ -198,8 +215,8 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
     `review_altered`; the approved commit while its files still match their hashes, `already_approved` (a copy that
     drifted is taken again); then `vendor`'s `unknown_commit`. The first checks are a build's too
     (`gitrepo.check_approval`)."""
-    info, intact = _checked_copy(cfg, current(db, cfg), commit, by, listed_only=listed_only)
-    return _record_approval(db, cfg, commit, by, now, info, intact, request_sig)
+    info, intact, caps = _checked_copy(cfg, current(db, cfg), commit, by, listed_only=listed_only)
+    return _record_approval(db, cfg, commit, by, now, info, intact, caps, request_sig)
 
 
 async def approve_async(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, *, listed_only: bool,
@@ -211,32 +228,36 @@ async def approve_async(db: sqlite3.Connection, cfg: Config, commit: str, by: st
     connection is the loop's, read before them and written after them on the loop. Its caller makes one approval at
     a time, so that none lands between another's checks and its record (`api.router`)."""
     approved = current(db, cfg)
-    info, intact = await asyncio.to_thread(_checked_copy, cfg, approved, commit, by, listed_only=listed_only)
-    return _record_approval(db, cfg, commit, by, now, info, intact, request_sig)
+    info, intact, caps = await asyncio.to_thread(_checked_copy, cfg, approved, commit, by, listed_only=listed_only)
+    return _record_approval(db, cfg, commit, by, now, info, intact, caps, request_sig)
 
 
 def _checked_copy(cfg: Config, approved: CopyInfo | None, commit: str, by: str, *,
-                  listed_only: bool) -> tuple[CopyInfo, bool]:
+                  listed_only: bool) -> tuple[CopyInfo, bool, copycaps.Capabilities | None]:
     """`approve`'s refusals of `commit`, in its order, against `approved`, the approved copy or None; then the copy
-    taken (`vendor`) and whether its files match their hashes (`verify`). It reads no store, so that the phone's
-    approval runs it in a thread (`approve_async`)."""
+    taken (`vendor`), whether its files match their hashes (`verify`), and its capabilities, read by the launcher
+    (`copycaps.read`) only from a copy whose files match, as the guard runs no other, else none (C8.9), and None for
+    a read that failed, which the approval records as unread, for the engine to make again. It reads no
+    store, so that the phone's approval runs it, git and the launcher with it, in a thread (`approve_async`)."""
     check_approval(cfg.conductor_dir, PATHSPECS, commit, by, None if approved is None else approved.commit,
                    listed_only=listed_only)
     if approved is not None and approved.commit == commit and verify(approved):
         raise GatewayError("already_approved")
     info = vendor(cfg.conductor_dir, commit, cfg.router_copy_dir)
-    return info, verify(info)
+    intact = verify(info)
+    return info, intact, copycaps.read(cfg, info.dir) if intact else copycaps.NONE
 
 
 def _record_approval(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, info: CopyInfo,
-                     intact: bool, request_sig: dict | None) -> dict:
+                     intact: bool, caps: copycaps.Capabilities | None, request_sig: dict | None) -> dict:
     """The approval of `commit`, its checks passed and its copy taken (`_checked_copy`), written in one transaction
-    as `approve` says: its record, `meta.router_copy` and the settled paths. C3.5's body."""
+    as `approve` says: its record, `meta.router_copy` with the copy's capabilities, `caps`, none and marked unread
+    for a read that failed (`copycaps.recorded`), and the settled paths. C3.5's body."""
     with txn(db):
         seq, _ = append_audit(db, audit_body("router-approve", now, request_sig=request_sig, commit=commit, by=by,
                                              sha256=info.sha256, verdict="accepted"), now)
         meta_set(db, COPY_KEY, _json({"commit": commit, "sha256": info.sha256, "approved_at": ts(now),
-                                      "approved_by": by, "audit_seq": seq}))
+                                      "approved_by": by, "audit_seq": seq, **copycaps.recorded(caps)}))
         _settle(db, Switches(db, cfg), info, intact, now)
     return {"commit": commit, "approved_at": ts(now), "audit_seq": seq}
 
@@ -256,7 +277,7 @@ class CopyGuard:
         self._counts: dict | None = None  # commits and files changed from a copy to HEAD, when they were counted
 
     def check_files(self, now: float) -> bool:
-        """Whether an approved copy exists and its six files match their hashes, which a write through it needs; then
+        """Whether an approved copy exists and its files match their hashes, which a write through it needs; then
         the paths are settled, so that a mismatch pauses `router` and `discussion`, and no copy all three paths."""
         info = current(self.db, self.cfg)
         intact = info is not None and verify(info)
@@ -291,9 +312,9 @@ class CopyGuard:
 
     def status(self) -> dict:
         """C10.1's `router_copy`: the approved commit and when it was approved, the commits and files changed since
-        it as `check_stores` last counted them (0 until it has, for this copy), and whether the copy has drifted, in
-        its files or in either store as last read against it. Before the first approval every key is there, null or
-        zero (CC-3)."""
+        it as `check_stores` last counted them (0 until it has, for this copy), whether the copy has drifted, in
+        its files or in either store as last read against it, and its capabilities (C8.9, `copycaps.of`). Before the
+        first approval every key is there, null, zero or false (CC-3)."""
         record = _record(self.db)
         if record is None:
             return dict(NO_COPY)
@@ -301,7 +322,7 @@ class CopyGuard:
         drifted = not verify(_info(record, self.cfg)) or any(_readings(self.db, record["commit"]).values())
         return {"commit": record["commit"], "approved_at": record["approved_at"],
                 "commits_since": counts.get("commits_since", 0), "files_changed": counts.get("files_changed", 0),
-                "drift": drifted}
+                "drift": drifted, "capabilities": copycaps.of(self.db).as_json()}
 
     async def _read_stores(self, info: CopyInfo) -> dict[str, list[str]]:
         """Each store's drift from the copy's schema, for each store read; nothing without the copy's schema."""
@@ -352,7 +373,8 @@ class CopyGuard:
             log_event("routercopy.count_failed")
             return
         self._counts = {"commit": info.commit, "head": tip, "commits_since": len(since),
-                        "files_changed": sum(hashes[name] != info.sha256[name] for name in COPY_FILES)}
+                        "files_changed": sum(hashes.get(name) != info.sha256.get(name)
+                                             for name in hashes.keys() | info.sha256.keys())}
 
 
 def _settle(db: sqlite3.Connection, switches: Switches, info: CopyInfo | None, intact: bool, now: float) -> None:
@@ -401,9 +423,11 @@ def _blob(conductor_dir: Path, commit: str, name: str) -> bytes | None:
 
 
 def _hashes(conductor_dir: Path, commit: str) -> dict[str, str | None]:
-    """Each of the six files' SHA-256 as `commit` holds it, None for one it lacks."""
-    blobs = {name: _blob(conductor_dir, commit, name) for name in COPY_FILES}
-    return {name: None if data is None else hashlib.sha256(data).hexdigest() for name, data in blobs.items()}
+    """Each of the six files' SHA-256 as `commit` holds it, None for one it lacks, then that of each of
+    OPTIONAL_COPY_FILES that it holds."""
+    blobs = {name: _blob(conductor_dir, commit, name) for name in COPY_FILES + OPTIONAL_COPY_FILES}
+    return {name: None if data is None else hashlib.sha256(data).hexdigest() for name, data in blobs.items()
+            if data is not None or name in COPY_FILES}
 
 
 def _schema_of(data: object) -> dict[str, dict] | None:

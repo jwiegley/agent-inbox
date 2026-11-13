@@ -313,6 +313,9 @@ def test_before_the_first_approval_the_drift_notice_names_every_path_paused_thou
     ctx.copy = CopyGuard(ctx.db, ctx.cfg, ctx.switches, run=fake_runner({}, []))
     assert ctx.copy.check_files(T0) is False
     assert (ctx.copy.status()["commit"], ctx.copy.status()["drift"]) == (None, False)
+    # Task 2 of the dialog plan: no copy carries no capability (C8.9, C10.1)
+    assert Health(ctx).snapshot(T0)["router_copy"]["capabilities"] == {"r1": False, "r2": False, "r6": False,
+                                                                        "r8": False, "no_then_chat": False}
     check(Health(ctx), T0)
     assert notices(ctx) == {"pipe:router-drift:1": "Router store changed: answers paused on router, discussion, "
                                                    "conductor until you approve the refresh"}
@@ -483,6 +486,12 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
         "catalog": "unreadable", "stewards": "unreadable"}
     assert snap["writes"] == {"enabled": True, "kill_switch": False, "breaker": UNTRIPPED, "paused": []}
     assert snap["router_copy"] == ApprovedCopy().status() and snap["notifier"] == NOTIFIER_OFF
+    # Task 2 of the dialog plan: make_ctx's copy carries the slice-1 copy's markers, R1 and R2 (C8.9)
+    assert snap["router_copy"]["capabilities"] == {"r1": True, "r2": True, "r6": False, "r8": False,
+                                                   "no_then_chat": False}
+    ctx.copy = None  # a context with no guard: C10.1's router_copy before any approval
+    assert Health(ctx).snapshot(T0)["router_copy"]["capabilities"] == {"r1": False, "r2": False, "r6": False,
+                                                                        "r8": False, "no_then_chat": False}
     assert snap["executors"] == {"router": 0, "discussion": 0, "conductor": 0}
     assert (snap["builds"], snap["reconciliation"]) == ([], None) and floats(snap) == []
 
@@ -767,7 +776,7 @@ def test_the_report_prints_counts_and_times_and_never_a_title(tmp_path, capsys, 
     assert out.splitlines() == [
         "Resolve times of the items closed in the last 14 days, by source:",
         "      1 menu: median 60 s, p90 60 s",
-        "Waits at idle prose questions: 0 left the stream (median -, p90 -), 0 still waiting",
+        "Waits at idle prose questions: 0 ended (median -, p90 -), 0 still waiting",
         "Not a question reports: 0",
         "Menus the scanner missed: 0",
         "Risk: 100% protected, 1 of 1 items, 0 risky",

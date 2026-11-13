@@ -1,0 +1,74 @@
+"""The fixture steward's answers (Task 11; the coordinator's ruling 9 of phase 2): what the development fleet's steward,
+`conductor-dev-steward`, replies to a message, in steward/CLAUDE.md's grammar, and what it writes to its files, as
+`fleet._steward_files` laid them out, so that the gateway's steward reader and receipt parser read it as a real one.
+Its one question is dev-1, whose options are A, `pin 24.11`, and B, `follow unstable`. It uses the standard library
+alone."""
+import re
+import time
+from pathlib import Path
+
+from agent_inbox.devfleet.talkback import replace_text
+
+Q_ID = "dev-1"
+ITEM = "dev-pin"
+OPTIONS = {"A": "pin 24.11", "B": "follow unstable"}
+JOHN = "John, in my session (pane, Discord or app, not distinguishable)"  # the relay label of an answer John gave
+NOTED_CHARS = 60
+
+# Each read case-insensitively against the whole text, its white space around it aside. A letter may be followed by a
+# condition, after any character that is neither a letter nor a digit.
+_LETTER = re.compile(rf"{Q_ID}\s+([ab])(?:[^a-z0-9].*)?", re.IGNORECASE | re.DOTALL)
+_MORE = re.compile(rf"{Q_ID}\s+more", re.IGNORECASE)
+_DROP = re.compile(rf"{Q_ID}\s+drop", re.IGNORECASE)
+_DIGEST = re.compile("digest", re.IGNORECASE)
+_DECIDED = re.compile(r"^D-1 ", re.MULTILINE)  # a D-1 line in DECISIONS.md
+_WAITING = re.compile(r"\bwaiting-john=[0-9]+")
+
+
+def respond(steward_dir: Path, text: str, now: float) -> str:
+    """The steward's reply to `text` at `now`, with what the reply says it did written to its files in `steward_dir`:
+    a letter of dev-1 applied once, and closed with nothing applied after its D-1 line exists; `more`, `digest` and
+    anything else answered and nothing written; `drop` the question's row removed."""
+    said = text.strip()
+    decided = _DECIDED.search((steward_dir / "DECISIONS.md").read_text(encoding="utf-8")) is not None
+    if m := _LETTER.fullmatch(said):
+        if decided:
+            return f"closed {Q_ID} D-1, nothing applied"
+        return _apply(steward_dir, m[1].upper(), now)
+    if _MORE.fullmatch(said):
+        return f"{Q_ID}: pinning 24.11 freezes the fixture lock; following unstable moves it weekly."
+    if _DIGEST.fullmatch(said):
+        return f"Digest: one item, {ITEM}, " + ("is settled by D-1." if decided else f"waits on {Q_ID}.")
+    if _DROP.fullmatch(said):
+        _rewrite_ledger(steward_dir, item_state=None)
+        return f"dropped {Q_ID}: {ITEM} follows its default."
+    return f"Noted: {said[:NOTED_CHARS]}."
+
+
+def _apply(steward_dir: Path, letter: str, now: float) -> str:
+    """The letter applied: its D-1 line appended to DECISIONS.md, the question's row removed and the item active, and
+    STATUS restamped with nothing waiting on John."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    with (steward_dir / "DECISIONS.md").open("a", encoding="utf-8") as f:
+        f.write(f"D-1 {stamp} {Q_ID} {letter} {OPTIONS[letter]} | by: {JOHN} | post: - | mail: -\n")
+    _rewrite_ledger(steward_dir, item_state="active")
+    status = steward_dir / "STATUS"
+    first, _, rest = status.read_text(encoding="utf-8").partition("\n")
+    _, _, fields = first.partition(" ")
+    replace_text(status, f"{stamp} {_WAITING.sub('waiting-john=0', fields)}\n{rest}")
+    return f"applied {Q_ID} {letter} at {time.strftime('%H:%M', time.gmtime(now))}Z"
+
+
+def _rewrite_ledger(steward_dir: Path, *, item_state: str | None) -> None:
+    """LEDGER.md without dev-1's Questions row, and with dev-pin's Items row in `item_state` when one is given."""
+    ledger = steward_dir / "LEDGER.md"
+    lines = []
+    for line in ledger.read_text(encoding="utf-8").splitlines(keepends=True):
+        cells = line.split("|")
+        if len(cells) > 2 and cells[1].strip() == Q_ID:
+            continue
+        if item_state is not None and len(cells) > 7 and cells[1].strip() == ITEM:
+            cells[6] = f" {item_state} "  # the Items table's `state`, its sixth column
+            line = "|".join(cells)
+        lines.append(line)
+    replace_text(ledger, "".join(lines))
