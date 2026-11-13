@@ -507,6 +507,44 @@ import AgentInboxFixtures
         #expect(f.isPositronNow(poll))
     }
 
+    /// M18: a Positron Reply hera took on a lost call stays in memory, out of the sheet, until its receipt is final: put
+    /// back when refused, dropped once recorded, and gone at background either way.
+    @Test func aPositronReplyHeraTookOnALostCallIsKeptUntilItsReceipt() async throws {
+        func positron(_ answered: Item) -> Item {
+            var item = answered
+            item.positron = true
+            item.answer?.text = nil
+            return item
+        }
+        for (final, back) in [(ReceiptState.refused, true), (.recorded, false)] {
+            let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+            let store = try InboxStore.inMemory(), (f, _, _) = try make(t, store: store)
+            #expect(await f.reply(item(poll) { $0.positron = true }, text: "Both.") == .refused(line: "Not sent · Send"))
+            let kept = try #require(f.sheetDrafts[poll])
+            f.itemsChanged([positron(answered(kept.messageId, text: nil, .held))])
+            #expect(f.sheetDrafts[poll] == nil && f.itemsToWatch == [poll])
+            f.itemsChanged([positron(answered(kept.messageId, text: nil, .sending))])
+            #expect(f.sheetDrafts[poll] == nil && f.itemsToWatch == [poll])
+            f.itemsChanged([positron(answered(kept.messageId, text: nil, final, line: final == .refused ? mismatch : "✓ Recorded"))])
+            #expect(try f.itemsToWatch.isEmpty && store.draft(chatId: poll) == nil)
+            if back {
+                let draft = try #require(f.sheetDrafts[poll])
+                #expect(draft.text == "Both." && draft.line == mismatch && draft.positron && draft.messageId != kept.messageId)
+            } else {
+                #expect(f.sheetDrafts[poll] == nil)
+            }
+        }
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, _, _) = try make(t)
+        _ = await f.reply(item(poll) { $0.positron = true }, text: "Both.")
+        let kept = try #require(f.sheetDrafts[poll])
+        f.itemsChanged([positron(answered(kept.messageId, text: nil, .held))])
+        f.forgetPositronDrafts()
+        #expect(f.itemsToWatch.isEmpty)
+        f.itemsChanged([positron(answered(kept.messageId, text: nil, .refused, line: mismatch))])
+        #expect(f.sheetDrafts.isEmpty)
+    }
+
     /// C1.6: a purge while a Positron item's Reply is held leaves no text for its Undo to put back.
     @Test func aPositronReplyUndoneAfterThePurgePutsNothingBack() async throws {
         let fake = fake(), (f, _, _) = try make(fake)

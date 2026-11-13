@@ -166,8 +166,13 @@ public final class AnswerFlow {
     /// them: each Chat about this whose `message_id` it keeps unbound (S6), so that a sync showing hera took one binds it.
     /// `InboxApp.refresh` feeds their stored snapshots to `itemsChanged`, beside `sending` and the sheet drafts' items.
     public var itemsToWatch: Set<String> {
-        Set(unsentChatIds.keys)
+        Set(unsentChatIds.keys).union(takenDrafts.keys)
     }
+
+    /// Each Positron item's sheet draft that hera took on a call whose answer was lost, by item id, out of the sheet and in
+    /// memory only, until its receipt is final (M18): it comes back when hera refuses or drops it, since a Positron item's
+    /// text cannot be read back from its answer, and goes when hera records it, and at background either way (C1.6).
+    private var takenDrafts: [String: SheetDraft] = [:]
 
     /// The answer ids whose text the flow has put back into a sheet in this launch, so that a text John cleared after it came
     /// back does not come back again (`sheetDraft(for:form:)`).
@@ -608,6 +613,7 @@ public final class AnswerFlow {
         }
         let kept = sheetDrafts.filter { !$0.value.positron }
         if kept.count != sheetDrafts.count { sheetDrafts = kept }
+        takenDrafts = [:]
     }
 
     /// The `{title}` of a dialog write's held line (C11.0, C11.2): the asker's title, `nil` for a withheld Positron item or
@@ -705,16 +711,45 @@ public final class AnswerFlow {
             boundMessageIds.insert(kept.messageId)
             unsentChatIds[item.id] = nil
         }
+        learnTaken(from: item)
         guard let draft = sheetDrafts[item.id], let answer = item.answer, answer.answerId == draft.messageId else { return }
         boundMessageIds.insert(draft.messageId)
+        if draft.positron, !Self.finalReceiptStates.contains(answer.receipt.state) {
+            // A Positron item's text cannot be read back from its answer: kept aside until the receipt is final (M18).
+            takenDrafts[item.id] = draft
+            return dropDraft(item.id, messageId: draft.messageId)
+        }
         guard Self.textBackStates.contains(answer.receipt.state) else {
             return dropDraft(item.id, messageId: draft.messageId)
         }
+        putBack(draft, on: item.id, line: answer.receipt.text)
+    }
+
+    /// The draft hera took for `item`, kept aside (`takenDrafts`), learns its fate (M18): a final receipt under its id puts
+    /// it back into the sheet when it puts text back and drops it otherwise; an answer that no longer names it, hera's
+    /// hold of it undone, puts it back; one that names another's drops it; anything else keeps it. It comes back only into
+    /// a sheet that holds no newer draft.
+    private func learnTaken(from item: Item) {
+        guard let taken = takenDrafts[item.id] else { return }
+        let back: Bool
+        if let answer = item.answer, answer.answerId == taken.messageId {
+            guard Self.finalReceiptStates.contains(answer.receipt.state) else { return }
+            back = Self.textBackStates.contains(answer.receipt.state)
+        } else {
+            back = item.answer == nil
+        }
+        takenDrafts[item.id] = nil
+        guard back, sheetDrafts[item.id] == nil else { return }
+        putBack(taken, on: item.id, line: item.answer?.receipt.text)
+    }
+
+    /// `draft`, whose `message_id` hera has bound, back into `itemId`'s sheet under a new one, with `line`.
+    private func putBack(_ draft: SheetDraft, on itemId: String, line: String?) {
         restoredAnswerIds.insert(draft.messageId)
         var back = draft
         back.messageId = Ids.newUUID()
-        back.line = answer.receipt.text
-        setDraft(back, for: item.id)
+        back.line = line
+        setDraft(back, for: itemId)
     }
 
     /// Keeps `draft` in `itemId`'s sheet, and its text in the store's draft unless it is a Positron item's, whose store copy,
@@ -1770,6 +1805,7 @@ public final class AnswerFlow {
         onTheirWay = []
         earlyEnds = [:]
         if !sheetDrafts.isEmpty { sheetDrafts = [:] }
+        takenDrafts = [:]
         unsentChatIds = [:]
         putBack = nil
         clearStrip()
