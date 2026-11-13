@@ -10,8 +10,9 @@ import AgentInboxFixtures
 /// the direct route's delivery lines, and an item back in its run with its escapes disabled until hera's next tick. And
 /// what the slice's residual round ruled (FR1 to FR4): a Positron chat that stays Positron following its item events, the
 /// strip's line for a message's hold dropped after it was applied, and the outbox's messages of a chat that turns
-/// Positron, which go back to its composer and are never sent. And the round's closing fix (FR6): a queued message
-/// already on its way when its chat turns, which hera's answer settles.
+/// Positron, which go back to its composer and are never sent. And the round's closing fix (FR6, FR7): a queued
+/// message already on its way when its chat turns, which hera's answer settles, and a message kept after the turn by a
+/// model that has not heard of it, which the outbox refuses and the composer keeps.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct HeraAsFixedContractTests {
@@ -1043,10 +1044,11 @@ import AgentInboxFixtures
         #expect(try t.store.draft(chatId: proseChat) == "Append speed, then.")
     }
 
-    /// Round FR, FR1: an outbox message whose chat the store holds as Positron is never sent (C3.4), however it came to
-    /// be there, as from a model that had not yet heard of the turn: the flush takes it out and gives its text back in
-    /// memory. And a message that went from the outbox while its chat was personal, undone after the chat turned, puts no
-    /// text in the store.
+    /// Round FR, FR1: an outbox message whose chat the store holds as Positron is never sent (C3.4). The outbox takes
+    /// none, even from a snapshot that has not yet heard of the turn (FR7), so the flush finds none of the chat's and
+    /// sends another chat's; one left there all the same, as by a build before FR7, the flush takes out and gives back
+    /// in memory (`AnswerFlowTests.aMessageLeftInTheOutboxForAChatTheStoreHoldsAsPositronIsNeverSent`). And a message
+    /// that went from the outbox while its chat was personal, undone after the chat turned, puts no text in the store.
     @Test func anOutboxMessageToAChatTheStoreHoldsAsPositronIsNeverSent() async throws {
         let w = try world()
         try await sync(w)
@@ -1054,15 +1056,16 @@ import AgentInboxFixtures
         w.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
         try await sync(w)
         #expect(try w.store.item(id: proseChat)?.positron == true && w.flow.strip == nil)
-        try queue(w, "Append speed, then.", to: personal)
+        #expect(throws: OutboxRefusal.positron) { try queue(w, "Append speed, then.", to: personal) }
         let other = try queue(w, "Skip the slow ones.", to: try item(w, dialogChat))
-        #expect(try w.outbox.all().count == 2)
+        #expect(try w.outbox.all().map(\.id) == [other])
         await w.flow.flush()
         #expect(messagePosts(w, proseChat).isEmpty && messagePosts(w, dialogChat).count == 1)
         #expect(try w.outbox.all().isEmpty && w.store.draft(chatId: proseChat) == nil)
         #expect(body(try #require(messagePosts(w, dialogChat).first))["message_id"] as? String == other)
+        // The outbox kept nothing of it, so nothing comes back: the text stayed with whoever asked.
         let model = try await chat(w, proseChat)
-        #expect(model.draft == "Append speed, then." && model.line == "Not sent · Send")
+        #expect(model.draft == "" && model.line == nil && w.flow.strip?.target != proseChat)
         #expect(try w.store.draft(chatId: proseChat) == nil)
 
         let v = try world()
@@ -1074,6 +1077,44 @@ import AgentInboxFixtures
         try await sync(v)
         #expect(await v.flow.undo() == .undone)
         #expect(try v.store.draft(chatId: proseChat) == nil && v.outbox.all().isEmpty)
+    }
+
+    /// Round FR, FR7: the outbox takes no message for a chat the store's own row holds as Positron, whatever the
+    /// snapshot its caller holds says (C1.6). A model that has not been handed the turn keeps the text in its composer
+    /// with `Not sent · Send`, the composer's own or a chip's word, is the kind the store says from then on, and writes
+    /// no draft.
+    @Test func aMessageKeptAfterItsChatTurnedPositronStaysInTheComposer() async throws {
+        let w = try world()
+        try await sync(w)
+        let personal = try item(w, proseChat)
+        let model = try await chat(w, proseChat)
+        model.draft = "Append speed, then."
+        #expect(try w.store.draft(chatId: proseChat) == "Append speed, then.")
+        // The store takes the turn and the flow hears of it; the chat's model has not been handed it yet.
+        w.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+        try await sync(w)
+        #expect(try w.store.item(id: proseChat)?.positron == true && model.navigationTitle == "ares-pipeline")
+        #expect(throws: OutboxRefusal.positron) { try queue(w, "Append speed, then.", to: personal) }
+        #expect(try w.outbox.all().isEmpty)
+        // The send's call comes back with no answer: the message would wait in the outbox, were the chat personal.
+        w.fake.fail(.lan, with: .lost, times: 1)
+        w.fake.fail(.wg, with: .lost, times: 1)
+        await model.send()
+        #expect(model.draft == "Append speed, then." && model.line == "Not sent · Send")
+        #expect(try w.outbox.all().isEmpty && w.store.draft(chatId: proseChat) == nil)
+        #expect(model.navigationTitle == "Positron item" && messagePosts(w, proseChat).isEmpty)
+
+        // A chip's word goes into the composer, in memory only.
+        let v = try world()
+        try await sync(v)
+        let chip = try await chat(v, proseChat)
+        v.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+        try await sync(v)
+        v.fake.fail(.lan, with: .lost, times: 1)
+        v.fake.fail(.wg, with: .lost, times: 1)
+        await chip.sendQuickReply("Go on.")
+        #expect(chip.draft == "Go on." && chip.line == "Not sent · Send" && chip.navigationTitle == "Positron item")
+        #expect(try v.outbox.all().isEmpty && v.store.draft(chatId: proseChat) == nil)
     }
 
     // MARK: (j) back in its run, its escapes disabled until the next tick

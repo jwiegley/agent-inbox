@@ -616,8 +616,12 @@ public final class ChatModel {
     /// Keeps a message hera did not take. A personal chat's waits in the outbox under its id, and goes by itself once hera
     /// answers (§9.5): `Queued: sends when hera answers` shows until the store lists it or the outbox no longer holds it. A
     /// Positron chat's (C1.6), a confirmed one, whose confirmation the outbox does not keep, and one the outbox cannot take
-    /// stay in the composer with `Not sent · Send`, and the same text goes again under the same id.
+    /// stay in the composer with `Not sent · Send`, and the same text goes again under the same id. The chat is first the
+    /// kind its newest stored snapshot says (`takeStoredSnapshot()`), as in `takeBack`: a chat that turned Positron
+    /// before the model was handed the change keeps its message in the composer, and no draft of it is stored; the
+    /// outbox refuses such a chat by the store's row too (`Outbox.enqueueMessage`).
     private func keep(_ message: OutgoingMessage) {
+        takeStoredSnapshot()
         if !chat.positron && !message.isConfirmed && enqueue(message) {
             unsent = nil
             if message.fromComposer { draft = Self.composer(afterSending: message.text, from: draft) }
