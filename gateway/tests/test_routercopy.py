@@ -239,8 +239,9 @@ def test_current_and_the_approvals_record(tmp_path, store):
         "commit": a, "approved_at": "2026-11-07T22:20:00.000Z", "audit_seq": 1}
     info = current(db, cfg)
     assert info == CopyInfo(a, cfg.router_copy_dir / a, vendor(cfg.conductor_dir, a, tmp_path / "again").sha256)
+    # the launcher cannot be started here, no conductor venv: the capabilities are none, and marked unread (C8.9)
     assert current_record(db) == {"commit": a, "sha256": info.sha256, "approved_at": ts(T0), "approved_by": "terminal",
-                                  "audit_seq": 1, "capabilities": NONE_CAPS}
+                                  "audit_seq": 1, "capabilities": NONE_CAPS, "capabilities_unread": True}
     assert approvals(db, "router-approve") == [{"op": "router-approve", "at": ts(T0), "commit": a, "by": "terminal",
                                                 "sha256": info.sha256, "verdict": "accepted", "seq": 1}]
 

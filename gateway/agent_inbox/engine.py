@@ -220,6 +220,8 @@ class Engine(Withdrawal):
         self._report: Counter = Counter()
         self._caps = copycaps.NONE  # the approved copy's capabilities, read once a tick (C8.9)
         self._began_at: float | None = None  # the engine's first tick
+        # When the approved copy's capabilities, recorded unread, were last read again, on the monotonic clock (C8.9).
+        self._caps_read_at: float | None = None
         # Whether the pass last registered left a prose question unfolded for want of its host's first listing: the
         # pass is then read again at the next tick, changed or not (`_fold_prose`).
         self._pages_wait = False
@@ -255,7 +257,8 @@ class Engine(Withdrawal):
                 self.ctx.bus.notify()
 
     async def _tick(self) -> TickReport:
-        """One pass: the router copy's check of the stores, then one snapshot, the stored chats made to follow its
+        """One pass: the router copy's check of the stores, and its capabilities read again while their last read
+        failed (`_read_capabilities`); then one snapshot, the stored chats made to follow its
         catalog (`_follow_chats`), and the snapshot registered source by source, the pages of a pass whenever
         `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`); while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
@@ -267,6 +270,7 @@ class Engine(Withdrawal):
         notice's included, moves the head, so `tick` wakes the streams for it."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
+        await self._read_capabilities()
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
         self._caps = copycaps.of(self.ctx.db)
         self._read_reach(snap)
@@ -378,6 +382,23 @@ class Engine(Withdrawal):
             await self.ctx.copy.check_stores(now)
         except Exception as error:
             log_event("engine.copy_check_failed", error=type(error).__name__.lower())
+
+    async def _read_capabilities(self) -> None:
+        """The approved copy's capabilities read again while their record is marked unread (`copycaps.pending`,
+        C8.9): a read that failed at a start or at an approval recorded none, and is made again here, at the first
+        tick and then no more often than every `copycaps.RETRY_S` on the monotonic clock, until one succeeds, so
+        that a launcher's passing failure does not leave every router card needing the pane until the next start.
+        A failure of the reading itself is logged, and the tick goes on."""
+        try:
+            if not copycaps.pending(self.ctx):
+                return
+            at = self.ctx.clock.monotonic()
+            if self._caps_read_at is not None and at - self._caps_read_at < copycaps.RETRY_S:
+                return
+            self._caps_read_at = at
+            await copycaps.refresh(self.ctx)
+        except Exception as error:
+            log_event("engine.capabilities_failed", error=type(error).__name__.lower())
 
     async def _match_replies(self, now: float) -> None:
         """The conductor route's replies, matched into their chats (`match_replies`): writes of the tick like any

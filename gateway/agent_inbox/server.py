@@ -436,7 +436,8 @@ async def _check_copy(ctx: Context, now: float) -> None:
     """The router copy's files checked against their hashes and the live stores against its schema
     (`CopyGuard.check_files`, `CopyGuard.check_stores`), each settling the write paths, then its capabilities read
     again (C8.9, `copycaps.refresh`); a check that fails is logged as `startup.copy_check_failed` with what it checked,
-    and the paths and the capabilities stay as the store holds them."""
+    and the paths and the capabilities stay as the store holds them. A read of the capabilities that fails is no such
+    failure: it records none, so that the gateway fails closed, marked unread, and the engine reads them again."""
     if ctx.copy is None:
         return
     try:

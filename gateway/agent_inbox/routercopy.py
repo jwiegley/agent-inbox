@@ -233,10 +233,11 @@ async def approve_async(db: sqlite3.Connection, cfg: Config, commit: str, by: st
 
 
 def _checked_copy(cfg: Config, approved: CopyInfo | None, commit: str, by: str, *,
-                  listed_only: bool) -> tuple[CopyInfo, bool, copycaps.Capabilities]:
+                  listed_only: bool) -> tuple[CopyInfo, bool, copycaps.Capabilities | None]:
     """`approve`'s refusals of `commit`, in its order, against `approved`, the approved copy or None; then the copy
     taken (`vendor`), whether its files match their hashes (`verify`), and its capabilities, read by the launcher
-    (`copycaps.read`) only from a copy whose files match, as the guard runs no other, else none (C8.9). It reads no
+    (`copycaps.read`) only from a copy whose files match, as the guard runs no other, else none (C8.9), and None for
+    a read that failed, which the approval records as unread, for the engine to make again. It reads no
     store, so that the phone's approval runs it, git and the launcher with it, in a thread (`approve_async`)."""
     check_approval(cfg.conductor_dir, PATHSPECS, commit, by, None if approved is None else approved.commit,
                    listed_only=listed_only)
@@ -248,15 +249,15 @@ def _checked_copy(cfg: Config, approved: CopyInfo | None, commit: str, by: str, 
 
 
 def _record_approval(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: float, info: CopyInfo,
-                     intact: bool, caps: copycaps.Capabilities, request_sig: dict | None) -> dict:
+                     intact: bool, caps: copycaps.Capabilities | None, request_sig: dict | None) -> dict:
     """The approval of `commit`, its checks passed and its copy taken (`_checked_copy`), written in one transaction
-    as `approve` says: its record, `meta.router_copy` with the copy's capabilities, `caps`, and the settled paths.
-    C3.5's body."""
+    as `approve` says: its record, `meta.router_copy` with the copy's capabilities, `caps`, none and marked unread
+    for a read that failed (`copycaps.recorded`), and the settled paths. C3.5's body."""
     with txn(db):
         seq, _ = append_audit(db, audit_body("router-approve", now, request_sig=request_sig, commit=commit, by=by,
                                              sha256=info.sha256, verdict="accepted"), now)
         meta_set(db, COPY_KEY, _json({"commit": commit, "sha256": info.sha256, "approved_at": ts(now),
-                                      "approved_by": by, "audit_seq": seq, "capabilities": caps.as_json()}))
+                                      "approved_by": by, "audit_seq": seq, **copycaps.recorded(caps)}))
         _settle(db, Switches(db, cfg), info, intact, now)
     return {"commit": commit, "approved_at": ts(now), "audit_seq": seq}
 
