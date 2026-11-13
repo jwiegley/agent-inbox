@@ -510,15 +510,18 @@ def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_a
 
 # Serving (§12.1, §12.2): one app on both listeners, the loops, and the stop.
 
-from tests.helpers import recording_sites, until  # the whole-branch review's M64
+from tests.helpers import CHANNELS_TEXT, fake_text_runner, recording_sites, until  # the whole-branch review's M64
 
 def serving_ctx(tmp_path, monkeypatch):
-    """A context as build_context makes one, over the fixture fleet, whose every program is refused: its engine,
-    holds, health and catalog, and both listeners on 127.0.0.1, each on a free port. The runner that the serving
-    starts is kept in `ctx.runners`."""
+    """A context as build_context makes one, over the fixture fleet, whose every program is refused but agent-mail,
+    a stand-in that answers its two calls: its engine, holds, health and catalog, and both listeners on 127.0.0.1,
+    each on a free port. The runner that the serving starts is kept in `ctx.runners`."""
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
     ctx.cfg = dataclasses.replace(ctx.cfg, wg="127.0.0.1", port=0)
     ctx.run = refusing()
+    # the dashboard's Task 9: the fleet's loop reads agent-mail's two calls, which here answer, so that no serving
+    # test's log gains a failed round
+    ctx.run_text = fake_text_runner({"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, [])
     ctx.engine = Engine(ctx, ctx.sources)
     ctx.holds.attach(ctx.engine)
     ctx.attach_health(Health(ctx))
@@ -986,8 +989,26 @@ def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypat
             await serving
     run(go())
     # amended for M21, M28 and M43 of the whole-branch review: the engine's tick settles the messages left `sending`,
-    # so the one-shot loop that did so once is gone; and for M25 and M69: the listeners' retry is a loop of its own
-    assert wound == [dict.fromkeys(("engine", "catalog", "holds", "minute", "hour", "listeners"), False)]  # each ended
+    # so the one-shot loop that did so once is gone; and for M25 and M69: the listeners' retry is a loop of its own;
+    # and for the dashboard's Task 9: the fleet collector's loop, agent-mail's two reads
+    assert wound == [dict.fromkeys(("engine", "catalog", "fleet", "holds", "minute", "hour", "listeners"), False)]  # each ended
+
+
+def test_the_serving_runs_the_fleets_loop_which_reads_agent_mails_two_calls_until_the_stop(tmp_path, monkeypatch):
+    # the dashboard's Task 9: the collector's loop is one of the serving's, and health's sources follow its reads
+    ctx = serving_ctx(tmp_path, monkeypatch); calls = []
+    ctx.run_text = fake_text_runner({"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, calls)
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        await until(lambda: ctx.runners and len(calls) == 2 and ctx.fleet.mail.paused() is False, timeout=60)
+        sources = ctx.health()["sources"]
+        assert (sources["channels"], sources["mail_doctor"], sources["session_output"]) == ("ok", "ok", "ok")
+        os.kill(os.getpid(), signal.SIGTERM)
+        await serving
+    run(go())
+    assert sorted(argv for argv, _, _ in calls) == [[ctx.cfg.agent_mail, "channels"], [ctx.cfg.agent_mail, "doctor"]]
+    assert logged(tmp_path, "fleet.refresh_failed") == [] and logged(tmp_path, "server.cut_off") == []
 
 
 def test_before_the_first_approval_a_transcript_read_is_held_and_runs_no_launcher(tmp_path):

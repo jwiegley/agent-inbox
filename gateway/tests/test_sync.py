@@ -752,3 +752,128 @@ def test_a_revocation_clears_the_revoked_devices_presence(tmp_path):
             assert r.status == 200
     run(go())
     assert list(ctx.presence) == [first]
+
+
+# The `fleet` frame (C2.4, CC-52; the dashboard's Task 9): `{"fleet_rev", "at"}` alone, with no `id:`, to every stream
+# when the collector's revision moves, at most one in 10 s to a stream, the newest revision; none when a stream opens.
+
+from agent_inbox.readers.catalog import HostState
+from tests.fakes import FIXTURES
+
+async def next_event(resp):
+    """The next frame that is no comment."""
+    while True:
+        (frame,) = await frames(resp, 1)
+        if not frame[0].startswith(":"):
+            return frame
+
+def fleet_stream(tmp_path):
+    """A fixture-fleet context with one device, whose catalog lists hera from `rows`, the fixture's three, the second
+    at a workflow's fourth step; the device; the rows; and `move(title)`: hera listed again with its first session
+    retitled, and the fleet built, as the engine's tick builds it."""
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); ctx.keepalive_s = 30.0   # only the bus wakes it
+    rows = json.loads((FIXTURES / "catalog_list.json").read_text())
+    rows[1]["background_work"] = {"kind": "workflow", "task": "t", "step": 4, "steps": 5, "elapsed": "7m"}
+    ctx.catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner({("list",): rows}, []))
+    async def move(title):
+        rows[0]["title"] = title; await ctx.catalog.refresh_local(); ctx.fleet.refresh(ctx.clock.now())
+    return ctx, d, rows, move
+
+def test_the_frames_gap_is_cc52s_ten_seconds():
+    assert reads.FLEET_FRAME_GAP_S == 10.0
+
+def test_a_fleet_frame_follows_each_move_at_most_one_in_ten_seconds(tmp_path):
+    ctx, d, rows, move = fleet_stream(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await move("a")                                   # revision 1, before the stream opens
+            r = await get(c, d, "/v1/stream", "after=2")
+            assert [f[0] for f in await frames(r, 2)] == ["event: counts", "event: health"]    # a stream that opens gets none
+            await move("b")                                   # the collector wakes the bus itself
+            assert await next_event(r) == ["event: fleet", 'data: {"fleet_rev":2,"at":"2026-11-07T22:20:10.000Z"}']   # no id:
+            await move("c"); await move("d")                  # revisions 3 and 4, inside the 10 s
+            ctx.clock.advance(10); ctx.bus.notify()
+            assert await next_event(r) == ["event: fleet", 'data: {"fleet_rev":4,"at":"2026-11-07T22:20:20.000Z"}']   # the newest alone
+            ctx.fleet.refresh(ctx.clock.now()); ctx.clock.advance(10); add(ctx, 1); ctx.bus.notify()
+            assert (await next_event(r))[1] == "event: item"  # no move, no frame
+    run(go())
+
+def test_a_frame_held_back_goes_out_when_its_ten_seconds_end_with_no_word_on_the_bus(tmp_path):
+    # The plan's Decision 9: a stream that holds a frame back wakes when the gap ends, whatever its keepalive. The gap
+    # is counted on the monotonic clock, which this test alone moves: first all of it but a quarter of a second.
+    ctx, d, rows, move = fleet_stream(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await move("a")
+            r = await get(c, d, "/v1/stream", "after=2")
+            await frames(r, 2)
+            await move("b")
+            assert (await next_event(r))[1] == 'data: {"fleet_rev":2,"at":"2026-11-07T22:20:10.000Z"}'
+            ctx.clock.advance(reads.FLEET_FRAME_GAP_S - 0.25); await move("c")              # held back: 0.25 s of the gap are left
+            assert await frames(r, 1) == [[": keepalive 2026-11-07T22:20:19.750Z"]]   # the round that held it back
+            ctx.clock.advance(0.25)                           # the gap ends, and nothing tells the bus
+            assert await next_event(r) == ["event: fleet", 'data: {"fleet_rev":3,"at":"2026-11-07T22:20:20.000Z"}']
+    run(go())
+
+def test_a_move_after_a_rounds_frames_went_out_is_framed_without_waiting_for_the_bus(tmp_path, monkeypatch):
+    # The revision moves once the round has looked at it and before the stream waits, as when a tick ends while a frame
+    # goes out: its word on the bus wakes no stream, and the frame follows all the same, not a keepalive later.
+    ctx, d, rows, move = fleet_stream(tmp_path)
+    read, armed = reads.events_after, [True]
+    def events_after(db, after, limit):
+        if armed and limit == 1:                              # the round's last look at the log, before its wait
+            armed.clear()
+            hera = ctx.catalog.hosts()["hera"]
+            ctx.catalog.set_hosts({"hera": HostState(True, hera.since - 60, hera.listed_at)})
+            ctx.fleet.refresh(ctx.clock.now())                # revision 2
+        return read(db, after, limit)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await move("a")
+            monkeypatch.setattr(reads, "events_after", events_after)
+            r = await get(c, d, "/v1/stream", "after=2")
+            tally, health, fleet = await frames(r, 3)
+            assert (tally[0], health[0]) == ("event: counts", "event: health")
+            assert fleet == ["event: fleet", 'data: {"fleet_rev":2,"at":"2026-11-07T22:20:10.000Z"}']
+    run(go())
+
+def test_no_frame_follows_a_listing_that_changes_only_activity(tmp_path):    # Review Focus 2
+    ctx, d, rows, move = fleet_stream(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await move("a")                                   # revision 1
+            r = await get(c, d, "/v1/stream", "after=2")
+            await frames(r, 2)
+            for row in rows:
+                row["last_activity_at"] = "2026-11-07T22:20:09Z"
+            rows[1]["background_work"].update(step=5, elapsed="8m12s")
+            await ctx.catalog.refresh_local(); ctx.fleet.refresh(ctx.clock.now())    # hera listed again, the fleet built
+            ctx.clock.advance(10); add(ctx, 1); ctx.bus.notify()
+            assert (await next_event(r))[1] == "event: item" and ctx.fleet.rev == 1
+            assert ctx.catalog.session(rows[1]["id"]).last_activity_at == NOW - 1    # the listing was read
+    run(go())
+
+def test_a_revoked_device_gets_no_fleet_frame(tmp_path):
+    ctx, d, rows, move = fleet_stream(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await move("a")
+            r = await get(c, d, "/v1/stream", "after=2")
+            await frames(r, 2)
+            ctx.bus.close_device(d); await move("b")
+            rest = await asyncio.wait_for(r.content.read(), 2)
+            assert r.content.at_eof() and ctx.fleet.rev == 2
+            assert not any(line.startswith(b"event: fleet") for line in rest.split(b"\n"))
+    run(go())
+
+def test_a_context_with_no_collector_sends_no_fleet_frame(tmp_path):
+    ctx, d, rows, move = fleet_stream(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            collector, ctx.fleet = ctx.fleet, None            # the app is built: the stream finds no collector
+            r = await get(c, d, "/v1/stream", "after=2")
+            await frames(r, 2)
+            rows[0]["title"] = "a"; await ctx.catalog.refresh_local(); collector.refresh(ctx.clock.now())
+            ctx.clock.advance(10); add(ctx, 1); ctx.bus.notify()
+            assert collector.rev == 1 and (await next_event(r))[1] == "event: item"
+    run(go())

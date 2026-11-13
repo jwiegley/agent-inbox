@@ -1,6 +1,7 @@
 # gateway/tests/test_fleet.py
 # The fleet collector (C3.7, CC-51): the snapshot of `GET /v1/fleet`, what each of its values is made of, and exactly
 # what moves `fleet_rev`.
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -16,8 +17,8 @@ from agent_inbox.readers.scanstate import StateView
 from agent_inbox.store import get_item, put_item
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import (ARES, CHANNELS_TEXT, CTX_NOW, DIRECTOR, LEDGER, NIX, PI, POSITRON, client_for,
-                           contract_blocks, enrol, example_fleet, fake_runner, feed, make_ctx, run, session_item,
-                           signed)
+                           contract_blocks, enrol, example_fleet, fake_runner, fake_text_runner, feed, make_ctx, run,
+                           session_item, signed, until)
 from tests.test_reads import ANDORIA, NIX_ROW, director_row, listed_catalog
 
 TOKEN = "ghp_" + "A1b2C3d4" * 5  # a GitHub token's shape, which the sanitizer masks as `ghp_⟨masked 44⟩C3d4`
@@ -324,3 +325,110 @@ def test_content_of_leaves_out_exactly_what_the_revision_ignores(tmp_path):
     assert content["hosts"][0]["since"] == body["hosts"][0]["since"] and body["sessions"][0]["as_of"] is not None   # the body untouched
     assert set(body["sessions"][0]) - set(content["sessions"][0]) == {"as_of", "last_activity_at"}
     assert (content["conductors"], content["topics"]) == (body["conductors"], body["topics"])
+
+
+# The collector's loop (C3.7; the dashboard's Task 9): agent-mail's two calls, each on its period and each followed by
+# a build, until the stop.
+
+def test_the_collectors_loop_reads_both_at_once_and_builds_after_each(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); calls = []; stop = asyncio.Event()
+    ctx.run_text = fake_text_runner({"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, calls)
+    async def go():
+        loop = asyncio.create_task(ctx.fleet.run(stop))
+        await until(lambda: len(calls) == 2 and ctx.fleet.rev == 2, timeout=60)   # a build after each: the topics, the mark
+        assert sorted(argv[1] for argv, _, _ in calls) == ["channels", "doctor"]
+        assert all(argv == [ctx.cfg.agent_mail, argv[1]] and timeout == 15 for argv, timeout, _ in calls)
+        body = ctx.fleet.refresh(ctx.clock.now())
+        assert [t["channel"] for t in body["topics"]] == ["fleet", "nix-config"]
+        assert body["hosts"][0]["mail_paused"] is False and body["fleet_rev"] == 2
+        stop.set(); await asyncio.wait_for(loop, 60)
+    run(go())
+
+def failures(caplog):
+    events = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    return [{key: value for key, value in event.items() if key != "at"} for event in events
+            if event["event"] == "fleet.refresh_failed"]
+
+def test_a_round_of_the_loop_that_fails_is_logged_by_its_class_and_tried_again(tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    monkeypatch.setitem(PERIODS, "channels", 0.01)                               # the next round at once
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); calls = []; stop = asyncio.Event()
+    answer = fake_text_runner({"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, calls)
+    async def failing_once(argv, **more):
+        if argv[1] == "channels" and not any(call[0][1] == "channels" for call in calls):
+            calls.append((list(argv), None, None))
+            raise RuntimeError("boom: secret")
+        return await answer(argv, **more)
+    ctx.run_text = failing_once
+    async def go():
+        loop = asyncio.create_task(ctx.fleet.run(stop))
+        await until(lambda: ctx.fleet.mail.channels() and ctx.fleet.mail.paused() is False, timeout=60)
+        stop.set(); await asyncio.wait_for(loop, 60)
+    run(go())
+    assert failures(caplog) == [{"event": "fleet.refresh_failed", "source": "channels", "error": "runtimeerror"}]
+    assert "boom" not in caplog.text and "secret" not in caplog.text
+    assert [argv[1] for argv, _, _ in calls].count("channels") >= 2              # the round after the failed one read it
+    now = ctx.clock.now()
+    assert (ctx.fleet.mail.channels_status(now), ctx.fleet.mail.doctor_status(now)) == ("ok", "ok")
+
+def test_a_build_that_fails_is_the_rounds_failure_and_ends_no_loop(tmp_path, caplog, monkeypatch):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    monkeypatch.setitem(PERIODS, "mail_doctor", 0.01)
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); calls = []; stop = asyncio.Event(); built = []
+    ctx.run_text = fake_text_runner({"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, calls)
+    refresh = ctx.fleet.refresh
+    def breaking_once(now):
+        built.append(now)
+        if len(built) == 1:
+            raise ValueError("positron-eval-harness said so")
+        return refresh(now)
+    ctx.fleet.refresh = breaking_once
+    async def go():
+        loop = asyncio.create_task(ctx.fleet.run(stop))
+        await until(lambda: ctx.fleet.rev >= 1 and len(built) >= 3, timeout=60)
+        assert not loop.done()
+        stop.set(); await asyncio.wait_for(loop, 60)
+    run(go())
+    (failure,) = failures(caplog)                                                # whichever round built first
+    assert failure["error"] == "valueerror" and failure["source"] in ("channels", "mail_doctor")
+    assert "said so" not in caplog.text and all(now == ctx.clock.now() for now in built)   # each build at the clock's time
+
+def test_the_loop_reads_each_again_on_its_period_until_the_stop(tmp_path, monkeypatch):
+    monkeypatch.setitem(PERIODS, "channels", 0.01); monkeypatch.setitem(PERIODS, "mail_doctor", 0.01)
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); calls = []; stop = asyncio.Event()
+    ctx.run_text = fake_text_runner({"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, calls)
+    read = lambda call: [argv[1] for argv, _, _ in calls].count(call)
+    async def go():
+        loop = asyncio.create_task(ctx.fleet.run(stop))
+        await until(lambda: read("channels") >= 3 and read("doctor") >= 3, timeout=60)
+        stop.set(); await asyncio.wait_for(loop, 60)
+        assert asyncio.all_tasks() == {asyncio.current_task()}                   # neither round outlives the loop
+        assert {argv[1] for argv, _, _ in calls} == {"channels", "doctor"}       # and nothing else was ever run
+    run(go())
+
+def test_the_stop_cancels_a_read_in_flight_and_closes_the_said_reads(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); stop = asyncio.Event(); never = asyncio.Event()
+    begun, cancelled = [], []
+    async def hung_mail(argv, *, timeout, env=None):
+        begun.append(argv[1])
+        try:
+            await never.wait()
+        except asyncio.CancelledError:
+            cancelled.append(argv[1])
+            raise
+    async def hung_deck(argv, *, stdin=None, timeout, env=None):
+        begun.append("session output")
+        try:
+            await never.wait()
+        except asyncio.CancelledError:
+            cancelled.append("session output")
+            raise
+    ctx.run_text = hung_mail; ctx.run = hung_deck
+    async def go():
+        loop = asyncio.create_task(ctx.fleet.run(stop))
+        await ctx.fleet.said.ensure([ctx.catalog.session(ARES)], fresh_s=60.0, wait_s=0.01)
+        await until(lambda: len(begun) == 3, timeout=60)
+        assert ctx.fleet.said.in_flight() == 1 and not loop.done()
+        stop.set(); await asyncio.wait_for(loop, 60)
+        assert sorted(cancelled) == ["channels", "doctor", "session output"] and ctx.fleet.said.in_flight() == 0
+    run(go())

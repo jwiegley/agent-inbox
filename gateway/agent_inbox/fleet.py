@@ -1,27 +1,31 @@
 """The fleet collector (design §10, §12.2 item 8; contracts C3.7, C3.8, CC-51): the one snapshot that `GET /v1/fleet`
 serves, of every host, session, conductor, steward and topic, and `fleet_rev`, which counts its changes.
 
-The collector reads nothing on a timer of its own. The engine feeds it each tick's stewards' files and scanner state
-(`feed`); the catalog, the store and the mail reader are read as they stand whenever a snapshot is built (`refresh`):
-at the end of each tick, after each read of agent-mail, and at each `GET /v1/fleet` (the coordinator's ruling 23 of
-phase 2B). A build awaits nothing and writes nothing: it is made whole, in memory, from one read of the store's open
-items and one of its chats' ids.
+The collector's own loop (`run`) reads agent-mail alone: the topics every 60 s and hera's mail pause every 300 s
+(PERIODS), the two periods the snapshot's `sources` name. The engine feeds it each tick's stewards' files and scanner
+state (`feed`); the catalog, the store and the mail reader are read as they stand whenever a snapshot is built
+(`refresh`): at the end of each tick, after each read of agent-mail, and at each `GET /v1/fleet` (the coordinator's
+ruling 23 of phase 2B). A build awaits nothing and writes nothing: it is made whole, in memory, from one read of the
+store's open items and one of its chats' ids.
 
 `fleet_rev` is 0 before the first build, 1 at it, and one more at each build whose content (`content_of`) differs from
 the last build's: everything but `at`, the `as_of` of a source, a host or a session, and a session's
 `last_activity_at`. So a session's activity and a listing that finds nothing new move nothing, and the passing of time
 moves it only where a value turns on it, a steward's `stale` and a limit's reset time (C3.7). Each move wakes the
-event streams (`Bus.notify`).
+event streams (`Bus.notify`), which send its `fleet` frame (CC-52; `api.reads`).
 
 Every string that a session, a steward or agent-mail wrote is served through the sanitizer (§12.2 item 2; C0.4), a
 purpose then cut at PURPOSE_MOST. A session's word and reason are C3.8's (`shape.fleet.word_of`), fixed text that
 quotes nothing a session wrote; the snapshot holds no said line, no doing text and no last response of any session,
 and every title whole with `positron` marked (C1.6; ruling 5 of phase 2B). Nothing of it is logged."""
+import asyncio
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import ts
 from agent_inbox.executors.conductor import conductor_name_of, session_of_conductor
 from agent_inbox.ids import STEWARD
+from agent_inbox.logrule import log_event
 from agent_inbox.readers.agentmail import CHANNELS_PERIOD_S, DOCTOR_PERIOD_S, Channel, MailReader
 from agent_inbox.readers.catalog import (CONDUCTOR_PERIOD_S, LOCAL_PERIOD_S, REMOTE_PERIOD_S, HostState, Session,
                                          is_positron)
@@ -36,7 +40,8 @@ from agent_inbox.store import open_items
 if TYPE_CHECKING:  # the context holds its collector, so its module is imported only for the annotations
     from agent_inbox.context import Context
 
-# C3.7's `sources`: each one's refresh period, in seconds. The stewards' files are checked with each of hera's rounds.
+# C3.7's `sources`: each one's refresh period, in seconds. The stewards' files are checked with each of hera's rounds;
+# the collector's loop reads `channels` and `mail_doctor` by theirs.
 PERIODS = {"conductors": CONDUCTOR_PERIOD_S, "stewards": LOCAL_PERIOD_S, "channels": CHANNELS_PERIOD_S,
            "mail_doctor": DOCTOR_PERIOD_S}
 PURPOSE_MOST = 500  # CC-24: the most characters of a steward's purpose that is served
@@ -109,6 +114,37 @@ class FleetCollector:
             self.rev += 1
             self._ctx.bus.notify()
         return {"fleet_rev": self.rev, **body}
+
+    async def run(self, stop: asyncio.Event) -> None:
+        """Read agent-mail until `stop` is set, or this is cancelled: its `channels` every 60 s and its `doctor` every
+        300 s (PERIODS), each as soon as this starts and each followed by a build at the clock's time (`_every`). At
+        the end a call in flight is cancelled, which kills its child, and so are the said reads still running
+        (`SaidReader.aclose`)."""
+        rounds = (("channels", self.mail.refresh_channels), ("mail_doctor", self.mail.refresh_doctor))
+        tasks = [asyncio.create_task(self._every(source, read)) for source, read in rounds]
+        try:
+            await stop.wait()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self.said.aclose()
+
+    async def _every(self, source: str, read: Callable[[], Awaitable[None]]) -> None:
+        """Read `source`, one of PERIODS, and build, over and over, each round starting one period after the one
+        before it started, or at once if that one ran longer (as `readers.catalog._every`). A read that agent-mail
+        failed is no failed round: the mail reader keeps what it had, and health says so (C10.1). A round that
+        raises, its runner or its build, is logged as `fleet.refresh_failed` with its source and the error's class,
+        never its text, and the next one tries again."""
+        loop = asyncio.get_running_loop()
+        while True:
+            started = loop.time()
+            try:
+                await read()
+                self.refresh(self._ctx.clock.now())
+            except Exception as error:
+                log_event("fleet.refresh_failed", source=source, error=type(error).__name__.lower())
+            await asyncio.sleep(max(0.0, PERIODS[source] - (loop.time() - started)))
 
     async def snapshot(self, now: float) -> dict:
         """`refresh(now)`, for a read. Once a tick has fed the collector it serves the tick's stewards' files and

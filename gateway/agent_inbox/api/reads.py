@@ -4,7 +4,8 @@ app is in front; and `POST /v1/presence`, whether John is using the app. Then th
 history, which serve snapshots; and the rows on screen, one item whole, a chat's messages and a session's pane, the
 four calls that serve C1.6's text set. A device's item reads, history pages and pane reads are paced, and it has one
 capture of a pane in flight at a time (`limits.ReadPacer`; design §13.9). The fleet (C3.7), its conductors (CC-22)
-among it, is `api.fleet`'s to serve, from the collector's snapshot (`fleet.FleetCollector`).
+among it, is `api.fleet`'s to serve, from the collector's snapshot (`fleet.FleetCollector`); the stream carries its
+revision alone, as `fleet` frames (CC-52; `_send_live`).
 
 Every event is served in the form C1.6 lets out (`_served`): an item's snapshot, and a chat message, are withheld while
 their item is Positron's as the store holds it now, or is gone, since the gateway then cannot tell. So an event that
@@ -61,6 +62,7 @@ from agent_inbox.store import (compacted_through, events_after, get_item, get_me
 from agent_inbox.vocab import GatewayError
 
 PAGE = 500  # C2.4: a sync's `limit` is at most this, and this when not given; the stream replays in pages of it too
+FLEET_FRAME_GAP_S = 10.0  # CC-52: a stream is sent at most one `fleet` frame in this long
 IDS_MOST = 50  # CC-24: the ids of one `GET /v1/items?ids=`
 HISTORY_PAGE, HISTORY_MOST = 100, 200  # C3.2: a history page's `limit` when not given, and at most
 MESSAGES_PAGE, MESSAGES_MOST = 100, 200  # C3.2 (CC-21): a page of a chat's messages, as the history's
@@ -239,7 +241,7 @@ def sse_event(event: dict) -> bytes:
 
 
 def sse_frame(kind: str, data: dict) -> bytes:
-    """A frame that is no log event (C2.4), `counts`, `health` or, from slice 4, `fleet`: no `id:`."""
+    """A frame that is no log event (C2.4), `counts`, `health` or `fleet`: no `id:`."""
     return f"event: {kind}\ndata: {_one_line(data)}\n\n".encode("utf-8")
 
 
@@ -247,9 +249,18 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
     """The stream's frames until its device is revoked (`_Revoked`), or a compaction overtakes its cursor
     (`_Overtaken`). Each round sends the events after the cursor, in pages of PAGE, the first round's being the replay;
     then a `counts` frame and a `health` frame, each when it differs from the last one sent, the health compared without
-    its `at`, which moves with every snapshot (the coordinator's ruling on Task 27), so that both follow the replay; and
-    a `: keepalive <time>` comment when the round sent nothing. Then it waits for the bus, or `keepalive_s` at most,
-    unless an event was written while its frames went out, whose word on the bus came before the wait.
+    its `at`, which moves with every snapshot (the coordinator's ruling on Task 27), so that both follow the replay;
+    then a `fleet` frame when one is due (below); and a `: keepalive <time>` comment when the round sent nothing. Then
+    it waits for the bus, or `keepalive_s` at most, unless an event was written while its frames went out, whose word
+    on the bus came before the wait.
+
+    The `fleet` frame (CC-52) is the collector's revision and the gateway's clock, and nothing else. One is due when
+    the revision is not the one last sent, which at first is the revision as the stream began, so that a stream that
+    opens gets none until the next move; and when no `fleet` frame went out to this stream in the last
+    FLEET_FRAME_GAP_S, by the monotonic clock, so that the revisions between are passed over and the newest alone is
+    sent. A round that holds a frame back waits for the bus the rest of that time at most, and no longer than
+    `keepalive_s`; and one that finds a frame due as it ends, the revision having moved while its frames went out,
+    does not wait at all. A context with no collector as the stream begins sends none.
 
     A revocation ends the stream wherever it lands, and no event written at or after it is sent. The bus is asked
     before each frame, since this process's revocation (`Bus.close_device`) can land while a frame goes out, when its
@@ -263,7 +274,18 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
             raise _Revoked
         await response.write(frame)
 
+    def fleet_due() -> float | None:
+        """The seconds until a `fleet` frame may go out, 0 when one is due now; None while there is none to send."""
+        if fleet is None or fleet.rev == shown_rev:
+            return None
+        if fleet_sent is None:
+            return 0.0
+        return max(0.0, FLEET_FRAME_GAP_S - (ctx.clock.monotonic() - fleet_sent))
+
+    fleet = ctx.fleet
     shown_counts = shown_health = None
+    shown_rev = None if fleet is None else fleet.rev  # the revision last sent: at first, the one the stream began at
+    fleet_sent: float | None = None  # when the last `fleet` frame went out, by the monotonic clock; None before one
     while True:
         sent = False
         while events := _page(ctx, device_id, keyid, cursor):
@@ -278,11 +300,16 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
         if (compared := {key: value for key, value in health.items() if key != "at"}) != shown_health:
             await send(sse_frame("health", health))
             shown_health, sent = compared, True
+        if fleet_due() == 0:
+            rev = fleet.rev
+            await send(sse_frame("fleet", {"fleet_rev": rev, "at": ts(ctx.clock.now())}))
+            shown_rev, fleet_sent, sent = rev, ctx.clock.monotonic(), True
         if not sent:
             await send(f": keepalive {ts(ctx.clock.now())}\n\n".encode("ascii"))
         if not events_after(ctx.db, cursor, 1):
             _check_active(ctx, device_id, keyid)
-            await ctx.bus.wait(ctx.keepalive_s)
+            if (due := fleet_due()) != 0:
+                await ctx.bus.wait(ctx.keepalive_s if due is None else min(ctx.keepalive_s, due))
 
 
 def _page(ctx: Context, device_id: str, keyid: str, cursor: int) -> list[dict]:
