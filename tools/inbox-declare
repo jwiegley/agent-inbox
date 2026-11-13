@@ -364,6 +364,23 @@ exits 2, 3 and 4 nothing is declared: ask your question all the same.
 """
 
 
+def _say(stream, text: str) -> None:
+    """Write text to stream and flush it, so that a stream that cannot take it fails here.
+
+    Left to the interpreter's end, that failure is status 120 and lines of the interpreter's own.
+    Such a stream is closed before the failure is raised, so that the text is not tried again then.
+    """
+    try:
+        stream.write(text)
+        stream.flush()
+    except Exception:
+        try:
+            stream.close()
+        except Exception:
+            pass
+        raise
+
+
 def main(argv=None, *, env=None, home=None, ppid=None, ask=ask_tool, now=None, stdout=None, stderr=None) -> int:
     """Run the tool and return its exit status (C8.12).
 
@@ -371,7 +388,8 @@ def main(argv=None, *, env=None, home=None, ppid=None, ask=ask_tool, now=None, s
     nothing. 2: an argument is refused, and stderr names it. 3: the caller descends from no tmux
     pane. 4: the spool could not be written, which is also what an account with no home, or with
     one that is no absolute path, gets. 1: a failure nobody foresaw, as one line and never a
-    traceback, which could carry an argument's text. Each None is the process's own: its arguments,
+    traceback, which could carry an argument's text; a stdout that cannot take the id is one, and
+    the record then stands, written before it. Each None is the process's own: its arguments,
     its environment, its home, its parent, its clock and its two streams. The arguments are checked
     before tmux is asked, and the home is read only when the record is ready to be written.
     """
@@ -381,7 +399,7 @@ def main(argv=None, *, env=None, home=None, ppid=None, ask=ask_tool, now=None, s
         try:
             fields = read_arguments(sys.argv[1:] if argv is None else argv)
             if fields is None:
-                stdout.write(HELP)
+                _say(stdout, HELP)
                 return 0
             tmux_session = find_session(os.getppid() if ppid is None else ppid, ask)
             if tmux_session is None:
@@ -401,7 +419,7 @@ def main(argv=None, *, env=None, home=None, ppid=None, ask=ask_tool, now=None, s
         except Refused as refused:
             stderr.write("inbox-declare: %s; nothing declared\n" % refused)
             return 2
-        stdout.write(record["id"] + "\n")
+        _say(stdout, record["id"] + "\n")
         return 0
     except Exception:
         stderr.write("inbox-declare: failed unexpectedly\n")

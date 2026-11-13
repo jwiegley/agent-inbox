@@ -126,6 +126,20 @@ class MainTests(Base):
             raise RuntimeError(ARGV[1])
         self.assertEqual(self.main(ARGV, ask=broken), (1, "", "inbox-declare: failed unexpectedly\n"))
 
+    def test_a_stdout_that_cannot_take_its_line_is_exit_1(self):
+        class Broken(io.StringIO):
+            def flush(self):
+                raise BrokenPipeError(32, "Broken pipe")
+
+        for argv in (ARGV, ["--help"]):
+            with self.subTest(argv=argv[:1]):
+                out, err = Broken(), io.StringIO()
+                code = d.main(argv, env={"AGENT_INBOX_DECLARE_DIR": str(self.spool)}, home=self.tmp / "home", ppid=900,
+                              ask=self.ask, now=NOW, stdout=out, stderr=err)
+                self.assertEqual((code, err.getvalue()), (1, "inbox-declare: failed unexpectedly\n"))
+                self.assertTrue(out.closed)   # so that the interpreter does not try the line again as it ends
+        self.assertEqual(len(os.listdir(self.spool)), 1)   # the record was written before its id was printed, and stands
+
     def test_the_ask_is_printed_nowhere(self):
         for argv, ask in ((ARGV, None), (ARGV + ["stray"], None), (ARGV, lambda argv: None), (ARGV + ["--help"], None)):
             _, out, err = self.main(argv, ask=ask)
@@ -134,7 +148,8 @@ class MainTests(Base):
 
 
 class ProgramTests(Base):
-    def run_tool(self, argv, *, panes=PANES, table=None, tmux_rc=0, ps_rc=0, env=None, python=sys.executable, tools=True):
+    def run_tool(self, argv, *, panes=PANES, table=None, tmux_rc=0, ps_rc=0, env=None, python=sys.executable, tools=True,
+                 stdout=subprocess.PIPE):
         bin_dir = self.tmp / "bin"
         table = "%d 4242\n4242 1\n" % os.getpid() if table is None else table   # the tool's parent is this process
         calls = declare_fakes.install(bin_dir, panes=panes, table=table, tmux_rc=tmux_rc, ps_rc=ps_rc)
@@ -142,7 +157,7 @@ class ProgramTests(Base):
             (bin_dir / "tmux").unlink()
         full = {"PATH": str(bin_dir), "HOME": str(self.tmp / "home"), "AGENT_INBOX_DECLARE_DIR": str(self.spool), **(env or {})}
         done = subprocess.run([python, "-I", str(SCRIPT), *argv], env=full, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True)
+                              stdout=stdout, stderr=subprocess.PIPE, text=True)
         return done, [json.loads(line) for line in calls.read_text().splitlines()]
 
     def test_a_declaration_from_a_pane(self):
@@ -193,6 +208,22 @@ class ProgramTests(Base):
                     done, _ = self.run_tool(ARGV, env={"HOME": home, "AGENT_INBOX_DECLARE_DIR": spool}, python=python)
                     self.assertEqual((done.returncode, done.stdout, done.stderr), (4, "", NO_SPOOL))
         self.assertEqual(os.listdir(self.tmp), ["bin"])   # the working directory of each run: nothing under it but the fakes
+
+    def assert_a_closed_stdout_is_exit_1(self, python):
+        for argv in (ARGV, ["--help"]):
+            with self.subTest(argv=argv[:1]):
+                read_end, write_end = os.pipe()
+                os.close(read_end)   # a pipe that nobody reads: the tool's line cannot be taken
+                try:
+                    done, _ = self.run_tool(argv, python=python, stdout=write_end)
+                finally:
+                    os.close(write_end)
+                # Its own exit and its own line: not status 120 with the interpreter's lines about the flush.
+                self.assertEqual((done.returncode, done.stderr), (1, "inbox-declare: failed unexpectedly\n"))
+        self.assertEqual(len(os.listdir(self.spool)), 1)   # the record was written before its id was printed, and stands
+
+    def test_a_stdout_that_is_a_closed_pipe(self):
+        self.assert_a_closed_stdout_is_exit_1(sys.executable)
 
     def test_a_relative_home_through_the_program(self):
         self.assert_a_relative_home_is_exit_4(sys.executable, ["relative-home"])
@@ -255,6 +286,9 @@ class ProgramTests(Base):
         self.assertEqual(os.listdir(self.spool), [done.stdout.strip() + ".json"])
         self.assert_wide_ask_is_kept(old)   # Review Focus 1
         self.assertEqual(self.run_tool(["--ask", "two\nlines"], python=old)[0].returncode, 2)
+
+    def test_a_closed_stdout_under_python_3_9(self):
+        self.assert_a_closed_stdout_is_exit_1(self.python_3_9())
 
     def test_a_relative_or_empty_home_under_python_3_9(self):   # 3.9 reads an empty HOME as the working directory
         old = self.python_3_9()

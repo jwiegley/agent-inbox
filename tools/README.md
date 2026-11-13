@@ -216,7 +216,7 @@ It checks its arguments by the record's own bounds before it writes anything. `-
 | 4 | the spool could not be written | on stderr, `inbox-declare: cannot write the spool; nothing declared` |
 | 1 | a failure the tool did not foresee | on stderr, `inbox-declare: failed unexpectedly` |
 
-On exits 2, 3 and 4 nothing is written, and the session asks its question all the same. The tool prints the ask nowhere, and writes nothing but its record. Exit 1 is the tool's own choice, in place of a traceback that could carry an argument's text: it is not in the contracts, and is John's to confirm.
+On exits 2, 3 and 4 nothing is written, and the session asks its question all the same. The tool prints the ask nowhere, and writes nothing but its record. Exit 1 is the tool's own choice, in place of a traceback that could carry an argument's text: it is not in the contracts, and is John's to confirm. A record may stand after exit 1: when stdout cannot take the id, as a pipe that nobody reads cannot, the record is already written, and the session, which has no id, asks its question all the same.
 
 **Whose declaration it is** (SEC-4). The identity is the caller's descent from a tmux pane's process: the tool asks tmux for every pane's process, walks its own ancestry from its parent upward, and takes the first ancestor that is a pane's process; that pane's session name is the record's `tmux_session`. No flag and no variable names a session. Three things here are the tool's own choices, where the contracts leave one:
 
