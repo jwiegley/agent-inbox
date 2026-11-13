@@ -266,6 +266,23 @@ import AgentInboxFixtures
         await f.app.answerPairingLink(other, replace: false)
         #expect(f.app.pairingLinkToConfirm == nil && f.comparisonCode != nil)
     }
+    /// A link the build refuses, expired, malformed or another environment's, that comes while a Mac pairs asks nothing: it
+    /// names nothing to replace the attempt with, which goes on as it was, as it does on an iPhone.
+    @Test func aRefusedLinkWhileAMacPairsAsksNothing() async throws {
+        let expired = link("dev").replacingOccurrences(of: "exp=1794090305", with: "exp=1794090004")
+        let malformed = link("dev").replacingOccurrences(of: "&pin=\(pin)", with: "")
+        for refused in [expired, malformed, link("prod")] {
+            let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+            let f = try flow(fake, env: .dev, platformName: "macos")
+            await f.app.open(URL(string: link("dev"))!)
+            let step = f.step, code = f.comparisonCode, posts = fake.requests.filter { $0.path == "/v1/pair" }.count
+            #expect(code != nil && posts == 1 && refused != link("dev"))
+            await f.app.open(URL(string: refused)!)
+            #expect(f.app.pairingLinkToConfirm == nil && f.app.pairingLinkWarning == nil, "\(refused)")
+            #expect(f.step == step && f.comparisonCode == code, "\(refused)")
+            #expect(fake.requests.filter { $0.path == "/v1/pair" }.count == posts, "\(refused)")
+        }
+    }
     /// An iPhone's flow is as it was: a second link replaces the attempt in progress, and the confirm step names no gateway.
     @Test func aLinkWhileAnIPhonePairsReplacesTheAttempt() async throws {
         let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })

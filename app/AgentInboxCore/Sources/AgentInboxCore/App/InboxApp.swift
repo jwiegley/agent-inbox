@@ -445,9 +445,11 @@ public final class InboxApp {
 
     /// Whether a pairing attempt runs on a Mac for another link than `link`: on a Mac, any process can open or paste a link
     /// with no tap, so that a link while a pairing is in progress waits for John's answer, as while one is kept (C6.1, §13.3).
+    /// A link the build refuses at now, malformed, expired or another environment's, is none to ask about: the flow lets it
+    /// go and leaves the attempt as it is (`PairingFlow.handle(_:)`).
     private func anotherAttemptRunsOnAMac(than link: URL) -> Bool {
-        guard platform.isMac, let running = pairingFlow?.linkInFlight else { return false }
-        return running != link
+        guard platform.isMac, let running = pairingFlow?.linkInFlight, running != link else { return false }
+        return (try? PairingInvite.parse(link, now: now(), buildEnv: platform.env)) != nil
     }
 
     /// The warning under the question about `link` (`pairingLinkWarning`): `nil` when the link names the kept pairing's pin,
