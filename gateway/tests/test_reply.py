@@ -119,6 +119,7 @@ def test_a_reply_is_held_with_its_receipt(tmp_path):
     ({"hold_ms": 10001}, 422, "invalid_hold"), ("writes_disabled", 503, "writes_disabled"),
     ("no_item", 404, "not_found"), ("held_by_another", 409, "already_answered"),
     ("reply_disabled", 422, "not_answerable"), ("steward", 422, "use_answer_bar"),
+    ("steward_disabled", 422, "not_answerable"),  # a disabled escape is `not_answerable` whatever its via (C3.3)
     ({"display_digest": "0" * 64}, 409, "item_changed"), ({"text": "   "}, 422, "empty_text"),
     ({"text": "x" * 2001}, 422, "text_too_long"), ({"text": "   \n"}, 422, "empty_text"),
     ({"text": "x" * 2001 + "\n"}, 422, "text_too_long"),  # one_line comes after the length
@@ -139,11 +140,12 @@ def test_reply_checks_in_order(tmp_path, change, status, code):
             payload["message_id"] = None
     elif change == "no_item":
         item_id = "qna:00000000000f"
-    elif change == "steward":
+    elif change.startswith("steward"):
         item_id = STQ
         stq = blank_item(STQ, "poll", "menu")
         stq.update(since=ts(CTX_NOW), stream="rest")
-        stq["escapes"]["reply"] = {"enabled": True, "via": "steward-condition", "reason": None}
+        stq["escapes"]["reply"] = {"enabled": change == "steward", "via": "steward-condition",
+                                   "reason": None if change == "steward" else "Needs the pane for now"}
         payload["display_digest"] = put_item(ctx.db, stq, CTX_NOW, ctx.tag_key)["display_digest"]
     async def go():
         async with client_for(build_app(ctx)) as c:

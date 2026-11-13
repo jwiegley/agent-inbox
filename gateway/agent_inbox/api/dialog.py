@@ -5,8 +5,9 @@ a Claude menu's "Type something." row by R6 once its hold falls due.
 C3.3's checks, the first failure its refusal, in this order: the body's shape and `hold_ms`; the switches, as an
 answer's (`writes._check_switches`); idempotency, by the device and the `message_id` over the item, the text and the
 digest (C3.1, CC-18), a replay answering 202 with its current receipt; the item, `not_found`, and one held, claimed or
-decided, `already_answered` with the winner; its `escapes.reply`, `use_answer_bar` via `steward-condition`, since a
-steward's condition travels on the answer call (CC-19), else `not_answerable` unless it is enabled via `router-text`;
+decided, `already_answered` with the winner; its `escapes.reply`, `not_answerable` for one that is null or disabled,
+whatever its via, then `use_answer_bar` for one enabled via `steward-condition`, since a steward's condition travels
+on the answer call (CC-19), and `not_answerable` for any other via but `router-text`;
 the display digest, `item_changed`, which counts toward the breaker (§13.9); the text, one line of 1 to 2,000
 characters and not the field's own placeholder (`_line`: `empty_text`, `text_too_long`, `one_line`,
 `placeholder_text`), and for a card of a steward's own
@@ -115,9 +116,11 @@ async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_
     if _taken(item, row, files, now):
         raise _already_answered(ctx.db, item, row, files, now)
     escape = item["escapes"]["reply"] or {}
+    if not escape.get("enabled"):
+        raise GatewayError("not_answerable")
     if escape.get("via") == "steward-condition":
         raise GatewayError("use_answer_bar")
-    if not escape.get("enabled") or escape.get("via") != "router-text":
+    if escape.get("via") != "router-text":
         raise GatewayError("not_answerable")
     if digest != item["display_digest"]:
         ctx.switches.note_digest_mismatch(now)
