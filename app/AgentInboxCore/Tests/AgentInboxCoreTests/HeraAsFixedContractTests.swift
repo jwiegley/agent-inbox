@@ -192,8 +192,14 @@ import AgentInboxFixtures
         #expect(draft.text == "Both, one migration." && draft.line == changedLine)
         let now = w.flow.sheetItem(for: read)
         #expect(now.ask == "Write the migration for both files?" && now.displayDigest != read.displayDigest)
+        // The copy read again stands only against an item no newer than itself: a snapshot that came since wins (FR4).
+        var newer = now
+        newer.rev += 1
+        #expect(w.flow.sheetItem(for: newer) == newer && w.flow.sheetItem(for: read) == now)
         #expect(isHeld(await w.flow.reply(now, text: "Both, one migration.")))
         #expect(w.flow.sheetDrafts[poll] == nil)
+        // hera took the write: the copy read again goes with the draft, and the sheet's item is the one it is given.
+        #expect(w.flow.sheetItem(for: read) == read)
 
         let v = try world()
         try await sync(v)
@@ -212,7 +218,9 @@ import AgentInboxFixtures
         #expect(ids.count == 2 && ids[0] == ids[1] && ids[0] == kept.messageId, "the refusal bound nothing")
     }
 
-    /// F2(b): a Positron item's copy read again is held in memory only, and goes at the purge with its draft.
+    /// F2(b): a Positron item's copy read again is held in memory only, and goes at the purge with its draft; a copy that
+    /// comes back withheld is not kept; and an item read again as Positron's turns the draft it has into a Positron
+    /// item's (round FR, FR4).
     @Test func aPositronItemReadAgainGoesAtThePurge() async throws {
         let w = try world()
         try await sync(w)
@@ -224,6 +232,34 @@ import AgentInboxFixtures
         w.flow.forgetPositronDrafts()
         #expect(try w.flow.sheetDrafts[positron] == nil && w.flow.sheetItem(for: item(w, positron)).withheld)
         #expect(try w.store.draft(chatId: positron) == nil)
+
+        // A copy that comes back withheld could not be answered, and is not kept: the sheet stays on the item it has.
+        let v = try world()
+        try await sync(v)
+        v.flow.readAgain = { _ in
+            var later = shown.withheldForm()
+            later.rev += 1
+            return later
+        }
+        v.fake.routerRow(of: positron, .unreadable)
+        #expect(await v.flow.reply(shown, text: "Retry it once.") == .refused(line: changedLine))
+        #expect(v.flow.sheetItem(for: shown) == shown && v.flow.sheetDrafts[positron]?.text == "Retry it once.")
+
+        // An item read again as Positron's turns the draft typed while it was personal: in memory only from then on,
+        // the store's copy gone, and gone itself at the purge with the copy read.
+        let t = try world()
+        try await sync(t)
+        let personal = try item(t, poll)
+        var turned = personal
+        turned.positron = true
+        turned.rev += 1
+        t.flow.readAgain = { [turned] _ in turned }
+        t.fake.routerRow(of: poll, .unreadable)
+        #expect(await t.flow.reply(personal, text: "Both.") == .refused(line: changedLine))
+        #expect(t.flow.sheetDrafts[poll]?.text == "Both." && t.flow.sheetDrafts[poll]?.positron == true)
+        #expect(try t.store.draft(chatId: poll) == nil && t.flow.sheetItem(for: personal) == turned)
+        t.flow.forgetPositronDrafts()
+        #expect(t.flow.sheetDrafts[poll] == nil && t.flow.sheetItem(for: personal) == personal)
     }
 
     // MARK: (c), (i) a winner's line
@@ -391,6 +427,12 @@ import AgentInboxFixtures
         let w = try world()
         try await sync(w)
         let model = try await chat(w, proseChat), opened = try item(w, proseChat)
+        // A second window's model of the chat, in an app that may show no Positron text, as once it has idled.
+        let clock = self.clock
+        let quiet = ChatModel(chat: opened, client: w.client, store: w.store, flow: w.flow, outbox: w.outbox,
+                              now: { clock.now }, timeZone: zone, mayShowPositronText: { false })
+        await quiet.load()
+        #expect(texts(quiet.entries).contains("Append speed most."))
         model.draft = "Append speed, then."
         #expect(try w.store.draft(chatId: proseChat) == "Append speed, then.")
         #expect(texts(model.entries).contains("Append speed most.") && model.navigationTitle == "ares-pipeline")
@@ -399,6 +441,10 @@ import AgentInboxFixtures
 
         w.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
         try await bring(w, to: model, proseChat)
+        quiet.messagesChanged(try w.store.messages(chatId: proseChat))
+        // A model that may show no Positron text lists none of what the chat said while it was personal (FR4).
+        #expect(quiet.entries.isEmpty || texts(quiet.entries).allSatisfy { $0 == nil })
+        #expect(quiet.navigationTitle == "Positron item" && quiet.title == "Positron item")
         #expect(try w.store.messages(chatId: proseChat).allSatisfy { $0.text == nil && $0.withheld })
         #expect(try w.store.draft(chatId: proseChat) == nil && w.store.item(id: proseChat)?.withheld == true)
         #expect(model.navigationTitle == "Positron item")
@@ -413,7 +459,6 @@ import AgentInboxFixtures
         model.forgetPositronText()
         #expect(model.entries.isEmpty || texts(model.entries).allSatisfy { $0 == nil })
         // A model made from the snapshot a screen still held from before the turn is a Positron chat's once it loads.
-        let clock = self.clock
         let late = ChatModel(chat: opened, client: w.client, store: w.store, flow: w.flow, outbox: w.outbox,
                              now: { clock.now }, timeZone: zone, mayShowPositronText: { false })
         await late.load()
@@ -422,6 +467,8 @@ import AgentInboxFixtures
         w.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: false)
         try await bring(w, to: model, proseChat)
         #expect(model.navigationTitle == "ares-pipeline" && model.title == "ares-pipeline")
+        // A personal chat's again: what the composer held in memory while it was Positron's is its stored draft (FR4).
+        #expect(try w.store.draft(chatId: proseChat) == "Append speed, then, and size.")
         model.draft = "Size least."
         #expect(try w.store.draft(chatId: proseChat) == "Size least.")
     }
