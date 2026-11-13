@@ -22,10 +22,10 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
-# Version 6. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 7. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
@@ -43,6 +43,10 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # coordinator's rulings on Tasks 36 and 37, in 40c): the two columns and the index that version 5 adds to version 4.
 # Version 6 gives each device, and each rekey's code, its `roster_guard`, what guards its roster key (C6.2, C6.5; null,
 # for a device or a rekey stored before it, read as `biometry`): the two columns that version 6 adds to version 5.
+# Version 7 adds the notifier's four tables (C7.5; the notifier plan's decisions 1 and 2): `ha_nonces`, the hash of each
+# nonce issued, with its two indexes, by tag and by item, for the voiding; `notifications`, what was sent under each
+# tag; `ha_queue`, the posts still owed to Home Assistant; and `ha_arrivals`, what the notifier keeps of each item it
+# has seen: the moment its debounce runs from, whether presence held it back, and how it last stood.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -84,6 +88,19 @@ CREATE TABLE refresh_requests (request_id TEXT PRIMARY KEY, device_id TEXT NOT N
 CREATE TABLE audit (seq INTEGER PRIMARY KEY, at TEXT NOT NULL, op TEXT NOT NULL, device_id TEXT,
   answer_id TEXT, message_id TEXT, body TEXT NOT NULL, body_sha256 TEXT NOT NULL, hash TEXT NOT NULL);
 CREATE INDEX audit_op ON audit (op);
+CREATE TABLE ha_nonces (hash TEXT PRIMARY KEY, item_id TEXT NOT NULL, tag TEXT NOT NULL, choice TEXT NOT NULL,
+  kind TEXT NOT NULL, auth INTEGER NOT NULL, destructive INTEGER NOT NULL, display_digest TEXT NOT NULL,
+  issued_at REAL NOT NULL, expires_at REAL NOT NULL, state TEXT NOT NULL);
+CREATE INDEX ha_nonces_tag ON ha_nonces (tag, state);
+CREATE INDEX ha_nonces_item ON ha_nonces (item_id, state);
+CREATE TABLE notifications (tag TEXT PRIMARY KEY, item_id TEXT, level TEXT, buttons TEXT NOT NULL,
+  first_at REAL, last_at REAL, count INTEGER NOT NULL, result TEXT NOT NULL, cleared_at REAL,
+  display_digest TEXT);
+CREATE TABLE ha_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL, what TEXT NOT NULL,
+  level TEXT, line TEXT, wanted_at REAL NOT NULL, attempts INTEGER NOT NULL, next_at REAL NOT NULL,
+  first_failed_at REAL);
+CREATE TABLE ha_arrivals (item_id TEXT PRIMARY KEY, seen_at REAL NOT NULL, state TEXT NOT NULL,
+  held INTEGER NOT NULL, still_open INTEGER NOT NULL, closed_at REAL);
 """
 
 # What version 2 adds to a version 1 store: the rekey's two columns of `pair_codes`, as SCHEMA declares them. Task 10d
@@ -104,6 +121,12 @@ _INDEXED_IN_5 = tuple(statement.strip() for statement in SCHEMA.split(";") if "C
 # What version 6 adds to a version 5 store: the roster guard of the devices and of the rekeys' codes, as SCHEMA
 # declares them, last in their tables (`_migrate_from_5`).
 _ADDED_IN_6 = (("devices", "roster_guard", "TEXT"), ("pair_codes", "roster_guard", "TEXT"))
+# What version 7 adds to a version 6 store: the notifier's four tables and the nonces' two indexes, each statement as
+# SCHEMA declares it, taken by the name it makes and in SCHEMA's order, a table before its indexes
+# (`_migrate_from_6`).
+_MADE_IN_7 = frozenset({"ha_nonces", "ha_nonces_tag", "ha_nonces_item", "notifications", "ha_queue", "ha_arrivals"})
+_ADDED_IN_7 = tuple(statement.strip() for statement in SCHEMA.split(";")
+                    if statement.strip() and statement.split()[2] in _MADE_IN_7)
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -121,6 +144,7 @@ EVENTS_KEPT_S = 30 * DAY  # C2.5
 CLOSED_ITEMS_KEPT_S = 30 * DAY  # design §12.9: 30 days for item content
 AUDIT_KEPT_S = 365 * DAY  # design §12.9: one year for the audit
 NONCES_KEPT_S = 600.0  # C4.3: the nonce cache keeps entries 10 minutes
+HA_NONCES_KEPT_S = 30 * DAY  # C7.5: a notification's nonce keeps its row 30 days after it expires
 
 AUDIT_ID_COLUMNS = ("device_id", "answer_id", "message_id")  # the ids a body may name, its record's columns too
 
@@ -147,6 +171,11 @@ SELECT MAX(seq) FROM audit WHERE {_PRUNES} AND op = 'build-approve'
                         WHERE state = 'active')
   GROUP BY {_BODY_COMMIT}
 """
+
+# C1.2's Notified, its seven fields in their order: the columns of `notifications` that its item serves as `notified`
+# (C7.5), the three times among them, which the row keeps as Unix seconds and the item as C0.3's timestamps.
+NOTIFIED_FIELDS = ("level", "buttons", "first_at", "last_at", "count", "result", "cleared_at")
+_NOTIFIED_TIMES = ("first_at", "last_at", "cleared_at")
 
 # Every column of `items` but `return_at`, which only `set_return_at` writes, so a write of the item keeps it.
 _UPSERT_ITEM = """
@@ -193,8 +222,9 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     commits and checkpoints with F_FULLFSYNC. A new store
     takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
     version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
-    4 store to version 5 (`_migrate_from_4`) and a version 5 store to version 6 (`_migrate_from_5`), one step after
-    another, in the transaction that reads its version; a store of any other version is refused with a RuntimeError.
+    4 store to version 5 (`_migrate_from_4`), a version 5 store to version 6 (`_migrate_from_5`) and a version 6 store
+    to version 7 (`_migrate_from_6`), one step after another, in the transaction that reads its version; a store of any
+    other version is refused with a RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
@@ -237,6 +267,8 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
                 _migrate_from_4(db, time.time())
             if meta_get(db, "schema_version") == "5":
                 _migrate_from_5(db)
+            if meta_get(db, "schema_version") == "6":
+                _migrate_from_6(db)
         if env is not None and kept is None:
             meta_set(db, "env", env)
     if env is not None and kept not in (None, env):
@@ -315,6 +347,15 @@ def _migrate_from_5(db: sqlite3.Connection) -> None:
     `roster_guard` null, which reads as `biometry`, the guard of every device that version 5 paired (C6.2)."""
     _add_columns(db, _ADDED_IN_6)
     meta_set(db, "schema_version", "6")
+
+
+def _migrate_from_6(db: sqlite3.Connection) -> None:
+    """Bring a version 6 store to version 7, inside the caller's transaction: make the notifier's four tables and the
+    nonces' two indexes of `_ADDED_IN_7`, as SCHEMA declares them, then record version 7. Its rows are kept as they
+    were: no item of version 6 was notified, so each keeps its `notified` null, with its `seq` and `rev`."""
+    for statement in _ADDED_IN_7:
+        db.execute(statement)
+    meta_set(db, "schema_version", "7")
 
 
 def _kind_in_version_2(item: dict) -> str | None:
@@ -687,7 +728,10 @@ def prune(db: sqlite3.Connection, now: float) -> int:
     age (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's links, while an active device needs them, each
     named by its seq and digest in `meta.audit_kept` beside the base. A record below the base that prune did not leave
     there as it is now is left as it was found, for the verify to report, and a run to be cut that does not link is
-    not cut (`_prune_audit`). Nonces go 600 s after they were seen."""
+    not cut (`_prune_audit`). Nonces go 600 s after they were seen. Of the notifier's rows (C7.5), the hash of a
+    notification's nonce goes 30 days after the nonce expired, whatever became of its item, so that a late tap is
+    `nonce_expired` or `nonce_used` for a month and `nonce_invalid` after; and a `notifications` row and an
+    `ha_arrivals` row go once the store no longer holds their item, the summary's row, which names none, staying."""
     with txn(db):
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",
@@ -710,6 +754,9 @@ def prune(db: sqlite3.Connection, now: float) -> int:
                    "FROM devices WHERE devices.device_id = pair_codes.device_id AND devices.state = 'pending')", (now,))
         _prune_audit(db, now)
         db.execute("DELETE FROM seen_nonces WHERE seen_at < ?", (now - NONCES_KEPT_S,))
+        db.execute("DELETE FROM ha_nonces WHERE expires_at + ? < ?", (HA_NONCES_KEPT_S, now))
+        db.execute("DELETE FROM notifications WHERE item_id IS NOT NULL AND item_id NOT IN (SELECT id FROM items)")
+        db.execute("DELETE FROM ha_arrivals WHERE item_id NOT IN (SELECT id FROM items)")
     return deleted
 
 
@@ -769,3 +816,45 @@ def _same_but_seq_and_rev(new: dict, stored: dict) -> bool:
         return json.dumps({k: v for k, v in doc.items() if k not in ("seq", "rev")}, sort_keys=True,
                           ensure_ascii=False, allow_nan=False)
     return rest(new) == rest(stored)
+
+
+def notification(db: sqlite3.Connection, tag: str) -> sqlite3.Row | None:
+    """The `notifications` row of `tag` (C7.5), an item's or the summary's, or None when nothing was sent under it."""
+    return db.execute("SELECT * FROM notifications WHERE tag = ?", (tag,)).fetchone()
+
+
+def set_notified(db: sqlite3.Connection, tag: str, item_id: str | None, now: float, tag_key: bytes,
+                 **fields: object) -> None:
+    """In the caller's transaction, make or change the `notifications` row of `tag` (C7.5) and bring its item's
+    `notified` (C1.2) up to it. `fields` are the columns to set, any of `NOTIFIED_FIELDS` and `display_digest`, the
+    times as Unix seconds and `buttons` a list; a column not named keeps what the row has, and in a new row is null,
+    but `buttons`, `[]`, and `count`, 0. A row has a `result`, so a new row made without one is a ValueError, as is
+    a field that is no such column. A new row takes `item_id`, None for the summary's, and a row keeps the one it was
+    made with, since a tag is its item's for good (C7.1).
+
+    When `item_id` names an item the store holds, that item is written (`put_item`, at `now`, its tag by `tag_key`)
+    with `notified` the row's seven fields, the times as C0.3's timestamps: so each change to the seven is a change
+    to the item, one `rev` and one event, and a change to `display_digest` alone is none."""
+    unknown = sorted(fields.keys() - {*NOTIFIED_FIELDS, "display_digest"})
+    if unknown:
+        raise ValueError(f"no column of a notification's row: {', '.join(unknown)}")
+    with txn(db):
+        row = notification(db, tag)
+        kept = {"item_id": item_id, "level": None, "buttons": "[]", "first_at": None, "last_at": None, "count": 0,
+                "result": None, "cleared_at": None, "display_digest": None} if row is None else dict(row)
+        values = {**kept, **fields, "tag": tag}
+        if "buttons" in fields:
+            values["buttons"] = _json(fields["buttons"])
+        if values["result"] is None:
+            raise ValueError("a notification's row has a result")
+        db.execute("INSERT OR REPLACE INTO notifications (tag, item_id, level, buttons, first_at, last_at, count, "
+                   "result, cleared_at, display_digest) VALUES (:tag, :item_id, :level, :buttons, :first_at, :last_at, "
+                   ":count, :result, :cleared_at, :display_digest)", values)
+        item = None if item_id is None else get_item(db, item_id)
+        if item is not None:
+            notified = {name: values[name] for name in NOTIFIED_FIELDS}
+            notified["buttons"] = json.loads(values["buttons"])
+            for name in _NOTIFIED_TIMES:
+                if notified[name] is not None:
+                    notified[name] = ts(notified[name])
+            put_item(db, {**item, "notified": notified}, now, tag_key)

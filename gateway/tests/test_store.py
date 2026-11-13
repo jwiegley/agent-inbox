@@ -30,7 +30,8 @@ def test_open_store_modes_and_wal(tmp_path):
         # Amended for the coordinator's rulings on Task 10d, on Task 29 (in 30c), on Tasks 32 to 34 (in 35c) and on
         # Tasks 36 and 37 (in 40c): the schema is version 5; amended for work/mac: version 6.
         # amended for work/mac: version 6 adds roster_guard
-        assert meta_get(db, "schema_version") == "6" and head_seq(db) == 0
+        # amended for phase 2C: version 7 adds the notifier's tables
+        assert meta_get(db, "schema_version") == "7" and head_seq(db) == 0
 
 def test_put_item_revs_and_events(store):
     a = put_item(store, d1(), T0, KEY)
@@ -103,8 +104,9 @@ def test_reopening_keeps_the_rows_and_another_schema_version_is_refused(tmp_path
             assert stat.S_IMODE((tmp_path / "s" / name).stat().st_mode) == 0o600
     with closing(open_store(path)) as db:
         # amended for work/mac: version 6 adds roster_guard, and the version after it is refused
-        assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "6"
-        meta_set(db, "schema_version", "7")
+        # amended for phase 2C: version 7 adds the notifier's tables
+        assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "7"
+        meta_set(db, "schema_version", "8")
     with pytest.raises(RuntimeError):  # the store closes the connection it refuses
         open_store(path)
 
@@ -176,7 +178,8 @@ def test_a_version_1_store_opens_as_version_2_with_the_rekey_columns_and_its_row
     with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
         made_at_2 = (meta_get(new, "schema_version"), columns(new))
     # amended for work/mac: version 6 adds roster_guard
-    assert made_at_2[0] == "6"
+    # amended for phase 2C: version 7 adds the notifier's tables
+    assert made_at_2[0] == "7"
     with closing(open_store(path)) as db:
         # the same columns, in the same order, as a store made at this version, and the rows it had
         assert (meta_get(db, "schema_version"), columns(db)) == made_at_2
@@ -426,8 +429,9 @@ def test_a_version_2_store_opens_as_version_3_with_the_holds_indexes_and_its_row
     # amended for the rulings on Tasks 32 to 34 (in 35c) and on Tasks 36 and 37 (in 40c): it opens at version 5, by
     # way of versions 3 and 4; amended for work/mac: at version 6, by way of 5
     # amended for work/mac: version 6 adds roster_guard
-    assert made[0] == "6" and [name for name, _ in made[2]] == ["holds_held_due", "holds_target"]
-    for _ in range(2):  # and opened again, at version 6 now (amended for work/mac), it is left as it is
+    # amended for phase 2C: version 7 adds the notifier's tables
+    assert made[0] == "7" and [name for name, _ in made[2]] == ["holds_held_due", "holds_target"]
+    for _ in range(2):  # and opened again, at version 7 now (amended for phase 2C), it is left as it is
         with closing(open_store(path)) as db:
             assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
             assert [tuple(row) for row in db.execute("SELECT hold_id, state, due_at FROM holds")] == [
@@ -493,10 +497,11 @@ def test_a_version_2_store_gives_each_item_the_native_kind_of_version_3_and_chan
         events = events_after(db, 0, 100)
         kept = [tuple(row) for row in db.execute(ITEM_COLUMNS)]
     assert not any("kind" in item["native"] for item in before) and len(events) == len(items)
-    for _ in range(2):  # and opened again, at version 6 now (amended for work/mac), left as it is
+    for _ in range(2):  # and opened again, at version 7 now (amended for phase 2C), left as it is
         with closing(open_store(path)) as db:
             # amended for work/mac: version 6 adds roster_guard
-            assert meta_get(db, "schema_version") == "6"
+            # amended for phase 2C: version 7 adds the notifier's tables
+            assert meta_get(db, "schema_version") == "7"
             assert [get_item(db, item["id"]) for item in items] == [
                 {**item, "native": {**item["native"], "kind": kind}} for item, kind in zip(before, kinds)]
             assert events_after(db, 0, 100) == events and head_seq(db) == len(items)  # the log as it was written
@@ -518,7 +523,8 @@ def test_a_new_store_is_version_4_and_its_holds_and_sends_carry_the_new_columns_
     # Amended for the coordinator's rulings on Tasks 36 and 37 (in 40c): the store is version 5, whose own column
     # follows version 4's in the sends; amended for work/mac: version 6, whose own column follows in the devices.
     # amended for work/mac: version 6 adds roster_guard
-    assert meta_get(store, "schema_version") == "6"
+    # amended for phase 2C: version 7 adds the notifier's tables
+    assert meta_get(store, "schema_version") == "7"
     for table, added in ADDED_IN_4.items():
         names = [row[1] for row in store.execute(f"PRAGMA table_info({table})")]
         names = names[:-1] if table == "conductor_sends" else names
@@ -538,8 +544,9 @@ def test_a_version_3_store_opens_as_version_4_with_the_new_columns_and_its_rows(
     with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
         made = (meta_get(new, "schema_version"), columns(new), indexes(new))
     # amended for work/mac: version 6 adds roster_guard
-    assert made[0] == "6"  # amended for the rulings on Tasks 36 and 37 (in 40c): by way of version 4
-    for _ in range(2):  # and opened again, at version 6 now (amended for work/mac), it is left as it is
+    # amended for phase 2C: version 7 adds the notifier's tables
+    assert made[0] == "7"  # amended for the rulings on Tasks 36 and 37 (in 40c): by way of version 4
+    for _ in range(2):  # and opened again, at version 7 now (amended for phase 2C), it is left as it is
         with closing(open_store(path)) as db:
             assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
             assert [tuple(row) for row in db.execute("SELECT hold_id, state, note, prior_state FROM holds")] == [
@@ -776,7 +783,8 @@ def audit_indexes(db):
 def test_a_new_store_is_version_5_with_the_judged_build_the_sends_stamp_and_the_audits_op_index(store):
     # amended for work/mac: the name keeps version 5's introduction, and the assertions follow the current version, 6,
     # which adds roster_guard
-    assert meta_get(store, "schema_version") == "6"
+    # amended for phase 2C: version 7 adds the notifier's tables
+    assert meta_get(store, "schema_version") == "7"
     # amended for work/mac: version 6 adds roster_guard, last in the devices
     assert [row[1] for row in store.execute("PRAGMA table_info(devices)")][-3:] == ["build", "judged_build",
                                                                                    "roster_guard"]
@@ -811,14 +819,15 @@ def test_a_version_4_store_opens_as_version_5_with_the_index_and_each_sends_own_
         assert (stamps["sent"], stamps["held"]) == (T0 + 9, T0)  # its own sent_at, else its hold's
         assert before <= stamps["gone"] <= after and before <= stamps["none"] <= after  # else the migration's time
         assert db.execute("SELECT judged_build FROM devices").fetchone()[0] is None  # judged at its next sync
-    with closing(open_store(path)) as db:  # opened again, at version 6 now (amended for work/mac), it is left as it is
+    with closing(open_store(path)) as db:  # opened again, at version 7 now (amended for phase 2C), it is left as it is
         assert (meta_get(db, "schema_version"), columns(db), audit_indexes(db)) == made
         assert dict(db.execute("SELECT send_id, created_at FROM conductor_sends").fetchall()) == stamps
 
 
 # work/mac (C6.2, C6.5): version 6 gives each device, and each rekey waiting in its code's row, its roster_guard, last
 # in their tables; a device stored before it reads as biometry.
-def test_a_version_5_store_opens_at_version_6_and_its_devices_read_as_biometry(tmp_path):
+# amended for phase 2C: version 7 adds the notifier's tables
+def test_a_version_5_store_opens_at_version_7_and_its_devices_read_as_biometry(tmp_path):
     path = tmp_path / "inbox.sqlite3"
     with closing(open_store(path)) as db, db:
         db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, roster_key, "
@@ -829,9 +838,13 @@ def test_a_version_5_store_opens_at_version_6_and_its_devices_read_as_biometry(t
                    "roster_key) VALUES ('c0de', ?, ?, ?, ?, '239620', ?)", (T0 + 300, DEVICE, T0, DEVICE, point_of(3)))
         db.execute("ALTER TABLE devices DROP COLUMN roster_guard")
         db.execute("ALTER TABLE pair_codes DROP COLUMN roster_guard")
+        # amended for phase 2C: version 7 adds the notifier's tables, which a version 5 store has none of
+        for table in ("ha_nonces", "notifications", "ha_queue", "ha_arrivals"):
+            db.execute(f"DROP TABLE {table}")
         meta_set(db, "schema_version", "5")
     with closing(open_store(path)) as db:
-        assert meta_get(db, "schema_version") == "6"
+        # amended for phase 2C: version 7 adds the notifier's tables
+        assert meta_get(db, "schema_version") == "7"
         assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(devices)")}
         assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(pair_codes)")}
         assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
@@ -841,8 +854,9 @@ def test_a_version_5_store_opens_at_version_6_and_its_devices_read_as_biometry(t
         assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
         confirmed = json.loads(db.execute("SELECT body FROM audit WHERE op = 'pair-confirm'").fetchone()[0])
         assert confirmed["roster_guard"] == "biometry"
-    with closing(open_store(path)) as db:  # opened again, at version 6 now, it is left as it is
-        assert meta_get(db, "schema_version") == "6" and columns(db) == made
+    with closing(open_store(path)) as db:  # opened again, at version 7 now (amended for phase 2C), it is left as it is
+        # amended for phase 2C: version 7 adds the notifier's tables
+        assert meta_get(db, "schema_version") == "7" and columns(db) == made
         assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
 
 
@@ -927,3 +941,100 @@ def test_a_version_4_stores_builds_checked_become_its_devices_judged_builds(tmp_
 def test_open_store_syncs_its_commits_and_checkpoints_fully(store):
     assert store.execute("PRAGMA fullfsync").fetchone()[0] == 1
     assert store.execute("PRAGMA checkpoint_fullfsync").fetchone()[0] == 1
+
+
+# Phase 2C, the notifier's store (C7.5; the plan's decisions 1 and 2): version 7 adds the nonces' table with its two
+# indexes, the notifications', the queue's and the arrivals'; a notification's row is written with its item's
+# `notified`; and prune takes a nonce 30 days after its expiry and the notifier's rows of an item that is gone.
+from agent_inbox.store import SCHEMA_VERSION, notification, set_notified
+
+
+def every_index(db):
+    return sorted((row[0], row[1]) for row in db.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL"))
+
+
+# The plan's test, amended in the build: each connection is closed, since one left open fails whichever test runs when
+# the garbage collector meets it, under `-W error`; and the store is compared whole with one made at version 7, and
+# opened a second time, as the migrations' tests above do.
+def test_a_version_6_store_gains_the_notifiers_four_tables(tmp_path):
+    path = tmp_path / "inbox.sqlite3"
+    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
+        made = (columns(new), every_index(new))
+    with closing(open_store(path)) as db:
+        with txn(db):
+            item = put_item(db, {**blank_item("qna:2b3b5c56de32", "poll", "menu"), "since": ts(1.0)}, 1.0,
+                            bytes(range(32)))
+            for table in ("ha_nonces", "notifications", "ha_queue", "ha_arrivals"):
+                db.execute(f"DROP TABLE {table}")
+            meta_set(db, "schema_version", "6")
+    for _ in range(2):  # and opened again, at version 7 now, it is left as it is
+        with closing(open_store(path)) as db:
+            assert meta_get(db, "schema_version") == "7" == SCHEMA_VERSION
+            tables = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+            assert {"ha_nonces", "notifications", "ha_queue", "ha_arrivals"} <= tables
+            names = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
+            assert {"ha_nonces_tag", "ha_nonces_item"} <= names
+            kept = get_item(db, "qna:2b3b5c56de32")
+            assert (kept["seq"], kept["rev"], kept["tag"], kept["notified"]) == (item["seq"], item["rev"], item["tag"],
+                                                                                 None)
+            assert [row["name"] for row in db.execute("PRAGMA table_info(notifications)")] == [
+                "tag", "item_id", "level", "buttons", "first_at", "last_at", "count", "result", "cleared_at",
+                "display_digest"]
+            # every table's columns and every index as a store made at this version has them
+            assert (columns(db), every_index(db)) == made
+
+def test_set_notified_writes_the_row_and_the_items_seven_fields(store):
+    key = bytes(range(32))
+    with txn(store):
+        item = put_item(store, {**blank_item("qna:2b3b5c56de32", "poll", "menu"), "since": ts(1.0)}, 1.0, key)
+        set_notified(store, item["tag"], item["id"], 30.0, key, level="active", buttons=["1", "later", "open"],
+                     first_at=30.0, last_at=30.0, count=1, result="sent", display_digest=item["display_digest"])
+    served = get_item(store, item["id"])
+    assert served["rev"] == item["rev"] + 1
+    assert served["notified"] == {"level": "active", "buttons": ["1", "later", "open"], "first_at": ts(30.0),
+                                  "last_at": ts(30.0), "count": 1, "result": "sent", "cleared_at": None}
+    with txn(store):
+        set_notified(store, item["tag"], item["id"], 31.0, key, display_digest="0" * 64)   # none of the seven
+    assert get_item(store, item["id"])["rev"] == served["rev"]
+    with txn(store):                                                                     # the summary's row: no item
+        set_notified(store, "52594a91128aeb51", None, 31.0, key, result="sent", count=1, last_at=31.0)
+    assert notification(store, "52594a91128aeb51")["item_id"] is None
+
+def test_set_notified_refuses_a_new_row_without_a_result_and_a_field_that_is_no_column(store):
+    key = bytes(range(32))
+    with pytest.raises(ValueError, match="has a result"), txn(store):
+        set_notified(store, "52594a91128aeb51", None, 30.0, key, count=1)
+    with pytest.raises(ValueError, match="no column of a notification's row: sent_at, state"), txn(store):
+        set_notified(store, "52594a91128aeb51", None, 30.0, key, result="sent", state="sent", sent_at=30.0)
+    assert notification(store, "52594a91128aeb51") is None
+    with txn(store):                                                # a new row's defaults, and a later change's keeping
+        set_notified(store, "52594a91128aeb51", None, 30.0, key, result="summarized", first_at=30.0)
+        set_notified(store, "52594a91128aeb51", None, 31.0, key, level="passive")
+    assert dict(notification(store, "52594a91128aeb51")) == {
+        "tag": "52594a91128aeb51", "item_id": None, "level": "passive", "buttons": "[]", "first_at": 30.0,
+        "last_at": None, "count": 0, "result": "summarized", "cleared_at": None, "display_digest": None}
+
+def test_prune_drops_a_nonce_thirty_days_after_it_expires(store):
+    with txn(store):
+        store.execute("INSERT INTO ha_nonces VALUES ('a', 'qna:2b3b5c56de32', 't', '1', 'answer', 0, 0, 'd', 0, 86400, "
+                      "'used')")
+    prune(store, 86400 + 2592000 - 1)
+    assert store.execute("SELECT COUNT(*) FROM ha_nonces").fetchone()[0] == 1
+    prune(store, 86400 + 2592000 + 1)
+    assert store.execute("SELECT COUNT(*) FROM ha_nonces").fetchone()[0] == 0
+
+def test_prune_drops_the_notifiers_rows_of_an_item_the_store_no_longer_holds(store):
+    key = bytes(range(32))
+    with txn(store):
+        kept = put_item(store, {**blank_item("qna:2b3b5c56de32", "poll", "menu"), "since": ts(1.0)}, 1.0, key)
+        set_notified(store, kept["tag"], kept["id"], 30.0, key, result="sent", count=1, last_at=30.0)
+        set_notified(store, "52594a91128aeb51", None, 31.0, key, result="sent", count=1, last_at=31.0)   # the summary's
+        store.execute("INSERT INTO notifications (tag, item_id, buttons, count, result) VALUES "
+                      "('0000000000000000', 'qna:aaaaaaaaaaaa', '[]', 1, 'sent')")       # its item is gone
+        for item_id in (kept["id"], "qna:aaaaaaaaaaaa"):
+            store.execute("INSERT INTO ha_arrivals VALUES (?, 1.0, 'settled', 0, 0, NULL)", (item_id,))
+    prune(store, 60.0)
+    assert [r["tag"] for r in store.execute("SELECT tag FROM notifications ORDER BY tag")] == sorted(
+        [kept["tag"], "52594a91128aeb51"])                                              # item_id NULL stays
+    assert [r["item_id"] for r in store.execute("SELECT item_id FROM ha_arrivals")] == [kept["id"]]
