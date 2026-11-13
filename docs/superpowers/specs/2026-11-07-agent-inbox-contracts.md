@@ -1075,7 +1075,7 @@ The gateway derives each session's word and its reason; the app maps `status` to
 | Order | `status` | Word | When | `reason.code` | `reason.text` |
 |---|---|---|---|---|---|
 | 1 | `unreachable` | Unreachable | its host's last listing failed (`reachable` false); `{time}` is the host's `since` | `host_unreachable` | `{host} unreachable since {time}` |
-| 2 | `needs_you` | Needs you | it has asked items, or it is a steward's session whose STATUS has `waiting-john` above 0; `{n}` is the number of its asked items, for a steward's session the greater of that and `waiting-john` | `waiting_on_you` | `{n} waiting on you` |
+| 2 | `needs_you` | Needs you | it has asked items, or it is a steward's session, not halted, whose STATUS has `waiting-john` above 0; `{n}` is the number of its asked items, for a steward's session that is not halted the greater of that and `waiting-john` | `waiting_on_you` | `{n} waiting on you` |
 | 2 | `needs_you` | Needs you | substate `interactive-menu`, with none of its `open_items` of kind `poll`, `yesno` or `chat` (so that a menu answered and in flight, `held`, `sending` or `awaiting_confirmation`, falls through to the rows below) | `menu_open` | `menu open, not yet in the inbox` |
 | 3 | `error` | Error | not halted, substate `auth-401` | `auth_failed` | `authentication failed` |
 | 3 | `error` | Error | not halted, substate `account-blocked` | `account_blocked` | `account blocked` |
