@@ -32,8 +32,7 @@ struct AgentInboxApp: App {
                     .modifier(NarrowWhenAsked())
                     .modifier(StackWhenNarrowOnTheMac())
             }
-            // Every link goes to the stream's window, one already open, so that on a Mac no link opens another (C6.1).
-            .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+            .linksToTheOpenWindowOnTheMac()
         }
         .streamWindowDefaultSize()
         .commands {
@@ -54,6 +53,18 @@ struct AgentInboxApp: App {
             }
         }
         .handlesExternalEvents(matching: [])
+    }
+}
+
+extension View {
+    /// On the Mac every link goes to the stream's window, one already open, so that no link opens another (C6.1); the iPhone
+    /// and the iPad leave the window to the system, as before.
+    func linksToTheOpenWindowOnTheMac() -> some View {
+        #if targetEnvironment(macCatalyst)
+        handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+        #else
+        self
+        #endif
     }
 }
 
