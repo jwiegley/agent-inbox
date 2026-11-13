@@ -2,13 +2,15 @@ import AgentInboxCore
 import SwiftUI
 import UIKit
 
-/// Where the stream leads (§5, §5.3, §5.4, §6.9, §7.8, §12.1, §14.3): an item's screen, a chat's, the read history, the health
-/// view, the conductors, the settings, a session's pane and a review. An item opens the item screen's pager and a chat its
-/// screen; the history is its screen, which `search` opens with its search field in use (⌕); the pane opens from an item's
-/// row, its screen and a chat, and the router's and the builds' reviews from the health view.
+/// Where the stream leads (§5, §5.3, §5.4, §6.9, §7.8, §10.6, §12.1, §14.3): an item's screen, a chat's, the read history, the
+/// health view, the conductors, the settings, a session's pane, a review and a session's detail. An item opens the item
+/// screen's pager and a chat its screen; the history is its screen, which `search` opens with its search field in use (⌕);
+/// the pane opens from an item's row, its screen, a chat and a session's detail, the router's and the builds' reviews from
+/// the health view, and a session's detail, named by the session's id, from the header of an item it asks (§10.7): over the
+/// item on the iPhone's stack, and in its place in the iPad's detail column (`EnvironmentValues.fleetDetailTakesColumn`).
 enum Destination: Hashable {
     case item(String), chat(String), history, search, health, conductors, settings
-    case pane(PaneSession), review(ReviewModel.Kind)
+    case pane(PaneSession), review(ReviewModel.Kind), session(String)
 
     /// Where `item` opens: a chat's screen for a chat, a `page:` chat among them (§7.1), else the item screen, which shows an
     /// item of a kind this build does not know as needing the pane.
@@ -26,10 +28,10 @@ enum Destination: Hashable {
 /// ruling on Task 31's links, Task 35b).
 ///
 /// The iPad's columns are a `NavigationSplitView`: the sidebar (`SidebarView`); the content column, the screen of the entry
-/// picked there, the stream, the history or the conductors; and the detail column, what they open: an item's pager, a chat,
-/// a session's pane, the health view, the settings or a review, with what those open pushed over it. `path` is the iPhone's
-/// stack and the iPad's detail column alike, whose first destination is the column's screen, so that the screens there go
-/// on as they do on the iPhone. A screen of the content column takes as its path itself alone (`columnPath(_:)`), as its
+/// picked there, the stream, the history or the conductors; and the detail column, what they open: an item's pager, a chat, a
+/// session's pane or its detail, the health view, the settings or a review, with what those open pushed over it. `path` is the
+/// iPhone's stack and the iPad's detail column alike, whose first destination is the column's screen, so that the screens there
+/// go on as they do on the iPhone. A screen of the content column takes as its path itself alone (`columnPath(_:)`), as its
 /// column always shows it; what it opens over itself goes to the sidebar's entry for it, as the history, a search and the
 /// conductors do, or to the detail column, in place of what it showed (`show(_:)`), a row opened from the stream a new pass
 /// each time. The stream's selection follows the item or chat the detail shows (`shown`), which the pager tells as it moves
@@ -152,6 +154,10 @@ struct RootView: View {
                     DestinationScreen(app: app, destination: destination, path: $path)
                 }
             }
+            // A session's detail that a screen here opens takes the column in that screen's place, and leaves the keys
+            // to the stream beside it while the stream holds them, as it does while the detail shows no item or chat.
+            .environment(\.fleetDetailTakesColumn, true)
+            .environment(\.listBesideHoldsKeys, section == .inbox && shown == nil)
             .inspector(isPresented: $inspecting) {
                 // Made only while it shows, so that its pane reads nothing, and puts no Copy in the bar, while it is hidden.
                 if inspecting {
@@ -234,7 +240,7 @@ struct RootView: View {
         case .conductors:
             searching = false
             section = .conductors
-        case .item, .chat, .pane, .health, .settings, .review:
+        case .item, .chat, .pane, .health, .settings, .review, .session:
             path = [destination]
             opened += 1
             compactColumn = .detail
@@ -278,12 +284,12 @@ struct RootView: View {
         return session
     }
 
-    /// Whether the screen on top of the detail column draws the strip, an item's pager or a chat, which the content column's
-    /// screen then leaves to it (`StripView`). A narrow window's detail holds no screen behind the stream, which then draws
-    /// its own (`emptyTheDetailBehind()`).
+    /// Whether the screen on top of the detail column draws the strip, an item's pager, a chat or a session's detail, which
+    /// the content column's screen then leaves to it (`StripView`). A narrow window's detail holds no screen behind the
+    /// stream, which then draws its own (`emptyTheDetailBehind()`).
     private var detailDrawsStrip: Bool {
         switch path.last {
-        case .item?, .chat?: true
+        case .item?, .chat?, .session?: true
         default: false
         }
     }
@@ -458,6 +464,8 @@ struct DestinationScreen: View {
             PaneView(app: app, session: session)
         case .review(let kind):
             ReviewView(app: app, kind: kind)
+        case .session(let id):
+            SessionDetailView(app: app, sessionId: id, path: $path)
         }
     }
 }

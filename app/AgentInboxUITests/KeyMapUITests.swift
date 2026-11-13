@@ -142,7 +142,7 @@ final class KeyMapUITests: XCTestCase {
         app.launch()
         // The text's last line is the Options block's last description, `Stop and report back`, which the panel's button shows
         // as well.
-        let poll = app.row("qna:2b3b5c56de32"), header = app.staticTexts["item-header"], end = app.staticTexts["options-detail-3"]
+        let poll = app.row("qna:2b3b5c56de32"), header = app.buttons["item-header"], end = app.staticTexts["options-detail-3"]
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
         poll.tap()
         XCTAssertTrue(header.waitForExistence(timeout: 60))
@@ -174,7 +174,7 @@ final class KeyMapUITests: XCTestCase {
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
-        let poll = app.row("qna:2b3b5c56de32"), header = app.staticTexts["item-header"]
+        let poll = app.row("qna:2b3b5c56de32"), header = app.buttons["item-header"]
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
         poll.tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
@@ -193,7 +193,7 @@ final class KeyMapUITests: XCTestCase {
     /// Space, or ⇧Space for `up`, then the page settled (`settled(_:)`).
     private func space(up: Bool = false) {
         app.typeKey(XCUIKeyboardKey.space.rawValue, modifierFlags: up ? .shift : [])
-        settled(app.staticTexts["item-header"])
+        settled(app.buttons["item-header"])
     }
 
     /// Waits until `element`'s top edge holds still across two reads, one of XCTest's polls apart, as a page's scroll ends,
