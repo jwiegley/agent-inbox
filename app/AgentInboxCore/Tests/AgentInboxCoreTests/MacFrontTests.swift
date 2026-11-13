@@ -364,6 +364,62 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(f.requests.filter { $0.path == "/v1/sync" }.count == syncs + 1)
     }
 
+    // MARK: A reply sheet at the purges (C1.6, §13.13)
+
+    /// A Reply or No, then chat sheet on a Positron item closes at each of the Mac's purges: the idle purge, the screen's
+    /// lock and the background. Each purge drops the text typed into such a sheet from the flow and counts in
+    /// `positronPurges`, which the screens hear, and the screen that opened the sheet then asks whether it closes
+    /// (`InboxApp.sheetClosesAtPurge(on:)`): a sheet on a Positron item does, and so does one opened on an item that has
+    /// turned Positron since, though the purge has dropped its draft by then; a personal item's sheet stays, with its text.
+    @Test func aPositronReplySheetClosesAtEachOfTheMacsPurges() async throws {
+        let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
+        let a = try await launched(platform(f, idlePurgeAfter: 600, now: { clock.now }, sleep: { _ in try await ticks.sleep() }))
+        await a.networkChanged()
+        let driver = FrontDriver(app: a, desktop: true)
+        #expect(driver.launched().isEmpty)
+        await driver.phase(.active)?.done.value
+        try await ticks.sleeping()
+        let flow = try #require(a.flow), items = Fixtures.streamBasicItems()
+        let positron = try #require(items.first { $0.id == positronId }).withText(from: "positron-text")
+        let personal = try #require(items.first { $0.id == "qna:2b3b5c56de32" })
+        // Personal when its sheet opened, and Positron by a later sync: the sheet still holds the item as it opened on.
+        let asOpened = try #require(items.first { $0.id == "qna:9f3c0d1e2a4b" })
+        var turned = asOpened
+        turned.positron = true
+        #expect(positron.positron && !personal.positron && !asOpened.positron)
+        func type() throws {
+            flow.keepTyping("Retry it.", for: positron, form: .reply)
+            flow.keepTyping("Both.", for: personal, form: .reply)
+            flow.keepTyping("Not on this host.", for: asOpened, form: .noThenChat)
+            try a.store.upsert(items: [turned])
+            flow.itemsChanged([turned])
+            #expect(flow.sheetDrafts[positronId]?.positron == true && flow.sheetDrafts[asOpened.id]?.positron == true)
+            #expect(flow.sheetDrafts[personal.id]?.positron == false && a.mayShowPositronText)
+        }
+        func purged(since purges: Int, _ purge: Comment) throws {
+            #expect(a.positronPurges == purges + 1, purge)
+            #expect(flow.sheetDrafts[positronId] == nil && flow.sheetDrafts[asOpened.id] == nil, purge)
+            #expect(a.sheetClosesAtPurge(on: positron) && a.sheetClosesAtPurge(on: asOpened), purge)
+            #expect(!a.sheetClosesAtPurge(on: personal) && flow.sheetDrafts[personal.id]?.text == "Both.", purge)
+            #expect(try a.store.draft(chatId: personal.id) == "Both.", purge)
+        }
+        try type()
+        var purges = a.positronPurges
+        clock.advance(600); try await ticks.step()
+        #expect(!a.mayShowPositronText)
+        try purged(since: purges, "the idle purge")
+        a.keyed()
+        try type()
+        purges = a.positronPurges
+        await driver.screenLocked(true)?.done.value
+        try purged(since: purges, "the screen's lock")
+        await driver.screenLocked(false)?.done.value
+        try type()
+        purges = a.positronPurges
+        await driver.phase(.background)?.done.value
+        try purged(since: purges, "the background")
+    }
+
     // MARK: The idle purge (§13.13, C1.6)
 
     @Test func idlePurgeComesAtTenMinutesAndNotBefore() async throws {

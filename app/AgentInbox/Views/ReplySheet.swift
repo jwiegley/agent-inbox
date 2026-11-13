@@ -22,6 +22,10 @@ import SwiftUI
 /// strip (R1); anything else keeps it open on the draft's line, which VoiceOver hears as it appears (M12). While the send is out
 /// the field takes no typing, so that the text on screen is the one on its way (S3, M19); Cancel still closes the sheet,
 /// and the strip then says what became of the send.
+///
+/// The sheet holds its text in its own state, so a sheet on a Positron item does not outlive a purge of Positron text: the
+/// screen that opened it closes it at the background, the Mac's idle purge and its screen's lock
+/// (`InboxApp.sheetClosesAtPurge(on:)`, `forgetsPositronText`), and the flow drops the draft (C1.6, §13.13).
 struct ReplySheet: View {
     let item: Item
     let form: SheetDraft.Form
@@ -52,7 +56,9 @@ struct ReplySheet: View {
                     }
                 }
                 Section {
-                    TextField(text: $text, axis: .vertical) {
+                    // The field writes John's own edits, each a key press, since a key typed into a field reaches no
+                    // responder of the window's (`notingKeys`, CC-16); the draft `onAppear` puts there is none.
+                    TextField(text: $text.notingKeys, axis: .vertical) {
                         Text(verbatim: placeholder)
                     }
                     .lineLimit(1...4)

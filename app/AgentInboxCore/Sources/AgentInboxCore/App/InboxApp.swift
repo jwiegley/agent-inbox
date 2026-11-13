@@ -1228,6 +1228,15 @@ public final class InboxApp {
         positronPurges += 1
     }
 
+    /// Whether a sheet a screen opened on `item`, a Reply's, a No, then chat's or a steward's letters, closes at a purge of
+    /// Positron text (C1.6, §13.13), since the text typed into it is the item's: when the item it opened on is Positron,
+    /// or the item is Positron now though it was not then (`AnswerFlow.isPositronNow`), which the stored snapshot still
+    /// says once the purge has dropped the sheet's draft. A personal item's sheet stays open, with its text. The screens ask
+    /// at each purge they hear: the background, the Mac's idle purge and its screen's lock.
+    public func sheetClosesAtPurge(on item: Item) -> Bool {
+        item.positron || flow?.isPositronNow(item.id) == true
+    }
+
     /// Stops the live loop, the syncs, the flush and the chats' refills on their way, and waits for each to end, so that
     /// nothing more reaches hera or the store until the next foreground.
     private func stopTalking() async {

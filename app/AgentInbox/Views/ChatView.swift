@@ -461,14 +461,12 @@ struct ChatView: View {
 
     /// The app left the front, idled, or the Mac's screen locked: a Positron chat's text goes from its model, the pinned
     /// Positron questions' from memory, and a reply sheet on a Positron question closes, one whose question turned Positron
-    /// since it opened among them (`AnswerFlow.isPositronNow`) (C1.6, §13.13).
+    /// since it opened among them (`InboxApp.sheetClosesAtPurge(on:)`) (C1.6, §13.13).
     private func forgetPositronText() {
         inFront = false
         model?.forgetPositronText()
         copies.leftFront()
-        if let request = replying, request.item.positron || app.flow?.isPositronNow(request.item.id) == true {
-            replying = nil
-        }
+        if let request = replying, app.sheetClosesAtPurge(on: request.item) { replying = nil }
     }
 
     /// The window shows Positron text again (`InboxApp.showsPositronText(at:)`) after the app left the front, idled or the

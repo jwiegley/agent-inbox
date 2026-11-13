@@ -699,12 +699,10 @@ struct ItemPagerView: View {
 
     /// The app left the front, idled, or the Mac's screen locked: the copies go, every Positron text kept for a version with
     /// them, and a sheet on a Positron item closes, one whose item turned Positron since it opened among them
-    /// (`AnswerFlow.isPositronNow`) (C1.6, §13.13).
+    /// (`InboxApp.sheetClosesAtPurge(on:)`) (C1.6, §13.13).
     private func forgetPositronText() {
         copies.leftFront()
-        if let request = replying, request.item.positron || app.flow?.isPositronNow(request.item.id) == true {
-            replying = nil
-        }
+        if let request = replying, app.sheetClosesAtPurge(on: request.item) { replying = nil }
         if dropping?.positron == true { dropping = nil }
     }
 
