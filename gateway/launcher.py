@@ -44,23 +44,29 @@ The development fleet's five (Task 39; Task 13 of the dialog plan), each refused
   discussion marked `active`, the state that a thread's opening leaves it in, its `thread` left unset;
   `{"discussion_id"}`, or exit 1 and no stdout when the save left no discussion of that id to mark.
 - `dev-scan`: the scanner's stand-in, one pass. Stdin `{"questions": [{"where", "session", "text", "question",
-  "kind"}]}`, `session` the agent-deck row as `dev-register` takes it and `kind` C1.2's page kind; each `question` is
-  offered to the copy's `discord_qna.register` as the scanner offers it, and the pass then replaces
+  "kind"}], "sessions": {<where>: <id>}}`, `session` the agent-deck row as `dev-register` takes it, `kind` C1.2's
+  page kind, and `sessions` every session the pass monitors, asking or not, each `where` with its agent-deck id; each
+  `question` is offered to the copy's `discord_qna.register` as the scanner offers it, and the pass then replaces
   `last_full_monitor_pass` in `monitor_sessions.STATE`, every other key kept, the whole file written by a temporary
   file and a rename. The pass is the scanner's (`readers.scanstate`): its `timestamp` and `completed_at`, naive and
-  local as the scanner writes them, no error of a host's listing, `session_ids` mapping each `where` to its session's
-  `id`, and each entry in its section, a `question` as `{"where", "question"}` with the `question_id` the copy gave, a
-  `stall` as `{"where"}`, a `steward` as `{"where", "kind": "steward", "detail"}` and an `error` as `{"where",
-  "error"}`, the last two taking the entry's `question`. `{"question_ids": [<id or null>, ...], "at"}`, `at` the
-  pass's `completed_at`. A kind of no section, or a STATE that is not a JSON object, ends it, exit 1, no stdout and
-  STATE as it was.
+  local as the scanner writes them, no error of a host's listing, `session_ids` mapping the `where` of every
+  monitored session, `sessions`' and each entry's own, to its agent-deck id, and each entry in its section, a
+  `question` as `{"where", "question"}` with the `question_id` the copy gave, a `stall` as `{"where"}`, a `steward`
+  as `{"where", "kind": "steward", "detail"}` and an `error` as `{"where", "error"}`, the last two taking the entry's
+  `question`. Where the copy registered a question, the pass completes in a later second than the registration, at
+  most a second on, as the scanner's pass runs on after it registers: the gateway holds a permission dialog's card
+  until a pass has completed after its row was made (§4.3 rows 6 to 8). `{"question_ids": [<id or null>, ...],
+  "at"}`, `at` the pass's `completed_at`. A kind of no section, `sessions` that are no such map, or a STATE that is
+  not a JSON object, ends it, exit 1, no stdout and STATE as it was.
 - `dev-tick`: the discussion worker's stand-in, the copy's `direct_threads.tick()` once; `{}`."""
 import argparse
 import json
+import math
 import os
 import sqlite3
 import sys
 import tempfile
+import time
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
@@ -195,19 +201,25 @@ def run_dev_bind(monitor_sessions, discord_qna, direct_threads) -> None:
 
 
 def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
-    questions = json.load(sys.stdin)["questions"]
+    event = json.load(sys.stdin)
+    questions, monitored = event["questions"], event.get("sessions", {})
     unknown = sorted({entry["kind"] for entry in questions} - set(SCAN_KINDS))
     if unknown:  # before any question is registered
         raise SystemExit(f"dev-scan: not a page kind: {', '.join(map(str, unknown))}")
+    if not (isinstance(monitored, dict) and all(isinstance(session_id, str) for session_id in monitored.values())):
+        raise SystemExit("dev-scan: sessions maps each where to its session's id")
     result = {"timestamp": _scanner_time(), "questions": [], "stalled_sessions": [], "steward_alerts": [],
-              "actions": [], "errors": [], "session_ids": {}}
+              "actions": [], "errors": [], "session_ids": dict(monitored)}
     question_ids = []
+    registered_at = None
     for entry in questions:
         where, kind, said = entry["where"], entry["kind"], entry["question"]
         result["session_ids"][where] = entry["session"]["id"]
         question_id = None
         if kind == "question":
             question_id = discord_qna.register(where, entry["session"], entry["text"], said)
+            if question_id is not None:
+                registered_at = time.time()  # at or after the row's own `created`
             page = {"where": where, "question": said}
             result["questions"].append(page if question_id is None else {**page, "question_id": question_id})
         elif kind == "stall":
@@ -221,6 +233,9 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     if not isinstance(state, dict):
         raise SystemExit("dev-scan: the scanner's state is not a JSON object")
+    if registered_at is not None:  # into the next whole second, since a pass's times are stamped to the second
+        while (left := math.floor(registered_at) + 1 - time.time()) > 0:
+            time.sleep(left)
     result["completed_at"] = _scanner_time()
     state["last_full_monitor_pass"] = result
     replace_whole(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")

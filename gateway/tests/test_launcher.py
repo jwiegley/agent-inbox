@@ -515,6 +515,8 @@ def test_command_judge_log_is_pointed_at_the_data_when_the_copy_holds_it(tmp_pat
 # Task 13 of the dialog plan: the development fleet's stand-ins for the scanner and the discussion worker, `dev-scan`
 # and `dev-tick` (C8.7), refused on live data as the other development subcommands are.
 
+import time
+
 from agent_inbox.readers.scanstate import parse_view
 
 MENU_ID, STALL_ID, STEWARD_ID, X_ID = ("de0e0001-1794100000", "de0e0005-1794100000", "de0e0003-1794100000",
@@ -568,6 +570,59 @@ def test_dev_scan_pages_a_question_the_copy_did_not_register_by_itself_and_makes
                           extra={"discord_qna.py": "def register(w, s, t, q):\n    return None\n"})
     passed = json.loads((data / "state.json").read_text())["last_full_monitor_pass"]
     assert got["question_ids"] == [None] and passed["questions"] == [{"where": "local/dev-prose", "question": "Why?"}]
+
+
+def test_dev_scan_names_every_monitored_session_asking_or_not_as_the_scanner_s_pass_does(tmp_path):
+    # `sessions`: each session the pass monitors, by its where, with its agent-deck id. The gateway reads the map for
+    # the hosts a pass listed (C10.1's `hosts_ok`) and for the locations it read cleanly with no question there.
+    sessions = {"local/dev-menu": MENU_ID, "local/conductor-dev-steward": STEWARD_ID, "local/dev-idle": X_ID}
+    asks = {"where": "local/dev-menu", "session": {"id": MENU_ID}, "text": "pane", "question": "Q?", "kind": "question"}
+    got, _, data = launch(tmp_path / "asking", "dev-scan", {"questions": [asks], "sessions": sessions},
+                          extra={"discord_qna.py": "def register(w, s, t, q):\n    return None\n"})
+    passed = json.loads((data / "state.json").read_text())["last_full_monitor_pass"]
+    assert passed["session_ids"] == sessions and got["question_ids"] == [None]
+    view = parse_view({"last_full_monitor_pass": passed}, 0, "America/Los_Angeles")
+    assert view.pass_result.session_ids == sessions and view.pass_result.question_locations == {"local/dev-menu"}
+    # a pass in which nothing asks names them all still, and a question's own session where `sessions` lacks it
+    got, _, data = launch(tmp_path / "quiet", "dev-scan", {"questions": [], "sessions": sessions})
+    passed = json.loads((data / "state.json").read_text())["last_full_monitor_pass"]
+    assert (got["question_ids"], passed["session_ids"], passed["questions"]) == ([], sessions, [])
+    got, _, data = launch(tmp_path / "beside", "dev-scan", {"questions": [asks], "sessions": {"local/dev-idle": X_ID}},
+                          extra={"discord_qna.py": "def register(w, s, t, q):\n    return None\n"})
+    assert json.loads((data / "state.json").read_text())["last_full_monitor_pass"]["session_ids"] == {
+        "local/dev-idle": X_ID, "local/dev-menu": MENU_ID}
+
+
+@pytest.mark.parametrize("sessions", [["local/dev-menu"], {"local/dev-menu": {"id": MENU_ID}}, "local/dev-menu"])
+def test_dev_scan_given_sessions_that_are_no_map_of_ids_registers_and_writes_nothing(tmp_path, sessions):
+    calls = tmp_path / "registered"
+    payload = {"questions": [{"where": "local/a", "session": {"id": X_ID}, "text": "", "question": "Q?",
+                              "kind": "question"}], "sessions": sessions}
+    code, data = code_and_data(tmp_path, {**STUBS, "discord_qna.py": STUBS["discord_qna.py"] + (
+        f"def register(w, s, t, q):\n    open({str(calls)!r}, 'a').write(w + '\\n')\n    return 'abcdef012345'\n")})
+    out = launcher(code, data, "dev-scan", payload)
+    assert (out.returncode, out.stdout) == (1, "") and "sessions maps each where" in out.stderr
+    assert not calls.exists() and list(data.iterdir()) == []
+
+
+def test_dev_scan_completes_its_pass_in_a_later_second_than_the_registration_of_a_question(tmp_path):
+    # The gateway holds a permission dialog's card until a pass has completed after its row was made (design 4.3 rows
+    # 6 to 8), and a pass's times are whole seconds: the scanner's pass runs on for seconds after it registers, and
+    # its stand-in waits out the second, so that the pass that registers a dialog is also the one that releases it.
+    stamp = tmp_path / "registered_at"
+    register = ("def register(w, s, t, q):\n    import time\n"
+                f"    open({str(stamp)!r}, 'w').write(repr(time.time()))\n    return 'abcdef012345'\n")
+    payload = {"questions": [{"where": "local/dev-permission", "session": {"id": X_ID}, "text": "pane",
+                              "question": "Do you want to proceed?", "kind": "question"}]}
+    for n in range(3):  # whatever part of a second each begins in
+        began = time.time()
+        got, _, data = launch(tmp_path / str(n), "dev-scan", payload, extra={"discord_qna.py": register})
+        took = time.time() - began
+        view = parse_view(json.loads((data / "state.json").read_text()), 0, "America/Los_Angeles")
+        registered_at = float(stamp.read_text())
+        assert view.pass_result.completed_at > registered_at  # a row made at `registered_at` is no longer held
+        assert view.pass_result.completed_at - registered_at <= 1.0 and view.pass_result.started_at <= registered_at
+        assert took < 30  # the wait is the rest of one second, not a poll for anything
 
 
 @pytest.mark.parametrize("state", [None, "not json", "[]"])
