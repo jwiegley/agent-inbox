@@ -224,15 +224,16 @@ public final class ChatModel {
     /// withheld or older than the store's: the chat view calls this again when the app comes back to the foreground, after
     /// `forgetPositronText`. While the app may not show Positron text, as once it has idled, a Positron chat fetches nothing
     /// and holds no text, and keeps its withheld form until a load once it may (C1.6, §13.13). A fetch hera refuses shows its
-    /// `error.reason`, and one that gets no answer the offline line, until a send or a fetch that succeeds.
+    /// `error.reason`, and one that gets no answer the offline line, until a send or a fetch that succeeds. The chat is
+    /// first the kind its newest stored snapshot says, Positron's or personal (`takeStoredSnapshot()`).
     public func load() async {
+        takeStoredSnapshot()
         if chat.positron {
             if mayShowPositronText() {
                 holdsText = true
                 await fetchText().value
             }
         } else {
-            takeStoredSnapshot()
             if let messages = try? store.messages(chatId: chat.id) { stored = messages }
             if draft.isEmpty, let kept = try? store.draft(chatId: chat.id) { draft = kept }
             firstUnreadID = firstUnread()
@@ -253,15 +254,16 @@ public final class ChatModel {
     /// Takes the chat's whole stored list, `store.messages(chatId:)`, after a sync change (§7.5). A personal chat lists it,
     /// and takes its newer stored snapshot. A Positron chat's stored list is withheld: when it, or the chat's stored snapshot,
     /// shows what the text in memory lacks, or its last fetch failed, the text is fetched again, unless it has been forgotten.
-    /// A sync heard hera, so the connection's line goes (`heardHera()`).
+    /// A chat whose newer stored snapshot says it is Positron's now, or no longer, becomes that kind of chat first
+    /// (`takeStoredSnapshot()`; CC-9). A sync heard hera, so the connection's line goes (`heardHera()`).
     public func messagesChanged(_ messages: [ChatMessage]) {
         clearConnectionLine()
         stored = messages
+        takeStoredSnapshot()
         if chat.positron {
             if holdsText && (storeIsAhead || fetchFailed) { fetchText() }
             return
         }
-        takeStoredSnapshot()
         rebuild()
         if (try? store.refillEpoch(chatId: chat.id)) != nil { refillIfNeeded() }
     }
@@ -678,11 +680,33 @@ public final class ChatModel {
         try? store.setDraft(draft.isEmpty ? nil : draft, chatId: chat.id)
     }
 
-    /// Takes the store's snapshot of a personal chat when it is newer than the one held, so that whose turn it is, the live
-    /// line, the chips and the marks follow hera (§7.2). A Positron chat's stored snapshot is withheld: its text is fetched.
+    /// Takes the store's snapshot of the chat when it is newer than the one held, so that whose turn it is, the live line,
+    /// the chips, the marks, the route, the asker and the escapes follow hera's item events, never the snapshot the model
+    /// was made with (§7.2, CC-9). A Positron chat's stored snapshot is withheld, and its text is fetched, so the model
+    /// leaves it to the fetch, but for the one that says the chat is Positron's no longer: the model is then a personal
+    /// chat's, listed from the store, and holds no fetched text. A personal chat whose snapshot says it is Positron's now
+    /// drops its text as an item's does (C1.6): the model keeps the withheld form, lists nothing from the store, whose
+    /// messages of the chat are withheld from then on, and holds the chat's text in memory only, fetched from hera while
+    /// the app may show Positron text, until `forgetPositronText()`; the composer's text stays, in memory, and the store
+    /// keeps no draft of it.
     private func takeStoredSnapshot() {
-        guard !chat.positron, let snapshot = try? store.item(id: chat.id), snapshot.rev > chat.rev else { return }
-        chat = snapshot
+        guard let snapshot = try? store.item(id: chat.id), snapshot.rev > chat.rev else { return }
+        if chat.positron {
+            guard !snapshot.positron else { return }
+            chat = snapshot
+            holdsText = false
+            fetchAgain = false
+            fetchFailed = false
+            fetched = []
+            keepDraft()
+        } else {
+            chat = snapshot
+            guard snapshot.positron else { return }
+            fetched = []
+            rebuild()
+            holdsText = mayShowPositronText()
+            if holdsText { fetchText() }
+        }
     }
 
     /// The `rev` of the chat's snapshot in the store, 0 when none is stored.
@@ -798,6 +822,13 @@ public final class ChatModel {
             let folded = message.from == .agent && message.messageId != newestAgent && lineCount(message.text) > unfoldedLines
             return .message(message, folded: folded)
         }
+    }
+
+    /// The items pinned above the chat's composer among `items` (`pinnedItems(for:in:)`), for the chat as it stands now: its
+    /// asker is the newest item event's, so that a steward's chat that lacked its steward's name when the screen opened
+    /// pins the steward's questions once hera names it (CC-9). The screen asks the model, and keeps no snapshot to ask by.
+    public func pinnedItems(in items: [Item]) -> [Item] {
+        Self.pinnedItems(for: chat, in: items)
     }
 
     /// The items pinned above the composer as answer bars (§7.1, §7.8): for a steward's chat, its `stq:` questions; for any
