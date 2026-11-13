@@ -716,7 +716,7 @@ def _show_report(got: dict, days: int) -> None:
     for source, spread in got["resolve_times"].items():
         print(f"{spread['count']:>7} {source}: {_spread_line(spread)}")
     prose = got["prose_waits"]
-    print(f"Waits at idle prose questions: {prose['count']} left the stream ({_spread_line(prose)}), "
+    print(f"Waits at idle prose questions: {prose['count']} ended ({_spread_line(prose)}), "
           f"{prose['waiting']} still waiting")
     print(f"Not a question reports: {got['noise']['count']}")
     print(f"Menus the scanner missed: {got['missed_menus']}")

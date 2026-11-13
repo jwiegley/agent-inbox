@@ -776,7 +776,7 @@ def test_the_report_prints_counts_and_times_and_never_a_title(tmp_path, capsys, 
     assert out.splitlines() == [
         "Resolve times of the items closed in the last 14 days, by source:",
         "      1 menu: median 60 s, p90 60 s",
-        "Waits at idle prose questions: 0 left the stream (median -, p90 -), 0 still waiting",
+        "Waits at idle prose questions: 0 ended (median -, p90 -), 0 still waiting",
         "Not a question reports: 0",
         "Menus the scanner missed: 0",
         "Risk: 100% protected, 1 of 1 items, 0 risky",
