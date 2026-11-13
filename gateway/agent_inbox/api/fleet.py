@@ -12,10 +12,10 @@ The session reads alone start the said read (`readers.said`), so that only a ses
 names the sessions it serves to it, which reads those that are due and waits at most `said.WAIT_S` for them, and then
 serves what its cache holds, with the doing line of each session's row. They serve a Positron session's words whole,
 as any other's: they are two of C1.6's six calls. What a session said is stripped of its escape sequences,
-sanitized and cut once, when it is read (`readers.said.kept_of`), and served as the said read's cache holds it. Each
-read checks its request's form, then, the detail, that its session is listed, and only then spends the device's
-budget, the on-screen read's or the details' (`limits.ReadPacer`; C3.2's fourth and fifth), so that a refusal spends
-nothing and runs nothing.
+sanitized and cut once, when it is read (`readers.said.kept_of`), and served as the said read's cache holds it, its
+time only when C0.3 can carry it (`_kept`). Each read checks its request's form, then, the detail, that its session
+is listed, and only then spends the device's budget, the on-screen read's or the details' (`limits.ReadPacer`;
+C3.2's fourth and fifth), so that a refusal spends nothing and runs nothing.
 
 The steward's detail starts no said read and runs no program: it serves the steward's files as the collector holds
 them, sanitized (`FleetCollector.steward_detail`), a Positron steward's whole, as its title is (C1.6). It checks its
@@ -24,10 +24,12 @@ that is DIGEST.md read, so that a refusal reads no file of the steward's.
 
 None of the four writes or records anything, and none logs anything of its own: the said read logs each read by its
 session's id, its host and a code (SEC-11)."""
+import dataclasses
+
 from aiohttp import web
 
 from agent_inbox.api.app import DEVICE, json_response
-from agent_inbox.clock import ts
+from agent_inbox.clock import carried, ts
 from agent_inbox.context import Context
 from agent_inbox.ids import SESSION_ID
 from agent_inbox.limits import ReadPacer
@@ -64,7 +66,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         shown = [listed[one] for one in dict.fromkeys(wanted) if one in listed and not listed[one].archived]
         await ctx.fleet.said.ensure(shown, fresh_s=said.FLOOR_S, wait_s=said.WAIT_S)
         at = ts(ctx.clock.now())
-        rows = [{"id": session.id, **_onscreen_values(session, ctx.fleet.said.get(session.id))} for session in shown]
+        rows = [{"id": session.id, **_onscreen_values(session, _kept(ctx, session.id))} for session in shown]
         return json_response({"sessions": rows, "at": at})
 
     async def detail(request: web.Request) -> web.Response:
@@ -83,7 +85,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         session = ctx.catalog.session(session_id)  # the row's own: no task has run since the snapshot that listed it
         pacer.take_detail_read(request[DEVICE]["device_id"], ctx.clock.now())
         await ctx.fleet.said.ensure([session], fresh_s=said.DETAIL_FRESH_S, wait_s=said.WAIT_S)
-        at, kept = ts(ctx.clock.now()), ctx.fleet.said.get(session_id)
+        at, kept = ts(ctx.clock.now()), _kept(ctx, session_id)
         values, response = _onscreen_values(session, kept), response_block(kept)
         return json_response({"session": row, "said": values["said"], "said_at": values["said_at"],
                               "doing": values["doing"], "last_response": response, "as_of": values["as_of"], "at": at})
@@ -115,6 +117,14 @@ def routes(ctx: Context) -> list[web.RouteDef]:
     return [web.get("/v1/fleet", fleet, allow_head=False), web.get("/v1/sessions", onscreen, allow_head=False),
             web.get("/v1/sessions/{session_id}", detail, allow_head=False),
             web.get("/v1/stewards/{name}", steward, allow_head=False)]
+
+
+def _kept(ctx: Context, session_id: str) -> said.Said | None:
+    """What the said read holds of the session (`SaidReader.get`), its response's time one that C0.3 can carry, else
+    none (`clock.carried`): the said read keeps no other, and no call fails on one that it hands on all the same (F2
+    of the dashboard's whole-branch review)."""
+    kept = ctx.fleet.said.get(session_id)
+    return kept if kept is None or carried(kept.at) is not None else dataclasses.replace(kept, at=None)
 
 
 def _onscreen_values(session: Session, kept: said.Said | None) -> dict:

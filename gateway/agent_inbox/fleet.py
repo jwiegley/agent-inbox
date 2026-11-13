@@ -19,6 +19,13 @@ purpose then cut at PURPOSE_MOST. A session's word and reason are C3.8's (`shape
 quotes nothing a session wrote; the snapshot holds no said line, no doing text and no last response of any session,
 and every title whole with `positron` marked (C1.6; ruling 5 of phase 2B). Nothing of it is logged.
 
+No time that a reader hands on can fail a build (F2 and M25 of the dashboard's whole-branch review). The readers keep
+only a time that C0.3 can carry (`clock.carried`), and the collector holds to that by itself: a time it cannot carry
+is served as no time (`_time`), so that its row is served without it and every other row whole. A STATUS so stamped
+is out of its form (`_status`), a pause so stamped is no pause, a limit's reset and a pane's last change so timed take
+their rows' second lines (C3.8), a decision so stamped is no line the reader keeps, and a DIGEST.md whose mtime is
+such a time is one that cannot be read.
+
 A steward's detail (`steward_detail`; CC-55) is that steward's Conductor as the snapshot serves it, with what the
 snapshot leaves out of the files held: TOPIC.md's members and the newest of DECISIONS.md's lines. DIGEST.md is in no
 snapshot and is read by no build: the detail reads it, bounded and off the event loop, only when it is asked for, and
@@ -28,7 +35,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agent_inbox.clock import ts
+from agent_inbox.clock import carried, ts
 from agent_inbox.executors.conductor import conductor_name_of, session_of_conductor
 from agent_inbox.ids import STEWARD
 from agent_inbox.logrule import log_event
@@ -37,7 +44,7 @@ from agent_inbox.readers.catalog import (CONDUCTOR_PERIOD_S, LOCAL_PERIOD_S, REM
                                          is_positron)
 from agent_inbox.readers.said import SaidReader
 from agent_inbox.readers.scanstate import HERA, StateView
-from agent_inbox.readers.stewards import Decision, StewardFiles, read_digest, ready, stale
+from agent_inbox.readers.stewards import Decision, StewardFiles, StewardStatus, read_digest, ready, stale
 from agent_inbox.sanitize import cut, cut_bytes, sanitize
 from agent_inbox.shape.fleet import Around, limit_at, location, word_of
 from agent_inbox.sources import Snapshot
@@ -73,8 +80,17 @@ def _without(row: dict, names: tuple[str, ...]) -> dict:
 
 
 def _time(t: float | None) -> str | None:
-    """`t` as C0.3's timestamp; None for a time not known."""
-    return None if t is None else ts(t)
+    """`t` as C0.3's timestamp; None for a time not known, and for one that C0.3 cannot carry (`clock.carried`),
+    whatever reader handed it on."""
+    kept = carried(t)
+    return None if kept is None else ts(kept)
+
+
+def _status(files: StewardFiles | None) -> StewardStatus | None:
+    """STATUS's line of the steward's files as held; None for no files, for no line, and for a line whose stamp C0.3
+    cannot carry, which is out of its form (C3.7)."""
+    status = None if files is None else files.status
+    return None if status is None or carried(status.stamp) is None else status
 
 
 def _text(value: str | None) -> str | None:
@@ -96,13 +112,14 @@ def _digest(steward_dir: Path) -> dict | None:
     """C3.7's `digest` of the steward whose directory is `steward_dir`: its DIGEST.md, read now
     (`readers.stewards.read_digest`), sanitized and then cut at DIGEST_MOST bytes (`sanitize.cut_bytes`); `at` the
     file's mtime; `truncated` when that cut it, and when the file is longer than the read's own bound, however little
-    of what was read is left. None when there is no such file to read, or its bytes are no text. Called off the event
-    loop: the read may take a megabyte."""
+    of what was read is left. None when there is no such file to read, or its bytes are no text, or its mtime is no
+    time that C0.3 can carry. Called off the event loop: the read may take a megabyte."""
     read = read_digest(steward_dir)
-    if read is None:
+    at = None if read is None else _time(read.mtime)
+    if at is None:
         return None
     text, shortened = cut_bytes(sanitize(read.text), DIGEST_MOST)
-    return {"text": text, "at": ts(read.mtime), "truncated": shortened or not read.whole}
+    return {"text": text, "at": at, "truncated": shortened or not read.whole}
 
 
 def _role_of(name: str) -> str | None:
@@ -206,15 +223,17 @@ class FleetCollector:
 
         `conductor` is its Conductor in `snapshot(now)`. `members` and `decisions` are of its files as that snapshot
         held them: the rows of TOPIC.md's Members table, each cell sanitized, and the last DECISIONS_MOST of the lines
-        the reader keeps of DECISIONS.md, the last first (`_decision`); none of either for a steward whose files are
-        not held. `digest` is None unless it is asked for: then DIGEST.md, read in that steward's directory off the
-        event loop (`_digest`), None when it cannot be read and for a steward whose files are not held."""
+        the reader keeps of DECISIONS.md, the last first (`_decision`), a line whose stamp C0.3 cannot carry being
+        none of them; none of either for a steward whose files are not held. `digest` is None unless it is asked for:
+        then DIGEST.md, read in that steward's directory off the event loop (`_digest`), None when it cannot be read
+        and for a steward whose files are not held."""
         conductor = await self.conductor_row(name, now) if STEWARD.fullmatch(name) else None
         if conductor is None:
             return None
         files = self._stewards.get(name)  # the snapshot's own: nothing has run since it was built
         members = () if files is None else files.members
-        decisions = () if files is None else files.decisions[-DECISIONS_MOST:]
+        stamped = [] if files is None else [one for one in files.decisions if carried(one.at) is not None]
+        decisions = stamped[-DECISIONS_MOST:]
         return {"conductor": conductor,
                 "members": [{"name": sanitize(member.name), "host": sanitize(member.host),
                              "harness": sanitize(member.harness)} for member in members],
@@ -274,14 +293,15 @@ class FleetCollector:
         Its word and reason are `word_of`'s, given what stands around the row (C3.8): its host's reach; its asked
         items, those in the stream that ask (`_ASKING`); whether a stall notice is among its items; its Conductor's
         steward values when it is a steward's; and, of the scanner's state held, when its limit resets and when its
-        pane last changed, by its location."""
+        pane last changed, by its location. Each time among them is one that C0.3 can carry, or none (`_status`,
+        `clock.carried`), so that the word's lines can print it."""
         if conductor is not None:
             role, named = _role_of(conductor), conductor
         else:
             other = conductor_name_of(session)
             role, named = (None, None) if other is None else ("conductor", sanitize(other))
         files = self._stewards.get(conductor) if role == "steward" else None
-        status = None if files is None else files.status
+        status = _status(files)
         asking = [item for item in items if item["kind"] in _ASKING]
         where = location(session, self._state)
         around = Around(
@@ -289,9 +309,9 @@ class FleetCollector:
             asked=sum(1 for item in asking if item["stream"] is not None), asking_open=bool(asking),
             stalled=any(item["id"].startswith("page:") and item["native"].get("kind") == "stall" for item in items),
             steward=role == "steward", waiting_john=0 if status is None else status.waiting_john,
-            paused_since=None if files is None else files.state.paused_since, stale=stale(status, now),
-            status_at=None if status is None else status.stamp, limit_at=limit_at(self._state, where, now),
-            progress_at=None if self._state is None or where is None else self._state.progress.get(where))
+            paused_since=None if files is None else carried(files.state.paused_since), stale=stale(status, now),
+            status_at=None if status is None else status.stamp, limit_at=carried(limit_at(self._state, where, now)),
+            progress_at=None if self._state is None or where is None else carried(self._state.progress.get(where)))
         word, code, text = word_of(session, around, self._ctx.cfg.tz)
         chat = f"chat:{session.id}"
         return {"id": session.id, "host": session.host, "title": _text(session.title), "tool": _text(session.tool),
@@ -337,8 +357,9 @@ class FleetCollector:
         `ok` or, for any other word, `missing`; whether that line is more than two of its ticks old at `now`; S4's
         stamp of a pause; and its purpose, sanitized and cut at PURPOSE_MOST. `open_questions` are the store's: the
         open items whose id is one of its `stq:` ids, oldest first. A steward whose files were not read has no
-        status, is not stale and has no stamp and no purpose."""
-        status = None if files is None else files.status
+        status, is not stale and has no stamp and no purpose; and a STATUS whose stamp C0.3 cannot carry is no status
+        (`_status`)."""
+        status = _status(files)
         purpose = None if files is None else files.purpose
         prefix = f"stq:{name}:"
         return {"status": None if status is None else {

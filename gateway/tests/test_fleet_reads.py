@@ -7,8 +7,10 @@ import asyncio
 import json
 import logging
 import os
+from dataclasses import replace
 import pytest
 from agent_inbox import fleet as collector
+from agent_inbox import sources
 from agent_inbox.api import fleet as fleet_api
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import parse_ts, ts
@@ -16,6 +18,7 @@ from agent_inbox.limits import AddressLimiter
 from agent_inbox.readers import said, stewards
 from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.run import RunResult
+from agent_inbox.sources import Snapshot
 from tests.helpers import (ARES, CTX_NOW, LEDGER, NIX, POSITRON, client_for, contract_blocks, enrol, fake_runner,
                            make_ctx, run, session_item, signed, until)
 from tests.test_reads import ANDORIA, CLIO, MALFORMED, NIX_ROW, director_row, listed_catalog, refusal, remote_catalog
@@ -28,6 +31,8 @@ OUT = ("session", "output")
 NOT_LISTED = {"code": "session_not_listed", "reason": "Session not listed.", "args": {}, "retry_after_s": None}
 ARCHIVED = "aaaaaaa1-1794000001"  # a session hera lists `archived`
 TOKEN = "ghp_" + "A1b2C3d4" * 5  # a GitHub token's shape, which the sanitizer masks as `ghp_⟨masked 44⟩C3d4`
+# Times that fail `clock.ts`, which no reader keeps (`clock.carried`) and no call may fail on (F2 of the review).
+UNPRINTABLE = [1e18, -1e18, float("nan"), float("inf"), 253402300799.9996, -62135600400.0]
 
 def get(ctx, c, d, path, query="", scalar=1, method="GET"):
     return signed(c, method, path, query=query, keyid=d + ".sig", scalar=scalar, created=int(ctx.clock.now()))
@@ -294,6 +299,22 @@ def test_a_positron_sessions_words_are_served_by_these_two_reads_alone(tmp_path)
             assert (fleet["sessions"][0]["title"], fleet["sessions"][0]["positron"]) == ("positron-eval-harness", True)
     run(go())
 
+@pytest.mark.parametrize("bad", UNPRINTABLE)
+def test_a_responses_time_that_c0_3_cannot_carry_is_served_as_no_time(tmp_path, monkeypatch, bad):   # F2 of the review
+    # `session output`'s reader keeps no such time; were one handed on, both reads serve the response without it
+    monkeypatch.setattr(sources, "parse_time", lambda text: bad)
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    ctx.run = fake_runner({OUT: {"content": SAID + "\nmore", "content_version": "v", "timestamp": "2026-11-12T21:39:12Z"}}, [])
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            listed = await get(ctx, c, d, "/v1/sessions", f"ids={ARES}"); detail = await get(ctx, c, d, f"/v1/sessions/{ARES}")
+            assert (listed.status, detail.status) == (200, 200)
+            assert (await listed.json())["sessions"] == [{"id": ARES, "said": SAID, "said_at": None, "doing": None, "as_of": ts(CTX_NOW)}]
+            body = await detail.json()
+            assert (body["said"], body["said_at"], body["as_of"]) == (SAID, None, ts(CTX_NOW))
+            assert body["last_response"] == {"text": SAID + "\nmore", "format": "markdown", "at": None, "truncated": False}
+    run(go())
+
 def test_no_log_line_carries_a_title_a_said_line_or_a_response(tmp_path, caplog):    # Review Focus 4
     # caplog at INFO for "agent_inbox"; GET /v1/fleet, ?ids=LEDGER and the detail of LEDGER, as the first test sets them up:
     # caplog.text holds none of "ledger-semantics", "ledger-check", "Pushed", "archive formats"; and one record's event is
@@ -374,6 +395,26 @@ def test_a_digest_longer_than_the_reads_bound_is_truncated_whatever_is_left_of_i
             got = (await (await get(ctx, c, d, "/v1/stewards/nix-steward", "digest=1")).json())["digest"]
             assert (got["text"], got["truncated"]) == ("# Digest\n\nan", True)
     run(go())
+
+@pytest.mark.parametrize("bad", UNPRINTABLE)
+def test_a_decision_and_a_digest_whose_time_c0_3_cannot_carry_are_left_out_and_the_detail_answers(tmp_path, monkeypatch, bad):
+    # F2 of the review: the reader keeps no line so stamped; were one handed on, it is none of the decisions served, and
+    # a DIGEST.md whose mtime is no such time is one that cannot be read
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); mtime = [1794090000.0]
+    monkeypatch.setattr(collector, "read_digest", lambda steward_dir: stewards.Digest("# Digest\n", mtime[0], True))
+    def fed(at):
+        files = dict(run(ctx.sources.stewards())); nix = files["nix-steward"]
+        files["nix-steward"] = replace(nix, decisions=(*nix.decisions[:-1], replace(nix.decisions[-1], at=at)))
+        ctx.fleet.feed(Snapshot(ctx.clock.now(), [], "ok", ([], []), None, False, files, ctx.catalog.sessions(), ctx.catalog.hosts()))
+    async def detail():
+        async with client_for(build_app(ctx)) as c:
+            response = await get(ctx, c, d, "/v1/stewards/nix-steward", "digest=1")
+            assert response.status == 200
+            return await response.json()
+    fed(parse_ts(DECISIONS[0]["at"])); shown = run(detail())
+    assert shown["decisions"] == DECISIONS and shown["digest"] == {"text": "# Digest\n", "at": "2026-11-07T22:20:00.000Z", "truncated": False}
+    fed(bad); mtime[0] = bad
+    assert run(detail()) == {**shown, "decisions": DECISIONS[1:], "digest": None}
 
 def test_a_token_in_a_members_cell_or_a_decisions_option_or_who_is_served_masked(tmp_path):   # C3.7
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); nix = ctx.cfg.conductor_dir / "nix-steward"

@@ -2,8 +2,10 @@
 # The fleet collector (C3.7, CC-51): the snapshot of `GET /v1/fleet`, what each of its values is made of, and exactly
 # what moves `fleet_rev`.
 import asyncio
+import copy
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path
 import pytest
 import agent_inbox.fleet
@@ -11,9 +13,12 @@ from agent_inbox.api.app import build_app
 from agent_inbox.clock import parse_ts
 from agent_inbox.engine import Engine
 from agent_inbox.fleet import PERIODS, PURPOSE_MOST, FleetCollector, content_of
+from agent_inbox.readers import agentmail
+from agent_inbox.readers import catalog as catalog_reader
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import TextResult
 from agent_inbox.readers.scanstate import StateView
+from agent_inbox.sources import Snapshot
 from agent_inbox.store import get_item, put_item
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import (ARES, CHANNELS_TEXT, CTX_NOW, DIRECTOR, LEDGER, NIX, PI, POSITRON, client_for,
@@ -253,6 +258,84 @@ def test_a_stewards_session_reads_its_conductors_steward_fields(tmp_path):      
     (nix / "steward-state.json").write_text('{"text_version": 1}')
     status, reason, steward = read()
     assert (status, steward["status"], steward["stale"]) == ("idle", None, False)
+
+# No time that a reader hands on fails a build (F2 and M25 of the dashboard's whole-branch review). The readers keep
+# no time that C0.3 cannot carry (`clock.carried`); the collector holds to that by itself, so that whatever a reader
+# hands it, the row is served without the time, and every other row whole. Each vector fails `clock.ts`.
+
+UNPRINTABLE = [1e18, -1e18, float("nan"), float("inf"), 253402300799.9996, -62135600400.0]
+STALL = "page:" + "a" * 32
+POSITRON_WHERE = "local/positron-eval-harness"
+
+def nix_fed(ctx, state=None, **changed):
+    """A tick's feed (`helpers.feed`) whose nix-steward is the one read now with `changed`: fields of its STATUS
+    (`stamp`, `last_post`, `waiting_john`), of its state (`paused_since`), or of its files."""
+    files = dict(run(ctx.sources.stewards())); nix = files["nix-steward"]
+    status = {key: changed.pop(key) for key in ("stamp", "last_post", "waiting_john") if key in changed}
+    held = {key: changed.pop(key) for key in ("paused_since",) if key in changed}
+    files["nix-steward"] = replace(nix, status=replace(nix.status, **status), state=replace(nix.state, **held), **changed)
+    ctx.fleet.feed(Snapshot(ctx.clock.now(), [], "ok", ([], []), state, False, files, ctx.catalog.sessions(), ctx.catalog.hosts()))
+
+def _listed_activity(ex, t):
+    ex.handed["a time"] = t; relist(ex, ARES, last_activity_at="a time")
+def _channel_post(ex, t):
+    ex.handed["20261111T170244Z"] = t; run(ex.ctx.fleet.mail.refresh_channels())
+def _answered(ex):                                                              # nothing of the steward's waits on John
+    put_item(ex.ctx.db, {**get_item(ex.ctx.db, "stq:nix-steward:nix-4"), "stream": None, "state": "answered"},
+             ex.ctx.clock.now(), ex.ctx.tag_key)
+def _stalled(ex):
+    session_item(ex.ctx, STALL, "notice", "page", POSITRON, "2026-11-12T22:10:00.000Z", stream="rest", native_kind="stall")
+def _limited(ex):
+    relist(ex, POSITRON, status="waiting", substate="usage-limit")
+def _steward(body):
+    return body["conductors"][1]["steward"]
+
+# Each place a reader hands a time on: what is set up once; a time that shows; how the time is handed on; and what
+# the snapshot that showed it reads without it.
+PLACES = {
+    "agent-deck's last_activity_at": (None, "2026-11-12T22:00:00.000Z", _listed_activity,
+                                      lambda body: session_of(body, ARES).update(last_activity_at=None)),
+    "STATUS's stamp": (None, "2026-11-12T22:00:00.000Z", lambda ex, t: nix_fed(ex.ctx, stamp=t),
+                       lambda body: _steward(body).update(status=None)),                   # out of its form (C3.7)
+    "STATUS's last-post": (None, "2026-11-12T22:00:00.000Z", lambda ex, t: nix_fed(ex.ctx, last_post=t),
+                           lambda body: _steward(body)["status"].update(last_post_at=None)),
+    "steward-state.json's paused": (
+        _answered, "2026-11-12T22:00:00.000Z", lambda ex, t: nix_fed(ex.ctx, paused_since=t, waiting_john=0),
+        lambda body: (_steward(body).update(paused_since=None),                             # no pause is known: not Paused
+                      session_of(body, NIX).update(status="idle", reason={"code": "at_prompt", "text": "at its prompt"}))),
+    "state.json's last_change_epoch": (
+        _stalled, "2026-11-12T22:00:00.000Z", lambda ex, t: feed(ex.ctx, StateView(0, None, {}, {POSITRON_WHERE: t}, {})),
+        lambda body: session_of(body, POSITRON).update(                                     # row 6's second line (M25)
+            reason={"code": "no_progress", "text": "no pane progress for 30 min"})),
+    "state.json's scheduled_for": (
+        _limited, "2026-11-13T00:00:00.000Z", lambda ex, t: feed(ex.ctx, StateView(0, None, {}, {}, {POSITRON_WHERE: (t,)})),
+        lambda body: session_of(body, POSITRON).update(reason={"code": "usage_limit", "text": "usage limit"})),
+    "agent-mail's last post": (None, "2026-11-11T17:02:44.000Z", _channel_post,
+                               lambda body: body["topics"][0].update(last_post_at=None))}
+
+@pytest.mark.parametrize("bad", UNPRINTABLE)
+@pytest.mark.parametrize("place", list(PLACES))
+def test_a_time_c0_3_cannot_carry_is_left_out_of_its_row_and_fails_no_build(tmp_path, monkeypatch, place, bad):
+    ready, good, hand_on, without = PLACES[place]
+    ex = example_fleet(tmp_path); ctx = ex.ctx; d = enrol(ctx); ex.handed = handed = {}
+    listed, stamped = catalog_reader.parse_time, agentmail._stamp_time   # the two readers that are run here hand on what the test names
+    monkeypatch.setattr(catalog_reader, "parse_time", lambda text: handed[text] if text in handed else listed(text))
+    monkeypatch.setattr(agentmail, "_stamp_time", lambda text: handed[text] if text in handed else stamped(text))
+    if ready is not None:
+        ready(ex)
+    async def served():
+        async with client_for(build_app(ctx)) as c:
+            read = [await get(ctx, c, d, path) for path in ("/v1/fleet", f"/v1/sessions/{ARES}", f"/v1/sessions/{POSITRON}",
+                                                            f"/v1/sessions/{NIX}", "/v1/stewards/nix-steward")]
+            assert [r.status for r in read] == [200] * 5
+            return [await r.json() for r in read]
+    hand_on(ex, parse_ts(good)); shown = run(served())[0]
+    wanted = copy.deepcopy(shown); without(wanted)
+    assert wanted != shown                                                       # the time showed, in its row
+    hand_on(ex, bad); body, ares, positron, nix, steward = run(served())
+    assert {**body, "fleet_rev": 0} == {**wanted, "fleet_rev": 0}                # the row without it; every other row whole
+    assert [ares["session"], positron["session"], nix["session"]] == [session_of(body, one) for one in (ARES, POSITRON, NIX)]
+    assert steward["conductor"] == body["conductors"][1]
 
 def test_a_topics_steward_is_the_first_by_name_whose_open_topic_it_is(tmp_path):
     ex = example_fleet(tmp_path); ctx = ex.ctx; conductor = ctx.cfg.conductor_dir
