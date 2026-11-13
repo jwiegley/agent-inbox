@@ -1364,9 +1364,9 @@ public final class InboxApp {
         (try? store.meta(.faceIDEpoch, as: Int.self)) ?? 0
     }
 
-    /// Whether the `faceid` alarm was raised for the Face ID enrolment saved at pairing, acknowledged or not: the enrolment
-    /// has changed since the pairing or rekey that saved it, so that a pairing link for the same gateway is a rekey (C6.4;
-    /// Task 31).
+    /// Whether the `faceid` alarm was raised for the Face ID enrolment saved at pairing, acknowledged or not, and is still
+    /// kept: the enrolment has changed since the pairing or rekey that saved it, which makes a pairing link for the same
+    /// gateway a rekey (`guardChangedSincePairing`; C6.4; Task 31).
     var faceIDChangedSincePairing: Bool {
         let id = DeviceAlarm.faceIDId(epoch: faceIDEpoch)
         return ((try? store.alarms()) ?? []).contains { $0.id == id }
@@ -1381,6 +1381,16 @@ public final class InboxApp {
     var companionChangedSincePairing: Bool {
         guard savedRosterGuard == .companion else { return false }
         return noteFaceIDChange() || companionChangeKept || faceIDChangedSincePairing
+    }
+
+    /// Whether the saved guard's enrolment has changed since the pairing or rekey that saved it, so that a pairing link for
+    /// the same gateway is a rekey (C6.4): the `faceid` alarm of the epoch says so (`faceIDChangedSincePairing`), and under
+    /// Apple Watch approval so does the change kept beside it (`MetaKey.companionChanged`), which outlives the acknowledged
+    /// alarm, pruned after 30 days. The roster refuses its acts for as long as that change is kept
+    /// (`companionChangedSincePairing`), and the way back stays the same link from `agent-inbox pair --rekey`, never a
+    /// second enrolment that would leave the first on hera's roster.
+    var guardChangedSincePairing: Bool {
+        faceIDChangedSincePairing || (savedRosterGuard == .companion && companionChangeKept)
     }
 
     /// Whether a change of the Mac's companions since the pairing is kept (`MetaKey.companionChanged`).

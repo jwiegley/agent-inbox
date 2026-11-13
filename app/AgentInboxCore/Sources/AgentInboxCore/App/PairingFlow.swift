@@ -34,7 +34,8 @@ public protocol LocalNetworkProbing: Sendable {
 /// Task 31's keys, Task 35b).
 ///
 /// When the stored pairing has the code's pin and Face ID's enrolment has changed since it (the `faceid` alarm was raised for
-/// the enrolment saved then, acknowledged or not), the link is a rekey (C6.4): the same `sig`, a new `roster`, signed
+/// the enrolment saved then, acknowledged or not, or a change of a Mac's companions is kept past that alarm's pruning;
+/// `InboxApp.guardChangedSincePairing`), the link is a rekey (C6.4): the same `sig`, a new `roster`, signed
 /// `<device>.sig`. hera keeps the device active meanwhile, so the rekey ends when the device's own roster entry holds the new
 /// `roster` key, which hera puts there at the terminal's confirmation (C6.5's `rekey_pending`). The device stays the same, so
 /// its connection, and the flow with every write it tracks, stays too.
@@ -113,7 +114,7 @@ public final class PairingFlow {
         guard self.attempt === attempt else { return }
         let leftOver = app.discardKeysLeftOver()
         let stored = try? app.store.meta(.pairing, as: Pairing.self)
-        let rekeyOf = stored.flatMap { $0.pin == invite.pin && app.faceIDChangedSincePairing ? $0.deviceId : nil }
+        let rekeyOf = stored.flatMap { $0.pin == invite.pin && app.guardChangedSincePairing ? $0.deviceId : nil }
         let keys: DeviceKeys
         do {
             // On the main actor, so that no other attempt stages keys between this one's and its commit.

@@ -184,6 +184,46 @@ import AgentInboxFixtures
         #expect(await roster.resetBreaker())
         #expect(fake.requests.filter { $0.path == "/v1/breaker/reset" }.count == 1)
     }
+    /// The way back from a changed Watch is a rekey, however long the Mac waits for it (C6.4): once the acknowledged alarm
+    /// is pruned, the change kept beside it still makes a pairing link for the same gateway a rekey, whose pair body names
+    /// the device, where a plain pairing would enrol a second device and leave the first on hera's roster to revoke.
+    @Test func aRekeyLinkAfterTheAlarmIsPrunedIsStillARekey() async throws {
+        final class Companions: @unchecked Sendable { var state = Data([8]) }
+        let companions = Companions()
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: GuardedSoftware(rosterGuard: .companion),
+                         companionState: { companions.state })
+        try f.app.store.setMeta(.pairing, Pairing(gateway: "hera", env: .dev, lan: HostPort(host: "127.0.0.1", port: 7445),
+            wg: HostPort(host: "127.0.0.1", port: 7445), pin: pin, deviceId: "7c1e2b9a40d3", name: "Mac", keysEnrolled: true))
+        try f.app.store.setMeta(.rosterGuard, RosterGuard.companion)
+        try f.app.store.setMeta(.faceIDState, Data([7]))
+        await f.app.launched()
+        f.app.acknowledge(try #require(f.app.alarms.first))
+        companions.state = Data([7])
+        try f.app.store.prune(now: WireTime(date: Date(timeIntervalSince1970: 1_794_090_005 + 31 * 86_400)))
+        #expect(try f.app.store.alarms().isEmpty && !f.app.faceIDChangedSincePairing && f.app.companionChangedSincePairing)
+        await f.handle(URL(string: link("dev"))!)
+        let pair = try #require(fake.requests.last { $0.path == "/v1/pair" })
+        let body = try JSONSerialization.jsonObject(with: pair.body) as! [String: Any]
+        #expect(body["rekey"] as? String == "7c1e2b9a40d3" && body["roster_guard"] as? String == "companion")
+    }
+    /// Under Touch ID or Face ID a change kills the key and nothing is kept beside the alarm: with no alarm for the saved
+    /// enrolment, a link for the same gateway is a plain pairing, as it always was.
+    @Test func aLinkWithNoChangeKeptIsAPlainPairing() async throws {
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let f = try flow(fake, env: .dev, platformName: "macos")
+        try f.app.store.setMeta(.pairing, Pairing(gateway: "hera", env: .dev, lan: HostPort(host: "127.0.0.1", port: 7445),
+            wg: HostPort(host: "127.0.0.1", port: 7445), pin: pin, deviceId: "7c1e2b9a40d3", name: "Mac", keysEnrolled: true))
+        // A change kept under another guard, as a store left by an earlier companion pairing could hold, counts for nothing.
+        try f.app.store.setMeta(.rosterGuard, RosterGuard.biometry)
+        try f.app.store.setMeta(.companionChanged, true)
+        await f.app.launched()
+        #expect(!f.app.guardChangedSincePairing)
+        await f.handle(URL(string: link("dev"))!)
+        let pair = try #require(fake.requests.last { $0.path == "/v1/pair" })
+        let body = try JSONSerialization.jsonObject(with: pair.body) as! [String: Any]
+        #expect(body["rekey"] is NSNull || body["rekey"] == nil)
+    }
     @Test func aMacsRosterUnderTouchIDStillSigns() async throws {
         let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
         let a = try await app(fake, companionState: { Data([8]) }) {
