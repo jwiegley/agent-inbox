@@ -285,7 +285,8 @@ struct ChatView: View {
                 leaveButton
             case let bottom:
                 chips(model)
-                ComposerView(draft: Binding(get: { model.draft }, set: { model.draft = $0 }), composing: $composing) {
+                // The field writes John's own edits, each a key press (`ChatModel.typed(_:)`, CC-16).
+                ComposerView(draft: Binding(get: { model.draft }, set: { model.typed($0) }), composing: $composing) {
                     Task { await model.send() }
                 }
                 composerLine(model.line)

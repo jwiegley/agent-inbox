@@ -599,7 +599,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
 - A dropped stream reconnects after 1, 2, 4, 8, 16, then every 30 s, and syncs before it reopens. The delay resets after a stream that lived 60 s.
 - The gateway closes a revoked device's streams at once.
 
-**CC-16. Presence.** SSE carries nothing from the app, so the app reports presence by `POST /v1/presence`: `{"foreground": true, "touched_at": "<timestamp>"}` on a touch, at most once every 10 s, and `{"foreground": false, "touched_at": null}` when it leaves the foreground. A device counts as present while it is in front and its last touch is under 60 s old; an iPad left open without a touch does not count (§9.2). A key press in the app is a touch on any device with a hardware keyboard, an iPad's or an iPhone's as a Mac's. On a Mac a click in the app's windows is a touch too, and the app is in front until it goes to the background or the screen locks, when it reports `foreground: false`: so a Mac in use counts as present.
+**CC-16. Presence.** SSE carries nothing from the app, so the app reports presence by `POST /v1/presence`: `{"foreground": true, "touched_at": "<timestamp>"}` on a touch, at most once every 10 s, and `{"foreground": false, "touched_at": null}` when it leaves the foreground. A device counts as present while it is in front and its last touch is under 60 s old; an iPad left open without a touch does not count (§9.2). A key press in the app is a touch on any device with a hardware keyboard, an iPad's or an iPhone's as a Mac's. Text John types into one of the app's fields is a touch on any device, whatever keyboard it comes from, the one on the screen included; text the app itself puts into a field, as a message put back in the composer, is none. On a Mac a click in the app's windows is a touch too, and the app is in front until it goes to the background or the screen locks, when it reports `foreground: false`: so a Mac in use counts as present.
 
 ### 2.5 Too old, and authority (§12.6)
 
@@ -1971,7 +1971,7 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-13.** The event envelope `{seq, at, type, data}` with the types `item`, `message`, `hold` and `roster`; health, counts and fleet travel only as stream frames.
 - **CC-14.** Sync's query parameters (`audit_after`, `build`, `profile_expires`); its response; audit summaries carrying answer ids; resuming from the open-items `head` after a 410.
 - **CC-15.** The SSE framing, with ids for log events only, the cursor in the signed query, the reconnection backoff, and 410 before the stream opens.
-- **CC-16.** `POST /v1/presence`, since SSE carries nothing upstream; a key press in the app is a touch on any device with a hardware keyboard, and on a Mac a click is too.
+- **CC-16.** `POST /v1/presence`, since SSE carries nothing upstream; a key press in the app is a touch on any device with a hardware keyboard, text typed into the app's fields is one on any device, and on a Mac a click is too.
 - **CC-17.** Holds: `hold_ms` from 0 to 10,000; a uniform 202 body; only the originating device may cancel; a restart drops pending holds.
 - **CC-18.** Idempotency: only an accepted request binds an id; a binding tuple for each call; a replay answers 202 with `replayed`; every transmission is signed afresh.
 - **CC-19.** A steward's condition travels on the answer call; reply and drop carry `display_digest`; drop, undo and revoke need `confirmed: true`.

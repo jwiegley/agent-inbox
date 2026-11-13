@@ -69,16 +69,12 @@ struct CommandPaletteView: View {
         }
         .task { await conductors?.load() }
         .onAppear { typing = true }
-        .onChange(of: query) {
-            highlighted = 0
-            // A key typed into the field reaches no responder of the window's: its edit is presence (CC-16).
-            KeyActivity.noted()
-        }
+        .onChange(of: query) { highlighted = 0 }
     }
 
     /// The field the palette finds by, which takes Return, ↓ and ↑.
     private func field(_ found: [Found]) -> some View {
-        TextField(text: $query) {
+        TextField(text: $query.notingKeys) {
             Text(verbatim: Lines.search)
         }
         .focused($typing)

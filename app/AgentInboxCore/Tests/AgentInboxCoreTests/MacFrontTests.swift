@@ -109,6 +109,35 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         await a.background()
     }
 
+    /// John's own edit of a chat's composer is a key press, since a key typed into a field reaches no responder of the
+    /// window's: it ends an idle purge and tells hera that John is here. Text the app itself puts in the composer is none:
+    /// the stored draft a load brings and what the flow puts back leave an idled Mac idled and tell hera nothing (CC-16,
+    /// §13.13).
+    @Test func onlyJohnsOwnEditOfTheComposerIsAKey() async throws {
+        let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
+        let a = try await launched(platform(f, idlePurgeAfter: 600, now: { clock.now }, sleep: { _ in try await ticks.sleep() }))
+        await a.networkChanged()
+        await a.foreground()
+        try await ticks.sleeping()
+        let chat = try #require(Fixtures.streamBasicItems().first { $0.id == chatId })
+        try a.store.setDraft("kept", chatId: chatId)
+        let model = try #require(a.chatModel(for: chat))
+        clock.advance(600); try await ticks.step()
+        #expect(!a.mayShowPositronText && bodies(f, to: "/v1/presence").isEmpty)
+        await model.load()
+        #expect(model.draft == "kept")
+        model.takeBack(text: "put back", line: nil)
+        #expect(model.draft == "put back\nkept")
+        #expect(!a.mayShowPositronText && bodies(f, to: "/v1/presence").isEmpty)
+        model.typed("put back\nkept, and more")
+        #expect(model.draft == "put back\nkept, and more" && a.mayShowPositronText)
+        await a.background()
+        #expect(bodies(f, to: "/v1/presence") == [
+            #"{"foreground":true,"touched_at":"2026-11-07T22:30:05.000Z"}"#,
+            #"{"foreground":false,"touched_at":null}"#,
+        ])
+    }
+
     /// A key press in the app is a touch on any device with a hardware keyboard, an iPad's as a Mac's, and out of the front
     /// tells hera nothing (CC-16, §9.2).
     @Test func anIPadsKeyIsATouchAsAMacsIs() async throws {

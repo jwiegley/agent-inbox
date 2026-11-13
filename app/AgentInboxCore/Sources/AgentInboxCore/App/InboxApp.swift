@@ -584,7 +584,8 @@ public final class InboxApp {
         let model = ChatModel(
             chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: now, timeZone: timeZone,
             inFront: { [weak self] in self?.inFront ?? false },
-            mayShowPositronText: { [weak self] in self?.mayShowPositronText ?? false })
+            mayShowPositronText: { [weak self] in self?.mayShowPositronText ?? false },
+            keyed: { [weak self] in self?.keyed() })
         chats[chat.id] = model
         return model
     }

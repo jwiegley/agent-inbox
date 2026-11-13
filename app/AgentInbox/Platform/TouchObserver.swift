@@ -82,6 +82,20 @@ final class TouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
     }
 }
 
+extension Binding where Value == String {
+    /// This text for a field to write through: each write is John's own edit of the field, a key typed into it, which
+    /// reaches no responder of the window's, and so a key press in the app (`KeyActivity`, CC-16). Text the app itself
+    /// puts there sets the state behind it and is no key press.
+    @MainActor var notingKeys: Binding<String> {
+        Binding(
+            get: { wrappedValue },
+            set: {
+                wrappedValue = $0
+                KeyActivity.noted()
+            })
+    }
+}
+
 extension View {
     /// Puts a `TouchObserver` on the window this view is in, once, keeping `touches` and calling `onDown` whenever a first
     /// touch goes down.

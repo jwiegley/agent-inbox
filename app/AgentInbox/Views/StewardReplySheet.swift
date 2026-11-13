@@ -47,7 +47,7 @@ struct StewardReplySheet: View {
                     }
                 }
                 Section {
-                    TextField(text: $condition) {
+                    TextField(text: $condition.notingKeys) {
                         Text(verbatim: Lines.condition)
                     }
                     .focused($typing)
@@ -78,8 +78,6 @@ struct StewardReplySheet: View {
         // letters under the finger choosing one.
         .presentationDetents([.large])
         .onChange(of: condition) { _, typed in
-            // A key typed into the field reaches no responder of the window's: its edit is presence (CC-16).
-            KeyActivity.noted()
             let kept = Self.kept(typed)
             if kept != typed { condition = kept }
         }

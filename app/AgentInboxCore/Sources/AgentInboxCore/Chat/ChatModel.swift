@@ -68,7 +68,8 @@ public final class ChatModel {
     /// `load`; `nil` when he has seen them all.
     public private(set) var firstUnreadID: String?
     /// The composer's text. A personal chat's is kept in the store as it changes, so that it outlives the app; a Positron
-    /// chat's stays in memory (C1.6).
+    /// chat's stays in memory (C1.6). The composer's field writes John's own edits through `typed(_:)`; setting it is no key
+    /// press.
     public var draft: String = "" {
         didSet {
             guard draft != oldValue else { return }
@@ -103,6 +104,8 @@ public final class ChatModel {
     /// Whether the app may show Positron text (`InboxApp.mayShowPositronText`), which a Positron chat's load needs to fetch
     /// and hold its text (C1.6, §13.13).
     private let mayShowPositronText: @MainActor () -> Bool
+    /// A key went down in the app (`InboxApp.keyed()`), which John's own edit of the composer is (`typed(_:)`).
+    private let keyed: @MainActor () -> Void
 
     /// The chat's messages as the store last gave them. A Positron chat's are withheld, and say only what hera has (C1.6).
     private var stored: [ChatMessage] = []
@@ -143,11 +146,12 @@ public final class ChatModel {
     /// A chat for `chat`, the item as its row or `InboxApp.whole(_:)` gave it. `now` stamps what John sends, and `timeZone`
     /// is the zone of the dividers' times. `inFront` says whether the app is in front, so that no refill starts after it has
     /// left, and `mayShowPositronText` whether the app may show Positron text, so that no Positron chat's text is fetched
-    /// while it may not (`InboxApp` gives its own; a model on its own counts as in front and showing it).
+    /// while it may not (`InboxApp` gives its own; a model on its own counts as in front and showing it). `keyed` takes the
+    /// key press that an edit of the composer is (`InboxApp` gives its `keyed()`; a model on its own notes none).
     public init(
         chat: Item, client: GatewayClient, store: InboxStore, flow: AnswerFlow, outbox: Outbox,
         now: @escaping @Sendable () -> Date, timeZone: TimeZone, inFront: @escaping @MainActor () -> Bool = { true },
-        mayShowPositronText: @escaping @MainActor () -> Bool = { true }
+        mayShowPositronText: @escaping @MainActor () -> Bool = { true }, keyed: @escaping @MainActor () -> Void = {}
     ) {
         self.chat = chat
         self.client = client
@@ -158,6 +162,7 @@ public final class ChatModel {
         self.timeZone = timeZone
         self.inFront = inFront
         self.mayShowPositronText = mayShowPositronText
+        self.keyed = keyed
     }
 
     // MARK: What the screen shows
@@ -499,6 +504,15 @@ public final class ChatModel {
                 flow?.putTextBack(message.text, chatId: chatId, line: nil, storable: !positron)
             }
         }
+    }
+
+    /// John's own edit of the composer, which its field writes through: the draft becomes `text`, and the edit is a key press
+    /// in the app, a touch for presence and the idle clocks, since a key typed into a field reaches no responder of the
+    /// window's (CC-16, §13.13). Text the app itself puts in the composer, the stored draft at `load()` and what the flow
+    /// puts back (`takeBack(text:line:)`), sets `draft` and is no key press: nobody need be there for it.
+    public func typed(_ text: String) {
+        draft = text
+        keyed()
     }
 
     /// Puts `text` back in the composer, before anything typed since, on a line of its own, and shows `line` as the line
