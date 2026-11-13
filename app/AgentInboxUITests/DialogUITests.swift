@@ -201,6 +201,42 @@ final class DialogUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Next"].exists)
     }
 
+    // MARK: Permission dialogs (Task 10)
+
+    /// On the iPad's keyboard Y arms the permission dialog's Yes, which reads `Return to confirm` under its command shown whole,
+    /// and Return answers it from the item screen (§6.7, §11). In the iOS 26.4.1 Simulator XCTest's Return reaches no app
+    /// (`KeyMapUITests`; typed here, it left the dialog armed and unanswered), so the palette's Confirm, the command Return runs
+    /// (`KeyMap`'s `confirm`, pinned in `PermissionDialogContractTests`), confirms here.
+    func testAPermissionDialogArmsWithYAndConfirmsWithReturn() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
+        app.row("qna:4e7a1c9b0d2f").tap()
+        XCTAssertTrue(app.staticTexts["pytest -q gateway/tests"].waitForExistence(timeout: 60))
+        app.typeKey("y", modifierFlags: [])
+        let armed = app.staticTexts["armed-line"]
+        XCTAssertTrue(armed.waitForExistence(timeout: 60))
+        XCTAssertEqual(armed.label, "Return to confirm")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answered'")).firstMatch.exists)
+        confirmFromThePalette()
+        XCTAssertTrue(app.staticTexts["Answered 1 · ingest-worker-2"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["Undo"].exists)
+    }
+
+    /// A risky row answers nothing from a swipe (§5.6, §6.7): its leading edge offers Open only, and its trailing edge Mark
+    /// read without Chat, since its No, then chat is held and goes from the item screen.
+    func testARiskyRowOffersOnlyOpen() {
+        let row = app.row("qna:4e7a1c9b0d2f")
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        row.swipeRight()
+        XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 60))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Answer '")).firstMatch.exists)
+        app.launch()
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        row.swipeLeft()
+        XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["Chat"].exists)
+        XCTAssertFalse(app.buttons["Open"].exists)
+    }
+
     /// Opens the poll and taps its Chat, Chat about this: the strip says it is held, with its Undo.
     private func chatAboutThePoll() {
         app.row("qna:2b3b5c56de32").tap()
@@ -208,6 +244,21 @@ final class DialogUITests: XCTestCase {
         app.buttons["Chat"].tap()
         XCTAssertTrue(app.staticTexts["Chat · ares-pipeline"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Undo"].exists)
+    }
+
+    /// Runs the palette's Confirm, the command Return runs on an armed answer. ⌘K is typed again, at most three times, until
+    /// the palette's field shows: in the iOS 26.4.1 Simulator XCTest now and then types a key without its ⌘ (`KeyMapUITests`).
+    private func confirmFromThePalette() {
+        let field = app.textFields["palette-field"]
+        for _ in 0..<3 where !field.exists {
+            app.typeKey("k", modifierFlags: .command)
+            _ = field.waitForExistence(timeout: 3)
+        }
+        XCTAssertTrue(field.exists)
+        field.typeText("Confirm")
+        let confirm = app.buttons["palette-action-Confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 60))
+        confirm.tap()
     }
 
     /// Opens the poll, types R, and writes `Both.` in the text sheet R opens.
