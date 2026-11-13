@@ -8,8 +8,9 @@ John's, goes through it once, at ingestion. `strip_ansi` comes first for a pane'
 and `outbound` is `sanitize` for the text John types, with its length checked.
 """
 import re
+import unicodedata
 
-from agent_inbox.vocab import GatewayError
+from agent_inbox.vocab import REPLY_MOST, GatewayError
 
 # C0.4's forbidden code points as the contracts print them, as (first, last) pairs: every control but TAB and LF, the
 # only two kept; every code point of the general category Cf (format) in Unicode 16.0, the bidirectional controls, the
@@ -158,6 +159,7 @@ _ESCAPED = re.compile(r"⟨U\+[0-9A-F]{4,6}⟩")
 # The most code points of a text as typed that `outbound` sanitizes: four times the 4,000 it may send, room for the
 # invisible characters that sanitizing removes and the long values that masking shortens.
 _RAW_LIMIT = 16000
+_SPACES = re.compile(" {2,}")  # a run of spaces, which `one_line` makes one
 
 
 def _label(value: str) -> str:
@@ -335,6 +337,20 @@ def outbound(text: str, limit: int = 4000) -> str:
     if len(clean) > limit:
         raise GatewayError("text_too_long", n=limit)
     return clean
+
+
+def one_line(text: str, limit: int = REPLY_MOST) -> str:
+    """The one line of a Reply or of a No, then chat's text, as the router types it (CC-50, C3.3, C8.8), in C3.3's
+    order: `outbound`'s `empty_text` and `text_too_long`, `limit` its `n`; then `one_line` when the text as John sent
+    it, read before the sanitizer turned CR into LF or removed VT, ESC and the rest of `_FORBIDDEN`'s controls, holds a
+    line break or a tab: LF, CR, TAB, U+2028, U+2029 or any other character of Unicode category Cc. A CR typed into a
+    menu's field would be Enter. The sanitized line is returned with its ends trimmed and each run of spaces made one,
+    since the router refuses a body with a space at either end or two in a row (the coordinator's ruling on the text
+    of a Reply and of a No, then chat), so that what is held, shown and typed is the text as sent."""
+    clean = outbound(text, limit)
+    if any(char in "\u2028\u2029" or unicodedata.category(char) == "Cc" for char in text):
+        raise GatewayError("one_line")
+    return _SPACES.sub(" ", clean.strip())
 
 
 def looks_like_command(text: str) -> bool:

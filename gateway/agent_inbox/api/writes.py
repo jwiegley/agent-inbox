@@ -41,9 +41,8 @@ hold falls due its applier marks the item read
 (`store.return_at`, `store.set_return_at`), and for Not a question writes the noise report the director reads
 (`agent-inbox noise`); a batch's applier does so for each of its notices, and no notice's resolving drops its hold. An
 unread from the history leaves its item marked read while held, so that an undo leaves it there, and its applier
-brings it back. Each keeps `marks.returned`, as the holds do, so that an item comes back after Mark read once. A reply
-(`POST /v1/items/{item_id}/reply`) has no text path in slice 1, so every one is refused: `use_answer_bar` when a line of
-its text is in a steward's answer grammar (`grammar`), else `not_answerable`. Chat on an item
+brings it back. Each keeps `marks.returned`, as the holds do, so that an item comes back after Mark read once. A Reply
+(`POST /v1/items/{item_id}/reply`) is `api.dialog`'s, which this module's handler hands it to. Chat on an item
 (`POST /v1/items/{item_id}/chat`) via `conductor` or `discussion` types nothing, so it is no hold (C3.3, CC-46): it
 takes `{}` alone, an item whose `escapes.chat` is null or disabled is `chat_unavailable`, and one whose via is now
 `router-chat` or `no-then-chat` is `item_changed`, so that the app reads it again; then a steward question opens its
@@ -69,7 +68,6 @@ import copy
 import json
 import re
 import sqlite3
-from typing import NoReturn
 
 from aiohttp import web
 
@@ -87,7 +85,6 @@ from agent_inbox.executors.conductor import apply_typed, conductor_session, new_
 # decided it.
 from agent_inbox.executors.router import read_router_row, row_winner, send_router_answer, writable_copy
 from agent_inbox.executors.steward import send_steward_answer
-from agent_inbox.grammar import in_answer_grammar
 from agent_inbox.holds import HOLD_MS_MOST
 from agent_inbox.lifecycle import mark_read, reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -192,10 +189,12 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             accepted = _mark_batch(ctx, request, device_id, body)
         return json_response(accepted, 202)
 
-    async def reply(request: web.Request) -> NoReturn:
-        """C3.3: John's free text as his answer to the item, which no item takes in slice 1: every reply is refused
-        (`_reply`). Each refusal is recorded as `reply`, with the device, the message id and the item, each where the
-        request names one in its form."""
+    async def reply(request: web.Request) -> web.Response:
+        """C3.3: John's one line as his answer to a menu, typed into its "Type something." row by R6, held for
+        `hold_ms`: 202 with C3.1's body, its `message_id` and the Reply's receipt, a replay's included, or the first
+        refusal of C3.3's checks (`dialog.accept_reply`). Each refusal is recorded as `reply`, with the device, the
+        message id and the item, each where the request names one in its form."""
+        from agent_inbox.api import dialog  # imported here, so that `dialog`, which imports this module, meets it whole
         device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
         named = {"device_id": device_id, "message_id": None, "target": _named_item(item_id)}
         with _refusal_recorded(ctx, request, "reply", **named):
@@ -203,7 +202,8 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         message_id = body.get("message_id")
         named["message_id"] = message_id if isinstance(message_id, str) and ids.UUID4.fullmatch(message_id) else None
         with _refusal_recorded(ctx, request, "reply", **named):
-            await _reply(ctx, item_id, body)
+            accepted = await dialog.accept_reply(ctx, request, device_id, item_id, body)
+        return json_response(accepted, 202)
 
     async def chat(request: web.Request) -> web.Response:
         """C3.3: the chat that the item opens, unheld, 200 with `{"chat_id", "created"}`, or the first refusal of
@@ -255,11 +255,11 @@ def _hold_ms(body: dict) -> int:
 
 
 def _hold_body(hold_id: str, due_at: str | None, op: str, target: str, *, answer_id: str | None = None,
-               replayed: bool = False) -> dict:
-    """C3.1's 202 body of a held write, every key in its order: a write that is no answer and no message carries
-    neither id."""
+               message_id: str | None = None, replayed: bool = False) -> dict:
+    """C3.1's 202 body of a held write, every key in its order: an answer carries its `answer_id`, a Reply its
+    `message_id`, and a write that is no answer and no message carries neither id."""
     return {"hold_id": hold_id, "due_at": due_at, "op": op, "target": target, "answer_id": answer_id,
-            "message_id": None, "replayed": replayed}
+            "message_id": message_id, "replayed": replayed}
 
 
 async def _answer(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
@@ -840,42 +840,6 @@ def _mark_read(ctx: Context, item: dict, device_id: str, now: float, *, noise: b
                    "WHERE NOT EXISTS (SELECT 1 FROM noise WHERE item_id = ?)",
                    (item["id"], item["native"]["dedupe_key"], item["native"]["location"], device_id, now,
                     item["id"]))
-
-
-# Reply (C3.3, CC-19, CC-24).
-
-async def _reply(ctx: Context, item_id: str, body: dict) -> NoReturn:
-    """The checks of a reply to `item_id`, in their order, each a refusal: the body's shape (`_reply_given`); the
-    owner's evidence, read off the event loop as for an answer (`_evidence`); the kill switch and the breaker; the
-    item, `not_found`, and one held, being sent or decided, `already_answered` with the winner (`_taken`); the text,
-    as it would be typed, at most 4,000 code points (`sanitize.outbound`: `empty_text`, `text_too_long`); a line of it
-    in a steward's answer grammar, which goes only by the answer bar, `use_answer_bar` (§13.11). And then, whatever
-    the text, `not_answerable`: in slice 1 no item has a text path (C3.3), so no reply binds its message id, and none
-    takes a path whose pause it would meet."""
-    text = _reply_given(body)
-    row, files = await _evidence(ctx, item_id)
-    now = ctx.clock.now()
-    ctx.switches.check_writes(now)
-    item = get_item(ctx.db, item_id)
-    if item is None:
-        raise GatewayError("not_found")
-    row = _row_of(item, row)
-    if _taken(item, row, files, now):
-        raise _already_answered(ctx.db, item, row, files, now)
-    if in_answer_grammar(outbound(text)):
-        raise GatewayError("use_answer_bar")
-    raise GatewayError("not_answerable")
-
-
-def _reply_given(body: dict) -> str:
-    """C3.3's body of a reply: `message_id` a lowercase UUID v4, `text` and `display_digest` text, the digest of
-    C5.1's form, else `malformed`; then `hold_ms` (`_hold_ms`). Its text."""
-    message_id, text, digest = body.get("message_id"), body.get("text"), body.get("display_digest")
-    if not (isinstance(message_id, str) and ids.UUID4.fullmatch(message_id) and isinstance(text, str)
-            and isinstance(digest, str) and _DIGEST.fullmatch(digest)):
-        raise GatewayError("malformed")
-    _hold_ms(body)
-    return text
 
 
 # Chat on an item (C3.3, §6.9, §7.8).

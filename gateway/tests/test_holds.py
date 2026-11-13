@@ -815,11 +815,14 @@ def test_a_hold_whose_applier_passes_over_what_left_it_is_not_dropped_when_its_t
 
 def test_the_ops_whose_holds_hold_no_item_say_so():
     # More, Drop, Digest and D-n undo change no item, a message's hold and Send again's hold their messages, and an
-    # unread leaves its item marked read; the others hold an open item out of the stream while they wait.
+    # unread leaves its item marked read; the others hold an open item out of the stream while they wait. Amended for
+    # Task 9 of the dialog plan: the Reply's hold holds its item, as an answer's does, and the registry is read whole,
+    # every module that the server imports for its appliers imported (`server.APPLIER_MODULES`).
+    from agent_inbox.server import APPLIER_MODULES  # noqa: F401
     assert [op for op in sorted(HOLD_APPLIERS) if not HOLD_APPLIERS[op].holds_target] == [
         "digest", "drop", "message", "more", "resend", "undo-decision", "unread"]
     assert [op for op in sorted(HOLD_APPLIERS) if HOLD_APPLIERS[op].holds_target] == [
-        "answer", "done", "read", "read-batch"]
+        "answer", "done", "read", "read-batch", "reply"]
     assert Applier(recording([])).holds_target is True
 
 @pytest.mark.parametrize("op", ["unread", "read"])

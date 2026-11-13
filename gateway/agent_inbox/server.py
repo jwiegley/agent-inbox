@@ -61,7 +61,7 @@ from pathlib import Path
 from aiohttp import web
 
 from agent_inbox import copycaps
-from agent_inbox.api import chats, writes
+from agent_inbox.api import chats, dialog, writes
 from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
 from agent_inbox.audit import verify_chain
 from agent_inbox.builds import read_results
@@ -87,10 +87,11 @@ from agent_inbox.store import compact, get_item, open_store, prune, txn
 from agent_inbox.tlsid import TlsPaths, ensure_tls, leaf_pin, server_context
 from agent_inbox.vocab import RECEIPTS
 
-# The modules whose import registers the held ops' appliers (`appliers.HOLD_APPLIERS`, Tasks 31 to 35): imported here,
-# so that the startup's drop tells each op's `on_drop` of its holds, and no due hold is dropped as having no applier,
-# whether or not the app is built first (the coordinator's rulings on Tasks 30c, 31 and 33).
-APPLIER_MODULES = (writes, chats)
+# The modules whose import registers the held ops' appliers (`appliers.HOLD_APPLIERS`, Tasks 31 to 35, and the dialog
+# plan's Reply in `dialog`): imported here, so that the startup's drop tells each op's `on_drop` of its holds, and no
+# due hold is dropped as having no applier, whether or not the app is built first (the coordinator's rulings on Tasks
+# 30c, 31 and 33).
+APPLIER_MODULES = (writes, chats, dialog)
 
 RESULTS_S = 60.0  # the refresh results are read, and the pending devices dropped, this often
 MAINTENANCE_S = 3600.0  # the log is compacted and the store pruned this often

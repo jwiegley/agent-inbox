@@ -55,9 +55,6 @@ def test_reply_and_chat(tmp_path):
         "steward": "nix-steward", "topic": "nix-config"})
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await post(c, d, "/v1/items/qna:000000000001/reply", {"message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d",
-                           "text": "Use file (2).", "display_digest": "0" * 64, "hold_ms": 3000})
-            assert (r.status, (await r.json())["error"]["code"]) == (422, "not_answerable")
             r = await post(c, d, "/v1/items/stq:nix-steward:nix-4/chat", {})
             assert (r.status, await r.json()) == (200, {"chat_id": "chat:5e6f7a8b-1794003600", "created": True})
             r = await post(c, d, "/v1/items/qna:000000000001/chat", {})
@@ -497,19 +494,25 @@ def test_each_read_and_each_refusal_is_recorded_with_the_requests_signature(tmp_
     (place,) = [r for r in records(ctx, "hold-place") if r["hold_op"] == "read"]
     assert place["keyid"] == d + ".sig"
 
-# Reply.
+# Reply. Amended for Task 9 of the dialog plan: a Reply takes the item's checks before its text's (C3.3), so that a
+# steward question, whose `escapes.reply` is via `steward-condition`, is `use_answer_bar` whatever the text, its
+# condition travelling on the answer call (CC-19), and an item whose Reply is not enabled is `not_answerable`; the
+# Reply's own checks and its applier are tests/test_reply.py's.
+
+STEWARD_REPLY = {"reply": {"enabled": True, "via": "steward-condition", "reason": None}, "chat": None, "more": None,
+                 "drop": None}
 
 @pytest.mark.parametrize("text", ["nix-4 a", "Thanks.\nnix-4 B only if CI passes", "digest", "rate D-3 noise",
                                   "nix-4\u200b more",
                                   # the coordinator's ruling on Task 35c (in 40d): read past a leading mark
                                   "- nix-4 a", "> nix-4 a", "**nix-4 a**", "1. nix-4 A"])
-def test_a_reply_with_a_line_in_the_stewards_answer_grammar_is_use_the_answer_bar(tmp_path, text):
+def test_a_reply_to_a_steward_question_is_use_the_answer_bar(tmp_path, text):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    add(ctx, QNA, "poll"); add(ctx, STQ, "poll")
+    add(ctx, QNA, "poll"); add(ctx, STQ, "poll", escapes=STEWARD_REPLY)
     async def go():
         async with client_for(build_app(ctx)) as c:
             return [await refusal(await reply(c, d, item_id, text)) for item_id in (STQ, QNA)]
-    assert run(go()) == [(422, "use_answer_bar")] * 2
+    assert run(go()) == [(422, "use_answer_bar"), (422, "not_answerable")]
     assert hold_states(ctx) == []
 
 @pytest.mark.parametrize("kw,status,code", [
@@ -518,11 +521,12 @@ def test_a_reply_with_a_line_in_the_stewards_answer_grammar_is_use_the_answer_ba
     ({"text": 7}, 400, "malformed"),
     ({"display_digest": "x" * 64}, 400, "malformed"),
     ({"hold_ms": 10001}, 422, "invalid_hold"),
-    ({"text": " \n\t"}, 422, "empty_text"),
-    ({"text": "x" * 4001}, 422, "text_too_long"),
-    ({"text": "\t" * 16001}, 422, "text_too_long"),  # past four times the limit as typed: refused before sanitizing
+    # amended for Task 9 of the dialog plan: an item whose Reply is not enabled refuses before the text is read (C3.3)
+    ({"text": " \n\t"}, 422, "not_answerable"),
+    ({"text": "x" * 4001}, 422, "not_answerable"),
+    ({"text": "\t" * 16001}, 422, "not_answerable"),
     ({"text": "x" * 70000}, 413, "too_large"),  # past the 64 KiB of a body from the app, before authentication
-    ({"text": "pause"}, 422, "not_answerable"),  # a control is no answer, and a reply has no text path yet
+    ({"text": "pause"}, 422, "not_answerable"),  # a control is no answer
     ({"text": "x" * 4000}, 422, "not_answerable")])
 def test_reply_refusals(tmp_path, kw, status, code):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
