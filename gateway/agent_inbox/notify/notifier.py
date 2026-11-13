@@ -2,13 +2,15 @@
 together, and its loop.
 
 A step is everything the notifier does at one moment, in one order: it sees whether it is on (C7.7); where it has
-just turned on, what was already waiting is settled (C7.8); the items newly in the stream are noted and those whose
-time has come fall due and are queued (`policy`); the queue is pumped (`sender`); and the episodes of its notices
-are brought up to date. While it is off a step forgets that it was on, does that upkeep, and nothing else: nothing
-is noted, composed, queued or posted, and no nonce is issued.
+just turned on, what was already waiting is settled (C7.8); the items newly in the stream are noted, and those whose
+time has come fall due, each queued for a notification of its own or joined to the summary; the summary is queued
+where one was owed and its hour has ended, and its clear where none of its items is left (`policy`); the queue is
+pumped (`sender`); and the episodes of its notices are brought up to date. While it is off a step forgets that it was
+on, does that upkeep, and nothing else: nothing is noted, composed, queued or posted, and no nonce is issued.
 
 The sender's `compose` is the notifier's: a row of the queue becomes a body, and its buttons take their nonces, at
 each attempt and never before (C7.5, C7.9), each new body voiding the nonces of the one before it under its tag.
+What the summary counts, the host it names and its level are judged then too, since each depends on the moment.
 """
 import asyncio
 import json
@@ -20,8 +22,9 @@ from agent_inbox.clock import ts
 from agent_inbox.config import Webhook
 from agent_inbox.health import NOTIFIER_OFF
 from agent_inbox.logrule import log_event
+from agent_inbox.model import summary_tag
 from agent_inbox.notify import nonces, policy, webhook
-from agent_inbox.notify.compose import compose_item
+from agent_inbox.notify.compose import compose_clear, compose_item
 from agent_inbox.notify.sender import LIMIT, Composed, Sender
 from agent_inbox.pairing import roster
 from agent_inbox.store import txn
@@ -66,6 +69,8 @@ class Notifier:
         policy.turn_on(db, now)
         policy.note_arrivals(db, now)
         policy.fall_due(self.ctx, self.sender, now)
+        policy.queue_owed_summary(self.ctx, self.sender, now)
+        policy.clear_summary(self.ctx, self.sender, now)
         await self.sender.pump(now)
         self._upkeep(now)
 
@@ -106,14 +111,26 @@ class Notifier:
         self.sender.check_down(now)
 
     def _compose(self, row: sqlite3.Row, now: float) -> Composed | None:
-        """The body of `row`, a row of the queue, for one attempt at `now` (the sender's `Compose`). An `item` row's
-        is its item's own notification, the item read from the store by its tag as it now stands, at the row's
-        level: in one transaction the nonces issued before under the tag are voided (C7.5) and the body's own are
-        issued, their hashes kept for the audit. None, so that the row is dropped unposted (C7.9), for an item that
-        is gone or has left the stream, and for a row of any other kind, which this notifier cannot compose."""
+        """The body of `row`, a row of the queue, for one attempt at `now` (the sender's `Compose`), or None, so that
+        the row is dropped unposted (C7.9).
+
+        An `item` row's is its item's own notification, the item read from the store by its tag as it now stands, at
+        the row's level: in one transaction the nonces issued before under the tag are voided (C7.5) and the body's
+        own are issued, their hashes kept for the audit. None for an item that is gone or has left the stream.
+
+        A `summary` row's is the summary as it stands at `now` (`policy.summary`): None when no item that joined it
+        is still in the stream. A `clear` row's is the clear of its tag; None for the summary's own while an item
+        that joined it is in the stream, so that a clear queued before that join never takes the summary of it off
+        the phone (C7.8). None too for a `replacement` row, which this notifier cannot compose."""
+        db = self.ctx.db
+        if row["what"] == "summary":
+            body = policy.summary(self.ctx, now)
+            return None if body is None else Composed(body)
+        if row["what"] == "clear":
+            wanted = row["tag"] != summary_tag(self.ctx.tag_key) or not policy.summarized(db)
+            return Composed(compose_clear(row["tag"])) if wanted else None
         if row["what"] != "item":
             return None
-        db = self.ctx.db
         stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (row["tag"],)).fetchone()
         if stored is None:
             return None
