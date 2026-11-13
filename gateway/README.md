@@ -49,6 +49,15 @@ Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-
 | `app_repo` | `"/Users/johnw/src/sys/agent-inbox"` | the repository the app is built from |
 | `agent_deck` | `"agent-deck"` | the agent-deck command, in production. Development always runs `gateway/devbin/agent-deck`, the fixture fleet's stand-in, whatever the file says |
 | `remote_delivery_proven` | `false` | stays false until the supervised deliveries to andoria-08 of the design's §7.4 step 7 pass |
+| `ha_host` | none | Home Assistant's IPv4 address on the home LAN: the one source address from which an answer to a notification is taken |
+| `ha_secret_sha256` | none | the SHA-256 of Home Assistant's secret, 64 characters of lowercase hex. The gateway keeps the hash and never the secret |
+| `ha_user_id` | none | John's Home Assistant user id: 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `_` and `-` |
+| `ha_watch_id` | none | the Watch's `sourceDeviceID`: at most 64 characters, none of them a control character; the empty string where no Watch is told apart |
+| `ha_iphone` | none | the device id that John's iPhone has in the roster |
+| `ha_webhook_pin` | none | optional: the SHA-256 of the SubjectPublicKeyInfo of Home Assistant's certificate, 64 characters of lowercase hex, formed as the app's pin of hera is |
+| `ha_webhook_http` | `false` | optional, `true` or `false`: `true` says in so many words that the webhook is called over plain `http` |
+
+The seven `ha_` keys are for notifications through Home Assistant. The first five are the notifier's configuration, and they are set together or not at all. With none of the seven, the notifier is off. With some of the five and not all, with one of the two options and not the five, or with a value out of its form, `gateway.toml` is refused as it is for a key it does not list, and the line names the key: a half-written configuration never runs. The webhook's address is not a key, since the id in it is a secret: the section "Notifications through Home Assistant" says where it goes.
 
 The smallest file:
 

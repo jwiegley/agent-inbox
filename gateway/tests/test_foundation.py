@@ -4,7 +4,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import pytest
 from agent_inbox import cli, ids
-from agent_inbox.config import load_config, ensure_state_dir, load_tag_key
+from agent_inbox.config import (HA_KEYS, HaConfig, load_config, ensure_state_dir, load_tag_key, load_webhook,
+                                parse_webhook)
 from agent_inbox.clock import Clock, FakeClock, ts, parse_ts, is_timestamp, local_hhmm, local_hhmmss, utc_hhmm
 from agent_inbox.logrule import setup_logging, log_event, safe_value
 from agent_inbox.cli import main
@@ -606,3 +607,259 @@ def test_disable_sets_the_switch_and_enable_leaves_it_on_over_a_store_of_the_oth
     assert "its record could not be written to" in capsys.readouterr().err
     with closing(open_store(tmp_path / "inbox.sqlite3", made)) as db:
         assert db.execute("SELECT count(*) FROM audit").fetchone()[0] == 0
+
+
+# The notifier's configuration (C7.6): seven keys of gateway.toml, the first five whole or absent, and the webhook's
+# address, which is no key: the login keychain's in production, through a runner that every test here injects, and
+# the file `ha-webhook-url` in development. The secret's hash is the plan's fixed value; every address is made up.
+BASE = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
+FIVE = ('ha_host = "192.168.1.20"\n'
+        'ha_secret_sha256 = "fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5"\n'
+        'ha_user_id = "0123456789abcdef0123456789abcdef"\nha_watch_id = ""\nha_iphone = "7c1e2b9a40d3"\n')
+OUT_OF_FORM = "the webhook's address is not of the form http(s)://host[:port]/api/webhook/<id>"
+
+
+def cfg_of(tmp_path, text, env="prod"):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "gateway.toml").write_text(text)
+    return load_config(env, state_dir=tmp_path)
+
+
+def keychain_says(text, returncode=0):
+    """A stand-in for `security`, which prints `text`: no test runs the real one."""
+    return lambda argv, **kw: subprocess.CompletedProcess(argv, returncode, text, "")
+
+
+def test_no_ha_key_leaves_the_notifier_off(tmp_path):
+    assert cfg_of(tmp_path, BASE).ha is None
+
+
+def test_the_five_keys_make_the_notifiers_configuration(tmp_path):
+    ha = cfg_of(tmp_path, BASE + FIVE).ha
+    assert ha == HaConfig(host="192.168.1.20",
+                          secret_sha256="fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5",
+                          user_id="0123456789abcdef0123456789abcdef", watch_id="", iphone="7c1e2b9a40d3",
+                          webhook_pin=None, webhook_http=False)
+    pinned = cfg_of(tmp_path, BASE + FIVE + f'ha_webhook_pin = "{"ab" * 32}"\n').ha
+    assert (pinned.webhook_pin, pinned.webhook_http) == ("ab" * 32, False)
+    plain_http = cfg_of(tmp_path, BASE + FIVE.replace('ha_watch_id = ""', 'ha_watch_id = "Watch of John \\u231a"')
+                        + "ha_webhook_http = true\n").ha
+    assert (plain_http.watch_id, plain_http.webhook_pin, plain_http.webhook_http) == (
+        "Watch of John \u231a", None, True)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        ha.host = "192.168.1.21"
+
+
+@pytest.mark.parametrize("missing", HA_KEYS)
+def test_some_of_the_five_and_not_all_is_refused_by_the_missing_keys_name(tmp_path, missing):
+    text = BASE + "".join(line + "\n" for line in FIVE.splitlines() if not line.startswith(missing + " "))
+    with pytest.raises(ValueError, match=rf"gateway\.toml: {missing} is required"):
+        cfg_of(tmp_path, text)
+
+
+def test_the_first_missing_key_in_the_fives_order_is_the_one_named(tmp_path):
+    assert HA_KEYS == ("ha_host", "ha_secret_sha256", "ha_user_id", "ha_watch_id", "ha_iphone")
+    with pytest.raises(ValueError) as refused:
+        cfg_of(tmp_path, BASE + 'ha_iphone = "7c1e2b9a40d3"\nha_host = "192.168.1.20"\n')
+    assert str(refused.value) == "gateway.toml: ha_secret_sha256 is required with the other ha_ keys"
+
+
+@pytest.mark.parametrize("option", ['ha_webhook_http = true\n', f'ha_webhook_pin = "{"ab" * 32}"\n'])
+def test_an_option_without_the_five_is_refused(tmp_path, option):
+    with pytest.raises(ValueError, match=r"gateway\.toml: ha_host is required"):
+        cfg_of(tmp_path, BASE + option)
+
+
+@pytest.mark.parametrize("key, value", [
+    ("ha_host", '"homeassistant.local"'), ("ha_host", '"0.0.0.0"'), ("ha_secret_sha256", '"FC69"'),
+    ("ha_secret_sha256", f'"{"G" * 64}"'), ("ha_user_id", '""'), ("ha_user_id", '"a b"'), ("ha_user_id", f'"{"a" * 65}"'),
+    ("ha_watch_id", f'"{"w" * 65}"'), ("ha_watch_id", '"a\\tb"'), ("ha_watch_id", "7"), ("ha_iphone", '"7C1E2B9A40D3"'),
+    ("ha_iphone", '"ha"'), ("ha_webhook_pin", '"abcd"'), ("ha_webhook_http", '"true"'), ("ha_webhook_http", "1"),
+    ("ha_host", "7"), ("ha_secret_sha256", "7"), ("ha_secret_sha256", f'"{"a" * 64}\\n"'), ("ha_user_id", "7"),
+    ("ha_user_id", '"abc\\n"'), ("ha_watch_id", '"a\\u0085b"'), ("ha_iphone", "7"), ("ha_iphone", '"7c1e2b9a40d3\\n"'),
+    ("ha_webhook_pin", "7"), ("ha_webhook_pin", f'"{"AB" * 32}"')])
+def test_a_value_out_of_form_is_refused_by_its_keys_name(tmp_path, key, value):
+    lines = [line for line in FIVE.splitlines() if not line.startswith(key + " ")] + [f"{key} = {value}"]
+    for env in ("prod", "dev"):
+        with pytest.raises(ValueError, match=rf"gateway\.toml: {key} "):
+            cfg_of(tmp_path, BASE + "\n".join(lines) + "\n", env)
+
+
+@pytest.mark.parametrize("key, value", [("ha_secret_sha256", "f" * 63 + "G"), ("ha_user_id", "not a user id"),
+                                        ("ha_webhook_pin", "e" * 63 + "G")],
+                         ids=["the secret's hash", "the user id", "the pin"])
+def test_a_refusal_never_says_the_value_of_a_hash_or_of_the_user_id(tmp_path, key, value):
+    lines = [line for line in FIVE.splitlines() if not line.startswith(key + " ")] + [f'{key} = "{value}"']
+    with pytest.raises(ValueError) as refused:
+        cfg_of(tmp_path, BASE + "\n".join(lines) + "\n")
+    assert value not in str(refused.value)
+
+
+def test_the_webhooks_form():
+    hook = parse_webhook("https://192.168.1.20:8123/api/webhook/" + "A-b_9" * 8 + "\n")
+    assert (hook.scheme, hook.host, hook.port, hook.path) == ("https", "192.168.1.20", 8123, "/api/webhook/" + "A-b_9" * 8)
+    assert parse_webhook("http://10.0.0.5/api/webhook/" + "x" * 16).port == 80
+    assert "x" * 16 not in repr(parse_webhook("http://10.0.0.5/api/webhook/" + "x" * 16))
+    for bad in ("", "ftp://h/api/webhook/" + "x" * 16, "https://u:p@h/api/webhook/" + "x" * 16,
+                "https://h/api/webhook/" + "x" * 15, "https://h/api/webhook/" + "x" * 129,
+                "https://h/api/webhook/" + "x" * 16 + "?a=1", "https://h/api/webhook/" + "x" * 16 + "#f",
+                "https://h/api/webhook/" + "x" * 16 + "/", "https://h/hook/" + "x" * 16,
+                "https://h:0/api/webhook/" + "x" * 16, "https://h/api/webhook/" + "x" * 16 + "\nhttps://evil/"):
+        with pytest.raises(ValueError) as refused:
+            parse_webhook(bad)
+        assert "x" * 15 not in str(refused.value) and "evil" not in str(refused.value)
+
+
+def test_the_webhooks_form_at_its_edges():
+    tail = "/api/webhook/" + "x" * 16
+    hook = parse_webhook("https://ha.example-home.net" + tail)
+    assert (hook.scheme, hook.host, hook.port, hook.path) == ("https", "ha.example-home.net", 443, tail)
+    assert repr(hook) == "Webhook(scheme='https', host='ha.example-home.net', port=443)" and "x" * 16 not in str(hook)
+    assert parse_webhook("http://h:1" + tail).port == 1 and parse_webhook("http://h:65535" + tail).port == 65535
+    assert len(parse_webhook("https://h/api/webhook/" + "x" * 128).path) == len("/api/webhook/") + 128
+    assert parse_webhook("https://" + "h" * 253 + tail).host == "h" * 253
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        hook.port = 80
+    # what is stripped: spaces and tabs around the line, and one final line break; anything else is judged as it stands
+    assert parse_webhook("  https://h" + tail + " \t\r\n") == parse_webhook("https://h" + tail)
+    for bad in ("https://h" + tail + "\n\n", "\nhttps://h" + tail, "https://h" + tail + "\n ",
+                "https://h" + tail + "\x0b", "https://h" + tail + "\r\r\n", "https: //h" + tail,
+                "https://h" + tail[:-4] + " " + tail[-4:], "HTTPS://h" + tail, "https:/h" + tail,
+                "//h" + tail, "h" + tail, "https://" + tail, "https://h:" + tail, "https://h:65536" + tail,
+                "https://h:080" + tail, "https://h:+80" + tail, "https://h:8a" + tail, "https://[::1]" + tail,
+                "https://h/x/.." + tail, "https://h/" + tail, "https://h/API/webhook/" + "x" * 16,
+                "https://h/api/webhook/" + "x" * 15 + "%78", "https://h/api/webhook/" + "x" * 15 + "\u00e9",
+                "https://h\u00e9" + tail, "https://-h" + tail, "https://h_h" + tail, "https://" + "h" * 254 + tail):
+        with pytest.raises(ValueError) as refused:
+            parse_webhook(bad)
+        assert str(refused.value) == OUT_OF_FORM and refused.value.__cause__ is None
+
+
+def test_production_reads_the_webhook_from_the_keychain_and_development_from_its_file(tmp_path):
+    calls = []
+    def security(argv, **kwargs):
+        calls.append((argv, kwargs.get("timeout")))
+        return subprocess.CompletedProcess(argv, 0, "https://192.168.1.20:8123/api/webhook/" + "k" * 32 + "\n", "")
+    cfg = cfg_of(tmp_path, BASE + FIVE)
+    assert load_webhook(cfg, run=security).host == "192.168.1.20"
+    assert calls == [(["/usr/bin/security", "find-generic-password", "-s", "agent-inbox-ha-webhook", "-w"], 30)]
+    assert load_webhook(cfg_of(tmp_path, BASE), run=None) is None            # no configuration: nothing is read
+    dev = cfg_of(tmp_path / "dev", BASE + FIVE.replace("192.168.1.20", "127.0.0.1") + "ha_webhook_http = true\n", "dev")
+    (dev.state_dir / "ha-webhook-url").write_text("http://127.0.0.1:7445/api/webhook/" + "d" * 32 + "\n")
+    assert load_webhook(dev, run=None).port == 7445                          # development never runs `security`
+
+
+def test_production_never_reads_the_development_file(tmp_path):
+    cfg = cfg_of(tmp_path, BASE + FIVE)
+    (tmp_path / "ha-webhook-url").write_text("https://192.168.1.20:8123/api/webhook/" + "d" * 32 + "\n")
+    assert load_webhook(cfg, run=keychain_says("https://192.168.1.20:8123/api/webhook/" + "k" * 32 + "\n")).path == (
+        "/api/webhook/" + "k" * 32)
+    with pytest.raises(RuntimeError, match="the keychain would not give up the webhook's address"):
+        load_webhook(cfg, run=keychain_says("", returncode=44))
+
+
+@pytest.mark.parametrize("address, extra, env", [
+    ("http://192.168.1.20:8123", "", "prod"),                                 # http without the key
+    ("http://192.168.1.20:8123", f'ha_webhook_http = true\nha_webhook_pin = "{"ab" * 32}"\n', "prod"),   # http with a pin
+    ("http://8.8.8.8", "ha_webhook_http = true\n", "prod"),                   # http to a public address
+    ("http://ha.local:8123", "ha_webhook_http = true\n", "prod"),             # http to a name
+    ("http://127.0.0.1:7445", "ha_webhook_http = true\n", "prod"),            # loopback is development's alone
+    ("http://172.32.0.1", "ha_webhook_http = true\n", "prod"),                # outside 172.16/12
+    ("https://192.168.1.20:8123", "ha_webhook_http = true\n", "prod")])       # https with the http key
+def test_a_transport_that_c7_6_refuses_stops_the_start(tmp_path, address, extra, env):
+    cfg = cfg_of(tmp_path, BASE + FIVE + extra, env)
+    run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, address + "/api/webhook/" + "s" * 32, "")
+    with pytest.raises(RuntimeError) as stopped:
+        load_webhook(cfg, run=run)
+    assert "s" * 16 not in str(stopped.value)
+
+
+@pytest.mark.parametrize("address, extra, env, named", [
+    ("http://192.168.1.20:8123", "", "prod", "ha_webhook_http"),
+    ("http://192.168.1.20:8123", f'ha_webhook_http = true\nha_webhook_pin = "{"ab" * 32}"\n', "prod", "ha_webhook_pin"),
+    ("http://8.8.8.8", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://169.254.1.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),      # link-local is no private LAN
+    ("http://172.15.255.255", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://192.169.0.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://11.0.0.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://10.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),             # no IPv4 literal: a name
+    ("http://010.0.0.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://8.8.8.8", "ha_webhook_http = true\n", "dev", "ha_webhook_http"),           # development's public is public
+    ("http://192.168.1.20:8123", "", "dev", "ha_webhook_http"),
+    ("https://192.168.1.20:8123", "ha_webhook_http = true\n", "dev", "ha_webhook_http")])
+def test_a_refused_transport_names_its_key_and_never_the_address(tmp_path, address, extra, env, named):
+    cfg = cfg_of(tmp_path, BASE + FIVE + extra, env)
+    (tmp_path / "ha-webhook-url").write_text(address + "/api/webhook/" + "s" * 32 + "\n")
+    with pytest.raises(RuntimeError) as stopped:
+        load_webhook(cfg, run=keychain_says(address + "/api/webhook/" + "s" * 32 + "\n"))
+    said = str(stopped.value)
+    assert named in said and "s" * 16 not in said and address.partition("://")[2].partition(":")[0] not in said
+    assert stopped.value.__cause__ is None
+
+
+@pytest.mark.parametrize("address", ["http://10.1.2.3", "http://172.16.0.9:8123", "http://172.31.255.1", "http://192.168.0.2"])
+def test_plain_http_goes_to_a_private_lan_address_when_the_key_says_so(tmp_path, address):
+    cfg = cfg_of(tmp_path, BASE + FIVE + "ha_webhook_http = true\n")
+    run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, address + "/api/webhook/" + "s" * 32, "")
+    assert load_webhook(cfg, run=run).scheme == "http"
+
+
+@pytest.mark.parametrize("address, extra", [
+    ("https://192.168.1.20:8123", ""), ("https://ha.example-home.net", ""), ("https://8.8.8.8", ""),
+    ("https://192.168.1.20:8123", f'ha_webhook_pin = "{"ab" * 32}"\n'), ("https://127.0.0.1:8123", "")])
+def test_https_goes_to_any_host_with_a_pin_or_without(tmp_path, address, extra):
+    cfg = cfg_of(tmp_path, BASE + FIVE + extra)
+    assert load_webhook(cfg, run=keychain_says(address + "/api/webhook/" + "s" * 32 + "\n")).scheme == "https"
+
+
+def test_an_address_that_cannot_be_read_stops_the_start(tmp_path):
+    cfg = cfg_of(tmp_path, BASE + FIVE)
+    with pytest.raises(RuntimeError, match="the keychain would not give up the webhook's address"):
+        load_webhook(cfg, run=lambda argv, **kw: subprocess.CompletedProcess(argv, 44, "", "no such item"))
+    dev = cfg_of(tmp_path / "dev", BASE + FIVE, "dev")
+    with pytest.raises(RuntimeError, match="ha-webhook-url"):
+        load_webhook(dev, run=None)
+
+
+def test_a_keychain_that_never_answers_stops_the_start(tmp_path):
+    def hung(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+    with pytest.raises(RuntimeError, match="the keychain did not give up the webhook's address in time") as stopped:
+        load_webhook(cfg_of(tmp_path, BASE + FIVE), run=hung)
+    assert stopped.value.__cause__ is None
+
+
+@pytest.mark.parametrize("text", ["", "\n", "https://192.168.1.20:8123/api/webhook/" + "s" * 15 + "\n",
+                                  "https://192.168.1.20:8123/api/webhook/" + "s" * 32 + "\nhttps://192.168.1.21/\n",
+                                  "https://192.168.1.20:8123/api/webhook/" + "s" * 32 + "?id=" + "s" * 32 + "\n"],
+                         ids=["empty", "a line break alone", "a short id", "two lines", "a query"])
+def test_an_address_out_of_form_stops_the_start_and_is_never_said(tmp_path, text):
+    for env in ("prod", "dev"):
+        cfg = cfg_of(tmp_path / env, BASE + FIVE, env)
+        (cfg.state_dir / "ha-webhook-url").write_text(text)
+        with pytest.raises(RuntimeError) as stopped:
+            load_webhook(cfg, run=keychain_says(text))
+        assert str(stopped.value) == OUT_OF_FORM and stopped.value.__cause__ is None
+
+
+def test_a_keychain_item_that_is_no_text_is_out_of_form(tmp_path):
+    def security(argv, **kw):  # decodes what the item holds as subprocess.run does, by the caller's own arguments
+        assert kw["capture_output"] and kw["text"]
+        printed = b"https://192.168.1.20/api/webhook/" + b"s" * 31 + b"\xff\n"
+        return subprocess.CompletedProcess(argv, 0, printed.decode("utf-8", errors=kw.get("errors", "strict")), "")
+    with pytest.raises(RuntimeError) as stopped:
+        load_webhook(cfg_of(tmp_path, BASE + FIVE), run=security)
+    assert str(stopped.value) == OUT_OF_FORM
+
+
+def test_a_development_file_that_is_no_text_is_out_of_form(tmp_path):
+    dev = cfg_of(tmp_path, BASE + FIVE, "dev")
+    (tmp_path / "ha-webhook-url").write_bytes(b"https://192.168.1.20/api/webhook/" + b"s" * 31 + b"\xff\n")
+    with pytest.raises(RuntimeError) as stopped:
+        load_webhook(dev, run=None)
+    assert str(stopped.value) == OUT_OF_FORM
+    (tmp_path / "ha-webhook-url").unlink()
+    (tmp_path / "ha-webhook-url").mkdir()
+    with pytest.raises(RuntimeError, match="ha-webhook-url cannot be read") as stopped:
+        load_webhook(dev, run=None)
+    assert stopped.value.__cause__ is None
