@@ -117,6 +117,9 @@ _MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose 
 _REDETECTED = "resolved_elsewhere"  # the state of a missed menu that closed; a new one in its session reopens it
 _STEWARD_PANE = re.compile(rf"local/conductor-({STEWARD.pattern})")  # a steward's own conductor session (UX-7, SEC-5)
 _IN_FLIGHT = ("held", "sending", "awaiting_confirmation")  # an answer on its way: the item keeps its escapes (C1.2)
+# The statuses of a row under the policy's reply that the history takes no approval from (C8.1): `expired`, no Enter
+# sent, and `submitting`, the router still at its walk, which may yet end `expired`
+_UNAPPROVED = (EXPIRED, "submitting")
 
 # What a shaper decides of an item, every field that its source says; the stored item keeps the rest (`merge`).
 _SHAPED = ("kind", "source", "positron", "asker", "ask", "context", "context_format", "options", "escapes", "blocking",
@@ -454,14 +457,16 @@ class Engine(Withdrawal):
         turn; and each row the standing policy answered, into the history once. The first start imports nothing
         closed, so a policy answer waits for its end (`seen`, what it read of the router's rows, None while it lasts),
         and one that it read closed is never imported (§12.11). Nor is a row that the policy claimed and that then
-        `expired`, its dialog's timer having ended it with no Enter sent (C8.1): nothing was approved."""
+        `expired`, its dialog's timer having ended it with no Enter sent (C8.1): nothing was approved. A row that the
+        policy has claimed and that is still `submitting` may yet end so, and is imported only once it has left
+        `submitting`."""
         rows = snap.router_rows
         for gone in self._cards.keys() - {row.id for row in rows if row.status in OPEN_ROWS}:
             del self._cards[gone]
         for row in rows:
             try:
                 if row.reply is not None and row.reply.startswith("policy:"):
-                    if (seen is not None and row.status != EXPIRED and not _read_closed(row, seen)
+                    if (seen is not None and row.status not in _UNAPPROVED and not _read_closed(row, seen)
                             and get_item(self.ctx.db, f"qna:{row.id}") is None):
                         self._register_policy(row, snap)
                 elif row.status in OPEN_ROWS and not _awaits_policy(row, snap.state):
@@ -818,11 +823,13 @@ class Engine(Withdrawal):
         chat has too (`executors.conductor.made_chat`), so that a steward's own session's chat is its steward's, with
         the tick's files of that steward for its topic; else with no text path, the pane's (`shape_session_chat`),
         which the first tick that finds the session listed gives the direct route (`_follow_chats`). The message is at
-        the page's first read: the `since` of a `page:` item stored for it before then, `stored`, which then closes
-        `superseded`, once, else the snapshot's time. A page that the chat holds already, `folded`, adds nothing; one
-        whose key the chat holds from an earlier asking, the question having left the pane since (`anew`,
-        `_asked_anew`), is a message of its own, at the snapshot's time whatever page was once stored for its key,
-        under the key's next source key (`_asking_key`), so that each asking keeps its own time.
+        the page's first read: the `since` of a `page:` item stored for it before then, `stored`, while that item is
+        still in its run, else the snapshot's time; a stored page that has left the stream, its question gone or
+        marked read, gives no time, since a clean pass noted after it would make of the asking a second one at the
+        next pass (`_asked_anew`). The stored page then closes `superseded`, once. A page that the chat holds already,
+        `folded`, adds nothing; one whose key the chat holds from an earlier asking, the question having left the pane
+        since (`anew`, `_asked_anew`), is a message of its own, at the snapshot's time whatever page was once stored
+        for its key, under the key's next source key (`_asking_key`), so that each asking keeps its own time.
 
         A page whose session only the scanner's record names waits, unfolded, while its host has never been listed in
         this process, the snapshot lacking the host or holding no listing of it, for at most HOST_WAIT_S from the
@@ -839,7 +846,8 @@ class Engine(Withdrawal):
         older one, a session's "Shall I proceed?" after each step, is a new question (N1 of Task 6's re-reviews)."""
         chat_id = f"chat:{session_id}"
         now = snap.now
-        _, message = prose_message(page, chat_id, now if stored is None or anew else parse_ts(stored["since"]))
+        waiting = stored is not None and stored["stream"] is not None and not anew  # the page's own wait goes on
+        _, message = prose_message(page, chat_id, parse_ts(stored["since"]) if waiting else now)
         db = self.ctx.db
         if not folded:
             if send_in_flight(db, session_id):

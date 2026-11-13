@@ -229,6 +229,33 @@ def test_a_launcher_that_exits_0_with_anything_but_c8_9s_object_is_a_failed_read
     assert [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"] == [
         "copycaps.unread"]
 
+def test_a_read_that_keeps_failing_is_logged_once_and_again_when_its_failure_changes(tmp_path, monkeypatch, caplog):
+    # the engine reads an unread record again once a minute: a launcher that keeps failing says so once in the
+    # process, and again only when it fails otherwise, or fails again after a read that succeeded
+    caplog.set_level("INFO", logger="agent_inbox")
+    monkeypatch.setattr(copycaps, "_UNREAD_LOGGED", None)
+    ctx = make_ctx(tmp_path)
+    exited, timed_out = RunResult(1, None, 0, "0" * 64, False), RunResult(None, None, 0, "0" * 64, True)
+    read = RunResult(0, NONE.as_json(), 2, "0" * 64, False)
+    results = [exited] * 3 + [read] + [exited] * 2 + [timed_out] * 2 + [OSError("no interpreter")] * 2 + [
+        RunResult(0, [], 2, "0" * 64, False), RunResult(0, [], 2, "0" * 64, False)]
+    async def launcher(cfg, copy_dir, sub, payload, timeout, run):
+        result = results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+    monkeypatch.setattr(copycaps, "call_launcher", launcher)
+    def said():
+        lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+        assert {line["event"] for line in lines} == {"copycaps.unread"}
+        return [{key: value for key, value in line.items() if key not in ("at", "event")} for line in lines]
+    got = [copycaps.read(ctx.cfg, tmp_path) for _ in range(11)]
+    assert got == [None] * 3 + [NONE] + [None] * 7
+    assert said() == [{"code": 1, "timed_out": False}, {"code": 1, "timed_out": False},  # again after the read
+                      {"code": None, "timed_out": True}, {"error": "oserror"}, {"code": 0, "shape": "list"}]
+    assert copycaps.read(ctx.cfg, tmp_path / "another") is None and results == []
+    assert said()[5:] == [{"code": 0, "shape": "list"}]  # another copy's failure is its own
+
 def test_a_launcher_that_prints_five_false_markers_is_a_reading(tmp_path, monkeypatch, caplog):
     caplog.set_level("INFO", logger="agent_inbox")
     ctx = make_ctx(tmp_path)

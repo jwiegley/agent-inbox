@@ -26,7 +26,7 @@ from agent_inbox.readers.run import RunResult
 from agent_inbox.lifecycle import close
 from agent_inbox.server import startup
 from agent_inbox.shape.escapes import card_escapes
-from agent_inbox.store import get_item, put_item, put_message, txn
+from agent_inbox.store import get_item, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import (client_for, discussion_store_of, enrol, fake_runner, make_ctx, make_discussion_db, run,
                            set_capabilities, signed)
@@ -508,6 +508,34 @@ def test_send_again_of_a_discussion_turn_is_offered_once_whatever_the_engine_sha
     ((status, body),) = calls(ctx, d, (resend_path(chat_id), {"resend_id": RESEND_2, "hold_ms": 0}), tick=NOW + 12)
     assert (status, body["error"]["code"]) == (409, "resend_unavailable")
     assert [stdin for _, stdin in agent_deck_sends(ctx)] == [ORIGINAL_TEXT]  # typed once
+
+
+def resend_rows(ctx):
+    return ctx.db.execute("SELECT count(*) FROM answers WHERE op = 'resend'").fetchone()[0]
+
+
+def test_a_send_again_stands_past_its_month_while_the_chat_stores_its_original(tmp_path):
+    # the prune deletes a row of `answers` 30 days after it was written once its chat is out of the stream, and a Send
+    # again stands by its row alone: the row is kept while the chat still stores the message that it sent again, so
+    # that the original is never offered, and never typed, a second time (C3.4)
+    ctx, d = setup(tmp_path)
+    engine, chat_id = held_turn(ctx, d)
+    assert calls(ctx, d, (resend_path(chat_id), AGAIN), tick=NOW + 4)[0][0] == 202
+    day = 86400
+    with txn(ctx.db):  # Done for now, 25 days on: out of the stream, and kept for 30 days more
+        put_item(ctx.db, close(get_item(ctx.db, chat_id), "done_for_now", "done_for_now", NOW + 25 * day, ctx.cfg.tz),
+                 NOW + 25 * day, ctx.tag_key)
+        ctx.db.execute("INSERT INTO answers SELECT device_id, ?, 'message', target, binding_sha256, NULL, state, "
+                       "receipt, '{}', NULL, created_at FROM answers WHERE op = 'resend'", (MID,))
+    assert prune(ctx.db, NOW + 31 * day) == 0
+    assert resend_rows(ctx) == 1  # and a message's row of the same age went, as before
+    assert ctx.db.execute("SELECT count(*) FROM answers WHERE op = 'message'").fetchone()[0] == 0
+    assert reshaped(ctx, d, engine, NOW + 6, "running")["resend"] is False
+    ((status, body),) = calls(ctx, d, (resend_path(chat_id), {"resend_id": RESEND_2, "hold_ms": 0}), tick=NOW + 12)
+    assert (status, body["error"]["code"]) == (409, "resend_unavailable")
+    assert [stdin for _, stdin in agent_deck_sends(ctx)] == [ORIGINAL_TEXT]  # typed once
+    assert prune(ctx.db, NOW + 56 * day) == 1  # the chat goes, its messages with it, and then the row
+    assert resend_rows(ctx) == 0
 
 
 def test_a_stale_offer_is_no_second_send_again(tmp_path):

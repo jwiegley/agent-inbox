@@ -1894,6 +1894,25 @@ def test_a_new_asking_is_at_its_own_time_whatever_page_was_once_stored_for_its_k
     assert prose_chat(fleet) == ("done_for_now", None, 2)
 
 
+def test_a_page_that_closed_before_the_fold_gives_its_questions_next_asking_the_folds_own_time(tmp_path):
+    # a store carried over from before the fold: the page closed when its question left the pane, a clean pass was
+    # noted since, and the same words are asked again. The asking is a new one, at the fold's time, stored once
+    fleet = ProseFleet(tmp_path)
+    page = prose_page_of(fleet)
+    shaped = merge(None, shape_a_page(page, session=DEV_PROSE, positron_hosts=(), first_seen=T0 - 600))
+    put_item(fleet.ctx.db, close(shaped, "resolved_elsewhere", "question_gone", T0 - 300, PROSE_TZ), T0 - 300,
+             fleet.ctx.tag_key)
+    fleet.tick([])  # a clean pass, begun after the page's first read
+    fleet.tick([PROSE_PAGE])  # the fold
+    folded_at = fleet.now
+    fleet.tick([PROSE_PAGE])  # and the question still on screen at the next pass
+    fleet.tick([PROSE_PAGE], new_pass=False)
+    (message,) = agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")
+    assert message["at"] == ts(folded_at)
+    assert prose_chat(fleet) == ("open", "rest", 1)
+    assert prose_waits(fleet) == {**NO_WAITS, "waiting": 1}  # one wait in the report, not two
+
+
 def test_a_question_asked_again_between_two_others_comes_back(tmp_path):
     other = {**PROSE_PAGE, "question": "Which of the two paths should the fixture store keep?"}
     fleet = ProseFleet(tmp_path)

@@ -376,33 +376,35 @@ def test_a_write_the_copy_or_the_switches_refuse_calls_nothing(tmp_path, stand, 
 def test_the_publishing_wait_is_c8_2s():
     assert (router_module.PUBLISHING_POLL_S, router_module.PUBLISHING_WAIT_S, R1_TIMEOUT_S) == (5.0, 60.0, 90.0)
 
-def short_wait(monkeypatch):
-    # The wait is real time: half a second, against polls a hundredth apart, so that a second read lands within it
-    # however long a loaded host takes to start the first read's thread (a 50 ms wait lost its second read so).
+def short_wait(monkeypatch, ctx, read):
+    """`read` as the context's reader of the router's row, each read moving the context's clock on by half of C8.2's
+    wait. The wait is counted on that clock, which stands still in a test, so it is spent at the second read however
+    long a loaded host takes to start a read's thread; only the poll between the reads is real time, 10 ms."""
     monkeypatch.setattr(router_module, "PUBLISHING_POLL_S", 0.01)
-    monkeypatch.setattr(router_module, "PUBLISHING_WAIT_S", 0.5)
+    def moving(qid):
+        ctx.clock.advance(router_module.PUBLISHING_WAIT_S / 2)
+        return read(qid)
+    ctx.read_row = moving
 
 def test_a_wait_spent_on_a_card_still_publishing_is_not_sent_and_called_once(tmp_path, monkeypatch):
-    short_wait(monkeypatch)
     ctx = make_ctx(tmp_path); answered(ctx); calls = []; reads = []
     ctx.run = recording([r1("refused", "publishing")], calls)
-    ctx.read_row = lambda qid: reads.append(qid) or RouterRow(**router_row(status="publishing"))
+    short_wait(monkeypatch, ctx, lambda qid: reads.append(qid) or RouterRow(**router_row(status="publishing")))
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     assert (got["code"], got["text"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", "Not sent", 1,
                                                                                        "refused")
-    assert len(reads) > 1 and set(reads) == {"2b3b5c56de32"}
+    assert reads == ["2b3b5c56de32"] * 2  # read at once, and again until the 60 s are spent
 
 def test_a_row_that_cannot_be_read_through_the_wait_is_not_sent(tmp_path, monkeypatch):
-    short_wait(monkeypatch)
     ctx = make_ctx(tmp_path); answered(ctx); calls = []; reads = []
     ctx.run = recording([r1("refused", "publishing")], calls)
     def locked(qid):
         reads.append(qid)
         raise RouterUnavailable("locked")
-    ctx.read_row = locked
+    short_wait(monkeypatch, ctx, locked)
     got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
     assert (got["code"], len(calls), get_item(ctx.db, ITEM)["state"]) == ("not_sent", 1, "refused")
-    assert len(reads) > 1  # a read that fails is no answer: the wait goes on
+    assert len(reads) == 2  # a read that fails is no answer: the wait goes on to its end
 
 def test_a_card_answered_elsewhere_during_the_wait_is_not_sent_and_follows_its_row(tmp_path):
     ctx = make_ctx(tmp_path); answered(ctx); calls = []
@@ -1056,9 +1058,11 @@ def test_op_payload_refuses_an_always_allow_label_before_any_call(tmp_path, monk
 @pytest.mark.parametrize("label", [
     "Yes, and don't ask again this session", "Yes, and don't ask again: pytest",
     "Yes, and don't\nask again for pytest commands", "Yes, and don't ask\u200b again",  # as the sanitizer leaves it
+    "Yes,\u000band don't ask again",  # as the router reads it: a control character its normalization takes as space
 ])
 def test_op_payload_refuses_every_form_of_the_always_allow_label(label):
-    # the router's own rule: the label, sanitized and normalized, begins `Yes, and don't ask again` (C8.8)
+    # the router's own rule: the label, normalized as it stands or once sanitized, begins `Yes, and don't ask again`
+    # (C8.8)
     snapshot = {**PERMISSION_SNAPSHOT, "one_time": {"yes": "1", "no": "2"}, "options": {"1": "Yes", "2": label}}
     with pytest.raises(ValueError, match="always_allow"):
         op_payload(RouterRow(**router_row(snapshot=snapshot)), "no-then-chat", device_id=DEVICE, message_id=MID,
@@ -1449,6 +1453,66 @@ def test_a_policy_answer_that_expired_is_not_imported_into_the_history(tmp_path)
     run(engine_over(ctx, rows, T0 + 5).tick())
     assert get_item(ctx.db, "qna:0000000000e1") is None
     assert get_item(ctx.db, "qna:0000000000e2")["reason"]["code"] == "policy"
+
+def first_start_done(ctx):
+    """The first start ended, having read none of the router's rows, so that the policy's answers are imported."""
+    with txn(ctx.db):
+        ctx.db.execute("INSERT OR REPLACE INTO meta VALUES ('first_start_done', '1')")
+        ctx.db.execute("INSERT OR REPLACE INTO meta VALUES ('first_start_rows', ?)",
+                       (json.dumps({"newest": None, "open": []}),))
+
+def tick_over(engine, rows, now):
+    """One more tick of `engine`, its memory kept, over the router's `rows` at `now`."""
+    engine.sources = FakeSources(now=now, router_rows=[RouterRow(**row) for row in rows], stewards={})
+    run(engine.tick())
+
+DISCORD, POLICY = "1435990000000000000", "policy:claude-command-approval:1"
+
+@pytest.mark.parametrize("reply,then,expected", [
+    (DISCORD, "expired", ("resolved_elsewhere", None, "question_gone", "Question gone")),
+    (POLICY, "expired", ("resolved_elsewhere", None, "question_gone", "Question gone")),
+    (DISCORD, "recorded", ("answered_on_discord", None, "answered_on_discord", "Answered on Discord")),
+    (POLICY, "recorded", ("policy", None, "policy", "Approved by your standing policy"))])
+def test_rule_1_credits_discord_or_the_policy_only_once_the_row_has_left_submitting(tmp_path, reply, then, expected):
+    # the router claims a row `submitting` before its walk and may yet write `expired`: a tick between the two reads
+    # nothing from it, so that the card is never closed as answered by a reply whose Enter was never sent (C8.1)
+    ctx = make_ctx(tmp_path); in_its_run(ctx, "open", SENDING)
+    told = []
+    engine = engine_over(ctx, [router_row(status="submitting", reply=reply)], T0 + 5)
+    engine.listeners.append(lambda item_id, winner: told.append((item_id, None if winner is None else winner["by"])))
+    run(engine.tick())
+    assert (get_item(ctx.db, ITEM)["state"], get_item(ctx.db, ITEM)["stream"], told) == ("open", "blocking", [])
+    tick_over(engine, [router_row(status=then, reply=reply, choice=None if then == "expired" else 1)], T0 + 10)
+    assert gone(get_item(ctx.db, ITEM)) == expected
+    by = "discord" if reply == DISCORD else "policy"
+    assert told == [(ITEM, None if then == "expired" else by)]
+
+@pytest.mark.parametrize("reply,code", [(DISCORD, "answered_on_discord"), (POLICY, "policy")])
+def test_a_claim_of_discords_or_the_policys_that_never_settles_is_credited_after_the_routers_longest_run(
+        tmp_path, reply, code):
+    # a router killed between its claim and its settle leaves the row `submitting` for good: the card does not wait
+    # on it for ever, and 120 s after the engine first saw the row so, the reply that claimed it is credited
+    ctx = make_ctx(tmp_path); in_its_run(ctx, "open", SENDING)
+    rows = [router_row(status="submitting", reply=reply)]
+    engine = engine_over(ctx, rows, T0 + 5)
+    run(engine.tick())
+    tick_over(engine, rows, T0 + 124)
+    assert get_item(ctx.db, ITEM)["state"] == "open"
+    tick_over(engine, rows, T0 + 125)
+    assert (get_item(ctx.db, ITEM)["state"], get_item(ctx.db, ITEM)["reason"]["code"]) == (code, code)
+
+@pytest.mark.parametrize("then,imported", [("expired", False), ("recorded", True)])
+def test_a_policy_answer_is_imported_only_once_its_row_has_left_submitting(tmp_path, then, imported):
+    ctx = make_ctx(tmp_path); first_start_done(ctx)
+    row = {"id": "0000000000e1", "reply": POLICY}
+    engine = engine_over(ctx, [router_row(status="submitting", **row)], T0 + 5)
+    run(engine.tick())
+    assert get_item(ctx.db, "qna:0000000000e1") is None  # the router is still at its walk: nothing is approved yet
+    tick_over(engine, [router_row(status=then, choice=None if then == "expired" else 1, **row)], T0 + 10)
+    item = get_item(ctx.db, "qna:0000000000e1")
+    assert (item is not None) is imported
+    if imported:
+        assert (item["reason"]["code"], item["reason"]["text"]) == ("policy", "Approved by your standing policy")
 
 def test_rule_1_reads_nothing_from_a_status_outside_c8_1s(tmp_path):
     # a status that C8.1 does not name says nothing: the answer stays as it is, never settled by guess

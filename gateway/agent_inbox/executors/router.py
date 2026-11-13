@@ -213,8 +213,8 @@ def op_payload(row: RouterRow, op: str, *, device_id: str, message_id: str, body
     John's `body`; and the reply that names the write, `app:<device>:text:<message_id>` for `text`, else
     `app:<device>:chat:<message_id>`. A mark that the snapshot lacks, or that names no option, is
     `ValueError("no_mark")`; a label that would grant a standing permission (`escapes.is_always_allow`, the router's
-    own rule, on the label sanitized as a card's is and normalized) is `ValueError("always_allow")`, so that no key
-    is pressed for it."""
+    own rule, on the label normalized as it stands or sanitized as a card's is) is `ValueError("always_allow")`, so
+    that no key is pressed for it."""
     group, which = _OP_MARK[op]
     marks = row.snapshot.get(group)
     key = marks.get(which) if isinstance(marks, dict) else None
@@ -609,15 +609,14 @@ def _taken(ctx: Context, code: str, winner: dict | None, *, counted: bool = Fals
 
 async def _await_pending(ctx: Context, qid: str) -> RouterRow | None:
     """The row of `qid` once it reads anything but `publishing`, read at once and then every PUBLISHING_POLL_S for at
-    most PUBLISHING_WAIT_S on the event loop's clock (C8.2); the last row read when the wait is spent, None when that
-    read failed."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + PUBLISHING_WAIT_S
+    most PUBLISHING_WAIT_S on the context's monotonic clock, which no step of the wall clock moves (C8.2); the last
+    row read when the wait is spent, None when that read failed."""
+    deadline = ctx.clock.monotonic() + PUBLISHING_WAIT_S
     while True:
         row = await read_router_row(ctx, qid)
         if row is not None and row.status != "publishing":
             return row
-        left = deadline - loop.time()
+        left = deadline - ctx.clock.monotonic()
         if left <= 0:
             return row
         await asyncio.sleep(min(PUBLISHING_POLL_S, left))

@@ -17,7 +17,7 @@ agree. As a script it uses the standard library alone, and `talkback` from its o
   whether selected or not: Enter there is a plain No, and what John wrote then goes by the direct route.
 - A draft longer than its row wraps at spaces onto lines indented to the row's label column, within the pane's
   PANE_WIDTH columns, as the director's reader joins them (`menu_read`, `permission_read`).
-- While `<state>/fleet/MANGLE_DRAFTS` is there, each draft is drawn altered, its first character twice, so that the
+- While `<state>/fleet/MANGLE-DRAFTS` is there, each draft is drawn altered, its first character twice, so that the
   router's check of what it typed fails and its clearing of the draft can be seen (C8.8's `draft_mismatch`).
 - Each answer is the call's tool_result in the session's transcript, then Claude's turn where there is one; the
   session's live state (`talkback`) is then idle at an empty prompt with that turn as its last response, and the pane a

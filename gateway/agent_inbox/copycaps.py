@@ -8,7 +8,8 @@ had its own, carries none until the next start reads the copy again. A read that
 timed out, exited otherwise than 0 or printing anything but C8.9's object, is told apart from one that found no
 marker: it records none and marks the record unread (`UNREAD`), and the engine makes it again, no more often than
 every RETRY_S, until one read succeeds for the approved commit (`pending`), so that one launcher failure at a start or
-at an approval does not leave every router card needing the pane until the next start."""
+at an approval does not leave every router card needing the pane until the next start. A read that keeps failing in
+one way is logged once in the process, not once a minute."""
 import asyncio
 import json
 import sqlite3
@@ -28,6 +29,9 @@ if TYPE_CHECKING:  # the context's module reads the router copy's, which reads t
 READ_TIMEOUT_S = 30  # the launcher's `capabilities`, which imports the copy and reads no store
 RETRY_S = 60.0  # a read that failed is made again by the engine no more often than this (`pending`)
 UNREAD = "capabilities_unread"  # the record's mark, `true`, of capabilities that could not be read: none, for now
+# The failed read that `read` last logged, the copy's directory and the failure's fields, None after a read that
+# succeeded: the same failure of the same copy is logged once in the process, and again only when it changes
+_UNREAD_LOGGED: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -58,24 +62,35 @@ def parse(data: object) -> Capabilities:
 
 def read(cfg: Config, copy_dir: Path) -> Capabilities | None:
     """The capabilities of the copy at `copy_dir`, by the launcher's `capabilities`, NONE for a copy that carries no
-    marker; or None for a read that failed, each logged as `copycaps.unread`: a launcher that fails, times out or
-    cannot be started, and one that exits 0 and prints anything but C8.9's object. Synchronous, with an event loop of
-    its own: it is called only off the gateway's loop, in a thread for the phone's approval, the start's refresh and
-    the engine's, and at the terminal, which has none."""
+    marker; or None for a read that failed, logged as `copycaps.unread` (`_unread`): a launcher that fails, times out
+    or cannot be started, and one that exits 0 and prints anything but C8.9's object. Synchronous, with an event loop
+    of its own: it is called only off the gateway's loop, in a thread for the phone's approval, the start's refresh
+    and the engine's, and at the terminal, which has none."""
+    global _UNREAD_LOGGED
     call = call_launcher(cfg, copy_dir, "capabilities", None, READ_TIMEOUT_S, run=run_json)
     try:
         result = asyncio.run(call)
     except Exception as error:
         call.close()  # never awaited when asyncio.run refused it
-        log_event("copycaps.unread", error=type(error).__name__.lower())
-        return None
+        return _unread(copy_dir, error=type(error).__name__.lower())
     if result.code != 0:
-        log_event("copycaps.unread", code=result.code, timed_out=result.timed_out)
-        return None
+        return _unread(copy_dir, code=result.code, timed_out=result.timed_out)
     if not _shaped(result.data):
-        log_event("copycaps.unread", code=0, shape=type(result.data).__name__.lower())
-        return None
+        return _unread(copy_dir, code=0, shape=type(result.data).__name__.lower())
+    _UNREAD_LOGGED = None
     return parse(result.data)
+
+
+def _unread(copy_dir: Path, **failure: object) -> None:
+    """A failed read of the capabilities of the copy at `copy_dir`, logged as `copycaps.unread` with `failure`, its
+    fields, unless the last failed read logged was this copy's with the same fields and no read has succeeded since
+    (`_UNREAD_LOGGED`): the engine makes a failed read again every RETRY_S, so one that keeps failing in one way says
+    so once in the process, and again when it fails otherwise."""
+    global _UNREAD_LOGGED
+    logged = (str(copy_dir), tuple(sorted(failure.items(), key=lambda field: field[0])))
+    if logged != _UNREAD_LOGGED:
+        log_event("copycaps.unread", **failure)
+        _UNREAD_LOGGED = logged
 
 
 def recorded(caps: Capabilities | None) -> dict:
