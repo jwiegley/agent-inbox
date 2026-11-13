@@ -979,3 +979,32 @@ def test_a_row_that_names_a_conductor_it_is_not_still_takes_johns_message(tmp_pa
     ((argv, stdin),) = agent_deck_sends(ctx)
     assert (row["state"], stdin, argv[-1]) == ("sent", "Append speed most.", session_id)
     assert (argv[1:3] == ["remote", "andoria-08"]) is (session_id == REMOTE)
+
+
+def test_a_discussion_chat_that_no_tick_shapes_any_more_follows_its_session_into_positron(tmp_path):
+    # a chat that its discussions made, none of them active now: the engine shapes it no more, and its flag still
+    # follows the catalog
+    ctx, d = setup(tmp_path)
+    chat = blank_item(f"chat:{WORKER}", "chat", "discussion")
+    chat.update(since=ts(NOW), stream="rest")
+    chat["asker"].update(session_id=WORKER, title="ares-pipeline")
+    chat["chat"] = {"session_id": WORKER, "route": "discussion", "binding": None, "turn": "john", "live_line": None,
+                    "quick_replies": [], "last_agent_at": None, "parked": False}
+    with txn(ctx.db):
+        put_item(ctx.db, chat, float(NOW), ctx.tag_key)
+    run(relisted(ctx, hera=regrouped("Positron")))
+    tick(ctx, an_engine(ctx), NOW + 5.0)
+    after = get_item(ctx.db, chat["id"])
+    assert (after["positron"], after["source"], after["chat"]["route"], after["asker"]["title"]) == (
+        True, "discussion", "discussion", "ares-pipeline")  # the flag alone
+
+
+def test_each_chat_follows_the_catalog_by_its_own_positron_rule(tmp_path):
+    # a conductor's or a steward's chat is Positron's by its session's group alone; any other session's by a
+    # Positron-only host too (C1.6)
+    ctx, d = setup(tmp_path)
+    calls(ctx, d, ("/v1/chats", {"session": STEWARD}), ("/v1/chats", {"session": WORKER}),
+          ("/v1/chats", {"session": REMOTE}))
+    ctx.cfg = dataclasses.replace(ctx.cfg, positron_hosts=("hera",))
+    tick(ctx, an_engine(ctx), NOW + 5.0)
+    assert [get_item(ctx.db, f"chat:{sid}")["positron"] for sid in (STEWARD, WORKER, REMOTE)] == [False, True, False]

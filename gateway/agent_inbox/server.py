@@ -15,11 +15,11 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    its text back in the composer, its hold dropped if its applier was cut off (`_settle_in_hold`).
 2. Each send of the conductor route cut off is settled from its row (`executors.conductor.settle_cut_off`), John's
    message that it carried with it; then each card left `sending` from its router row
-   (`executors.router.settle_cut_off`), and each held Chat that closed its card answered, now or before the stop,
-   with its chat still to open on the question (`api.dialog.sweep_recorded`); each steward answer whose executor was
-   cut off from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); and each message of
-   John's still `sending` from its route's record (`_settle_messages`). A thing that cannot be settled is logged and keeps no other from its settle; one whose record
-   says nothing yet is left to the engine, whose ticks read the same records.
+   (`executors.router.settle_cut_off`), and each held Chat that closed its card answered, now or before the stop, with
+   its chat still to open on the question (`api.dialog.sweep_recorded`); each steward answer whose executor was cut off
+   from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); and each message of John's still
+   `sending` from its route's record (`_settle_messages`). A thing that cannot be settled is logged and keeps no other
+   from its settle; one whose record says nothing yet is left to the engine, whose ticks read the same records.
 3. Each item still `held` is settled (`Holds.settle_cut_off`): through the applied hold that holds it, whose applier
    wrote nothing, dropped as a restart, `Not sent: gateway restarted`, the item back; or `uncertain` alone when no hold
    held or applied names it; and each applied steward call that no send names is dropped so too.

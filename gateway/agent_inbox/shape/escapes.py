@@ -2,15 +2,15 @@
 route, and when each is enabled, written once here, so that the cards, the pages, the chats and the lifecycle cannot
 drift apart on them.
 
-A card's escapes come from the approved copy's capabilities (`copycaps.Capabilities`, C8.9) and the marks the router
-put in its snapshot (C8.1): `escapes`, R6's keys of a menu's "Type something." and "Chat about this" rows and of a Pi
-goal draft's "Continue chatting" row, and `one_time`, R8's keys of a permission dialog's one-time Yes and its No, which
-R8's one-time answers serve, and its No, then chat, a capability of its own, the Chat. Each
-route is served only while the card's router row is `pending`. Where a form offers an escape that no route carries,
-the escape is present and disabled (`OFF`). A permission dialog's always-allow row is never served, whatever its
-`one_time` says (`is_always_allow`). An item that leaves its run, answered or closed, keeps no Reply, and its Chat is
-its session's chat, unheld (`closed_escapes`); back in its run, its escapes fail closed until its shaper gives it its own
-again (`reopened_escapes`).
+A card's escapes come from the approved copy's capabilities (`copycaps.Capabilities`, C8.9) and the marks the router put
+in its snapshot (C8.1): `escapes`, R6's keys of a menu's "Type something." and "Chat about this" rows and of a Pi goal
+draft's "Continue chatting" row, and `one_time`, R8's keys of a permission dialog's one-time Yes and its No, which R8's
+one-time answers serve, and its No, then chat, a capability of its own, the Chat. Each route is served only while the
+card's router row is `pending`. Where a form offers an escape that no route carries, the escape is present and disabled
+(`OFF`). A permission dialog's always-allow row is never served, whatever its `one_time` says (`is_always_allow`). An
+item that leaves its run, answered or closed, keeps no Reply, and its Chat is its session's chat, unheld
+(`closed_escapes`); back in its run, its escapes fail closed until its shaper gives it its own again
+(`reopened_escapes`).
 """
 import sqlite3
 
