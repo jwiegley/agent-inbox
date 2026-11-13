@@ -42,7 +42,7 @@ RETENTION_S = 30 * 86400  # §12.9: item content is kept 30 days; a turn older t
 # gateway reads it exactly as `done` (C8.3). A `held` turn is in neither: it waits for John to look at it (§7.6).
 _UNFINISHED = ("received", "submitting", "waiting")
 _ANSWERED = ("ready", "done", "notice")
-_BINDABLE = ("opening", "active")  # the discussion states R2's submit accepts (C8.4): the states a chat is bound to
+BINDABLE = ("opening", "active")  # the discussion states R2's submit accepts (C8.4): the states a chat is bound to
 _WAITS = ("queue-prior", "queue-source", "queue-editor")  # the reasons R2 records for a received turn that waits (C8.4)
 _HOLDS = {"not-sent": "held_unsent", "uncertain": "held_uncertain", "no-reply": "held_no_reply"}  # R2's hold reasons
 
@@ -304,7 +304,7 @@ def newest_binding(discussions: list[Discussion]) -> Discussion | None:
     """The discussion that John's text goes to, C1.2's `chat.binding`: the newest of `discussions` in state `opening` or
     `active`, the states that R2's submit accepts, by creation and then by id; one that is `new` is never bound. None
     for none."""
-    bindable = [d for d in discussions if d.state in _BINDABLE]
+    bindable = [d for d in discussions if d.state in BINDABLE]
     return max(bindable, key=lambda d: (d.created, d.id)) if bindable else None
 
 

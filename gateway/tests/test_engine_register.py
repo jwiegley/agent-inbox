@@ -1623,6 +1623,22 @@ def test_a_prose_yes_no_of_a_session_whose_chat_is_bound_chats_by_its_discussion
     run(engine.tick())
     assert get_item(ctx.db, "qna:5b5b5b5b5b5b")["escapes"]["chat"]["via"] == "discussion"
 
+def test_a_session_whose_only_discussion_is_new_chats_by_the_direct_route(tmp_path):
+    # C1.2: Chat via `discussion` is for a session whose chat holds an active binding, and R2's submit takes a
+    # discussion only while it is `opening` or `active` (C8.4). One still `new` binds nothing: the session's chat goes
+    # by the direct route (`newest_binding`), and so does the Chat of every item of the session.
+    ctx = make_ctx(tmp_path)
+    fake = sources([PROSE])
+    engine = Engine(ctx, fake)
+    for state, via in (("new", "conductor"), ("opening", "discussion"), ("active", "discussion")):
+        made = Discussion(id="9a8b7c6d5e4f3a2b1c0d9e8f", location="local/ares-pipeline", identity={"session": ARES},
+                          context="Which constraints matter to you?", state=state, thread=None, created=T0 - 60,
+                          request="r1")
+        fake.discussion_rows = ([made], [])
+        run(engine.tick())
+        assert get_item(ctx.db, "qna:5b5b5b5b5b5b")["escapes"]["chat"]["via"] == via, state
+        assert get_item(ctx.db, f"chat:{ARES}")["chat"]["route"] == via, state
+
 def test_a_rule_closes_a_card_with_the_ticks_catalog_and_bindings(tmp_path):
     ctx = make_ctx(tmp_path)
     set_capabilities(ctx, R6)
