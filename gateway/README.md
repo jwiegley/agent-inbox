@@ -12,7 +12,15 @@ python3 -m venv .venv
 .venv/bin/python -m pytest
 ```
 
-Nothing else is installed, and the package is not installed either: pytest's `pythonpath = ["."]` finds `agent_inbox`. Tests marked `hera` need tmux and the conductor venv on hera; those marked `needs_r1r2` need R1 and R2 in the approved router copy. `-m "not hera"` leaves the hera tests out; run them with `env -u TMUX`, so that the fixture fleet's tmux is its own. Two of them, in `tests/test_e2e.py`, run the agent-deck that hera has installed: one in a profile of the test's own, with no session in it, and one that reads hera's own listing and the stewards' `meta.json`, writing nothing.
+Nothing else is installed, and the package is not installed either: pytest's `pythonpath = ["."]` finds `agent_inbox`. Tests marked `hera` need tmux and the conductor venv on hera; those marked `needs_r1r2` need R1 and R2 in the approved router copy, and those marked `needs_r6r8` R6 and R8. `-m "not hera"` leaves the hera tests out; run them with `env -u TMUX`, so that the fixture fleet's tmux is its own. Two of them, in `tests/test_e2e.py`, run the agent-deck that hera has installed: one in a profile of the test's own, with no session in it, and one that reads hera's own listing and the stewards' `meta.json`, writing nothing.
+
+| What | Run |
+|---|---|
+| Everything but the fixture fleet | `.venv/bin/python -m pytest -W error -q -m 'not hera'` |
+| The fixture fleet's tests | `env -u TMUX .venv/bin/python -m pytest -W error -q -m hera` |
+| Every dialog path, end to end on the fixture fleet, on the director's commit `<id>` | `AGENT_INBOX_DIALOG_COMMIT=<id> env -u TMUX .venv/bin/python -m pytest -W error -m hera tests/test_e2e_dialog.py` |
+
+The dialog's end-to-end tests skip while `AGENT_INBOX_DIALOG_COMMIT` is unset. They approve that commit, by its full id, from the conductor's git objects into a store of the test's own, bring the fixture fleet up and read the copy's capabilities again; those marked `needs_r6r8` skip while the copy lacks R6 or R8. R1 and R2's commit, `38a1822cd22d4762d20dd04d98e71a5d5d1d2a85`, runs the direct route's paths, the steward's answer and the missed menu; the director's R6 and R8 commit runs them all.
 
 ## The command-line tool
 

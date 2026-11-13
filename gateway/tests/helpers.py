@@ -34,6 +34,7 @@ from agent_inbox import copycaps
 from agent_inbox.clock import Clock, FakeClock, ts
 from agent_inbox.config import Config, load_config
 from agent_inbox.context import Context
+from agent_inbox.devfleet import fleet
 from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token
 from agent_inbox.launch import LAUNCHER, data_dir
@@ -46,6 +47,7 @@ from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
+from agent_inbox.server import build_context
 from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import SCHEMA, meta_get, meta_set, open_items, open_ro, open_store, put_item, txn
@@ -657,6 +659,36 @@ def dev_config(tmp_path: Path, commit: str | None = None) -> Config:
     with closing(open_store(cfg.store_path)) as db:
         approve(db, cfg, commit, "terminal", time.time(), listed_only=False)
     return cfg
+
+
+# The director's commit that the dialog's end-to-end tests run on (Task 14 of the dialog plan): R1 and R2's, or the
+# director plan's R6 and R8 commit, by its full id.
+DIALOG_COMMIT_ENV = "AGENT_INBOX_DIALOG_COMMIT"
+
+
+def dialog_config(tmp_path: Path) -> tuple[Config, copycaps.Capabilities]:
+    """A development configuration over `tmp_path` whose store approves the director's commit that
+    AGENT_INBOX_DIALOG_COMMIT names (`dev_config`), with the fixture fleet up (`fleet.up`), and the capabilities of that
+    copy (C8.9) as the store keeps them once they are read again with the fleet up (`copycaps.refresh`, `copycaps.of`):
+    `dev_config`'s approval ran the launcher before `<state>/tmux` was there, which in development runs nothing and
+    records NONE (Task 2). The test is skipped while the variable is unset. The fleet is brought down again when
+    anything here fails; once this returns, the caller brings it down (`fleet.down`) in its own `finally`."""
+    commit = os.environ.get(DIALOG_COMMIT_ENV)
+    if not commit:
+        pytest.skip(f"{DIALOG_COMMIT_ENV} names no director commit for the dialog paths")
+    cfg = dev_config(tmp_path, commit=commit)
+    try:
+        fleet.up(cfg)
+        ctx = build_context(cfg)
+        try:
+            run(copycaps.refresh(ctx))
+            caps = copycaps.of(ctx.db)
+        finally:
+            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+    except BaseException:
+        fleet.down(cfg)
+        raise
+    return cfg, caps
 
 
 # The receipts of a write still on its way: an answer's `held` and `sending`, a chat message's `in_hold` and `sending`.
