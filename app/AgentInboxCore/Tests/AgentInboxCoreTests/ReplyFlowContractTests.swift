@@ -403,6 +403,66 @@ import AgentInboxFixtures
         #expect(back.text == "Both, one migration." && back.line == "Not sent: the menu changed" && f.sending.isEmpty)
     }
 
+    /// M28: a receipt `uncertain` does not put the text back, since it may have been entered (C3.3), through a sync after a
+    /// lost call as after a relaunch.
+    @Test func anUncertainReceiptDoesNotPutTheTextBack() async throws {
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (f, _, _) = try make(t)
+        _ = await f.reply(item(poll), text: "Both, one migration.")
+        let kept = try #require(f.sheetDrafts[poll])
+        f.itemsChanged([answered(kept.messageId, text: "Both, one migration.", .uncertain, line: "⚠ Uncertain: check the pane")])
+        #expect(f.sheetDrafts[poll] == nil)
+        let (g, _, _) = try make(fake())
+        let x = "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b"
+        #expect(g.sheetDraft(for: answered(x, text: "Both.", .uncertain, line: "⚠ Uncertain: check the pane"), form: .reply) == nil)
+    }
+
+    /// M31: a receipt `dropped` puts the text back with its line, whether it settles the write on its way, reaches a draft
+    /// kept after a lost call, or is found after a relaunch.
+    @Test func aDroppedReceiptPutsTheTextBack() async throws {
+        let line = "Not sent: hera restarted"
+        let fake = fake(), (f, _, _) = try make(fake)
+        let holdId = try #require(heldId(await f.reply(item(poll), text: "Both.")))
+        let sent = try #require(replyIds(fake, poll).first ?? nil)
+        f.itemsChanged([answered(sent, text: "Both.", .dropped, line: line, holdId: holdId)])
+        #expect(f.sheetDrafts[poll]?.text == "Both." && f.sheetDrafts[poll]?.line == line && f.sending.isEmpty)
+
+        let t = ScriptedTransport(); t.fail(.lan, with: .lost); t.fail(.wg, with: .lost)
+        let (g, _, _) = try make(t)
+        _ = await g.reply(item(poll), text: "Both.")
+        let kept = try #require(g.sheetDrafts[poll])
+        g.itemsChanged([answered(kept.messageId, text: "Both.", .dropped, line: line)])
+        #expect(g.sheetDrafts[poll]?.line == line && g.sheetDrafts[poll]?.messageId != kept.messageId)
+
+        let (h, _, _) = try make(fake)
+        let x = "6f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a0b"
+        #expect(h.sheetDraft(for: answered(x, text: "Both.", .dropped, line: line), form: .reply)?.line == line)
+    }
+
+    /// M31: an Undo hera answers 404 `hold_not_found`, holding nothing for it, puts the text back.
+    @Test func anUndoHeraHoldsNothingForPutsTheTextBack() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        #expect(heldId(await f.reply(item(poll), text: "Both.")) != nil)
+        fake.script("DELETE", "/v1/holds/", status: 404,
+                    json: #"{"error": {"code": "hold_not_found", "reason": "Nothing to undo.", "args": {}, "retry_after_s": null}}"#)
+        await f.undo()
+        #expect(f.sheetDrafts[poll]?.text == "Both." && f.sending.isEmpty)
+    }
+
+    /// M31: a Reply hera refused, sent again once its item's digest changed, goes under a new `message_id`.
+    @Test func aChangedDigestTakesANewId() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        fake.script("POST", "/v1/items/\(poll)/reply", status: 409,
+                    json: #"{"error": {"code": "item_changed", "reason": "Item changed: look again.", "args": {}, "retry_after_s": null}}"#)
+        _ = await f.reply(item(poll), text: "Both.")
+        let kept = try #require(f.sheetDrafts[poll])
+        let changed = item(poll) { $0.asker.title = "ares-pipeline-2" }
+        fake.script("POST", "/v1/items/\(poll)/reply", status: 409,
+                    json: #"{"error": {"code": "item_changed", "reason": "Item changed: look again.", "args": {}, "retry_after_s": null}}"#)
+        _ = await f.reply(changed, text: "Both.")
+        #expect(replyIds(fake, poll).count == 2 && replyIds(fake, poll).last != kept.messageId)
+    }
+
     @Test func aDroppedHoldPutsTheTextBackWithItsReason() async throws {
         let fake = fake(), (f, _, _) = try make(fake)
         let holdId = try #require(heldId(await f.reply(item(poll), text: "Both, one migration.")))

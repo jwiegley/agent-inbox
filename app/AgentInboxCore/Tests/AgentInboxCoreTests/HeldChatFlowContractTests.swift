@@ -388,6 +388,21 @@ import AgentInboxFixtures
         #expect(other.sheetDrafts.isEmpty && fake.requests.isEmpty)
     }
 
+    // MARK: Positron (C1.6)
+
+    /// The triage's Positron held-Chat test, Review Focus 5's No, then chat half (the flow's part; the app's is
+    /// `DialogAppContractTests.aPositronNoThenChatsTextAndTitleGoAtBackground`): a Positron item's No, then chat text is in
+    /// memory only and goes at background.
+    @Test func aPositronNoThenChatDraftStaysInMemoryAndGoesAtBackground() async throws {
+        var positron = item(permission)
+        positron.positron = true
+        let (f, _, store) = try make(fake(), knobs: Knobs(.offline(lastSynced: clock.now)))
+        #expect(await f.heldChat(on: positron, text: fastTests, asCommand: false).result == .refused(line: "Not sent · Send"))
+        #expect(try f.sheetDrafts[permission]?.positron == true && store.draft(chatId: permission) == nil)
+        f.forgetPositronDrafts()
+        #expect(f.sheetDrafts.isEmpty)
+    }
+
     // MARK: Capabilities
 
     /// S7, M4: a copy that carries R8's one-time answers but not No, then chat (`r8` true, `no_then_chat` false), as the

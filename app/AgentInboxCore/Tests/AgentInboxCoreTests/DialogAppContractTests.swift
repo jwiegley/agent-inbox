@@ -105,6 +105,43 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
     /// C1.6: a Positron Reply's title leaves the strip and the line a second Reply is refused with when the app leaves the
     /// front, as an answer's does (`InboxAppContractTests.aPositronTitleLeavesTheFlowsLinesWhenTheAppLeavesTheFront`). The
     /// call is held, since the 202's receipt names no Positron title.
+    /// The triage's Positron held-Chat test, the app's part: a Positron item's No, then chat, held while its call is out,
+    /// keeps its text in memory only, and at background loses its text and its title, the line refusing a second write on
+    /// the item becoming `No, then chat · Undo`.
+    @Test func aPositronNoThenChatsTextAndTitleGoAtBackground() async throws {
+        let permission = "qna:4e7a1c9b0d2f"
+        var positron = try #require(Fixtures.manifestItems("dialog-basic").first { $0.id == permission })
+        positron.positron = true
+        let held = Holding(fake(), holding: "/v1/items/\(permission)/chat")
+        let a = try await launched(platform(held))
+        await a.foreground()
+        let flow = try #require(a.flow)
+        let chatting = Task { await flow.heldChat(on: positron, text: "Skip the slow ones.", asCommand: false) }
+        try await held.arrived()
+        #expect(flow.strip?.text == "No, then chat · ingest-worker-2 · Undo")
+        #expect(try flow.sheetDrafts[permission]?.positron == true && a.store.draft(chatId: permission) == nil)
+        await a.background()
+        // The strip's own going follows the stored item, which here is the fixture's personal one: the Reply's test pins it.
+        #expect(flow.sheetDrafts.isEmpty)
+        #expect(await flow.heldChat(on: positron, text: "x", asCommand: false).result == .refused(line: "No, then chat · Undo"))
+        held.release()
+        _ = await chatting.value
+    }
+
+    /// M31: a revocation closes the flow, and its sheet drafts go with it.
+    @Test func aRevocationEmptiesTheSheetDrafts() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        await a.networkChanged()
+        let flow = try #require(a.flow), stored = try #require(try a.store.item(id: poll))
+        flow.keepTyping("Both.", for: stored, form: .reply)
+        #expect(flow.sheetDrafts[poll] != nil)
+        f.script("GET", "/v1/sync", status: 403,
+                 json: #"{"error": {"code": "device_revoked", "reason": "This device was revoked.", "args": {}, "retry_after_s": null}}"#)
+        await a.networkChanged()
+        try await until { flow.sheetDrafts.isEmpty }
+    }
+
     @Test func aPositronReplysTitleLeavesItsLinesAtBackground() async throws {
         let held = Holding(fake(), holding: "/v1/items/\(positronId)/reply")
         let a = try await launched(platform(held))
