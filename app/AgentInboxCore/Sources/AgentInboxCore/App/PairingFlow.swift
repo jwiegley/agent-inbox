@@ -52,6 +52,10 @@ public final class PairingFlow {
     /// a weaker guard than the one it replaces (`Lines.rosterGuardWeakened(_:was:)`), so that John sees it before he
     /// confirms at hera; `nil` otherwise (C4.4).
     public private(set) var guardNotice: String?
+    /// On a Mac, beside the code, from the matching 202 until the attempt ends: the gateway the attempt's link names and its
+    /// two listeners (`Lines.pairingLinkGateway(_:)`), so that John can compare them with hera's terminal, since any process
+    /// on a Mac can open or paste a link; `nil` on an iPhone and an iPad.
+    public private(set) var linkGateway: String?
 
     @ObservationIgnored private let probe: any LocalNetworkProbing
     /// The attempt in flight, from a link that parses to `.paired` or a failure.
@@ -101,6 +105,7 @@ public final class PairingFlow {
         self.attempt = attempt
         comparisonCode = nil
         guardNotice = nil
+        linkGateway = nil
         show(.posting)
         attempt.probed = await probe.probe(invite.lan)
         guard self.attempt === attempt else { return }
@@ -164,11 +169,17 @@ public final class PairingFlow {
             rosterGuardBefore: rosterGuardBefore)
         let shown = ComparisonCode.display(expected)
         comparisonCode = shown
+        if app.platform.isMac { linkGateway = Lines.pairingLinkGateway(invite) }
         let replaced = rosterGuardBefore ?? .biometry
         if rekeyOf != nil, RosterGuardChoice.isWeaker(keys.rosterGuard, than: replaced) {
             guardNotice = Lines.rosterGuardWeakened(keys.rosterGuard, was: replaced)
         }
         show(.confirm(code: shown))
+    }
+
+    /// The link of the attempt in flight, from a link that parses to `.paired` or a failure; `nil` while none runs.
+    var linkInFlight: URL? {
+        attempt?.link
     }
 
     /// Takes text pasted on a Mac's pairing screen (C6.1): a pairing link, its surrounding whitespace trimmed
@@ -282,6 +293,7 @@ public final class PairingFlow {
         self.attempt = nil
         comparisonCode = nil
         guardNotice = nil
+        linkGateway = nil
         show(.paired)
         if await !app.completePairing() { show(.failed(line: Lines.storeCouldNotOpen)) }
     }
@@ -310,6 +322,7 @@ public final class PairingFlow {
         }
         comparisonCode = nil
         guardNotice = nil
+        linkGateway = nil
         show(.failed(line: line))
     }
 

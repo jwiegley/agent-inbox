@@ -127,9 +127,16 @@ struct PairingView: View {
         }
     }
 
-    /// A rekey's line that its new `roster` key is under a weaker guard (`PairingFlow.guardNotice`), beside the code.
+    /// Beside the code: on a Mac the gateway and listeners the link named (`PairingFlow.linkGateway`), and a rekey's line
+    /// that its new `roster` key is under a weaker guard (`PairingFlow.guardNotice`).
     @ViewBuilder
     private var guardNotice: some View {
+        if let gateway = flow.linkGateway {
+            Text(verbatim: gateway)
+                .font(.body.monospacedDigit())
+                .foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.center)
+        }
         if let notice = flow.guardNotice {
             Text(verbatim: notice)
                 .font(.body)

@@ -242,6 +242,33 @@ import AgentInboxFixtures
         guard case .failed = f.step else { Issue.record("\(f.step)"); return }
         #expect(try f.app.store.meta(.rosterGuard, as: RosterGuard.self) == .userPresence)
     }
+    /// On a Mac, where any process can open or paste a link with no tap, a link that comes while a pairing is in progress
+    /// waits for John's answer, with the link's gateway and listeners under the question, and the attempt goes on until he
+    /// gives it; the confirm step shows the attempt's gateway beside its code.
+    @Test func aLinkWhileAMacPairsWaitsForJohn() async throws {
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let f = try flow(fake, env: .dev, platformName: "macos")
+        await f.app.open(URL(string: link("dev"))!)
+        #expect(f.comparisonCode != nil && f.linkGateway == "hera · 127.0.0.1:7445 · 127.0.0.1:7445")
+        let posts = fake.requests.filter { $0.path == "/v1/pair" }.count
+        let other = URL(string: link("dev").replacingOccurrences(of: "day6-mTEWr8OgGabwfPAjg", with: "day6-AAAAAAAAAAAAAAAAA"))!
+        await f.app.open(other)
+        #expect(f.app.pairingLinkToConfirm == other && f.app.pairingLinkWarning == "hera · 127.0.0.1:7445 · 127.0.0.1:7445")
+        #expect(fake.requests.filter { $0.path == "/v1/pair" }.count == posts && f.comparisonCode != nil)
+        await f.app.answerPairingLink(other, replace: false)
+        #expect(f.app.pairingLinkToConfirm == nil && f.comparisonCode != nil)
+    }
+    /// An iPhone's flow is as it was: a second link replaces the attempt in progress, and the confirm step names no gateway.
+    @Test func aLinkWhileAnIPhonePairsReplacesTheAttempt() async throws {
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
+        let f = try flow(fake, env: .dev, platformName: "ios")
+        await f.app.open(URL(string: link("dev"))!)
+        #expect(f.linkGateway == nil)
+        let posts = fake.requests.filter { $0.path == "/v1/pair" }.count
+        let other = URL(string: link("dev").replacingOccurrences(of: "day6-mTEWr8OgGabwfPAjg", with: "day6-AAAAAAAAAAAAAAAAA"))!
+        await f.app.open(other)
+        #expect(f.app.pairingLinkToConfirm == nil && fake.requests.filter { $0.path == "/v1/pair" }.count == posts + 1)
+    }
     @Test func theMacsLinesAreTheContractsRows() {
         #expect(Lines.pasteHint == "Paste the pairing link from agent-inbox pair on hera.")
         #expect(Lines.paste == "Paste" && Lines.notAPairingLink == "Not a pairing link.")

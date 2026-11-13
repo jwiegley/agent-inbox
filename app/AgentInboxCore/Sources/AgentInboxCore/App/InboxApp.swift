@@ -404,7 +404,7 @@ public final class InboxApp {
             route = .stream
         case .pair(let link):
             guard let pairingFlow else { return }
-            if keepsAPairing {
+            if keepsAPairing || anotherAttemptRunsOnAMac(than: link) {
                 // The first link waits for John's answer, and later ones are let go until he gives it (F7).
                 guard pairingLinkToConfirm == nil else { return }
                 pairingLinkWarning = warning(for: link)
@@ -437,10 +437,23 @@ public final class InboxApp {
         await flow.awaitConfirmation()
     }
 
+    /// Whether a pairing attempt runs on a Mac for another link than `link`: on a Mac, any process can open or paste a link
+    /// with no tap, so that a link while a pairing is in progress waits for John's answer, as while one is kept (C6.1, §13.3).
+    private func anotherAttemptRunsOnAMac(than link: URL) -> Bool {
+        guard platform.isMac, let running = pairingFlow?.linkInFlight else { return false }
+        return running != link
+    }
+
     /// The warning under the question about `link` (`pairingLinkWarning`): `nil` when the link names the kept pairing's pin,
-    /// or when it cannot be read for this build, at now.
+    /// or when it cannot be read for this build, at now. On a Mac while an attempt runs and no pairing is kept, the link's
+    /// gateway and listeners, after `Lines.differentGateway` when its pin is not the attempt's.
     private func warning(for link: URL) -> String? {
         guard let invite = try? PairingInvite.parse(link, now: now(), buildEnv: platform.env) else { return nil }
+        if !keepsAPairing, platform.isMac, let running = pairingFlow?.linkInFlight {
+            let pin = try? PairingInvite.parse(running, now: now(), buildEnv: platform.env).pin
+            let gateway = Lines.pairingLinkGateway(invite)
+            return pin == invite.pin ? gateway : Lines.differentGateway + "\n" + gateway
+        }
         guard (try? keptPairing())?.pin != invite.pin else { return nil }
         return Lines.differentGateway + "\n" + Lines.pairingLinkGateway(invite)
     }
