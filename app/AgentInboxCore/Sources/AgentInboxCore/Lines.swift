@@ -791,8 +791,8 @@ public enum Lines {
     /// word that appendix A lists among the controls' words.
     public static let copy = "Copy"
 
-    /// When hera captured the pane, `as of 14:20:05`, and when it took the health snapshot. `timeS` is the `{time_s}` of C11.0,
-    /// from `hms`.
+    /// When hera captured the pane, `as of 14:20:05`, and when it took the health snapshot: `timeS` is then the `{time_s}` of
+    /// C11.0, from `hms`. The dashboard's grey values and its header read `as of 14:20` (C11.10), given the `{time}` of `hm`.
     public static func asOf(_ timeS: String) -> String {
         "as of \(timeS)"
     }
@@ -1305,4 +1305,262 @@ public enum Lines {
     /// The item screen's ⋯ menu entry that opens a chat with the item's session (§7.8; this plan's entry point until the
     /// dashboard).
     public static let chatWithSession = "Chat with the session"
+
+    // MARK: Phase 2B: the dashboard
+
+    // The dashboard plan's Appendix A, which extends the slice-1 and the dialog plans' appendices: C11.10's device lines. A
+    // session's `reason.text` and `doing` are the gateway's (C3.8, C11.9) and pass through no member. Lines the dashboard
+    // shows that are declared above: `fleet`, `asOf(_:)`, `hostUnreachable(_:age:)`, `scannerSilent(minutes:)`,
+    // `conductor(role:host:running:)`, `hosts`, `chatAction`, `positronItem`, `stewardDigest`.
+
+    /// A session's word (C3.8's Word column), and `nil` for a status outside the nine, which shows its reason alone (C3.7).
+    public static func fleetWord(_ status: FleetStatus) -> String? {
+        switch status {
+        case .unreachable: "Unreachable"
+        case .needsYou: "Needs you"
+        case .error: "Error"
+        case .limited: "Limited"
+        case .paused: "Paused"
+        case .stale: "Stale"
+        case .working: "Working"
+        case .idle: "Idle"
+        case .stopped: "Stopped"
+        default: nil
+        }
+    }
+
+    /// The Fleet's header: hera and the sessions it lists, `hera 43` (C10.2).
+    public static func fleetHostCount(_ host: String, _ n: Int) -> String {
+        "\(host) \(n)"
+    }
+
+    /// The Fleet's header: the sessions the remotes list, summed, `remotes 13` (C10.2).
+    public static func fleetRemotes(_ n: Int) -> String {
+        "remotes \(n)"
+    }
+
+    /// The Fleet's header while agent-mail is paused on `host` (C10.2).
+    public static func mailPaused(on host: String) -> String {
+        "mail paused on \(host)"
+    }
+
+    /// The failure line of one of the fleet's three readers, by its name in the health snapshot's `sources` (C10.1, C10.2):
+    /// `channels`, `mail_doctor` or `session_output`. `nil` for any other source, which has no line here.
+    public static func fleetSourceFailed(_ source: String) -> String? {
+        switch source {
+        case "channels": "Topics unreadable: agent-mail channels failed"
+        case "mail_doctor": "Mail pause unknown: agent-mail doctor failed"
+        case "session_output": "Last responses unreadable: agent-deck session output failed"
+        default: nil
+        }
+    }
+
+    /// The first section's heading: the sessions whose word is Needs you, and how many (§10.1).
+    public static func needsYou(_ n: Int) -> String {
+        "Needs you \(n)"
+    }
+
+    /// A section's heading, and the iPad sidebar's entry (§10.1, §11).
+    public static let stewardsAndConductors = "Stewards and conductors"
+    /// A section's heading, and the iPad sidebar's entry (§10.1, §11).
+    public static let topics = "Topics"
+
+    /// A host's section's heading, `Sessions · hera` (§10.1).
+    public static func sessionsOn(_ host: String) -> String {
+        "Sessions · \(host)"
+    }
+
+    /// A host's line: its archived sessions, which the snapshot leaves out and counts (§10.1).
+    public static func archived(_ n: Int) -> String {
+        "\(n) archived"
+    }
+
+    /// A host's line while its listing fails. `time` is the `{time}` of C11.0, from `hm`, of the host's `since`.
+    public static func hostUnreachableSince(_ time: String) -> String {
+        "unreachable since \(time)"
+    }
+
+    /// A host's collapsed group of stopped sessions, `Stopped 21 ›` (§10.1).
+    public static func stoppedGroup(_ n: Int) -> String {
+        "Stopped \(n) ›"
+    }
+
+    /// The iPad sidebar's entry for the first section, whose heading carries a count (§11).
+    public static let needsYouEntry = "Needs you"
+
+    /// One of the Fleet table's sort orders (§11), and the heading of a steward's detail over its word and its line (§10.5).
+    public static let status = "Status"
+    /// One of the Fleet table's sort orders (§11).
+    public static let sortHost = "Host"
+    /// One of the Fleet table's sort orders (§11).
+    public static let sortLastActivity = "Last activity"
+
+    /// A session row's last line while the session does something its doing line names (§10.3). `doing` is the gateway's
+    /// (C11.9), as it stands.
+    public static func doing(_ doing: String) -> String {
+        "doing: \(doing)"
+    }
+
+    /// A session row's last line otherwise (§10.3): the first line of its last response, `said 14:02 "Pushed a59751f"`.
+    /// `time` is the `{time}` of C11.0, from `hm`, of `said_at`, and `nil` when the read gives none, which leaves it out.
+    public static func said(_ said: String, at time: String?) -> String {
+        guard let time else { return "said \"\(said)\"" }
+        return "said \(time) \"\(said)\""
+    }
+
+    /// A session's role mark (C3.7), and `nil` for a role outside the three.
+    public static func roleMark(_ role: FleetRole) -> String? {
+        switch role {
+        case .director: "director"
+        case .steward: "steward"
+        case .conductor: "conductor"
+        default: nil
+        }
+    }
+
+    /// A topic or a channel as agent-mail writes it, `+nix-config`.
+    public static func plus(_ name: String) -> String {
+        "+\(name)"
+    }
+
+    /// A steward's line, from its STATUS (§10.5): `tick 15 · open 6 · active 2 · last post 20m ago`, ending `last post none`
+    /// when STATUS gives no stamp. `lastPost` is `Ages.within`.
+    public static func stewardLine(tick: Int, open: Int, active: Int, lastPost: String?) -> String {
+        "tick \(tick) · open \(open) · active \(active) · " + (lastPost.map { "last post \($0) ago" } ?? "last post none")
+    }
+
+    /// After a steward's line while its STATUS reports its doorbell `missing`.
+    public static let doorbellMissing = "doorbell missing"
+    /// A steward's line while its STATUS is missing or out of its form.
+    public static let noStatus = "no STATUS"
+    /// The line of a conductor that has no session, and of the director while it does not run.
+    public static let notRunning = "not running"
+
+    /// The director's line: `running · last scan 40 s ago`, `running` alone while the health snapshot gives no last pass, and
+    /// `not running`. `lastScan` is `Ages.within` of the scanner's last pass.
+    public static func directorLine(running: Bool, lastScan: String?) -> String {
+        guard running else { return notRunning }
+        guard let lastScan else { return "running" }
+        return "running · last scan \(lastScan) ago"
+    }
+
+    /// A topic's posts in the last 7 days.
+    public static func posts(_ n: Int) -> String {
+        n == 1 ? "1 post in 7 days" : "\(n) posts in 7 days"
+    }
+
+    /// A topic's newest post, `last 18:48Z`, and `last post none` without one. `time` is `hmZ`.
+    public static func lastPost(_ time: String?) -> String {
+        guard let time else { return "last post none" }
+        return "last \(time)"
+    }
+
+    /// A topic's listed subscribers, counted.
+    public static func members(_ n: Int) -> String {
+        n == 1 ? "1 member" : "\(n) members"
+    }
+
+    /// Under the topics while agent-mail cut its text, so that topics past the cut are missing (C3.7 `sources.channels`).
+    public static let topicsCut = "Topics cut at 8 KB"
+
+    /// A heading of a topic's screen and of a steward's detail.
+    public static let purpose = "Purpose"
+    /// A topic's screen: the heading over the names agent-mail lists.
+    public static let subscribersListed = "Subscribers listed"
+
+    /// A topic's screen: the steward whose topic it is.
+    public static func stewardNamed(_ name: String) -> String {
+        "Steward \(name)"
+    }
+
+    /// A topic's screen, for a topic that no steward keeps.
+    public static let noSteward = "No steward"
+
+    /// A session's detail: the heading over its last response, `Last response 14:08`. `time` is the `{time}` of C11.0, from
+    /// `hm`, and `nil` when the response carries none, which leaves it out.
+    public static func lastResponse(at time: String?) -> String {
+        guard let time else { return "Last response" }
+        return "Last response \(time)"
+    }
+
+    /// A session's detail, for a session that has said nothing yet.
+    public static let noLastResponse = "No last response"
+    /// A session's detail, under a last response that hera cut.
+    public static let lastResponseCut = "Last response cut at 64 KB"
+    /// A session's detail: the heading over its doing line.
+    public static let doingHeading = "Doing"
+    /// A session's detail: the heading over its open items.
+    public static let openItems = "Open items"
+
+    /// A steward's detail: the heading over TOPIC.md's members.
+    public static let membersHeading = "Members"
+    /// A steward's detail: the heading over its open questions.
+    public static let openQuestions = "Open questions"
+    /// A steward's detail: the heading over its newest decisions.
+    public static let decisions = "Decisions"
+    /// A steward's detail: the control that reads DIGEST.md's text (§10.5), beside the typed `stewardDigest`.
+    public static let readDigest = "Read DIGEST.md"
+    /// A steward's detail, for a steward that has no DIGEST.md.
+    public static let noDigest = "No DIGEST.md"
+    /// A steward's detail, under a DIGEST.md that hera cut.
+    public static let digestCut = "DIGEST.md cut at 32 KB"
+
+    /// A member's row, each cell as TOPIC.md writes it: `nix-1 · hera · claude`.
+    public static func member(name: String, host: String, harness: String) -> String {
+        "\(name) · \(host) · \(harness)"
+    }
+
+    /// A decision's line: `D-7 21:40Z · nix-4 A · by John`. `time` is `hmZ` of its stamp. A decision with no q-id leaves the
+    /// question and its letter out, and one with no letter names the question alone. The last part says who decided, by
+    /// `by`'s form: John, the steward's default, a worker, or, for `other` and for a value this build does not know, `who`,
+    /// the `by:` field as the steward wrote it (C3.7).
+    public static func decision(
+        _ decision: String, at time: String, qId: String?, letter: String?, by: DecisionBy, who: String
+    ) -> String {
+        let question = qId.map { qId in letter.map { "\(qId) \($0)" } ?? qId }
+        let decider = switch by {
+        case .john: "by John"
+        case .steward: "by steward default"
+        case .worker: "by a worker"
+        default: "by \(who)"
+        }
+        return ["\(decision) \(time)", question, decider].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// A steward's and a topic's time, which keeps its own UTC form (C11.0): `18:48Z`, whatever the device's zone.
+    public static func hmZ(_ date: Date) -> String {
+        clock(date, TimeZone(secondsFromGMT: 0)!, "HH:mm") + "Z"
+    }
+
+    /// A session's row as VoiceOver reads it (§15), as `rowSpoken` reads an item's: `{word}, {title}, on {host}, {reason},
+    /// {role}, {age}`, a part the row lacks left out, then each of `after`, the row's last line and its `as of {time}`, after
+    /// `. `, as in `Needs you, ares-pipeline, on hera, 1 waiting on you, 11 minutes ago. said 14:08 "…"`. `age` is
+    /// `Ages.spoken`.
+    public static func fleetRowSpoken(
+        word: String?, title: String, host: String, reason: String, role: String?, age: String?, after: [String]
+    ) -> String {
+        spoken([word, title, "on \(host)", reason, role, age], after: after)
+    }
+
+    /// A conductor's row as VoiceOver reads it (§15): `{name}, +{topic}, {word}, {reason}. {line}`, a part the row lacks left
+    /// out, then `. as of {time}` while the row is grey. `topic` is `plus` of the steward's topic, and `asOf` is `asOf(_:)`.
+    public static func conductorRowSpoken(
+        name: String, topic: String?, word: String?, reason: String?, line: String, asOf: String? = nil
+    ) -> String {
+        spoken([name, topic, word, reason], after: [line, asOf])
+    }
+
+    /// A topic's row as VoiceOver reads it (§15): `+{channel}. {line}`, then `. as of {time}` while the row is grey. `name`
+    /// is `plus` of the channel, and `asOf` is `asOf(_:)`.
+    public static func topicRowSpoken(name: String, line: String, asOf: String? = nil) -> String {
+        spoken([name], after: [line, asOf])
+    }
+
+    /// A row's parts joined by `, `, then each of `after` after `. `; a `nil` of either is left out.
+    private static func spoken(_ parts: [String?], after: [String?]) -> String {
+        ([parts.compactMap { $0 }.joined(separator: ", ")] + after.compactMap { $0 }).joined(separator: ". ")
+    }
+
+    /// The command palette's section of sessions (§11's ⌘K row).
+    public static let sessions = "Sessions"
 }

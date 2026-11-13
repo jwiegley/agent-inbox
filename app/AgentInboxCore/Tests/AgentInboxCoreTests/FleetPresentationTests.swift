@@ -1,0 +1,251 @@
+import Foundation
+import Testing
+import AgentInboxCore
+import AgentInboxFixtures
+
+/// What the Fleet's rows and its header show (C3.7's ages and grey, C10.2's header, §10), over C3.7's example fleet.
+@Suite struct FleetPresentationTests {
+    let fleet = fullFleet()
+    func clock(ran: TimeInterval = 0, deviceOff: TimeInterval = 0) -> FleetClock {
+        let read = fleetT0 + deviceOff
+        return FleetClock(at: fleet.at, readAt: read, now: read + ran)
+    }
+    func row(_ index: Int, read: SessionRead? = nil, readAt: WireTime? = nil, clock c: FleetClock? = nil, edit: (inout FleetSession) -> Void = { _ in }) -> FleetRow {
+        var s = fleet.sessions![index]; edit(&s)
+        return FleetRow.make(session: s, host: fleet.hosts!.first { $0.host == s.host }, read: read, readAt: readAt,
+                             clock: c ?? clock(), timeZone: losAngeles)
+    }
+    func t(_ s: String) -> WireTime { WireTime(string: s)! }
+
+    @Test func greyIsMoreThanThreePeriodsOrNoRead() {
+        let at = t("2026-11-07T22:20:05.000Z")
+        #expect(!FleetGrey.isGrey(asOf: t("2026-11-07T22:19:35.000Z"), periodS: 10, at: at))
+        #expect(FleetGrey.isGrey(asOf: t("2026-11-07T22:19:34.000Z"), periodS: 10, at: at))
+        #expect(!FleetGrey.isGrey(asOf: t("2026-11-07T22:17:05.000Z"), periodS: 60, at: at))
+        #expect(FleetGrey.isGrey(asOf: t("2026-11-07T22:17:04.000Z"), periodS: 60, at: at) && FleetGrey.isGrey(asOf: nil, periodS: 10, at: at))
+        #expect(!FleetGrey.readIsGrey(asOf: t("2026-11-07T22:17:05.000Z"), at: at) && FleetGrey.readIsGrey(asOf: t("2026-11-07T22:17:04.000Z"), at: at))
+        #expect(!FleetGrey.readIsGrey(asOf: nil, at: at))
+    }
+
+    @Test func aRowShowsItsWordReasonAgeAndLastLine() {
+        let said = SessionRead(id: FleetIDs.ares, said: "I compared the two migration files.", saidAt: t("2026-11-07T22:08:09.000Z"),
+                               doing: nil, asOf: t("2026-11-07T22:20:05.000Z"))
+        let ares = row(0, read: said, readAt: fleet.at)
+        #expect(ares.word == "Needs you" && ares.title == "ares-pipeline" && ares.host == "hera" && ares.reason == "1 waiting on you")
+        #expect(ares.age == "11m" && ares.last == #"said 14:08 "I compared the two migration files.""# && !ares.grey && !ares.lastGrey && ares.asOf == nil)
+        #expect(ares.accessibilityLabel == #"Needs you, ares-pipeline, on hera, 1 waiting on you, 11 minutes ago. said 14:08 "I compared the two migration files.""#)
+        let doing = SessionRead(id: FleetIDs.andoria, said: "Pushed a59751f", saidAt: nil, doing: "workflow: ledger-check · 3/5 · 6m12s", asOf: fleet.at)
+        #expect(row(4, read: doing, readAt: fleet.at).last == "doing: workflow: ledger-check · 3/5 · 6m12s" && row(4).age == "1m" && row(4).last == nil)
+        #expect(row(1).title == "positron-eval-harness" && row(1).age == "now" && row(2).roleMark == "director" && row(3).roleMark == "steward")
+        let far = SessionRead(id: FleetIDs.clio, said: "Translated chapter 3.", saidAt: nil, doing: nil, asOf: t("2026-11-07T20:13:02.000Z"))
+        let clio = row(5, read: far, readAt: fleet.at)
+        #expect(clio.word == "Unreachable" && clio.reason == "clio unreachable since 12:14" && clio.grey && clio.asOf == "as of 12:13")
+        #expect(clio.age == "2h" && clio.last == #"said "Translated chapter 3.""# && clio.lastGrey)
+        #expect(clio.accessibilityLabel == #"Unreachable, pi-translate, on clio, clio unreachable since 12:14, 2 hours ago. said "Translated chapter 3.". as of 12:13"#)
+        #expect(row(0) { $0.asOf = nil }.grey && row(0) { $0.asOf = nil }.asOf == nil && row(0) { $0.lastActivityAt = nil }.age == nil)
+        #expect(row(0) { $0.title = nil }.title == FleetIDs.ares)
+    }
+
+    /// Review Focus 4.
+    @Test func aStatusThisBuildDoesNotKnowShowsItsReasonAlone() {
+        let odd = row(0) { $0.status = "napping"; $0.reason = FleetReason(code: "napping", text: "napping until 15:00") }
+        #expect(odd.word == nil && odd.reason == "napping until 15:00")
+        #expect(odd.accessibilityLabel == "ares-pipeline, on hera, napping until 15:00, 11 minutes ago")
+    }
+
+    /// Review Focus 1: hours of difference between the two clocks change nothing; only the device's own run counts.
+    @Test func aDeviceClockHoursOffNeitherGreysNorAges() {
+        for off in [-5 * 3600.0, 0, 9 * 3600.0] {
+            let c = clock(deviceOff: off), ares = row(0, clock: c)
+            #expect(!ares.grey && ares.age == "11m", "\(off)")
+            #expect(row(0, clock: clock(ran: 120, deviceOff: off)).age == "13m")
+            // The director's last scan and a steward's last post are hera's stamps against the snapshot's `at`, too.
+            let scan = WireTime(string: "2026-11-07T22:19:25.000Z")
+            #expect(ConductorRow.make(conductor: fleet.conductors[0], session: fleet.sessions![2], sources: fleet.sources, scannerLastPassAt: scan,
+                                      clock: c, older: false, timeZone: losAngeles).line == "running · last scan 40 s ago", "\(off)")
+            #expect(ConductorRow.make(conductor: fleet.conductors[1], session: fleet.sessions![3], sources: fleet.sources, scannerLastPassAt: scan,
+                                      clock: c, older: false, timeZone: losAngeles).line == "tick 15 · open 6 · active 2 · last post 19m ago", "\(off)")
+        }
+        let back = FleetClock(at: fleet.at, readAt: fleetT0, now: fleetT0 - 600)   // the clock set back while the Fleet is open
+        #expect(back.ran == 0 && !back.old && row(0, clock: back).age == "11m")
+    }
+
+    /// Review Focus 2.
+    @Test func aSnapshotReadNinetySecondsAgoGreysEverything() {
+        #expect(!clock(ran: 90).old && clock(ran: 91).old)
+        let old = clock(ran: 91)
+        #expect(row(0, clock: old).grey && row(0, clock: old).asOf == "as of 14:20")
+        let header = FleetHeader.segments(connection: .live(lastHeard: fleetT0 + 91), refusal: nil, snapshot: fleet, health: nil,
+                                          clock: old, timeZone: losAngeles, now: fleetT0 + 91)
+        #expect(header == ["Live · synced 0 s ago", "as of 14:20", "hera 4", "remotes 2", "clio unreachable 2h"])
+    }
+
+    @Test func theHeaderIsC102s() {
+        var health = Fixtures.streamBasicHealth
+        func header(_ snapshot: FleetResponse?, _ health: Health?) -> [String] {
+            FleetHeader.segments(connection: .live(lastHeard: fleetT0), refusal: nil, snapshot: snapshot, health: health,
+                                 clock: clock(), timeZone: losAngeles, now: fleetT0)
+        }
+        #expect(header(fleet, nil) == ["Live · synced 0 s ago", "hera 4", "remotes 2", "clio unreachable 2h"])
+        health.scanner?.silentS = 420
+        health.sources = ["channels": "unreadable", "mail_doctor": "unreadable", "session_output": "unreadable", "catalog": "unreadable", "stewards": "stale"]
+        var paused = fleet; paused.hosts![0].mailPaused = true
+        #expect(header(paused, health) == ["Live · synced 0 s ago", "Scanner silent 7 min: the stream may be incomplete", "hera 4", "remotes 2",
+            "clio unreachable 2h", "mail paused on hera", "Topics unreadable: agent-mail channels failed",
+            "Mail pause unknown: agent-mail doctor failed", "Last responses unreadable: agent-deck session output failed"])
+        var alone = fleet; alone.hosts = [fleet.hosts![0]]
+        #expect(header(alone, nil) == ["Live · synced 0 s ago", "hera 4"])
+        let older = FleetResponse(fleetRev: 1, at: fleet.at, conductors: fleet.conductors)
+        #expect(header(older, health) == ["Live · synced 0 s ago"] && header(nil, health) == ["Live · synced 0 s ago"])
+        #expect(FleetHeader.segments(connection: .offline(lastSynced: nil), refusal: "This device was revoked.", snapshot: fleet, health: nil,
+                                     clock: clock(), timeZone: losAngeles, now: fleetT0).first == "This device was revoked.")
+    }
+
+    @Test func aConductorsRowIsItsSessionsWordAndItsOwnLine() {
+        func make(_ c: Conductor, _ s: FleetSession?, older: Bool = false, scan: WireTime? = WireTime(string: "2026-11-07T22:19:25.000Z")) -> ConductorRow {
+            ConductorRow.make(conductor: c, session: s, sources: fleet.sources, scannerLastPassAt: scan, clock: clock(), older: older, timeZone: losAngeles)
+        }
+        let steward = make(fleet.conductors[1], fleet.sessions![3])
+        #expect(steward.name == "nix-steward" && steward.topic == "+nix-config" && steward.word == "Needs you" && steward.reason == "1 waiting on you")
+        #expect(steward.line == "tick 15 · open 6 · active 2 · last post 19m ago" && steward.isSteward && !steward.grey)
+        #expect(steward.accessibilityLabel == "nix-steward, +nix-config, Needs you, 1 waiting on you. tick 15 · open 6 · active 2 · last post 19m ago")
+        let director = make(fleet.conductors[0], fleet.sessions![2])
+        #expect(director.word == "Idle" && director.reason == "at its prompt" && director.line == "running · last scan 40 s ago" && director.topic == nil)
+        #expect(make(fleet.conductors[0], fleet.sessions![2], scan: nil).line == "running")
+        var c = fleet.conductors[1]
+        c.steward?.status?.doorbell = "missing"; #expect(make(c, nil).line == "tick 15 · open 6 · active 2 · last post 19m ago · doorbell missing")
+        c.steward?.status?.doorbell = "silenced"; c.steward?.status?.lastPostAt = nil
+        #expect(make(c, nil).line == "tick 15 · open 6 · active 2 · last post none")
+        c.steward?.status = nil; #expect(make(c, nil).line == "no STATUS")
+        c.sessionId = nil
+        #expect(make(c, nil).line == "not running" && make(c, nil).word == nil && make(c, nil).accessibilityLabel == "nix-steward, +nix-config. not running")
+        #expect(make(fleet.conductors[0], nil, older: true).line == "director · hera · running" && make(fleet.conductors[0], nil, older: true).word == nil)
+    }
+
+    @Test func aTopicsRowAndAHostsLine() {
+        func make(_ topic: FleetTopic) -> TopicRow { TopicRow.make(topic: topic, sources: fleet.sources, clock: clock(), timeZone: losAngeles) }
+        #expect(make(fleet.topics![1]).name == "+nix-config" && make(fleet.topics![1]).line == "12 posts in 7 days · last 18:48Z · 3 members")
+        #expect(make(fleet.topics![0]).line == "3 posts in 7 days · last 17:02Z · 0 members" && make(fleet.topics![1]).steward == "nix-steward")
+        var quiet = fleet.topics![0]; quiet.posts7d = 1; quiet.lastPostAt = nil; quiet.subscribers = ["nix-1"]
+        #expect(make(quiet).line == "1 post in 7 days · last post none · 1 member")
+        #expect(make(fleet.topics![1]).accessibilityLabel == "+nix-config. 12 posts in 7 days · last 18:48Z · 3 members")
+        #expect(HostLine.make(fleet.hosts![0], timeZone: losAngeles) == "2 archived" && HostLine.make(fleet.hosts![1], timeZone: losAngeles) == nil)
+        var clio = fleet.hosts![2]; #expect(HostLine.make(clio, timeZone: losAngeles) == "unreachable since 12:14")
+        clio.archived = 1; #expect(HostLine.make(clio, timeZone: losAngeles) == "unreachable since 12:14 · 1 archived")
+    }
+
+    // MARK: Beyond the plan's own cases
+
+    /// The time a stamp is ago is counted in milliseconds before it is read in whole seconds, and is never negative.
+    @Test func theClockCountsFromTheSnapshotsAt() {
+        let c = FleetClock(at: fleet.at, readAt: fleetT0, now: fleetT0 + 0.6)
+        #expect(c.seconds(since: WireTime(millis: fleet.at.millis - 400)) == 1 && c.seconds(since: fleet.at) == 0)
+        // A stamp ahead of the snapshot's `at` is no time ago until the device's clock has run past it.
+        let ahead = WireTime(millis: fleet.at.millis + 10_000)
+        #expect(clock().seconds(since: ahead) == 0 && clock(ran: 25).seconds(since: ahead) == 15)
+    }
+
+    /// The row's last line is grey as the value it shows is: a doing line with its host's listing, a said line with the read
+    /// that served it, and either once the snapshot is old.
+    @Test func theLastLineGreysWithItsOwnSource() {
+        let doing = SessionRead(id: FleetIDs.clio, said: nil, saidAt: nil, doing: "watcher armed", asOf: fleet.at)
+        #expect(row(5, read: doing, readAt: fleet.at).lastGrey && !row(4, read: doing, readAt: fleet.at).lastGrey)
+        let said = SessionRead(id: FleetIDs.ares, said: "Done.", saidAt: nil, doing: nil, asOf: t("2026-11-07T22:17:04.000Z"))
+        #expect(row(0, read: said, readAt: fleet.at).lastGrey && !row(0, read: said, readAt: fleet.at).grey)
+        #expect(!row(0, read: said, readAt: t("2026-11-07T22:20:04.000Z")).lastGrey)
+        #expect(row(0, read: said, readAt: t("2026-11-07T22:20:04.000Z"), clock: clock(ran: 91)).lastGrey)
+        // With no line there is nothing to grey, and a said line whose read's `at` is not known greys only with the snapshot.
+        #expect(!row(5).lastGrey && !row(0, read: said, readAt: nil).lastGrey && row(0, read: said, readAt: nil, clock: clock(ran: 91)).lastGrey)
+        let none = SessionRead(id: FleetIDs.ares, said: nil, saidAt: nil, doing: nil, asOf: nil)
+        #expect(row(0, read: none, readAt: fleet.at).last == nil && !row(0, read: none, readAt: fleet.at).lastGrey)
+    }
+
+    /// A session whose host the snapshot does not list is judged by a remote's period, 60 s.
+    @Test func aSessionWithoutItsHostIsJudgedByARemotesPeriod() {
+        func unlisted(asOf: String) -> FleetRow {
+            var s = fleet.sessions![0]; s.asOf = t(asOf)
+            return FleetRow.make(session: s, host: nil, read: nil, readAt: nil, clock: clock(), timeZone: losAngeles)
+        }
+        #expect(!unlisted(asOf: "2026-11-07T22:17:05.000Z").grey && unlisted(asOf: "2026-11-07T22:17:04.000Z").grey)
+        #expect(unlisted(asOf: "2026-11-07T22:17:04.000Z").asOf == "as of 14:17")
+    }
+
+    @Test func aRoleMarkIsSpokenBeforeTheAge() {
+        #expect(row(2).accessibilityLabel == "Idle, conductor-director, on hera, at its prompt, director, now")
+    }
+
+    /// A conductor's and a topic's row is grey by its own source, reads `as of {time}` from it, and says so aloud (§15: no
+    /// colour carries a meaning alone).
+    @Test func aConductorsAndATopicsRowGreyWithTheirSource() {
+        func source(_ period: Int, _ asOf: String?) -> FleetSource { FleetSource(periodS: period, asOf: asOf.map(t), truncated: nil) }
+        func conductor(_ index: Int, _ sources: FleetSources?, clock c: FleetClock? = nil, older: Bool = false) -> ConductorRow {
+            ConductorRow.make(conductor: fleet.conductors[index], session: nil, sources: sources, scannerLastPassAt: nil,
+                              clock: c ?? clock(), older: older, timeZone: losAngeles)
+        }
+        let fresh = source(30, "2026-11-07T22:20:01.000Z")
+        // The steward's row follows `stewards` (three periods of 10 s), the director's `conductors` (three of 30 s).
+        let stewardsOld = FleetSources(conductors: fresh, stewards: source(10, "2026-11-07T22:19:34.000Z"), channels: fresh, mailDoctor: nil)
+        #expect(conductor(1, stewardsOld).grey && conductor(1, stewardsOld).asOf == "as of 14:19" && !conductor(0, stewardsOld).grey)
+        #expect(conductor(1, stewardsOld).accessibilityLabel == "nix-steward, +nix-config. tick 15 · open 6 · active 2 · last post 19m ago. as of 14:19")
+        let conductorsOld = FleetSources(conductors: source(30, "2026-11-07T22:18:34.000Z"), stewards: fresh, channels: fresh, mailDoctor: nil)
+        #expect(conductor(0, conductorsOld).grey && conductor(0, conductorsOld).asOf == "as of 14:18" && !conductor(1, conductorsOld).grey)
+        #expect(conductor(0, conductorsOld).accessibilityLabel == "director. running. as of 14:18" && conductor(0, fleet.sources).asOf == nil)
+        // A source never read, or a snapshot without its sources, is grey with no time to give.
+        let never = FleetSources(conductors: source(30, nil), stewards: nil, channels: source(60, nil), mailDoctor: nil)
+        #expect(conductor(0, never).grey && conductor(0, never).asOf == nil && conductor(1, never).grey && conductor(1, nil).grey)
+        // A snapshot read more than 90 s ago greys the row, as of its source's last read.
+        #expect(conductor(1, fleet.sources, clock: clock(ran: 91)).grey && conductor(1, fleet.sources, clock: clock(ran: 91)).asOf == "as of 14:20")
+        // Against an older gateway the row is slice 1's, which is never grey: its snapshot names no source.
+        #expect(!conductor(0, nil, clock: clock(ran: 91), older: true).grey && conductor(1, nil, older: true).asOf == nil)
+        #expect(conductor(1, nil, older: true).line == "steward · hera · running" && conductor(1, nil, older: true).isSteward)
+        #expect(conductor(1, nil, older: true).accessibilityLabel == "nix-steward, +nix-config. steward · hera · running")
+
+        func topic(_ sources: FleetSources?, clock c: FleetClock? = nil) -> TopicRow {
+            TopicRow.make(topic: fleet.topics![0], sources: sources, clock: c ?? clock(), timeZone: losAngeles)
+        }
+        #expect(!topic(fleet.sources).grey && topic(fleet.sources).asOf == nil && topic(fleet.sources).name == "+fleet" && topic(fleet.sources).steward == nil)
+        let channelsOld = FleetSources(conductors: fresh, stewards: fresh, channels: source(60, "2026-11-07T22:17:04.000Z"), mailDoctor: nil)
+        #expect(topic(channelsOld).grey && topic(channelsOld).asOf == "as of 14:17")
+        #expect(topic(channelsOld).accessibilityLabel == "+fleet. 3 posts in 7 days · last 17:02Z · 0 members. as of 14:17")
+        #expect(topic(never).grey && topic(never).asOf == nil && topic(nil).grey && topic(fleet.sources, clock: clock(ran: 91)).asOf == "as of 14:19")
+    }
+
+    /// A conductor whose session the snapshot does not hold keeps its line and has no word; the director that does not run
+    /// says so whatever the scanner's last pass.
+    @Test func aConductorWithoutItsSessionHasItsLineAlone() {
+        func make(_ c: Conductor, _ s: FleetSession?) -> ConductorRow {
+            ConductorRow.make(conductor: c, session: s, sources: fleet.sources, scannerLastPassAt: t("2026-11-07T22:19:25.000Z"),
+                              clock: clock(), older: false, timeZone: losAngeles)
+        }
+        let director = make(fleet.conductors[0], nil)
+        #expect(director.word == nil && director.reason == nil && director.line == "running · last scan 40 s ago" && !director.isSteward)
+        #expect(director.id == "director" && director.sessionId == FleetIDs.director)
+        var down = fleet.conductors[0]; down.running = false
+        #expect(make(down, fleet.sessions![2]).line == "not running")
+        // A session of a status this build does not know gives its reason and no word.
+        var odd = fleet.sessions![3]; odd.status = "napping"; odd.reason = FleetReason(code: "napping", text: "napping until 15:00")
+        #expect(make(fleet.conductors[1], odd).word == nil && make(fleet.conductors[1], odd).reason == "napping until 15:00")
+        #expect(make(fleet.conductors[1], odd).accessibilityLabel == "nix-steward, +nix-config, napping until 15:00. tick 15 · open 6 · active 2 · last post 19m ago")
+    }
+
+    /// The header without a clock (no snapshot's read to count from) names an unreachable host without its age, and adds no
+    /// `as of`.
+    @Test func theHeaderWithoutAClockGivesNoAges() {
+        #expect(FleetHeader.segments(connection: .offline(lastSynced: fleetT0), refusal: nil, snapshot: fleet, health: nil, clock: nil,
+                                     timeZone: losAngeles, now: fleetT0)
+            == ["Offline · last synced 14:20", "hera 4", "remotes 2", "clio unreachable"])
+    }
+
+    /// A scanner's silence below five minutes, and one the gateway has not measured, add nothing.
+    @Test func theHeadersScannerSegmentIsTheFreshnessLines() {
+        var health = Fixtures.streamBasicHealth
+        func header() -> [String] {
+            FleetHeader.segments(connection: .live(lastHeard: fleetT0), refusal: nil, snapshot: fleet, health: health, clock: clock(),
+                                 timeZone: losAngeles, now: fleetT0)
+        }
+        let plain = ["Live · synced 0 s ago", "hera 4", "remotes 2", "clio unreachable 2h"]
+        health.scanner?.silentS = 299; #expect(header() == plain)
+        health.scanner?.silentS = nil; #expect(header() == plain)
+        health.scanner?.silentS = 300; #expect(header()[1] == "Scanner silent 5 min: the stream may be incomplete")
+    }
+}
