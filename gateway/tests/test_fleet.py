@@ -169,6 +169,9 @@ def test_a_purpose_is_cut_at_500_and_what_a_steward_or_agent_mail_wrote_is_sanit
     feed(ctx); assert body_of(ctx)["conductors"][1]["steward"]["purpose"] == "p" * 499 + "…"
     (ctx.cfg.conductor_dir / "nix-steward" / "TOPIC.md").write_text(f"# +nix-config\n\n## Purpose\nPins {token}\n")
     feed(ctx); assert body_of(ctx)["conductors"][1]["steward"]["purpose"] == "Pins ghp_⟨masked 44⟩C3d4"
+    # a credential across the cap (M34 of the review): sanitized, then cut, so that no half of it is left unmasked
+    (ctx.cfg.conductor_dir / "nix-steward" / "TOPIC.md").write_text(f"# +nix-config\n\n## Purpose\n{'p' * 479} {token}\n")
+    feed(ctx); assert body_of(ctx)["conductors"][1]["steward"]["purpose"] == "p" * 479 + " ghp_⟨masked 44⟩C3d4"
     ex.mail["channels"] = CHANNELS_TEXT.replace("Fleet-wide notices; every host reads them", "notes " + token).replace(
         "ares-1", token)
     run(ctx.fleet.mail.refresh_channels()); topics = body_of(ctx)["topics"]

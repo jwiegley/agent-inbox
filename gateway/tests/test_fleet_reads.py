@@ -419,16 +419,40 @@ def test_a_decision_and_a_digest_whose_time_c0_3_cannot_carry_are_left_out_and_t
 def test_a_token_in_a_members_cell_or_a_decisions_option_or_who_is_served_masked(tmp_path):   # C3.7
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); nix = ctx.cfg.conductor_dir / "nix-steward"
     with (nix / "TOPIC.md").open("a") as f:
-        f.write(f"| {TOKEN} | hera | claude |\n")                                # a fourth row of its Members table
+        f.write(f"| {TOKEN} | hera | claude |\n| {TOKEN} | {TOKEN} | {TOKEN} |\n")   # two more rows of its Members table
     with (nix / "DECISIONS.md").open("a") as f:
         f.write(f"D-4 20261107T230400Z - - opt {TOKEN} | by: {TOKEN}, asserted | post: - | mail: -\n")
     async def go():
         async with client_for(build_app(ctx)) as c:
             body = await (await get(ctx, c, d, "/v1/stewards/nix-steward")).json()
             assert body["members"][3] == {"name": MASKED, "host": "hera", "harness": "claude"}
+            assert body["members"][4] == {"name": MASKED, "host": MASKED, "harness": MASKED}   # each cell (M19, M34)
             assert (body["decisions"][0]["decision"], body["decisions"][0]["option"], body["decisions"][0]["by"],
                     body["decisions"][0]["who"]) == ("D-4", "opt " + MASKED, "worker", MASKED + ", asserted")
             assert TOKEN not in json.dumps(body)
+    run(go())
+
+def test_a_credential_that_straddles_a_cap_is_masked_before_the_cut(tmp_path):   # M34 of the review: sanitized, then cut
+    # Cut first, a credential across the cap would lose its tail and be a shape no masker knows: half of it in clear.
+    # DIGEST.md at 32 KiB, with no line end within it, so that the cut falls inside the credential's place; a row's
+    # `substate_detail` at 200 characters, with a token across the cap, and with a key word and its value on two lines
+    # across it, which is a credential only once the lines are joined. (A purpose at 500 is tests/test_fleet.py's.)
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    (ctx.cfg.conductor_dir / "nix-steward" / "DIGEST.md").write_text("x" * 32740 + " token " + TOKEN + " and more")
+    named = ctx.catalog                                                          # the fixture's, which names the steward
+    row = {"title": "ares-pipeline", "tool": "claude", "group": "my-sessions", "status": "running", "substate": "running"}
+    hera_lists(ctx, {**row, "id": ARES, "substate_detail": "w " * 90 + TOKEN},
+               {**row, "id": NIX, "substate_detail": "w " * 85 + "deploy --password\nhunter2hunter2abc"})
+    listing, ctx.catalog = ctx.catalog, named
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            digest = (await (await get(ctx, c, d, "/v1/stewards/nix-steward", "digest=1")).json())["digest"]
+            assert (digest["text"], digest["truncated"]) == ("x" * 32740 + " token ghp_⟨masked 44⟩C3", True)
+            assert len(digest["text"].encode()) == collector.DIGEST_MOST
+            ctx.catalog = listing
+            ares, nix = (await (await get(ctx, c, d, "/v1/sessions", f"ids={ARES},{NIX}")).json())["sessions"]
+            assert ares["doing"] == "w " * 90 + MASKED and len(ares["doing"]) == 199
+            assert nix["doing"] == "w " * 85 + "deploy --password hunt⟨masked…" and len(nix["doing"]) == 200   # the mask, cut
     run(go())
 
 def test_a_token_where_a_decisions_q_id_and_letter_stand_is_served_masked_too(tmp_path):      # C3.7
