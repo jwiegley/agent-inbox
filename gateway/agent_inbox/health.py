@@ -83,6 +83,11 @@ _UNDONE_OPS = ("hold-cancel", "hold-drop")  # the records that end an answer's h
 # `router-call` with the status `calling`, which only an applied hold's applier makes; and, of the call, its outcome's
 # record, `router-call` with R1's status and `replayed`.
 _APPLIED_OPS = ("hold-apply", "router-call")
+# The record that signs a reply of each of C8.1's paths, and the write's op in `answers` (`_judged`): an answer's
+# `answer` record for the three ways of answering a card, a Reply's `reply` for R6's `text`, and a held Chat's `chat`
+# for R6's and R8's `chat` (C8.8). A path is signed by its own op alone, so that an answer's id under a Reply's path,
+# or a Reply's under a held Chat's, signs nothing.
+_SIGNED_BY = {"screen": "answer", "swipe": "answer", "keyboard": "answer", "text": "reply", "chat": "chat"}
 _NOT_READ = "unreadable"  # C10.1's state of a source that no snapshot has read yet
 _GATEWAY_DIR = Path(__file__).resolve().parents[1]  # the gateway's code, whose commit the snapshot names
 
@@ -735,7 +740,10 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     the app's signs, and those that are judged again later; every other is unsigned.
 
     An answer signs (the coordinator's ruling on Task 36, in 40c, and the residual round's on F6's extras): an `answer`
-    record of that device and id whose verdict is `accepted` and whose target is that row's item, `qna:<row>`, or the
+    record of that device and id, or for a reply by the path `text` the Reply's `reply` record and by the path `chat`
+    the held Chat's `chat` record, each named by its `message_id` (`_SIGNED_BY`; C3.3, C8.8), so that the gateway's
+    own R6 and R8 writes are signed as its answers are, and a path is signed by no other op's record;
+    whose verdict is `accepted` and whose target is that row's item, `qna:<row>`, or the
     form's item that showed the row as its current step over the router rows' window (`_qna_ids`), so that a reply
     copied onto another row is signed by nothing; that the gateway applied after the first such record, a `hold-apply`
     or `calling` record of the answer following it (`_APPLIED_OPS`), since R1 is called for an answer only once its
@@ -745,7 +753,9 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     the gateway calls R1 a second time only after a `publishing` refusal, which writes no reply, so that a replay is a
     reply that another process wrote first in the answer's name; and whose own choice, the option its row of `answers`
     carries, is the one that the router keyed for the row, which a reply that another process wrote with another
-    option is not. The audit names an undone answer by the record that ended its hold untaken, whose `device_id` and
+    option is not; a Reply's or a held Chat's is the number of the row that the snapshot marked when the write was
+    accepted, compared wherever its row of `answers` holds one. The audit names an undone answer by the record that
+    ended its hold untaken, whose `device_id` and
     `answer_id` are the answer's (`_UNDONE_OPS`): `hold-cancel`, John's Undo (C3.3), and `hold-drop`, the gateway's
     Not sent, after which R1 was never called for it, an applied hold's included. Once undone an answer stays so, a
     replay's record after the undo included, since a replay places no hold again.
@@ -753,17 +763,20 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     A pair that none of these refuses is judged again later, and not signed yet, while its row has keyed no option, as
     while R1 is at work, or once it failed before it keyed one, or while its answer's newest call of R1 has no outcome
     recorded, or no call was made: what keys the row, and the call's `replayed`, may yet refuse it."""
-    answers = {key: (who["device_id"], who["answer_id"]) for key in keys
-               if (who := winner_of(key[1]))["by"] == "app"}
+    named = {key: who for key in keys if (who := winner_of(key[1]))["by"] == "app"}
+    answers = {key: (who["device_id"], who["answer_id"]) for key, who in named.items()}
     if not answers:
         return set(), set()
     ids = json.dumps(sorted({answer_id for _, answer_id in answers.values()}))
-    accepted: dict[tuple[str, str], list[tuple[int, object]]] = {}
-    for row in db.execute("SELECT seq, device_id, answer_id, body FROM audit WHERE op = 'answer' "
-                          "AND answer_id IN (SELECT value FROM json_each(?)) ORDER BY seq", (ids,)):
+    accepted: dict[tuple[str, str, str], list[tuple[int, object]]] = {}  # by device, id and the record's op
+    for row in db.execute("SELECT seq, op, device_id, COALESCE(answer_id, message_id) AS answer_id, body FROM audit "
+                          "WHERE (op = 'answer' AND answer_id IN (SELECT value FROM json_each(?1))) OR "
+                          "(op IN ('reply', 'chat') AND message_id IN (SELECT value FROM json_each(?1))) ORDER BY seq",
+                          (ids,)):
         body = json.loads(row["body"])
         if body.get("verdict") == "accepted":
-            accepted.setdefault((row["device_id"], row["answer_id"]), []).append((row["seq"], body.get("target")))
+            accepted.setdefault((row["device_id"], row["answer_id"], row["op"]), []).append(
+                (row["seq"], body.get("target")))
     undone = {(row["device_id"], row["answer_id"]): row["seq"] for row in db.execute(
         "SELECT device_id, answer_id, MAX(seq) AS seq FROM audit WHERE op IN (SELECT value FROM json_each(?)) "
         "AND answer_id IN (SELECT value FROM json_each(?)) GROUP BY device_id, answer_id",
@@ -783,17 +796,19 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
             heard[answer] = row["status"] != CALLING
             if row["replayed"] == 1:
                 replayed.add(answer)
-    chosen = {(row["device_id"], row["answer_id"]): row["choice"] for row in db.execute(
-        "SELECT device_id, answer_id, json_extract(payload, '$.choice') AS choice FROM answers WHERE op = 'answer' "
-        "AND answer_id IN (SELECT value FROM json_each(?))", (ids,))}
+    chosen = {(row["device_id"], row["answer_id"], row["op"]): row["choice"] for row in db.execute(
+        "SELECT device_id, answer_id, op, json_extract(payload, '$.choice') AS choice FROM answers "
+        "WHERE op IN ('answer', 'reply', 'chat') AND answer_id IN (SELECT value FROM json_each(?))", (ids,))}
     steps = _qna_ids(db, now - ROUTER_WINDOW_S)
     signed, unjudged = set(), set()
     for key, answer in answers.items():
         targets = {"qna:" + key[0], steps.get(key[0])}
-        records = [seq for seq, target in accepted.get(answer, ()) if target in targets]
-        keyed = keys[key]
+        op = _SIGNED_BY[named[key]["path"]]
+        records = [seq for seq, target in accepted.get((*answer, op), ()) if target in targets]
+        keyed, own = keys[key], chosen.get((*answer, op))
+        other_row = keyed is not None and own != str(keyed) and not (op != "answer" and own is None)
         if (not records or not undone.get(answer, 0) < min(records) < applied.get(answer, 0)
-                or answer in replayed or (keyed is not None and chosen.get(answer) != str(keyed))):
+                or answer in replayed or other_row):
             continue
         if keyed is None or not heard.get(answer, False):
             unjudged.add(key)

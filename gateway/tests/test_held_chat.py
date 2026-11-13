@@ -25,6 +25,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors import router
 from agent_inbox.executors.conductor import match_replies
 from agent_inbox.executors.discussion import app_event, stored_message, turn_key, unfinished
+from agent_inbox.health import Health
 from agent_inbox.launch import LAUNCHER
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.model import blank_item, option
@@ -36,7 +37,8 @@ from agent_inbox.server import startup
 from agent_inbox.shape.escapes import card_escapes
 from agent_inbox.store import events_after, get_item, put_item, put_message, txn
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, client_for, enrol, make_ctx, router_row, run, set_capabilities, signed, until
+from tests.helpers import (CTX_NOW, client_for, enrol, make_ctx, open_ids, router_row, run, set_capabilities, signed,
+                           until)
 
 NOW = int(CTX_NOW)
 WORKER = "0a1b2c3d-1794000000"  # hera's ares-pipeline, a session of no conductor's, which the fixture fleet lists
@@ -1298,3 +1300,91 @@ def test_any_other_message_left_sending_with_no_send_stays_not_sent(tmp_path):
     run(startup(ctx))
     delivery = john_message(ctx, d, OTHER_MID)["delivery"]
     assert (delivery["state"], delivery["line"], delivery["resend"]) == ("refused", "Not sent", False)
+
+
+# The answer-unsigned check over the gateway's own Reply and held Chat (§12.9, SEC-8): R6 and R8 record them under
+# `app:<device>:text:<message_id>` and `app:<device>:chat:<message_id>`, and the `reply` or the `chat` record that
+# accepted the write signs the row, as an `answer` record signs an answer's. The one alarm for a forged answer stays
+# quiet for John's own writes, and still sounds for a reply that no write of his accounts for.
+
+def unsigned(ctx, *rows, at=CTX_NOW + 5):
+    """The answer-unsigned notices open after one run of the health checks over the router's `rows`."""
+    run(Health(ctx).evaluate(FakeSources(now=at, router_rows=list(rows), stewards={}).snapshot_now(), at))
+    return sorted(item_id for item_id in open_ids(ctx) if item_id.startswith("pipe:answer-unsigned:"))
+
+
+def row_under(qid, reply, choice):
+    return RouterRow(**{**ROWS[qid], "status": "recorded", "reply": reply, "choice": choice})
+
+
+def reply_of_menu(ctx, mid=MID, hold_ms=0):
+    digest = get_item(ctx.db, MENU_ID)["display_digest"]
+    return (f"/v1/items/{MENU_ID}/reply", {"message_id": mid, "text": "Strict.", "display_digest": digest,
+                                           "hold_ms": hold_ms})
+
+
+def recorded_write(ctx, d, kind):
+    """A Reply, a Chat on the menu or a No, then chat, accepted over HTTP, applied and recorded by the router; and
+    the row as R6 or R8 leaves it: recorded under the write's own reply, the row it chose keyed."""
+    if kind == "reply":
+        ctx.programs.router.append(recorded("text"))
+        calls(ctx, d, reply_of_menu(ctx), until_done=lambda: get_item(ctx.db, MENU_ID)["state"] == "answered")
+        return row_under(MENU_QID, f"app:{d}:text:{MID}", 3)
+    if kind == "chat":
+        apply(ctx, d, MENU_ID, router=recorded("chat"))
+        return row_under(MENU_QID, f"app:{d}:chat:{MID}", 4)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=True))
+    return row_under(PERMISSION_QID, f"app:{d}:chat:{MID}", 3)
+
+
+@pytest.mark.parametrize("kind", ["reply", "chat", "no-then-chat"])
+def test_a_recorded_reply_or_held_chat_raises_no_unsigned_notice(tmp_path, kind):
+    ctx, d = setup(tmp_path)
+    row = recorded_write(ctx, d, kind)
+    assert unsigned(ctx, row) == []
+    assert unsigned(ctx, row, at=CTX_NOW + 10) == []  # nor at a later tick
+
+
+@pytest.mark.parametrize("path", ["text", "chat"])
+def test_a_text_or_chat_reply_that_no_write_accounts_for_is_unsigned(tmp_path, path):
+    ctx, d = setup(tmp_path)
+    assert unsigned(ctx, row_under(MENU_QID, f"app:{d}:{path}:{MID}", 3)) == ["pipe:answer-unsigned:1"]
+
+
+@pytest.mark.parametrize("kind,path,choice", [
+    ("reply", "chat", 3), ("reply", "screen", 3),  # a Reply's id under another path than the Reply's
+    ("chat", "text", 4), ("chat", "keyboard", 4), ("no-then-chat", "text", 3),
+    ("reply", "text", 2), ("chat", "chat", 1), ("no-then-chat", "chat", 1),  # keyed with another row than it chose
+])
+def test_a_write_signs_only_its_own_path_and_the_row_it_chose(tmp_path, kind, path, choice):
+    ctx, d = setup(tmp_path)
+    row = recorded_write(ctx, d, kind)
+    forged = RouterRow(**{**row.__dict__, "reply": f"app:{d}:{path}:{MID}", "choice": choice})
+    assert unsigned(ctx, forged) == ["pipe:answer-unsigned:1"]
+
+
+def test_a_reply_that_john_undid_signs_nothing(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            placed = await (await post(c, d, *reply_of_menu(ctx, hold_ms=3000))).json()
+            r = await signed(c, "DELETE", f"/v1/holds/{placed['hold_id']}", keyid=d + ".sig", scalar=1, created=NOW)
+            assert r.status == 200
+    run(go())
+    assert unsigned(ctx, row_under(MENU_QID, f"app:{d}:text:{MID}", 3)) == ["pipe:answer-unsigned:1"]
+
+
+def test_an_answers_id_under_a_reply_path_signs_nothing(tmp_path):
+    # the binding runs both ways: an answer's `answer` record signs `screen`, `swipe` and `keyboard` alone
+    ctx, d = setup(tmp_path)
+    digest = get_item(ctx.db, MENU_ID)["display_digest"]
+    ctx.programs.router.append({"handled": True, "status": "recorded", "reason": None})
+    ((status, _),) = calls(
+        ctx, d, (f"/v1/items/{MENU_ID}/answer", {
+            "answer_id": MID, "choice": "1", "condition": None, "display_digest": digest, "given_at": ts(CTX_NOW),
+            "hold_ms": 0, "outbox": False, "path": "screen"}),
+        until_done=lambda: get_item(ctx.db, MENU_ID)["state"] == "answered")
+    assert status == 202
+    assert unsigned(ctx, row_under(MENU_QID, f"app:{d}:screen:{MID}", 1)) == []
+    assert unsigned(ctx, row_under(MENU_QID, f"app:{d}:text:{MID}", 1),
+                    at=CTX_NOW + 10) == ["pipe:answer-unsigned:1"]
