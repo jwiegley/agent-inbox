@@ -396,7 +396,8 @@ def test_each_refusal_takes_its_line(tmp_path, store):
         (409, "breaker_not_tripped", "The breaker is not tripped.", {}),
         (429, "device_rate", "Too many answers in a minute: wait a moment.", {}),
         (503, "router_drift", "Answers paused on discussion until you approve the refresh.", {"path": "discussion"}),
-        (503, "breaker_tripped", "Answers paused: too many in a short time. Clear it with Face ID.", {}),
+        (503, "breaker_tripped", "Answers paused: too many in a short time. Clear it from a paired device's roster.",
+         {}),
         (503, "writes_disabled", "Answers paused on hera.", {})]
 
 
@@ -521,8 +522,9 @@ def fail_at_commit(db):
 RECORD_FAILURES = {  # how the record fails, with the store open beside the command, and the line's account of it
     "append": (lambda store, monkeypatch: monkeypatch.setattr(cli, "append_audit", no_audit), "disk I/O error"),
     "commit": (lambda store, monkeypatch: fail_at_commit(store), "FOREIGN KEY constraint failed"),
-    "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),  # version 5 since Task 40c's rulings
-                "the store has schema version 0; this gateway reads version 5"),
+    # amended for work/mac: version 6 adds roster_guard
+    "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),
+                "the store has schema version 0; this gateway reads version 6"),
 }
 
 

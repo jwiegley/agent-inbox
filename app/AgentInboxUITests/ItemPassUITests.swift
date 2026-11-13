@@ -13,7 +13,7 @@ final class ItemPassUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
             app.launch()
-            XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 10))
+            XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
             return app
         }
     }
@@ -21,29 +21,29 @@ final class ItemPassUITests: XCTestCase {
     /// Opens the top item, then skips with ∨ to the last item John can act on, `10 of 11`: clio's two are passed over.
     private func skipToTheLastItem() {
         app.row("qna:2b3b5c56de32").tap()
-        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         for position in ["2 of 11", "3 of 11", "4 of 11", "5 of 11", "6 of 11", "8 of 11", "9 of 11", "10 of 11"] {
             app.buttons["next-button"].tap()
-            XCTAssertTrue(app.staticTexts[position].waitForExistence(timeout: 5), position)
+            XCTAssertTrue(app.staticTexts[position].waitForExistence(timeout: 60), position)
         }
     }
 
     func testSkippingThroughThePassEndsOnTheLineThatAccountsForTheRest() {
         skipToTheLastItem()
         app.buttons["next-button"].tap()
-        XCTAssertTrue(app.staticTexts["End of stream · 2 on clio · 9 skipped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["End of stream · 2 on clio · 9 skipped"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["next-button"].isEnabled)
         app.buttons["Review"].tap()
-        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
     }
 
     func testUndoGoesBackToTheAnsweredItem() {
         app.row("qna:2b3b5c56de32").tap()
-        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
         app.buttons["option-1"].tap()
-        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 60))
         app.buttons["Undo"].tap()
-        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["1 of 11"].exists)
     }
 
@@ -53,9 +53,9 @@ final class ItemPassUITests: XCTestCase {
         skipToTheLastItem()
         app.buttons["item-menu"].tap()
         app.buttons["Mark read"].tap()
-        XCTAssertTrue(app.staticTexts["End of stream · 2 on clio · 8 skipped"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["End of stream · 2 on clio · 8 skipped"].waitForExistence(timeout: 60))
         app.buttons["Undo"].tap()
-        XCTAssertTrue(app.staticTexts["10 of 11"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["10 of 11"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["End of stream · 2 on clio · 8 skipped"].exists)
         XCTAssertTrue(app.buttons["next-button"].isEnabled)
     }

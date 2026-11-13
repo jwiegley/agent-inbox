@@ -83,6 +83,13 @@ public struct RowPresentation: Equatable, Sendable {
         item.positron ? Lines.positronItem : (item.asker.title ?? Lines.gatewayTitle)
     }
 
+    /// The navigation title of a chat's screen before anything of the chat is loaded, neither its model nor a stored copy:
+    /// `Positron item` when the item that asked for it is Positron, else the chat kind's name, `Chat` (`Lines.kindSpoken`);
+    /// never the chat's id, which iPadOS would hand to App Exposé, the window switcher and the Window menu (C1.6; M23).
+    public static func navigationTitleBeforeLoading(positron: Bool) -> String {
+        positron ? Lines.positronItem : Lines.kindSpoken(.chat)
+    }
+
     /// The row of `item` as of `now`. `timeZone` is the zone of the clock times it shows.
     ///
     /// `accessibilityLabel` is `{kind}, {blocking, }{risky, |protected, }{title}, on {host}, {age}. {line}`, then each mark's

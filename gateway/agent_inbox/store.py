@@ -22,10 +22,10 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
-# Version 5. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 6. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
@@ -41,6 +41,8 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # judged at its first sync; each conductor send its own stamp, `created_at`, by which prune ages a send whose hold is
 # gone; and the audit an index on its op, which the health's and the checks' reads of one kind of record take (the
 # coordinator's rulings on Tasks 36 and 37, in 40c): the two columns and the index that version 5 adds to version 4.
+# Version 6 gives each device, and each rekey's code, its `roster_guard`, what guards its roster key (C6.2, C6.5; null,
+# for a device or a rekey stored before it, read as `biometry`): the two columns that version 6 adds to version 5.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -65,10 +67,10 @@ CREATE INDEX holds_target ON holds (target);
 CREATE TABLE devices (device_id TEXT PRIMARY KEY, name TEXT NOT NULL, platform TEXT NOT NULL,
   key_storage TEXT NOT NULL, state TEXT NOT NULL, awaiting TEXT NOT NULL, sig_key BLOB NOT NULL,
   roster_key BLOB NOT NULL, comparison_code TEXT, created_at REAL NOT NULL, paired_at REAL,
-  revoked_at REAL, approved_by TEXT, build TEXT, judged_build TEXT);
+  revoked_at REAL, approved_by TEXT, build TEXT, judged_build TEXT, roster_guard TEXT);
 CREATE TABLE enrolled_keys (key_sha256 TEXT PRIMARY KEY, device_id TEXT NOT NULL);
 CREATE TABLE pair_codes (code_sha256 TEXT PRIMARY KEY, expires_at REAL NOT NULL, rekey TEXT, used_at REAL,
-  device_id TEXT, comparison_code TEXT, roster_key BLOB);
+  device_id TEXT, comparison_code TEXT, roster_key BLOB, roster_guard TEXT);
 CREATE TABLE seen_nonces (keyid TEXT NOT NULL, nonce TEXT NOT NULL, seen_at REAL NOT NULL,
   PRIMARY KEY (keyid, nonce));
 CREATE TABLE checks (name TEXT PRIMARY KEY, episode INTEGER NOT NULL, open INTEGER NOT NULL,
@@ -99,6 +101,9 @@ _ADDED_IN_4 = (("holds", "note", "TEXT"), ("holds", "prior_state", "TEXT"), ("co
 # their tables, and the audit's index (`_migrate_from_4`).
 _ADDED_IN_5 = (("devices", "judged_build", "TEXT"), ("conductor_sends", "created_at", "REAL"))
 _INDEXED_IN_5 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE INDEX audit_op" in statement)
+# What version 6 adds to a version 5 store: the roster guard of the devices and of the rekeys' codes, as SCHEMA
+# declares them, last in their tables (`_migrate_from_5`).
+_ADDED_IN_6 = (("devices", "roster_guard", "TEXT"), ("pair_codes", "roster_guard", "TEXT"))
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -187,9 +192,9 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     connection is in WAL mode with `isolation_level=None`, so that only `txn` begins transactions, and syncs its
     commits and checkpoints with F_FULLFSYNC. A new store
     takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
-    version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`) and a version
-    4 store to version 5 (`_migrate_from_4`), one step after another, in the transaction that reads its version; a
-    store of any other version is refused with a RuntimeError.
+    version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
+    4 store to version 5 (`_migrate_from_4`) and a version 5 store to version 6 (`_migrate_from_5`), one step after
+    another, in the transaction that reads its version; a store of any other version is refused with a RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
@@ -230,6 +235,8 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
                 _migrate_from_3(db)
             if meta_get(db, "schema_version") == "4":
                 _migrate_from_4(db, time.time())
+            if meta_get(db, "schema_version") == "5":
+                _migrate_from_5(db)
         if env is not None and kept is None:
             meta_set(db, "env", env)
     if env is not None and kept not in (None, env):
@@ -300,6 +307,14 @@ def _migrate_from_4(db: sqlite3.Connection, now: float) -> None:
     db.execute("UPDATE conductor_sends SET created_at = COALESCE(sent_at, (SELECT created_at FROM holds "
                "WHERE holds.hold_id = conductor_sends.hold_id), ?) WHERE created_at IS NULL", (now,))
     meta_set(db, "schema_version", "5")
+
+
+def _migrate_from_5(db: sqlite3.Connection) -> None:
+    """Bring a version 5 store to version 6, inside the caller's transaction: add each column of `_ADDED_IN_6` that its
+    table lacks (`_add_columns`), then record version 6. A device or a waiting rekey of version 5 keeps its row, its
+    `roster_guard` null, which reads as `biometry`, the guard of every device that version 5 paired (C6.2)."""
+    _add_columns(db, _ADDED_IN_6)
+    meta_set(db, "schema_version", "6")
 
 
 def _kind_in_version_2(item: dict) -> str | None:
@@ -503,6 +518,19 @@ def get_messages(db: sqlite3.Connection, chat_id: str, before: int | None, limit
     return [json.loads(row["data"]) for row in rows[:limit]], len(rows) > limit
 
 
+def holds_message(db: sqlite3.Connection, source_key: str) -> bool:
+    """Whether the store holds a chat message under `source_key`."""
+    return db.execute("SELECT 1 FROM messages WHERE source_key = ?", (source_key,)).fetchone() is not None
+
+
+def newest_message(db: sqlite3.Connection, chat_id: str, sender: str) -> tuple[str, dict] | None:
+    """The chat's newest message from `sender` (C2.2's `from`), placed as `get_messages` places it, by its `at`, ties by
+    `seq`: its source key, and the message whole; None when the chat has none."""
+    row = db.execute("SELECT source_key, data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = ? "
+                     "ORDER BY at DESC, seq DESC LIMIT 1", (chat_id, sender)).fetchone()
+    return None if row is None else (row["source_key"], json.loads(row["data"]))
+
+
 def _message_at(db: sqlite3.Connection, chat_id: str, seq: int) -> str | None:
     """The `at` of the chat's message that has `seq`, or that its `message` event of that seq carried; None when
     neither is the chat's."""
@@ -645,25 +673,31 @@ def prune(db: sqlite3.Connection, now: float) -> int:
     holds. What else holds John's words or a session's goes after 30 days as well, as item content does (the
     coordinator's rulings on Tasks 5, 29 and 34): an answer's or a message's row of `answers`, the condition John typed
     among what it keeps, by when it was given, unless the item or the chat it went to is still open (`open_items`), as
-    that item is kept then, the same words in its answer; a hold no longer pending, by when it was placed; a send of the
-    conductor route no longer in flight, its prompt John's text, by when it was sent, or, sent never, by when its hold
-    was placed, or, its hold gone, by its own stamp, `created_at` (the coordinator's ruling on Task 36, in 40c), a send
-    that none of these tells being kept; a Not a question report; and a refresh request, by when it was made. A pairing
-    code goes once it has expired, unless the device that it paired is still pending, as while `agent-inbox pair` still
-    looks for it, or its rekey still waits for the terminal, which `pairing.expire_pending` drops 10 minutes after its
-    POST. Audit records go after a year, the oldest first: the run of records older than a year that follows the chain's
-    base goes, and the last of them is kept as C2.4's `audit.base` in `meta.audit_base_seq` and `meta.audit_base_hash`;
-    but the records that prune keeps whatever their age (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's
-    links, while an active device needs them, each named by its seq and digest in `meta.audit_kept` beside the base. A
-    record below the base that prune did not leave there as it is now is left as it was found, for the verify to report,
-    and a run to be cut that does not link is not cut (`_prune_audit`). Nonces go 600 s after they were seen."""
+    that item is kept then, the same words in its answer, and unless it is a Send again's row (`resend`) whose chat
+    still stores the message that it names as its `resend_of`, since the row is what says that the message was sent
+    again, and the message would offer Send again once more without it (C3.4); a hold no longer pending, by when it
+    was placed; a send of the conductor route no longer in flight, its prompt John's text, by when it was sent, or,
+    sent never, by when its hold was placed, or, its hold gone, by its own stamp, `created_at` (the coordinator's
+    ruling on Task 36, in 40c), a send that none of these tells being kept; a Not a question report; and a refresh
+    request, by when it was made. A pairing code goes once it has expired, unless the device that it paired is still
+    pending, as while `agent-inbox pair` still looks for it, or its rekey still waits for the terminal, which
+    `pairing.expire_pending` drops 10 minutes after its POST. Audit records go after a year, the oldest first: the run
+    of records older than a year that follows the chain's base goes, and the last of them is kept as C2.4's
+    `audit.base` in `meta.audit_base_seq` and `meta.audit_base_hash`; but the records that prune keeps whatever their
+    age (`KEPT_AUDIT_OPS`) stay below the base, out of the chain's links, while an active device needs them, each
+    named by its seq and digest in `meta.audit_kept` beside the base. A record below the base that prune did not leave
+    there as it is now is left as it was found, for the verify to report, and a run to be cut that does not link is
+    not cut (`_prune_audit`). Nonces go 600 s after they were seen."""
     with txn(db):
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",
                              (now - CLOSED_ITEMS_KEPT_S, json.dumps(IN_FLIGHT_STATES))).rowcount
         db.execute("DELETE FROM messages WHERE chat_id NOT IN (SELECT id FROM items)")
         db.execute("DELETE FROM answers WHERE created_at < ? AND target NOT IN (SELECT id FROM items "
-                   "WHERE stream IS NOT NULL OR state IN (SELECT value FROM json_each(?)))",
+                   "WHERE stream IS NOT NULL OR state IN (SELECT value FROM json_each(?))) "
+                   "AND NOT (op = 'resend' AND EXISTS (SELECT 1 FROM messages AS m WHERE m.chat_id = answers.target "
+                   "AND m.message_id = CASE WHEN json_valid(answers.payload) THEN "
+                   "json_extract(answers.payload, '$.resend_of') END))",
                    (now - CLOSED_ITEMS_KEPT_S, json.dumps(IN_FLIGHT_STATES)))
         # The sends first, while the holds that tell the age of a send never sent are still there.
         db.execute("DELETE FROM conductor_sends WHERE state NOT IN ('sending', 'sent') AND COALESCE(sent_at, "

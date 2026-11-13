@@ -20,9 +20,10 @@ import UIKit
 ///
 /// The navigation bar carries the item's place, `3 of 44` (`Advance.position`, of the gateway's `counts.unread`), the Pane
 /// button, which opens the pane of the session that asks the item shown, as the needs-the-pane bar's Pane does (§6.9), ∧, ∨
-/// and ⋯: Mark read, which the pass notes (`Pass.noteMarkedRead`), Not a question, Copy id, and a steward question's Drop
-/// once John has confirmed `Confirm: drop {q-id}.`. The strip sits at the top (`StripView`); its Undo goes back to the item
-/// once the stream has it again (§6.6).
+/// and ⋯: Mark read, which the pass notes (`Pass.noteMarkedRead`), Not a question, Copy id, Chat with the session, for an
+/// item other than a chat that a session asks (§7.8, C3.4), and a steward question's Drop once John has confirmed
+/// `Confirm: drop {q-id}.`. The strip sits at the top (`StripView`); its Undo goes back to the item once the stream has it
+/// again (§6.6).
 ///
 /// A notice is drawn by `NoticeView` (§8.3), whose Next marks it read and goes on, and every other item by `ItemScreenView`.
 ///
@@ -87,7 +88,9 @@ struct ItemPagerView: View {
         let slots = pager.slots(in: walk)
         let shown = pager.current.flatMap { shownItem($0, in: walk) }
         let due = pager.due(in: walk)
-        let load = LoadKey(ids: slots, revs: slots.map { stored($0, in: walk)?.rev }, inFront: inFront, live: isLive)
+        let load = LoadKey(
+            ids: slots, revs: slots.map { stored($0, in: walk)?.rev }, inFront: mayLoad,
+            live: isLive, purges: app.positronPurges)
         let screen = shownScreen(of: shown)
         let armedKey = armedKey(on: screen)
         return chrome(stage(slots, in: walk, line: notice.text, armedKey: armedKey), shown: shown, in: walk)
@@ -109,6 +112,11 @@ struct ItemPagerView: View {
             .onChange(of: due, initial: true) { _, move in take(move) }
             .onChange(of: pager.waiting) { takeWaiting() }
             .onChange(of: scenePhase, initial: true) { _, phase in phaseChanged(phase) }
+            .forgetsPositronText(app, forgetPositronText)
+            // A Mac's window back from the background while another app is in front shows its text again.
+            .onChange(of: app.showsPositronText(at: scenePhase)) { _, shows in
+                if shows { inFront = true }
+            }
             .onChange(of: app.routeRequests) { followLink() }
             .onAppear {
                 kept.state.pagerAppeared()
@@ -149,7 +157,7 @@ struct ItemPagerView: View {
         path.removeAll()
     }
 
-    /// The navigation bar, the reply sheet and Drop's confirmation around `content`.
+    /// The navigation bar, the Reply's sheet and Drop's confirmation around `content`.
     private func chrome(_ content: some View, shown: Item?, in walk: ItemPager.Walk) -> some View {
         content
             // `Positron item` for a Positron item even with its text, since iPadOS hands the title to the system (F3).
@@ -157,9 +165,7 @@ struct ItemPagerView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar(shown, in: walk) }
             .sheet(item: $replying) { request in
-                StewardReplySheet(item: request.item) { key, condition in
-                    answer(key, condition: condition, on: request.item)
-                }
+                replySheet(request)
             }
             .confirmationDialog(
                 Text(verbatim: dropping.map { Lines.confirmDrop(qId: Self.qId(of: $0)) } ?? ""),
@@ -292,6 +298,13 @@ struct ItemPagerView: View {
             } label: {
                 Text(verbatim: RowAction.copyId.accessibilityName)
             }
+            if item.kind != .chat, let session = item.asker.sessionId {
+                Button {
+                    chatWithSession(session, positron: item.positron)
+                } label: {
+                    Text(verbatim: Lines.chatWithSession)
+                }
+            }
             if item.source == .steward, let escape = item.escapes.drop {
                 Button(role: .destructive) {
                     dropping = item
@@ -308,7 +321,7 @@ struct ItemPagerView: View {
     private func actions(for item: Item) -> AnswerBarActions {
         AnswerBarActions(
             answer: { option in answer(option.key, condition: nil, on: item) },
-            reply: { replying = ReplyRequest(item: item) },
+            reply: { reply(on: item) },
             chat: { openChat(from: item) },
             more: { write(.more, on: item) },
             pane: openPane(of: item),
@@ -402,9 +415,84 @@ struct ItemPagerView: View {
         go(to: pager.next(in: walk()), forward: true)
     }
 
-    /// Chat on `item` (§6.9, C3.4): its chat's screen, or hera's refusal for 2 s (`ChatOpening`).
+    /// Reply on `item`, as `EscapeAction.reply(for:)` decides it (§6.4, §6.9): a steward's letter sheet, the text sheet, or
+    /// nothing.
+    private func reply(on item: Item) {
+        let action = EscapeAction.reply(for: item)
+        guard action != .none else { return }
+        replying = ReplyRequest(item: item, action: action)
+    }
+
+    /// The sheet `request` opens: the steward's letters and condition, answered as an option is; the text sheet, sent as a
+    /// held Reply; or No, then chat's text sheet, sent as a held Chat.
+    @ViewBuilder
+    private func replySheet(_ request: ReplyRequest) -> some View {
+        switch request.action {
+        case .letterSheet:
+            StewardReplySheet(item: request.item) { key, condition in
+                answer(key, condition: condition, on: request.item)
+            }
+        case .textSheet, .noThenChatSheet:
+            if let flow = app.flow {
+                let form: SheetDraft.Form = request.action == .textSheet ? .reply : .noThenChat
+                ReplySheet(item: request.item, form: form, flow: flow) { chatId in
+                    sent(chatId, from: request.item)
+                }
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    /// A text sheet's write on `item` is held (C3.3), and the time log closes the item shown as answered (M11). A Reply's,
+    /// with no chat to open, goes on from the item, as after an answer; a No, then chat's opens the session's chat hera names,
+    /// `chatId`, over the pager while the pager is the screen shown, whose Undo comes back to the item while the pager still
+    /// shows it (`ChatView`, `ChatOpening.push`).
+    private func sent(_ chatId: String?, from item: Item) {
+        let shown = item.id == pager.current
+        if shown { close(item.id, .answered) }
+        if let chatId {
+            guard path.last == .item(first) else { return }
+            ChatOpening.push(
+                .chat(chatId), heldOn: shown ? item.id : nil, positron: item.positron, app: app, path: $path)
+            return
+        }
+        guard shown else { return }
+        go(to: pager.next(in: walk()), forward: true)
+    }
+
+    /// Chat on `item` (§6.9, C3.3, C3.4), as `EscapeAction.chat(for:)` decides it: No, then chat's text sheet; else its chat's
+    /// screen, a held Chat about this's among them, or the refusal for 2 s (`ChatOpening`). A Chat about this hera holds
+    /// closes the item shown as answered in the time log, as a Reply's does (M11).
     private func openChat(from item: Item) {
-        Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
+        switch EscapeAction.chat(for: item) {
+        case .noThenChatSheet:
+            replying = ReplyRequest(item: item, action: .noThenChatSheet)
+        case .none:
+            return
+        default:
+            Task {
+                let placed = await ChatOpening.chat(from: item, app: app, path: $path, line: notice)
+                if placed, item.id == pager.current { close(item.id, .answered) }
+            }
+        }
+    }
+
+    /// The ⋯ menu's Chat with the session (§7.8, C3.4): the chat hera opens for `session` (`SessionChat`), over the pager while
+    /// the pager is the screen shown, or hera's refusal, or the offline line, on the panel's line for 2 s, as Chat shows one.
+    /// Nothing is held: the chat is out of the stream until John sends or the agent writes. It is titled `Positron item`
+    /// until it loads when `positron`, the item's, says so (M23).
+    private func chatWithSession(_ session: String, positron: Bool) {
+        guard let client = app.client else { return }
+        Task {
+            let opened = await SessionChat.open(session: session, client: client, offlineLine: { app.offlineLine })
+            if let chatId = opened.chatId {
+                guard path.last == .item(first) else { return }
+                ChatOpening.push(.chat(chatId), heldOn: nil, positron: positron, app: app, path: $path)
+            } else if let line = opened.line {
+                notice.show(line, sleep: app.sleep)
+            }
+        }
     }
 
     /// Pane on `item` (§6.9): the pane of the session that asks it, over the pager, while the pager is the screen shown; `nil`,
@@ -473,8 +561,8 @@ struct ItemPagerView: View {
 
     /// Undo on the strip, Z or ⌘Z, or a shake of the window, asked to undo the write to `target`, an item that opens on the
     /// item screen rather than a chat's: the pager goes back to it once the stream has it again, unless John moves first
-    /// (`ItemPager.returnTo`).
-    private func returnAfterUndo(_ target: String) {
+    /// (`ItemPager.returnTo`), which waits for the item whatever became of the Undo.
+    private func returnAfterUndo(_ target: String, _: UndoOutcome) {
         guard let item = app.items(ids: [target]).first, Destination.of(item) == .item(target) else { return }
         pager.returnTo(target)
     }
@@ -538,7 +626,7 @@ struct ItemPagerView: View {
             }
         case .reply:
             guard let item, screen?.bar.escapes.reply?.enabled == true else { return nil }
-            return { replying = ReplyRequest(item: item) }
+            return { reply(on: item) }
         case .chat:
             guard let item, screen?.bar.escapes.chat?.enabled == true else { return nil }
             return { openChat(from: item) }
@@ -563,43 +651,59 @@ struct ItemPagerView: View {
 
     // MARK: The copies, in memory only (C1.6, §13.13)
 
-    /// What the loading of the whole copies follows: the items drawn, their stored `rev`s, the app in front, and hera heard.
+    /// What the loading of the whole copies follows: the items drawn, their stored `rev`s, the app in front with the window
+    /// showing Positron text, hera heard, and the purges, after each of which the copies load again.
     private struct LoadKey: Equatable {
         let ids: [String]
         let revs: [Int?]
         let inFront: Bool
         let live: Bool
+        let purges: Int
     }
 
     private var isLive: Bool {
         if case .live = app.connection { true } else { false }
     }
 
-    /// Loads whole each of `ids` that needs it, while the app is in front, and lets go of the copies of every other item.
+    /// Whether the pager may load whole copies: the app in front and the window showing Positron text, so not while the
+    /// Mac's screen is locked or the app has idled, which leave `inFront` as it was (`InboxApp.showsPositronText(at:)`).
+    private var mayLoad: Bool {
+        inFront && app.showsPositronText(at: scenePhase)
+    }
+
+    /// Loads whole each of `ids` that needs it, while the pager may (`mayLoad`), and lets go of the copies of every other
+    /// item.
     private func load(_ ids: [String]) async {
-        guard inFront else { return }
+        guard mayLoad else { return }
         for id in ids where copies.needsWhole(id, stored: app.items(ids: [id]).first) {
             let copy = await app.whole(id)
-            guard !Task.isCancelled, inFront else { return }
+            guard !Task.isCancelled, mayLoad else { return }
             copies.took(copy, for: id, live: isLive)
         }
         copies.keep(only: ids)
     }
 
-    /// The app left the front: the copies go, every Positron text kept for a version with them, and a sheet on a Positron
-    /// item closes (C1.6, §13.13). They load again when the app is back in front.
+    /// The app left the front: the copies go, with every Positron text the pager holds (`forgetPositronText()`). They load
+    /// again when the app is back in front.
     private func phaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background:
             inFront = false
-            copies.leftFront()
-            if replying?.item.positron == true { replying = nil }
-            if dropping?.positron == true { dropping = nil }
+            forgetPositronText()
         case .active:
             inFront = true
         default:
             break
         }
+    }
+
+    /// The app left the front, idled, or the Mac's screen locked: the copies go, every Positron text kept for a version with
+    /// them, and a sheet on a Positron item closes, one whose item turned Positron since it opened among them
+    /// (`InboxApp.sheetClosesAtPurge(on:)`) (C1.6, §13.13).
+    private func forgetPositronText() {
+        copies.leftFront()
+        if let request = replying, app.sheetClosesAtPurge(on: request.item) { replying = nil }
+        if dropping?.positron == true { dropping = nil }
     }
 
     /// A steward question's q-id, as its Drop names it.
@@ -628,9 +732,11 @@ extension View {
     }
 }
 
-/// The steward question the reply sheet is open on.
+/// The item a Reply's sheet, or No, then chat's, is open on, and which sheet (`EscapeAction.reply(for:)`,
+/// `EscapeAction.chat(for:)`).
 private struct ReplyRequest: Identifiable {
     let item: Item
+    let action: EscapeAction
     var id: String { item.id }
 }
 

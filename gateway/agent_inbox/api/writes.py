@@ -41,12 +41,15 @@ hold falls due its applier marks the item read
 (`store.return_at`, `store.set_return_at`), and for Not a question writes the noise report the director reads
 (`agent-inbox noise`); a batch's applier does so for each of its notices, and no notice's resolving drops its hold. An
 unread from the history leaves its item marked read while held, so that an undo leaves it there, and its applier
-brings it back. Each keeps `marks.returned`, as the holds do, so that an item comes back after Mark read once. A reply
-(`POST /v1/items/{item_id}/reply`) has no text path in slice 1, so every one is refused: `use_answer_bar` when a line of
-its text is in a steward's answer grammar (`grammar`), else `not_answerable`. Chat on an item
-(`POST /v1/items/{item_id}/chat`) is no hold, since it types nothing in slice 1: a steward question opens its steward's
-conductor chat, made when absent, and an item whose session has a discussion chat opens that chat. Every one of these
-calls is recorded under its op, accepted or refused, with the request's signature.
+brings it back. Each keeps `marks.returned`, as the holds do, so that an item comes back after Mark read once. A Reply
+(`POST /v1/items/{item_id}/reply`) is `api.dialog`'s, which this module's handler hands it to, and so is the held
+Chat, Chat on an item (`POST /v1/items/{item_id}/chat`) whose body names a `message_id` (`dialog.accept_held_chat`).
+Chat on an item via `conductor` or `discussion` types nothing, so it is no hold (C3.3, CC-46): it
+takes `{}` alone, an item whose `escapes.chat` is null or disabled is `chat_unavailable`, and one whose via is now
+`router-chat` or `no-then-chat` is `item_changed`, so that the app reads it again; then a steward question opens its
+steward's conductor chat, made when absent, a `chat:` item returns its own id, and any other item opens its session's
+chat, as `POST /v1/chats` opens it (`executors.conductor.session_chat`). Every one of these calls is recorded under its
+op, accepted or refused, with the request's signature.
 
 More and Drop on a steward question (`POST /v1/items/{item_id}/more`, `POST /v1/items/{item_id}/drop`; C3.3, §6.4) are
 the steward's own escapes, by the conductor route (C1.2's `via: conductor`): held writes that type `<q-id> more` and
@@ -66,7 +69,6 @@ import copy
 import json
 import re
 import sqlite3
-from typing import NoReturn
 
 from aiohttp import web
 
@@ -77,14 +79,13 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import apply_typed, conductor_session, new_chat, open_chat
+from agent_inbox.executors.conductor import apply_typed, conductor_session, new_chat, open_chat, session_chat
 # Two helpers are taken from their own modules, so that each has one copy, public there (the coordinator's ruling on
 # Tasks 30c and 31, in 35c): the router executor's read of a row off the event loop (`read_router_row`), and
 # withdrawal's reading of a steward's files (`steward_outcome`), which says whether a question is still open and who
 # decided it.
 from agent_inbox.executors.router import read_router_row, row_winner, send_router_answer, writable_copy
 from agent_inbox.executors.steward import send_steward_answer
-from agent_inbox.grammar import in_answer_grammar
 from agent_inbox.holds import HOLD_MS_MOST
 from agent_inbox.lifecycle import mark_read, reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -93,6 +94,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardFiles, ready
 from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt
 from agent_inbox.sanitize import outbound
+from agent_inbox.shape import escapes
 from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.store import get_item, items_by_ids, put_item, return_at, set_return_at, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, HELD_UNTITLED, RECEIPTS, GatewayError, error_body, line
@@ -104,6 +106,7 @@ READ_REASONS = ("read", "noise")  # C3.3: Mark read, and Not a question (§6.10)
 READ_BATCH_MOST = 200  # C3.3: the most notices that one batch marks read
 _ANSWERABLE = ("poll", "yesno")  # C3.3: the kinds that the answer call answers
 _DIGEST = re.compile(r"[0-9a-f]{64}")  # C5.1's display digest
+_HELD_CHATS = ("router-chat", "no-then-chat")  # C1.2: the vias of a Chat that types into a menu or a dialog, held
 _IN_FLIGHT = ("held", "sending")  # an item, a chat too, whose hold or send is its pending write: no other takes it
 # The writes of John's that are no answer and whose holds hold their items `held` (`Applier.holds_target`): a 409 for
 # an item one of them holds names it as the winner (`_write_holding`).
@@ -187,10 +190,12 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             accepted = _mark_batch(ctx, request, device_id, body)
         return json_response(accepted, 202)
 
-    async def reply(request: web.Request) -> NoReturn:
-        """C3.3: John's free text as his answer to the item, which no item takes in slice 1: every reply is refused
-        (`_reply`). Each refusal is recorded as `reply`, with the device, the message id and the item, each where the
-        request names one in its form."""
+    async def reply(request: web.Request) -> web.Response:
+        """C3.3: John's one line as his answer to a menu, typed into its "Type something." row by R6, held for
+        `hold_ms`: 202 with C3.1's body, its `message_id` and the Reply's receipt, a replay's included, or the first
+        refusal of C3.3's checks (`dialog.accept_reply`). Each refusal is recorded as `reply`, with the device, the
+        message id and the item, each where the request names one in its form."""
+        from agent_inbox.api import dialog  # imported here, so that `dialog`, which imports this module, meets it whole
         device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
         named = {"device_id": device_id, "message_id": None, "target": _named_item(item_id)}
         with _refusal_recorded(ctx, request, "reply", **named):
@@ -198,15 +203,31 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         message_id = body.get("message_id")
         named["message_id"] = message_id if isinstance(message_id, str) and ids.UUID4.fullmatch(message_id) else None
         with _refusal_recorded(ctx, request, "reply", **named):
-            await _reply(ctx, item_id, body)
+            accepted = await dialog.accept_reply(ctx, request, device_id, item_id, body)
+        return json_response(accepted, 202)
 
     async def chat(request: web.Request) -> web.Response:
-        """C3.3: the chat that the item opens, 200 with `{"chat_id", "created"}`, or the first refusal of
-        `_open_chat`. It takes `{}`, types nothing and is not held in slice 1. Each is recorded as `chat`, with the
-        device and the item, where the request names it in its form."""
+        """C3.3: Chat on the item, by the form of its body. The held body, which names a `message_id`, is the held
+        Chat on a menu or a dialog (`dialog.accept_held_chat`): 202 with C3.1's body, its `message_id`, its receipt and
+        its `chat_id`, a replay's included. `{}` opens the chat that the item opens, unheld, 200 with `{"chat_id",
+        "created"}` (`_open_chat`); it types nothing and is not held. Any other body is `malformed`. Each refusal is
+        recorded as `chat`, with the device, the item and the message id, each where the request names one in its
+        form."""
+        from agent_inbox.api import dialog  # imported here, so that `dialog`, which imports this module, meets it whole
         device_id, item_id = request[DEVICE]["device_id"], request.match_info["item_id"]
-        with _refusal_recorded(ctx, request, "chat", device_id=device_id, target=_named_item(item_id)):
-            json_body(request)
+        named = {"device_id": device_id, "target": _named_item(item_id)}
+        with _refusal_recorded(ctx, request, "chat", **named):
+            body = json_body(request)
+        if "message_id" in body:
+            message_id = body["message_id"]
+            named["message_id"] = (message_id if isinstance(message_id, str) and ids.UUID4.fullmatch(message_id)
+                                   else None)
+            with _refusal_recorded(ctx, request, "chat", **named):
+                accepted = await dialog.accept_held_chat(ctx, request, device_id, item_id, body)
+            return json_response(accepted, 202)
+        with _refusal_recorded(ctx, request, "chat", **named):
+            if body != {}:
+                raise GatewayError("malformed")
             opened = await _open_chat(ctx, request, device_id, item_id)
         return json_response(opened)
 
@@ -248,11 +269,11 @@ def _hold_ms(body: dict) -> int:
 
 
 def _hold_body(hold_id: str, due_at: str | None, op: str, target: str, *, answer_id: str | None = None,
-               replayed: bool = False) -> dict:
-    """C3.1's 202 body of a held write, every key in its order: a write that is no answer and no message carries
-    neither id."""
+               message_id: str | None = None, replayed: bool = False) -> dict:
+    """C3.1's 202 body of a held write, every key in its order: an answer carries its `answer_id`, a Reply its
+    `message_id`, and a write that is no answer and no message carries neither id."""
     return {"hold_id": hold_id, "due_at": due_at, "op": op, "target": target, "answer_id": answer_id,
-            "message_id": None, "replayed": replayed}
+            "message_id": message_id, "replayed": replayed}
 
 
 async def _answer(ctx: Context, request: web.Request, device_id: str, item_id: str, body: dict) -> dict:
@@ -376,8 +397,10 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     The item (5): `not_found`; held, being sent or decided, a card marked read whose router row has left `pending` and
     a steward question marked read whose steward's files close it included (`_taken`), `already_answered` with the
     winner (`_already_answered`); a kind but poll and yes/no, `not_answerable`; a needs-pane mark, `labels_differ`
-    when it is the labels' line, else `needs_pane`; a steward question whose steward has not read S2 and S3, or whose
-    files were not read, `steward_not_ready`. The binding (6): a display digest other than the item's, `item_changed`,
+    when it is the labels' line, else `needs_pane`, but `invalid_choice` for a choice that is none of the item's
+    options, so that a permission dialog's always-allow key, which the card never serves, is refused as no option
+    (C1.2); a steward question whose steward has not read S2 and S3, or whose files were not read,
+    `steward_not_ready`. The binding (6): a display digest other than the item's, `item_changed`,
     which counts toward the breaker (§13.9). The choice (7): one of the item's options, else `invalid_choice`, and an
     enabled one, else refused by the reason that disables it (`_DISABLED`); a condition only on a steward question,
     else `condition_not_allowed`, through the sanitizer of outbound text with its limit of 300 (`empty_text`,
@@ -395,7 +418,10 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     if item["kind"] not in _ANSWERABLE:
         raise GatewayError("not_answerable")
     mark = item["marks"]["needs_pane"]
+    chosen = next((option for option in item["options"] or () if option["key"] == given["choice"]), None)
     if mark is not None:
+        if chosen is None:  # a key the item never served, a permission dialog's always-allow row's among them (C1.2)
+            raise GatewayError("invalid_choice")
         raise GatewayError("labels_differ" if mark == _LABELS_DIFFER else "needs_pane")
     steward = item["id"].startswith("stq:")
     if steward and (files is None or not ready(files.state)):
@@ -403,7 +429,6 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     if given["display_digest"] != item["display_digest"]:
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
-    chosen = next((option for option in item["options"] or () if option["key"] == given["choice"]), None)
     if chosen is None:
         raise GatewayError("invalid_choice")
     if not chosen["enabled"]:
@@ -464,7 +489,8 @@ def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: St
     or once it has decided the item, at its tap; else whom the item's source names, its router row by its reply and the
     option the router keyed, at the time of the item's reason, or the DECISIONS.md line that names its q-id, by its
     label and its letter, at its stamp, as the engine names it (F-7), so that a default's line prints the default's own
-    time; and an unknown winner, with no choice, where neither is read or names one, at the time of the item's
+    time; a Reply and a Chat on a menu winning with no choice, the row they chose being no option of the card
+    (`_winning_choice`); and an unknown winner, with no choice, where neither is read or names one, at the time of the item's
     reason."""
     holding = _write_holding(db, item)
     if holding is not None:
@@ -481,7 +507,26 @@ def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: St
             at = named["at"]
     named = named or {"by": "unknown"}
     return {"by": named["by"], "device_id": named.get("device_id"), "via": named.get("via"),
-            "choice": named.get("choice"), "at": at}
+            "choice": _winning_choice(named, row), "at": at}
+
+
+def _winning_choice(named: dict, row: RouterRow | None) -> str | None:
+    """The option that a winner's line names (C3.1, C11.0): the winner's `choice`, but none for a Reply, whose row is
+    the menu's "Type something.", nor for a Chat on a menu, whose row is its "Chat about this": neither is an option
+    that the card ever showed, as the history's reason names neither (C8.8). A No, then chat keeps its key, the
+    dialog's own No. A Reply is told by its path, `text`; a Chat on a menu by its path, `chat`, with no text where the
+    item's own answer is the winner, and, where only the router's `row` names the winner, by the row's snapshot
+    marking the keyed row as `escapes.chat` (C8.1)."""
+    choice, path = named.get("choice"), named.get("path")
+    if path == "text":
+        return None
+    if path == "chat":
+        if "text" in named:
+            return choice if named["text"] is not None else None
+        marks = None if row is None else row.snapshot.get("escapes")
+        if isinstance(marks, dict) and marks.get("chat") == choice:
+            return None
+    return choice
 
 
 def _write_holding(db: sqlite3.Connection, item: dict) -> dict | None:
@@ -542,7 +587,7 @@ def _held_receipt(item: dict, key: str, now: float, tz: str) -> dict:
     every event that pushes the item, names no Positron title. The app's strip keeps the title in memory alone."""
     title = item["asker"]["title"]
     if item["positron"] or title is None:
-        return new_receipt("held", None, line(HELD_UNTITLED, tz, key=key), now)
+        return new_receipt("held", None, line(HELD_UNTITLED[None], tz, key=key), now)
     return line_receipt("held", None, now, tz, key=key, title=title)
 
 
@@ -820,7 +865,8 @@ def _mark_read(ctx: Context, item: dict, device_id: str, now: float, *, noise: b
     dedupe key and location as the scanner gave them, the device and the time, once for an item, so that a second Not
     a question of an item already reported reports nothing more (the coordinator's ruling on Task 32, in 35c)."""
     db = ctx.db
-    marked, back_at = mark_read(item, now, ctx.cfg.tz, noise=noise, return_at=return_at(db, item["id"]))
+    marked, back_at = mark_read(item, now, ctx.cfg.tz, noise=noise, return_at=return_at(db, item["id"]),
+                                reach=escapes.reach(db, ctx.catalog, item["asker"]["session_id"]))
     put_item(db, marked, now, ctx.tag_key)
     set_return_at(db, item["id"], back_at)
     if noise:
@@ -830,70 +876,47 @@ def _mark_read(ctx: Context, item: dict, device_id: str, now: float, *, noise: b
                     item["id"]))
 
 
-# Reply (C3.3, CC-19, CC-24).
-
-async def _reply(ctx: Context, item_id: str, body: dict) -> NoReturn:
-    """The checks of a reply to `item_id`, in their order, each a refusal: the body's shape (`_reply_given`); the
-    owner's evidence, read off the event loop as for an answer (`_evidence`); the kill switch and the breaker; the
-    item, `not_found`, and one held, being sent or decided, `already_answered` with the winner (`_taken`); the text,
-    as it would be typed, at most 4,000 code points (`sanitize.outbound`: `empty_text`, `text_too_long`); a line of it
-    in a steward's answer grammar, which goes only by the answer bar, `use_answer_bar` (§13.11). And then, whatever
-    the text, `not_answerable`: in slice 1 no item has a text path (C3.3), so no reply binds its message id, and none
-    takes a path whose pause it would meet."""
-    text = _reply_given(body)
-    row, files = await _evidence(ctx, item_id)
-    now = ctx.clock.now()
-    ctx.switches.check_writes(now)
-    item = get_item(ctx.db, item_id)
-    if item is None:
-        raise GatewayError("not_found")
-    row = _row_of(item, row)
-    if _taken(item, row, files, now):
-        raise _already_answered(ctx.db, item, row, files, now)
-    if in_answer_grammar(outbound(text)):
-        raise GatewayError("use_answer_bar")
-    raise GatewayError("not_answerable")
-
-
-def _reply_given(body: dict) -> str:
-    """C3.3's body of a reply: `message_id` a lowercase UUID v4, `text` and `display_digest` text, the digest of
-    C5.1's form, else `malformed`; then `hold_ms` (`_hold_ms`). Its text."""
-    message_id, text, digest = body.get("message_id"), body.get("text"), body.get("display_digest")
-    if not (isinstance(message_id, str) and ids.UUID4.fullmatch(message_id) and isinstance(text, str)
-            and isinstance(digest, str) and _DIGEST.fullmatch(digest)):
-        raise GatewayError("malformed")
-    _hold_ms(body)
-    return text
-
-
 # Chat on an item (C3.3, §6.9, §7.8).
 
 async def _open_chat(ctx: Context, request: web.Request, device_id: str, item_id: str) -> dict:
-    """The chat that `item_id` opens, `{"chat_id", "created"}`: `not_found` for an item the store lacks; for a steward
-    question its steward's conductor chat, `chat:<session>` of the conductor the catalog names after the steward its
-    id names, made by `shape_conductor_chat` when the store holds none, with the steward's files read off the event
-    loop for its topic, `since` now and its stream the one `open` puts it in (C1.1, C1.4); for any other item the
-    chat of its session when that session has a discussion chat; else `chat_unavailable`. It is made and recorded as
-    `chat`, with the chat and whether it was made, by the conductor route's one block for it
+    """The chat that `item_id` opens without a hold (C3.3), `{"chat_id", "created"}`, its checks in their order:
+    `not_found` for an item the store lacks; `chat_unavailable` for an `escapes.chat` that is null or disabled;
+    `item_changed` for one whose via is now `router-chat` or `no-then-chat`, a held Chat's, so that the app reads the
+    item again. Then a steward question opens its steward's conductor chat, `chat:<session>` of the conductor the
+    catalog names after the steward its id names, made by `shape_conductor_chat` when the store holds none, with the
+    steward's files read off the event loop for its topic, `since` now and its stream the one `open` puts it in (C1.1,
+    C1.4), `chat_unavailable` while the catalog names none; a `chat:` item returns its own id; and any other item opens
+    its session's chat, the stored one, else made empty, its route by C1.2's rule, as `POST /v1/chats` makes it
+    (`executors.conductor.session_chat`), `chat_unavailable` while the catalog does not list the session. It is made
+    and recorded as `chat`, with the chat and whether it was made, by the direct route's one block for it
     (`executors.conductor.open_chat`)."""
     item = get_item(ctx.db, item_id)
     if item is None:
         raise GatewayError("not_found")
-    steward = session = files = None
+    escape = item["escapes"]["chat"]
+    if escape is None or not escape["enabled"]:
+        raise GatewayError("chat_unavailable")
+    if escape["via"] in _HELD_CHATS:
+        raise GatewayError("item_changed")
+    now = ctx.clock.now()
     if item_id.startswith("stq:"):
         steward = item_id.split(":")[1]  # stq:<steward>:<q-id>, C0.5
         session = conductor_session(ctx, steward)
         if session is None:
             raise GatewayError("chat_unavailable")
         chat_id = f"chat:{session.id}"
+        files = None
         if get_item(ctx.db, chat_id) is None and ctx.sources is not None:
             files = (await ctx.sources.stewards()).get(steward)
+        made = new_chat(steward, session, files, now)
+    elif item_id.startswith("chat:"):
+        chat_id, made = item_id, None
     else:
-        chat_id = _discussion_chat(ctx, item)
-        if chat_id is None:
+        session_id = item["asker"]["session_id"]
+        made = None if session_id is None else await session_chat(ctx, session_id, now)
+        if made is None:
             raise GatewayError("chat_unavailable")
-    now = ctx.clock.now()
-    made = None if session is None else new_chat(steward, session, files, now)
+        chat_id = made["id"]
     return open_chat(ctx, chat_id, made, device_id=device_id, target=item_id, sig=request_sig(request), now=now)
 
 
@@ -903,12 +926,6 @@ async def _steward_files(ctx: Context, name: str) -> StewardFiles | None:
     return None if ctx.sources is None else (await ctx.sources.stewards()).get(name)
 
 
-def _discussion_chat(ctx: Context, item: dict) -> str | None:
-    """The id of the discussion chat of `item`'s session (C3.3: a session with a discussion binding), None for an
-    item whose session has none, or that names no session."""
-    session_id = item["asker"]["session_id"]
-    chat = None if session_id is None else get_item(ctx.db, f"chat:{session_id}")
-    return None if chat is None or chat["source"] != "discussion" else chat["id"]
 
 
 # More and Drop (C3.3, §6.4), and the hold that every steward call places.

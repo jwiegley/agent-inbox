@@ -97,6 +97,8 @@ R2_COLUMNS = ["turns.wait", "turns.wait_at", "turns.sent_at", "turns.hold"]  # w
 PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
 NOW = 1794090005
 EMPTY = "0" * 64
+# C8.9's markers of a copy whose capabilities were not read (amended for Task 2 of the dialog plan)
+NONE_CAPS = {"r1": False, "r2": False, "r6": False, "r8": False, "no_then_chat": False}
 
 def commit_file(repo, name, text, subject):
     (repo / "director" / name).write_text(text)
@@ -237,8 +239,9 @@ def test_current_and_the_approvals_record(tmp_path, store):
         "commit": a, "approved_at": "2026-11-07T22:20:00.000Z", "audit_seq": 1}
     info = current(db, cfg)
     assert info == CopyInfo(a, cfg.router_copy_dir / a, vendor(cfg.conductor_dir, a, tmp_path / "again").sha256)
+    # the launcher cannot be started here, no conductor venv: the capabilities are none, and marked unread (C8.9)
     assert current_record(db) == {"commit": a, "sha256": info.sha256, "approved_at": ts(T0), "approved_by": "terminal",
-                                  "audit_seq": 1}
+                                  "audit_seq": 1, "capabilities": NONE_CAPS, "capabilities_unread": True}
     assert approvals(db, "router-approve") == [{"op": "router-approve", "at": ts(T0), "commit": a, "by": "terminal",
                                                 "sha256": info.sha256, "verdict": "accepted", "seq": 1}]
 
@@ -380,7 +383,7 @@ def test_guard_holds_every_path_until_the_first_approval(tmp_path, store):
                                  for path in ("router", "discussion", "conductor")]
     assert run(copy.check_stores(T0)) == [] and calls == []
     assert copy.status() == {"commit": None, "approved_at": None, "commits_since": 0, "files_changed": 0,
-                             "drift": False}
+                             "drift": False, "capabilities": NONE_CAPS}
     approve(db, cfg, a, "terminal", T0 + 1, listed_only=False)
     assert paused(switches) == ["router", "discussion"]  # the stores' paths, until they are read against the copy
     assert copy.check_files(T0 + 2) is True and paused(switches) == ["router", "discussion"]
@@ -671,7 +674,8 @@ def test_status_counts_what_changed_since_the_copy(tmp_path, store):
     copy, switches = guard(db, cfg, copy_schema(tmp_path))
     live_stores(cfg, r2=True)
     approve(db, cfg, a, "terminal", T0, listed_only=False)
-    expect = {"commit": a, "approved_at": ts(T0), "commits_since": 0, "files_changed": 0, "drift": False}
+    expect = {"commit": a, "approved_at": ts(T0), "commits_since": 0, "files_changed": 0, "drift": False,
+              "capabilities": NONE_CAPS}  # the setup's conductor has no venv: no launcher runs, and none are read
     assert copy.status() == expect  # not counted yet
     run(copy.check_stores(T0))
     assert copy.status() == {**expect, "commits_since": 1, "files_changed": 1}
@@ -684,7 +688,7 @@ def test_status_counts_what_changed_since_the_copy(tmp_path, store):
     head = git(cfg.conductor_dir, "rev-parse", "HEAD")
     approve(db, cfg, head, "terminal", T0 + 2, listed_only=False)
     assert copy.status() == {"commit": head, "approved_at": ts(T0 + 2), "commits_since": 0, "files_changed": 0,
-                             "drift": False}
+                             "drift": False, "capabilities": NONE_CAPS}
 
 def test_a_copy_gone_from_the_repository(tmp_path, store, monkeypatch, capsys):
     db, cfg, a, b = setup(tmp_path, store)
@@ -1155,3 +1159,80 @@ def test_a_review_head_outside_the_copys_files_that_a_later_commit_superseded_is
         with pytest.raises(GatewayError) as e:
             approve(db, cfg, commit, BY_DEVICE, T0 + 1, listed_only=True)
         assert e.value.code == code
+
+
+# Task 2 of the dialog plan: the copy is the six with command_judge.py and turn_reader.py wherever the approved commit
+# holds them (C8.7), each hashed and listed in a review (C3.2); and an approval keeps the copy's capabilities (C8.9).
+
+from agent_inbox.routercopy import OPTIONAL_COPY_FILES, copy_files
+
+def with_command_judge(repo):
+    """A commit of `repo` adding director/command_judge.py beside the six; its id."""
+    (repo / "director" / "command_judge.py").write_text("JUDGMENT_LOG = None\n")
+    git(repo, "add", "director/command_judge.py"); git(repo, "commit", "-q", "-m", "J7's judge")
+    return git(repo, "rev-parse", "HEAD")
+
+def test_vendor_takes_the_optional_files_the_commit_holds(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    commit = with_command_judge(cfg.conductor_dir)
+    info = vendor(cfg.conductor_dir, commit, tmp_path / "router")
+    assert set(info.sha256) == set(COPY_FILES) | {"command_judge.py"} and verify(info)
+    assert copy_files(info) == (*COPY_FILES, "command_judge.py")
+    assert info.sha256["command_judge.py"] == hashlib.sha256(b"JUDGMENT_LOG = None\n").hexdigest()
+    assert sorted(path.name for path in (info.dir / "director").iterdir()) == sorted(copy_files(info))
+    assert OPTIONAL_COPY_FILES == ("command_judge.py", "turn_reader.py")
+    without = vendor(cfg.conductor_dir, a, tmp_path / "router")
+    assert set(without.sha256) == set(COPY_FILES) and copy_files(without) == COPY_FILES and verify(without)
+
+def test_verify_refuses_an_optional_file_added_beside_the_hashed_ones(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    info = vendor(cfg.conductor_dir, with_command_judge(cfg.conductor_dir), cfg.router_copy_dir)
+    assert verify(info)
+    (info.dir / "director" / "turn_reader.py").write_text("planted\n")
+    assert not verify(info)
+    (info.dir / "director" / "turn_reader.py").unlink()
+    (info.dir / "director" / "command_judge.py").write_text("edited\n")
+    assert not verify(info)
+    (info.dir / "director" / "command_judge.py").unlink()  # a hashed optional file gone
+    assert not verify(info)
+    assert not verify(CopyInfo(info.commit, info.dir, {**info.sha256, "uuid.py": "0" * 64}))  # not one of the eight
+
+def test_a_review_lists_the_optional_files_the_copy_or_head_holds(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    copy, switches = guard(db, cfg, copy_schema(tmp_path))
+    approve(db, cfg, b, "terminal", T0, listed_only=False)
+    head = with_command_judge(cfg.conductor_dir)
+    review = router_status(db, cfg)
+    assert [entry["path"] for entry in review["files"]] == [f"director/{name}" for name in COPY_FILES] + [
+        "director/command_judge.py"]
+    judge = files_of(review)["director/command_judge.py"]
+    assert (judge["approved_sha256"], judge["head_sha256"]) == (
+        None, hashlib.sha256(b"JUDGMENT_LOG = None\n").hexdigest())
+    assert "+JUDGMENT_LOG = None" in judge["diff"]
+    assert [entry["commit"] for entry in review["commits"]] == [head]  # PATHSPECS covers the optional files
+    # what the first approve-router lists at a commit: the six, missing or not, and the optional files it holds
+    assert list(routercopy._hashes(cfg.conductor_dir, b)) == list(COPY_FILES)
+    assert list(routercopy._hashes(cfg.conductor_dir, head)) == [*COPY_FILES, "command_judge.py"]
+    run(copy.check_stores(T0 + 1))
+    assert (copy.status()["commits_since"], copy.status()["files_changed"]) == (1, 1)
+    approve(db, cfg, head, "terminal", T0 + 2, listed_only=False)
+    assert set(current(db, cfg).sha256) == set(COPY_FILES) | {"command_judge.py"} and verify(current(db, cfg))
+    assert "director/command_judge.py" in files_of(router_status(db, cfg))
+
+def test_an_approval_through_the_real_launcher_keeps_the_copys_markers(tmp_path, store):
+    repo = stub_conductor(tmp_path)
+    (tmp_path / "gateway.toml").write_text(f'lan = "192.168.1.20"\nwg = "10.6.0.1"\nconductor_dir = "{repo}"\n')
+    cfg = load_config("prod", state_dir=tmp_path)
+    approve(store, cfg, git(repo, "rev-parse", "HEAD"), "terminal", T0, listed_only=False)
+    assert current_record(store)["capabilities"] == NONE_CAPS  # the stubs carry no marker
+    with (repo / "director" / "discord_qna.py").open("a") as f:
+        f.write("APP_OPS = ('answer', 'text', 'chat')\ndef app_main():\n    pass\n")
+    with (repo / "director" / "direct_threads.py").open("a") as f:
+        f.write("def submit_main():\n    pass\n")
+    git(repo, "commit", "-q", "-am", "R1, R2 and R6")
+    approve(store, cfg, git(repo, "rev-parse", "HEAD"), "terminal", T0 + 1, listed_only=False)
+    assert current_record(store)["capabilities"] == {"r1": True, "r2": True, "r6": True, "r8": False,
+                                                       "no_then_chat": False}
+    copy = CopyGuard(store, cfg, Switches(store, cfg))
+    assert copy.status()["capabilities"] == {"r1": True, "r2": True, "r6": True, "r8": False,
+                                             "no_then_chat": False}

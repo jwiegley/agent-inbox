@@ -23,6 +23,7 @@ struct Granted: LocalNetworkProbing { func probe(_ endpoint: HostPort) async -> 
         #expect(code.count == 7 && code.dropFirst(3).first == " ")
         let body = try JSONSerialization.jsonObject(with: fake.requests.last!.body) as! [String: Any]
         #expect(body["platform"] as? String == "simulator" && body["key_storage"] as? String == "software" && body["rekey"] is NSNull)
+        #expect(body["roster_guard"] as? String == "biometry")
         let waiting = Task { await f.awaitConfirmation() }
         try await Task.sleep(for: .milliseconds(100)); fake.confirmPairing(); await waiting.value
         #expect(f.step == .paired)

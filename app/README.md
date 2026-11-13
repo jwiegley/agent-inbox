@@ -1,10 +1,10 @@
 # app
 
-The agent inbox's iPhone and iPad app. `AgentInboxCore` is a SwiftPM package holding everything that can be decided without a screen; the SwiftUI app target sits on top of it.
+The agent inbox's iPhone, iPad and Mac app; the Mac's is a Mac Catalyst build of the same target. `AgentInboxCore` is a SwiftPM package holding everything that can be decided without a screen; the SwiftUI app target sits on top of it.
 
 ## Destinations
 
-Simulator destinations for `xcodebuild`, found on hera with Xcode 27.2 on 2026-11-07 by `xcrun simctl list devices available`. Both devices exist under iOS 26.2, 26.4 and 27.2, so every string names a runtime.
+Destinations for `xcodebuild`: two Simulators, found on hera with Xcode 27.2 on 2026-11-07 by `xcrun simctl list devices available`, and the Mac itself (below). Both Simulators exist under iOS 26.2, 26.4 and 27.2, so every string naming one names a runtime.
 
 The iOS 26.4 runtime that `xcrun simctl` lists is version 26.4.1 (build 23E254a), and `xcodebuild` with `OS=26.4` stops with `Unable to find a device matching the provided destination specifier`. The strings below name `26.4.1`.
 
@@ -14,8 +14,21 @@ A UI test run's output carries two lines that are no failure and stand in every 
 | --- | --- | --- |
 | iPhone | `platform=iOS Simulator,name=iPhone 17,OS=26.4.1` | `EF2E4240-8960-4159-932F-978D7CD8BBFF` |
 | iPad | `platform=iOS Simulator,name=iPad Pro 13-inch (M5),OS=26.4.1` | `BACC4CE3-5B2E-494D-8C88-480C7A10342B` |
+| Mac | `platform=macOS,variant=Mac Catalyst` | none: hera itself |
 
 `platform=iOS Simulator,id=<Simulator id>` selects the same device and names no version.
+
+The Mac's build is Mac Catalyst of the `AgentInbox` target, its interface scaled to match the iPad's (`SUPPORTS_MACCATALYST: YES`, `SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO`, `TARGETED_DEVICE_FAMILY: "1,2"`), under the bundle id of every other platform (`DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO`). Under that scaling `UIDevice.current.userInterfaceIdiom` is `.pad`, so the Mac shows the iPad's layout. VisionKit's scanner is compiled out of it (`#if !targetEnvironment(macCatalyst)`), and so are the UI tests' presses of the Home button, which the Catalyst SDK does not declare; those tests skip on the Mac, and `MacUITests` skips everywhere else. A UI test on the Mac destination takes hera's keyboard and pointer: `xcodebuild build-for-testing` is the check, and a run is made only with John.
+
+Every change builds for `platform=macOS,variant=Mac Catalyst` too: a view that uses an API Catalyst lacks, as VisionKit's scanner, fails it. The compile check, unsigned, and the UI tests' build, signed locally, from the repository's root:
+
+```sh
+xcodebuild build -project app/AgentInbox.xcodeproj -scheme AgentInbox -configuration Debug \
+  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath app/build/mac CODE_SIGNING_ALLOWED=NO
+xcodebuild build-for-testing -project app/AgentInbox.xcodeproj -scheme AgentInbox \
+  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath app/build/mac \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
+```
 
 ## The generated project
 
@@ -49,6 +62,18 @@ APP=app/build/release/Build/Products/Release-iphonesimulator/AgentInbox.app
 find "$APP" -name '*.bundle' -o -name '*.json'      # GRDB_GRDB.bundle alone
 strings "$APP/AgentInbox" | grep -c AIFixture          # 0
 codesign --verify --deep --strict "$APP"
+```
+
+The Mac's Release build holds the same, its executable under `Contents/MacOS`, and keeps the bundle id and the iPad's device family (`UIDeviceFamily` holds `2` and no `6`, which would mean "Optimize Interface for Mac"):
+
+```sh
+xcodebuild build -project app/AgentInbox.xcodeproj -scheme AgentInbox -configuration Release \
+  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath app/build/mac-release CODE_SIGNING_ALLOWED=NO
+APP=app/build/mac-release/Build/Products/Release-maccatalyst/AgentInbox.app
+find "$APP/Contents/Resources" -name '*.bundle'                               # GRDB_GRDB.bundle alone
+strings "$APP/Contents/MacOS/AgentInbox" | grep -c AIFixture                   # 0
+/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist"  # com.newartisans.agentinbox
+/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily' "$APP/Contents/Info.plist"      # no 6
 ```
 
 ## Accessibility checks
@@ -139,9 +164,97 @@ XCTest could not show these in the Simulator, which remain to be tried by hand w
 
 Full Keyboard Access (§11, §15). Throwaway UI tests turned it on in the Simulator's Settings, Accessibility → Keyboards & Typing → Full Keyboard Access, and off again after. XCTest's Tab, typed 45 times on the stream and 30 times on an item's screen, moved no focus that could be seen: XCTest's `hasFocus` named no element, and neither XCTest's screenshots nor the Simulator's own, `xcrun simctl io <Simulator id> screenshot`, showed the focus ring. XCTest's keys do not drive Full Keyboard Access here, so whether it reaches every control was not seen, and the check by hand, with a hardware keyboard on the iPad or the Mac's keyboard in the Simulator, is still to be made. With it on, the key map's keys acted: after ten Tabs a digit answered the routine poll, after ten more a digit armed the protected poll the pass came to, and `?` showed the key map.
 
+## The Mac
+
+### The roster guard on hera
+
+A Mac's `roster` key is guarded by Touch ID where it has it, else by Apple Watch approval where the Mac offers it, else by the login password (C4.4); `RosterGuardChoice` makes that choice afresh each time a `roster` key is made, by what LocalAuthentication offers and what the Secure Enclave can make. A Watch paired with the Mac counts whether or not it is near: the companion policy's evaluation fails with `companionNotAvailable` whenever no paired companion is near, as when the Watch is off the wrist, so the choice takes a paired one as offered, and a Mac with none paired is offered it only when the evaluation succeeds. Touch ID enrolled is offered whatever its evaluation says at that moment, as while the lid is closed or a Touch ID keyboard sleeps: a `roster` key the Secure Enclave then cannot make under it stops the pairing with `Touch ID is unavailable: open the lid or wake the keyboard, then pair again.`, rather than fall to a weaker guard.
+
+The probe prints, for each guard in order, whether its policy is offered and whether a key with its flags was made, then whether any companion is paired with the Mac and the guard chosen. Each key it makes is CryptoKit's, kept in no keychain, never used to sign, and dropped at once, so it asks nothing. It tries the guards once each, in order, and stops at the first key made, so it makes one key at most, and a guard after the chosen one reads `made=untried`. From the repository's root:
+
+```sh
+AI_SE_TESTS=1 swift test --package-path app/AgentInboxCore --filter RosterGuardTests/rosterGuardProbe 2>&1 | grep roster-guard-probe
+```
+
+Run on hera on 2026-11-12 at 13:46 PST, on `work/mac` at 128fe3d with this section's `RosterGuard.swift` (the commit that adds this section), at no prompt:
+
+```text
+roster-guard-probe biometry policy=false made=false
+roster-guard-probe companion policy=false made=false
+roster-guard-probe user-presence policy=true made=true
+roster-guard-probe companions-paired=false
+roster-guard-probe chosen=user-presence
+```
+
+hera has no Touch ID, and no companion is paired with it for LocalAuthentication, so it offers no Apple Watch approval and its `roster` key is guarded by the login password: `roster_guard` `user-presence`. Whether John's Watch was on his wrist and unlocked was not seen, since nobody was asked during the run; with none paired, its state could not change the result. No code depends on this result. Task 13 runs the probe again just before its pairing and expects the guard it prints, which reads `companion` only once a Watch is paired with hera for approvals and a key with its flags can be made.
+
+### Signing, the sandbox and the keychain
+
+The Mac build runs in the App Sandbox with the network client alone beside it (§11): `AgentInbox/AgentInbox-mac.entitlements` holds exactly `com.apple.security.app-sandbox` and `com.apple.security.network.client`, both `true`, and `project.yml` gives it to the Mac SDK alone (`CODE_SIGN_ENTITLEMENTS[sdk=macosx*]`), so the iOS build carries no entitlements file, as before. Xcode adds `com.apple.security.get-task-allow`, which lets a debugger attach, to every build but an archive; a Mac Release build leaves it out (`CODE_SIGN_INJECT_BASE_ENTITLEMENTS[sdk=macosx*]: NO` on the Release configuration) and signs with the two alone, under the hardened runtime (`ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES`), which is what keeps a debugger out of it, while a Debug build keeps it, and its `build-for-testing` adds Xcode's own exceptions for the test runner as well. The checks, from the repository's root, with a local signature:
+
+```sh
+xcodebuild build -project app/AgentInbox.xcodeproj -scheme AgentInbox -configuration Release \
+  -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath app/build/mac-release \
+  CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=
+codesign -d --entitlements - --xml app/build/mac-release/Build/Products/Release-maccatalyst/AgentInbox.app | plutil -p -
+# "com.apple.security.app-sandbox" => true and "com.apple.security.network.client" => true, nothing else
+codesign -d -v app/build/mac-release/Build/Products/Release-maccatalyst/AgentInbox.app 2>&1 | grep -c 'flags=.*runtime'   # 1
+xcodebuild -showBuildSettings -project app/AgentInbox.xcodeproj -scheme AgentInbox \
+  -destination 'platform=iOS Simulator,name=iPhone 17,OS=26.4.1' | grep -c 'CODE_SIGN_ENTITLEMENTS = .'   # 0
+```
+
+The Mac keeps its two key blobs in the login (file-based) keychain, under its build's service (`agentinbox.keys` in Release, `agentinbox.keys.dev` in Debug, C4.6): `KeychainSecretStore(service:dataProtection: false)` sets `kSecUseDataProtectionKeychain` to `false`. So the app needs no restricted entitlement, no enforced provisioning profile and no device registration for a profile's sake, and its keys stay across rebuilds signed by the same team identity. The login keychain has no access group, and it does not honour `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, which the store still sets: it locks its items with the login session instead (C4.4). The iPhone and the iPad keep the data protection keychain. This holds only once J2 and J3 pass. If J3 shows a keychain prompt, or the items are lost after a rebuild, stop and report to the coordinator for option (i): the data protection keychain with `keychain-access-groups`.
+
+What the Mac exposes, and what limits each:
+
+- **The key blobs.** Any binary signed by the team identity under this bundle id reads both blobs from the login keychain without a prompt, which is what J3 hopes for. That includes a team-signed Debug build, which has the same identifier and signature, so the same designated requirement, and which carries `get-task-allow`: it can read the Release build's `agentinbox.keys` items. What limits it: the keys themselves never leave the Secure Enclave, so a blob is usable only on hera; the Release build runs under the hardened runtime without `get-task-allow`; and a device whose keys are in doubt is revoked at hera.
+- **A prompt that can be faked.** A process holding the `roster` blob can raise LocalAuthentication's prompt with the app's own reason, `Approve this roster change`; on a Mac whose `roster` key the login password guards, John's password typed into a look-alike prompt approves a device. What limits it: the roster marks such a device `login password`, its Approve on the iPhone asks first, and the terminal names the guard at every pairing and rekey.
+- **Positron text in sight.** A window left uncovered beside another app can be read by any process John has given Accessibility or Screen Recording, for up to 10 minutes after his last click or key press. What limits it: the idle purge, the cover in the background and under the lock, and revoking the device at hera.
+
+The team-signed build, whether Xcode embeds a profile in it and enforces it, and whether hera must be registered as one of the team's devices, are John's row J2 (Task 13); whether the keys survive a rebuild with no keychain prompt is his row J3. Neither has been run. What they would overturn: J2 decides the Release build's provisioning flags in hera's refresh (Task 14) and whether a Mac build has a profile to report; J3, failing, overturns the login keychain itself, for option (i) above, a `keychain-access-groups` entitlement beside the two here and a profile the build cannot run without, which reshapes Task 14. The builds here are signed locally (`CODE_SIGN_IDENTITY=-`) or not at all (`CODE_SIGNING_ALLOWED=NO`); no committed file names a team.
+
+The Mac's build report (C9.4) reads `ExpirationDate` from `Contents/embedded.provisionprofile` when the bundle holds no `embedded.mobileprovision`, and a build without a profile, such as every locally signed one, leaves `profile_expires=` out.
+
+### The cover, the screen lock and the idle purge
+
+On the Mac another app in front leaves the window `.inactive` and in sight, with the pane following beside it (§11): the cover and the blur lie over the window only in the background and while the screen is locked, and the app leaves the front, purging its Positron text, at those two alone (`FrontRule`; §9.4, §13.13, C1.6). After 600 s in front with no click or key press in the app, the Positron text goes too (`Platform.idlePurgeAfter`, `InboxApp.idle()`), and comes back at the next click, key press or coming to the front; nothing else stops, and hera hears nothing of it. The iPhone and the iPad keep their rules: the cover over every phase but `.active`, and no idle purge.
+
+The screen's lock is learnt from the distributed notification center, `com.apple.screenIsLocked` and `com.apple.screenIsUnlocked` (`ScreenLockObserver`), and, as the app starts, from the login session's record (`CGSessionCopyCurrentDictionary`), so that an app launched behind a locked screen stays out of the front until the unlock. The SDK declares neither function under Catalyst, so the observer looks both up at run time with `dlsym`; if the center is missing, the observer logs that once and hears nothing, a lock read at launch included, since a lock told with no unlock to follow would keep the app out of the front until its next launch: the window is then covered only in the background, and behind a locked screen the Positron text stays until the idle purge, 10 minutes after the last click or key press; if the session's record cannot be had, the log says whether the function is missing or gave no record, and the screen is taken as unlocked at launch. Out of the front, a change of network path does nothing until the app comes back (`FrontDriver`). Each scene phase the app hears is logged under the subsystem `com.newartisans.agentinbox`, category `front`, for the runbook's rows. No other notification stands in for it: `protectedDataWillBecomeUnavailable` follows the data protection class keys, not the screen lock, and may never come on a Mac.
+
+### The UI test pass
+
+`AgentInboxUITests` runs on the Mac as it does on the iPhone and the iPad, under three helpers of `MacUITests.swift`: `openLink(_:in:)` opens a link by the app under test on the Mac (`app.open`) and by the system elsewhere (`XCUIDevice.shared.system.open`), so that a link never goes to another build Launch Services names for the scheme; `openMenu()` opens a row's menu by a right-click on the Mac and by a long press elsewhere (§11); and `waitForTheKeyboard(timeout:)` waits for the on-screen keyboard on an iPhone or an iPad and, on the Mac, which shows none, for a text or search field to hold the keyboard's focus.
+
+The pass takes hera's keyboard and pointer for about 15 minutes, so it is run only in a session scheduled with John, who has enabled UI automation on hera (macOS asks once, with an administrator's password). `MacUITests` replaces John's clipboard and reads nothing of it, since a read made without his gesture may raise macOS's pasteboard prompt mid-pass: John copies anything he needs elsewhere first. `AccessibilityUITests` sets the Mac's own appearance, light then dark, and puts back the light or dark one it found; it skips when the start reads unspecified, and a Mac set to Auto comes back fixed. So before the pass record `defaults read -g AppleInterfaceStyleSwitchesAutomatically` and `defaults read -g AppleInterfaceStyle`, and put Auto back by hand after it (row L27). From the repository's root:
+
+```sh
+mkdir -p app/build/mac-ui
+xcodebuild test -project app/AgentInbox.xcodeproj -scheme AgentInbox -destination 'platform=macOS,variant=Mac Catalyst' \
+  -derivedDataPath app/build/mac-ui CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= 2>&1 | tee app/build/mac-ui/test.log
+grep -E '^mac-(contrast|size) ' app/build/mac-ui/test.log
+```
+
+Expected: `** TEST SUCCEEDED **`; every `MacUITests` test passed; `IPadUITests` and `KeyMapUITests` passed, as the Mac shows the iPad's layout; and each skip names its reason. The tests skipped on the Mac, at run time, and why:
+
+| Test | Why it skips on the Mac |
+| --- | --- |
+| `StreamUITests.testTheWindowIsCoveredWhileItsSceneIsNotActive`, `testASheetOnAPositronItemIsCoveredWhileItsSceneIsNotActive`, `testAPositronRowsMenuIsCoveredWhileItsSceneIsNotActive`; `SideUITests.testThePaneReadsAgainWhenTheAppComesBack` | The Mac has no Home button (nor Control Center over the window); `MacUITests.testAnotherAppInFrontLeavesTheInboxUncovered` holds the Mac's cover rule, and `testHidingTheAppCoversItAndShowingItUncovers` and `testThePaneReadsAgainWhenTheHiddenAppComesBack` take the background by ⌘H. |
+| `ItemUITests.testAShakeUndoesAndGoesBackToTheItem` | The Mac has no shake; `MacUITests.testZUndoesOnTheMacWithNoShake`. |
+| `ItemUITests.testAShortWindowOffersTheContextButton` | The Mac has no orientation to turn. |
+| `PairingUITests.testAPairingLinkShowsTheComparisonCode` | The Mac has no camera, so no Scan; `MacUITests` opens and pastes a pairing link there. |
+| `HistoryUITests.testMarkUnreadIsForWhatJohnMarkedReadAndGoesThroughTheFlow`, `testUndoDecisionGoesOnlyAfterTheConfirmation`, `testChatFromTheHistoryOpensTheStewardsChat`; `AccessibilityUITests.testTheSwipesWordsKeepTheirContrastInBothAppearances` | A row's swipe is touch's; on the Mac a right-click opens the row's actions (§11). `testTheAccentKeepsItsContrastInLightMode` runs, without its reading of the recommended option's swipe. |
+| `AccessibilityUITests.testLargestTextStacksThePanel` (AX5), `testFromAX3TwoOptionsStackAtFullWidth` (AX3); `KeyMapUITests.testSpaceAndShiftSpacePageTheText` (AX3), `testAPageTurnStaysWithItsItem` (AX5) | Dynamic Type's launch argument has not been tried on Catalyst; row L26 tries it once, and these run on the Mac if it takes. |
+| `AccessibilityUITests.testTheAppsButtonsAreAtLeast44PointsSquare` | The Mac draws the iPad's controls at 77 % ("Scale Interface to Match iPad"): §15's 44 pt rule is read in the iPad's points, where a 44 pt control measures about 34 pt in the Mac's. `testATapOnTheComposersCapsuleFocusesItsField` runs on the Mac. |
+
+Everywhere else `MacUITests`, `AccessibilityUITests.testTheMacsColoursKeepTheirContrastInBothAppearances` and `testTheMacsButtonSizesAreRecorded` skip: the Mac only.
+
+The Mac's contrast and control sizes (§15, MAC-16) are read in the pass. `testTheMacsColoursKeepTheirContrastInBothAppearances` measures, in light and then dark mode, the accent's words on its controls' grounds (those `testTheAccentKeepsItsContrastInLightMode` reads, the swipe aside), `Theme.secondary` on the bar above the list and on the pinned panel's glass, `Theme.deadline` on the panel's glass and `Theme.confirmed`, `✓ Recorded`, on the strip's glass, and prints each as a `mac-contrast` line. It holds each to 4.5:1 but the accent in dark mode, which is recorded only (above, "The dark-mode accent"), and it fails a pass whose bar above the list does not stand on that appearance's ground on one of its two launches, read under Select on the accent's launch and under the freshness line on the theme colours' launch, so that no light reading is recorded as a dark one. `testTheMacsButtonSizesAreRecorded` prints each named button of the app's own on the stream and on the item beside it as a `mac-size` line, beside the 44 pt rule, and asserts no size.
+
+**The pass has not been run.** Neither has the app on the Mac: what it assumes of macOS waits for the rows of "The Mac's first supervised launch" (below, in the runbook). Its run, its date, commit, destination and macOS version, the `mac-contrast` readings against 4.5:1 and the `mac-size` sizes against 44 pt are recorded here from its log, by the coordinator's session with John (Task 12, Step 3). Until then, the check of every change is the Catalyst `build-for-testing` above ("Destinations"), and the iPhone's and the iPad's measurements stand as the Simulator's (above, "Accessibility checks").
+
 ## Runbook
 
-These are Task 40's steps and the checks that no automated test and no Simulator can make: they need the development gateway on hera, John's iPhone and iPad, a hardware keyboard, or John himself. **Steps 1 and 2 were run on 2026-11-11 in the Simulator; nothing else in this section has been run.** Every pairing needs John at hera's terminal. The development gateway asks no factor (C4.6): step 1 needs only the terminal's `y` at the confirmation of the comparison code. A production pairing, from step 3.2 on and in D1 to D4, asks hera's factor (localauth: an Apple Watch approval or Touch ID) at `agent-inbox pair`, before it prints its code, and again at the terminal's confirmation of the comparison code (C6.3). The device rows need his devices in his hands, with Face ID; the iPad's keyboard rows need a hardware keyboard. Each result goes in the last column with its date; a row whose result differs from what is expected stops the rows that depend on it until John has seen it.
+These are Task 40's steps and the checks that no automated test and no Simulator can make: they need the development gateway on hera, John's iPhone and iPad, a hardware keyboard, or John himself. **Steps 1 and 2 were run on 2026-11-11 in the Simulator, and phase 2A's dialog paths on 2026-11-13 (its table says which rows); nothing else in this section has been run.** Every pairing needs John at hera's terminal. The development gateway asks no factor (C4.6): step 1 needs only the terminal's `y` at the confirmation of the comparison code. A production pairing, from step 3.2 on and in D1 to D4, asks hera's factor (localauth: an Apple Watch approval or Touch ID) at `agent-inbox pair`, before it prints its code, and again at the terminal's confirmation of the comparison code (C6.3). The device rows need his devices in his hands, with Face ID; the iPad's keyboard rows need a hardware keyboard. Each result goes in the last column with its date; a row whose result differs from what is expected stops the rows that depend on it until John has seen it.
 
 ### Task 40's steps
 
@@ -153,6 +266,28 @@ These are Task 40's steps and the checks that no automated test and no Simulator
 | 3.2 | Secure Enclave keys under the personal team: pair with the production gateway | John's iPhone; hera's factor at `agent-inbox pair` and at the confirmation | the pairing succeeds, and This device shows `Secure Enclave` | |
 | 3.3 | The profile's expiry | John's iPhone; hera's terminal | `This build expires in {n} days` agrees with `security cms -D -i` on the installed build's `embedded.mobileprovision` | |
 | 3.4 | Home detection | John's iPhone, at home and away | the Local Network prompt appeared at pairing; on the home Wi-Fi `Listener: LAN`, and with Wi-Fi off and the tunnel up `Listener: WireGuard` | |
+
+### Phase 2A's dialog run
+
+The dialog paths of phase 2A (the app plan's Task 13), run on 2026-11-13 by the coordinator's session: the app at b91a1b2 in the iPhone 17 Pro Max (26.4) Simulator, paired with the development gateway on `127.0.0.1:7444` (the comparison code `907 657` on both sides), whose approved router copy was the director's 565da63 (R1, R2, R6, R8 with No, then chat) and whose fixture fleet ran under `dev-fleet run`. It was driven by a throwaway UI test, as Task 40's steps were. Rows 8, 11 and 13 were not run, and say why; they stay open.
+
+| # | Path | Needs | Expected | Result (date) |
+| --- | --- | --- | --- | --- |
+| 1 | Health | the paired Simulator | `Capabilities` reads `R1 R2 R6 R8` (or what the approved copy carries) | 2026-11-13: as expected, `R1 R2 R6 R8`. |
+| 2 | Reply on `dev-menu`'s card | the same | `Replied · dev-menu` with Undo, then `✓ Recorded`; the text in the pane's field; the item in the history as `Answered (text)` | 2026-11-13: as expected. The pane read `⏺ Using Strict, with the audit log on for the evaluation.` after the reply `Strict, with the audit log on`. |
+| 3 | Reply, Undo inside the hold | the same | back on the item; Reply reopens with the text; nothing reaches the pane | 2026-11-13, with the hold at 3 s: as expected. The gateway's hold read cancelled and the pane's menu was untouched. |
+| 4 | Chat about this on a `dev-menu` card opened again by `dev-fleet menu` | the same | `Chat · dev-menu` with Undo; the chat opens; after the hold the menu closes, the chat shows the question, then the session's next turn | 2026-11-13: as expected on the fleet's first menu. On a menu opened again it failed in the first run: the question joined and no follow-up did, because `dev-fleet menu` wrote the new call with no request before it and the router copy's continuation found no turn to follow (a defect of the development fleet, not of the app or the gateway's dialog; fixed in the gateway as 9612443 with an end-to-end test). Run again the same day against the fixed fleet: as expected, the question and `What would you like to clarify about the policy?` joined the chat. |
+| 5 | `dev-permission`: Yes | the same | `Answered 1 · dev-permission`, then `✓ Recorded`; the dialog's row 2 never chosen | 2026-11-13: as expected. The pane read `⏺ The fixture tests pass.`; the pane's always-allow tripwire file was absent. On touch the option's tap sends the answer under its hold with Undo; the keyboard's Y then Return is row 13's. |
+| 6 | `dev-permission`: No, then chat with `Run only the fast tests.` | the same | `No, then chat · dev-permission` with Undo; the chat shows the question and the command, John's text, then the reply; `Answered 3, then chat` in the history | 2026-11-13: as expected. The pane read `⏺ Understood: Run only the fast tests.` |
+| 7 | `dev-prose`'s question | the same | a chat whose last agent message is the question in bold; a message sent shows `Sent; no reply matched yet`, then the reply joins | 2026-11-13: as expected. The pane's prompt took `Append speed matters more here.` and the reply joined the chat. |
+| 8 | A message to a Claude session at work | a fixture session that can be set working | `Queued; the session is working`, then the reply | Not run: the phase 2A fleet has no way to set a session working (`dev-fleet set` comes with the dashboard's fleet). |
+| 9 | Chat with the session on `dev-menu` while its menu is open, then a message | the paired Simulator | `Not sent: a menu or a draft is open in the session`, with Send again | 2026-11-13: as expected. |
+| 10 | Answer that menu, then Send again on row 9's message | the same | `Message to dev-menu` with Undo; after the hold `Sent; no reply matched yet`, then the reply; the old message no longer offers Send again | 2026-11-13: the message went and the reply joined (`Noted. The evaluation runs with the policy you chose.`); the old message read Not sent with no Send again. The strip's `Message to dev-menu` was not captured by the driver. |
+| 11 | Chat with the session from an item's ⋯ menu | the same | an empty chat with Next; back sends nothing (the gateway's log shows no `done`) | Not run as written: every fixture session's chat already held messages by then. The entry point itself was used in row 9. |
+| 12 | The same paths with the gateway unreachable | the same, the development gateway stopped | `Not sent · Send` in the sheet, the text kept; nothing in the outbox (`Not sent (n) · Review` never shows for them) | 2026-11-13: as expected. The freshness line read `Offline · last synced 04:50 · 1 to check`. |
+| 13 | Rows 2, 5 and 6 on the iPad with the hardware keyboard (R, C, Y, Return, ⌘Return, Esc) | John's iPad and its keyboard | as on the iPhone | Not run: the Simulator delivers neither Return nor Escape to the app, and a second device needs approval on the first. It is one of the device rows below. |
+
+Seen in the run and worth knowing: after `dev-fleet reset` the gateway's own store still holds the old fleet's cards, so the app shows them (an old question pinned in a chat, an old steward's item reading `Uncertain: check the session`) until each is settled; the gateway's README says how to start with a new store.
 
 ### Further checks on the devices
 
@@ -198,3 +333,37 @@ These are Task 40's steps and the checks that no automated test and no Simulator
 | D37 | The iPhone in landscape on an item with a long panel | John's iPhone | the Context button shows | |
 | D38 | The dark-mode accent and the red destructive labels | John | his choice among "The dark-mode accent"'s ways; the build keeps the system's tint until then | |
 | D39 | A chat's own window: Open in New Window from a chat's ⋯, then Done for now in that window, again after many launches of the app | John's iPad | the window closes each time, and the stream's window shows; in the Simulator, told to close, it sometimes stays open; `IPadUITests.testAChatOpensInAWindowOfItsOwn` fails so in full iPad runs, its cause not found | |
+
+### The Mac's first supervised launch
+
+Nobody has run the Mac app. Each row below is something the code, this README or the plan assumes of macOS and Mac Catalyst that only a launch on hera can show, checked in the coordinator's session with John before the Mac is used against production (Task 13, with the UI test pass above). The Debug build pairs with the development gateway; open each link by the build meant (`open -a '<the build's app>' '<link>'`), since both builds share the scheme (C6.1). Presence and the front are read in the development gateway's log, and the app's phases with `log stream --level info --predicate 'subsystem == "com.newartisans.agentinbox" AND category == "front"'`. A row whose result differs from what is expected stops the rows that depend on it, and goes to the coordinator with what it overturns.
+
+| # | Check | Expected | If not, what it overturns | Result (date) |
+| --- | --- | --- | --- | --- |
+| L1 | Before any Mac pairs: John's iPhone, and his iPad, refreshed to the merged build | the iPhone's roster shows a Mac's `macos` and its guard's word, and Approve on a login-password Mac asks `Its roster key is guarded by the login password only.` first | an iPhone on an earlier build shows neither and approves a login-password Mac unasked: refresh it before the Mac pairs | |
+| L2 | hera's guard: "Use Apple Watch to unlock apps" in System Settings, then the probe ("The roster guard on hera") | with it on and a Watch paired for approvals, `chosen=companion`; with it off, `chosen=user-presence`, the login password, as on 2026-11-12 | the guard the Mac declares at pairing; the same setting gives hera's gateway its factor | |
+| L3 | Scene phases, read in the `front` log, for: another app frontmost, ⌘H, minimise to the Dock, closing the last window, Mission Control, a Spaces switch, display sleep, system sleep, fast user switching, the screen saver | another app frontmost gives `inactive` and no cover; ⌘H and minimise give `background`, the cover and `{"foreground":false,"touched_at":null}`; each of the others recorded as seen | `FrontRule`'s desktop rule reads `.inactive` as in front and `.background` as out: a phase Catalyst gives otherwise moves the cover and the purge with it | |
+| L4 | The screen lock, signed and sandboxed: lock and unlock hera's screen with a Positron item showing, once more with its Reply sheet open and a word typed, and once by fast user switching | the cover shows, the Positron text goes, `foreground:false` reaches the gateway; after the unlock the app comes back and syncs, and the Reply sheet is closed, its field empty when opened again; the lock's order against the phase recorded | the lock is not heard (the `front` log says the center is missing, or nothing arrives): the window is covered only in the background, and the idle purge alone bounds the text | |
+| L5 | A launch behind a locked screen: with hera's screen locked, `open -a '<the Debug app>' 'agentinbox://stream'` over ssh | no `foreground:true` and no Positron fetch in the gateway's log until the unlock | the `front` log names what is missing, a line each. `CGSessionCopyCurrentDictionary is missing` or `gave no session record`: the launch's lock cannot be read in the sandbox, and the app comes to the front behind the lock until a lock is heard. `CFNotificationCenterGetDistributedCenter is missing`: no lock or unlock is heard, so the launch's lock is not told either, which would keep the app out of the front until its next launch; behind a locked screen the text then goes only at the idle purge, 10 minutes after the last click or key press, and in the background | |
+| L6 | Key presence, each key at least 10 s after the last key or click, since presence is posted at most once every 10 s: J (a menu bar key); ↓, which matches no menu command; Return on the stream's selected row, which opens it; a letter typed into a chat's composer; one into a steward's reply condition; and one into a Reply sheet's field | each shows in the gateway's log as its own `POST /v1/presence`, with a `touched_at` after the key before it | a key that reports nothing reaches none of `KeyActivity`'s paths: fix the path in code (as `allowedPressTypes` on the recognizer, or a responder that sees it), not the row | |
+| L7 | Each key acts once: a digit on a routine poll; bare letters, digits and Space typed into the composer, the search and the reply condition; ⌘F; ⌘Z outside a field | the digit answers one item (count the gateway's answers); the fields keep what is typed; ⌘F opens the app's search, not Edit > Find; ⌘Z undoes the last write | the menu bar's bare keys and the key catcher both acting, or a field losing its keys, reopens §11's key routing | |
+| L8 | The menu bar | Go and Item; no Format, no Help (`MacMenus`) | the delegate's `buildMenu` is not reached under SwiftUI: report, and `testADebugLaunchPassesTheWindowOverridesCheckAndShowsTheMenus` fails | |
+| L9 | A Debug launch | no assertion from `WindowOverrides.check()` (expected by the macabi probe) | Catalyst's UIWindow holds its own press or motion method: stop, and report the selector (§11's key routing) | |
+| L10 | Window sizes: the stream window's first size; narrow it to its least, then widen it; a chat's window to its least | 1280 by 820 pt at first; no narrower than 375 by 500 pt (a chat's 375 by 400); below about 850 pt the stream alone, the phone's stack, with no sidebar beside it, usable at 375 pt; wider, the three columns again | the stack does not show at a narrow width: the width class override is not reaching the split (`SplitColumns`); if Catalyst compacts the class itself, the override is redundant and stays harmless | |
+| L11 | Links: one opened while the app runs; one that launches it, also with windows restored; `open` without `-a` with both builds registered | each reaches the one stream window, opening the item it names; a launch opens one window; which build `open` alone picks is recorded | a second window, or a link lost: C6.1's one stream window does not hold on the Mac | |
+| L12 | Snapshots: quit with a Positron item shown and relaunch; then, with one shown, minimise the window and hide the app | no Positron text drawn before the app is in front; no `window_*.data` holding it under the container's `Saved Application State`; the Dock tile and App Exposé show no Positron text | text in a snapshot: cover the scene before it deactivates, or amend design §9.4, which says the Mac keeps no such snapshot | |
+| L13 | The cover's own window (`SceneCover`) through a lock, a minimise and their undoing | it covers its window, is not a window of its own in the Window menu, and leaves no stray window | a stray or uncovered window: the cover needs another form on the Mac | |
+| L14 | Pasting a pairing link: copied in Terminal; copied as a URL alone, as from Messages; by the Paste button, Edit > Paste and ⌘V | Paste reads `Paste` and is enabled each time; all three show `Confirm on hera: NNN NNN` | Paste disabled for a URL-only copy, or ⌘V doing nothing: the pairing screen's paste paths need another form | |
+| L15 | The Mac's name: the pair body's `name` in the gateway's log; the iPhone's roster row; the Revoke question; Health's This device; a stranger alarm raised on the Mac | the host's name without its domain, `hera`, read by `gethostname()` in the sandbox; `Revoke hera?`; never `iPad` | `iPad` or an empty name: the sandbox hides the host's name, and the Mac enrols as `Mac` | |
+| L16 | The prompts at pairing: the Local Network prompt (J6; loopback asks none); the notification prompt right after pairing, for the Dock badge alone | Local Network allowed; notifications allowed; the Dock tile's badge counts as the iPhone's icon does (§9.8) | a prompt that ends the pairing, or no badge | |
+| L17 | The keychain at the first pairing, from the sandbox | both items in the login keychain under `agentinbox.keys.dev`, with no prompt; an ad hoc rebuild's prompt is not J3's answer; Debug and Release opening the shared container in turn raise no prompt | a refused write or a prompt each launch: J3's question comes early | |
+| L18 | J2: a team-signed build; whether a profile is embedded and enforced, and whether hera must be registered as the team's device | recorded | Task 14's provisioning flags, and whether a Mac build has a profile to report (C9.4) | |
+| L19 | J3: the keys survive a team-signed rebuild, with no keychain prompt | This device's fingerprints unchanged, and the app syncs without pairing again | the login keychain itself: option (i), the data protection keychain with `keychain-access-groups` and a profile, which reshapes Task 14 | |
+| L20 | The store across a lock: lock, toggle Wi-Fi, wait, unlock | no request in the gateway's log while locked; after the unlock the store opens, syncs and writes under `FileProtectionType.complete` | a store that cannot be read after an unlock, or requests while locked | |
+| L21 | App Nap: the window occluded, the app behind others, for more than 10 minutes with a Positron item showing; and once in front and untouched for as long, with the item's Reply sheet open and a word typed | the item withheld on return, before any click, the purge near 600 s; the Reply sheet closed by itself, its field empty when opened again | a napped tick keeps the text longer: the purge needs a timer App Nap does not hold back | |
+| L22 | Touch ID out of reach, on a Mac with Touch ID (hera has none): pair with the lid closed or the Touch ID keyboard asleep | the key made under Touch ID, or `Touch ID is unavailable: open the lid or wake the keyboard, then pair again.`; never a weaker guard | a weaker guard declared: `RosterGuardChoice` misreads LocalAuthentication there | |
+| L23 | A rekey under a weaker guard (turn Apple Watch unlock off on a Watch-guarded Mac, then re-pair) | beside the code, `The new roster key is guarded by the login password, no longer by Apple Watch approval.` and the link's gateway line; the terminal asks `Confirm on hera (macos, roster key: login password, was Apple Watch): …` | the change of guard approved unseen | |
+| L24 | `Apple Watch changed: re-pair to approve or revoke devices` on a Watch-guarded Mac after pairing another Watch | the line, and Approve, Revoke and Clear send nothing until a re-pairing | a roster act signed by the new Watch | |
+| L25 | XCUITest on Catalyst: the `hasFocus` predicate, `swipeUp` scrolling a list, `rightClick` opening a row's menu, `app.windows.count` with the cover's window, `XCUIDevice.appearance` read and restored, no pasteboard prompt | each as the UI test pass assumes | the tests that rest on it prove less: record which | |
+| L26 | Dynamic Type's launch argument, tried once on Catalyst with AX3; the `mac-size` lines | recorded; if the text grows, the four Dynamic Type tests may run on the Mac | the skips stay, with the reason recorded | |
+| L27 | After the pass: hera's appearance and clipboard | Auto, if it was, put back by hand from the values recorded before; the clipboard as John left it before the pass | | |

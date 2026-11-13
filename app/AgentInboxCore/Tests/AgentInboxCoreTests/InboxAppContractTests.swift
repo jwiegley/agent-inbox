@@ -576,6 +576,55 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try opened.outbox.all().isEmpty && model.draft == "Migrate it." && model.line == Lines.notSentSend)
     }
 
+    /// Round FR, FR1 (C1.6, C3.4), through the app: a message that waits in the outbox for a chat that turns Positron is
+    /// never sent. The sync that brings the chat's Positron snapshot takes it out of the outbox, and its text goes back
+    /// into the chat's open composer with `Not sent · Send`, in memory only, the strip saying so; with no screen of the
+    /// chat open the flow keeps it for the composer until the chat opens, or until the app's next purge of Positron text.
+    @Test func aQueuedMessageOfAChatThatTurnsPositronGoesBackToItsComposerAndIsNeverSent() async throws {
+        let chat = item(8), session = String(chat.id.dropFirst("chat:".count)), path = "/v1/chats/\(chat.id)/messages"
+        func keep(_ app: InboxApp) throws {
+            try app.outbox.enqueueMessage(
+                chat: chat, messageId: Ids.newUUID(), text: "Migrate it.", givenAt: WireTime(date: t0 - 5), holdMs: 3000)
+        }
+        func turned() -> FakeGateway {
+            let f = fake()
+            f.catalogLists(session: session, title: "ingest-worker-3", positron: true)
+            return f
+        }
+        func nothingStoredOrSent(_ app: InboxApp, _ f: FakeGateway) throws -> Bool {
+            try app.outbox.all().isEmpty && app.store.draft(chatId: chat.id) == nil
+                && app.store.item(id: chat.id)?.positron == true && requests(f, to: path).allSatisfy { $0.method != "POST" }
+        }
+        let f = turned()
+        let opened = try await launched(platform(f), prepare: keep)
+        let model = try #require(opened.chatModel(for: chat))
+        await opened.foreground()
+        try await until { model.draft == "Migrate it." }
+        #expect(model.line == Lines.notSentSend && model.navigationTitle == Lines.positronItem)
+        #expect(opened.flow?.strip?.text == Lines.notSentSend && opened.flow?.strip?.undoable == false)
+        #expect(try nothingStoredOrSent(opened, f))
+
+        let g = turned()
+        let closed = try await launched(platform(g), prepare: keep)
+        await closed.foreground()
+        try await until { closed.flow?.strip?.text == Lines.notSentSend }
+        #expect(try nothingStoredOrSent(closed, g))
+        let late = try #require(closed.chatModel(for: chat))
+        await late.load()
+        #expect(late.draft == "Migrate it." && late.line == Lines.notSentSend)
+        #expect(try nothingStoredOrSent(closed, g))
+
+        let h = turned()
+        let purged = try await launched(platform(h), prepare: keep)
+        await purged.foreground()
+        try await until { purged.flow?.strip?.text == Lines.notSentSend }
+        await purged.background()
+        let gone = try #require(purged.chatModel(for: chat))
+        await gone.load()
+        #expect(gone.draft == "" && gone.line == nil)
+        #expect(try nothingStoredOrSent(purged, h))
+    }
+
     /// An answer John undid before its call was lost waits for a sync: one served a minute after the request began that shows
     /// the item without the answer ends it, and one served sooner keeps it, since hera may not have taken the request yet. The
     /// app gives the flow the `server_time` of the sync page that reaches hera's head with the stored item (ruling on Task

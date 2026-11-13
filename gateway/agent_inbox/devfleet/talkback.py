@@ -1,0 +1,141 @@
+"""The fixture fleet's talking back (Task 11; the coordinator's ruling 9 of phase 2): what a fixture session says and
+does once John writes to it, kept where agent-deck's stand-in (`fake_cli`) answers from, so that the development
+gateway reads the session as agent-deck and the copy's transcript reader would read a real one.
+
+- Each session's live state, `<state>/fleet/live/<id>.json`: its `status`, `substate`, `last_activity_at` and last
+  `response`, each merged over its row of fleet.json, which stays as `fleet.write_fleet` wrote it. `live_substate` is
+  the one reading of the session's substate now. With them, the `form` in which the session's menu or dialog was
+  last opened again (`fleet.rearm_menu`), null for its own, which no row shows and `fleet.up` starts a lacking pane
+  by.
+- Its transcript's records, as Claude writes them: a human prompt, and the assistant's turn that answers it.
+- The scripted replies of the fixture sessions that are not the steward, whose answers are `fixture_steward`'s.
+
+It uses the standard library alone, since the pane programs import it as a script (`panes`)."""
+import json
+import os
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+LIVE = Path("fleet") / "live"  # under the state directory
+LIVE_KEYS = ("status", "substate", "last_activity_at", "response", "form")
+
+# Each fixture session's replies, by its title, in the order a session gives them, going round once all are given.
+# dev-prose's second ends with a question, so that the app offers its chips.
+SCRIPTED: dict[str, tuple[str, ...]] = {
+    "dev-prose": (
+        "Append speed it is: the buffered path stays, and a clean stop flushes it, so only a crash can lose a record.",
+        "The flush on stop is in. Should the buffer also flush every five seconds, or only on stop?",
+        "Done: the fixture store's append path is settled.",
+    ),
+    "dev-menu": (
+        "Noted. The evaluation runs with the policy you chose.",
+        "The lanes are evaluated; nothing was skipped.",
+    ),
+}
+_ANY = ("Noted.",)  # the replies of a fixture session that SCRIPTED does not name
+
+
+def replace_text(path: Path, text: str) -> None:
+    """Make `text` the file at `path`, mode 0600: written whole beside it, then renamed over it, so that a reader finds
+    the old file or the new one and never a part."""
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
+def _live(state: Path, session_id: str) -> Path:
+    if not session_id or "/" in session_id or session_id.startswith("."):
+        raise ValueError(f"not a session id: {session_id!r}")
+    return state / LIVE / f"{session_id}.json"
+
+
+def read_live(state: Path, session_id: str) -> dict:
+    """The session's live state; `{}` while nothing has written one."""
+    try:
+        return json.loads(_live(state, session_id).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def write_live(state: Path, session_id: str, **fields) -> None:
+    """`fields`, each of LIVE_KEYS, merged into the session's live state, which is written whole by temp file and
+    rename, mode 0600, into `<state>/fleet/live`, which `fleet.write_fleet` makes."""
+    unknown = set(fields) - set(LIVE_KEYS)
+    if unknown:
+        raise ValueError(f"not a live key: {', '.join(sorted(unknown))}")
+    replace_text(_live(state, session_id), json.dumps({**read_live(state, session_id), **fields}))
+
+
+def live_substate(state: Path, session_id: str, row: dict) -> str:
+    """The session's substate now: its live state's, else that of its row in fleet.json, so that a session whose pane
+    has written no live state yet reads its static one."""
+    return read_live(state, session_id).get("substate") or row["substate"]
+
+
+def append(transcript: Path, records: list[dict]) -> None:
+    """`records` appended to the transcript, one JSON line each, in one write."""
+    with transcript.open("a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(record) + "\n" for record in records))
+
+
+def last_uuid(transcript: Path) -> str | None:
+    """The `uuid` of the transcript's last record that has one, the parent of the next; None when there is none."""
+    try:
+        lines = transcript.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return None
+    for line in reversed(lines):
+        if line.strip() and isinstance(record := json.loads(line), dict) and record.get("uuid"):
+            return record["uuid"]
+    return None
+
+
+def _timestamp(now: float) -> str:
+    """Claude's record time: UTC, whole milliseconds, then Z (the gateway's `clock.ts`)."""
+    ms = round(now * 1000)
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(ms // 1000)) + f".{ms % 1000:03d}Z"
+
+
+def _record(kind: str, message: dict, parent: str | None, session_uuid: str, now: float) -> dict:
+    return {"type": kind, "uuid": str(uuid.uuid4()), "parentUuid": parent, "sessionId": session_uuid,
+            "isSidechain": False, "timestamp": _timestamp(now), "message": message}
+
+
+def user_record(text: str | list, *, parent: str, session_uuid: str, now: float) -> dict:
+    """A user record: a human prompt when `text` is a string, else its content blocks, such as a tool_result."""
+    return _record("user", {"role": "user", "content": text}, parent, session_uuid, now)
+
+
+def assistant_record(content: list, *, parent: str, session_uuid: str, now: float, stop: str = "end_turn") -> dict:
+    """An assistant record of one message, its own `msg_` id, whose `stop` ends the turn (`end_turn`) or waits on a
+    tool (`tool_use`)."""
+    message = {"role": "assistant", "id": "msg_" + uuid.uuid4().hex, "type": "message", "content": content,
+               "stop_reason": stop}
+    return _record("assistant", message, parent, session_uuid, now)
+
+
+def scripted_reply(title: str, n: int) -> str:
+    """The fixture session `title`'s reply to the `n`th message sent to it, counted from 0."""
+    replies = SCRIPTED.get(title, _ANY)
+    return replies[n % len(replies)]
+
+
+def replies_given(transcript: Path, title: str) -> int:
+    """How many of `title`'s scripted replies its transcript holds: the `n` of its next."""
+    replies = set(SCRIPTED.get(title, _ANY))
+    given = 0
+    for line in transcript.read_text(encoding="utf-8").splitlines():
+        record = json.loads(line) if line.strip() else {}
+        content = (record.get("message") or {}).get("content") if record.get("type") == "assistant" else None
+        if isinstance(content, list) and any(block.get("type") == "text" and block.get("text") in replies
+                                             for block in content if isinstance(block, dict)):
+            given += 1
+    return given

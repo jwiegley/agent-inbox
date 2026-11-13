@@ -18,6 +18,10 @@ def add(ctx, item_id, kind, **kw):
 def post(c, d, path, payload):
     return signed(c, "POST", path, body=json.dumps(payload).encode(), keyid=d + ".sig", scalar=1, created=NOW)
 
+def chat_by(via):
+    """An item's escapes whose Chat is enabled by `via`, as a shaper gives it (C1.2), and no other escape."""
+    return {"reply": None, "chat": {"enabled": True, "via": via, "reason": None}, "more": None, "drop": None}
+
 def test_read_noise_and_return(tmp_path, capsys):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     add(ctx, "qna:000000000001", "poll"); add(ctx, "page:" + "4" * 32, "notice"); add(ctx, "chat:0a1b2c3d-1794000000", "chat")
@@ -43,18 +47,18 @@ def test_read_noise_and_return(tmp_path, capsys):
 
 def test_reply_and_chat(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    add(ctx, "qna:000000000001", "poll")
-    add(ctx, "stq:nix-steward:nix-4", "poll", asker={"session_id": "5e6f7a8b-1794003600", "title": "nix-steward", "tool": "claude",
-        "host": "hera", "group": "conductor", "conductor": "nix-steward", "steward": "nix-steward", "topic": "nix-config"})
+    # Task 5b: an ordinary session's item opens its session's chat by the direct route (C3.3; the ruling 1 of phase 2A)
+    add(ctx, "qna:000000000001", "poll", escapes=chat_by("conductor"),
+        asker={**blank_item("qna:000000000001", "poll", "menu")["asker"], "session_id": "0a1b2c3d-1794000000"})
+    add(ctx, "stq:nix-steward:nix-4", "poll", escapes=chat_by("conductor"), asker={"session_id": "5e6f7a8b-1794003600",
+        "title": "nix-steward", "tool": "claude", "host": "hera", "group": "conductor", "conductor": "nix-steward",
+        "steward": "nix-steward", "topic": "nix-config"})
     async def go():
         async with client_for(build_app(ctx)) as c:
-            r = await post(c, d, "/v1/items/qna:000000000001/reply", {"message_id": "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d",
-                           "text": "Use file (2).", "display_digest": "0" * 64, "hold_ms": 3000})
-            assert (r.status, (await r.json())["error"]["code"]) == (422, "not_answerable")
             r = await post(c, d, "/v1/items/stq:nix-steward:nix-4/chat", {})
             assert (r.status, await r.json()) == (200, {"chat_id": "chat:5e6f7a8b-1794003600", "created": True})
             r = await post(c, d, "/v1/items/qna:000000000001/chat", {})
-            assert (await r.json())["error"]["code"] == "chat_unavailable"
+            assert (r.status, await r.json()) == (200, {"chat_id": "chat:0a1b2c3d-1794000000", "created": True})
     run(go())
 
 
@@ -330,6 +334,25 @@ def test_an_item_back_once_keeps_its_mark_through_an_unread_so_it_comes_back_no_
     item = get_item(ctx.db, QNA)
     assert (item["state"], item["marks"]["returned"], return_at(ctx.db, QNA)) == ("marked_read", True, None)
 
+def test_a_missed_menu_read_then_unread_has_reply_and_chat_present_and_disabled_again(tmp_path):
+    # the review of Task 3, I1: Mark read gives the menu its listed session's chat, unheld; back by Mark unread, no tick
+    # re-shapes an open missed menu, so reopen gives it its own escapes again
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    off = {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+    menu = "menu:0a1b2c3d-1794000000"
+    add(ctx, menu, "poll", asker={**blank_item(menu, "poll", "menu")["asker"], "session_id": "0a1b2c3d-1794000000"},
+        escapes={"reply": off, "chat": off, "more": None, "drop": None})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await read(c, d, menu)
+            await ctx.holds.tick(NOW + 3)
+            assert get_item(ctx.db, menu)["escapes"]["chat"]["via"] == "conductor"
+            await unread(c, d, menu)
+            await ctx.holds.tick(NOW + 3)
+    run(go())
+    item = get_item(ctx.db, menu)
+    assert (item["state"], item["escapes"]) == ("open", {"reply": off, "chat": off, "more": None, "drop": None})
+
 def test_unread_applies_only_to_a_marked_read_item(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     add(ctx, QNA, "poll")
@@ -471,19 +494,25 @@ def test_each_read_and_each_refusal_is_recorded_with_the_requests_signature(tmp_
     (place,) = [r for r in records(ctx, "hold-place") if r["hold_op"] == "read"]
     assert place["keyid"] == d + ".sig"
 
-# Reply.
+# Reply. Amended for Task 9 of the dialog plan: a Reply takes the item's checks before its text's (C3.3), so that a
+# steward question, whose `escapes.reply` is via `steward-condition`, is `use_answer_bar` whatever the text, its
+# condition travelling on the answer call (CC-19), and an item whose Reply is not enabled is `not_answerable`; the
+# Reply's own checks and its applier are tests/test_reply.py's.
+
+STEWARD_REPLY = {"reply": {"enabled": True, "via": "steward-condition", "reason": None}, "chat": None, "more": None,
+                 "drop": None}
 
 @pytest.mark.parametrize("text", ["nix-4 a", "Thanks.\nnix-4 B only if CI passes", "digest", "rate D-3 noise",
                                   "nix-4\u200b more",
                                   # the coordinator's ruling on Task 35c (in 40d): read past a leading mark
                                   "- nix-4 a", "> nix-4 a", "**nix-4 a**", "1. nix-4 A"])
-def test_a_reply_with_a_line_in_the_stewards_answer_grammar_is_use_the_answer_bar(tmp_path, text):
+def test_a_reply_to_a_steward_question_is_use_the_answer_bar(tmp_path, text):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    add(ctx, QNA, "poll"); add(ctx, STQ, "poll")
+    add(ctx, QNA, "poll"); add(ctx, STQ, "poll", escapes=STEWARD_REPLY)
     async def go():
         async with client_for(build_app(ctx)) as c:
             return [await refusal(await reply(c, d, item_id, text)) for item_id in (STQ, QNA)]
-    assert run(go()) == [(422, "use_answer_bar")] * 2
+    assert run(go()) == [(422, "use_answer_bar"), (422, "not_answerable")]
     assert hold_states(ctx) == []
 
 @pytest.mark.parametrize("kw,status,code", [
@@ -492,11 +521,12 @@ def test_a_reply_with_a_line_in_the_stewards_answer_grammar_is_use_the_answer_ba
     ({"text": 7}, 400, "malformed"),
     ({"display_digest": "x" * 64}, 400, "malformed"),
     ({"hold_ms": 10001}, 422, "invalid_hold"),
-    ({"text": " \n\t"}, 422, "empty_text"),
-    ({"text": "x" * 4001}, 422, "text_too_long"),
-    ({"text": "\t" * 16001}, 422, "text_too_long"),  # past four times the limit as typed: refused before sanitizing
+    # amended for Task 9 of the dialog plan: an item whose Reply is not enabled refuses before the text is read (C3.3)
+    ({"text": " \n\t"}, 422, "not_answerable"),
+    ({"text": "x" * 4001}, 422, "not_answerable"),
+    ({"text": "\t" * 16001}, 422, "not_answerable"),
     ({"text": "x" * 70000}, 413, "too_large"),  # past the 64 KiB of a body from the app, before authentication
-    ({"text": "pause"}, 422, "not_answerable"),  # a control is no answer, and a reply has no text path yet
+    ({"text": "pause"}, 422, "not_answerable"),  # a control is no answer
     ({"text": "x" * 4000}, 422, "not_answerable")])
 def test_reply_refusals(tmp_path, kw, status, code):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
@@ -528,7 +558,7 @@ def test_a_reply_to_an_item_held_or_decided_names_the_winner_and_the_switches_co
 
 def test_a_steward_questions_chat_is_its_stewards_conductor_chat_made_once(tmp_path):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    add(ctx, STQ, "poll")
+    add(ctx, STQ, "poll", escapes=chat_by("conductor"))
     async def go():
         async with client_for(build_app(ctx)) as c:
             first = await (await post(c, d, f"/v1/items/{STQ}/chat", {})).json()
@@ -545,13 +575,15 @@ def test_a_steward_questions_chat_is_its_stewards_conductor_chat_made_once(tmp_p
         ("accepted", STQ, STEWARD_CHAT, True), ("accepted", STQ, STEWARD_CHAT, False)]
 
 def test_an_item_whose_session_has_a_discussion_chat_opens_that_chat(tmp_path):
-    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    # Task 5b: the session's chat as `POST /v1/chats` opens it, the stored one while the catalog lists the session
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
     chat = blank_item(CHAT, "chat", "discussion")
     chat.update(since="2026-11-07T22:08:10.000Z", stream="rest")
     chat["chat"] = {"session_id": "0a1b2c3d-1794000000", "route": "pane", "binding": None, "turn": "john",
                     "parked": False, "live_line": None, "quick_replies": [], "last_agent_at": None}
     put_item(ctx.db, chat, float(NOW), ctx.tag_key)
-    add(ctx, QNA, "poll", asker={**blank_item(QNA, "poll", "menu")["asker"], "session_id": "0a1b2c3d-1794000000"})
+    add(ctx, QNA, "poll", escapes=chat_by("discussion"),
+        asker={**blank_item(QNA, "poll", "menu")["asker"], "session_id": "0a1b2c3d-1794000000"})
     async def go():
         async with client_for(build_app(ctx)) as c:
             r = await post(c, d, f"/v1/items/{QNA}/chat", {})
@@ -559,9 +591,10 @@ def test_an_item_whose_session_has_a_discussion_chat_opens_that_chat(tmp_path):
     assert run(go()) == (200, {"chat_id": CHAT, "created": False})
 
 def test_a_conductor_chat_is_no_discussion_chat_for_another_item_of_its_session(tmp_path):
-    # C3.3: only a steward question opens its steward's chat; a notice from the steward's own session opens none
+    # C3.3: a steward question opens its steward's chat; a notice from the steward's own session, which offers no Chat
+    # (Task 5b: `escapes.chat` null), opens none
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
-    add(ctx, STQ, "poll")
+    add(ctx, STQ, "poll", escapes=chat_by("conductor"))
     add(ctx, PAGE, "notice", asker={**blank_item(PAGE, "notice", "page")["asker"], "session_id": "5e6f7a8b-1794003600"})
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -570,9 +603,10 @@ def test_a_conductor_chat_is_no_discussion_chat_for_another_item_of_its_session(
     assert run(go()) == (422, "chat_unavailable")
 
 def test_chat_on_an_item_with_no_chat_to_open_is_unavailable(tmp_path):
-    ctx = make_ctx(tmp_path); d = enrol(ctx)  # no catalog: no steward's session is known
-    add(ctx, STQ, "poll"); add(ctx, PAGE, "notice", asker={**blank_item(PAGE, "notice", "page")["asker"],
-                                                           "session_id": "0a1b2c3d-1794000000"})
+    ctx = make_ctx(tmp_path); d = enrol(ctx)  # no catalog: no steward's session is known, and no session is listed
+    add(ctx, STQ, "poll", escapes=chat_by("conductor"))
+    add(ctx, PAGE, "notice", escapes=chat_by("conductor"), asker={**blank_item(PAGE, "notice", "page")["asker"],
+                                                                  "session_id": "0a1b2c3d-1794000000"})
     async def go():
         async with client_for(build_app(ctx)) as c:
             return [await refusal(await post(c, d, f"/v1/items/{item_id}/chat", {}))

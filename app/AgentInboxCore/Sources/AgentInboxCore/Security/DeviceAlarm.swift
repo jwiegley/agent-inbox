@@ -64,10 +64,10 @@ public struct DeviceAlarm: Codable, Equatable, Identifiable, Sendable {
     /// Face ID's enrolment changed since pairing, so the `roster` key signs nothing until a rekey. `epoch` is
     /// `MetaKey.faceIDEpoch`, which gives the id: `faceid` for the first enrolment that changed, and `faceid:<epoch>` for each
     /// one saved after a pairing or a rekey replaced it, so that one change raises one alarm, and a change after a rekey
-    /// raises another (ruling carried to Task 31).
-    public static func faceIDChanged(at: WireTime, epoch: Int = 0) -> DeviceAlarm {
-        DeviceAlarm(id: faceIDId(epoch: epoch), kind: .faceIDChanged, text: Lines.faceIDChanged, raisedAt: at,
-                    acknowledgedAt: nil)
+    /// raises another (ruling carried to Task 31). `text` names the guard whose enrolment changed
+    /// (`Lines.rosterGuardChanged(_:mac:)`): Face ID's by default, a Mac's Touch ID or Apple Watch.
+    public static func faceIDChanged(at: WireTime, epoch: Int = 0, text: String = Lines.faceIDChanged) -> DeviceAlarm {
+        DeviceAlarm(id: faceIDId(epoch: epoch), kind: .faceIDChanged, text: text, raisedAt: at, acknowledgedAt: nil)
     }
 
     /// The id of the `faceid` alarm of `epoch`.

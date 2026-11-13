@@ -7,7 +7,7 @@ from agent_inbox.clock import ts
 from agent_inbox.model import ITEM_KEYS
 from agent_inbox.readers.scanstate import host_of, parse_pass
 from agent_inbox.readers.catalog import parse_session
-from agent_inbox.shape.pages import shape_page, shape_pipe, shape_missed_menu, missed_menus, UNVERIFIED
+from agent_inbox.shape.pages import shape_page, shape_pipe, shape_missed_menu, missed_menus, prose_message, UNVERIFIED
 from agent_inbox.store import get_item, put_item
 from agent_inbox.sanitize import sanitize
 from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, REFUSALS
@@ -64,13 +64,21 @@ def test_gateway_notices():
 
 def test_missed_menus():
     s = MENU_OPEN
-    assert missed_menus({s.id: s}, set(), {s.id: T0 - 200}, T0) == [(s, 3)]
-    assert missed_menus({s.id: s}, {s.id}, {s.id: T0 - 200}, T0) == []
-    assert missed_menus({s.id: s}, set(), {s.id: T0 - 100}, T0) == []
+    assert missed_menus({s.id: s}, set(), {s.id: T0 - 200}, T0, asked_until={}) == [(s, 3)]
+    assert missed_menus({s.id: s}, {s.id}, {s.id: T0 - 200}, T0, asked_until={}) == []
+    assert missed_menus({s.id: s}, set(), {s.id: T0 - 100}, T0, asked_until={}) == []
     watched = dataclasses.replace(s, viewer_activity=(T0 - 30,))
-    assert missed_menus({s.id: watched}, set(), {s.id: T0 - 200}, T0) == []
+    assert missed_menus({s.id: watched}, set(), {s.id: T0 - 200}, T0, asked_until={}) == []
     item = shape_missed_menu(s, minutes=4, pane_text="❯ 1. Strict", positron_hosts=(), first_seen=T0)
     assert (item["id"], item["ask"], item["context_format"]) == ("menu:0a1b2c3d-1794000000", "Menu open 4 min, not read by the scanner", "pane")
+
+def test_a_menu_is_missed_only_180_s_after_the_last_asking_item_closed():
+    s = MENU_OPEN
+    assert s.id == "0a1b2c3d-1794000000"
+    first = {s.id: T0 - 600}
+    assert missed_menus({s.id: s}, set(), first, T0, asked_until={s.id: T0 - 5}) == []
+    assert missed_menus({s.id: s}, set(), first, T0 + 174, asked_until={s.id: T0 - 5}) == []
+    assert missed_menus({s.id: s}, set(), first, T0 + 175, asked_until={s.id: T0 - 5}) == [(s, 12)]
 
 
 # Beyond the brief's tests: the rules of its Step 3, the controller's notes and the rulings that those leave unpinned.
@@ -109,7 +117,9 @@ def test_a_stall_notice_whole():
     assert item["since"] == ts(T0)
     assert (item["context"], item["context_format"], item["options"], item["command"], item["fingerprint"]) == (
         None, None, [], None, None)
-    assert item["escapes"] == NO_ESCAPES and item["marks"] == NO_MARKS
+    # Amended for phase 2A's Task 6 (C1.2): a notice whose session the catalog lists offers that session's chat.
+    assert item["escapes"] == {**NO_ESCAPES, "chat": {"enabled": True, "via": "conductor", "reason": None}}
+    assert item["marks"] == NO_MARKS
     assert item["blocking"] == {"value": False, "how": None, "blocks": None}
     assert item["time_sensitive"] == {"value": False, "how": None}
     assert (item["deadline"], item["default"], item["form"], item["chat"], item["notice_action"]) == (
@@ -349,7 +359,8 @@ def test_a_prose_page_whole():
     assert (item["options"], item["command"], item["fingerprint"], item["form"]) == ([], None, None, None)
     assert item["blocking"] == {"value": False, "how": None, "blocks": None}  # undeclared prose blocks nothing (§4.5)
     assert item["time_sensitive"] == {"value": False, "how": None}
-    assert item["escapes"] == {"reply": None, "chat": {"enabled": False, "via": "discussion",
+    # an escape that the form offers and no route carries is present and disabled, its via null (C1.2)
+    assert item["escapes"] == {"reply": None, "chat": {"enabled": False, "via": None,
                                                        "reason": "Needs the pane for now"}, "more": None, "drop": None}
     assert item["chat"] == {"session_id": IDLE.id, "route": "pane", "binding": None, "turn": "john", "parked": False,
                             "live_line": None, "quick_replies": ["Yes", "No"], "last_agent_at": ts(T0)}
@@ -673,10 +684,10 @@ def test_a_session_outside_c0_5_has_no_menu_item():
 def test_a_menu_is_missed_at_180_s_and_its_minutes_are_whole_ones():
     s = MENU_OPEN
     for age, minutes in ((180, 3), (200, 3), (239, 3), (240, 4), (3600, 60)):
-        got = missed_menus({s.id: s}, set(), {s.id: T0 - age}, T0)
+        got = missed_menus({s.id: s}, set(), {s.id: T0 - age}, T0, asked_until={})
         assert got == [(s, minutes)] and type(got[0][1]) is int  # C0.3: whole numbers, never a float
     for age in (0, 100, 179, 179.9, -30):
-        assert missed_menus({s.id: s}, set(), {s.id: T0 - age}, T0) == []
+        assert missed_menus({s.id: s}, set(), {s.id: T0 - age}, T0, asked_until={}) == []
 
 
 def test_only_a_waiting_session_in_an_interactive_menu_is_missed():
@@ -684,30 +695,30 @@ def test_only_a_waiting_session_in_an_interactive_menu_is_missed():
     for other in (dataclasses.replace(s, status="running"), dataclasses.replace(s, status="idle"),
                   dataclasses.replace(s, status="stopped"), dataclasses.replace(s, status=None),
                   dataclasses.replace(s, substate="idle-at-empty-prompt"), dataclasses.replace(s, substate=None)):
-        assert missed_menus({other.id: other}, set(), {other.id: T0 - 200}, T0) == []
+        assert missed_menus({other.id: other}, set(), {other.id: T0 - 200}, T0, asked_until={}) == []
 
 
 def test_a_session_with_an_open_item_is_not_missed_whichever_item_it_is():
     s = MENU_OPEN
-    assert missed_menus({s.id: s}, {s.id}, {s.id: T0 - 3600}, T0) == []
-    assert missed_menus({s.id: s}, {"another-1"}, {s.id: T0 - 3600}, T0) == [(s, 60)]
+    assert missed_menus({s.id: s}, {s.id}, {s.id: T0 - 3600}, T0, asked_until={}) == []
+    assert missed_menus({s.id: s}, {"another-1"}, {s.id: T0 - 3600}, T0, asked_until={}) == [(s, 60)]
 
 
 def test_a_session_the_caller_has_not_timed_is_not_missed_and_nothing_is_changed():
     s = MENU_OPEN
     sessions, open_sessions, first = {s.id: s}, set(), {}
-    assert missed_menus(sessions, open_sessions, first, T0) == []
-    assert missed_menus(sessions, open_sessions, {"another-1": T0 - 200}, T0) == []
+    assert missed_menus(sessions, open_sessions, first, T0, asked_until={}) == []
+    assert missed_menus(sessions, open_sessions, {"another-1": T0 - 200}, T0, asked_until={}) == []
     assert (sessions, open_sessions, first) == ({s.id: s}, set(), {})
     timed = {s.id: T0 - 200}
-    assert missed_menus(sessions, open_sessions, timed, T0) == [(s, 3)] and timed == {s.id: T0 - 200}
+    assert missed_menus(sessions, open_sessions, timed, T0, asked_until={}) == [(s, 3)] and timed == {s.id: T0 - 200}
 
 
 def test_a_session_john_is_at_is_not_missed_until_its_viewer_has_been_quiet_for_a_minute():
     s = MENU_OPEN
     for activity, is_missed in ((T0 - 59, False), (T0 - 60, True), (T0 + 59, False), (T0 + 60, True)):
         watched = dataclasses.replace(s, viewer_activity=(T0 - 5000, activity))
-        assert bool(missed_menus({s.id: watched}, set(), {s.id: T0 - 200}, T0)) is is_missed
+        assert bool(missed_menus({s.id: watched}, set(), {s.id: T0 - 200}, T0, asked_until={})) is is_missed
 
 
 def test_each_session_is_judged_alone_and_they_come_in_the_order_given():
@@ -716,21 +727,27 @@ def test_each_session_is_judged_alone_and_they_come_in_the_order_given():
     c = dataclasses.replace(a, id="1a2b3c4d-1794000002", title="c")
     d = dataclasses.replace(a, id="1a2b3c4d-1794000003", title="d", status="running")
     sessions = {s.id: s for s in (c, a, d, b)}
-    got = missed_menus(sessions, {b.id}, {a.id: T0 - 400, b.id: T0 - 400, c.id: T0 - 190, d.id: T0 - 400}, T0)
+    got = missed_menus(sessions, {b.id}, {a.id: T0 - 400, b.id: T0 - 400, c.id: T0 - 190, d.id: T0 - 400}, T0,
+                       asked_until={})
     assert got == [(c, 3), (a, 6)]
-    assert missed_menus({}, set(), {}, T0) == []
+    assert missed_menus({}, set(), {}, T0, asked_until={}) == []
 
 
 # The coordinator's ruling on Tasks 22 and 23 (applied in Task 25c): one asker block, one chat object and one disabled
 # needs-pane escape, shared by the four shapers in place of their copies.
 
 from agent_inbox.ids import DEVICE_ID
-from agent_inbox.shape import cards, chats, common, pages, steward
+from agent_inbox.shape import cards, chats, common, escapes, pages, steward
 
 
 def test_the_shapers_share_their_blocks_and_copy_none():
     for module in (cards, chats, pages, steward):
-        assert module.asker_block is common.asker_block and module.needs_pane_escape is common.needs_pane_escape
+        assert module.asker_block is common.asker_block
+    # The cards' escapes are `escapes`' (Task 3 of phase 2A), and so, amended for Task 5a, are the chats': a chat's
+    # escape is its route's (C1.2).
+    for module in (escapes, pages, steward):
+        assert module.needs_pane_escape is common.needs_pane_escape
+    assert chats.route_escape is escapes.route_escape
     assert chats.chat_block is pages.chat_block is common.chat_block
     assert chats._APP_EVENT.pattern.startswith(f"app:(?:({DEVICE_ID.pattern})|")  # the device id is ids.DEVICE_ID's
 
@@ -882,3 +899,40 @@ def test_a_question_pages_form_is_the_one_it_first_took():
     dialog = said("ls\n" + ASK)
     assert pages.page_form(shaped(dialog, session=IDLE)) == "permission"
     assert pages.page_form({"kind": "yesno", "source": "menu"}) is None  # no page's form
+
+
+# A notice of a session the catalog lists offers that session's chat (phase 2A, Task 6; C1.2): via its discussion
+# while its chat is bound, else by the direct route; a notice of no session has no Chat.
+
+def test_a_listed_sessions_notice_offers_chat_by_the_direct_route():
+    stall_page, host_error_page = page("stall"), page("error")
+    item = shape_page(stall_page, session=IDLE, positron_hosts=(), first_seen=T0)
+    assert item["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+    assert shape_page(host_error_page, session=None, positron_hosts=(), first_seen=T0)["escapes"]["chat"] is None
+    bound = shape_page(stall_page, session=IDLE, positron_hosts=(), first_seen=T0, bound=True)
+    assert bound["escapes"]["chat"] == {"enabled": True, "via": "discussion", "reason": None}
+    assert (item["escapes"]["reply"], item["escapes"]["more"], item["escapes"]["drop"]) == (None, None, None)
+
+def test_a_stale_stewards_notice_offers_its_conductor_sessions_chat():
+    item = shape_page(page("steward"), session=STEWARD_SESSION, positron_hosts=(), first_seen=T0)
+    assert item["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+
+def test_a_question_notice_offers_no_chat_whatever_session_it_is_given():
+    # a question that no session could be named for when it first registered keeps its form, and still needs the pane
+    item = shape_page(said("Which layout?", session_id=""), session=IDLE, positron_hosts=(), first_seen=T0,
+                      form="notice")
+    assert (item["kind"], item["escapes"]["chat"], item["marks"]["needs_pane"]) == ("notice", None, ANSWER_IN_PANE)
+
+
+def test_prose_message_is_the_pages_text_as_the_pane_showed_it():
+    p = said("I found two layouts.\n\nShall I also migrate the 2025 archive now? \x1b[1mIt takes forty minutes.\x1b[0m")
+    source_key, message = prose_message(p, "chat:" + p.session_id, T0)
+    assert source_key == f"prose:{p.key}"
+    assert (message["chat_id"], message["from"], message["format"], message["at"], message["binding"]) == (
+        "chat:" + p.session_id, "agent", "pane", ts(T0), None)
+    assert message["text"] == (
+        "I found two layouts.\n\nShall I also migrate the 2025 archive now? It takes forty minutes.")
+    assert message["ask"] == "Shall I also migrate the 2025 archive now?"
+    whole = "Tell me which layout to keep."  # no question sentence: the whole text is the ask
+    assert prose_message(said(whole), "chat:x", T0)[1]["ask"] == whole
+    assert prose_message(said("Stuck on " + SECRET), "chat:x", T0)[1]["text"] == "Stuck on " + MASKED

@@ -60,7 +60,9 @@ import AgentInboxCore
         let keys = try ring(store).current()
         for (slot, key) in [(KeySlot.sig, keys.sig), (.roster, keys.roster)] {
             let fields = try record(store, slot.rawValue)
-            #expect(fields.keys.sorted() == ["persisted", "storage"])
+            // amended for work/mac: the roster slot's roster_guard, which a SoftwareKeyFactory's roster key reads `biometry`
+            #expect(fields.keys.sorted() == (slot == .roster ? ["persisted", "roster_guard", "storage"] : ["persisted", "storage"]))
+            #expect(fields["roster_guard"] == (slot == .roster ? "biometry" : nil))
             #expect(fields["storage"] == "software")
             let scalar = try #require(Data(base64Encoded: fields["persisted"] ?? ""))
             #expect(scalar.count == 32)

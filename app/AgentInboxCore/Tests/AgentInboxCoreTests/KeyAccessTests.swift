@@ -8,9 +8,20 @@ import Testing
 /// to make a `roster` key.
 @Suite struct KeyAccessTests {
     @Test func onlyRosterDemandsTheFacesEnrolledNow() {
-        #expect(SecureEnclaveKeyFactory.flags(for: .sig) == .privateKeyUsage)
-        #expect(SecureEnclaveKeyFactory.flags(for: .roster) == [.privateKeyUsage, .biometryCurrentSet])
+        // amended for work/mac: the roster guard
+        #expect(SecureEnclaveKeyFactory.flags(for: .sig, rosterGuard: .companion) == .privateKeyUsage)
+        #expect(SecureEnclaveKeyFactory.flags(for: .roster, rosterGuard: .biometry) == [.privateKeyUsage, .biometryCurrentSet])
+        #expect(SecureEnclaveKeyFactory.flags(for: .roster, rosterGuard: .companion) == [.privateKeyUsage, .companion])
+        #expect(SecureEnclaveKeyFactory.flags(for: .roster, rosterGuard: .userPresence) == [.privateKeyUsage, .userPresence])
         #expect(Lines.approveRosterChange == "Approve this roster change")
+    }
+
+    /// The factory an iPhone and an iPad make their keys with (`SecureEnclaveKeyFactory()`) makes `roster` under Face ID with
+    /// the enrolment of when it was made, as before the guard could be chosen.
+    @Test func theIPhonesRosterKeyDemandsTheFacesEnrolledNow() {
+        #expect(SecureEnclaveKeyFactory().rosterGuard == .biometry)
+        #expect(SecureEnclaveKeyFactory.flags(for: .roster, rosterGuard: SecureEnclaveKeyFactory().rosterGuard)
+                == [.privateKeyUsage, .biometryCurrentSet])
     }
 
     @Test func keychainItemsStayOnThisDeviceInTheDataProtectionKeychain() {
@@ -27,5 +38,13 @@ import Testing
         #expect(values[kSecValueData as String] as? Data == Data([1, 2]))
         #expect(values[kSecAttrAccessible as String] as? String == kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
         #expect(values.count == 2)
+    }
+
+    @Test func theMacsKeychainItemsAreTheLoginKeychainsUnderTheBuildsService() {
+        let item = KeychainSecretStore(service: "agentinbox.keys.dev", dataProtection: false).item("sig")
+        #expect(item[kSecAttrService as String] as? String == "agentinbox.keys.dev")
+        #expect(item[kSecUseDataProtectionKeychain as String] as? Bool == false)
+        #expect(item.count == 4)
+        #expect(KeychainSecretStore().item("sig")[kSecUseDataProtectionKeychain as String] as? Bool == true)
     }
 }

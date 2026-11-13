@@ -22,9 +22,10 @@ from agent_inbox.ids import DEVICE_ID, UUID4
 BUSY_TIMEOUT_S = 0.5  # how long one attempt waits on a lock before SQLite gives up
 RETRY_DELAYS_S = (0.2, 0.4, 0.8)  # the waits before the three retries after a lock
 
-# C8.1's winners, by the row's `reply`: a Discord message or interaction id is all digits; R1's are C8.2's `message`.
+# C8.1's winners, by the row's `reply`: a Discord message or interaction id is all digits; R1's are C8.2's `message`,
+# with C8.8's paths, `text` for a Reply and `chat` for a held Chat, a No, then chat's among them.
 _DISCORD = re.compile(r"[0-9]+")
-_APP = re.compile(rf"app:({DEVICE_ID.pattern}):(screen|swipe|keyboard|text):({UUID4.pattern})")
+_APP = re.compile(rf"app:({DEVICE_ID.pattern}):(screen|swipe|keyboard|text|chat):({UUID4.pattern})")
 _HA = re.compile(rf"app:ha:(iphone|watch):({UUID4.pattern})")
 
 # A row and its keyed choice, as the router itself joins them (discord_qna.py:685), in RouterRow's order.

@@ -7,6 +7,9 @@ notification replacements, waits for slice 2.
 """
 from agent_inbox.clock import local_hhmm, local_hhmmss, parse_ts, utc_hhmm
 
+# C11.0, CC-24, CC-50: the most characters of a Reply's and a No, then chat's text, the `{n}` of their `text_too_long`.
+REPLY_MOST = 2000
+
 # C11.1: each code's status and the first line of its row. The row of `device_pending` has a second line,
 # DEVICE_PENDING_APPROVE, and the row of `already_answered` has six, which are `_WINNER_LINES`.
 REFUSALS: dict[str, tuple[int, str]] = {
@@ -21,8 +24,8 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "pair_code_invalid": (401, "Pairing code invalid or expired: run agent-inbox pair again."),
     "device_pending": (403, "Confirm the code on hera."),
     "device_revoked": (403, "This device was revoked."),
-    "roster_required": (403, "This needs Face ID."),
-    "sig_required": (403, "Face ID's key is only for approvals."),
+    "roster_required": (403, "This needs the roster key (Face ID, Touch ID, Apple Watch or the login password)."),
+    "sig_required": (403, "The roster key is only for approvals."),
     "software_key_refused": (403, "This gateway takes Secure Enclave keys only."),
     "simulator_refused": (403, "Pair the Simulator with the development gateway."),
     "self_revoke": (403, "Revoke this device from another one, or at hera."),
@@ -57,10 +60,12 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "needs_confirmation": (422, "Confirm first."),
     "text_too_long": (422, "Too long: at most {n} characters."),  # `n` the limit that refused it (sanitize.outbound)
     "empty_text": (422, "Nothing to send."),
+    "one_line": (422, "One line only: no line break or tab."),
+    "placeholder_text": (422, "That is the field's own placeholder: word it differently."),
     "use_done": (422, "A chat leaves with Done for now."),
     "notices_only": (422, "Only notices can be marked read together."),
     "chat_unavailable": (422, "Chat with this session in the pane for now."),
-    "resend_needs_pane": (422, "Session restarted: answer in the pane."),
+    "resend_needs_pane": (422, "Not sent: the session is no longer listed."),
     "risky_path": (422, "Risky: answer it on the item screen."),
     "risky_outbox": (422, "Offline: answer it when hera is reachable."),
     "risky_needs_unlock": (422, "Not sent: unlock to answer this one."),
@@ -73,7 +78,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "refresh_too_soon": (429, "A refresh was asked for in the last 6 hours."),
     "internal": (500, "Gateway error: nothing sent."),
     "writes_disabled": (503, "Answers paused on hera."),
-    "breaker_tripped": (503, "Answers paused: too many in a short time. Clear it with Face ID."),
+    "breaker_tripped": (503, "Answers paused: too many in a short time. Clear it from a paired device's roster."),
     "router_drift": (503, "Answers paused on {path} until you approve the refresh."),
     "target_paused": (503, "Answers to {title} paused after a refusal: check the pane."),
     "host_unreachable": (503, "{host} unreachable: answer when it is back."),
@@ -103,8 +108,12 @@ _WINNER_LINES = {
 
 # C11.2, keyed (receipt.state, receipt.code). `sending` has a second line, from the outbox, which takes the variant
 # "outbox" where a code would be: the receipt's own `code` stays null. `cancelled` has no line (the strip closes).
+# A held Reply, Chat and No, then chat take the `held` lines of their codes.
 RECEIPTS: dict[tuple[str, str | None], str] = {
     ("held", None): "Answered {key} · {title} · Undo",
+    ("held", "reply"): "Replied · {title} · Undo",
+    ("held", "chat"): "Chat · {title} · Undo",
+    ("held", "no_then_chat"): "No, then chat · {title} · Undo",
     ("sending", None): "Sending {key}",
     ("sending", "outbox"): "Sending {key}, given {time} offline",
     ("recorded", None): "✓ Recorded",
@@ -118,6 +127,7 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("refused", "not_pending"): "Already answered in the pane",
     ("refused", "label_mismatch"): "Labels differ: answer in the pane",
     ("refused", "session_changed"): "Changed in the pane: re-reading",
+    ("refused", "draft_mismatch"): "Not sent: the typed text did not match; nothing entered",  # R6 and R8, C8.8
     ("refused", "closed"): "Already decided: {decision}",
     ("refused", "item_changed"): "Not sent: item changed",
     ("refused", "not_sent"): "Not sent",
@@ -128,16 +138,23 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("dropped", "revoked"): "Not sent",  # C11.2: the hold of a device revoked meanwhile
     ("dropped", "not_sent"): "Not sent",  # C11.2: an applier that sent nothing (the coordinator's ruling on Task 33, in 35c)
 }
-# C11.2's `held` line without its title: an answer's strip for a Positron item, whose title no stored or pushed form
-# carries (C1.6; the ruling self3140-5), and for an item whose asker has none to show.
-HELD_UNTITLED = "Answered {key} · Undo"
+# C11.0's `held` lines without their title, keyed by the held receipt's code as RECEIPTS is: a strip for a Positron
+# item, whose title no stored or pushed form carries (C1.6; the ruling self3140-5), and for an item whose asker has
+# none to show.
+HELD_UNTITLED: dict[str | None, str] = {
+    None: "Answered {key} · Undo",
+    "reply": "Replied · Undo",
+    "chat": "Chat · Undo",
+    "no_then_chat": "No, then chat · Undo",
+}
 
 # C1.5, each code's texts in the table's order, chosen by the index a caller passes. `answered` 1 is a
-# notification's line; `answered_in_pane` 0 is a chat's and 1 carries the key; `cleared` 0 is a stall page's,
-# 1 an error page's and 2 a stale steward page's.
+# notification's line; `answered_chat` 1 is a No, then chat's; `answered_in_pane` 0 is a chat's and 1 carries the key;
+# `cleared` 0 is a stall page's, 1 an error page's and 2 a stale steward page's.
 REASONS: dict[str, tuple[str, ...]] = {
     "answered": ("Answered {key} · {secs} s", "Answered {key} from the {via}"),
     "answered_text": ("Answered (text)",),
+    "answered_chat": ("Continued in the chat", "Answered {key}, then chat"),
     "answered_on_discord": ("Answered on Discord",),
     "answered_in_pane": ("Answered in the pane", "Answered in the pane: {key}"),
     "superseded": ("Superseded",),
@@ -172,8 +189,11 @@ POSITRON_REASONS: dict[str, str] = {
 }
 
 # C11.4, keyed (delivery.state, variant). The variant is R2's `wait` for `waiting`; for `sent` the route
-# ("discussion", or "remote-unproven" for a discussion on a remote host before its supervised test, or
-# "conductor"); for `session_stopped` whether the message went out ("not-sent" or "sent"); else None.
+# ("discussion", or "remote-unproven" for a discussion on a remote host before its supervised test, or "conductor",
+# or "conductor-remote-unproven" for the conductor route on such a host), or "queued" for a message a working Claude
+# session took into its composer's queue (C8.6), "queued-remote-unproven" on such a host; for `held_unsent` on the
+# direct route, why agent-deck refused before typing ("working" or "menu", C8.6); for `session_stopped` whether the
+# message went out ("not-sent" or "sent"); else None.
 # `replied` has no line, and a `refused` message shows the refusal's own line, so neither is here.
 DELIVERY: dict[tuple[str, str | None], str] = {
     ("saved", None): "Saved",
@@ -185,12 +205,19 @@ DELIVERY: dict[tuple[str, str | None], str] = {
     ("sent", "discussion"): "Sent {time_s}",
     ("sent", "remote-unproven"): "Sent {time_s} · outcome may be unconfirmed",
     ("sent", "conductor"): "Sent; no reply matched yet",
+    ("sent", "conductor-remote-unproven"): "Sent; no reply matched yet · outcome may be unconfirmed",
+    ("sent", "queued"): "Queued; the session is working",
+    ("sent", "queued-remote-unproven"): "Queued; the session is working · outcome may be unconfirmed",
     ("held_unsent", None): "Held: the session changed; nothing sent",
+    ("held_unsent", "working"): "Not sent: the session is working",
+    ("held_unsent", "menu"): "Not sent: a menu or a draft is open in the session",
     ("held_uncertain", None): "Held: input may have landed; check the session",
     ("held_no_reply", None): "Held: no reply yet; check the session",
     ("session_stopped", "not-sent"): "Session stopped {time}; your message was not sent",
     ("session_stopped", "sent"): "Session stopped {time}; sent; no reply",
 }
+# C11.0: a Reply's and a held Chat's `sending` receipt has no key to name, and reads C11.4's `Sending`.
+SENDING_LINE = DELIVERY[("sending", None)]
 
 # C1.5's words for the source of an answer from a notification, by the `via` of its `app:ha:<via>:<answer_id>` reply
 # (C8.2): the history's `Answered {key} from the {via}`, and the device that the gateway's `answer-unsigned` notice
@@ -250,6 +277,29 @@ class GatewayError(Exception):
         self.args_ = args
         self.extra = extra or {}
         self.retry_after_s = retry_after_s
+
+
+# The terminal's question before it confirms a pairing or a rekey (C6.3), which no other device approves: the device as
+# it named itself, on one line, its platform, and the guard of the roster key the confirmation gives it, with the guard
+# a rekey replaces when it changes it (C4.4, C6.2), named as the app's roster names them.
+_ROSTER_GUARD_WORDS = {"companion": "Apple Watch", "user-presence": "login password"}
+
+
+def roster_guard_words(guard: str, platform: str) -> str:
+    """The words for a roster guard (C4.4): `Touch ID` for a Mac's biometry and `Face ID` for any other's, `Apple
+    Watch` and `login password`."""
+    if guard == "biometry":
+        return "Touch ID" if platform == "macos" else "Face ID"
+    return _ROSTER_GUARD_WORDS[guard]
+
+
+def pair_confirm_prompt(shown: str, name: str, platform: str, guard: str, was: str | None = None) -> str:
+    """`Confirm on Mac (macos, roster key: login password, was Apple Watch): 239 620 matches? [y/N] `: `was` is the
+    guard a rekey replaces, named only when it differs from `guard`."""
+    key = roster_guard_words(guard, platform)
+    if was is not None and was != guard:
+        key += f", was {roster_guard_words(was, platform)}"
+    return f"Confirm on {' '.join(name.split())} ({platform}, roster key: {key}): {shown[:3]} {shown[3:]} matches? [y/N] "
 
 
 def line(template: str, tz: str, **args: object) -> str:

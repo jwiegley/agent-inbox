@@ -2,11 +2,16 @@
 §7.3, §7.4, §7.6, §7.7, §7.8, §12.5, §12.7; contracts C2.2, C2.3, C3.1, C3.4, C8.6, C11.4, C11.6; CC-17, CC-18, CC-20):
 the chat calls, each write held like every write John makes in the app.
 
-`POST /v1/chats` (C3.4, §7.8) opens the chat of a conductor's or a steward's session, by the conductor route, made when
-the store holds none (`executors.conductor.new_chat`): a session whose row in the catalog names no conductor
-(`executors.conductor.conductor_of`, the one rule for it) is `chat_unavailable` until slice 4. It types nothing, so it
-is not held, and it is made and recorded as `chat` by the one block that Chat on an item uses too
-(`executors.conductor.open_chat`).
+`POST /v1/chats` (C3.4, §7.8; the coordinator's ruling 1 of phase 2A) takes `{"session"}`: any session the catalog
+lists, hera's or a remote's, opens its chat, `chat:<session>`, the one the store holds, else one made now
+(`executors.conductor.session_chat`): a conductor's or a steward's as its conductor (`new_chat`: its conductor's name
+and, for a steward, its topic), any other session's with source `conductor`, its route `discussion` where the director
+has bound an active discussion for the session, else `conductor`, the direct route, with no binding (C1.2). A chat made
+by this call holds no message and is out of the stream (`state` `done_for_now`, `stream` null, `reason` null,
+`chat.turn` `john`; `executors.conductor.empty`) until John sends in it or the agent writes; an existing chat is
+returned as it stands. It types nothing, so it is not held. A session id out of C0.5's form is `malformed`, and a
+session the catalog does not list `chat_unavailable`. It is made and recorded as `chat` by the one block that Chat on
+an item uses too (`executors.conductor.open_chat`).
 
 `POST /v1/chats/{chat_id}/messages` (C3.4) takes John's text for a chat through its checks, the first failure its
 refusal, in this order: the body's shape; the switches, the kill switch and the breaker, and for a chat whose route is
@@ -14,10 +19,12 @@ refusal, in this order: the body's shape; the switches, the kill switch and the 
 (`executors.router.writable_copy`; §12.7 check 3; the coordinator's rulings on Tasks 30, 33 and 34); idempotency, by
 the device and the message id, bound to the chat id and the text (CC-18), a replay answering C3.1's
 body again; the chat: not found, held or being sent, `already_answered`, the hold being the pending write (the
-coordinator's ruling on Task 29), and one with no text path in this build, `needs_pane`: a `pane` route and a discussion
-route that binds no discussion; the text, as it would be typed (`sanitize.outbound`: `empty_text`, `text_too_long`), and
-one that starts with `!` or `/` for a Claude session without `as_command`, `confirm_command` (§7.4), a session whose
-tool is unknown counting as Claude's, so that it fails closed; for a steward's chat, the steward's grammar
+coordinator's ruling on Task 29), and one with no text path, `needs_pane`: a `pane` route, and a discussion route that
+binds no discussion or whose copy lacks R2 (C8.9); on the direct route, a session whose host's last listing failed,
+`host_unreachable` (C3.4); the text, as it would be typed (`sanitize.outbound`: `empty_text`, `text_too_long`), and
+one whose first non-blank character is `!` or `/` without `as_command`, `confirm_command` (§7.4), for every session
+that the routes reach, Claude's, Codex's, Pi's or a tool not known by name, since each composer takes such a line as
+a command; for a steward's chat, the steward's grammar
 (`grammar.check_steward_text`, C8.6, SEC-1): a line in its answer grammar, `use_answer_bar`, and a control that
 `confirm` does not name, `confirm_control` with its effect; and last the device's rate, so that a refused request spends
 no token. Accepted, in one transaction: its hold, op `message`, on the chat; John's message, stored at once under the
@@ -28,20 +35,36 @@ request's signature and the hold's id, which no record of the hold's own names (
 device's journal is never told a message id as an answer's). The chat itself stays where it is: replying does not take
 it out of the stream (§7.3).
 
-The message's applier (`HOLD_APPLIERS["message"]`) moves the message to `sending` before anything is awaited, and hands
-it to its route's executor, the discussion route's being R2's (`executors.discussion.submit_turn`), which writes the
-outcome, and leaves the message `sending`, its hold applied, when its submit told nothing and the discussion store
-could not be read, since R2 may have saved the turn (the coordinator's ruling on Task 33, in 35c); the conductor
+The message's applier (`HOLD_APPLIERS["message"]`) moves the message to `sending` before anything is awaited, a chat
+that a call made empty coming into its run of the stream with it (the plan's decision 6), and hands it to its route's
+executor, the discussion route's being R2's (`executors.discussion.submit_turn`), which writes the outcome, and leaves
+the message `sending`, its hold applied, when its submit told nothing and the discussion store could not be read,
+since R2 may have saved the turn (the coordinator's ruling on Task 33, in 35c); the conductor
 route's sends it into the session by agent-deck (`executors.conductor.send_message`), and its reply joins the chat at
 the engine's ticks (`match_replies`). A message that its applier sends nothing has its hold dropped `not_sent`
-(`NOT_SENT`). The hold's `on_drop` settles a message still `in_hold` when its hold ends without taking effect:
+(`NOT_SENT`), one whose hold falls due while a held Chat on an item of the chat's session is under way among them
+(C3.3). The hold's `on_drop` settles a message still `in_hold` when its hold ends without taking effect:
 `cancelled` on an undo, the app putting the text back in the composer, else `refused` with the drop's line, `Not sent:
 gateway restarted` after a restart (C2.2, C3.1).
 
-`POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4, CC-20) is Send again, for a message that a turn held
-before its send keeps (§7.7). It binds the session's current conversation, which is R5's, slice 2's, so slice 1 refuses
-every one, after the body's shape, the kill switch and the breaker, and the chat: `resend_needs_pane` while the
-message's delivery offers Send again, else `resend_unavailable`. It binds no id and places no hold.
+`POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4, CC-20, §7.7) is Send again, for a message that a turn
+held before its send keeps, with Send again offered. Its checks, in this order, the first failure its refusal: the
+body's shape (`resend_id` a lowercase UUID v4, `malformed`; `hold_ms`, `invalid_hold`); the switches and `router_drift`
+on the `conductor` path (`executors.router.writable_copy`), since Send again goes by the direct route whatever the
+chat's route; idempotency, by the device and `resend_id` over the chat id and the original message's id, a replay
+answering its 202 again; the chat, `not_found`, and one held or being sent, `already_answered`, and so while a held
+Chat on an item of the chat's session is under way, its winner that Chat (C3.3); `resend_unavailable`
+unless the original message's delivery offers `resend` and no Send again of it stands (`executors.conductor.sent_again`:
+one accepted and neither undone nor dropped); `resend_needs_pane` for a session that the catalog no longer
+lists, a context with no catalog listing none; `host_unreachable` while the catalog's last listing of the chat's host
+failed; and last the device's rate. Accepted, in one transaction: its hold, op `resend`, on the chat; the new message,
+John's, stored at once under `resend_id` with the original's text, `in_hold` with the hold, binding no discussion; its
+row of `answers`, keyed by the device and `resend_id`, bound to its tuple, with the original's id; the original's
+`resend` turned false; and the `resend` record. C3.1's 202 body, `op` `resend`, `target` the chat and `message_id` the
+`resend_id`. Its applier is the message's (`_apply_message`), which hands the new message to the direct route
+(`executors.conductor.send_again`): a fresh identity and baseline, the session's current conversation, the direct
+route's delivery (C2.2; the coordinator's ruling 2 of phase 2A). Its `on_drop` settles the new message as a message's
+does (`_message_dropped`) and offers the original's Send again once more (`_resend_dropped`).
 
 `POST /v1/chats/{chat_id}/done` (C3.4, §7.3) is Done for now, which lives only in the app: it types nothing, so it
 takes no typed-operation token and no path's pause, only the kill switch and the breaker (§13.10). It takes a chat in
@@ -63,11 +86,11 @@ Every one of these calls is recorded under its op, `chat`, `message`, `resend`, 
 accepted or refused, with the request's signature."""
 import json
 import sqlite3
-from typing import NoReturn
+from collections.abc import Awaitable, Callable
 
 from aiohttp import web
 
-from agent_inbox import ids
+from agent_inbox import copycaps, ids
 from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_response, request_sig
 # The writes' own helpers, each kept in one copy there: C3.1's `hold_ms` and its 202, the binding tuple's hash, an id
 # bound in `answers` and its replay, the states in which a write's hold or send is its pending write, the item a
@@ -76,16 +99,18 @@ from agent_inbox.api.app import DEVICE, _refusal_recorded, json_body, json_respo
 from agent_inbox.api.writes import (_IN_FLIGHT, _already_answered, _held_by_write, _hold_body, _hold_ms, _named_item,
                                     _steward_files, bind_write, binding_sha256, place_typed, replay_bound,
                                     steward_route)
+from agent_inbox.api.dialog import held_chat_of, steward_of
 from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import apply_typed, conductor_of, new_chat, open_chat, send_message, steward_note
+from agent_inbox.executors.conductor import (apply_typed, follow_catalog, give_back, open_chat, send_again,
+                                             send_message, sent_again, session_chat, steward_note)
 from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, app_event, delivery, record_delivery,
                                               repark, stored_message, submit_turn, turn_key, unfinished)
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.grammar import check_steward_text
-from agent_inbox.lifecycle import close
+from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.receipts import new_receipt
@@ -93,7 +118,6 @@ from agent_inbox.sanitize import looks_like_command, outbound, sanitize
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import GatewayError
 
-_COMMAND_TOOLS = ("claude", None)  # composers that take `!` and `/` as commands: Claude's, and an unknown tool's
 # The executor of each route that carries John's text (C1.2's `chat.route`): R2's queue, and agent-deck's send.
 _ROUTES = {"discussion": submit_turn, "conductor": send_message}
 _PATHS = {"discussion": "discussion", "conductor": "conductor"}  # the write path that each route takes (C10.1)
@@ -101,9 +125,9 @@ _PATHS = {"discussion": "discussion", "conductor": "conductor"}  # the write pat
 
 def routes(ctx: Context) -> list[web.RouteDef]:
     async def chat(request: web.Request) -> web.Response:
-        """C3.4: the chat with a conductor or a steward, 200 with `{"chat_id", "created"}`, or the first refusal of
-        `_open`. Each is recorded as `chat`, with the device and the chat, where the request names a session of C0.5's
-        form. Named for its record, as each handler here is, so that it shadows no executor's `open_chat` (the
+        """C3.4: the chat with any session the catalog lists, 200 with `{"chat_id", "created"}`, or the first refusal
+        of `_open`. Each is recorded as `chat`, with the device and the chat, where the request names a session of
+        C0.5's form. Named for its record, as each handler here is, so that it shadows no executor's `open_chat` (the
         coordinator's ruling on Task 35c, in 40d)."""
         device_id = request[DEVICE]["device_id"]
         named = {"device_id": device_id, "target": None}
@@ -129,10 +153,11 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             accepted = _message(ctx, request, device_id, chat_id, body)
         return json_response(accepted, 202)
 
-    async def resend(request: web.Request) -> NoReturn:
-        """C3.4, CC-20: Send again, which slice 1 refuses (`_resend`). Each refusal is recorded as `resend`, with the
-        device, the chat, the message to send again as `resend_of` and the new one's id, `resend_id`, as `message_id`,
-        each where the request names one in its form."""
+    async def resend(request: web.Request) -> web.Response:
+        """C3.4, CC-20: Send again, held for `hold_ms` (C3.1): 202 with C3.1's body and the new message's id, a
+        replay's included, or the first refusal of `_resend`. Each is recorded as `resend`, with the device, the chat,
+        the message to send again as `resend_of` and the new one's id, `resend_id`, as `message_id`, each where the
+        request names one in its form."""
         device_id, chat_id, again = (request[DEVICE]["device_id"], request.match_info["chat_id"],
                                      request.match_info["message_id"])
         named = {"device_id": device_id, "message_id": None, "resend_of": _uuid(again), "target": _named_item(chat_id)}
@@ -140,7 +165,8 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             body = json_body(request)
         named["message_id"] = _uuid(body.get("resend_id"))
         with _refusal_recorded(ctx, request, "resend", **named):
-            _resend(ctx, chat_id, again, body)
+            accepted = _resend(ctx, request, device_id, chat_id, again, body)
+        return json_response(accepted, 202)
 
     async def done(request: web.Request) -> web.Response:
         """C3.4: Done for now, held for `hold_ms`: 202 with C3.1's body, or the first refusal of `_done`. Each is
@@ -189,32 +215,28 @@ def _steward_name(name: str) -> str | None:
 
 
 def _chat(ctx: Context, chat_id: str) -> dict | None:
-    """The chat that `chat_id` names, whole; None for an id that names no stored chat, or an item that is none."""
+    """The chat that `chat_id` names, whole, as the catalog's row of its session has it now, written so when it moved
+    (`executors.conductor.follow_catalog`): its Positron flag, by which the call's message is stored and served
+    (C1.6), and the direct route for a chat made while the catalog lacked its session (C1.2). None for an id that
+    names no stored chat, or an item that is none."""
     item = get_item(ctx.db, chat_id) if chat_id.startswith("chat:") else None
-    return item if item is not None and item["chat"] is not None else None
+    return follow_catalog(ctx, item, ctx.clock.now()) if item is not None and item["chat"] is not None else None
 
 
-# A chat with a conductor or a steward (C3.4, §7.8).
+# A chat with any session (C3.4, §7.8; the coordinator's ruling 1 of phase 2A).
 
 async def _open(ctx: Context, request: web.Request, device_id: str, session_id: object) -> dict:
     """The chat that `session_id` opens, `{"chat_id", "created"}`: `session` a session id of C0.5's form, else
-    `malformed`; a session that the catalog lists, its row naming its conductor, else `chat_unavailable` (C3.4: slice 1
-    opens no other session's chat; `executors.conductor.conductor_of`); then `chat:<session>`, made by `new_chat` when
-    the store holds none, with a steward's files read off the event loop for its topic, and recorded as `chat`, with the
-    chat and whether it was made (`executors.conductor.open_chat`)."""
+    `malformed`; a session that the catalog lists, else `chat_unavailable`; then `chat:<session>`, the stored one, else
+    made empty by `executors.conductor.session_chat`, and recorded as `chat`, with the chat and whether it was made
+    (`executors.conductor.open_chat`)."""
     if not (isinstance(session_id, str) and ids.SESSION_ID.fullmatch(session_id)):
         raise GatewayError("malformed")
-    found = conductor_of(ctx, session_id)
-    if found is None:
-        raise GatewayError("chat_unavailable")
-    name, session = found
-    chat_id = f"chat:{session_id}"
-    files = None
-    if get_item(ctx.db, chat_id) is None and ids.STEWARD.fullmatch(name):
-        files = await _steward_files(ctx, name)
     now = ctx.clock.now()
-    return open_chat(ctx, chat_id, new_chat(name, session, files, now), device_id=device_id, target=chat_id,
-                     sig=request_sig(request), now=now)
+    chat = await session_chat(ctx, session_id, now)
+    if chat is None:
+        raise GatewayError("chat_unavailable")
+    return open_chat(ctx, chat["id"], chat, device_id=device_id, target=chat["id"], sig=request_sig(request), now=now)
 
 
 # John's message (C3.4, §7.4).
@@ -265,31 +287,54 @@ def _replay(ctx: Context, request: web.Request, bound: sqlite3.Row, binding: str
     answer is (`writes.replay_bound`): C3.1's body with `replayed`."""
     due_at = replay_bound(ctx, request, bound, "message", binding, now, message_id=bound["answer_id"],
                           hold_id=bound["hold_id"])
-    return _accepted(bound["hold_id"], due_at, bound["target"], bound["answer_id"], replayed=True)
+    return _accepted(bound["hold_id"], due_at, "message", bound["target"], bound["answer_id"], replayed=True)
 
 
 def _check_chat(ctx: Context, chat: dict | None, given: dict, now: float) -> str:
     """The chat's checks and the text's, in their order, and the text as it will be typed (§7.4): `not_found`; a chat
-    held or being sent, `already_answered` with the winner, as an answer to it would be; no text path, `needs_pane`: a
-    chat whose route is `pane`, or `discussion` with no discussion bound; the text through the sanitizer of outbound
-    text (`empty_text`, `text_too_long`); a command for a composer that takes one without `as_command`,
-    `confirm_command`, asked of the text as the composer would receive it; and for a steward's chat by the conductor
-    route, the steward's grammar on every line of the text (C8.6): `use_answer_bar`, or `confirm_control` for a control
-    that `confirm` does not name, its effect naming the steward and its topic (C11.6)."""
+    held or being sent, `already_answered` with the winner, as an answer to it would be; a held Chat on an item of the
+    chat's session under way (`dialog.held_chat_of`), `already_answered` with that Chat as the winner, so that no text
+    of John's reaches the open menu or dialog (C3.3); no text path, `needs_pane`: a
+    chat whose route is `pane`, or `discussion` with no discussion bound or while the approved copy lacks R2 (C8.9); on
+    the direct route, `host_unreachable` while the catalog's last listing of the chat's host failed (C3.4), after the
+    chat's checks and before the text's; the text through the sanitizer of outbound text (`empty_text`,
+    `text_too_long`); a command without `as_command`, `confirm_command`, asked of the text as the composer would
+    receive it, its first non-blank character `!` or `/`, whatever the session's tool, since Claude's, Codex's and
+    Pi's composers each take such a line as a command, and a tool not known by name fails closed; and for a
+    steward's chat by the conductor route, the steward's grammar on every line of the text (C8.6): `use_answer_bar`,
+    or `confirm_control` for a control that `confirm` does not name, its effect naming the steward and its topic
+    (C11.6). Whether the chat is a steward's is decided at the tap by the union of what names one (`dialog.steward_of`):
+    the stored asker's `steward`, its `conductor` of a steward's form, or the catalog's row of the session, so that a
+    chat stored without its steward's name still fails closed (design §7.4 step 6, SEC-1)."""
     if chat is None:
         raise GatewayError("not_found")
     if chat["state"] in _IN_FLIGHT:
         raise _chat_taken(ctx, chat, now)
+    holding = held_chat_of(ctx.db, chat["chat"]["session_id"])
+    if holding is not None:
+        raise _already_answered(ctx.db, holding, None, None, now)
     route = chat["chat"]["route"]
-    if route not in _ROUTES or (route == "discussion" and chat["chat"]["binding"] is None):
+    if route not in _ROUTES or (route == "discussion" and (chat["chat"]["binding"] is None
+                                                           or not copycaps.of(ctx.db).r2)):
         raise GatewayError("needs_pane")
+    if route == "conductor":
+        _check_host(ctx, chat)
     text = outbound(given["text"])
-    if looks_like_command(text) and not given["as_command"] and chat["asker"]["tool"] in _COMMAND_TOOLS:
+    if looks_like_command(text) and not given["as_command"]:
         raise GatewayError("confirm_command")
-    steward = chat["asker"]["steward"]
-    if route == "conductor" and steward is not None:
-        check_steward_text(text, given["confirm"], steward=steward, topic=chat["asker"]["topic"], tz=ctx.cfg.tz)
+    bound = steward_of(ctx, chat["chat"]["session_id"], chat) if route == "conductor" else None
+    if bound is not None:
+        check_steward_text(text, given["confirm"], steward=bound[0], topic=bound[1], tz=ctx.cfg.tz)
     return text
+
+
+def _check_host(ctx: Context, chat: dict) -> None:
+    """C3.4's check of the direct route's host: `host_unreachable` while the catalog's last listing of the chat's host
+    failed. A host that the catalog has not tried is no host known to be down."""
+    host = chat["asker"]["host"]
+    reach = None if ctx.catalog is None else ctx.catalog.hosts().get(host)
+    if reach is not None and not reach.reachable:
+        raise GatewayError("host_unreachable", host=host)
 
 
 def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, given: dict, text: str, binding: str,
@@ -313,46 +358,64 @@ def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, give
         append_audit(db, audit_body("message", now, request_sig=sig, device_id=device_id, message_id=message_id,
                                     target=chat["id"], hold_id=hold["hold_id"], verdict="accepted"), now)
     ctx.bus.notify()
-    return _accepted(hold["hold_id"], hold["due_at"], chat["id"], message_id, replayed=False)
+    return _accepted(hold["hold_id"], hold["due_at"], "message", chat["id"], message_id, replayed=False)
 
 
-def _accepted(hold_id: str, due_at: str | None, target: str, message_id: str, *, replayed: bool) -> dict:
-    """C3.1's 202 body of a message, every key in its order, with the message's id (C3.4)."""
-    return {**_hold_body(hold_id, due_at, "message", target, replayed=replayed), "message_id": message_id}
+def _accepted(hold_id: str, due_at: str | None, op: str, target: str, message_id: str, *, replayed: bool) -> dict:
+    """C3.1's 202 body of a message or a Send again, op `op`, every key in its order, with the new message's id
+    (C3.4)."""
+    return {**_hold_body(hold_id, due_at, op, target, replayed=replayed), "message_id": message_id}
 
 
 def _bound(db: sqlite3.Connection, hold_id: str) -> sqlite3.Row | None:
-    """The row of `answers` of the message that the hold `hold_id` holds, which names the message's device and id, as
-    the hold does not; None for a hold that no message call placed."""
-    return db.execute("SELECT device_id, answer_id, payload FROM answers WHERE hold_id = ? AND op = 'message'",
-                      (hold_id,)).fetchone()
+    """The row of `answers` of the message that the hold `hold_id` holds, a message's or a Send again's, which names
+    the message's device and id, as the hold does not; None for a hold that neither call placed."""
+    return db.execute("SELECT device_id, answer_id, payload FROM answers WHERE hold_id = ? AND op IN ('message', "
+                      "'resend')", (hold_id,)).fetchone()
 
 
 async def _apply_message(ctx: Context, hold: dict) -> NotSent | None:
-    """`HOLD_APPLIERS["message"]`: John's message carried to its route's executor once its hold falls due (§7.4 step
-    2). Before anything is awaited, in one transaction, the message still `in_hold` is set `sending`, on the message
+    """`HOLD_APPLIERS["message"]` and `HOLD_APPLIERS["resend"]`: John's message carried to its route's executor once its
+    hold falls due (§7.4 step 2), a Send again's always to the direct route's (`executors.conductor.send_again`, C3.4).
+    Before anything is awaited, in one transaction, the message still `in_hold` is set `sending`, on the message
     and on its row of `answers`, and the event streams are woken; then its route's executor is awaited with the chat
-    and the message, and writes the outcome. A hold that no message call placed, a message its hold no longer holds, a
-    chat no longer stored and a route that no executor carries are sent nothing, which the applier returns
-    (`NOT_SENT`): the hold manager drops the hold `not_sent`, and its `on_drop` settles a message still `in_hold`
-    `refused`, `Not sent` (`_message_dropped`; the coordinator's ruling on Tasks 30c and 31, in 35c)."""
+    and the message, and writes the outcome. A chat that a call made empty (`executors.conductor.empty`:
+    `done_for_now` with no reason) comes into its run of the stream in that transaction (`lifecycle.reopen`; the plan's
+    decision 6), so that an undo or a drop before it leaves the chat empty. A hold that no message call placed, a
+    message its hold no longer holds, a chat no longer stored and a route that no executor carries are sent nothing,
+    which the applier returns (`NOT_SENT`): the hold manager drops the hold `not_sent`, and its `on_drop` settles a
+    message still `in_hold` `refused`, `Not sent` (`_message_dropped`; the coordinator's ruling on Tasks 30c and 31, in
+    35c). So is a message, or a Send again, whose hold falls due while a held Chat on an item of the chat's session
+    is under way (`dialog.held_chat_of`), accepted before that Chat was: no text of John's reaches the open menu or
+    dialog (C3.3), and a Send again's original offers Send again once more."""
     db, now = ctx.db, ctx.clock.now()
     with txn(db):
         bound = _bound(db, hold["hold_id"])
         key = None if bound is None else turn_key(app_event(bound["device_id"], bound["answer_id"]))
         message = None if key is None else stored_message(db, key)
         chat = get_item(db, hold["target"])
-        send = None if bound is None else _ROUTES.get(json.loads(bound["payload"])["route"])
+        send = None if bound is None else _sender(hold["op"], json.loads(bound["payload"])["route"])
         held = message is not None and message["delivery"]["state"] == "in_hold"
         if not held or chat is None or send is None:
             log_event("message.not_sent", target=hold["target"], hold=hold["hold_id"])
             return NOT_SENT
+        if chat["chat"] is not None and held_chat_of(db, chat["chat"]["session_id"]) is not None:
+            log_event("message.not_sent", target=hold["target"], hold=hold["hold_id"], cause="held_chat")
+            return NOT_SENT
         message = put_message(db, {**message, "delivery": delivery("sending", SENDING_LINE)}, now, key,
                               chat["positron"])
         record_delivery(db, bound["device_id"], bound["answer_id"], message["delivery"], None, now)
+        if chat["chat"] is not None and chat["state"] == "done_for_now" and chat["reason"] is None:
+            chat = put_item(db, reopen(chat), now, ctx.tag_key)
     ctx.bus.notify()
     await send(ctx, chat, message)
     return None
+
+
+def _sender(op: str, route: str) -> Callable[[Context, dict, dict], Awaitable[object]] | None:
+    """The executor that carries a message of the write `op` accepted for `route`: Send again's own, by the direct
+    route whatever the chat's route (C3.4); else the route's (`_ROUTES`), None for a route that none carries."""
+    return send_again if op == "resend" else _ROUTES.get(route)
 
 
 def _message_dropped(ctx: Context, hold: dict) -> None:
@@ -392,21 +455,105 @@ def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict
 
 # Send again (C3.4, CC-20, §7.7).
 
-def _resend(ctx: Context, chat_id: str, message_id: str, body: dict) -> NoReturn:
-    """The checks of Send again, in their order, each a refusal: `resend_id` a lowercase UUID v4, else `malformed`, and
-    `hold_ms` (`_hold_ms`); the kill switch and the breaker; the chat, `not_found`; and then, since slice 1 binds no new
-    conversation (CC-20), `resend_needs_pane` for the chat's message `message_id` while its delivery offers Send again,
-    and `resend_unavailable` for any other, one the chat lacks included."""
-    if _uuid(body.get("resend_id")) is None:
+def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, message_id: str,
+            body: dict) -> dict:
+    """The checks of Send again of the chat's message `message_id`, in C3.4's order, and then its acceptance
+    (`_accept_resend`) or its replay: `resend_id` a lowercase UUID v4, else `malformed`, and `hold_ms` (`_hold_ms`);
+    the switches, the copy and the `conductor` path's pause (`executors.router.writable_copy`); idempotency, by the
+    device and `resend_id`, bound to the chat id and `message_id`, a replay answering C3.1's body again; the chat,
+    `not_found`, and one held or being sent, `already_answered` with the winner; a held Chat on an item of the chat's
+    session under way (`dialog.held_chat_of`), `already_answered` with that Chat as the winner, as a message is
+    refused, since Send again types John's text into the same session (C3.3); the original message,
+    `resend_unavailable` unless its delivery offers Send again, one the chat lacks included, and while a Send again of
+    it stands, held, sent or ended otherwise than by an undo or a drop, whatever the stored flag says
+    (`executors.conductor.sent_again`); the session,
+    `resend_needs_pane` while the catalog does not list it; the host, `host_unreachable` (`_check_host`); and last the
+    device's rate. Nothing is awaited, so that the checks that read the store and the write see one state of it."""
+    resend_id = _uuid(body.get("resend_id"))
+    if resend_id is None:
         raise GatewayError("malformed")
-    _hold_ms(body)
-    ctx.switches.check_writes(ctx.clock.now())
-    if _chat(ctx, chat_id) is None:
+    hold_ms = _hold_ms(body)
+    now = ctx.clock.now()
+    writable_copy(ctx, now, "conductor")
+    binding = binding_sha256(chat_id, message_id)
+    bound = ctx.db.execute("SELECT * FROM answers WHERE device_id = ? AND answer_id = ?",
+                           (device_id, resend_id)).fetchone()
+    if bound is not None:
+        due_at = replay_bound(ctx, request, bound, "resend", binding, now, message_id=resend_id,
+                              resend_of=message_id, hold_id=bound["hold_id"])
+        return _accepted(bound["hold_id"], due_at, "resend", bound["target"], resend_id, replayed=True)
+    chat = _chat(ctx, chat_id)
+    if chat is None:
         raise GatewayError("not_found")
-    row = ctx.db.execute("SELECT data FROM messages WHERE chat_id = ? AND message_id = ?",
-                         (chat_id, message_id)).fetchone()
-    offered = row is not None and (json.loads(row["data"])["delivery"] or {}).get("resend") is True
-    raise GatewayError("resend_needs_pane" if offered else "resend_unavailable")
+    if chat["state"] in _IN_FLIGHT:
+        raise _chat_taken(ctx, chat, now)
+    holding = held_chat_of(ctx.db, chat["chat"]["session_id"])
+    if holding is not None:
+        raise _already_answered(ctx.db, holding, None, None, now)
+    original = _original(ctx.db, chat_id, message_id)
+    if (original is None or not (original[1]["delivery"] or {}).get("resend")
+            or sent_again(ctx.db, chat_id, message_id)):
+        raise GatewayError("resend_unavailable")
+    if ctx.catalog is None or ctx.catalog.session(chat["chat"]["session_id"]) is None:
+        raise GatewayError("resend_needs_pane")
+    _check_host(ctx, chat)
+    ctx.switches.take_typed(device_id, False, now)
+    return _accept_resend(ctx, request, device_id, chat, original, resend_id, hold_ms, binding, now)
+
+
+def _original(db: sqlite3.Connection, chat_id: str, message_id: str) -> tuple[str, dict] | None:
+    """The chat's message `message_id` as `(its source key, the message)`; None for one the chat lacks."""
+    row = db.execute("SELECT source_key, data FROM messages WHERE chat_id = ? AND message_id = ?",
+                     (chat_id, message_id)).fetchone()
+    return None if row is None else (row["source_key"], json.loads(row["data"]))
+
+
+def _accept_resend(ctx: Context, request: web.Request, device_id: str, chat: dict, original: tuple[str, dict],
+                   resend_id: str, hold_ms: int, binding: str, now: float) -> dict:
+    """Send again accepted, in one transaction (§12.9): its hold, op `resend`, on the chat, due `hold_ms` from now;
+    the new message, John's, stored under its turn's source key with `resend_id`, the original's text, `in_hold` with
+    the hold, binding no discussion, since the direct route carries it (C2.2); its row of `answers`, bound to its
+    tuple, with the original's id, which its `on_drop` reads; the original's `resend` turned false; and the `resend`
+    record, with the request's signature and the hold's id. C3.1's 202 body, `message_id` the `resend_id`."""
+    sig, db = request_sig(request), ctx.db
+    key, again = original
+    with txn(db):
+        hold = ctx.holds.place(device_id, "resend", chat["id"], hold_ms, now, request_sig=sig)
+        held = delivery("in_hold", None, hold_id=hold["hold_id"], due_at=hold["due_at"])
+        message = blank_message(chat["id"], resend_id, "john", ts(now))
+        message.update(via="app", device_id=device_id, text=again["text"], delivery=held)
+        put_message(db, message, now, turn_key(app_event(device_id, resend_id)), chat["positron"])
+        _offer_again(ctx, key, again, False, chat["positron"], now)
+        payload = {"route": "conductor", "resend_of": again["message_id"], "hold_ms": hold_ms}
+        bind_write(db, device_id, resend_id, "resend", chat["id"], binding, hold["hold_id"],
+                   new_receipt(held["state"], None, None, now), payload, sig, now)
+        append_audit(db, audit_body("resend", now, request_sig=sig, device_id=device_id, message_id=resend_id,
+                                    resend_of=again["message_id"], target=chat["id"], hold_id=hold["hold_id"],
+                                    verdict="accepted"), now)
+    ctx.bus.notify()
+    return _accepted(hold["hold_id"], hold["due_at"], "resend", chat["id"], resend_id, replayed=False)
+
+
+def _offer_again(ctx: Context, key: str, message: dict, offered: bool, positron: bool, now: float) -> None:
+    """In the caller's transaction: the message stored under `key`, its Send again `offered` or not (C2.2's
+    `resend`)."""
+    put_message(ctx.db, {**message, "delivery": {**message["delivery"], "resend": offered}}, now, key, positron)
+
+
+def _resend_dropped(ctx: Context, hold: dict) -> None:
+    """The `on_drop` of Send again, in the transaction that ends its hold: the new message settled as a message's
+    drop settles it (`_message_dropped`), its row of `answers` marked as standing no longer
+    (`executors.conductor.give_back`), and the original, while the chat still holds it, offering Send again once
+    more (C3.4). A hold that no Send again placed settles nothing."""
+    _message_dropped(ctx, hold)
+    give_back(ctx.db, hold["hold_id"])
+    bound = _bound(ctx.db, hold["hold_id"])
+    original = None if bound is None else _original(ctx.db, hold["target"],
+                                                    json.loads(bound["payload"])["resend_of"])
+    if original is None:
+        return
+    chat = get_item(ctx.db, hold["target"])
+    _offer_again(ctx, *original, True, True if chat is None else chat["positron"], ctx.clock.now())
 
 
 # Done for now (C3.4, §7.3, UX-9).
@@ -514,9 +661,10 @@ async def _undo(ctx: Context, request: web.Request, device_id: str, steward: str
                        note=steward_note(steward, decision), steward=steward, decision=decision)
 
 
-# A message's hold holds the message, and Digest and D-n undo change no item: none of them holds the chat out of the
-# stream, so that an undo or a drop of one leaves the chat to a Done for now that holds it meanwhile.
+# A message's hold and Send again's hold their messages, and Digest and D-n undo change no item: none of them holds the
+# chat out of the stream, so that an undo or a drop of one leaves the chat to a Done for now that holds it meanwhile.
 HOLD_APPLIERS["message"] = Applier(_apply_message, on_drop=_message_dropped, holds_target=False)
+HOLD_APPLIERS["resend"] = Applier(_apply_message, on_drop=_resend_dropped, holds_target=False)
 HOLD_APPLIERS["done"] = Applier(_apply_done)
 HOLD_APPLIERS["digest"] = Applier(apply_typed, holds_target=False)
 HOLD_APPLIERS["undo-decision"] = Applier(apply_typed, holds_target=False)

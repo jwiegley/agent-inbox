@@ -36,24 +36,17 @@ public final class ConductorsModel {
 
     /// Opens the chat with `c` and returns its `chat_id`, or `nil` with the reason in `line` when it cannot be opened (§7.8).
     ///
-    /// It always asks hera (`POST /v1/chats` with the session, C3.4), whatever `c.chatId` says. The call is not held, types
-    /// nothing and answers `created: false` for a chat that exists, so that repeating it costs nothing, and it is what makes
-    /// sure that hera holds the chat the app then opens. The fleet's `chat_id` stays information (CC-22). A conductor the fleet
-    /// lists with no session has no chat to open: it gets `Lines.chatUnavailable` and sends nothing.
+    /// It always asks hera (`SessionChat.open`, `POST /v1/chats` with the session, C3.4), whatever `c.chatId` says, as an
+    /// item's ⋯ menu does for its session: that is what makes sure that hera holds the chat the app then opens. The fleet's
+    /// `chat_id` stays information (CC-22). A conductor the fleet lists with no session has no chat to open: it gets
+    /// `Lines.chatUnavailable` and sends nothing.
     public func openChat(_ c: Conductor) async -> String? {
         guard let session = c.sessionId else {
             line = Lines.chatUnavailable
             return nil
         }
-        do {
-            let opened = try await client.call(.openChat(session: session))
-            line = nil
-            return opened.chatId
-        } catch let GatewayError.refused(_, refusal) {
-            line = refusal.error.reason
-        } catch {
-            line = offlineLine()
-        }
-        return nil
+        let opened = await SessionChat.open(session: session, client: client, offlineLine: offlineLine)
+        line = opened.line
+        return opened.chatId
     }
 }

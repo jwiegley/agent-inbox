@@ -168,7 +168,7 @@ import AgentInboxFixtures
         let elsewhere = "Today: 1 handled · 0 answered · 1 elsewhere · 0 read"
         let read = "Today: 1 handled · 0 answered · 0 elsewhere · 1 read"
         let lines: [(code: String, line: String)] = [
-            ("answered", answered), ("answered_text", answered),
+            ("answered", answered), ("answered_text", answered), ("answered_chat", answered),
             ("answered_on_discord", elsewhere), ("answered_in_pane", elsewhere), ("superseded", elsewhere),
             ("question_gone", elsewhere), ("session_ended", elsewhere), ("resolved_in_session", elsewhere),
             ("default_applied", elsewhere), ("dropped", elsewhere), ("cleared", elsewhere),
@@ -290,8 +290,19 @@ import AgentInboxFixtures
         }
     }
 
-    /// M8: Chat only where the item's chat escape is enabled, as the stream's row offers it; the fixture's answered poll has
-    /// it disabled, and every case here but the first enables it.
+    /// M7: the history offers Chat only where `EscapeAction` opens a chat, so that it never places a held Chat on a menu or
+    /// a dialog that is gone: an answered item still carrying `router-chat` or `no-then-chat` offers none.
+    @Test func theHistoryOffersChatOnlyWhereItOpensAChat() {
+        let at = "2026-11-07T21:40:00.000Z"
+        for (via, offered) in [(EscapeVia.routerChat, false), (.noThenChat, false), (.conductor, true), (.discussion, true)] {
+            let item = left("answered", at: at, 1) { $0.escapes.chat = Escape(enabled: true, via: via, reason: nil) }
+            #expect(History.actions(for: item) == (offered ? [.chat] : []), "\(via)")
+        }
+    }
+
+    /// M8: Chat only where `EscapeAction` opens a chat for the item (`.openChat`, `.ownChat`), as the stream's row offers
+    /// it; the fixture's answered poll has its Chat disabled, and each case here that offers Chat gives it one enabled
+    /// via `conductor` (the inner `left`).
     @Test func anAnsweredItemOffersChatAndAStewardsDecisionItsUndo() {
         let at = "2026-11-07T21:40:00.000Z"
         #expect(self.left("answered", at: at, 1).escapes.chat?.enabled == false)

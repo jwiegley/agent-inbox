@@ -17,11 +17,16 @@ STUBS = {
                           "def transcript(identity, request):\n    if request.get('op') == 'fail':\n        raise ValueError('Conversation changed')\n    return {'outcome': 'pending', 'tool': identity['tool']}\n"),
 }
 
-def launch(tmp_path, sub, payload):
+def launch(tmp_path, sub, payload, extra: dict[str, str] = {}, data_files: dict[str, str] = {}):
+    """Run the launcher's `sub` on a copy made of STUBS, each text of `extra` appended to its stub of that name, or
+    added beside them as a file of its own where STUBS has none; each text of `data_files` written, by its name, into
+    the data directory first (amended for Task 13 of the dialog plan)."""
     code = tmp_path / "copy" / "director"; code.mkdir(parents=True)
-    for name, text in STUBS.items():
-        (code / name).write_text(text)
+    for name in STUBS.keys() | extra.keys():
+        (code / name).write_text(STUBS.get(name, "") + extra.get(name, ""))
     data = tmp_path / "live"; data.mkdir()
+    for name, text in data_files.items():
+        (data / name).write_text(text)
     out = subprocess.run([sys.executable, "-I", str(LAUNCHER), "--code", str(code), "--data", str(data), sub],
                          input=json.dumps(payload), capture_output=True, text=True, timeout=30)
     return json.loads(out.stdout), code, data
@@ -282,7 +287,8 @@ def test_launcher_imports_only_the_standard_library_and_the_copy():
     nodes = list(ast.walk(ast.parse(LAUNCHER.read_text())))
     names = {alias.name.split(".")[0] for node in nodes if isinstance(node, ast.Import) for alias in node.names}
     names |= {node.module.split(".")[0] for node in nodes if isinstance(node, ast.ImportFrom)}
-    assert names - sys.stdlib_module_names == {"monitor_sessions", "discord_qna", "direct_threads"}
+    # amended for Task 2 of the dialog plan: J7's command_judge, imported where the copy holds it (C8.7)
+    assert names - sys.stdlib_module_names == {"monitor_sessions", "discord_qna", "direct_threads", "command_judge"}
 
 
 def test_call_launcher_sends_json_on_stdin_and_adds_no_environment_in_production(tmp_path, monkeypatch):
@@ -471,3 +477,178 @@ def test_discussion_submit_from_a_copy_without_submit_main_exits_with_its_own_co
     (tmp_path / "with-r2").mkdir()
     code, data = code_and_data(tmp_path / "with-r2", R_STUBS)
     assert launcher(code, data, "discussion-submit", {"n": 1}).returncode == 0  # a copy with R2 submits as before
+
+
+# Task 2 of the dialog plan: the copy's markers of R1, R2, R6 and R8 (C8.9), read by `capabilities`, which reads no
+# store, and J7's command_judge, its judgment log pointed into the data where the copy holds it (C8.7).
+
+# Amended for Task 8's ruling: R8's one-time answers are marked by `discord_qna.APP_ONE_TIME is True`, apart from
+# No, then chat, which `APP_OPS` holding `no-then-chat` marks as its own capability (C8.9).
+F, T = False, True
+@pytest.mark.parametrize("qna,threads,expected", [
+    ("", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+    ("def app_main(event): pass\n", "def submit_main(): pass\n", dict(r1=T, r2=T, r6=F, r8=F, no_then_chat=F)),
+    ("APP_OPS = ('answer', 'text', 'chat')\n", "", dict(r1=F, r2=F, r6=T, r8=F, no_then_chat=F)),
+    ("APP_OPS = ('answer', 'text', 'chat', 'no-then-chat')\n", "", dict(r1=F, r2=F, r6=T, r8=F, no_then_chat=T)),
+    ("APP_OPS = ('answer', 'text')\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+    ("APP_OPS = ('answer', 'no-then-chat')\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=T)),
+    # a text is no tuple of op names, though each name is a part of it
+    ("APP_OPS = 'answer text chat no-then-chat'\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+    # the director's landing candidate: one-time answers without No, then chat
+    ("APP_OPS = ('answer', 'text', 'chat')\nAPP_ONE_TIME = True\n", "", dict(r1=F, r2=F, r6=T, r8=T, no_then_chat=F)),
+    ("APP_ONE_TIME = True\nAPP_OPS = ('answer', 'text', 'chat', 'no-then-chat')\n", "",
+     dict(r1=F, r2=F, r6=T, r8=T, no_then_chat=T)),
+    # only the value True marks them: a truthy value of another kind does not
+    ("APP_ONE_TIME = 1\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+    ("APP_ONE_TIME = 'yes'\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+])
+def test_capabilities_reads_the_copys_markers_and_no_store(tmp_path, qna, threads, expected):
+    got, code, data = launch(tmp_path, "capabilities", {}, extra={"discord_qna.py": qna, "direct_threads.py": threads})
+    assert got == expected and list(data.iterdir()) == []
+
+def test_command_judge_log_is_pointed_at_the_data_when_the_copy_holds_it(tmp_path):
+    got, _, data = launch(tmp_path, "router", {}, extra={"command_judge.py": "JUDGMENT_LOG = None\n",
+        "discord_qna.py": "def main():\n    import command_judge, json\n    print(json.dumps(str(command_judge.JUDGMENT_LOG)))\n"})
+    assert got == str(data / "command-judgments.log")
+
+
+# Task 13 of the dialog plan: the development fleet's stand-ins for the scanner and the discussion worker, `dev-scan`
+# and `dev-tick` (C8.7), refused on live data as the other development subcommands are.
+
+import time
+
+from agent_inbox.readers.scanstate import parse_view
+
+MENU_ID, STALL_ID, STEWARD_ID, X_ID = ("de0e0001-1794100000", "de0e0005-1794100000", "de0e0003-1794100000",
+                                       "de0e0006-1794100000")
+
+
+@pytest.mark.parametrize("sub", ["dev-scan", "dev-tick"])
+def test_new_dev_subcommands_refuse_live_data(tmp_path, sub):
+    home = tmp_path / "home"
+    live = home / ".local/share/agent-deck/conductor/director"; live.mkdir(parents=True)
+    code = make_copy(tmp_path / "copy", {name: "raise SystemExit('imported')\n" for name in STUBS}) / "director"
+    out = subprocess.run([sys.executable, "-I", str(LAUNCHER), "--code", str(code), "--data", str(live), sub],
+                         input=json.dumps({"questions": []}), capture_output=True, text=True,
+                         env={**os.environ, "HOME": str(home)}, timeout=30)
+    assert (out.returncode, out.stderr.strip(), out.stdout) == (3, "refused: live conductor data", "")
+    assert list(live.iterdir()) == []
+
+
+def test_dev_scan_writes_the_pass_as_the_reader_reads_it(tmp_path):
+    payload = {"questions": [
+        {"where": "local/dev-menu", "session": {"id": MENU_ID}, "text": "pane", "question": "Q?", "kind": "question"},
+        {"where": "local/dev-stall", "session": {"id": STALL_ID}, "text": "", "question": "stalled", "kind": "stall"},
+        {"where": "steward", "session": {"id": STEWARD_ID}, "text": "", "question": "dev-1 waits", "kind": "steward"},
+        {"where": "local/x", "session": {"id": X_ID}, "text": "", "question": "boom", "kind": "error"}]}
+    got, _, data = launch(tmp_path, "dev-scan", payload,
+                          extra={"discord_qna.py": "def register(w, s, t, q):\n    return 'abcdef012345'\n"},
+                          data_files={"state.json": json.dumps({"other": 1})})
+    state = json.loads((data / "state.json").read_text())
+    view = parse_view(state, 0, "America/Los_Angeles")  # readers.scanstate.parse_view(raw, mtime_ns, tz)
+    assert state["other"] == 1 and got["question_ids"] == ["abcdef012345", None, None, None]
+    assert [p.question_id for p in view.pass_result.pages if p.kind == "question"] == ["abcdef012345"]
+    assert state["last_full_monitor_pass"]["stalled_sessions"] == [{"where": "local/dev-stall"}]
+    assert state["last_full_monitor_pass"]["steward_alerts"] == [
+        {"where": "steward", "kind": "steward", "detail": "dev-1 waits"}]
+    assert state["last_full_monitor_pass"]["errors"] == [{"where": "local/x", "error": "boom"}]
+    assert state["last_full_monitor_pass"]["session_ids"]["local/dev-menu"] == MENU_ID
+    # beyond the brief's: the question's page as the scanner writes it, the times, and the file written whole
+    passed = state["last_full_monitor_pass"]
+    assert passed["questions"] == [{"where": "local/dev-menu", "question": "Q?", "question_id": "abcdef012345"}]
+    assert passed["session_ids"] == {"local/dev-menu": MENU_ID, "local/dev-stall": STALL_ID, "steward": STEWARD_ID,
+                                     "local/x": X_ID}
+    assert got["at"] == passed["completed_at"] and view.pass_result.started_at <= view.pass_result.completed_at
+    assert [path.name for path in data.iterdir()] == ["state.json"]  # no temporary file left beside it
+    assert (data / "state.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_dev_scan_pages_a_question_the_copy_did_not_register_by_itself_and_makes_a_state_file(tmp_path):
+    payload = {"questions": [{"where": "local/dev-prose", "session": {"id": X_ID}, "text": "pane",
+                              "question": "Why?", "kind": "question"}]}
+    got, _, data = launch(tmp_path, "dev-scan", payload,
+                          extra={"discord_qna.py": "def register(w, s, t, q):\n    return None\n"})
+    passed = json.loads((data / "state.json").read_text())["last_full_monitor_pass"]
+    assert got["question_ids"] == [None] and passed["questions"] == [{"where": "local/dev-prose", "question": "Why?"}]
+
+
+def test_dev_scan_names_every_monitored_session_asking_or_not_as_the_scanner_s_pass_does(tmp_path):
+    # `sessions`: each session the pass monitors, by its where, with its agent-deck id. The gateway reads the map for
+    # the hosts a pass listed (C10.1's `hosts_ok`) and for the locations it read cleanly with no question there.
+    sessions = {"local/dev-menu": MENU_ID, "local/conductor-dev-steward": STEWARD_ID, "local/dev-idle": X_ID}
+    asks = {"where": "local/dev-menu", "session": {"id": MENU_ID}, "text": "pane", "question": "Q?", "kind": "question"}
+    got, _, data = launch(tmp_path / "asking", "dev-scan", {"questions": [asks], "sessions": sessions},
+                          extra={"discord_qna.py": "def register(w, s, t, q):\n    return None\n"})
+    passed = json.loads((data / "state.json").read_text())["last_full_monitor_pass"]
+    assert passed["session_ids"] == sessions and got["question_ids"] == [None]
+    view = parse_view({"last_full_monitor_pass": passed}, 0, "America/Los_Angeles")
+    assert view.pass_result.session_ids == sessions and view.pass_result.question_locations == {"local/dev-menu"}
+    # a pass in which nothing asks names them all still, and a question's own session where `sessions` lacks it
+    got, _, data = launch(tmp_path / "quiet", "dev-scan", {"questions": [], "sessions": sessions})
+    passed = json.loads((data / "state.json").read_text())["last_full_monitor_pass"]
+    assert (got["question_ids"], passed["session_ids"], passed["questions"]) == ([], sessions, [])
+    got, _, data = launch(tmp_path / "beside", "dev-scan", {"questions": [asks], "sessions": {"local/dev-idle": X_ID}},
+                          extra={"discord_qna.py": "def register(w, s, t, q):\n    return None\n"})
+    assert json.loads((data / "state.json").read_text())["last_full_monitor_pass"]["session_ids"] == {
+        "local/dev-idle": X_ID, "local/dev-menu": MENU_ID}
+
+
+@pytest.mark.parametrize("sessions", [["local/dev-menu"], {"local/dev-menu": {"id": MENU_ID}}, "local/dev-menu"])
+def test_dev_scan_given_sessions_that_are_no_map_of_ids_registers_and_writes_nothing(tmp_path, sessions):
+    calls = tmp_path / "registered"
+    payload = {"questions": [{"where": "local/a", "session": {"id": X_ID}, "text": "", "question": "Q?",
+                              "kind": "question"}], "sessions": sessions}
+    code, data = code_and_data(tmp_path, {**STUBS, "discord_qna.py": STUBS["discord_qna.py"] + (
+        f"def register(w, s, t, q):\n    open({str(calls)!r}, 'a').write(w + '\\n')\n    return 'abcdef012345'\n")})
+    out = launcher(code, data, "dev-scan", payload)
+    assert (out.returncode, out.stdout) == (1, "") and "sessions maps each where" in out.stderr
+    assert not calls.exists() and list(data.iterdir()) == []
+
+
+def test_dev_scan_completes_its_pass_in_a_later_second_than_the_registration_of_a_question(tmp_path):
+    # The gateway holds a permission dialog's card until a pass has completed after its row was made (design 4.3 rows
+    # 6 to 8), and a pass's times are whole seconds: the scanner's pass runs on for seconds after it registers, and
+    # its stand-in waits out the second, so that the pass that registers a dialog is also the one that releases it.
+    stamp = tmp_path / "registered_at"
+    register = ("def register(w, s, t, q):\n    import time\n"
+                f"    open({str(stamp)!r}, 'w').write(repr(time.time()))\n    return 'abcdef012345'\n")
+    payload = {"questions": [{"where": "local/dev-permission", "session": {"id": X_ID}, "text": "pane",
+                              "question": "Do you want to proceed?", "kind": "question"}]}
+    for n in range(3):  # whatever part of a second each begins in
+        began = time.time()
+        got, _, data = launch(tmp_path / str(n), "dev-scan", payload, extra={"discord_qna.py": register})
+        took = time.time() - began
+        view = parse_view(json.loads((data / "state.json").read_text()), 0, "America/Los_Angeles")
+        registered_at = float(stamp.read_text())
+        assert view.pass_result.completed_at > registered_at  # a row made at `registered_at` is no longer held
+        assert view.pass_result.started_at <= registered_at
+        # the wait is the rest of one second, not a poll for anything: bounded by the whole run alone, since the
+        # launcher takes its own stamp after this one, and a loaded host may stall between any two of them
+        assert took < 30
+
+
+@pytest.mark.parametrize("state", [None, "not json", "[]"])
+def test_dev_scan_of_an_unknown_kind_or_an_unreadable_state_writes_nothing(tmp_path, state):
+    calls = tmp_path / "registered"
+    payload = {"questions": [{"where": "local/a", "session": {"id": X_ID}, "text": "", "question": "Q?",
+                              "kind": "question"},
+                             {"where": "local/b", "session": {"id": X_ID}, "text": "", "question": "?",
+                              "kind": "question" if state else "notice"}]}
+    code, data = code_and_data(tmp_path, {**STUBS, "discord_qna.py": STUBS["discord_qna.py"] + (
+        f"def register(w, s, t, q):\n    open({str(calls)!r}, 'a').write(w + '\\n')\n    return 'abcdef012345'\n")})
+    if state is not None:
+        (data / "state.json").write_text(state)
+    out = launcher(code, data, "dev-scan", payload)
+    assert out.returncode == 1 and out.stdout == ""
+    assert sorted(path.name for path in data.iterdir()) == ([] if state is None else ["state.json"])
+    if state is None:  # the kind is refused before any question is registered
+        assert not calls.exists()
+    else:
+        assert (data / "state.json").read_text() == state
+
+
+def test_dev_tick_runs_the_copy_s_tick_once_and_prints_an_empty_object(tmp_path):
+    ticks = tmp_path / "ticks"
+    got, _, _ = launch(tmp_path, "dev-tick", None, extra={
+        "direct_threads.py": f"def tick():\n    open({str(ticks)!r}, 'a').write('tick\\n')\n"})
+    assert got == {} and ticks.read_text() == "tick\n"

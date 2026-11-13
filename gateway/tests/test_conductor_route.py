@@ -23,6 +23,7 @@ def setup(tmp_path, send_reply=SENT):
     item.update(since="2026-11-07T22:10:00.000Z", stream="rest")
     item["asker"].update(session_id="5e6f7a8b-1794003600", title="nix-steward", steward="nix-steward", conductor="nix-steward")
     item["native"].update(steward="nix-steward", q_id="nix-4")
+    item["escapes"]["chat"] = {"enabled": True, "via": "conductor", "reason": None}  # as the steward shaper gives it
     put_item(ctx.db, item, float(NOW), ctx.tag_key)
     return ctx, d
 
@@ -135,7 +136,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor
 from agent_inbox.executors.conductor import send
 from agent_inbox.launch import LAUNCHER
-from agent_inbox.lifecycle import close
+from agent_inbox.lifecycle import close, reopen
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import RunResult
 from agent_inbox.routercopy import COPY_KEY
@@ -269,13 +270,16 @@ def test_a_remote_sessions_send_goes_through_its_remote_and_never_waits(tmp_path
     assert "--wait" not in send_argv(ctx.cfg, remote)
 
 
-@pytest.mark.parametrize("fields", [{"status": "stopped"}, {"status": "error"}, {"id": "0f0f0f0f-1794000000"}])
-def test_a_session_the_catalog_lacks_stopped_or_in_error_is_sent_nothing(tmp_path, fields):
+# Amended for phase 2A (C8.6): a session that the catalog shows stopped is `session_stopped`.
+@pytest.mark.parametrize("fields,code", [({"status": "stopped"}, "session_stopped"),
+                                         ({"status": "error"}, "session_changed"),
+                                         ({"id": "0f0f0f0f-1794000000"}, "session_changed")])
+def test_a_session_the_catalog_lacks_stopped_or_in_error_is_sent_nothing(tmp_path, fields, code):
     ctx, _ = setup(tmp_path)
     session = steward_session(ctx)
     run(relisted(ctx, **fields))
     got = run(send(ctx, session, "digest", chat_id=STEWARD_CHAT, op="digest"))
-    assert (got["state"], got["code"]) == ("refused", "session_changed") and ctx.calls == []
+    assert (got["state"], got["code"]) == ("refused", code) and ctx.calls == []
     ((row,),) = [rows(ctx)]
     assert (row["send_id"], row["state"], row["baseline"], row["sent_at"], row["prompt"]) == (
         got["send_id"], "refused", None, None, "digest")
@@ -328,6 +332,10 @@ def test_a_failed_identity_launch_is_not_made_either(tmp_path):
     (SENT, "sent", None),
     ({**SENT, "tagged": True}, "uncertain", None),
     ({"success": True}, "uncertain", None),  # no word that the line went untagged
+    # C8.6: `sent` only with `tagged: false`; a reply that leaves the key out says nothing of it, submitted or queued
+    ({key: value for key, value in SENT.items() if key != "tagged"}, "uncertain", None),
+    ({"success": True, "delivery": "queued", "submitted": False}, "uncertain", None),
+    ({**SENT, "tagged": None}, "uncertain", None),
     ({**SENT, "success": False}, "uncertain", None),
     ([SENT], "uncertain", None),  # not C8's object
     (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), True), "uncertain", None),  # the timeout
@@ -338,9 +346,11 @@ def test_a_failed_identity_launch_is_not_made_either(tmp_path):
     (RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), False), "refused", "not_sent"),  # not started
     # The coordinator's ruling on Task 40 (in 40d): agent-deck 1.16.38's reply, read by `submitted` and `delivery`.
     ({key: value for key, value in SENT.items() if key != "submitted"}, "uncertain", None),  # no word it was taken
-    ({**SENT, "delivery": "queued", "submitted": False}, "uncertain", None),  # typed on a turn still running
+    # Phase 2A (C8.6, the coordinator's ruling on queued deliveries): a working Claude session queues the line that it
+    # took into its composer for the end of its turn, and the send counts sent, its reply polled.
+    ({**SENT, "delivery": "queued", "submitted": False}, "sent", "queued"),
     ({**SENT, "delivery": "delivered", "submitted": False, "confirmation": "unknown"}, "uncertain", None),
-    (failed(1, delivery_failed("menu_open", NO_KEYS_TYPED)), "refused", "not_sent"),  # nothing typed: its own word
+    (failed(1, delivery_failed("menu_open", NO_KEYS_TYPED)), "refused", "menu"),  # nothing typed: its own word
     (failed(1, delivery_failed("menu_open", "AskUserQuestion/permission menu open; message not submitted")),
      "uncertain", None),  # a menu that took the keys once they were typed
     (failed(1, delivery_failed("typed_not_submitted", "typed, not submitted: 1 keystroke batch(es) typed before "
@@ -348,13 +358,15 @@ def test_a_failed_identity_launch_is_not_made_either(tmp_path):
     (failed(1, delivery_failed("pane_gone", "target pane is gone; message not submitted")), "uncertain", None),
     (failed(1, delivery_failed("a_later_delivery", NO_KEYS_TYPED)), "uncertain", None),  # a value it does not know
     # The coordinator's ruling on Task 40d (in the final wave): agent-deck 1.16.38's own nothing-typed set, as its queue
-    # worker reads it (`notSentDeliveries`), whatever the error; the rest of its deliveries may have typed.
-    (failed(1, delivery_failed("composer_blocked", NO_KEYS_TYPED)), "refused", "not_sent"),
+    # worker reads it (`notSentDeliveries`), whatever the error; the rest of its deliveries may have typed. Amended for
+    # phase 2A (C8.6): each refusal is read for John's line, no input prompt or the send lock held as the session
+    # working, and any other blocked composer as a menu or a draft.
+    (failed(1, delivery_failed("composer_blocked", NO_KEYS_TYPED)), "refused", "working"),
     (failed(1, delivery_failed("composer_blocked", "composer is not empty; message not submitted")),
-     "refused", "not_sent"),
-    (failed(1, delivery_failed("target_busy", "another send holds the session's lock")), "refused", "not_sent"),
-    (failed(1, delivery_failed("acceptance_refused", "")), "refused", "not_sent"),
-    (failed(1, {**delivery_failed("composer_blocked", "x"), "error": None}), "refused", "not_sent"),
+     "refused", "menu"),
+    (failed(1, delivery_failed("target_busy", "another send holds the session's lock")), "refused", "working"),
+    (failed(1, delivery_failed("acceptance_refused", "")), "refused", "working"),
+    (failed(1, {**delivery_failed("composer_blocked", "x"), "error": None}), "refused", "menu"),
     (failed(1, delivery_failed("line_too_long", "line of 9000 bytes; message not submitted")), "uncertain", None),
     (failed(1, delivery_failed("queued", NO_KEYS_TYPED)), "uncertain", None),
     (failed(1, {**delivery_failed("composer_blocked", NO_KEYS_TYPED), "success": True}), "uncertain", None),
@@ -503,8 +515,15 @@ def test_a_sent_message_reads_sent_until_its_reply_and_the_chat_waits_on_the_age
         "message", MID, body["hold_id"], d)
 
 
-@pytest.mark.parametrize("fields", [{"status": "stopped"}, {"status": "error"}, {"id": "0f0f0f0f-1794000000"}])
-def test_a_message_whose_session_stopped_during_its_hold_is_held_unsent_with_send_again(tmp_path, fields):
+# Amended for phase 2A (C8.6, C11.4): a session that the recheck finds stopped reads `session_stopped`, at the
+# recheck's time, with no Send again.
+@pytest.mark.parametrize("fields,state,line,resend,code", [
+    ({"status": "stopped"}, "session_stopped", "Session stopped 14:20; your message was not sent", False,
+     "session_stopped"),
+    ({"status": "error"}, "held_unsent", "Held: the session changed; nothing sent", True, "session_changed"),
+    ({"id": "0f0f0f0f-1794000000"}, "held_unsent", "Held: the session changed; nothing sent", True, "session_changed")])
+def test_a_message_whose_session_stopped_during_its_hold_is_held_unsent_with_send_again(tmp_path, fields, state, line,
+                                                                                        resend, code):
     ctx, d = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -514,10 +533,9 @@ def test_a_message_whose_session_stopped_during_its_hold_is_held_unsent_with_sen
             await ctx.holds.tick(NOW + 3)
     run(go())
     (john,) = messages(ctx)
-    assert (john["delivery"]["state"], john["delivery"]["line"], john["delivery"]["resend"]) == (
-        "held_unsent", "Held: the session changed; nothing sent", True)
+    assert (john["delivery"]["state"], john["delivery"]["line"], john["delivery"]["resend"]) == (state, line, resend)
     receipt = json.loads(answers_row(ctx, d)["receipt"])
-    assert sends(ctx) == [] and (receipt["state"], receipt["code"]) == ("held_unsent", "session_changed")
+    assert sends(ctx) == [] and (receipt["state"], receipt["code"]) == (state, code)
 
 
 def test_a_message_whose_path_was_paused_after_its_acceptance_is_refused_with_the_paused_line(tmp_path):
@@ -627,14 +645,16 @@ def test_a_positron_conductors_chat_withholds_its_messages_in_every_event(tmp_pa
     assert [m["text"] for m in messages(ctx, chat_id)] == ["Status, please.", "Kernels green."]  # stored whole
 
 
-# `POST /v1/chats` (C3.4, §7.8).
+# `POST /v1/chats` (C3.4, §7.8). Amended for phase 2A (the coordinator's ruling 1; C3.4): any session the catalog
+# lists opens its chat, so the refused one is a session it does not list; and the chat made is empty, out of the
+# stream (tests/test_session_chats.py).
 
-def test_a_chat_opens_only_a_conductors_session_and_is_made_once(tmp_path):
+def test_a_chat_opens_only_a_listed_session_and_is_made_once(tmp_path):
     ctx, d = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             got = []
-            for payload in ({"session": "0a1b2c3d-1794000000"}, {"session": "nobody"}, {}, {"session": SID},
+            for payload in ({"session": "0f0f0f0f-1794000000"}, {"session": "nobody"}, {}, {"session": SID},
                             {"session": SID}):
                 r = await post(c, d, "/v1/chats", payload)
                 got.append((r.status, await r.json()))
@@ -647,9 +667,9 @@ def test_a_chat_opens_only_a_conductors_session_and_is_made_once(tmp_path):
     chat = get_item(ctx.db, STEWARD_CHAT)
     assert (chat["kind"], chat["source"], chat["chat"]["route"], chat["chat"]["turn"], chat["since"], chat["stream"],
             chat["state"], chat["positron"], chat["asker"]["topic"]) == (
-        "chat", "conductor", "conductor", "john", ts(NOW), "rest", "open", False, "nix-config")
+        "chat", "conductor", "conductor", "john", ts(NOW), None, "done_for_now", False, "nix-config")
     assert [(r["verdict"], r.get("code"), r["target"], r.get("created")) for r in records(ctx, "chat")] == [
-        ("refused", "chat_unavailable", "chat:0a1b2c3d-1794000000", None), ("refused", "malformed", None, None),
+        ("refused", "chat_unavailable", "chat:0f0f0f0f-1794000000", None), ("refused", "malformed", None, None),
         ("refused", "malformed", None, None), ("accepted", None, STEWARD_CHAT, True),
         ("accepted", None, STEWARD_CHAT, False)]
     assert all(r["device_id"] == d and r["keyid"] == d + ".sig" for r in records(ctx, "chat"))
@@ -1342,6 +1362,9 @@ def test_a_chat_writes_end_leaves_the_chat_to_the_done_for_now_that_holds_it(tmp
     async def go():
         async with client_for(build_app(ctx)) as c:
             await open_chat(c, d)
+            # Amended for phase 2A (C3.4): the chat that `POST /v1/chats` makes is empty, out of the stream, until the
+            # agent writes or John sends; here the agent has written, and Done for now takes a chat in the stream.
+            put_item(ctx.db, reopen(get_item(ctx.db, STEWARD_CHAT)), float(NOW), ctx.tag_key)
             if call == "message":
                 placed = await (await chat_message(c, d, "Status, please.", hold_ms=3000)).json()
             elif call == "digest":
@@ -2024,10 +2047,12 @@ def hold_end(ctx, hold_id):
 
 
 @pytest.mark.parametrize("call", ["more", "drop", "digest", "undo"])
+# Amended for phase 2A (C8.6): a stopped session's code is `session_stopped`, and a menu's refusal `menu`; each still
+# drops its hold `not_sent`.
 @pytest.mark.parametrize("refusal,code", [
-    ("stopped", "session_changed"), ("error", "session_changed"), ("stopped_before", "session_changed"),
+    ("stopped", "session_stopped"), ("error", "session_changed"), ("stopped_before", "session_stopped"),
     ("paused", "router_drift"), ("no_identity", "session_changed"), ("no_baseline", "session_changed"),
-    ("not_found", "not_sent"), ("menu_open", "not_sent")])
+    ("not_found", "not_sent"), ("menu_open", "menu")])
 def test_a_steward_call_refused_before_typing_drops_its_hold_not_sent(tmp_path, call, refusal, code):
     ctx, d = setup(tmp_path)
     ctx.run = answering(ctx.calls)
@@ -2345,3 +2370,289 @@ def test_a_drop_whose_digest_is_out_of_form_is_malformed_and_strikes_nothing(tmp
     assert ctx.switches.breaker()["tripped"] is False and ctx.calls == []
     assert ctx.db.execute("SELECT count(*) FROM holds").fetchone()[0] == 0
 
+
+
+# Phase 2A, Task 4 (the coordinator's ruling 1; C8.6, C2.2, C11.4): the direct route sends to any session that the
+# catalog lists, hera's and the remotes', on the host that the write was accepted for; a conductor's or a steward's
+# write still goes only to that conductor's own session; and agent-deck 1.16.38's answers read as C8.6 reads them.
+
+from unittest.mock import ANY
+
+from agent_inbox.executors.conductor import add_continuation, apply_typed, delivery_of, new_chat, send_message
+from agent_inbox.executors.discussion import SENDING_LINE, app_event, delivery, turn_key
+from agent_inbox.model import blank_message
+
+WORKER = "0a1b2c3d-1794000000"  # catalog_list.json's worker, retitled ingest-worker-3, a session of no conductor's
+REMOTE = "5e6f7a8b-1794000000"  # andoria-08's andoria-job
+WORKER_CHAT = f"chat:{WORKER}"
+
+
+def direct(calls, *, sent=SENT, transcript=PENDING):
+    """`answering`, its identity the copy's for whichever session the launcher is asked of, so that a send to any
+    session of the fleet has one."""
+    plain = answering(calls, sent=sent, transcript=transcript)
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        if str(LAUNCHER) in argv and argv[-1] == "identity":
+            calls.append((list(argv), stdin))
+            return result({**IDENTITY, "session": json.loads(stdin)["session"]["id"]})
+        return await plain(argv, stdin=stdin, timeout=timeout, env=env)
+    return runner
+
+
+async def fleet(ctx, *, worker=None, moved=False):
+    """The context's catalog read again: hera's listing with its worker retitled `ingest-worker-3` and given `worker`'s
+    fields, and the remote andoria-08 listing `andoria-job`, and the worker too when `moved`."""
+    mine = next(row for row in LISTED if row["id"] == WORKER)
+    worker_row = {**mine, "title": "ingest-worker-3", **(worker or {})}
+    hera = [worker_row if row["id"] == WORKER else row for row in LISTED if not (moved and row["id"] == WORKER)]
+    andoria = [{**mine, "id": REMOTE, "title": "andoria-job"}, *([worker_row] if moved else [])]
+    replies = {("list",): hera, ("conductor", "status"): STATUS, ("remote", "list"): [{"name": "andoria-08"}],
+               ("remote", "sessions"): {"sessions": andoria, "errors": []}}
+    catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner(replies, []))
+    await catalog.refresh_local()
+    await catalog.refresh_remotes()
+    await catalog.refresh_conductors()
+    ctx.catalog = catalog
+
+
+def direct_setup(tmp_path, **sent):
+    """A context whose catalog lists the worker on hera and andoria-job on andoria-08, agent-deck answering `sent`."""
+    ctx, d = setup(tmp_path)
+    ctx.run = direct(ctx.calls, **sent)
+    run(fleet(ctx))
+    return ctx, d
+
+
+def worker_chat(ctx, d, session_id=WORKER, mid=MID, *, conductor=None):
+    """The session's chat as `new_chat` makes one, naming the conductor `conductor` that it was accepted for, None for
+    a session of no conductor's, and John's message in it (`johns_message`): (chat, message)."""
+    session = ctx.catalog.session(session_id)
+    chat = new_chat(session.title, session, None, float(NOW))
+    chat["asker"].update(conductor=conductor, steward=conductor)
+    with txn(ctx.db):
+        put_item(ctx.db, chat, float(NOW), ctx.tag_key)
+    return get_item(ctx.db, chat["id"]), johns_message(ctx, d, chat, mid)
+
+
+def johns_message(ctx, d, chat, mid, text="Run only the fast tests."):
+    """John's message `text` in `chat`, `sending` as its applier leaves it."""
+    message = blank_message(chat["id"], mid, "john", ts(NOW))
+    message.update(via="app", device_id=d, text=text, delivery=delivery("sending", SENDING_LINE))
+    with txn(ctx.db):
+        return put_message(ctx.db, message, float(NOW), turn_key(app_event(d, mid)), chat["positron"])
+
+
+def agent_deck_sends(ctx):
+    return [call[0] for call in ctx.calls if "send" in call[0]]
+
+
+def test_any_listed_session_takes_a_send_by_the_direct_route(tmp_path):
+    ctx, _ = direct_setup(tmp_path)
+    worker, remote = ctx.catalog.session(WORKER), ctx.catalog.session(REMOTE)
+    assert (worker.conductor_name, worker.host, remote.host) == (None, "hera", "andoria-08")
+    results = [run(send(ctx, session, "Run only the fast tests.", chat_id=f"chat:{session.id}", op="message"))
+               for session in (worker, remote)]
+    assert results == [{"state": "sent", "code": None, "send_id": ANY}] * 2
+    to_worker, to_remote = agent_deck_sends(ctx)
+    assert to_worker == [ctx.cfg.agent_deck, "session", "send", "--json", "--no-tag", "--message-file", "-",
+                         "--no-wait", "--require-input-prompt", "--", WORKER]
+    assert to_remote[1:3] == ["remote", "andoria-08"] and to_remote[-1] == REMOTE
+
+
+def test_a_message_to_any_listed_sessions_chat_is_sent_and_its_remotes_line_says_unconfirmed(tmp_path):
+    ctx, d = direct_setup(tmp_path)
+    chat, message = worker_chat(ctx, d)
+    assert run(send_message(ctx, chat, message))["line"] == "Sent; no reply matched yet"
+    chat, message = worker_chat(ctx, d, REMOTE, mid=OTHER_MID)
+    got = run(send_message(ctx, chat, message))
+    assert (got["state"], got["line"]) == ("sent", "Sent; no reply matched yet · outcome may be unconfirmed")
+    ctx.cfg = dataclasses.replace(ctx.cfg, remote_delivery_proven=True)
+    chat, message = worker_chat(ctx, d, REMOTE, mid=THIRD_MID)
+    assert run(send_message(ctx, chat, message))["line"] == "Sent; no reply matched yet"
+
+
+def test_queued_send_to_a_working_claude_session_counts_sent(tmp_path):
+    ctx, d = direct_setup(tmp_path, sent={"success": True, "tagged": False, "submitted": False, "delivery": "queued"})
+    chat, message = worker_chat(ctx, d)
+    got = run(send_message(ctx, chat, message))
+    assert (got["state"], got["line"], got["sent_at"], got["resend"]) == (
+        "sent", "Queued; the session is working", ts(NOW), False)
+    (row,) = rows(ctx)
+    assert (row["state"], row["sent_at"]) == ("sent", NOW)
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("sent", "queued")]
+    run(match_replies(ctx, NOW + 5))
+    assert [p["request"]["prompt"] for p in polls(ctx)] == ["Run only the fast tests."]  # its reply is polled
+    assert get_item(ctx.db, WORKER_CHAT)["chat"]["turn"] == "agent"
+
+
+def test_a_queued_send_to_a_remote_session_says_unconfirmed(tmp_path):
+    ctx, d = direct_setup(tmp_path, sent={**SENT, "submitted": False, "delivery": "queued"})
+    chat, message = worker_chat(ctx, d, REMOTE)
+    assert run(send_message(ctx, chat, message))["line"] == (
+        "Queued; the session is working · outcome may be unconfirmed")
+
+
+@pytest.mark.parametrize("code,reply,line", [
+    (1, {"success": False, "delivery": "composer_blocked", "error": "input prompt unavailable; no keys typed"},
+     "Not sent: the session is working"),
+    (1, {"success": False, "delivery": "composer_blocked",
+         "error": "composer is occupied or unreadable; existing draft preserved"},
+     "Not sent: a menu or a draft is open in the session"),
+    (1, {"success": False, "delivery": "menu_open", "error": "interactive menu open; no keys typed"},
+     "Not sent: a menu or a draft is open in the session"),
+    (1, {"success": False, "delivery": "target_busy", "error": "send lock held"}, "Not sent: the session is working"),
+    (1, {"success": False, "delivery": "acceptance_refused", "error": "x"}, "Not sent: the session is working"),
+])
+def test_agent_deck_refusals_read_as_their_lines(tmp_path, code, reply, line):  # Review Focus 3
+    ctx, d = direct_setup(tmp_path, sent=failed(code, reply))
+    chat, message = worker_chat(ctx, d)
+    got = run(send_message(ctx, chat, message))
+    assert got == {**got, "state": "held_unsent", "line": line, "resend": True}
+    assert len(agent_deck_sends(ctx)) == 1 and rows(ctx)[0]["state"] == "refused"
+    assert get_item(ctx.db, WORKER_CHAT)["chat"]["turn"] == "john"
+
+
+@pytest.mark.parametrize("sent", [failed(2, NOT_FOUND),
+                                  RunResult(None, None, 0, hashlib.sha256(b"").hexdigest(), False)])  # not started
+def test_not_found_and_not_started_are_refused_not_sent(tmp_path, sent):
+    ctx, d = direct_setup(tmp_path, sent=sent)
+    chat, message = worker_chat(ctx, d)
+    got = run(send_message(ctx, chat, message))
+    assert (got["state"], got["line"], got["resend"]) == ("refused", "Not sent", False)
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", "not_sent")]
+
+
+def test_a_stopped_session_reads_session_stopped(tmp_path):
+    ctx, d = direct_setup(tmp_path)
+    chat, message = worker_chat(ctx, d)
+    run(fleet(ctx, worker={"status": "stopped"}))  # the catalog row's status at the recheck
+    got = run(send_message(ctx, chat, message))
+    assert (got["state"], got["line"], got["resend"]) == (
+        "session_stopped", "Session stopped 14:20; your message was not sent", False)
+    assert ctx.calls == []  # nothing called: not even the identity
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", "session_stopped")]
+
+
+def test_a_session_on_another_host_at_the_recheck_is_held_unsent(tmp_path):
+    ctx, d = direct_setup(tmp_path)
+    chat, message = worker_chat(ctx, d)
+    assert chat["asker"]["host"] == "hera"  # accepted for hera
+    run(fleet(ctx, moved=True))
+    assert ctx.catalog.session(WORKER).host == "andoria-08"  # the catalog now lists it under andoria-08
+    got = run(send_message(ctx, chat, message))
+    assert (got["state"], got["line"], got["resend"]) == (
+        "held_unsent", "Held: the session changed; nothing sent", True)
+    assert ctx.calls == []
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", "session_changed")]
+
+
+def test_a_send_given_a_host_goes_only_to_the_session_on_it(tmp_path):
+    ctx, _ = direct_setup(tmp_path)
+    worker = ctx.catalog.session(WORKER)
+    got = run(send(ctx, worker, "x", chat_id=WORKER_CHAT, op="message", host="andoria-08"))
+    assert (got["state"], got["code"]) == ("refused", "session_changed") and ctx.calls == []
+    assert run(send(ctx, worker, "x", chat_id=WORKER_CHAT, op="message", host="hera"))["state"] == "sent"
+
+
+def test_a_conductors_chat_still_requires_its_conductor(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    chat, message = worker_chat(ctx, d, SID, conductor="nix-steward")  # the steward's chat, for its conductor
+    run(relisted(ctx, conductor_name="ares-steward"))  # hera's row, but now another conductor's
+    got = run(send_message(ctx, chat, message))
+    assert (got["state"], got["line"]) == ("held_unsent", "Held: the session changed; nothing sent")
+    assert ctx.calls == []
+    run(clashed(ctx))  # a remote's row laid over the steward's id
+    got = run(send_message(ctx, chat, johns_message(ctx, d, chat, OTHER_MID)))
+    assert got["state"] == "held_unsent" and ctx.calls == []
+    run(relisted(ctx))  # hera's row of the steward again: sent
+    assert run(send_message(ctx, chat, johns_message(ctx, d, chat, THIRD_MID)))["state"] == "sent"
+
+
+def test_a_continuation_row_joins_the_next_completed_turn(tmp_path):
+    ctx, d = direct_setup(tmp_path)
+    chat, message = worker_chat(ctx, d)
+    with txn(ctx.db):  # John's text that the router typed, sent as Task 10 writes it
+        put_message(ctx.db, {**message, "delivery": {**delivery("sent", "Sent; no reply matched yet"),
+                                                     "sent_at": ts(NOW)}},
+                    float(NOW), turn_key(app_event(d, MID)), chat["positron"])
+    baseline = {"identity": {**IDENTITY, "session": WORKER}, "state": {"mode": "continuation"}}
+    send_id = add_continuation(ctx, session_id=WORKER, chat_id=WORKER_CHAT, item_id="qna:2b3b5c56de32",
+                               message_id=MID, device_id=d, hold_id=None, baseline=baseline, now=float(NOW))
+    (row,) = rows(ctx)
+    assert (row["send_id"], row["op"], row["prompt"], row["state"], row["sent_at"], row["message_id"],
+            row["item_id"], json.loads(row["baseline"])) == (
+        send_id, "chat", "", "sent", NOW, MID, "qna:2b3b5c56de32", baseline)
+    assert [(r["send_op"], r["send_id"], r["state"]) for r in records(ctx, "conductor-send")] == [
+        ("chat", send_id, "sent")]
+    ctx.run = direct(ctx.calls, transcript=completed("Running only the fast tests."))
+    assert run(match_replies(ctx, NOW + 5)) == 1
+    assert "prompt" not in polls(ctx)[-1]["request"]  # a continuation's poll names no prompt
+    assert polls(ctx)[-1]["request"]["state"] == {"mode": "continuation"}
+    john, reply = messages(ctx, WORKER_CHAT)
+    assert (reply["from"], reply["text"]) == ("agent", "Running only the fast tests.")
+    assert (john["message_id"], john["delivery"]["state"]) == (MID, "replied")
+
+
+@pytest.mark.parametrize("reply,code", [
+    (failed(1, delivery_failed("composer_blocked", NO_KEYS_TYPED)), "working"),
+    (failed(1, delivery_failed("menu_open", "interactive menu open; no keys typed")), "menu")])
+def test_steward_calls_refused_before_typing_still_drop_not_sent(tmp_path, reply, code):
+    ctx, d = setup(tmp_path, send_reply=reply)  # fake_runner gives the RunResult as it is
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, "/v1/stewards/nix-steward/digest", {"hold_ms": 0})
+            await ctx.holds.tick(NOW)
+            return (await r.json())["hold_id"]
+    hold_id = run(go())
+    assert hold_end(ctx, hold_id)[0] == "dropped" and len(sends(ctx)) == 1
+    assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", code)]
+
+
+def test_steward_calls_still_reach_hera_steward(tmp_path):
+    ctx, d = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await post(c, d, "/v1/stewards/nix-steward/digest", {"hold_ms": 0})
+            await ctx.holds.tick(NOW)
+            return (await r.json())["hold_id"]
+    hold_id = run(go())
+    assert steward_session(ctx).host == "hera"  # the catalog lists the steward on hera
+    assert hold_end(ctx, hold_id)[0] == "applied"
+    (row,) = rows(ctx)
+    assert row["state"] == "sent" and len(sends(ctx)) == 1
+
+
+def test_apply_typed_sends_for_hera_whose_session_a_steward_is(tmp_path, monkeypatch):
+    ctx, _ = setup(tmp_path)
+    ctx.run = answering(ctx.calls)
+    given = []
+    real = conductor._send
+    async def spy(*args, **kw):
+        given.append(kw.get("host"))
+        return await real(*args, **kw)
+    monkeypatch.setattr(conductor, "_send", spy)
+    hold = {"hold_id": "h-1", "op": "digest", "target": STEWARD_CHAT, "note": "nix-steward", "device_id": None}
+    assert run(apply_typed(ctx, hold)) is None and given == ["hera"]
+
+
+def test_delivery_of_reads_each_outcome_as_its_line():
+    tz = "America/Los_Angeles"
+    def shown(state, code, unproven=False):
+        given, kept = delivery_of(state, code, float(NOW), tz, remote_unproven=unproven)
+        return given["state"], given["line"], given["resend"], kept
+    assert shown("sent", None) == ("sent", "Sent; no reply matched yet", False, None)
+    assert shown("sent", "queued", True) == (
+        "sent", "Queued; the session is working · outcome may be unconfirmed", False, None)
+    assert shown("uncertain", None) == ("held_uncertain", "Held: input may have landed; check the session", False, None)
+    assert shown("refused", "working") == ("held_unsent", "Not sent: the session is working", True, "working")
+    assert shown("refused", "menu") == (
+        "held_unsent", "Not sent: a menu or a draft is open in the session", True, "menu")
+    assert shown("refused", "session_changed") == (
+        "held_unsent", "Held: the session changed; nothing sent", True, "session_changed")
+    assert shown("refused", "session_stopped") == (
+        "session_stopped", "Session stopped 14:20; your message was not sent", False, "session_stopped")
+    assert shown("refused", "not_sent") == ("refused", "Not sent", False, "not_sent")
+    assert shown("refused", "router_drift")[:2] == (
+        "refused", "Answers paused on conductor until you approve the refresh")

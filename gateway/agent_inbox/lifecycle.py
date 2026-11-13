@@ -11,6 +11,7 @@ from collections.abc import Iterable
 
 from agent_inbox.clock import ts
 from agent_inbox.sanitize import sanitize, strip_ansi
+from agent_inbox.shape.escapes import closed_escapes, reopened_escapes
 from agent_inbox.vocab import POSITRON_REASONS, REASONS, line, positron_line
 
 # C1.4's states, and the three that keep an item in its run of the unread stream. `refused` stays in its run only
@@ -19,6 +20,9 @@ _STATES = frozenset({"open", "held", "sending", "answered", "awaiting_confirmati
                      "not_applied", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read",
                      "done_for_now", "cleared"})
 RUN_STATES = frozenset({"open", "uncertain", "not_applied"})
+# The states in which an item keeps the escapes it has (C1.2): in its run, its question open, or with an answer in
+# flight. `close` gives an item in any other state the escapes of a closed item (`escapes.closed_escapes`).
+ESCAPES_KEPT = frozenset({"open", "refused", "uncertain", "held", "sending", "awaiting_confirmation"})
 
 # §4.7: a question or a prose chat that John marks read comes back to the stream once, 4 hours on, the stewards' own
 # re-page rhythm; a notice never does.
@@ -40,7 +44,8 @@ def stream_of(item: dict, *, question_open: bool = True) -> str | None:
     return None
 
 
-def close(item: dict, state: str, code: str, now: float, tz: str, *, variant: int = 0, **args: object) -> dict:
+def close(item: dict, state: str, code: str, now: float, tz: str, *, variant: int = 0, reach: dict | None = None,
+          **args: object) -> dict:
     """`item` in `state` for the reason `code` (C1.5), as a copy: its `stream` follows the new state (`stream_of`, its
     question taken as open), and its `reason` is `{code, text, at}`, stamped `now`. `uncertain`, `not_applied`,
     `refused` and `open` keep the item in its run, as `open` does with `not_sent_restart` when a restart dropped the
@@ -53,7 +58,12 @@ def close(item: dict, state: str, code: str, now: float, tz: str, *, variant: in
     Positron item, a code whose text quotes the default (`default_applied`, `dropped`, `not_applied`) takes its fixed
     Positron text instead (`vocab.positron_line`), so a default given is not printed (C1.6). A state outside C1.4 is a
     ValueError, a code outside C1.5 a KeyError, a variant that its code lacks an IndexError, and a placeholder with no
-    value a KeyError."""
+    value a KeyError.
+
+    In a state outside ESCAPES_KEPT the item takes the escapes of a closed item (`escapes.closed_escapes`, C1.2): no
+    Reply, and its Chat its session's chat, unheld, by `reach`, the caller's `{"listed", "bound"}` for the item's
+    session (`escapes.reach`, or the engine's tick). Read here, at the close, and never again. With no `reach` the
+    Chat fails closed, present and disabled."""
     if state not in _STATES:
         raise ValueError(f"not a state of C1.4: {state!r}")
     if variant < 0:  # the row refuses a variant past its end itself, but would take a negative one from its end
@@ -67,6 +77,8 @@ def close(item: dict, state: str, code: str, now: float, tz: str, *, variant: in
     text = (positron_line(code, tz, **values) if item["positron"] and code in POSITRON_REASONS
             else line(template, tz, **values))
     out["reason"] = {"code": code, "text": text, "at": ts(now)}
+    if state not in ESCAPES_KEPT:
+        out["escapes"] = closed_escapes(out, **(reach or {"listed": False, "bound": False}))
     return out
 
 
@@ -74,8 +86,12 @@ def reopen(item: dict, *, returned: bool = False) -> dict:
     """`item` back in its run of the unread stream, as a copy: state `open` with no reason (C1.4: back after an undo,
     an agent's new message, or Mark read's 4 hours). `marks.returned` says whether this is Mark read's return
     (`returned`), so the mark holds only while the item is back for that reason. A chat is no longer parked, since only
-    a chat done for now is (C1.2, C1.4)."""
+    a chat done for now is (C1.2, C1.4). An item whose close gave it a closed item's escapes, its state outside
+    ESCAPES_KEPT, has them fail closed until its shaper gives it its own again (`escapes.reopened_escapes`); one in
+    ESCAPES_KEPT, a held item given back among them, keeps its own."""
     out = copy.deepcopy(item)
+    if item["state"] not in ESCAPES_KEPT:
+        out["escapes"] = reopened_escapes(out)
     out.update(state="open", reason=None)
     out["marks"]["returned"] = returned
     if out["chat"] is not None:
@@ -84,15 +100,15 @@ def reopen(item: dict, *, returned: bool = False) -> dict:
     return out
 
 
-def mark_read(item: dict, now: float, tz: str, *, noise: bool,
-              return_at: float | None = None) -> tuple[dict, float | None]:
+def mark_read(item: dict, now: float, tz: str, *, noise: bool, return_at: float | None = None,
+              reach: dict | None = None) -> tuple[dict, float | None]:
     """`item` marked read, as a copy in state `marked_read` with the reason `Marked read`, or `Noise` for Not a question
     (`noise`, §6.10); and when it comes back to the stream, for the caller to keep with `store.set_return_at`. A
     question or a prose chat comes back once, 4 hours on, since its session still waits on it (§4.7); `return_at` is
     the return the store holds for it already, which stands. None, no return, for an item that has come back once
     already (`marks.returned`; the coordinator's ruling on Task 24), for Not a question, which says that nothing waits
-    on John, and for a notice, which never returns."""
-    out = close(item, "marked_read", "noise" if noise else "marked_read", now, tz)
+    on John, and for a notice, which never returns. `reach` is `close`'s, for the escapes of the item marked read."""
+    out = close(item, "marked_read", "noise" if noise else "marked_read", now, tz, reach=reach)
     if noise or item["kind"] == "notice" or item["marks"]["returned"]:
         return out, None
     return out, now + MARK_READ_RETURN_S if return_at is None else return_at

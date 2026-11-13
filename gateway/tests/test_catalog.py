@@ -192,6 +192,24 @@ def test_run_json_kills_a_child_that_outlives_its_timeout(tmp_path):
     assert gone(int(pid_file.read_text()))
 
 
+import gc
+import warnings
+
+
+def test_a_killed_child_whose_own_child_holds_its_stdout_leaves_no_transport_open(monkeypatch):
+    # the kill reaches the child alone: a process it started still holds the write end of its stdout, so the pipe
+    # sees no end of file, and a transport left open is a ResourceWarning whenever the collector finds it, in
+    # whatever test happens to be running then
+    unraisable = []
+    monkeypatch.setattr(sys, "unraisablehook", unraisable.append)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ResourceWarning)
+        result = run(run_json(["/bin/sh", "-c", "sleep 3 & exec sleep 30"], timeout=0.5))
+        gc.collect()
+    assert result == RunResult(None, None, 0, EMPTY_SHA256, True)
+    assert [str(caught.exc_value) for caught in unraisable] == []
+
+
 def test_run_json_kills_its_child_when_it_is_cancelled(tmp_path):
     pid_file = tmp_path / "pid"
     async def go():

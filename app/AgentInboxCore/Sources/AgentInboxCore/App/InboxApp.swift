@@ -8,9 +8,10 @@ import os
 /// and the device are, and its clock. The app target's `AppPlatform` makes the app's; the tests and the fixture mode make their
 /// own.
 public struct Platform: Sendable {
-    /// Where `KeyRing` keeps the device's keys: the keychain on a device.
+    /// Where `KeyRing` keeps the device's keys: the keychain on a device, a Mac's login keychain under its build's service
+    /// (C4.4, C4.6).
     public let secrets: any SecretStore
-    /// Makes the keys: in the Secure Enclave on a device, in software in the Simulator (§13.3).
+    /// Makes the keys: in the Secure Enclave on a device and a Mac, in software in the Simulator (§13.3).
     public let keyFactory: any KeyFactory
     /// The transport to the two listeners a pairing names, pinned to its certificate (§13.1).
     public let transport: @Sendable (Pairing) -> any HTTPTransport
@@ -22,16 +23,24 @@ public struct Platform: Sendable {
     public let storeDirectory: URL?
     /// The commit and the profile's end that the build reports with every sync (C9.4).
     public let build: BuildReport
-    /// The device's name, its model identifier (`iPhone17,1`), its system version (`26.4`), and `ios`, `ipados` or
-    /// `simulator`, as pairing sends them (C6.2).
+    /// The device's name (a Mac's host name, `PlatformNames.deviceName`), its model identifier (`iPhone17,1`, `Mac16,10`),
+    /// its system version (`26.4`, a Mac's macOS version), and `ios`, `ipados`, `macos` or `simulator`, as pairing sends them
+    /// (C6.2).
     public let deviceName: String
     public let model: String
     public let os: String
     public let platformName: String
-    /// The gateway the build pairs with: `prod` on a device, `dev` in the Simulator (C4.6).
+    /// The gateway the build pairs with: `prod` on a device, `dev` in the Simulator, and a Mac's Debug build `dev` and its
+    /// Release build `prod` (C4.6).
     public let env: GatewayEnv
-    /// Face ID's enrolment now, `nil` while no face is enrolled (§13.3).
+    /// Face ID's enrolment now, or a Mac's Touch ID's, `nil` while no face or finger is enrolled (§13.3).
     public let biometryState: @Sendable () -> Data?
+    /// A Mac's paired companions now, Apple Watch among them, `nil` without one, and `nil` on an iPhone or an iPad (C4.4).
+    public let companionState: @Sendable () -> Data?
+    /// How long the app stays in front with no click or key press in it before its Positron text goes (`InboxApp.idle()`):
+    /// 600 s on a Mac, whose window stays in sight when John has gone (§13.13, C1.6); `nil` on an iPhone and an iPad, which
+    /// never idle.
+    public let idlePurgeAfter: TimeInterval?
     public let now: @Sendable () -> Date
     /// The zone the device's own times show in: the device's, `.current`, in the app (C11.0; ruling on Task 18).
     public let timeZone: TimeZone
@@ -42,6 +51,7 @@ public struct Platform: Sendable {
         secrets: any SecretStore, keyFactory: any KeyFactory, transport: @escaping @Sendable (Pairing) -> any HTTPTransport,
         badge: any BadgeSetter, protector: any FileProtector, storeDirectory: URL?, build: BuildReport, deviceName: String,
         model: String, os: String, platformName: String, env: GatewayEnv, biometryState: @escaping @Sendable () -> Data?,
+        companionState: @escaping @Sendable () -> Data? = { nil }, idlePurgeAfter: TimeInterval? = nil,
         now: @escaping @Sendable () -> Date, timeZone: TimeZone, sleep: @escaping @Sendable (Duration) async throws -> Void
     ) {
         self.secrets = secrets
@@ -57,9 +67,27 @@ public struct Platform: Sendable {
         self.platformName = platformName
         self.env = env
         self.biometryState = biometryState
+        self.companionState = companionState
+        self.idlePurgeAfter = idlePurgeAfter
         self.now = now
         self.timeZone = timeZone
         self.sleep = sleep
+    }
+
+    /// Whether the platform is a Mac's, `macos` (`PlatformNames.mac`).
+    public var isMac: Bool {
+        platformName == PlatformNames.mac
+    }
+
+    /// The enrolment that guards a `roster` key made under `rosterGuard` now, which pairing saves and each launch and
+    /// foreground compares (§13.3, C4.4): `biometryState()` for Face ID or a Mac's Touch ID, `companionState()` for Apple
+    /// Watch approval, and `nil` for the login password, whose change invalidates no key.
+    public func enrolmentState(of rosterGuard: RosterGuard) -> Data? {
+        switch rosterGuard {
+        case .biometry: biometryState()
+        case .companion: companionState()
+        case .userPresence: nil
+        }
     }
 }
 
@@ -120,6 +148,13 @@ public final class InboxApp {
     public private(set) var flow: AnswerFlow?
     /// The Positron items' text, in memory while the app is in front (C1.6).
     public let positron: PositronTextCache
+    /// Counts the purges of the Positron text: each time the app leaves the front and each idle purge (`idle()`). The screens
+    /// that hold Positron text of their own drop it at each change (C1.6, §13.13).
+    public private(set) var positronPurges = 0
+    /// Whether the screens may show and fetch Positron text: while the app is in front and has not idled (C1.6, §13.13).
+    public var mayShowPositronText: Bool {
+        inFront && !idled
+    }
     public let store: InboxStore
     public let outbox: Outbox
     public let timing: TimingLog
@@ -167,6 +202,10 @@ public final class InboxApp {
     /// The pairing the app target sets up, with its Local Network probe, which a pairing link runs (`open(_:)`, Task 31).
     /// The flow holds the app and the app holds the flow, so that the two live as long as the app runs.
     public var pairingFlow: PairingFlow?
+    /// The held Chat whose chat was just pushed over the item screen it was asked on, until that chat's screen takes it as it
+    /// first appears (`HeldChatReturn`); `nil` while none waits. Each push from an item screen's Chat sets it anew, to `nil`
+    /// for a chat opened unheld, so that no chat's screen takes an older one.
+    @ObservationIgnored public var heldChatPushed: HeldChatReturn?
     /// A pairing link that came while the device keeps a pairing, which waits for John's answer to
     /// `Lines.confirmReplacePairing` before anything of the pairing in force, or of an attempt in flight, is touched
     /// (`answerPairingLink(_:replace:)`); `nil` while none waits. A link from anywhere can be a pairing link, as an `https`
@@ -217,7 +256,18 @@ public final class InboxApp {
     /// The last presence report on its way: each waits for the one before it, so that hera hears them in the order John made
     /// them, and never hears him in front after he has left (`report(_:via:)`; the re-review of slice A).
     @ObservationIgnored private var presenceReport: Task<Void, Never>?
-    @ObservationIgnored private var inFront = false
+    /// Whether the app is in front, which `mayShowPositronText` reads.
+    private var inFront = false
+    /// Whether the app has idled in front (`idle()`) since its coming to the front, a touch or a key press, which end it.
+    private var idled = false
+    /// When John last did something in the app: its coming to the front, a touch, or a key press (CC-16, §11).
+    @ObservationIgnored private var lastActivityAt: Date?
+    /// Whether a screen may push a chat now: only while the app is in front, so that a call that comes back after the app
+    /// left the front opens no chat that would load Positron text after the purge (C1.6). The views ask it before a push
+    /// that follows an awaited call.
+    public var mayPushChat: Bool {
+        inFront
+    }
     /// Counts each coming to and leaving the front, and each revocation, so that a foreground that waited can tell that the
     /// app has left the front since.
     @ObservationIgnored private var visits = 0
@@ -249,6 +299,7 @@ public final class InboxApp {
         settings = (try? store.meta(.settings, as: Settings.self)) ?? Settings()
         connection = .offline(lastSynced: (try? store.meta(.lastSyncAt, as: WireTime.self))?.date)
         judgeFullSwipe()
+        KeyActivity.app = self
     }
 
     isolated deinit {
@@ -291,6 +342,8 @@ public final class InboxApp {
         visits += 1
         let visit = visits
         inFront = true
+        if idled { idled = false }
+        lastActivityAt = now()
         noteFaceIDChange()
         try? timing.resumed()
         startTicking()
@@ -311,8 +364,10 @@ public final class InboxApp {
     }
 
     /// The app left the front: the ticks and the time log stop, the Positron text in memory goes (C1.6), the titles in the
-    /// flow's lines with it, the live loop, the syncs and the flush on their way stop, as before the device locks (§13.7), and
-    /// then hera hears that John left (CC-16).
+    /// flow's lines with it, and the screens' with `positronPurges`, the live loop, the syncs and the flush on their way stop,
+    /// as before the device locks (§13.7), and then hera hears that John left (CC-16). A network change after it still syncs
+    /// and flushes (`networkChanged()`): on an iPhone and an iPad in the moments before iOS suspends the app; a Mac's driver
+    /// sends none while the app is out of the front (`FrontDriver.networkChanged()`).
     public func background() async {
         visits += 1
         let visit = visits
@@ -321,6 +376,7 @@ public final class InboxApp {
         ticking = nil
         try? timing.paused()
         await forgetPositronText()
+        positronPurges += 1
         guard visit == visits else { return }
         await stopTalking()
         guard visit == visits, let client else { return }
@@ -364,7 +420,7 @@ public final class InboxApp {
             route = .stream
         case .pair(let link):
             guard let pairingFlow else { return }
-            if keepsAPairing {
+            if keepsAPairing || anotherAttemptRunsOnAMac(than: link) {
                 // The first link waits for John's answer, and later ones are let go until he gives it (F7).
                 guard pairingLinkToConfirm == nil else { return }
                 pairingLinkWarning = warning(for: link)
@@ -397,10 +453,25 @@ public final class InboxApp {
         await flow.awaitConfirmation()
     }
 
+    /// Whether a pairing attempt runs on a Mac for another link than `link`: on a Mac, any process can open or paste a link
+    /// with no tap, so that a link while a pairing is in progress waits for John's answer, as while one is kept (C6.1, §13.3).
+    /// A link the build refuses at now, malformed, expired or another environment's, is none to ask about: the flow lets it
+    /// go and leaves the attempt as it is (`PairingFlow.handle(_:)`).
+    private func anotherAttemptRunsOnAMac(than link: URL) -> Bool {
+        guard platform.isMac, let running = pairingFlow?.linkInFlight, running != link else { return false }
+        return (try? PairingInvite.parse(link, now: now(), buildEnv: platform.env)) != nil
+    }
+
     /// The warning under the question about `link` (`pairingLinkWarning`): `nil` when the link names the kept pairing's pin,
-    /// or when it cannot be read for this build, at now.
+    /// or when it cannot be read for this build, at now. On a Mac while an attempt runs and no pairing is kept, the link's
+    /// gateway and listeners, after `Lines.differentGateway` when its pin is not the attempt's.
     private func warning(for link: URL) -> String? {
         guard let invite = try? PairingInvite.parse(link, now: now(), buildEnv: platform.env) else { return nil }
+        if !keepsAPairing, platform.isMac, let running = pairingFlow?.linkInFlight {
+            let pin = try? PairingInvite.parse(running, now: now(), buildEnv: platform.env).pin
+            let gateway = Lines.pairingLinkGateway(invite)
+            return pin == invite.pin ? gateway : Lines.differentGateway + "\n" + gateway
+        }
         guard (try? keptPairing())?.pin != invite.pin else { return nil }
         return Lines.differentGateway + "\n" + Lines.pairingLinkGateway(invite)
     }
@@ -423,13 +494,29 @@ public final class InboxApp {
         }
     }
 
-    /// A touch went down: it restarts the filter's idle clock (§5.5), holds the stream's arrivals for `holder`, the window's
-    /// touches, until that window lets them go (`StreamModel.setHolding(_:by:)`, §5.7), and, at most once every 10 s, tells
-    /// hera that John is here (CC-16).
+    /// A touch went down: it restarts the filter's idle clock (§5.5) and the idle purge's, ending an idle purge
+    /// (`mayShowPositronText`), holds the stream's arrivals for `holder`, the window's touches, until that window lets them go
+    /// (`StreamModel.setHolding(_:by:)`, §5.7), and, at most once every 10 s, tells hera that John is here (CC-16).
     public func touched(by holder: String = "") {
+        noteActivity(holding: holder)
+    }
+
+    /// A key went down in the app, from the keyboard or a command of the menu bar, on any device with a hardware keyboard: a
+    /// touch for presence, the filter's idle clock and the idle purge's, as `touched(by:)` is, that holds no arrivals, since
+    /// no finger is on the list (CC-16, §5.5, §9.2, §11).
+    public func keyed() {
+        noteActivity(holding: nil)
+    }
+
+    /// John did something in the app, a touch or a key press: the filter's idle clock and the idle purge's restart, an idle
+    /// purge ends, the stream's arrivals are held for `holder` when a finger is on the list, and, at most once every 10 s
+    /// while in front, hera hears that John is here (CC-16).
+    private func noteActivity(holding holder: String?) {
         let at = now()
         stream.touched(at: at)
-        stream.setHolding(true, by: holder)
+        lastActivityAt = at
+        if idled { idled = false }
+        if let holder { stream.setHolding(true, by: holder) }
         guard inFront, let client, let body = presence.touched(at: at) else { return }
         report(body, via: client)
     }
@@ -476,7 +563,7 @@ public final class InboxApp {
                     fetched = item
                     if !item.positron {
                         keepWhole(item)
-                    } else if inFront {
+                    } else if mayShowPositronText {
                         await positron.store([item], epoch: epoch)
                     }
                 } else if item.id != id {
@@ -508,7 +595,9 @@ public final class InboxApp {
         if let model = chats[chat.id] { return model }
         let model = ChatModel(
             chat: chat, client: client, store: store, flow: flow, outbox: outbox, now: now, timeZone: timeZone,
-            inFront: { [weak self] in self?.inFront ?? false })
+            inFront: { [weak self] in self?.inFront ?? false },
+            mayShowPositronText: { [weak self] in self?.mayShowPositronText ?? false },
+            keyed: { [weak self] in self?.keyed() })
         chats[chat.id] = model
         return model
     }
@@ -559,9 +648,10 @@ public final class InboxApp {
     /// Undoes John's latest write through the flow, and counts it as a correction of a full-swipe answer to the item the
     /// strip names, within 10 minutes of it: at once, or, while that swipe answer's call is still out, once its record is
     /// written. A swipe answer is known by its `answer_id`, so that a second swipe on the item, refused meanwhile, leaves the
-    /// first's correction counted (ruling on Task 30's swipes, Task 30b).
-    public func undo() async {
-        guard let flow else { return }
+    /// first's correction counted (ruling on Task 30's swipes, Task 30b). Returns what became of it (`UndoOutcome`; M8).
+    @discardableResult
+    public func undo() async -> UndoOutcome {
+        guard let flow else { return .nothing }
         if let strip = flow.strip, strip.undoable {
             if let answerId = flow.stripAnswerId, swipes.contains(answerId) {
                 undoneSwipes.insert(answerId)
@@ -569,7 +659,7 @@ public final class InboxApp {
                 corrected(strip.target)
             }
         }
-        await flow.undo()
+        return await flow.undo()
     }
 
     /// Chat opened on the item `itemId`: a correction of a full-swipe answer to it within 10 minutes.
@@ -633,13 +723,17 @@ public final class InboxApp {
     }
 
     /// The roster's acts for the pairing in force (C3.6), `nil` without one: signed through its client as this device, an
-    /// approval recorded first in the store's known devices (F13), and a `roster` key that could not sign read against Face
-    /// ID's enrolment, whose change raises the `faceid` alarm (F24).
+    /// approval recorded first in the store's known devices (F13), and a `roster` key that could not sign read against the
+    /// enrolment of its guard, whose change raises the `faceid` alarm and shows the guard's own line (F24, C4.4). A key under
+    /// Apple Watch approval, which a change of the Mac's companions does not invalidate, signs nothing once they differ from
+    /// those saved at pairing (`companionChangedSincePairing`).
     public func rosterModel() -> RosterModel? {
         guard let client, let pairing else { return nil }
         return RosterModel(
             client: client, ownDeviceId: pairing.deviceId, knownDevices: store,
             faceIDChanged: { [weak self] in self?.noteFaceIDChange() ?? false },
+            refuseBeforeSigning: { [weak self] in self?.companionChangedSincePairing ?? true },
+            changedLine: rosterGuardChangedLine,
             offlineLine: { [weak self] in self?.offlineLine ?? Lines.offline(lastSynced: nil) })
     }
 
@@ -676,6 +770,8 @@ public final class InboxApp {
             chat.takeBack(text: text, line: line)
             return true
         }
+        // hera's 409 `item_changed` on a Reply or a held Chat: the flow reads the item again, whole, as a screen does.
+        flow.readAgain = { [weak self] id in await self?.whole(id) }
         self.pairing = pairing
         self.token = token
         self.client = client
@@ -939,19 +1035,24 @@ public final class InboxApp {
 
     /// Brings the screens into step with the store: the counts, the health, the roster and the alarms; the flow, with the
     /// stored snapshot of every item it marks as sending, changed or not, in the stream or out of it, so that an Undo that
-    /// waits for a sync learns its fate (rulings on Task 23's lost Undo, Task 25b), with `serverTime`, the `server_time` of the
-    /// sync page the change applied when that page reached hera's head, `nil` for any other (`SyncChange.serverTime`; ruling on
-    /// Task 25b's I-2, Task 30b), and `holds`, with the same `serverTime`, by which a write other than an answer whose Undo
-    /// waits learns that hera holds nothing of it (ruling on F23); then the models of the chats closed whose holds have all
-    /// settled go, and the stream; then `updates` moves on. When the store cannot be read, as while the device locks (§13.7;
-    /// ruling on Task 11), what the screens show stays as it is.
+    /// waits for a sync learns its fate (rulings on Task 23's lost Undo, Task 25b), of every item it keeps a sheet draft
+    /// for, so that a draft whose Reply hera took though its call was lost goes (C3.3), and of every item it watches
+    /// (`AnswerFlow.itemsToWatch`), so that a lost Chat about this hera took is learned (S6), with `serverTime`, the `server_time`
+    /// of the sync page the change applied when that page reached hera's head, `nil` for any other (`SyncChange.serverTime`;
+    /// ruling on Task 25b's I-2, Task 30b), and `holds`, with the same `serverTime`, by which a write other than an answer
+    /// whose Undo waits learns that hera holds nothing of it (ruling on F23); then the models of the chats closed whose holds
+    /// have all settled go, and the stream; then `updates` moves on. When the store cannot be read, as while the device locks
+    /// (§13.7; ruling on Task 11), what the screens show stays as it is.
     private func refresh(holds: [Hold] = [], serverTime: WireTime? = nil) {
         do {
             let counts = try store.meta(.counts, as: Counts.self)
             let health = try store.meta(.health, as: Health.self)
             let roster = try store.meta(.roster, as: [Device].self) ?? []
             let alarms = try store.alarms().filter { $0.acknowledgedAt == nil }
-            let marked = try flow.map { flow in try flow.sending.sorted().compactMap { try store.item(id: $0) } } ?? []
+            let marked = try flow.map { flow in
+                try Set(flow.sending).union(flow.sheetDrafts.keys).union(flow.itemsToWatch).sorted()
+                    .compactMap { try store.item(id: $0) }
+            } ?? []
             if self.counts != counts { self.counts = counts }
             if self.health != health { self.health = health }
             if self.roster != roster { self.roster = roster }
@@ -1103,7 +1204,8 @@ public final class InboxApp {
     }
 
     /// One tick: the strip's time and the filter's idle time (§5.5, §6.5), the engine's state, the outbox's answers that have
-    /// aged into `Not sent ({n}) · Review`, and its messages that have aged past going by themselves (§9.5).
+    /// aged into `Not sent ({n}) · Review`, its messages that have aged past going by themselves (§9.5), and, where the
+    /// platform idles, the idle purge once `idlePurgeAfter` has passed in front with no click or key press (§13.13, C1.6).
     private func tick() async {
         let at = now()
         flow?.tick(now: at)
@@ -1111,6 +1213,30 @@ public final class InboxApp {
         await readEngine()
         if let counts = try? outbox.notSentCounts(now: WireTime(date: at)), counts != notSent { updateStream() }
         moveExpiredMessages()
+        if let after = platform.idlePurgeAfter, inFront, !idled, let lastActivityAt,
+           at.timeIntervalSince(lastActivityAt) >= after {
+            await idle()
+        }
+    }
+
+    /// The app has stayed in front with no click or key press in it for `Platform.idlePurgeAfter`, as a Mac's window does when
+    /// John has gone from it: the Positron text goes as at the background, the titles in the flow's lines with it, and the
+    /// screens' with `positronPurges`, and `mayShowPositronText` turns false until a touch, a key press or the next coming to
+    /// the front (§13.13, C1.6). Nothing else stops: the ticks, the live stream and the presence reports go on, and hera hears
+    /// nothing of it.
+    public func idle() async {
+        idled = true
+        await forgetPositronText()
+        positronPurges += 1
+    }
+
+    /// Whether a sheet a screen opened on `item`, a Reply's, a No, then chat's or a steward's letters, closes at a purge of
+    /// Positron text (C1.6, §13.13), since the text typed into it is the item's: when the item it opened on is Positron,
+    /// or the item is Positron now though it was not then (`AnswerFlow.isPositronNow`), which the stored snapshot still
+    /// says once the purge has dropped the sheet's draft. A personal item's sheet stays open, with its text. The screens ask
+    /// at each purge they hear: the background, the Mac's idle purge and its screen's lock.
+    public func sheetClosesAtPurge(on item: Item) -> Bool {
+        item.positron || flow?.isPositronNow(item.id) == true
     }
 
     /// Stops the live loop, the syncs, the flush and the chats' refills on their way, and waits for each to end, so that
@@ -1133,9 +1259,11 @@ public final class InboxApp {
     }
 
     /// Drops the Positron text the app holds (C1.6, §13.13): the titles in the flow's lines (`withholdPositronTitles()`), the
-    /// strip when it names a Positron item, the cache, and every open chat's.
+    /// flow's Positron sheet drafts and the text its writes carry (`forgetPositronDrafts()`), the strip when it names a
+    /// Positron item, the cache, and every open chat's.
     private func forgetPositronText() async {
         flow?.withholdPositronTitles()
+        flow?.forgetPositronDrafts()
         if let flow, let target = flow.strip?.target, await isPositron(target), flow.strip?.target == target {
             flow.clearStrip()
         }
@@ -1211,18 +1339,34 @@ public final class InboxApp {
         }
     }
 
-    /// Raises `faceid` when Face ID's enrolment differs from the one saved at pairing (§13.3), under the id of the enrolment
-    /// saved (`faceIDEpoch`), so that it is raised once for that enrolment, and again for the next, and shows it among the
-    /// alarms at once; and says whether it differs. Before a pairing nothing is saved, and there is nothing to compare. It runs
-    /// at each launch and foreground, and when a roster act's key could not sign (`rosterModel()`; F24).
+    /// Raises `faceid` when the enrolment of the saved guard (`MetaKey.rosterGuard`, `biometry` when none is saved) differs
+    /// from the one saved at pairing (§13.3, C4.4), under the id of the enrolment saved (`faceIDEpoch`), so that it is raised
+    /// once for that enrolment, and again for the next, and shows it among the alarms at once, with the guard's own line
+    /// (`rosterGuardChangedLine`); and says whether it differs. Before a pairing nothing is saved, and there is nothing to
+    /// compare; nor is there under the login password, which saves no enrolment. It runs at each launch and foreground, and
+    /// when a roster act's key could not sign (`rosterModel()`; F24). Under Apple Watch approval the first change seen is
+    /// also kept (`MetaKey.companionChanged`), since no alarm is kept for good.
     @discardableResult
     private func noteFaceIDChange() -> Bool {
         guard let saved = try? store.meta(.faceIDState, as: Data.self),
-              BiometryWatch.changed(saved: saved, current: platform.biometryState())
+              BiometryWatch.changed(saved: saved, current: platform.enrolmentState(of: savedRosterGuard))
         else { return false }
-        try? store.raise(.faceIDChanged(at: WireTime(date: now()), epoch: faceIDEpoch))
+        if savedRosterGuard == .companion, !companionChangeKept { try? store.setMeta(.companionChanged, true) }
+        try? store.raise(.faceIDChanged(at: WireTime(date: now()), epoch: faceIDEpoch, text: rosterGuardChangedLine))
         if let standing = try? store.alarms().filter({ $0.acknowledgedAt == nil }), standing != alarms { alarms = standing }
         return true
+    }
+
+    /// The guard of the `roster` key the pairing in force enrolled (`MetaKey.rosterGuard`): `biometry` when none is saved, as
+    /// for a pairing made before the guard existed, or when the store cannot be read.
+    private var savedRosterGuard: RosterGuard {
+        (try? store.meta(.rosterGuard, as: RosterGuard.self)) ?? .biometry
+    }
+
+    /// The line for a change of the saved guard's enrolment: Face ID's, a Mac's Touch ID's or Apple Watch's
+    /// (`Lines.rosterGuardChanged(_:mac:)`), and Face ID's for a guard with no enrolment, which never changes.
+    private var rosterGuardChangedLine: String {
+        Lines.rosterGuardChanged(savedRosterGuard, mac: platform.isMac) ?? Lines.faceIDChanged
     }
 
     /// The epoch of the Face ID enrolment saved at pairing (`MetaKey.faceIDEpoch`), which numbers its `faceid` alarm; 0 when
@@ -1231,19 +1375,48 @@ public final class InboxApp {
         (try? store.meta(.faceIDEpoch, as: Int.self)) ?? 0
     }
 
-    /// Whether the `faceid` alarm was raised for the Face ID enrolment saved at pairing, acknowledged or not: the enrolment
-    /// has changed since the pairing or rekey that saved it, so that a pairing link for the same gateway is a rekey (C6.4;
-    /// Task 31).
+    /// Whether the `faceid` alarm was raised for the Face ID enrolment saved at pairing, acknowledged or not, and is still
+    /// kept: the enrolment has changed since the pairing or rekey that saved it, which makes a pairing link for the same
+    /// gateway a rekey (`guardChangedSincePairing`; C6.4; Task 31).
     var faceIDChangedSincePairing: Bool {
         let id = DeviceAlarm.faceIDId(epoch: faceIDEpoch)
         return ((try? store.alarms()) ?? []).contains { $0.id == id }
     }
 
+    /// Whether the `roster` key is under Apple Watch approval and the Mac's companions differ from those saved at pairing:
+    /// now, raising the `faceid` alarm, or at any time since the pairing or rekey that saved them, acknowledged or not, by
+    /// the change kept at its first sighting (`MetaKey.companionChanged`) or the alarm of the epoch
+    /// (`faceIDChangedSincePairing`), which the retention prunes once acknowledged. No form of the companion guard is
+    /// invalidated by such a change, as Touch ID's and Face ID's are, so the roster's acts refuse it themselves until a
+    /// re-pairing saves the companions anew (§13.3, C4.4).
+    var companionChangedSincePairing: Bool {
+        guard savedRosterGuard == .companion else { return false }
+        return noteFaceIDChange() || companionChangeKept || faceIDChangedSincePairing
+    }
+
+    /// Whether the saved guard's enrolment has changed since the pairing or rekey that saved it, so that a pairing link for
+    /// the same gateway is a rekey (C6.4): the `faceid` alarm of the epoch says so (`faceIDChangedSincePairing`), and under
+    /// Apple Watch approval so does the change kept beside it (`MetaKey.companionChanged`), which outlives the acknowledged
+    /// alarm, pruned after 30 days. The roster refuses its acts for as long as that change is kept
+    /// (`companionChangedSincePairing`), and the way back stays the same link from `agent-inbox pair --rekey`, never a
+    /// second enrolment that would leave the first on hera's roster.
+    var guardChangedSincePairing: Bool {
+        faceIDChangedSincePairing || (savedRosterGuard == .companion && companionChangeKept)
+    }
+
+    /// Whether a change of the Mac's companions since the pairing is kept (`MetaKey.companionChanged`).
+    private var companionChangeKept: Bool {
+        (try? store.meta(.companionChanged, as: Bool.self)) == true
+    }
+
     /// A pairing or a rekey has saved Face ID's enrolment anew, at `.paired` (§13.3; Task 31): when the `faceid` alarm was
     /// raised for the enrolment it replaced, that alarm is acknowledged, if it stands, and the epoch moves on, so that a change
     /// of the new enrolment raises an alarm of its own, as one per device would not once acknowledged (ruling carried to Task
-    /// 31). It can be made again: once the epoch has moved on, its alarm is not raised yet. Throws when the store does.
+    /// 31). A change of the Mac's companions kept since the enrolment it replaced (`MetaKey.companionChanged`) is forgotten,
+    /// whether or not its alarm is still kept. It can be made again: once the epoch has moved on, its alarm is not raised
+    /// yet. Throws when the store does.
     func faceIDEnrolmentReplaced() throws {
+        try store.setMeta(.companionChanged, nil as Bool?)
         let epoch = try store.meta(.faceIDEpoch, as: Int.self) ?? 0
         let id = DeviceAlarm.faceIDId(epoch: epoch)
         guard let raised = try store.alarms().first(where: { $0.id == id }) else { return }

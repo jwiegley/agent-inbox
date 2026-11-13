@@ -74,7 +74,7 @@ struct CommandPaletteView: View {
 
     /// The field the palette finds by, which takes Return, ↓ and ↑.
     private func field(_ found: [Found]) -> some View {
-        TextField(text: $query) {
+        TextField(text: $query.notingKeys) {
             Text(verbatim: Lines.search)
         }
         .focused($typing)

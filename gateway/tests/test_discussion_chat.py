@@ -114,6 +114,7 @@ from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import submit_turn
 from agent_inbox.launch import data_dir
+from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import Discussion, Turn
 from agent_inbox.readers.routerstore import RouterUnavailable
@@ -265,13 +266,16 @@ def test_a_refused_message_binds_no_id_so_the_app_may_confirm_the_command(tmp_pa
 @pytest.mark.parametrize("text,tool,kw,code", [
     ("!ls", "claude", {}, "confirm_command"),
     ("  /compact", "claude", {}, "confirm_command"),  # as the composer reads it: its first non-blank character
-    ("/compact", None, {}, "confirm_command"),  # a session whose tool is unknown may be Claude's: it fails closed
-    ("/compact", "codex", {}, None),
-    ("!ls", "pi", {}, None),
+    ("/compact", None, {}, "confirm_command"),  # a session whose tool is unknown
+    ("/compact", "codex", {}, "confirm_command"),  # Codex's and Pi's composers take a leading `/` or `!` too
+    ("!ls", "pi", {}, "confirm_command"),
+    ("  !ls", "gemini", {}, "confirm_command"),  # and a tool the gateway does not know by name fails closed
     ("!ls", "claude", {"as_command": True}, None),
+    ("/compact", "codex", {"as_command": True}, None),
     ("Run /compact later.", "claude", {}, None),
+    ("Run /compact later.", "pi", {}, None),
 ])
-def test_a_command_to_a_claude_session_needs_as_command(tmp_path, text, tool, kw, code):
+def test_a_command_to_any_session_needs_as_command(tmp_path, text, tool, kw, code):
     ctx, d = setup(tmp_path, tool=tool)
     async def go():
         async with client_for(build_app(ctx)) as c:
@@ -456,7 +460,10 @@ def test_a_message_that_cannot_be_carried_when_its_hold_falls_due_is_sent_nothin
 
 def test_a_chat_done_for_now_takes_a_message_and_stays_done_until_the_reply(tmp_path):
     ctx, d = setup(tmp_path)
-    rewrite(ctx, CHAT, state="done_for_now", stream=None)
+    # Amended for phase 2A (C3.4, the plan's decision 6): John's Done for now gives the chat its reason, which tells it
+    # apart from a chat that a call made empty, and which his message brings into the stream as it goes `sending`.
+    put_item(ctx.db, close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", NOW, ctx.cfg.tz), float(NOW),
+             ctx.tag_key)
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert (await message(c, d)).status == 202

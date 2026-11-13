@@ -298,7 +298,9 @@ import AgentInboxFixtures
         #expect(held.state == .held && held.stream == nil && held.rev == 2 && held.seq == 1014 && held.reason == nil)
         #expect(held.answer?.answerId == body.answerId && held.answer?.by == .app && held.answer?.deviceId == "7c1e2b9a40d3")
         #expect(held.answer?.holdId == first.holdId && held.answer?.dueAt == first.dueAt && held.answer?.choice == "1")
-        #expect(held.answer?.receipt == Receipt(state: .held, code: nil, text: "Answered 1 · ares-pipeline · Undo", at: nil))
+        // hera stamps every receipt, a held one with the time of its acceptance (M27).
+        #expect(held.answer?.receipt == Receipt(state: .held, code: nil, text: "Answered 1 · ares-pipeline · Undo",
+                                                at: WireTime(date: clock.now)))
 
         let again = try await c.call(.answer(itemId: poll, body: body))
         #expect(again.replayed && again.holdId == first.holdId && again.receipt?.state == .held && again.dueAt == first.dueAt)
@@ -574,6 +576,7 @@ import AgentInboxFixtures
              #"{"message_id": "\#(Ids.newUUID())", "text": "Yes.", "as_command": false, "confirm": null, "hold_ms": 3000}"#, "not_found"),
             ("/v1/items/\(poll)/more", #"{"hold_ms": 3000}"#, "not_answerable"),
             ("/v1/items/\(steward)/drop", #"{"display_digest": "\#(digest)", "hold_ms": 3000}"#, "needs_confirmation"),
+            // The item's Reply is disabled.
             ("/v1/items/\(poll)/reply",
              #"{"message_id": "\#(Ids.newUUID())", "text": "Ship it.", "display_digest": "\#(digest)", "hold_ms": 3000}"#, "not_answerable"),
             ("/v1/chats/\(discussion)/messages/m-1000/resend", #"{"resend_id": "\#(Ids.newUUID())", "hold_ms": 3000}"#,
@@ -721,15 +724,16 @@ import AgentInboxFixtures
 
     // MARK: Chats
 
-    /// F21: the chat a steward question opens is logged once, `created` true then, and is in the run the blocking rule puts it
-    /// in, `rest`, as hera's `new_chat` sets it (this pinned it in no run, and `created` false).
+    /// C3.4: the chat a steward question opens is logged once, `created` true then, and holds no message, so it is out of the
+    /// stream (`done_for_now`, no reason, John's turn) until John sends in it or the agent writes.
     @Test func aStewardQuestionOpensItsStewardsChatAndLogsItOnce() async throws {
         let (_, c, _) = setup()
         let opened = try await c.call(.chatFromItem(itemId: "stq:nix-steward:nix-4"))
         #expect(opened == ChatOpened(chatId: "chat:5e6f7a8b-1794003600", created: true))
         let chat = try await c.call(.item(id: opened.chatId)).item
+        // hera's `_open_chat` stores `new_chat` in its run, not made empty as `POST /v1/chats` makes it (M24).
         #expect(chat.kind == .chat && chat.source == .conductor && chat.stream == .rest && chat.state == .open &&
-                chat.seq == 1013 && chat.rev == 1)
+                chat.reason == nil && chat.seq == 1013 && chat.rev == 1)
         #expect(chat.chat == ChatInfo(sessionId: "5e6f7a8b-1794003600", route: .conductor, binding: nil, turn: .john, parked: false,
                                       liveLine: nil, quickReplies: [], lastAgentAt: nil))
         #expect(chat.asker.title == "nix-steward" && chat.asker.steward == "nix-steward" && chat.asker.conductor == "nix-steward" &&
@@ -760,8 +764,10 @@ import AgentInboxFixtures
         let unknown = await refused { try await c.call(.chatFromItem(itemId: "qna:ffffffffffff")) }
         #expect(unknown?.status == 404)
     }
-    /// F21: a conductor's chat is in the `rest` run once made, and a session the fleet does not name as a conductor's is 422
-    /// `chat_unavailable`, as hera's `POST /v1/chats` refuses it; one not of C0.5's form is 400 `malformed`.
+    /// C3.4: a conductor's chat is made out of the stream (`done_for_now`, no reason, John's turn), and once stored is
+    /// returned as it stands, `created` false; a stored chat whose session nothing but the chat names, one the catalog no
+    /// longer lists (the ruling on Task 3's parked `resend_needs_pane`), is 422 `chat_unavailable`, as hera's
+    /// `session_chat` asks its catalog first (R7); a session not of C0.5's form is 400 `malformed`.
     @Test func aConductorChatIsOpenedBySessionAndCreatedOnce() async throws {
         let (fake, c, _) = setup()
         let director = try await c.call(.openChat(session: "0d1e2c3f-1793990000"))
@@ -769,8 +775,8 @@ import AgentInboxFixtures
         let chat = try await c.call(.item(id: director.chatId)).item
         #expect(chat.asker.title == "director" && chat.asker.conductor == "director" && chat.asker.steward == nil &&
                 chat.asker.host == "hera")
-        #expect(chat.chat?.route == .conductor && chat.chat?.turn == .john && chat.stream == .rest &&
-                DisplayDigest.compute(for: chat) == chat.displayDigest)
+        #expect(chat.chat?.route == .conductor && chat.chat?.turn == .john && chat.stream == nil && chat.state == .doneForNow &&
+                chat.reason == nil && DisplayDigest.compute(for: chat) == chat.displayDigest)
         let again = try await c.call(.openChat(session: "0d1e2c3f-1793990000")), head = try await sync(c).head
         #expect(again == ChatOpened(chatId: director.chatId, created: false) && head == 1013)
         let nix = try await c.call(.openChat(session: "5e6f7a8b-1794003600"))
@@ -779,6 +785,7 @@ import AgentInboxFixtures
         #expect(try await events(c, after: 1012).compactMap(\.item).map(\.id) == [director.chatId, nix.chatId])
         let worker = await refused { try await c.call(.openChat(session: "48d63b54-1793914207")) }
         #expect(worker?.status == 422 && worker?.body.error.code == "chat_unavailable")
+        #expect(worker?.body.error.reason == "Chat with this session in the pane for now.")
         let garbled = try await raw(fake, "POST", "/v1/chats", body: #"{"session": "not a session"}"#)
         let headAfter = try await sync(c).head
         #expect(garbled.status == 400 && headAfter == 1014)
@@ -809,8 +816,15 @@ import AgentInboxFixtures
         let listed = fleetFile?["conductors"] as? [[String: Any]] ?? []
         #expect(listed.count == 2 && listed.allSatisfy { $0.keys.contains("text_ok") })
         let router = try await c.call(.router())
-        #expect(router.commits.map(\.subject) == ["fix(discord): route contextual prose questions into source discussions"] &&
-                router.files.isEmpty)
+        #expect(router.commits.map(\.subject) == ["fix(discord): route contextual prose questions into source discussions"])
+        // The two optional copy files, each with `null` for the side that lacks it, and git's diff of a file added or
+        // deleted (C3.2).
+        #expect(router.files.map(\.path) == ["director/command_judge.py", "director/turn_reader.py"])
+        let sha256 = { (hash: String?) in hash?.count == 64 && hash?.allSatisfy { $0.isHexDigit && !$0.isUppercase } == true }
+        #expect(router.files[0].approvedSha256 == nil && sha256(router.files[0].headSha256) &&
+                router.files[0].diff.contains("\nnew file mode 100644\n") && router.files[0].diff.contains("\n--- /dev/null\n"))
+        #expect(router.files[1].headSha256 == nil && sha256(router.files[1].approvedSha256) &&
+                router.files[1].diff.contains("\ndeleted file mode 100644\n") && router.files[1].diff.contains("\n+++ /dev/null\n"))
         #expect(router.commits.allSatisfy { Ids.isCommit($0.commit) } &&
                 router.commits[0].at == WireTime(string: "2026-11-07T21:00:00.000Z"))
         let builds = try await c.call(.builds())
@@ -857,13 +871,16 @@ import AgentInboxFixtures
     }
 
     /// An approval changes what the review lists, as hera's does (M45): the head is now the approved commit, by this device,
-    /// and no commit or change is left.
+    /// and no commit or change is left, the files HEAD holds listed with nothing changed.
     @Test func anApprovalLeavesNothingToReview() async throws {
         let (_, c, _) = setup()
         let head = try #require(try await c.call(.router()).head)
         _ = try await c.call(.approveRouter(commit: head))
         let after = try await c.call(.router())
-        #expect(after.approved?.commit == head && after.head == head && after.commits.isEmpty && after.files.isEmpty)
+        #expect(after.approved?.commit == head && after.head == head && after.commits.isEmpty)
+        // Each file HEAD holds is the copy's now, with no change left; the one HEAD lacks is no file of either (C3.2).
+        #expect(after.files.map(\.path) == ["director/command_judge.py"] &&
+                after.files.allSatisfy { $0.diff.isEmpty && $0.approvedSha256 == $0.headSha256 && $0.headSha256 != nil })
         let builds = try await c.call(.builds())
         #expect(builds.approved?.commit != builds.head && !builds.commits.isEmpty)
     }
