@@ -56,8 +56,10 @@ import Foundation
 ///   `sessions` (422 `chat_unavailable` for any other). The stored chat is returned as it stands; one made is logged once, out of the
 ///   stream (`done_for_now` with no reason, John's turn), and `created` is true then (C3.4). `{}` refuses an item whose
 ///   Chat is null or disabled, 422 `chat_unavailable`, and one whose Chat is held (via `router-chat` or `no-then-chat`),
-///   409 `item_changed`; a `chat:` item opens itself and a steward question its steward's chat. Digest and `D-n undo` hold
-///   the steward's chat (M20), and a steward the fleet does not list is 404 `not_a_steward`.
+///   409 `item_changed`; a `chat:` item opens itself and a steward question its steward's chat, which, when this call
+///   makes it, is the one chat made in the stream: `open` in its `rest` run, as hera's `_open_chat` stores `new_chat`
+///   (M24). Digest and `D-n undo` hold the steward's chat (M20), and a steward the fleet does not list is 404
+///   `not_a_steward`.
 /// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), `/v1/fleet`, and `/v1/router` and `/v1/builds`, which start as
 ///   their files: the router's head is a commit it does not list, one outside the six files, and the builds' diff is altered.
 /// - `POST /v1/router/approve` and `/v1/builds/approve`: as hera judges the phone's (C3.5): the head alone, 409 `review_stale`
@@ -1559,7 +1561,8 @@ private struct Gateway {
     /// `item_changed`, so that the app reads it again. A `chat:` item returns its own id; a steward question opens its
     /// steward's conductor chat, `chat:<session>` of the session the fake's catalog names for the steward its id names
     /// (`stewardSession`); any other item opens its session's chat as `POST /v1/chats` does (`sessionChat`). A chat made so is
-    /// logged out of the stream, and `created` is then true (C3.4).
+    /// logged out of the stream, and `created` is then true (C3.4), but for a steward question's, which is made as hera's
+    /// `new_chat` makes it, `open` in its `rest` run (M24).
     private mutating func chatFromItem(_ id: String) throws(Refusal) -> Reply {
         guard let item = snapshot(id) else { throw notFound }
         guard let escape = item["escapes"]?["chat"], escape["enabled"]?.boolValue == true else { throw chatUnavailable }
