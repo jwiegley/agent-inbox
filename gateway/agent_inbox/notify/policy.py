@@ -3,15 +3,23 @@
 waiting. Its second: what a blocking item that falls due gets, a place of its group's window and so a notification of
 its own, or a part in the one summary, by the day's mode. Its third: the outages, Home Assistant's, a host's and the
 scanner's, during which and for 180 s after which the items they concern join the summary; the steward's re-page;
-and the fresh notification of an item that changed under its own.
+and the fresh notification of an item that changed under its own. Its fourth (§9.3, §9.7; C7.9, C11.5): the
+withdrawal of a card whose item closed, by a line that says how and then a clear; and the one line that says how an
+answer or a reply from a card ended, where it did not end well.
 
 What the policy remembers of an item is its row of `ha_arrivals`, beside the queue and outside the item as it is
 served, so that a restart loses none of it: `seen_at`, the moment the store was first seen to hold the item in the
 unread stream as one that notifies, from which its 20 s run; `held`, once presence has held it back; `state`,
-`waiting` until the item falls due or never will, and `settled` from then on; and `still_open`, the item's
-`marks.still_open` as the policy last saw it, so that each turn of the steward's mark is re-paged once. A row is
+`waiting` until the item falls due or never will, and `settled` from then on; `still_open`, the item's
+`marks.still_open` as the policy last saw it, so that each turn of the steward's mark is re-paged once; and
+`closed_at`, the moment the item's close was dealt with, by the withdrawal or by the intake whose Mark read or Done
+for now closed it, null again once the item is back in the stream, so that each close is dealt with once. A row is
 never made `waiting` again, which is why an item notifies once: one that comes back into the stream finds its row
 settled.
+
+What it remembers of an answer or a reply from a card is in that write's own row of `answers`, under the pseudo
+device: `lined` in its payload, once its outcome has been dealt with, the code of the line queued for it or `none`
+where the outcome sends no line.
 
 The rest of what it remembers is under keys of `meta`. The moment the notifier last turned on is `ha_on_since`,
 absent while it is off: whatever was in the stream at that moment, with a row or without one, is settled then and
@@ -29,10 +37,11 @@ from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts
 from agent_inbox.health import Notices
-from agent_inbox.model import group_of, summary_tag
+from agent_inbox.model import group_of, summary_tag, tag_of
 from agent_inbox.notify import nonces
 from agent_inbox.notify.compose import carries_nonce, compose_summary
 from agent_inbox.readers import catalog
+from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import get_item, meta_get, meta_set, notification, set_notified, txn
 
 if TYPE_CHECKING:  # the context names the notifier, and the notifier's sender is what a due item is queued with
@@ -64,6 +73,22 @@ _BLOCKING_KINDS = ("poll", "yesno", "chat")  # C7.8: the kinds that notify for b
 _HA_DOWN = "pipe:ha-down:"  # the one health notice that is never sent: Home Assistant cannot carry word of its failure
 _SCANNER_SILENT = "scanner-silent"  # C11.8: the check whose open episode is the scanner's outage
 _STEWARD_QUESTION = "stq:"  # a steward's question, which the gateway reads from the steward's own files (C7.8)
+
+# C7.9: the states an item closes into when it leaves the unread stream; `refused` is one more, once its question is
+# gone (`closed`).
+CLOSES = frozenset({"answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read",
+                    "done_for_now", "cleared"})
+_CARD_MAY_STAND = ("sent", "replaced")  # C7.9: a `notifications` row's `result` while a card of it may be on the phone
+_OWN_ENDS = ("recorded", "applied")  # C7.9: the receipts of an answer from a notification that closed its item itself
+NO_LINE = "none"  # an `answers` row's `lined` for an outcome that sends no line
+# C11.5: what the outcome of an answer from a notification sends, by the state its receipt ended in: the code of its
+# line, as `Notifier.send_line` takes it, or None for an end that sends none. A state that is no key is no end yet.
+_ANSWER_LINES = {"unconfirmed": "unconfirmed", "uncertain": "receipt", "refused": "receipt", "not_applied": "receipt",
+                 "dropped": "receipt", "recorded": None, "applied": None}
+# C11.5: the same for a reply from a notification, by the state of its message's delivery (C2.2).
+_REPLY_LINES = {"held_unsent": "delivery", "held_uncertain": "delivery", "held_no_reply": "delivery",
+                "session_stopped": "delivery", "refused": "delivery", "sent": None, "replied": None}
+_OF_ONE_WRITE = ("receipt", "delivery")  # the lines whose text is one write's own, read by its id at each attempt
 
 
 def level_of(item: dict) -> str | None:
@@ -376,6 +401,120 @@ def refresh_changed(ctx: Context, sender: Sender, now: float) -> None:
                 sender.enqueue(row["tag"], "item", now, level="passive")
 
 
+def closed(item: dict) -> bool:
+    """Whether `item` has closed, as C7.9 reads a close: it is out of the unread stream in one of CLOSES, or in
+    `refused` with its question gone, which is `refused` out of the stream. `held`, `sending` and
+    `awaiting_confirmation` are no closes, though their `stream` is null too, and neither is any state of an item
+    still in its run."""
+    return item["stream"] is None and (item["state"] in CLOSES or item["state"] == "refused")
+
+
+def closed_by_own(db: sqlite3.Connection, item: dict) -> bool:
+    """Whether the close of `item` is its own notification's (C7.9), for which nothing more is sent. It is when the
+    item's answer is one from a notification, `by` `ha`, whose receipt ended `recorded` or `applied`; when the
+    intake, whose Mark read or Done for now closed it, stamped its row's `closed_at` in closing it; and when
+    `answers` holds a reply from the card that stands whose message was sent: a row of the pseudo device, a
+    `message` to the item, whose `lined` is `none` and which was made at or after the `notifications` row's
+    `last_at`, so that a reply from a card since replaced, by a line or by a re-page, is none. A chat stays open
+    after John's message, so nothing can stamp it at the reply, and the row is what its close is judged by, however
+    much later it comes.
+
+    The withdrawal asks this before it stamps the row itself: the stamp of a close that it has dealt with reads here
+    as the intake's does."""
+    answer = item["answer"]
+    if answer is not None and answer.get("by") == HA_DEVICE and answer["receipt"]["state"] in _OWN_ENDS:
+        return True
+    stamped = db.execute("SELECT closed_at FROM ha_arrivals WHERE item_id = ?", (item["id"],)).fetchone()
+    if stamped is not None and stamped["closed_at"] is not None:
+        return True
+    return db.execute("SELECT 1 FROM answers JOIN notifications ON notifications.tag = ? "
+                      "WHERE answers.device_id = ? AND answers.op = 'message' AND answers.target = ? "
+                      "AND json_extract(answers.payload, '$.lined') = ? "
+                      "AND answers.created_at >= notifications.last_at",
+                      (item["tag"], HA_DEVICE, item["id"], NO_LINE)).fetchone() is not None
+
+
+def note_returns(db: sqlite3.Connection) -> None:
+    """Each step, after the changed item: each row of `ha_arrivals` that holds a `closed_at` while its item is back in
+    the unread stream has it set null, so that the item's next close is dealt with as its first was (C7.9). Nothing
+    is written while there is none."""
+    back = ("FROM ha_arrivals WHERE closed_at IS NOT NULL "
+            "AND item_id IN (SELECT id FROM items WHERE stream IS NOT NULL)")
+    if db.execute(f"SELECT 1 {back}").fetchone() is not None:
+        with txn(db):
+            db.execute(f"UPDATE ha_arrivals SET closed_at = NULL WHERE item_id IN (SELECT item_id {back})")
+
+
+def withdraw(ctx: Context, now: float) -> None:
+    """Each step, after the rows back in the stream: withdrawal (C7.9, §9.7). Each item that has closed (`closed`),
+    has a `notifications` row and has no `closed_at` in its row of `ha_arrivals` is dealt with once, in one
+    transaction: its unused nonces are voided (C7.5), whoever closed it; `closed_at` is stamped `now`; and, where a
+    card of it may stand on the phone, the `notifications` row's `result` being `sent` or `replaced`, and the close
+    is not its own notification's (`closed_by_own`), the line that says how it closed is queued under its tag
+    (`Notifier.send_line`, the code `withdrawn`: the item's reason, read at each attempt) and then a clear. An item
+    that only joined the summary, and one whose card was cleared or reported invalid, sends neither. Items are taken
+    in the order of their last change.
+
+    A clear that still waits in the queue for the tag, an earlier withdrawal's that Home Assistant never took, is
+    dropped first: the queue keeps one clear a tag, and this one's place is after this line. A `notifications` row
+    is made only for an item that fell due, which has its row of `ha_arrivals` from then on, so the item of every
+    card has a row to stamp. Nothing is written while no close waits."""
+    db, sender = ctx.db, ctx.notifier.sender
+    rows = db.execute("SELECT items.data, notifications.result FROM items "
+                      "JOIN notifications ON notifications.item_id = items.id "
+                      "JOIN ha_arrivals ON ha_arrivals.item_id = items.id "
+                      "WHERE items.stream IS NULL AND ha_arrivals.closed_at IS NULL ORDER BY items.seq").fetchall()
+    ended = [(item, row["result"]) for row in rows if closed(item := json.loads(row["data"]))]
+    if not ended:
+        return
+    with txn(db):
+        for item, result in ended:
+            nonces.void_item(db, item["id"])
+            own = closed_by_own(db, item)
+            db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item["id"]))
+            if result in _CARD_MAY_STAND and not own:
+                sender.drop(tag=item["tag"], what="clear")
+                ctx.notifier.send_line(item["tag"], "withdrawn", now)
+                sender.enqueue(item["tag"], "clear", now)
+
+
+def say_outcomes(ctx: Context, now: float) -> None:
+    """Each step, after the withdrawals: the outcome lines (C7.9, C11.5, §9.3). Each answer and each reply from a
+    notification, a row of `answers` under the pseudo device whose op is `answer` or `message`, is judged until its
+    outcome is known, and then dealt with once: the row takes `lined` in its payload, the code of the line queued for
+    it or `none`. An answer's outcome is the state its receipt ended in: `unconfirmed` queues the line of that code;
+    `uncertain`, `refused`, `not_applied` and `dropped` the code `receipt`, the receipt's own text, read at each
+    attempt; `recorded` and `applied` nothing. A reply's is the state of its message's delivery, the message of the
+    chat that is the row's target whose `message_id` is the row's `answer_id`: `held_unsent`, `held_uncertain`,
+    `held_no_reply`, `session_stopped` and `refused` queue the code `delivery`, the delivery's own line; `sent` and
+    `replied` nothing. Any other state, and a message the store does not hold, is no outcome yet, and the row waits.
+
+    A line goes under the tag of the row's target (`Notifier.send_line`, which voids the tag's nonces), with no clear
+    after it, in the order the writes were made. Nothing here stamps a chat's `closed_at`: a chat is still open after
+    a reply, and `closed_by_own` reads the row instead. Nothing is written while no outcome is newly known."""
+    db = ctx.db
+    rows = db.execute("SELECT rowid, answer_id, op, target, receipt FROM answers WHERE device_id = ? "
+                      "AND op IN ('answer', 'message') AND json_extract(payload, '$.lined') IS NULL "
+                      "ORDER BY created_at, rowid", (HA_DEVICE,)).fetchall()
+    known = []
+    for row in rows:
+        if row["op"] == "answer":
+            lines, state = _ANSWER_LINES, json.loads(row["receipt"])["state"]
+        else:
+            lines, state = _REPLY_LINES, _delivery_state(db, row["target"], row["answer_id"])
+        if state in lines:
+            known.append((row, lines[state]))
+    if not known:
+        return
+    with txn(db):
+        for row, code in known:
+            if code is not None:
+                args = {"answer_id": row["answer_id"]} if code in _OF_ONE_WRITE else {}
+                ctx.notifier.send_line(tag_of(row["target"], ctx.tag_key), code, now, **args)
+            db.execute("UPDATE answers SET payload = json_set(payload, '$.lined', ?) WHERE rowid = ?",
+                       (code or NO_LINE, row["rowid"]))
+
+
 def summary(ctx: Context, now: float) -> dict | None:
     """The summary's body for an attempt at `now` (C7.2, C7.8), or None when no item that joined it is still in the
     unread stream, so that there is nothing to say. `{n}` counts those items. The host is named only when all of
@@ -416,6 +555,14 @@ def _hosts_down(db: sqlite3.Connection) -> list[str]:
     """`meta.ha_hosts_down`: the hosts the notifier has seen unreachable, sorted; none before it has seen one."""
     kept = meta_get(db, HOSTS_DOWN_KEY)
     return [] if kept is None else json.loads(kept)
+
+
+def _delivery_state(db: sqlite3.Connection, chat_id: str, message_id: str) -> str | None:
+    """The state of the delivery of the message `message_id` of the chat `chat_id` (C2.2), or None for a message
+    the store does not hold or one with no delivery."""
+    row = db.execute("SELECT json_extract(data, '$.delivery.state') AS state FROM messages "
+                     "WHERE chat_id = ? AND message_id = ?", (chat_id, message_id)).fetchone()
+    return None if row is None else row["state"]
 
 
 def _summary_age(db: sqlite3.Connection, tag: str, now: float) -> float | None:

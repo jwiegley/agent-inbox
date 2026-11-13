@@ -32,15 +32,18 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
 from agent_inbox import copycaps
+from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import Clock, FakeClock, ts
 from agent_inbox.config import Config, HaConfig, load_config, parse_webhook
 from agent_inbox.context import Context
 from agent_inbox.devfleet import fleet
+from agent_inbox.executors.discussion import delivery, turn_key
 from agent_inbox.holds import Holds
-from agent_inbox.ids import new_token
+from agent_inbox.ids import new_token, new_uuid
 from agent_inbox.launch import LAUNCHER, data_dir
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.model import blank_message
 from agent_inbox.notify.notifier import Notifier
 from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
@@ -49,11 +52,14 @@ from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.readers.transcripts import Transcripts
+from agent_inbox.receipts import HA_DEVICE, new_receipt
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
 from agent_inbox.server import build_context
+from agent_inbox.shape.chats import shape_session_chat
 from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.sources import LiveSources
-from agent_inbox.store import SCHEMA, meta_get, meta_set, open_items, open_ro, open_store, put_item, txn
+from agent_inbox.store import (SCHEMA, get_item, meta_get, meta_set, open_items, open_ro, open_store, put_item,
+                               put_message, txn)
 from tests.fakes import FIXTURES
 
 
@@ -832,3 +838,71 @@ def ha_burst(ctx: Context, n: int, session: str = ARES, start: int = 0) -> list[
     """`n` polls of `session` stored at once (`poll`), `qna:` and the 12 hex digits of `start + i`, as stored."""
     asker = {**json.loads(contract_blocks("1.7")[0])["asker"], "session_id": session}
     return [poll(ctx, item_id=f"qna:{start + i:012x}", asker=asker) for i in range(n)]
+
+
+def blocking_chat(ctx: Context, session: str = ARES, route: str = "conductor", binding: str | None = None) -> dict:
+    """The chat of `session`, a session of the fixture catalog, stored blocking and returned as stored: the item that
+    `shape.chats.shape_session_chat` makes of the catalog's row for it, on hera, by `route` with `binding`, its
+    `since` the clock's time, its `blocking.value` true, which nothing of phase 2C sets on a chat (C7.8), and its
+    `stream` the one its state gives it. Its id is `chat:<session>` and it has its `chat` block. It is given an ask,
+    the agent's line that John is to answer, which the shaper leaves None for a chat with no message yet: a card's
+    body is the item's ask, and a chat with none does not fit and takes Later and Open alone, where this one's card
+    carries Later, Reply, Done for now and Open (C7.2)."""
+    item = shape_session_chat(session, ctx.catalog.session(session), host="hera", route=route, binding=binding,
+                              positron_hosts=ctx.cfg.positron_hosts)
+    item["ask"] = "Which of the two shall I take?"
+    item["since"] = ts(ctx.clock.now())
+    item["blocking"] = {**item["blocking"], "value": True}
+    item["stream"] = stream_of(item)
+    return put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
+
+
+def ha_answer(state: str, text: str | None = None, **over: object) -> dict:
+    """An item's `answer` (C1.2) as an answer from a notification leaves it (C7.3): a new UUID as its `answer_id`,
+    `by` `ha` with no device, from the iPhone, the choice `1`, given at CTX_NOW, and its receipt in `state` with
+    `text`, stamped CTX_NOW; `over` applied over it."""
+    return {"answer_id": new_uuid(), "by": "ha", "device_id": None, "via": "iphone", "path": "notification",
+            "choice": "1", "condition": None, "text": None, "given_at": ts(CTX_NOW), "hold_id": None, "due_at": None,
+            "receipt": new_receipt(state, None, text, CTX_NOW), "decision": None, **over}
+
+
+def _ha_row(ctx: Context, write_id: str, op: str, target: str, choice: str, receipt: dict, payload: dict) -> None:
+    """In the caller's transaction: the row of `answers` that the intake keeps for a write from a notification
+    (C7.7), under the pseudo device and `write_id`, made at the clock's time: no hold and no signature, and in its
+    payload the via, a stand-in for the nonce's hash and the user id, with `payload` over them."""
+    stand_in = "0" * 64
+    kept = {"via": "iphone", "nonce_sha256": stand_in, "ha_user_id": ctx.cfg.ha.user_id, **payload}
+    ctx.db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
+                   "payload, signature, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?)",
+                   (HA_DEVICE, write_id, op, target, binding_sha256(HA_DEVICE, target, choice, stand_in),
+                    receipt["state"], json.dumps(receipt, ensure_ascii=False), json.dumps(kept), ctx.clock.now()))
+
+
+def ha_answer_row(ctx: Context, item: dict, state: str, text: str | None = None) -> str:
+    """An answer from a notification to `item` whose receipt is in `state` with `text`, at the clock's time, kept as
+    the intake and the executors leave one: `ha_answer` as the answer of the item as the store now holds it, and its
+    row of `answers` (`ha`, its id), op `answer`, with the same receipt. The item's state is left as it is. Returns
+    the answer's id."""
+    now = ctx.clock.now()
+    answer = ha_answer(state, text, given_at=ts(now), receipt=new_receipt(state, None, text, now))
+    with txn(ctx.db):
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "answer": answer}, now, ctx.tag_key)
+        _ha_row(ctx, answer["answer_id"], "answer", item["id"], answer["choice"], answer["receipt"],
+                {"choice": answer["choice"], "given_at": answer["given_at"], "path": answer["path"]})
+    return answer["answer_id"]
+
+
+def ha_reply_row(ctx: Context, chat: dict, state: str, line: str | None = None) -> str:
+    """A reply from a notification in `chat` whose delivery is in `state` with `line`, at the clock's time, kept as
+    the intake and the chat's route leave one: John's message, `via` `ha` with no device, under a new UUID, and its
+    row of `answers` (`ha`, that id), op `message`, its target the chat. The chat is left as it is. Returns the
+    message's id."""
+    now = ctx.clock.now()
+    message_id = new_uuid()
+    message = {**blank_message(chat["id"], message_id, "john", ts(now)), "via": "ha", "text": "do the second one",
+               "binding": chat["chat"]["binding"], "delivery": delivery(state, line)}
+    with txn(ctx.db):
+        put_message(ctx.db, message, now, turn_key(f"app:ha:iphone:{message_id}"), chat["positron"])
+        _ha_row(ctx, message_id, "message", chat["id"], "reply", new_receipt(state, None, line, now),
+                {"route": chat["chat"]["route"]})
+    return message_id

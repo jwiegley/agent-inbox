@@ -6,13 +6,16 @@ just turned on, what was already waiting is settled (C7.8); the hosts it has see
 date; the items newly in the stream are noted, and those whose time has come fall due, each queued for a
 notification of its own or joined to the summary; the summary is queued where one was owed and its hour has ended,
 and its clear where none of its items is left; a steward's re-page is queued, and the fresh notification of an item
-that changed under its own (`policy`); the queue is pumped (`sender`); and the episodes of its notices are brought up
-to date. While it is off a step forgets that it was on, does that upkeep, and nothing else: nothing is noted,
-composed, queued or posted, and no nonce is issued.
+that changed under its own; an item back in the stream is one whose next close will be dealt with; the card of an
+item that closed is withdrawn, by a line and then a clear; the outcome of an answer or a reply from a card that did
+not end well is queued as its line (`policy`); the queue is pumped (`sender`); and the episodes of its notices are
+brought up to date. While it is off a step forgets that it was on, does that upkeep, and nothing else: nothing is
+noted, composed, queued or posted, and no nonce is issued.
 
 The sender's `compose` is the notifier's: a row of the queue becomes a body, and its buttons take their nonces, at
 each attempt and never before (C7.5, C7.9), each new body voiding the nonces of the one before it under its tag.
-What the summary counts, the host it names and its level are judged then too, since each depends on the moment.
+What the summary counts, the host it names and its level are judged then too, since each depends on the moment, and
+so is the text of a replacement's line: the queue holds the line's code and the keys and ids it takes, never words.
 And the sender's `on_outage` is the policy's: when an outage of Home Assistant's opens, the blocking items whose
 first notification is still queued join the summary (C7.9).
 """
@@ -28,13 +31,21 @@ from agent_inbox.health import NOTIFIER_OFF
 from agent_inbox.logrule import log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import nonces, policy, webhook
-from agent_inbox.notify.compose import compose_clear, compose_item
+from agent_inbox.notify.compose import (_goes_as_it_stands, compose_clear, compose_item, compose_replacement,
+                                        replacement_text)
 from agent_inbox.notify.sender import LIMIT, Composed, Sender
 from agent_inbox.pairing import roster
+from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import txn
+from agent_inbox.vocab import REPLACEMENTS
+from agent_inbox.vocab import line as vocab_line
 
 if TYPE_CHECKING:  # the context names the notifier, so its module is imported only for the annotations
     from agent_inbox.context import Context
+
+# The codes of a replacement's line beyond `vocab.REPLACEMENTS`' own (C11.5): the three whose text is no template's
+# but is read where it stands at each attempt, a receipt's, a delivery's and a winner's line.
+_READ_AT_THE_ATTEMPT = frozenset({"receipt", "delivery", "resolved"})
 
 
 class Notifier:
@@ -81,6 +92,9 @@ class Notifier:
         policy.clear_summary(self.ctx, self.sender, now)
         policy.repage(self.ctx, self.sender, now)
         policy.refresh_changed(self.ctx, self.sender, now)
+        policy.note_returns(db)
+        policy.withdraw(self.ctx, now)
+        policy.say_outcomes(self.ctx, now)
         await self.sender.pump(now)
         self._upkeep(now)
 
@@ -101,6 +115,28 @@ class Notifier:
                     word.cancel()
         finally:
             stopped.cancel()
+
+    def send_line(self, tag: str, code: str, now: float, **args: object) -> None:
+        """Queue one line of C11.5 under `tag`, wanted at `now`, in the caller's transaction: the tag's unused nonces
+        are voided, since a replacement goes out under it (C7.5), and a `replacement` row is queued whose `line` is
+        `{"code": code, "args": args}`, which removes a card still queued for the tag (`Sender.enqueue`). The text is
+        made when the row is posted (`_line_text`), so `args` are keys, ids and times and never an item's words.
+
+        `code` is a row of `vocab.REPLACEMENTS`, `withdrawn` taking nothing and the others what their line names,
+        or one of three whose text is read where it stands at the attempt: `receipt`, with `answer_id`, the
+        `receipt.text` of the answer that `answers` keeps under the pseudo device and that id; `delivery`, with
+        `answer_id`, the `delivery.line` of the message of that id in the tag's chat; and `resolved`, with `winner`,
+        C3.1's winner or None, the line of an answer that lost to it (`Holds.resolved_line`). Any other code is a
+        ValueError, and a line of the vocabulary that `args` cannot fill a KeyError, each before anything is
+        written: a row that could never be composed would hold the queue behind it for good."""
+        if code not in REPLACEMENTS and code not in _READ_AT_THE_ATTEMPT:
+            raise ValueError(f"no line of a replacement: {code!r}")
+        if code in REPLACEMENTS and code != "withdrawn":
+            vocab_line(REPLACEMENTS[code], self.ctx.cfg.tz, **args)
+        db = self.ctx.db
+        with txn(db):
+            nonces.void_tag(db, tag)
+            self.sender.enqueue(tag, "replacement", now, line={"code": code, "args": args})
 
     def at_start(self, now: float) -> None:
         """What a start does with the queue it finds: the sender's (`Sender.at_start`, C7.9)."""
@@ -131,7 +167,9 @@ class Notifier:
         A `summary` row's is the summary as it stands at `now` (`policy.summary`): None when no item that joined it
         is still in the stream. A `clear` row's is the clear of its tag; None for the summary's own while an item
         that joined it is in the stream, so that a clear queued before that join never takes the summary of it off
-        the phone (C7.8). None too for a `replacement` row, which this notifier cannot compose."""
+        the phone (C7.8).
+
+        A `replacement` row's is its line under its item's title (`_replacement`)."""
         db = self.ctx.db
         if row["what"] == "summary":
             body = policy.summary(self.ctx, now)
@@ -139,8 +177,8 @@ class Notifier:
         if row["what"] == "clear":
             wanted = row["tag"] != summary_tag(self.ctx.tag_key) or not policy.summarized(db)
             return Composed(compose_clear(row["tag"])) if wanted else None
-        if row["what"] != "item":
-            return None
+        if row["what"] == "replacement":
+            return self._replacement(row)
         stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (row["tag"],)).fetchone()
         if stored is None:
             return None
@@ -156,3 +194,50 @@ class Notifier:
             nonces.void_tag(db, row["tag"])
             body = compose_item(item, level=row["level"], key=self.ctx.tag_key, tz=self.ctx.cfg.tz, issue=issue)
         return Composed(body, tuple(hashes), item["id"], item["display_digest"])
+
+    def _replacement(self, row: sqlite3.Row) -> Composed | None:
+        """The body of the `replacement` row `row` for one attempt: C7.2's replacement for the item of its tag, read
+        from the store as it now stands, in the stream or out of it, with the row's line as its text (`_line_text`):
+        passive, with no button, and so with no nonce. None for an item the store no longer holds, and for a line
+        that is no longer to be said."""
+        stored = self.ctx.db.execute("SELECT data FROM items WHERE tag = ?", (row["tag"],)).fetchone()
+        if stored is None:
+            return None
+        item = json.loads(stored["data"])
+        text = self._line_text(item, json.loads(row["line"]))
+        return None if text is None else Composed(compose_replacement(item, text, key=self.ctx.tag_key))
+
+    def _line_text(self, item: dict, line: dict) -> str | None:
+        """The text of `line`, a replacement row's `{"code", "args"}` (`send_line`), for `item` as it now stands, or
+        None for a line that is no longer to be said.
+
+        A code of `vocab.REPLACEMENTS` is `compose.replacement_text`'s. `withdrawn`, the item's reason and its time,
+        is said only while the item is closed (`policy.closed`) and has a reason: one that came back into the stream
+        while its withdrawal waited in the queue has that reason no longer, and None drops the row; the clear queued
+        behind it still takes the card, whose buttons are void, off the phone.
+
+        The three read at the attempt are taken as they stand (C11.5): `receipt`, the `receipt.text` of the answer
+        (`ha`, `args["answer_id"]`) in `answers`; `delivery`, the `delivery.line` of the message of that id in the
+        item's chat; and `resolved`, the line of an answer that lost to `args["winner"]` (`Holds.resolved_line`).
+        Each goes through `replacement_text`'s rule for a body: one that is not to be had, is empty, holds a tab or
+        a line break, or passes 1,500 characters is `Not sent`, and nothing is guessed."""
+        code, args = line["code"], line["args"]
+        if code in REPLACEMENTS:
+            if code == "withdrawn" and not (policy.closed(item) and item["reason"]):
+                return None
+            return replacement_text(item, code, self.ctx.cfg.tz, **args)
+        db = self.ctx.db
+        if code == "receipt":
+            text = _text_of(db.execute("SELECT json_extract(receipt, '$.text') FROM answers WHERE device_id = ? "
+                                       "AND answer_id = ?", (HA_DEVICE, args.get("answer_id"))).fetchone())
+        elif code == "delivery":
+            text = _text_of(db.execute("SELECT json_extract(data, '$.delivery.line') FROM messages WHERE chat_id = ? "
+                                       "AND message_id = ?", (item["id"], args.get("answer_id"))).fetchone())
+        else:
+            text = self.ctx.holds.resolved_line(args.get("winner"), item["id"])
+        return text if isinstance(text, str) and _goes_as_it_stands(text) else REPLACEMENTS["not_sent"]
+
+
+def _text_of(row: sqlite3.Row | None) -> object:
+    """The one value of `row`, the row of a query for one text, or None where the query found no row."""
+    return None if row is None else row[0]

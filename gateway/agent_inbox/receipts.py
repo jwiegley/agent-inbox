@@ -14,6 +14,10 @@ from agent_inbox.vocab import RECEIPTS, line
 
 _UNSETTLED = ("held", "sending")  # the receipts of an answer still on its way, which `record_receipt` may be kept to
 
+# The pseudo device (C0.5, C7.7): the `device_id` under which `answers` keeps an answer or a reply that John gave from
+# a notification, which no enrolled device signed. It is never a row of `devices`.
+HA_DEVICE = "ha"
+
 
 def new_receipt(state: str, code: str | None, text: str | None, now: float) -> dict:
     """C1.2's Receipt, `{state, code, text, at}`, stamped `now`."""

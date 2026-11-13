@@ -88,7 +88,7 @@ POLL_S = 0.25  # `run` looks for holds due this often, so a hold takes effect at
 APPLIED_BOUND_S = 30.0
 # The lines of a drop, C11.2's `dropped` rows, one source for each (M55 of the whole-branch review): a write that took
 # no effect, `not_sent` and `revoked`'s "Not sent"; the restart's "Not sent: gateway restarted"; and a resolved drop's
-# "Not sent", the head of C11.2's `resolved` row, which `_resolved` follows with C11.1's winner line, lowered.
+# "Not sent", the head of C11.2's `resolved` row, which `resolved_line` follows with C11.1's winner line, lowered.
 _DROPPED = {code: text for (state, code), text in RECEIPTS.items() if state == "dropped"}
 _NOT_SENT = _DROPPED["not_sent"]
 _RESTARTED = _DROPPED["restart"]
@@ -211,7 +211,7 @@ class Holds:
         if not self._pending(where, params):
             return []
         with txn(db):
-            text = self._resolved(winner, target)
+            text = self.resolved_line(winner, target)
             dropped = [hold for hold_id in self._pending(where, params)
                        if (hold := self._drop(hold_id, "resolved", text, now)) is not None]
         if dropped:
@@ -651,12 +651,13 @@ class Holds:
         newest = self._newest(item["id"])
         return newest is not None and newest["hold_id"] == hold["hold_id"]
 
-    def _resolved(self, winner: dict | None, target: str) -> str:
-        """The text of a drop on `target`, which resolved during its hold with `winner` (`drop_for_target`): the head of
-        C11.2's `resolved` row, `Not sent`, alone for no winner, and else followed by C11.1's line for the winner,
-        lowered, which for the pane's is that row whole. A winner that is no C3.1 winner, or whose line cannot be
-        printed, is a fault of the gateway's own, logged as `holds.bad_winner` with the error's class (the coordinator's
-        ruling on Task 29), and gives `Not sent`."""
+    def resolved_line(self, winner: dict | None, target: str) -> str:
+        """The text of a drop on `target`, which resolved during its hold with `winner` (`drop_for_target`), and the
+        line of an answer from a notification that `winner` had beaten to `target` (C11.5; the notifier's `resolved`):
+        the head of C11.2's `resolved` row, `Not sent`, alone for no winner, and else followed by C11.1's line for the
+        winner, lowered, which for the pane's is that row whole. A winner that is no C3.1 winner, or whose line cannot
+        be printed, is a fault of the gateway's own, logged as `holds.bad_winner` with the error's class (the
+        coordinator's ruling on Task 29), and gives `Not sent`."""
         if winner is None:
             return _RESOLVED_HEAD
         item = get_item(self.ctx.db, target)

@@ -1,0 +1,471 @@
+"""Withdrawal and an answer's outcome line (design §9.3, §9.5, §9.7; C7.9, C11.5; CC-65): what the notifier does
+with a card once its item closes, a replacement that says how and then a clear, each once and with the item's nonces
+voided; which states are no close; the item that its own notification closed, for which nothing more is sent; and
+the one line, with no clear after it, that tells John how an answer or a reply from a card ended when it did not end
+well. Each test stands on `ha_ctx`, as the policy's do, with time the context's clock, moved by `step`."""
+import json
+from functools import partial
+
+import pytest
+
+from agent_inbox.clock import ts
+from agent_inbox.lifecycle import close, reopen, stream_of
+from agent_inbox.notify.policy import CLOSES, closed, closed_by_own
+from agent_inbox.notify.webhook import NotAccepted
+from agent_inbox.receipts import HA_DEVICE, new_receipt
+from agent_inbox.store import get_item, notification, put_item, txn
+from tests.helpers import (CTX_NOW, NIX, blocking_chat, contract_blocks, ha_answer, ha_answer_row, ha_burst, ha_ctx,
+                           ha_due, ha_reply_row, ha_step, poll)
+
+
+def notified(ctx):
+    """A poll stored and run due, so that its card stands: the item as the store then holds it."""
+    item = poll(ctx)
+    ha_due(ctx)
+    return get_item(ctx.db, item["id"])
+
+
+def ends(ctx, item, state, code, **kw):
+    """`item` closed through `lifecycle.close` at the clock's time, and stored."""
+    with txn(ctx.db):
+        return put_item(ctx.db, close(item, state, code, ctx.clock.now(), ctx.cfg.tz, **kw), ctx.clock.now(),
+                        ctx.tag_key)
+
+
+def nonce_states(ctx):
+    return {row["state"] for row in ctx.db.execute("SELECT state FROM ha_nonces")}
+
+
+def lined(ctx, answer_id):
+    """What the answers row (`ha`, `answer_id`) holds as `lined`, None while its outcome has not been dealt with."""
+    row = ctx.db.execute("SELECT payload FROM answers WHERE device_id = ? AND answer_id = ?",
+                         (HA_DEVICE, answer_id)).fetchone()
+    return json.loads(row["payload"]).get("lined")
+
+
+@pytest.mark.parametrize("state, code, variant, args, line", [
+    ("resolved_elsewhere", "answered_in_pane", 1, {"key": "2"}, "Answered in the pane: 2 · 14:21"),
+    ("answered_on_discord", "answered_on_discord", 0, {}, "Answered on Discord · 14:21"),
+    ("resolved_elsewhere", "session_ended", 0, {}, "Session ended · 14:21"),
+    ("marked_read", "marked_read", 0, {}, "Marked read · 14:21"),
+    ("policy", "policy", 0, {}, "Approved by your standing policy · 14:21")])
+def test_a_close_sends_the_replacement_then_the_clear_and_voids_the_nonces(tmp_path, state, code, variant, args, line):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx); ctx.clock.t = CTX_NOW + 50                        # 14:21:00
+    ends(ctx, item, state, code, variant=variant, **args)
+    step()
+    assert [(p["op"], p.get("body"), p.get("level"), p.get("buttons")) for p in posts[1:]] == [
+        ("notify", line, "passive", []), ("clear", None, None, None)]
+    assert posts[1]["tag"] == posts[2]["tag"] == item["tag"] and posts[1]["title"] == posts[0]["title"]
+    assert {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} == {"void"}
+    row = notification(ctx.db, item["tag"])
+    assert (row["result"], row["cleared_at"], row["count"]) == ("cleared", ctx.clock.now(), 2)
+    step(30)
+    assert len(posts) == 3                                                  # once
+
+
+@pytest.mark.parametrize("state", ["held", "sending", "awaiting_confirmation", "uncertain", "not_applied"])
+def test_a_state_that_is_no_close_keeps_the_card_and_its_buttons(tmp_path, state):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):
+        moved = {**get_item(ctx.db, item["id"]), "state": state}
+        put_item(ctx.db, {**moved, "stream": stream_of(moved)}, ctx.clock.now(), ctx.tag_key)
+    step(); step(30)
+    assert len(posts) == 1 and {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} == {"unused"}
+
+
+def test_refused_with_its_question_gone_is_a_close_and_refused_in_its_run_is_not(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "refused", "stream": "blocking"}, ctx.clock.now(),
+                 ctx.tag_key)
+    step()
+    assert len(posts) == 1
+    with txn(ctx.db):
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "refused", "stream": None,
+                          "reason": {"code": "refused", "text": "Changed or answered in the pane; nothing sent",
+                                     "at": ts(ctx.clock.now())}}, ctx.clock.now(), ctx.tag_key)
+    step()
+    assert [p["op"] for p in posts[1:]] == ["notify", "clear"]
+
+
+def test_an_item_closed_by_its_own_notification_sends_nothing_more(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):
+        answered = close({**get_item(ctx.db, item["id"]), "answer": ha_answer("recorded")}, "answered", "answered",
+                         ctx.clock.now(), ctx.cfg.tz, variant=1, key="1", via="iPhone")
+        put_item(ctx.db, answered, ctx.clock.now(), ctx.tag_key)
+    step(); step(30)
+    assert len(posts) == 1 and {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} == {"void"}
+    assert notification(ctx.db, item["tag"])["result"] == "sent"
+
+
+def test_a_summarized_item_that_closes_sends_nothing_of_its_own(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due, burst = partial(ha_step, ctx), partial(ha_due, ctx), partial(ha_burst, ctx)
+    items = burst(6); due(); n = len(posts)
+    joined = ctx.db.execute("SELECT item_id FROM notifications WHERE result = 'summarized'").fetchone()[0]
+    assert n == 6 and joined in {item["id"] for item in items}
+    ends(ctx, get_item(ctx.db, joined), "resolved_elsewhere", "answered_in_pane")
+    step()
+    assert [p["op"] for p in posts[n:]] == ["clear"] and posts[-1]["tag"] == "52594a91128aeb51"
+
+
+def test_a_card_that_came_back_and_closes_again_is_withdrawn_again(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    ends(ctx, item, "marked_read", "marked_read"); step()
+    with txn(ctx.db):
+        put_item(ctx.db, reopen(get_item(ctx.db, item["id"]), returned=True), ctx.clock.now(), ctx.tag_key)
+    step(14400)
+    assert len(posts) == 3                                                  # it returned: nothing more is sent for that
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE notifications SET result = 'replaced' WHERE tag = ?", (item["tag"],))   # a line stood
+    ends(ctx, get_item(ctx.db, item["id"]), "resolved_elsewhere", "answered_in_pane"); step()
+    assert [p["op"] for p in posts[3:]] == ["notify", "clear"]
+
+
+@pytest.mark.parametrize("receipt, text, said", [
+    ("unconfirmed", "⚠ Unconfirmed: check the pane", "Unconfirmed: check the pane"),
+    ("uncertain", "Uncertain: check the session", "Uncertain: check the session"),
+    ("refused", "Labels differ: answer in the pane", "Labels differ: answer in the pane"),
+    ("dropped", "Not sent", "Not sent"),
+    ("recorded", "✓ Recorded", None), ("applied", "✓ Applied", None), ("sent", "Sent · the steward applies it at its next turn", None),
+    ("sending", "Sending 1", None), ("accepted", None, None), ("awaiting_confirmation", "Sent; the display has not caught up", None)])
+def test_an_answers_outcome_sends_its_line_once_with_no_clear(tmp_path, receipt, text, said):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    ha_answer_row(ctx, item, receipt, text)                                 # the answers row (`ha`, id) and the item's answer
+    step(); step(30)
+    lines = [p["body"] for p in posts[1:]]
+    assert lines == ([] if said is None else [said]) and all(p["op"] == "notify" for p in posts[1:])
+    if said is not None:
+        assert notification(ctx.db, item["tag"])["result"] == "replaced"
+
+
+def test_send_line_reads_a_winners_line_at_the_attempt(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):
+        ctx.notifier.send_line(item["tag"], "resolved", ctx.clock.now(),
+                               winner={"by": "discord", "device_id": None, "via": None, "choice": "2", "at": ts(ctx.clock.now())})
+    assert "Discord" not in "\n".join(ctx.db.iterdump()).split("CREATE TABLE ha_queue")[1].split("CREATE")[0]
+    step()
+    assert posts[-1]["body"] == "Not sent: already answered on Discord: 2" and posts[-1]["buttons"] == []
+
+
+def test_a_reply_that_was_sent_keeps_its_chats_close_silent_however_many_steps_pass(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    chat = blocking_chat(ctx); due()
+    assert [b["kind"] for b in posts[0]["buttons"]] == ["later", "reply", "done", "open"]
+    ha_reply_row(ctx, chat, "sent", "Sent; no reply matched yet")          # a reply from the card, its message sent
+    step(); step(60); step(60)
+    assert len(posts) == 1 and get_item(ctx.db, chat["id"])["stream"] is not None   # a chat stays open after his message
+    ends(ctx, get_item(ctx.db, chat["id"]), "done_for_now", "done_for_now"); step(); step(30)
+    assert len(posts) == 1                                                  # closed by its own notification: nothing more
+    assert {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} == {"void"}
+
+
+@pytest.mark.parametrize("state, line, said", [
+    ("held_unsent", "Held: the session changed; nothing sent", True),
+    ("held_uncertain", "Held: input may have landed; check the session", True),
+    ("held_no_reply", "Held: no reply yet; check the session", True),
+    ("session_stopped", "Session stopped 14:20; your message was not sent", True),
+    ("refused", "Not sent", True),
+    ("sent", "Sent; no reply matched yet", False), ("replied", None, False), ("sending", "Sending", False)])
+def test_a_replys_delivery_sends_its_line_once(tmp_path, state, line, said):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    chat = blocking_chat(ctx); due()
+    ha_reply_row(ctx, chat, state, line)
+    step(); step(30)
+    assert [(p["body"], p["level"], p["buttons"]) for p in posts[1:]] == ([(line, "passive", [])] if said else [])
+    if said:                                                                # its line stands: a later close withdraws it
+        ends(ctx, get_item(ctx.db, chat["id"]), "done_for_now", "done_for_now"); step()
+        assert [p["op"] for p in posts[2:]] == ["notify", "clear"]
+
+
+# Beyond the brief: the two judgments by themselves, what marks an outcome as dealt with, a line's void nonces and its
+# refusals, what the attempt does with a line whose text or whose item is not what it was, and the helpers.
+
+def test_what_is_a_close():
+    d1 = json.loads(contract_blocks("1.7")[0])
+    assert CLOSES == {"answered", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read",
+                      "done_for_now", "cleared"}
+    assert all(closed({**d1, "state": state, "stream": None}) for state in (*CLOSES, "refused"))
+    assert not any(closed({**d1, "state": state, "stream": None})
+                   for state in ("held", "sending", "awaiting_confirmation"))
+    assert not any(closed({**d1, "state": state, "stream": "blocking"})
+                   for state in ("open", "uncertain", "not_applied", "refused"))
+
+
+def test_which_closes_are_the_notifications_own(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    item = notified(ctx)
+    assert not closed_by_own(ctx.db, item)
+    for state, own in (("recorded", True), ("applied", True), ("uncertain", False), ("refused", False),
+                       ("sending", False)):
+        assert closed_by_own(ctx.db, {**item, "answer": ha_answer(state)}) is own
+    assert not closed_by_own(ctx.db, {**item, "answer": ha_answer("recorded", by="app", device_id="7c1e2b9a40d3")})
+    with txn(ctx.db):                                                       # the intake's stamp: a Mark read, a Done
+        ctx.db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (ctx.clock.now(), item["id"]))
+    assert closed_by_own(ctx.db, item)
+
+
+def test_a_reply_made_before_the_card_that_stands_does_not_keep_the_close_silent(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    chat = blocking_chat(ctx); due()
+    sent = ha_reply_row(ctx, chat, "sent", "Sent; no reply matched yet")
+    step()
+    assert lined(ctx, sent) == "none" and closed_by_own(ctx.db, get_item(ctx.db, chat["id"]))
+    with txn(ctx.db):                                                       # a later body under the tag: a re-page's
+        ctx.notifier.sender.enqueue(chat["tag"], "item", ctx.clock.now(), level="passive")
+    step(60)
+    assert len(posts) == 2 and not closed_by_own(ctx.db, get_item(ctx.db, chat["id"]))
+    ends(ctx, get_item(ctx.db, chat["id"]), "resolved_elsewhere", "session_ended"); step()
+    assert [p["op"] for p in posts[2:]] == ["notify", "clear"] and posts[2]["body"] == "Session ended · 14:21"
+
+
+def test_an_outcome_is_marked_with_the_line_queued_for_it_and_waits_until_it_is_known(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    waiting = ha_answer_row(ctx, item, "sending", "Sending 1")
+    step(); step(30)
+    assert lined(ctx, waiting) is None and nonce_states(ctx) == {"unused"}   # no line, and the card keeps its buttons
+    receipt = new_receipt("uncertain", None, "Uncertain: check the session", ctx.clock.now())
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE answers SET state = ?, receipt = ? WHERE answer_id = ?",
+                       ("uncertain", json.dumps(receipt), waiting))
+    step()
+    assert lined(ctx, waiting) == "receipt" and posts[-1]["body"] == "Uncertain: check the session"
+    assert nonce_states(ctx) == {"void"}                                    # a line voids the tag's nonces (C7.5)
+    for state, code in (("unconfirmed", "unconfirmed"), ("not_applied", "receipt"), ("recorded", "none"),
+                        ("applied", "none")):
+        answer_id = ha_answer_row(ctx, item, state, "x")
+        assert lined(ctx, answer_id) is None
+        step()
+        assert lined(ctx, answer_id) == code
+    assert [p["body"] for p in posts[1:]] == ["Uncertain: check the session", "Unconfirmed: check the pane", "x"]
+
+
+@pytest.mark.parametrize("state", ["accepted", "sending", "sent", "awaiting_confirmation", "held"])
+def test_an_answer_still_on_its_way_is_no_outcome_yet(tmp_path, state):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    answer_id = ha_answer_row(ctx, notified(ctx), state, None)
+    step(); step(30)
+    assert lined(ctx, answer_id) is None and len(posts) == 1                # a steward's `sent` may yet be not applied
+
+
+@pytest.mark.parametrize("state", ["sending", "saved", "waiting", "not_picked_up"])
+def test_a_reply_still_on_its_way_is_no_outcome_yet(tmp_path, state):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    chat = blocking_chat(ctx); due()
+    message_id = ha_reply_row(ctx, chat, state, None)
+    step(); step(30)
+    assert lined(ctx, message_id) is None and len(posts) == 1
+    with txn(ctx.db):                                                       # and so is one whose message is lost
+        ctx.db.execute("DELETE FROM messages WHERE message_id = ?", (message_id,))
+    step()
+    assert lined(ctx, message_id) is None and len(posts) == 1
+
+
+def test_a_close_and_an_outcome_in_one_step_leave_the_outcomes_line_standing(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    said = "That question changed or was answered locally. No input sent."
+    ha_answer_row(ctx, item, "refused", said)                               # the answer from the card was refused,
+    with txn(ctx.db):                                                       # and its question is gone
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "refused", "stream": None,
+                          "reason": {"code": "refused", "text": "Changed or answered in the pane; nothing sent",
+                                     "at": ts(ctx.clock.now())}}, ctx.clock.now(), ctx.tag_key)
+    step(); step(30)
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == [
+        ("notify", "Changed or answered in the pane; nothing sent · 14:20"), ("clear", None), ("notify", said)]
+    assert notification(ctx.db, item["tag"])["result"] == "replaced"
+
+
+@pytest.mark.parametrize("result", ["summarized", "cleared", "failed"])
+def test_a_close_with_no_card_standing_voids_and_queues_nothing(tmp_path, result):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE notifications SET result = ? WHERE tag = ?", (result, item["tag"]))
+    ends(ctx, item, "answered_on_discord", "answered_on_discord")
+    step(); step(30)
+    assert len(posts) == 1 and ctx.notifier.sender.queued() == [] and nonce_states(ctx) == {"void"}
+    assert ctx.db.execute("SELECT closed_at FROM ha_arrivals").fetchone()[0] == ctx.clock.now() - 30
+
+
+def test_a_read_and_a_done_row_are_never_an_outcome_to_say(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    answer_id = ha_answer_row(ctx, item, "applied", None)
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE answers SET op = 'read' WHERE answer_id = ?", (answer_id,))
+    step(); step(30)
+    assert len(posts) == 1 and lined(ctx, answer_id) is None
+
+
+def test_a_line_whose_text_cannot_be_a_body_says_not_sent(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    for text in ("Default applied 22:25Z: one\ttwo; your 1 was not applied", "two\nlines", "x" * 1501, None):
+        ha_answer_row(ctx, item, "not_applied", text)
+        step()
+    with txn(ctx.db):                                                       # a row that names an answer the store lacks
+        ctx.notifier.send_line(item["tag"], "receipt", ctx.clock.now(), answer_id="none-such")
+        ctx.notifier.send_line(item["tag"], "delivery", ctx.clock.now(), answer_id="none-such")
+        ctx.notifier.send_line(item["tag"], "resolved", ctx.clock.now(), winner=None)
+    step()
+    assert [p["body"] for p in posts[1:]] == ["Not sent"] * 7
+
+
+def test_send_line_takes_c11_5s_codes_and_refuses_what_it_could_never_compose(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):
+        for code, args in (("changed", {}), ("not_sent", {}), ("answered_in_pane", {"key": "2"}), ("paused", {})):
+            ctx.notifier.send_line(item["tag"], code, ctx.clock.now(), **args)
+    assert nonce_states(ctx) == {"void"}
+    with pytest.raises(ValueError):
+        ctx.notifier.send_line(item["tag"], "no_such_line", ctx.clock.now())
+    with pytest.raises(KeyError):
+        ctx.notifier.send_line(item["tag"], "answered_in_pane", ctx.clock.now())   # its key is not given
+    assert len(ctx.notifier.sender.queued("replacement")) == 4
+    step()
+    assert [p["body"] for p in posts[1:]] == ["Not sent: the question changed", "Not sent",
+                                              "Not sent: already answered in the pane (2)",
+                                              "Not sent: answers paused on hera"]
+    assert all((p["level"], p["buttons"]) == ("passive", []) for p in posts[1:])
+
+
+def test_a_withdrawal_that_waited_until_its_item_came_back_says_nothing_and_the_dead_card_is_cleared(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+
+    async def refuse(body):
+        raise NotAccepted("connect")
+
+    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    ends(ctx, item, "marked_read", "marked_read"); step()
+    assert [row["what"] for row in ctx.notifier.sender.queued()] == ["replacement", "clear"]
+    with txn(ctx.db):
+        put_item(ctx.db, reopen(get_item(ctx.db, item["id"]), returned=True), ctx.clock.now(), ctx.tag_key)
+    ctx.notifier.sender.post = accept
+    step(14400)
+    assert [p["op"] for p in posts[1:]] == ["clear"] and ctx.notifier.sender.queued() == []
+    assert ctx.db.execute("SELECT closed_at FROM ha_arrivals WHERE item_id = ?", (item["id"],)).fetchone()[0] is None
+
+
+def test_a_withdrawal_whose_item_has_no_reason_to_give_says_nothing_and_never_holds_the_queue(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "refused", "stream": None, "reason": None},
+                 ctx.clock.now(), ctx.tag_key)
+    step(); step(30)
+    assert [p["op"] for p in posts[1:]] == ["clear"] and ctx.notifier.sender.queued() == []
+
+
+def test_a_second_withdrawal_behind_one_that_never_went_out_still_ends_with_its_clear(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+
+    async def refuse(body):
+        raise NotAccepted("connect")
+
+    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    ends(ctx, item, "marked_read", "marked_read"); step()
+    assert [row["what"] for row in ctx.notifier.sender.queued()] == ["replacement", "clear"]
+    with txn(ctx.db):                                                       # back, then closed before an attempt
+        put_item(ctx.db, reopen(get_item(ctx.db, item["id"]), returned=True), ctx.clock.now(), ctx.tag_key)
+    step()
+    ends(ctx, get_item(ctx.db, item["id"]), "resolved_elsewhere", "answered_in_pane"); step()
+    assert [row["what"] for row in ctx.notifier.sender.queued()] == ["replacement", "replacement", "clear"]
+    ctx.notifier.sender.post = accept
+    step(60)
+    assert [(p["op"], p.get("body")) for p in posts[1:]] == [
+        ("notify", "Answered in the pane · 14:20"), ("notify", "Answered in the pane · 14:20"), ("clear", None)]
+    assert notification(ctx.db, item["tag"])["result"] == "cleared"
+
+
+def test_a_line_for_an_item_the_store_no_longer_holds_is_dropped(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):
+        ctx.notifier.send_line(item["tag"], "not_sent", ctx.clock.now())
+        ctx.db.execute("DELETE FROM items WHERE id = ?", (item["id"],))
+    step()
+    assert len(posts) == 1 and ctx.notifier.sender.queued() == []
+
+
+def test_a_card_queued_again_when_its_item_closes_gives_way_to_the_withdrawal(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):                                                       # a re-page's row, not yet posted
+        ctx.notifier.sender.enqueue(item["tag"], "item", ctx.clock.now(), level="passive")
+    ends(ctx, item, "answered_on_discord", "answered_on_discord"); step()
+    assert [p["op"] for p in posts[1:]] == ["notify", "clear"] and posts[1]["buttons"] == []
+
+
+def test_a_withdrawal_is_two_ha_notify_records_and_holds_no_text(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    ends(ctx, item, "resolved_elsewhere", "answered_in_pane", variant=1, key="2"); step()
+    records = [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = 'ha-notify'")]
+    assert [(r["what"], r["level"], r["nonces"], r["result"]) for r in records[1:]] == [
+        ("replacement", "passive", [], "sent"), ("clear", None, [], "sent")]
+    assert "Answered in the pane" not in json.dumps(records)
+
+
+def test_the_helpers_chat_answer_and_reply(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    assert chat["id"] == "chat:0a1b2c3d-1794000000" and chat["kind"] == "chat" and chat["chat"]["route"] == "conductor"
+    assert (chat["blocking"]["value"], chat["stream"], chat["since"]) == (True, "blocking", ts(CTX_NOW))
+    assert blocking_chat(ctx, session=NIX, route="discussion", binding="d-1")["chat"]["binding"] == "d-1"
+    answer = ha_answer("recorded", "✓ Recorded", choice="2")
+    assert (answer["by"], answer["device_id"], answer["via"], answer["path"], answer["choice"]) == (
+        "ha", None, "iphone", "notification", "2")
+    assert answer["receipt"] == new_receipt("recorded", None, "✓ Recorded", CTX_NOW)
+    assert ha_answer("applied")["answer_id"] != answer["answer_id"]
+    item = poll(ctx)
+    answer_id = ha_answer_row(ctx, item, "sending", "Sending 1")
+    row = ctx.db.execute("SELECT * FROM answers WHERE device_id = 'ha' AND answer_id = ?", (answer_id,)).fetchone()
+    stored = get_item(ctx.db, item["id"])["answer"]
+    assert (row["op"], row["target"], row["state"], row["hold_id"], row["signature"], row["created_at"]) == (
+        "answer", item["id"], "sending", None, None, CTX_NOW)
+    assert stored["answer_id"] == answer_id and json.loads(row["receipt"]) == stored["receipt"]
+    message_id = ha_reply_row(ctx, chat, "sent", "Sent; no reply matched yet")
+    row = ctx.db.execute("SELECT * FROM answers WHERE device_id = 'ha' AND answer_id = ?", (message_id,)).fetchone()
+    message = json.loads(ctx.db.execute("SELECT data FROM messages WHERE chat_id = ? AND message_id = ?",
+                                        (chat["id"], message_id)).fetchone()["data"])
+    assert (row["op"], row["target"], row["created_at"]) == ("message", chat["id"], CTX_NOW)
+    assert (message["from"], message["via"], message["device_id"]) == ("john", "ha", None)
+    assert (message["delivery"]["state"], message["delivery"]["line"]) == ("sent", "Sent; no reply matched yet")

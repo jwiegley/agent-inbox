@@ -453,11 +453,12 @@ def test_an_item_that_comes_back_into_the_stream_gets_nothing_more(tmp_path):
         put_item(ctx.db, close(notified, "marked_read", "marked_read", ctx.clock.now(), ctx.cfg.tz), ctx.clock.now(),
                  ctx.tag_key)
     step(5)
+    assert [p["op"] for p in posts[1:]] == ["notify", "clear"]              # its close withdrew the card (C7.9)
     with txn(ctx.db):                                                       # Mark read's 4 hours are over
         put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "open", "stream": "blocking", "reason": None},
                  ctx.clock.now(), ctx.tag_key)
     step(); step(60)
-    assert get_item(ctx.db, item["id"])["stream"] == "blocking" and len(posts) == 1
+    assert get_item(ctx.db, item["id"])["stream"] == "blocking" and len(posts) == 3   # and its return sends nothing
 
 
 def test_a_touch_ahead_of_the_clock_and_a_report_without_a_touch_are_no_presence(tmp_path):
@@ -888,9 +889,10 @@ def test_the_scanners_outage_holds_back_no_notice_and_no_stewards_question(tmp_p
     assert get_item(ctx.db, asked["id"])["notified"]["result"] == "summarized"
     Notices(ctx).clear("scanner-silent", ctx.clock.now())
     step(159); poll(ctx, item_id="qna:aaaaaaaaaaa2"); step(); step(20)      # due 179 s after the scanner resumed
-    assert summaries(posts)[1:] == [("2 blocking items from hera", "passive")] and len(cards(posts)) == 2
+    assert summaries(posts)[1:] == [("2 blocking items from hera", "passive")]
+    assert cards(posts)[2:] == [(silent["tag"], "passive")]                 # the cleared notice's card, withdrawn (C7.9)
     own = poll(ctx, item_id="qna:aaaaaaaaaaa3"); step(); step(20)           # due 199 s after it
-    assert cards(posts)[2:] == [(own["tag"], "active")]
+    assert cards(posts)[3:] == [(own["tag"], "active")]
 
 
 def test_the_hosts_seen_down_are_kept_only_while_they_are_down_or_within_their_return(tmp_path):
