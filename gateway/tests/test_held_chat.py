@@ -905,6 +905,54 @@ def test_draft_mismatch_and_refusals_write_no_message(tmp_path, router, state):
     assert get_item(ctx.db, PERMISSION_ID)["answer"]["text"] == TEXT
 
 
+# `expired` (C8.1, C8.2, C8.8): the dialog's own timer was about to deny it, so R8 typed no Enter. Nothing was entered:
+# the write is Not sent, the item goes out with its question, and the session's chat takes John's messages again.
+
+EXPIRED = {"handled": True, "status": "expired", "reason": None, "op": "no-then-chat", "row_status": "expired",
+           "body_typed": False, "replayed": False}
+
+
+def expired_row(d):
+    return RouterRow(**{**ROWS[PERMISSION_QID], "status": "expired", "reply": f"app:{d}:chat:{MID}",
+                        "result": "Q:4e7a1c9b0d2f: the dialog's timer was about to deny it; no Enter sent."})
+
+
+def not_sent_and_free(ctx, d):
+    """What an expired No, then chat leaves: the item closed with its question, its receipt Not sent, John's text in
+    no message and sent nowhere, his text still on the answer for the sheet; and the chat takes a message again."""
+    item = get_item(ctx.db, PERMISSION_ID)
+    assert (item["state"], item["stream"], item["reason"]["code"]) == ("resolved_elsewhere", None, "question_gone")
+    assert (item["answer"]["receipt"]["state"], item["answer"]["receipt"]["code"], item["answer"]["text"]) == (
+        "refused", "not_sent", TEXT)
+    assert answers_receipt(ctx, d) == ("chat", item["answer"]["receipt"])
+    assert messages(ctx) == [] and continuations(ctx) == [] and ctx.programs.agent_deck_sends() == []
+    assert dialog.held_chat_of(ctx.db, WORKER) is None
+    ((status, _),) = calls(ctx, d, (f"/v1/chats/{CHAT}/messages", msg()))
+    assert status == 202 and [m["from"] for m in messages(ctx)] == ["john"]
+
+
+def test_an_expired_no_then_chat_is_not_sent_and_frees_the_sessions_chat(tmp_path):
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=EXPIRED, state="resolved_elsewhere")
+    assert [record["status"] for record in records(ctx, "router-call")] == ["calling", "expired"]
+    not_sent_and_free(ctx, d)
+
+
+@pytest.mark.parametrize("by", ["tick", "start"])
+def test_a_no_then_chat_left_sending_is_settled_by_its_expired_row(tmp_path, by):
+    # as a gateway that read the status as a malformed reply left it: `sending`, and every message to the chat 409
+    ctx, d = setup(tmp_path)
+    sending_held_chat(ctx, d, PERMISSION_ID, TEXT)
+    ((status, body),) = calls(ctx, d, (f"/v1/chats/{CHAT}/messages", msg(mid=EARLIER_MID)))
+    assert (status, body["error"]["code"]) == (409, "already_answered")
+    ctx.rows[PERMISSION_QID] = row = expired_row(d)
+    if by == "tick":
+        tick(ctx, CTX_NOW + 5, [row])
+    else:
+        run(startup(ctx))
+    not_sent_and_free(ctx, d)
+
+
 def test_a_no_then_chat_message_keeps_the_held_chats_receipt(tmp_path):
     ctx, d = setup(tmp_path)
     sent = apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=False))

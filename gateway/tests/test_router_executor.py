@@ -1283,3 +1283,158 @@ def test_a_cut_off_reply_settles_from_the_row_with_its_paths_reason(tmp_path):
 def test_a_rows_chat_reply_names_the_apps_held_chat():
     assert winner_of(f"app:{DEVICE}:chat:{MID}") == {"by": "app", "device_id": DEVICE, "path": "chat",
                                                      "answer_id": MID}
+
+
+# The director's `expired` (C8.1, C8.2, C8.8): a command dialog whose own timer could have denied it before the next
+# key gets no Enter, and its row is final under the reply that claimed it. Nothing was entered: the write is Not
+# sent, the item goes out with its question, nobody is credited, and nothing counts toward the session's pause.
+
+EXPIRED_LINE = "Q:2b3b5c56de32: the dialog's timer was about to deny it; no Enter sent."
+NOT_SENT = {"state": "refused", "code": "not_sent", "text": "Not sent", "at": ts(T0)}
+
+def expired(op="answer", **extra):
+    """R1's, R6's or R8's stdout for a write that met the dialog's timer, as the director's copy prints it."""
+    return r1("expired", row_status="expired", response=EXPIRED_LINE, op=op,
+              body_typed=False if op == "no-then-chat" else None, **extra)
+
+def gone(item):
+    return item["state"], item["stream"], item["reason"]["code"], item["reason"]["text"]
+
+def in_its_run(ctx, state, receipt):
+    """d1 in `state`, in its run of the stream, holding ANSWER with `receipt` (`answered`)."""
+    item = answered(ctx, state, receipt)
+    with txn(ctx.db):
+        return put_item(ctx.db, {**item, "stream": "blocking"}, T0, ctx.tag_key)
+
+def test_an_expired_answer_is_not_sent_and_its_item_goes_with_its_question(tmp_path):
+    ctx = make_ctx(tmp_path); answered(ctx); calls = []
+    ctx.run = recording([expired()], calls)
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert got == item["answer"]["receipt"] == answers_row(ctx) == NOT_SENT
+    assert gone(item) == ("resolved_elsewhere", None, "question_gone", "Question gone")
+    assert calls_of(ctx) == [("calling", None), ("expired", None)] and len(calls) == 1  # heard as it is, never again
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
+
+def test_three_expired_answers_never_pause_the_session(tmp_path):
+    ctx = make_ctx(tmp_path); item = d1(ctx)
+    ctx.run = recording([expired()] * 3, [])
+    for _ in range(3):
+        run(send_router_answer(ctx, item, ANSWER))
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
+
+@pytest.mark.parametrize("op", ["text", "chat", "no-then-chat"])
+def test_an_expired_reply_or_held_chat_is_not_sent(tmp_path, op):
+    calls = []
+    ctx, item = op_ctx(tmp_path, op, [expired(op)], calls)
+    result = run(send_router_op(ctx, item, write(op)))
+    stored = get_item(ctx.db, ITEM)
+    assert (result.receipt["state"], result.receipt["code"], result.receipt["text"]) == ("refused", "not_sent",
+                                                                                         "Not sent")
+    assert (result.status, result.body_typed) == ("expired", None) and len(calls) == 1
+    assert gone(stored) == ("resolved_elsewhere", None, "question_gone", "Question gone")
+    assert stored["answer"]["text"] == write(op)["body"]  # John's text stays with the answer, for his sheet
+
+@pytest.mark.parametrize("result", [TIMED_OUT, EXITED, {"handled": True, "status": "lapsed"}])
+def test_a_call_that_told_nothing_is_settled_by_its_own_expired_row(tmp_path, result):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([result], [])
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="expired", reply=APP, result=EXPIRED_LINE))
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert got == answers_row(ctx) == NOT_SENT
+    assert gone(get_item(ctx.db, ITEM)) == ("resolved_elsewhere", None, "question_gone", "Question gone")
+
+@pytest.mark.parametrize("reply", [OTHER, "1435990000000000000", "policy:claude-command-approval:1", None])
+def test_a_row_that_expired_under_another_answer_credits_nobody(tmp_path, reply):
+    # after a call that told nothing: no "Already answered on Discord", since no Enter went for anyone
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([TIMED_OUT], [])
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="expired", reply=reply))
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert got == answers_row(ctx) == NOT_SENT
+    assert get_item(ctx.db, ITEM)["state"] == "sending"  # the item follows the row: the engine's rule 1 reads it
+
+@pytest.mark.parametrize("reply,own", [(APP, True), (OTHER, False)])
+def test_a_refusal_for_a_row_that_expired_is_not_sent_and_counts_for_nothing(tmp_path, reply, own):
+    # R1 answers a replay of an expired answer `refused`, `not_pending`, naming the answer's own reply as the winner
+    # (C8.2 step 4): it is the same Not sent, never "Already answered on iPhone", and never counted
+    ctx = make_ctx(tmp_path); answered(ctx)
+    for _ in range(3):
+        ctx.run = recording([r1("refused", "not_pending", row_status="expired", winner=reply, replayed=own)], [])
+        ctx.read_row = lambda qid: RouterRow(**router_row(status="expired", reply=reply))
+        got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert got == answers_row(ctx) == NOT_SENT
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
+    assert item["state"] == ("resolved_elsewhere" if own else "sending")
+    if own:
+        assert item["reason"]["code"] == "question_gone"
+
+def heard(ctx, status, reason):
+    """The audit's two records of a call of R1 for ANSWER that the gateway heard as `status` and `reason`."""
+    for body in ({"status": "calling", "reason": None}, {"status": status, "reason": reason, "replayed": False}):
+        router_module.append_audit(ctx.db, router_module.audit_body(
+            "router-call", T0, device_id=DEVICE, answer_id=ANSWER_ID, target=ITEM, question_id="2b3b5c56de32",
+            **body), T0)
+
+@pytest.mark.parametrize("status,reason", [("error", "malformed"),  # as a gateway that did not know the status heard it
+                                           ("expired", None), (None, None)])  # heard as it is; and cut off in the call
+def test_the_start_settles_a_card_left_sending_by_an_expired_row(tmp_path, status, reason):
+    ctx = make_ctx(tmp_path); answered(ctx)
+    if status is not None:
+        heard(ctx, status, reason)
+    else:
+        router_module._calling(ctx, ITEM, ANSWER, "2b3b5c56de32", T0)
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="expired", reply=APP, result=EXPIRED_LINE))
+    assert run(settle_cut_off(ctx, get_item(ctx.db, ITEM), T0 + 5)) is True
+    item = get_item(ctx.db, ITEM)
+    assert gone(item) == ("resolved_elsewhere", None, "question_gone", "Question gone")
+    assert item["answer"]["receipt"] == answers_row(ctx) == {**NOT_SENT, "at": ts(T0 + 5)}
+
+def test_rule_1_settles_the_apps_own_answer_whose_row_expired(tmp_path):
+    # the item was left `sending` by a call that told nothing: the row closes it at the next tick
+    ctx = make_ctx(tmp_path); answered(ctx)
+    told = []
+    engine = engine_over(ctx, [router_row(status="expired", reply=APP, result=EXPIRED_LINE)], T0 + 5)
+    engine.listeners.append(lambda item_id, winner: told.append((item_id, winner)))
+    run(engine.tick())
+    item = get_item(ctx.db, ITEM)
+    assert gone(item) == ("resolved_elsewhere", None, "question_gone", "Question gone")
+    assert item["answer"]["receipt"] == answers_row(ctx) == {**NOT_SENT, "at": ts(T0 + 5)}
+    assert told == [(ITEM, None)]  # nobody won
+    run(engine_over(ctx, [router_row(status="expired", reply=APP)], T0 + 90000).tick())
+    assert get_item(ctx.db, ITEM)["rev"] == item["rev"]  # settled once
+
+@pytest.mark.parametrize("state", ["uncertain", "awaiting_confirmation"])
+def test_rule_1_refuses_an_answer_already_settled_otherwise_once_its_row_reads_expired(tmp_path, state):
+    ctx = make_ctx(tmp_path)
+    in_its_run(ctx, state, {**SENDING, "state": state, "text": "Uncertain: check the session"})
+    run(engine_over(ctx, [router_row(status="expired", reply=APP)], T0 + 5).tick())
+    item = get_item(ctx.db, ITEM)
+    assert (item["state"], item["reason"]["code"], item["answer"]["receipt"]["text"], answers_row(ctx)["code"]) == (
+        "resolved_elsewhere", "question_gone", "Not sent", "not_sent")
+
+@pytest.mark.parametrize("reply", [OTHER, "1435990000000000000", "policy:claude-command-approval:1", None])
+def test_rule_1_credits_nobody_for_a_row_that_expired(tmp_path, reply):
+    # no Enter went: an open card neither reads Answered on Discord nor Approved by your standing policy, and its own
+    # answer, which did not claim the row, keeps its receipt
+    ctx = make_ctx(tmp_path); in_its_run(ctx, "open", SENDING)
+    told = []
+    engine = engine_over(ctx, [router_row(status="expired", reply=reply)], T0 + 5)
+    engine.listeners.append(lambda item_id, winner: told.append((item_id, winner)))
+    run(engine.tick())
+    item = get_item(ctx.db, ITEM)
+    assert gone(item) == ("resolved_elsewhere", None, "question_gone", "Question gone")
+    assert (item["answer"]["receipt"], answers_row(ctx), told) == (SENDING, SENDING, [(ITEM, None)])
+
+def test_a_policy_answer_that_expired_is_not_imported_into_the_history(tmp_path):
+    ctx = make_ctx(tmp_path)
+    with txn(ctx.db):
+        ctx.db.execute("INSERT OR REPLACE INTO meta VALUES ('first_start_done', '1')")
+        ctx.db.execute("INSERT OR REPLACE INTO meta VALUES ('first_start_rows', ?)",
+                       (json.dumps({"newest": None, "open": []}),))
+    rows = [router_row(id="0000000000e1", status="expired", reply="policy:claude-command-approval:1"),
+            router_row(id="0000000000e2", status="recorded", reply="policy:claude-command-approval:2", choice=1)]
+    run(engine_over(ctx, rows, T0 + 5).tick())
+    assert get_item(ctx.db, "qna:0000000000e1") is None
+    assert get_item(ctx.db, "qna:0000000000e2")["reason"]["code"] == "policy"

@@ -27,7 +27,10 @@ call is recorded in the audit as `router-call` twice, never with text (§12.9): 
 lock, with the status `calling`, in a transaction of its own, and a call whose `calling` record cannot be written is
 not made, the answer refused `not_sent` with nothing typed; and once it returns, with the question id, R1's status and
 reason, and `replayed` (the coordinator's ruling on Task 40c). Only R1's own refusals count toward pausing the
-session's answers (§13.9), never the gateway's reading of a row.
+session's answers (§13.9), never the gateway's reading of a row. A write that met a command dialog's own timer is
+`expired` (C8.1): no Enter went, so it is Not sent and its item closes with its question, `resolved_elsewhere`,
+`question_gone`, whether R1's stdout says so, or the row after a call that told nothing, or R1's `not_pending` to a
+replay; a row that expired under another reply credits no one, and none of it is counted.
 
 A card that a stop left `sending` is settled at the gateway's startup from its row, never by a new call
 (`settle_cut_off`, §4.7, UX-16), by the newest call that the audit records for its answer (`audit.last_call`). A call
@@ -110,7 +113,10 @@ _FOLLOWED = ("not_pending", "claimed")  # another answer, or none, holds the row
 _SETTLED = ("recorded", "awaiting_confirmation", "unconfirmed")  # an answer's row statuses that OUTCOMES maps
 _OPEN = ("pending", "publishing")  # C8.1: the row statuses that hold a question open, nothing claimed
 _APP = ("app", "ha")  # `winner_of`'s readings of an `app:` reply, C8.2's `message`
-_STATUSES = ("recorded", "awaiting_confirmation", "unconfirmed", "refused", "submitting", "error")  # R1's (C8.2)
+# R1's statuses (C8.2), `expired` among them: a command dialog whose own timer could have denied it before the next
+# key, so that no Enter was sent (C8.1).
+_STATUSES = ("recorded", "awaiting_confirmation", "unconfirmed", "refused", "submitting", "error", "expired")
+EXPIRED = "expired"  # C8.1's status of a row that its dialog's timer ended: final, nothing entered, credited to nobody
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,39}")  # a reason as R1 names one: a code, never text
 # The gateway's reason for a call that the copy answered `{"handled": false}`, which R1 never does for the app's
 # payload and a copy without R1 does, finding no row by the Discord reference that the payload lacks, so that nothing
@@ -144,6 +150,7 @@ class _Outcome:
     receipt: str | None  # the receipt's state; None while the row has yet to settle it (the engine's rule 1)
     code: str | None  # the receipt's code (C11.2)
     state: str | None  # the item's state; None where the item follows the row (the engine's rule 1)
+    reason: str | None = None  # the item's C1.5 code where it is not the state's own: `question_gone` for `expired`
     text: str | None = None  # the receipt's text where it is not C11.2's line for its state and code: a winner's line
     counted: bool = False  # R1's own refusal, which counts toward pausing the session's answers (§13.9)
     rereading: bool = False  # the item marked re-reading (UX-15): `session_changed`, `no_text_path`
@@ -170,6 +177,9 @@ _LEFT = _Outcome("refused", "not_sent", None)  # nothing was sent, and the row w
 _CHANGED = _Outcome("refused", "changed", None)  # the row went on with no reply after a call that told nothing
 _ROW_SETTLES = _Outcome(None, None, None)  # in flight: neither the receipt nor the item moves until the row settles
 _UNREAD = _Outcome("uncertain", None, "uncertain")  # the row cannot be read: whether a key was pressed is unknown
+# The write's own row `expired` (C8.1, C8.2): the dialog's timer was about to deny it, so no Enter went and nothing was
+# entered. Not sent, and the item goes out with its question, which Claude's own deny ends; never counted.
+_EXPIRED = _Outcome("refused", "not_sent", "resolved_elsewhere", reason="question_gone", status=EXPIRED)
 
 
 @dataclass(frozen=True)
@@ -265,7 +275,8 @@ def settle_from_row(row: RouterRow, now: float, called_at: float | None, *,
     claimed and that then went `resolved_elsewhere` leaves the answer uncertain, the item following the row (the
     coordinator's ruling on Task 30). Whether the reply is the caller's own answer is the caller's to tell. The
     executor's settle, withdrawal's rule 1 for the app's answers and the settle at startup all read a row through here,
-    so that the mapping has one copy."""
+    so that the mapping has one copy. A row `expired` says nothing here: each of the three reads it before this
+    (`_from_row`, `Withdrawal._row_outcome`), since it closes the item by another reason than its state (C8.1)."""
     if row.status == "pending" or (row.status == "publishing" and not launcher_dead):
         return ("refused", "refused") if launcher_dead else ("uncertain", "uncertain")
     named = winner_of(row.reply)
@@ -509,11 +520,16 @@ async def _outcome(ctx: Context, item: dict, reply: _Reply, message: str, op: st
     `router.copy_lacks_r1`, no row read; and any other `error` is settled from the row (`_from_row`), a timeout's
     without waiting out the 90 s that it has already run, an `op_mismatch`'s among them. C8.8's reasons map through
     OUTCOMES to their own receipt codes (`_RECEIPT_CODES`), none counted, `no_text_path` and `always_allow` logged as
-    `router.bug`; the outcome keeps R1's status, and a No, then chat's `body_typed`."""
+    `router.bug`; the outcome keeps R1's status, and a No, then chat's `body_typed`. `expired` is Not sent, the item
+    closed with its question (`_EXPIRED`), and so is a `not_pending` or `claimed` refusal whose row reads `expired`
+    under the write's own reply, R1's answer to a replay; under another reply it is Not sent with no winner, the
+    item following the row, and neither is counted."""
     status, reason = reply.status, reply.reason
     if (status, reason) == ("error", _LACKS_R1):
         log_event("router.copy_lacks_r1", target=item["id"], question=item["native"]["router_id"])
         return _COPY_LACKS_R1
+    if status == EXPIRED:
+        return _EXPIRED
     mapped = OUTCOMES.get((status, reason))
     if mapped is not None:
         receipt, state = mapped
@@ -524,6 +540,8 @@ async def _outcome(ctx: Context, item: dict, reply: _Reply, message: str, op: st
     if status == "refused":
         if reason in _FOLLOWED:
             row = await read_router_row(ctx, item["native"]["router_id"])
+            if row is not None and row.status == EXPIRED:  # a replay of an expired write, or another's expired answer
+                return _EXPIRED if row.reply == message else _Outcome("refused", "not_sent", None, status=status)
             held = row is not None and row.reply not in (None, message)
             winner = (row_winner(row.reply, row.choice, ctx.clock.now()) if held
                       else row_winner(reply.winner, None, ctx.clock.now()))
@@ -555,7 +573,11 @@ def _from_row(ctx: Context, row: RouterRow, message: str | None, now: float, cal
     answer's reply is refused `not_pending` with the winner's line, as R1 would have refused it (the carried ruling on
     Tasks 30 and 31), and one gone on with no reply `changed`, as R1 refuses a question that changed (C8.2 step 10; the
     coordinator's ruling on Task 30), the item following the row. None of these is R1's refusal, so none is counted.
-    A No, then chat that its own row settles takes the row's `body_typed` (`body_typed_of_row`)."""
+    A No, then chat that its own row settles takes the row's `body_typed` (`body_typed_of_row`). A row `expired` is
+    read first: under this answer's reply, Not sent and the item closed with its question (`_EXPIRED`); under any
+    other, or none, Not sent, the item following the row, with no winner, since no Enter went for anyone (C8.1)."""
+    if row.status == EXPIRED:
+        return _EXPIRED if row.reply == message else _LEFT
     if row.reply == message or row.status == "pending" or (row.status in _OPEN and not launcher_dead):
         settled = settle_from_row(row, now, called_at, launcher_dead=launcher_dead)
         if settled is None:
@@ -656,7 +678,9 @@ def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str, rea
     and an answer's `Answered {key} · {secs} s`, counted from the tap (`given_at`) while the item holds this answer,
     else from the item's `since`; `reach` is `lifecycle.close`'s, for the escapes of an item answered; an answer that
     the item holds with no `choice` takes the write's, the row's number. A draft that did
-    not verify puts the item back `open` in its run, with no reason, its row `pending` again (C8.8). A `label_mismatch`
+    not verify puts the item back `open` in its run, with no reason, its row `pending` again (C8.8). Any other state
+    closes the item with the outcome's own reason, `question_gone` for an `expired` write, else the state's. A
+    `label_mismatch`
     makes the item need the pane, its labels differing (C8.2); a `session_changed` or a `no_text_path` marks it
     re-reading until the engine's next clean pass (UX-15)."""
     if outcome.state == "answered":
@@ -673,7 +697,7 @@ def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str, rea
     elif outcome.state == "open":
         out = reopen(item)
     else:  # awaiting_confirmation, uncertain and refused are C1.5's codes as well as C1.4's states
-        out = close(item, outcome.state, outcome.state, now, tz, reach=reach)
+        out = close(item, outcome.state, outcome.reason or outcome.state, now, tz, reach=reach)
     if outcome.code == "label_mismatch":
         out["marks"]["needs_pane"] = _LABELS_DIFFER
     if outcome.rereading:

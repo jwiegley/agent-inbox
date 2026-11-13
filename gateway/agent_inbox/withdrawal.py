@@ -32,7 +32,8 @@ from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
-from agent_inbox.executors.router import answered_reason, body_typed_of_row, call_age, row_winner, settle_from_row
+from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_of_row, call_age, row_winner,
+                                          settle_from_row)
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
@@ -210,8 +211,12 @@ class Withdrawal:
         catalog lists the session's host and not the session, or lists it stopped, and is gone otherwise; when its reply
         names the item's own answer, still `sending` or `awaiting_confirmation`, that answer is left uncertain
         (`settle_from_row`; the coordinators' rulings on Task 30, and on Tasks 30c and 31 in 35c), never sending, and
-        any other keeps its receipt. A Discord reply is `answered_on_discord` and a `policy:` one `policy`, whatever the
-        status. An answer of the app's is read as the router executor reads its row
+        any other keeps its receipt. A row `expired` (C8.1) was ended by its dialog's own timer with no Enter sent,
+        whoever's reply claimed it, Discord's, the standing policy's or the app's: the item goes out with its question,
+        `resolved_elsewhere`, `question_gone`, with no winner, so that nobody is credited with an answer that was never
+        entered, and the item's own answer, when the reply names it and no hold holds the item, is refused Not sent,
+        as the executor settles it (C8.2). For any other status, a Discord reply is `answered_on_discord` and a
+        `policy:` one `policy`. An answer of the app's is read as the router executor reads its row
         (`executors.router.settle_from_row`): `answered` once `recorded`, as the executor itself normally settles it
         first; `uncertain` once `unconfirmed`; `awaiting_confirmation` while the row is, until 120 s after the engine
         first saw it so, and `uncertain` then; and `uncertain` once `submitting` has lasted 90 s, counted while the
@@ -230,6 +235,11 @@ class Withdrawal:
         are told of no winner (F-7; the coordinator's ruling on Task 26). An item never goes back: an uncertain one
         stays so while its row waits, since `awaiting_confirmation` begins only before any outcome."""
         winner = row_winner(row.reply, row.choice, snap.now)
+        if row.status == EXPIRED:  # nothing was entered, whoever claimed the row: nobody won
+            own = (winner is not None and item["state"] != "held"
+                   and holds_answer(item, winner.get("device_id"), winner.get("answer_id")))
+            receipt = line_receipt("refused", "not_sent", snap.now, self.ctx.cfg.tz) if own else None
+            return "resolved_elsewhere", "question_gone", None, 0, {}, receipt
         if row.status == "resolved_elsewhere":
             code = ("superseded" if _newer_at(row, snap.router_rows) else
                     "session_ended" if _session_ended(row, snap) else "question_gone")

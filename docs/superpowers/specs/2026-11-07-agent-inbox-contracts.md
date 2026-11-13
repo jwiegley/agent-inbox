@@ -1208,7 +1208,8 @@ The gateway opens `director/discord-qna.sqlite3` with `mode=ro`, never `immutabl
 | `messages` | `message` (a Discord id) → `question` |
 | `submissions` | `question`, `choice`, `enter_sent` |
 
-- **`status`** is one of `pending`, `publishing` (the scanner is posting, `:581-590`), `submitting`, `awaiting_confirmation`, `unconfirmed`, `recorded` or `resolved_elsewhere`. Only `discord_qna.py` writes them.
+- **`status`** is one of `pending`, `publishing` (the scanner is posting, `:581-590`), `submitting`, `awaiting_confirmation`, `unconfirmed`, `recorded`, `resolved_elsewhere` or `expired`. Only `discord_qna.py` writes them.
+- **`expired`** is a command dialog whose auto-deny timer could have beaten the next key: the router presses no key with 5 s or less left on the timer and types no text with 15 s or less left (C8.8), so no Enter was sent. The row is final and stays under the `reply` that claimed it, Discord's, the standing policy's or the app's, so that the same dialog asked again is a new row. That reply is credited with nothing: the gateway closes the item `resolved_elsewhere` with the reason `question_gone` and no winner, whoever the reply names, and imports no `expired` row of the policy's into the history.
 - **The `reply` prefix names the winner**:
   - all digits: a Discord message or interaction id, so `by: discord`;
   - `policy:claude-command-approval:<id>`: the standing Yes (`:729`), so `by: policy`;
@@ -1248,7 +1249,7 @@ From a notification, `message` is `app:ha:iphone:<answer_id>` (the gateway's UUI
 1. With `principal` absent, today's path runs unchanged.
 2. Shapes: `question_id` `^[0-9a-f]{12}$`, `text` `^[1-9][0-9]?$`, `expected_label` 1 to 500 characters, `message` and `signature` as above. Otherwise refused, `bad_request`.
 3. The row by id, `SELECT * FROM questions WHERE id=?`, as the policy path does (`:711-712`), with no join on `messages`, so a card Discord never took can be answered. None: `not_found`.
-4. **Replay.** When the row's `reply` equals `message`, it returns the stored outcome with `replayed: true`, and touches nothing.
+4. **Replay.** When the row's `reply` equals `message`, it returns the stored outcome with `replayed: true`, and touches nothing. A replay of an answer whose row is `expired` is `refused`, `not_pending`, with `row_status` `expired` and the answer's own `message` as `winner`.
 5. `publishing`: refused, `publishing`, nothing written. The gateway calls again once it reads `pending`, which is safe because no key was pressed (P-F3).
 6. Any other status but `pending`: refused, `not_pending`, with `row_status` and `winner` (the row's `reply`).
 7. `text` must be one of the snapshot's numbers and not a `CUSTOM_CHOICE` label (`:730-736`): `invalid_choice`, `custom_choice`.
@@ -1272,16 +1273,18 @@ From a notification, `message` is `app:ha:iphone:<answer_id>` (the gateway's UUI
 | `recorded` | `null` | `recorded`; `answered` |
 | `awaiting_confirmation` | `null` | `awaiting_confirmation`; it watches the row, and after 2 minutes unsettled it becomes `uncertain` |
 | `unconfirmed` | `null` | `unconfirmed`; `uncertain`, never retried |
+| `expired` | `null` | `refused`, code `not_sent`, "Not sent"; the item closes `resolved_elsewhere`, reason `question_gone`; never retried, never counted toward pausing the session's answers (§13.9) |
 | `submitting` | `in_flight` (replay only) | as the row settles |
 | `refused` | `publishing` | wait up to 60 s for the row to read `pending`, then call once more; otherwise `refused`, "Not sent" |
-| `refused` | `not_pending`, `claimed` | `refused`, with the winner; the item follows the row |
+| `refused` | `not_pending`, `claimed` | `refused`, with the winner; the item follows the row. When the row reads `expired`, nobody answered: `refused`, "Not sent", with no winner and uncounted, and for a replay of the answer's own expired row the item closes as for `expired` |
 | `refused` | `changed` | `refused`: "That question changed or was answered locally. No input sent." |
 | `refused` | `session_changed` | `refused`; the item marked `rereading` |
 | `refused` | `label_mismatch` | `refused`: "Labels differ: answer in the pane"; the item takes `needs_pane` |
 | `refused` | `invalid_choice`, `custom_choice`, `bad_request`, `not_found` | `refused`, and an alarm in the gateway's log: these mean a bug |
-| `error` | `routing_failed` | settle from the row: its `reply` ours and `submitting` means `uncertain` after 90 s; `pending` means `refused`, "Not sent" |
+| `error` | `routing_failed` | settle from the row: its `reply` ours and `submitting` means `uncertain` after 90 s; `pending` means `refused`, "Not sent"; `expired` means `refused`, "Not sent", the item closed as for `expired` when its `reply` is ours, and following the row otherwise |
 
 - Exit status 0 whenever stdout holds the JSON. Anything else, or a timeout, is `error`, and the gateway settles it from the row in the same way. The gateway never retries a call that may have pressed a key.
+- An `expired` answer is settled the same way wherever the gateway meets it: from R1's stdout, from the row after a call that told nothing, by the engine's reading of the row at a later tick, and at a start for a card left `sending`. John's answer reads "Not sent", and the card leaves the stream as `Question gone`, since Claude's own timer denies the dialog within seconds.
 - A stdout of `{"handled": false}`, which R1 never answers to the app's payload and a copy approved before R1 landed does, finding no row by the Discord reference that the payload lacks and so pressing nothing, refuses the answer `not_sent` with C11.1's `needs_pane` line, no row read; the call's record names the reason `copy_lacks_r1`, and the gateway's log `router.copy_lacks_r1`.
 - **The task-log line** keeps its prefix, so the director's tools read one stream:
   `\nDiscord Q&A: {"at": <float>, "principal": "app", "question_id": "...", "reference": null, "reply": "<message>", "result": "<response>", "status": "...", "signature": {...}}\n`
@@ -1472,6 +1475,8 @@ R1's step 2 checks both: an `op` other than the four, or a non-null `body` with 
 - **`no-then-chat`** (R8): the snapshot must be `command_permission` with `one_time`, and `text` must be `one_time.no`, else `invalid_choice`; `expected_label` as for `answer`, `always_allow` included; `body` must have its shape, else `bad_request`. After the claim the router moves to the No row under `answer`'s guard. Where Claude's dialog takes text on that row, as the director's capture of it shows, the router types `body` there and verifies it as `text` does, `draft_mismatch` included, then presses Enter, and `body_typed` is `true`. Where it does not, the router presses Enter on the No row, and `body_typed` is `false`: the gateway then sends `body` by the direct route (C3.3). The R8 commit names which of the two it does.
 
 **Stdout** is C8.2's with two keys added: `op`, as given, and `body_typed`, `true` or `false` for `no-then-chat`, and `null` for the other ops, for a replay, and for `routing_failed`. The task-log line adds `"op"` beside `"principal"`, and never `body`. The gateway reads `body_typed` only as a boolean and only for `no-then-chat`, anything else as unknown. It takes a reply whose `op` is not the one it sent, a missing `op` reading as `answer`, as from a copy that ignores `op`, as a call that told nothing (C8.2's `error` row, settled from the row), recording the call's reason `op_mismatch` and logging `router.bug`. None of `no_text_path`, `draft_mismatch` and `always_allow` counts toward pausing the session's answers (§13.9).
+
+**A dialog about to expire** (C8.1). Every key of `answer`, `text` and `no-then-chat` on a `command_permission` snapshot goes under the countdown guard. A `no-then-chat` whose dialog shows 15 s or less on its timer before `body` would be typed is `expired` with nothing typed; one whose timer runs down after the typing gets no Enter and no clearing key, the draft left for Claude's own deny. Either way `status` is `expired`, `reason` `null` and `body_typed` `false`, and the gateway settles it as C8.2's `expired` row: the receipt `refused`, `not_sent`, the item closed `resolved_elsewhere`, `question_gone`. No message of John's is written and nothing goes by the direct route; his text stays on the item's answer, and the app puts it back in its sheet as after any refused receipt. The session's chat takes his messages again as soon as the item has closed (C3.3).
 
 **John's text stays off the row, the log and Discord** (C1.6, SEC-13, §7.4 rule 5). No part of `body` is written to the row's `result`, to `task-log.md`, to stdout's `response`, or to anything that `sync_statuses()` posts: for `text`, `chat` and `no-then-chat`, `response` and `result` are fixed text that names the row and its number only (`Q:<id>: typed reply in <n>. …`, `Q:<id>: chose <n>. …`), and the row's `snapshot` and `reply` hold no `body` either.
 

@@ -65,6 +65,7 @@ from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import REPLY_KEY, empty, match_replies, sent_again, session_of_conductor
 from agent_inbox.executors.discussion import settle_left
+from agent_inbox.executors.router import EXPIRED
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import ESCAPES_KEPT, close, reopen, stream_of
@@ -387,14 +388,15 @@ class Engine(Withdrawal):
         """Each router row that holds a question open, as its card or a step of its form, once the policy has had its
         turn; and each row the standing policy answered, into the history once. The first start imports nothing
         closed, so a policy answer waits for its end (`seen`, what it read of the router's rows, None while it lasts),
-        and one that it read closed is never imported (§12.11)."""
+        and one that it read closed is never imported (§12.11). Nor is a row that the policy claimed and that then
+        `expired`, its dialog's timer having ended it with no Enter sent (C8.1): nothing was approved."""
         rows = snap.router_rows
         for gone in self._cards.keys() - {row.id for row in rows if row.status in OPEN_ROWS}:
             del self._cards[gone]
         for row in rows:
             try:
                 if row.reply is not None and row.reply.startswith("policy:"):
-                    if (seen is not None and not _read_closed(row, seen)
+                    if (seen is not None and row.status != EXPIRED and not _read_closed(row, seen)
                             and get_item(self.ctx.db, f"qna:{row.id}") is None):
                         self._register_policy(row, snap)
                 elif row.status in OPEN_ROWS and not _awaits_policy(row, snap.state):
