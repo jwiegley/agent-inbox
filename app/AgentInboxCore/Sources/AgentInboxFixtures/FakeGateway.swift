@@ -52,8 +52,8 @@ import Foundation
 ///   the hold is due, the new message `sending`, then `sent` with `Sent; no reply matched yet`; an undo cancels it and
 ///   offers the original's Send again.
 /// - `POST /v1/chats` and `POST /v1/items/{id}/chat` with `{}`: the chat of any session the fake's catalog lists, which
-///   stands for hera's: the sessions the log's items that are no chat name, the fleet's conductors and the manifest's `sessions` (422
-///   `chat_unavailable` for any other). The stored chat is returned as it stands; one made is logged once, out of the
+///   stands for hera's: the sessions the log's items that are no chat name, the fleet's conductors and the manifest's
+///   `sessions` (422 `chat_unavailable` for any other). The stored chat is returned as it stands; one made is logged once, out of the
 ///   stream (`done_for_now` with no reason, John's turn), and `created` is true then (C3.4). `{}` refuses an item whose
 ///   Chat is null or disabled, 422 `chat_unavailable`, and one whose Chat is held (via `router-chat` or `no-then-chat`),
 ///   409 `item_changed`; a `chat:` item opens itself and a steward question its steward's chat. Digest and `D-n undo` hold
@@ -1019,8 +1019,8 @@ private struct Gateway {
         return holdText(hold, messageId: messageId, item: item, tuple: tuple, path: "chat", choice: key, text: text)
     }
 
-    /// The 202 again for a `message_id` bound already with `tuple`; `nil` for one not bound; 422 `idempotency_mismatch` for
-    /// one bound with another (C3.1, CC-18).
+    /// The 202 again for an `answer_id`, `message_id` or `resend_id` bound already with `tuple`; `nil` for one not bound; 422
+    /// `idempotency_mismatch` for one bound with another (C3.1, CC-18).
     private func replay(_ messageId: String, _ tuple: JSONValue) throws(Refusal) -> Reply? {
         guard let bound = bindings[messageId] else { return nil }
         guard bound.tuple == tuple, let hold = holds[bound.holdId] else { throw idempotencyMismatch }
@@ -1114,13 +1114,10 @@ private struct Gateway {
         bindings[resendId] = Binding(tuple: tuple, holdId: hold.id)
         // hera's `_accept`: the hold is placed, and announced, before the messages change (F25).
         place(hold)
-        append("message", obj([
-            "chat_id": .string(chatId), "message_id": .string(resendId), "seq": num(head + 1), "rev": num(1),
-            "from": .string("john"), "via": .string("app"), "device_id": .string(Self.deviceId), "at": stamp(currentTime),
-            "text": sent["text"] ?? .null, "format": .string("plain"), "ask": .null, "binding": .null, "divider": .null,
-            "after_other_input": .bool(false), "delivery": deliveryJSON("in_hold", holdId: hold.id, dueAt: hold.dueAt),
-            "withheld": sent["withheld"] ?? .bool(false),
-        ]), at: currentTime)
+        append("message", johnsMessage(
+            chatId: chatId, messageId: resendId, text: sent["text"] ?? .null, binding: .null,
+            delivery: deliveryJSON("in_hold", holdId: hold.id, dueAt: hold.dueAt), withheld: sent["withheld"] ?? .bool(false),
+            at: currentTime), at: currentTime)
         changeMessage(chatId, original, at: currentTime) { $0.setting(["delivery", "resend"], .bool(false)) }
         return accept(hold.id)
     }
@@ -1217,10 +1214,7 @@ private struct Gateway {
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(id), .string(key), body["condition"] ?? .null, body["display_digest"] ?? .null,
                                      body["path"] ?? .null])
-        if let bound = bindings[answerId] {
-            guard bound.tuple == tuple, let hold = holds[bound.holdId] else { throw idempotencyMismatch }
-            return reply(202, accepted(hold, replayed: true))
-        }
+        if let replayed = try replay(answerId, tuple) { return replayed }
         guard let item = snapshot(id) else { throw notFound }
         if taken(item) { throw alreadyAnswered(item) }
         guard ["poll", "yesno"].contains(item["kind"]?.stringValue ?? "") else { throw refused("not_answerable") }
@@ -1489,13 +1483,9 @@ private struct Gateway {
         ]), at: at)
         if let text, let messageId {
             let sent = deliveryJSON("sent", line: "Sent; no reply matched yet", sentAt: at)
-            append("message", obj([
-                "chat_id": .string(chatId), "message_id": .string(messageId), "seq": num(head + 1), "rev": num(1),
-                "from": .string("john"), "via": .string("app"), "device_id": .string(Self.deviceId), "at": stamp(at),
-                "text": words(text), "format": .string("plain"), "ask": .null, "binding": .null, "divider": .null,
-                "after_other_input": .bool(false), "delivery": typed ? sent : deliveryJSON("sending", line: "Sending"),
-                "withheld": .bool(positron),
-            ]), at: at)
+            append("message", johnsMessage(
+                chatId: chatId, messageId: messageId, text: words(text), binding: .null,
+                delivery: typed ? sent : deliveryJSON("sending", line: "Sending"), withheld: .bool(positron), at: at), at: at)
             if !typed { changeMessage(chatId, messageId, at: at) { $0.setting("delivery", sent) } }
         }
         changeItem(chatId, at: at) {
@@ -1529,10 +1519,7 @@ private struct Gateway {
         else { throw malformed }
         let ms = try holdMs(body)
         let tuple = JSONValue.array([.string(chatId), .string(text)])
-        if let bound = bindings[messageId] {
-            guard bound.tuple == tuple, let hold = holds[bound.holdId] else { throw idempotencyMismatch }
-            return reply(202, accepted(hold, replayed: true))
-        }
+        if let replayed = try replay(messageId, tuple) { return replayed }
         guard let chat = self.chat(chatId) else { throw notFound }
         if ["held", "sending"].contains(chat["state"]?.stringValue ?? "") { throw alreadyAnswered(chat) }
         if let held = chat["chat"]?["session_id"]?.stringValue.flatMap(heldChat(of:)) { throw alreadyAnswered(held) }
@@ -1546,14 +1533,25 @@ private struct Gateway {
         bindings[messageId] = Binding(tuple: tuple, holdId: hold.id)
         // hera's `_accept`: the hold is placed, and announced, before John's message is stored (F25).
         place(hold)
-        append("message", obj([
-            "chat_id": .string(chatId), "message_id": .string(messageId), "seq": num(head + 1), "rev": num(1),
-            "from": .string("john"), "via": .string("app"), "device_id": .string(Self.deviceId), "at": stamp(currentTime),
-            "text": .string(text), "format": .string("plain"), "ask": .null, "binding": chat["chat"]?["binding"] ?? .null,
-            "divider": .null, "after_other_input": .bool(false),
-            "delivery": deliveryJSON("in_hold", holdId: hold.id, dueAt: hold.dueAt), "withheld": .bool(false),
-        ]), at: currentTime)
+        append("message", johnsMessage(
+            chatId: chatId, messageId: messageId, text: .string(text), binding: chat["chat"]?["binding"] ?? .null,
+            delivery: deliveryJSON("in_hold", holdId: hold.id, dueAt: hold.dueAt), withheld: .bool(false), at: currentTime),
+            at: currentTime)
         return accept(hold.id)
+    }
+
+    /// One of John's messages (C2.2), as the fake stores it, from the app on this device: `seq` the next event's and `rev` 1,
+    /// with its `text`, `binding`, `delivery`, `withheld` and `at`.
+    private func johnsMessage(
+        chatId: String, messageId: String, text: JSONValue, binding: JSONValue, delivery: JSONValue, withheld: JSONValue,
+        at: WireTime
+    ) -> JSONValue {
+        obj([
+            "chat_id": .string(chatId), "message_id": .string(messageId), "seq": num(head + 1), "rev": num(1),
+            "from": .string("john"), "via": .string("app"), "device_id": .string(Self.deviceId), "at": stamp(at),
+            "text": text, "format": .string("plain"), "ask": .null, "binding": binding, "divider": .null,
+            "after_other_input": .bool(false), "delivery": delivery, "withheld": withheld,
+        ])
     }
 
     /// `POST /v1/items/{id}/chat` with `{}`, as hera's `_open_chat` (C3.3), in hera's order: 404 `not_found`; an `escapes.chat`
