@@ -102,9 +102,6 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(try a.flow?.sheetDrafts.isEmpty == true && a.store.draft(chatId: positronId) == nil)
     }
 
-    /// C1.6: a Positron Reply's title leaves the strip and the line a second Reply is refused with when the app leaves the
-    /// front, as an answer's does (`InboxAppContractTests.aPositronTitleLeavesTheFlowsLinesWhenTheAppLeavesTheFront`). The
-    /// call is held, since the 202's receipt names no Positron title.
     /// The triage's Positron held-Chat test, the app's part: a Positron item's No, then chat, held while its call is out,
     /// keeps its text in memory only, and at background loses its text and its title, the line refusing a second write on
     /// the item becoming `No, then chat · Undo`.
@@ -162,6 +159,9 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         try await until { flow.sheetDrafts.isEmpty }
     }
 
+    /// C1.6: a Positron Reply's title leaves the strip and the line a second Reply is refused with when the app leaves the
+    /// front, as an answer's does (`InboxAppContractTests.aPositronTitleLeavesTheFlowsLinesWhenTheAppLeavesTheFront`). The
+    /// call is held, since the 202's receipt names no Positron title.
     @Test func aPositronReplysTitleLeavesItsLinesAtBackground() async throws {
         let held = Holding(fake(), holding: "/v1/items/\(positronId)/reply")
         let a = try await launched(platform(held))

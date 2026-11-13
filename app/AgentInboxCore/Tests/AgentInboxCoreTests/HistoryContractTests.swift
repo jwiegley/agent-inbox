@@ -290,8 +290,6 @@ import AgentInboxFixtures
         }
     }
 
-    /// M8: Chat only where the item's chat escape is enabled, as the stream's row offers it; the fixture's answered poll has
-    /// it disabled, and every case here but the first enables it.
     /// M7: the history offers Chat only where `EscapeAction` opens a chat, so that it never places a held Chat on a menu or
     /// a dialog that is gone: an answered item still carrying `router-chat` or `no-then-chat` offers none.
     @Test func theHistoryOffersChatOnlyWhereItOpensAChat() {
@@ -302,6 +300,9 @@ import AgentInboxFixtures
         }
     }
 
+    /// M8: Chat only where `EscapeAction` opens a chat for the item (`.openChat`, `.ownChat`), as the stream's row offers
+    /// it; the fixture's answered poll has its Chat disabled, and each case here that offers Chat gives it one enabled
+    /// via `conductor` (the inner `left`).
     @Test func anAnsweredItemOffersChatAndAStewardsDecisionItsUndo() {
         let at = "2026-11-07T21:40:00.000Z"
         #expect(self.left("answered", at: at, 1).escapes.chat?.enabled == false)
