@@ -616,6 +616,14 @@ public final class AnswerFlow {
         setDraft(draft, for: item.id)
     }
 
+    /// Clears the line under the field of `itemId`'s sheet, keeping its text and `message_id`: John cancelled the question
+    /// the line repeats, `Send as a command?` (M12). An item with no draft is left as it is.
+    public func clearSheetLine(of itemId: String) {
+        guard var draft = sheetDrafts[itemId], draft.line != nil else { return }
+        draft.line = nil
+        setDraft(draft, for: itemId)
+    }
+
     /// The app left the front (C1.6): every Positron item's draft goes, and the text a write on a Positron item carries, so
     /// that an Undo or a refused receipt after it puts no Positron text back.
     public func forgetPositronDrafts() {

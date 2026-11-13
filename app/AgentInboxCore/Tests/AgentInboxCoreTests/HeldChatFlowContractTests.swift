@@ -151,6 +151,21 @@ import AgentInboxFixtures
         #expect(!ReplyText.looksLikeCommand("a /x") && !ReplyText.looksLikeCommand(""))
     }
 
+    /// M12: Cancel on `Send as a command?` clears the line the sheet shows under the field, which would repeat the question
+    /// John has just answered; the text and its `message_id` stay, so that a later Send goes under the same id.
+    @Test func cancellingTheCommandQuestionClearsTheSheetsLine() async throws {
+        let fake = fake(), (f, _, store) = try make(fake)
+        _ = await f.heldChat(on: item(permission), text: "/compact", asCommand: false)
+        let asked = try #require(f.sheetDrafts[permission])
+        #expect(asked.line == "Send as a command?")
+        f.clearSheetLine(of: permission)
+        let cleared = try #require(f.sheetDrafts[permission])
+        #expect(cleared.line == nil && cleared.text == "/compact" && cleared.messageId == asked.messageId)
+        #expect(try store.draft(chatId: permission) == "/compact")
+        f.clearSheetLine(of: poll)
+        #expect(f.sheetDrafts[poll] == nil, "an item with no draft gets none")
+    }
+
     /// `as_command` is `true` only for text that starts with `!` or `/` (C3.3), whatever the caller asks.
     @Test func plainTextNeverGoesAsACommand() async throws {
         let fake = fake(), (f, _, _) = try make(fake)

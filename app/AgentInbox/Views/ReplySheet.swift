@@ -12,10 +12,14 @@ import SwiftUI
 ///
 /// The text is the flow's (`AnswerFlow.sheetDraft(for:form:)`, `keepTyping`), so that an unsent text, a refused one or one
 /// an Undo put back is there when the sheet opens again (§9.5). Send awaits the flow: a Reply goes as a held Reply, and a No,
-/// then chat's text as a held Chat (`AnswerFlow.heldChat(on:text:asCommand:)`), which, when hera asks whether a text that
-/// starts with `!` or `/` goes as a command, asks John `Send as a command?` and goes again on Yes. Once hera holds the write
-/// the sheet closes and says so (`sent`), with the chat hera names for a No, then chat; anything else keeps it open on the
-/// draft's line.
+/// then chat's text as a held Chat (`AnswerFlow.heldChat(on:text:asCommand:)`), which, when hera asks whether a text whose
+/// first non-blank character is `!` or `/` goes as a command, asks John `Send as a command?` and goes again on Yes; Cancel
+/// there clears the line under the field, which would repeat the question (M12). Once hera holds the write the sheet closes
+/// and says so (`sent`), with the chat hera names for a No, then chat; after an outcome the device cannot tell
+/// (`uncertain`) it closes and says nothing, since the text may have been typed, and the strip and the item say Uncertain
+/// (M16); anything else keeps it open on the draft's line, which VoiceOver hears as it appears (M12). While the send is out
+/// the field takes no typing, so that the text on screen is the one on its way (S3, M19); Cancel still closes the sheet,
+/// and the strip then says what became of the send.
 struct ReplySheet: View {
     let item: Item
     let form: SheetDraft.Form
@@ -51,6 +55,7 @@ struct ReplySheet: View {
                     }
                     .lineLimit(1...4)
                     .focused($typing)
+                    .disabled(sending)
                     .accessibilityIdentifier("reply-field")
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
@@ -93,13 +98,19 @@ struct ReplySheet: View {
             } label: {
                 Text(verbatim: Lines.yes)
             }
-            Button(role: .cancel) {} label: {
+            Button(role: .cancel) {
+                flow.clearSheetLine(of: item.id)
+            } label: {
                 Text(verbatim: Lines.cancel)
             }
         }
         // At full height from the start, since the keyboard rises with it.
         .presentationDetents([.large])
         .onChange(of: text) { _, typed in flow.keepTyping(typed, for: item, form: form) }
+        // The draft's line is the only word of a refused Send in the sheet: VoiceOver hears it as it appears (§15; M12).
+        .onChange(of: line) { _, shown in
+            if let shown { AccessibilityNotification.Announcement(shown).post() }
+        }
         .onAppear {
             text = flow.sheetDraft(for: item, form: form)?.text ?? ""
             typing = true
@@ -138,8 +149,14 @@ struct ReplySheet: View {
             result = held.result
             chatId = held.chatId
         }
-        guard case .held = result else { return }
-        dismiss()
-        sent(chatId)
+        switch result {
+        case .held:
+            dismiss()
+            sent(chatId)
+        case .uncertain:
+            dismiss()
+        case .queued, .refused:
+            break
+        }
     }
 }
