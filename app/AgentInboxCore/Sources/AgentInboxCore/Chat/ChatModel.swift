@@ -683,17 +683,24 @@ public final class ChatModel {
 
     /// Takes the store's snapshot of the chat when it is newer than the one held, so that whose turn it is, the live line,
     /// the chips, the marks, the route, the asker and the escapes follow hera's item events, never the snapshot the model
-    /// was made with (§7.2, CC-9). A Positron chat's stored snapshot is withheld, and its text is fetched, so the model
-    /// leaves it to the fetch, but for the one that says the chat is Positron's no longer: the model is then a personal
-    /// chat's, listed from the store, and holds no fetched text. A personal chat whose snapshot says it is Positron's now
-    /// drops its text as an item's does (C1.6): the model keeps the withheld form, lists nothing from the store, whose
-    /// messages of the chat are withheld from then on, and holds the chat's text in memory only, fetched from hera while
-    /// the app may show Positron text, until `forgetPositronText()`; the composer's text stays, in memory, and the store
-    /// keeps no draft of it.
+    /// was made with (§7.2, CC-9). A Positron chat's stored snapshot is withheld, and its text is fetched, so a model that
+    /// holds the chat with its text leaves it to the fetch; one that holds it withheld, as while the app may show no
+    /// Positron text and nothing is fetched, has no text to lose and takes the snapshot, and fetches the text again
+    /// where it may hold it. The snapshot that says the chat is Positron's no longer is taken either way: the model is
+    /// then a personal chat's, listed from the store, and holds no fetched text. A personal chat whose snapshot says it
+    /// is Positron's now drops its text as an item's does (C1.6): the model keeps the withheld form, lists nothing from
+    /// the store, whose messages of the chat are withheld from then on, and holds the chat's text in memory only, fetched
+    /// from hera while the app may show Positron text, until `forgetPositronText()`; the composer's text stays, in
+    /// memory, and the store keeps no draft of it.
     private func takeStoredSnapshot() {
         guard let snapshot = try? store.item(id: chat.id), snapshot.rev > chat.rev else { return }
         if chat.positron {
-            guard !snapshot.positron else { return }
+            guard !snapshot.positron else {
+                guard chat.withheld else { return }
+                chat = snapshot
+                if holdsText { fetchText() }
+                return
+            }
             chat = snapshot
             holdsText = false
             fetchAgain = false

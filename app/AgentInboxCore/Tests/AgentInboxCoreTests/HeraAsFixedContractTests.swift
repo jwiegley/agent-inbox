@@ -426,6 +426,73 @@ import AgentInboxFixtures
         #expect(try w.store.draft(chatId: proseChat) == "Size least.")
     }
 
+    /// Round FR, FR3 (F2(f)): a Positron chat that stays Positron follows its item events too. While the app may show no
+    /// Positron text the model holds the chat withheld and fetches nothing, so it takes the store's newer snapshot, which
+    /// has no text to lose: a chat made with no text path takes text once hera's item event gives it the direct route. A
+    /// copy that holds its text is left to the fetch, as before, and the withheld snapshot never takes its place.
+    @Test func aPositronChatThatStaysPositronFollowsItsItemEvents() async throws {
+        let w = try world()
+        let session = "9f8e7d6c-1794030000", chatId = "chat:9f8e7d6c-1794030000"
+        /// The prose chat's fixture as the Positron chat of `session`, withheld, at `rev`; with no text path when `pane`.
+        func event(_ seq: Int, rev: Int, pane: Bool) -> String {
+            let ask = #""ask": "Which constraints matter to you for the archive format: size, append speed, or ease of reading by hand?""#
+            var text = String(decoding: Fixtures.data("prose-chat"), as: UTF8.self)
+                .replacingOccurrences(of: pollSession, with: session)
+                .replacingOccurrences(of: #""positron": false, "withheld": false"#, with: #""positron": true, "withheld": true"#)
+                .replacingOccurrences(of: #""title": "ares-pipeline""#, with: #""title": null"#)
+                .replacingOccurrences(of: #""location": "local/ares-pipeline""#, with: #""location": null"#)
+                .replacingOccurrences(of: ask, with: #""ask": null"#)
+                .replacingOccurrences(of: #""rev": 1"#, with: #""rev": \#(rev)"#)
+            if pane {
+                text = text.replacingOccurrences(of: #""route": "conductor""#, with: #""route": "pane""#)
+                    .replacingOccurrences(of: #""chat": {"enabled": true, "via": "conductor", "reason": null}"#,
+                                          with: #""chat": {"enabled": false, "via": null, "reason": "Needs the pane for now"}"#)
+                    .replacingOccurrences(of: #""needs_pane": null"#, with: #""needs_pane": "Answer in the pane""#)
+            }
+            return #"{"seq": \#(seq), "at": "2026-11-07T22:20:00.000Z", "type": "item", "data": \#(text)}"#
+        }
+        w.fake.emit(event(1012, rev: 1, pane: true))
+        try await sync(w)
+        let first = try item(w, chatId)
+        #expect(first.positron && first.withheld && first.chat?.route == .pane)
+        let clock = self.clock
+        let model = ChatModel(chat: first, client: w.client, store: w.store, flow: w.flow, outbox: w.outbox,
+                              now: { clock.now }, timeZone: zone, mayShowPositronText: { false })
+        await model.load()
+        #expect(model.bottom == .needsPane("Answer in the pane") && model.navigationTitle == "Positron item")
+        let fetches = { w.fake.requests.filter { $0.method == "GET" && $0.path.hasPrefix("/v1/chats/\(chatId)/") }.count }
+        w.fake.emit(event(1013, rev: 2, pane: false))
+        try await bring(w, to: model, chatId)
+        #expect(try item(w, chatId).chat?.route == .conductor)
+        #expect(model.bottom == .next || model.bottom == .doneForNow, "the composer is there")
+        await model.load()
+        #expect(model.bottom == .next || model.bottom == .doneForNow, "and after a load")
+        #expect(fetches() == 0 && model.title == "Positron item" && model.entries.isEmpty, "nothing of its text is fetched or shown")
+
+        // A copy with its text, as a screen that may show Positron text holds it, keeps it against the withheld snapshot.
+        var whole = first
+        whole.withheld = false
+        whole.asker.title = "ares-scratch"
+        let shown = ChatModel(chat: whole, client: w.client, store: w.store, flow: w.flow, outbox: w.outbox,
+                              now: { clock.now }, timeZone: zone)
+        await shown.load()
+        #expect(shown.title == "ares-scratch" && shown.bottom == .needsPane("Answer in the pane"))
+        shown.messagesChanged(try w.store.messages(chatId: chatId))
+        #expect(shown.title == "ares-scratch")
+
+        // A model that may hold the text, and holds the chat withheld still, fetches again as it takes a newer snapshot.
+        let holding = ChatModel(chat: try item(w, chatId), client: w.client, store: w.store, flow: w.flow, outbox: w.outbox,
+                                now: { clock.now }, timeZone: zone)
+        await holding.load()
+        let before = fetches()
+        #expect(before > 0)
+        w.fake.emit(event(1014, rev: 3, pane: true))
+        try await bring(w, to: holding, chatId)
+        #expect(holding.bottom == .needsPane("Answer in the pane"))
+        for _ in 0..<200 where fetches() == before { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(fetches() == before + 1)
+    }
+
     // MARK: (g) the same question twice, and a reply that never comes
 
     /// F2(g): the same prose question asked twice in one chat draws twice, each at its own time; and after a Chat on a
