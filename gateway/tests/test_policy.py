@@ -1,8 +1,10 @@
 """The notifier's loop and the policy (design §9.1, §9.2, §12.11; C7.7, C7.8; CC-57, CC-64). Its first part: which
 items notify, the 20 s debounce, presence, what turning the notifier on does to what waited, and the notifier's
 health. Its second: a group's window and its five places, the summary of the items that get no notification of their
-own, and the day's modes. Each test stands on `ha_ctx`: a development context of the fixture fleet with an enrolled
-iPhone and a notifier whose posts are recorded in `posts`, and time is the context's clock, moved by `step`."""
+own, and the day's modes. Its third: the outages, Home Assistant's, a host's and the scanner's, whose items arrive as
+one summary; the steward's re-page; and the fresh card of an item that changed under its own. Each test stands on
+`ha_ctx`: a development context of the fixture fleet with an enrolled iPhone and a notifier whose posts are recorded
+in `posts`, and time is the context's clock, moved by `step`."""
 import asyncio
 import json
 import logging
@@ -15,9 +17,10 @@ from agent_inbox.clock import ts
 from agent_inbox.health import NOTIFIER_OFF, Notices
 from agent_inbox.lifecycle import close
 from agent_inbox.notify.notifier import Notifier
-from agent_inbox.notify.policy import (DEBOUNCE_S, HEALTH_ONLY_GAP_S, PLACES, PRESENCE_S, SUMMARY_GAP_S, WINDOW_S,
-                                       level_of, present, take_place)
+from agent_inbox.notify.policy import (DEBOUNCE_S, HEALTH_ONLY_GAP_S, PLACES, PRESENCE_S, RETURN_S, SUMMARY_GAP_S,
+                                       WINDOW_S, concerned, level_of, present, take_place)
 from agent_inbox.notify.webhook import NotAccepted
+from agent_inbox.readers.catalog import HostState
 from agent_inbox.store import get_item, meta_get, meta_set, notification, put_item, txn
 from tests.helpers import ARES, NIX, contract_blocks, ha_burst, ha_ctx, ha_due, ha_step, poll, run, until
 
@@ -26,6 +29,14 @@ D1 = json.loads(contract_blocks("1.7")[0])
 
 async def refuse(body):
     raise NotAccepted("connect")
+
+
+def accept_into(posts):
+    """A `post` that records each body it is given, decoded, in `posts` and accepts it."""
+    async def accept(body):
+        posts.append(json.loads(body))
+
+    return accept
 
 
 def test_which_items_notify():
@@ -262,6 +273,111 @@ def test_the_summary_is_cleared_when_none_of_its_items_is_left(tmp_path):
                  ctx.clock.now(), ctx.tag_key)
     step()
     assert posts[-1] == {"v": 1, "op": "clear", "tag": "52594a91128aeb51"}
+
+
+# The policy's third part (Task 8b): the outages, the steward's re-page and the changed item.
+
+def test_an_outage_turns_queued_cards_into_one_summary_and_clears_on_the_first_accepted_post(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    ctx.notifier.sender.post = refuse
+    burst(3); Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    due()
+    for dt in (5, 10, 20, 40, 45):
+        step(dt)                                                            # 120 s of unaccepted posts
+    queue = [(r["what"], r["level"]) for r in ctx.notifier.sender.queued()]
+    assert sorted(queue, key=str) == [("item", "time-sensitive"), ("summary", None)]   # the cards joined the summary
+    assert ctx.db.execute("SELECT COUNT(*) FROM notifications WHERE result = 'summarized'").fetchone()[0] == 3
+    assert ctx.notifier.health(ctx.clock.now())["state"] == "down"
+    burst(2, start=500); due()                                              # arrivals during the outage join it too
+    ctx.notifier.sender.post = accept_into(posts)
+    step(60)
+    assert sorted(p["body"] for p in posts if p["title"] == "Agent inbox") == ["5 blocking items from hera"]
+    assert len([p for p in posts if p["level"] == "time-sensitive"]) == 1 and len(posts) == 2
+    burst(1, start=900); step(); step(20)                                   # within 180 s of the return: the summary
+    assert posts[-1]["body"] == "6 blocking items from hera" and posts[-1]["level"] == "passive"
+    burst(1, start=950); step(200); step(20)                                # after it: a card of its own again
+    assert posts[-1]["title"].startswith("POLL")
+
+
+def test_a_host_and_the_scanner_are_outages_for_the_items_they_concern(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    hosts = ctx.catalog.hosts()
+    ctx.catalog.set_hosts({**hosts, "clio": HostState(reachable=False, since=ctx.clock.now() - 900, listed_at=None)})
+    clio = poll(ctx, item_id="qna:aaaaaaaaaaa1", asker={**D1["asker"], "host": "clio"})
+    hera = poll(ctx, item_id="qna:aaaaaaaaaaa2")
+    assert concerned(ctx, clio, ctx.clock.now()) and not concerned(ctx, hera, ctx.clock.now())
+    Notices(ctx).open("scanner-silent", ctx.clock.now())
+    stq = {**hera, "id": "stq:dev-steward:dev-4"}
+    assert concerned(ctx, hera, ctx.clock.now()) and not concerned(ctx, stq, ctx.clock.now())
+    Notices(ctx).clear("scanner-silent", ctx.clock.now())
+    assert concerned(ctx, hera, ctx.clock.now() + 179) and not concerned(ctx, hera, ctx.clock.now() + 180)
+    step()                                                                  # the notifier has seen clio down
+    assert json.loads(meta_get(ctx.db, "ha_hosts_down")) == ["clio"]
+    back = ctx.clock.now()
+    ctx.catalog.set_hosts({**hosts, "clio": HostState(reachable=True, since=back, listed_at=back)})
+    assert concerned(ctx, clio, back + 179) and not concerned(ctx, clio, back + 180)   # a return's 180 s
+    assert hosts["hera"].since == back and not concerned(ctx, hera, back + 180)        # first tried is no return
+
+
+def test_a_stewards_repage_sends_the_card_again_under_its_tag_with_new_nonces(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    item = poll(ctx); due()
+    old = [b["id"] for b in posts[0]["buttons"] if b["id"]]
+    step(14400)
+    with txn(ctx.db):
+        stored = get_item(ctx.db, item["id"])
+        put_item(ctx.db, {**stored, "marks": {**stored["marks"], "still_open": True}}, ctx.clock.now(), ctx.tag_key)
+    step()
+    assert len(posts) == 2 and posts[1]["tag"] == item["tag"] and posts[1]["level"] == "active"   # a new window's first
+    assert not set(old) & {b["id"] for b in posts[1]["buttons"] if b["id"]}
+    assert ctx.db.execute("SELECT COUNT(*) FROM ha_nonces WHERE state = 'void'").fetchone()[0] == 3
+    step(60)
+    assert len(posts) == 2                                                  # once for each turn of the mark
+    row = notification(ctx.db, item["tag"])
+    assert (row["count"], row["first_at"] < row["last_at"]) == (2, True)
+
+
+def test_a_repage_is_not_sent_without_a_place_nor_for_a_summarized_item(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    items = burst(6); due(); n = len(posts)
+    with txn(ctx.db):
+        for stored in map(lambda i: get_item(ctx.db, i["id"]), items):
+            put_item(ctx.db, {**stored, "marks": {**stored["marks"], "still_open": True}}, ctx.clock.now(), ctx.tag_key)
+    step()
+    assert len(posts) == n                                                  # the window's five places are taken
+
+
+def test_a_changed_item_voids_its_nonces_and_posts_a_fresh_card_passive_and_counted(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    item = poll(ctx); due()
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_day", json.dumps({"day": "2026-11-07", "n": 460}))   # in every mode
+        changed = put_item(ctx.db, {**get_item(ctx.db, item["id"]), "ask": "Both, or neither?"}, ctx.clock.now(),
+                           ctx.tag_key)
+    assert changed["display_digest"] != item["display_digest"]
+    step()                                                                  # at once: no debounce
+    assert len(posts) == 2 and posts[1]["level"] == "passive" and posts[1]["body"].startswith("Both, or neither?")
+    assert ctx.notifier.sender.sent_today(ctx.clock.now()) == 461
+    states = {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces WHERE display_digest = ?",
+                                                 (item["display_digest"],))}
+    assert states == {"void"} and notification(ctx.db, item["tag"])["display_digest"] == changed["display_digest"]
+    step(30)
+    assert len(posts) == 2                                                  # one fresh card for one change
+
+
+def test_a_card_with_later_and_open_alone_does_not_change_with_its_item(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    item = poll(ctx, positron=True); due()
+    with txn(ctx.db):
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "ask": "Other words"}, ctx.clock.now(), ctx.tag_key)
+    step()
+    assert len(posts) == 1
 
 
 # Beyond the brief: the rest of the arrivals' rules, the notices in the loop, the step while the notifier is off, the
@@ -694,3 +810,306 @@ def test_a_join_writes_the_items_notified_and_is_a_word_on_the_bus(tmp_path, mon
     assert arrivals(ctx) == {item["id"]: ("settled", 0)}
     ha_step(ctx, 60)
     assert get_item(ctx.db, item["id"])["rev"] == stored["rev"] and len(words) == 1   # it joins once
+
+
+# Beyond the brief, for the policy's third part: the return's number, the host's and the scanner's outages in the
+# loop, what the notifier remembers of the hosts, a start's outage, what an outage does to a card that already
+# stands, the rest of the re-page's rules, and the rest of the changed item's.
+
+def mark_still_open(ctx, *item_ids, marked=True):
+    """The steward's 4-hour mark made `marked` on each of the items, in one write."""
+    with txn(ctx.db):
+        for stored in [get_item(ctx.db, item_id) for item_id in item_ids]:
+            put_item(ctx.db, {**stored, "marks": {**stored["marks"], "still_open": marked}}, ctx.clock.now(),
+                     ctx.tag_key)
+
+
+def reword(ctx, item_id, ask):
+    """The item asked in other words, as stored: its `display_digest` is another."""
+    with txn(ctx.db):
+        return put_item(ctx.db, {**get_item(ctx.db, item_id), "ask": ask}, ctx.clock.now(), ctx.tag_key)
+
+
+def queue(ctx):
+    """The queue's rows as `(what, tag, level)`, oldest first."""
+    return [(r["what"], r["tag"], r["level"]) for r in ctx.notifier.sender.queued()]
+
+
+def cards(posts):
+    """The notify bodies among `posts` that are not the summary's, as `(tag, level)`, in the order posted."""
+    return [(p["tag"], p["level"]) for p in posts if p["op"] == "notify" and p["tag"] != SUMMARY_TAG]
+
+
+def nonce_states(ctx, tag):
+    """The nonces issued under `tag`, as `{state: how many}`."""
+    rows = ctx.db.execute("SELECT state, COUNT(*) AS n FROM ha_nonces WHERE tag = ? GROUP BY state", (tag,))
+    return {r["state"]: r["n"] for r in rows}
+
+
+def writes(ctx):
+    """How far the store's two logs have come, the events and the audit: what a step that writes nothing leaves."""
+    return (ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0],
+            ctx.db.execute("SELECT MAX(seq) FROM audit").fetchone()[0], ctx.db.total_changes)
+
+
+def test_the_returns_number_is_c7_8s():
+    assert RETURN_S == 180.0
+
+
+def test_an_item_of_an_unreachable_host_joins_the_summary_and_takes_no_place(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    hosts, on_clio = ctx.catalog.hosts(), {**D1["asker"], "session_id": NIX, "host": "clio"}
+    ctx.catalog.set_hosts({**hosts, "clio": HostState(False, ctx.clock.now(), None)})
+    clio = poll(ctx, item_id="qna:aaaaaaaaaaa1", asker=on_clio)
+    hera = poll(ctx, item_id="qna:aaaaaaaaaaa2")
+    due()
+    assert cards(posts) == [(hera["tag"], "active")] and summaries(posts) == [("1 blocking item from clio", "active")]
+    assert get_item(ctx.db, clio["id"])["notified"]["result"] == "summarized"
+    assert list(json.loads(meta_get(ctx.db, "ha_windows"))) == ["f10774211135067e"]   # ARES's window, none of NIX's
+    back = ctx.clock.now()
+    ctx.catalog.set_hosts({**hosts, "clio": HostState(True, back, back)})
+    step(159); poll(ctx, item_id="qna:aaaaaaaaaaa3", asker=on_clio); step(); step(20)   # due 179 s after the return
+    assert summaries(posts)[1:] == [("2 blocking items from clio", "passive")] and len(cards(posts)) == 1
+    own = poll(ctx, item_id="qna:aaaaaaaaaaa4", asker=on_clio); step(); step(20)        # due 199 s after it
+    assert cards(posts)[1:] == [(own["tag"], "active")] and len(summaries(posts)) == 2
+    assert json.loads(meta_get(ctx.db, "ha_hosts_down")) == []              # reachable for 180 s: seen down no longer
+
+
+def test_the_scanners_outage_holds_back_no_notice_and_no_stewards_question(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    silent = Notices(ctx).open("scanner-silent", ctx.clock.now())
+    asked = poll(ctx, item_id="qna:aaaaaaaaaaa1")
+    steward = poll(ctx, item_id="stq:dev-steward:dev-4", asker={**D1["asker"], "session_id": NIX})
+    due()
+    assert sorted(cards(posts)) == sorted([(silent["tag"], "time-sensitive"), (steward["tag"], "active")])
+    assert summaries(posts) == [("1 blocking item from hera", "active")]
+    assert get_item(ctx.db, asked["id"])["notified"]["result"] == "summarized"
+    Notices(ctx).clear("scanner-silent", ctx.clock.now())
+    step(159); poll(ctx, item_id="qna:aaaaaaaaaaa2"); step(); step(20)      # due 179 s after the scanner resumed
+    assert summaries(posts)[1:] == [("2 blocking items from hera", "passive")] and len(cards(posts)) == 2
+    own = poll(ctx, item_id="qna:aaaaaaaaaaa3"); step(); step(20)           # due 199 s after it
+    assert cards(posts)[2:] == [(own["tag"], "active")]
+
+
+def test_the_hosts_seen_down_are_kept_only_while_they_are_down_or_within_their_return(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    hosts, t = ctx.catalog.hosts(), ctx.clock.now()
+    kept = lambda: meta_get(ctx.db, "ha_hosts_down")
+    step()
+    assert kept() is None                                                   # none seen down: nothing is written
+    ctx.catalog.set_hosts({**hosts, "vulcan": HostState(False, t, None), "clio": HostState(False, t, None)})
+    step()
+    assert json.loads(kept()) == ["clio", "vulcan"]
+    ctx.catalog.set_hosts({**hosts, "vulcan": HostState(False, t, None), "clio": HostState(True, t + 10, t + 10)})
+    step(10)
+    before = writes(ctx)
+    step(179)
+    assert json.loads(kept()) == ["clio", "vulcan"] and writes(ctx) == before   # 179 s after clio's return
+    step(1)
+    assert json.loads(kept()) == ["vulcan"]
+    ctx.catalog.set_hosts(hosts)                                            # agent-deck names vulcan no longer
+    step()
+    assert json.loads(kept()) == []
+    now = ctx.clock.now()
+    ctx.catalog.set_hosts({**hosts, "vulcan": HostState(True, now, now)})
+    vulcan = poll(ctx, asker={**D1["asker"], "host": "vulcan"})
+    step()
+    assert not concerned(ctx, vulcan, now) and json.loads(kept()) == []     # named again, first tried: no return
+    ctx.catalog = None
+    step()
+    assert not concerned(ctx, vulcan, now)                                  # no catalog: no host's outage
+
+
+def test_a_start_that_finds_cards_unsent_turns_them_into_the_summary(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    burst(2); notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    due()                                                                   # two cards and a notice's, each unsent
+    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=accept)            # a restart: the store is all it has
+    ctx.notifier.at_start(ctx.clock.now())
+    assert queue(ctx) == [("item", notice["tag"], "time-sensitive"), ("summary", SUMMARY_TAG, None)]
+    assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == "Gateway restarted with 3 unsent notifications"
+    assert ctx.notifier.sender.outage()
+    assert ctx.notifier.health(ctx.clock.now())["state"] == "ok"            # a start's outage is no `ha-down`
+    (late,) = burst(1, start=100)
+    step()
+    assert cards(posts) == [(notice["tag"], "time-sensitive")] and not ctx.notifier.sender.outage()
+    assert summaries(posts) == [("2 blocking items from hera", "active")]
+    step(20)                                                                # in the return's 180 s: it joins too
+    assert summaries(posts)[1:] == [("3 blocking items from hera", "passive")]
+    assert get_item(ctx.db, late["id"])["notified"]["result"] == "summarized"
+
+
+def test_an_outage_leaves_the_queued_row_of_a_card_that_stands_and_it_goes_at_the_return(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    first, second = burst(2); due()                                         # two cards stand on the phone
+    step(14400)
+    accept, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    mark_still_open(ctx, first["id"])
+    changed = reword(ctx, second["id"], "Both, or neither?")
+    (third,) = burst(1, NIX, start=100)
+    step(); step(20)                                                        # a re-page, a fresh one and a first card
+    rows = [("item", first["tag"], "active"), ("item", second["tag"], "passive"), ("item", third["tag"], "active")]
+    assert queue(ctx) == rows
+    assert nonce_states(ctx, first["tag"]) == {"void": 6, "unused": 3}      # the standing card's buttons are dead
+    assert nonce_states(ctx, second["tag"]) == {"void": 3}                  # voided at the change, before any attempt
+    for dt in (5, 10, 20, 20, 45):
+        step(dt)                                                            # 120 s of unaccepted posts: the outage
+    assert ctx.notifier.sender.outage() and queue(ctx) == rows[:2] + [("summary", SUMMARY_TAG, None)]
+    notified = lambda item: get_item(ctx.db, item["id"])["notified"]
+    assert [(notified(i)["result"], notified(i)["buttons"]) for i in (first, second)] == [
+        ("sent", ["1", "2", "3", "open"])] * 2                              # each keeps its card's own: neither joined
+    assert notified(third)["result"] == "summarized"
+    before = writes(ctx)
+    step(1)
+    assert writes(ctx) == before                                            # a fresh one that waits writes nothing
+    ctx.notifier.sender.post = accept
+    step(60)
+    assert cards(posts)[2:] == [(first["tag"], "active"), (second["tag"], "passive")] and queue(ctx) == []
+    assert posts[-2]["body"].startswith("Both, or neither?") and summaries(posts) == [("1 blocking item from hera",
+                                                                                         "active")]
+    assert notification(ctx.db, second["tag"])["display_digest"] == changed["display_digest"]
+    assert nonce_states(ctx, first["tag"])["unused"] == 3 and nonce_states(ctx, second["tag"]) == {"void": 3,
+                                                                                                    "unused": 3}
+
+
+def test_an_outage_joins_only_the_items_still_in_the_stream_and_is_a_word_on_the_bus(tmp_path, monkeypatch):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    ctx.notifier.sender.post = refuse
+    ctx.notifier.sender.note_failed_report(ctx.clock.now()); step()         # `ha-down` is open already, by a report
+    first, second = burst(2); due()
+    leave(ctx, second["id"])                                                # behind the head: no attempt drops its row
+    for dt in (5, 10, 20, 40):
+        step(dt)
+    assert queue(ctx) == [("item", first["tag"], "active"), ("item", second["tag"], "passive")]
+    words = []
+    monkeypatch.setattr(ctx.bus, "notify", lambda: words.append(ctx.clock.now()))
+    step(45)                                                                # 120 s of unaccepted posts: the outage
+    assert queue(ctx) == [("summary", SUMMARY_TAG, None)] and words == [ctx.clock.now()]
+    assert get_item(ctx.db, first["id"])["notified"]["result"] == "summarized"
+    assert get_item(ctx.db, second["id"])["notified"] is None               # out of the stream: dropped, not joined
+    assert [(tag, result) for tag, result, _ in records(ctx)] == [(first["tag"], "dropped"), (second["tag"], "dropped")]
+
+
+def test_a_card_that_was_cleared_does_not_change_with_its_item(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    item = poll(ctx); due()
+    with txn(ctx.db):
+        ctx.notifier.sender.enqueue(item["tag"], "clear", ctx.clock.now())
+    step()
+    assert posts[-1]["op"] == "clear" and notification(ctx.db, item["tag"])["result"] == "cleared"
+    reword(ctx, item["id"], "Other words"); step(); step(30)
+    assert len(posts) == 2 and queue(ctx) == []
+
+
+def test_a_repage_goes_once_for_each_turn_of_the_mark_and_only_to_a_card_that_was_sent(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    item = poll(ctx)
+    step(); mark_still_open(ctx, item["id"]); step()                        # the mark turns inside the debounce
+    assert posts == [] and queue(ctx) == []                                 # no card of its own yet: nothing to repeat
+    assert ctx.db.execute("SELECT still_open FROM ha_arrivals").fetchone()[0] == 1
+    step(20)
+    assert cards(posts) == [(item["tag"], "active")]                        # its arrival's
+    mark_still_open(ctx, item["id"], marked=False); step(200)
+    assert len(posts) == 1 and ctx.db.execute("SELECT still_open FROM ha_arrivals").fetchone()[0] == 0
+    mark_still_open(ctx, item["id"]); step()                                # the next turn of the mark
+    assert cards(posts)[1:] == [(item["tag"], "active")] and get_item(ctx.db, item["id"])["notified"]["count"] == 2
+    step(60)
+    assert len(posts) == 2
+
+
+def test_a_mark_that_turns_on_an_item_out_of_the_stream_is_spent(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, due = partial(ha_step, ctx), partial(ha_due, ctx)
+    item = poll(ctx); due()
+    windows = meta_get(ctx.db, "ha_windows")
+    leave(ctx, item["id"]); step()
+    mark_still_open(ctx, item["id"]); step(200)
+    assert ctx.db.execute("SELECT still_open FROM ha_arrivals").fetchone()[0] == 1
+    assert queue(ctx) == [] and "dropped" not in [result for _, result, _ in records(ctx)]   # nothing was queued
+    with txn(ctx.db):
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "open", "stream": "blocking", "reason": None},
+                 ctx.clock.now(), ctx.tag_key)
+    step(); step(60)
+    assert queue(ctx) == [] and meta_get(ctx.db, "ha_windows") == windows   # back in the stream: no place is taken
+
+
+def test_a_summarized_item_is_not_repaged_though_a_place_is_free(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    items = burst(6); due()
+    step(200); del posts[:]                                                 # the window has ended
+    mark_still_open(ctx, items[5]["id"]); step()
+    assert posts == [] and queue(ctx) == [] and meta_get(ctx.db, "ha_windows") is not None
+    assert get_item(ctx.db, items[5]["id"])["notified"]["result"] == "summarized"
+    assert json.loads(meta_get(ctx.db, "ha_windows"))["f10774211135067e"]["taken"] == 5   # and it took no place
+    mark_still_open(ctx, items[4]["id"]); step()
+    assert cards(posts) == [(items[4]["tag"], "active")]                    # one with a card of its own is
+
+
+def test_marks_that_turn_together_take_places_in_the_order_of_their_since_then_their_id(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    items = burst(3); due()
+    step(200); del posts[:]
+    mark_still_open(ctx, *[item["id"] for item in reversed(items)])
+    step()
+    assert cards(posts) == [(items[0]["tag"], "active"), (items[1]["tag"], "passive"), (items[2]["tag"], "passive")]
+    assert json.loads(meta_get(ctx.db, "ha_windows"))["f10774211135067e"] == {"opened_at": ctx.clock.now(), "taken": 3}
+
+
+def test_a_repage_is_not_sent_in_health_only_nor_during_an_outage_and_takes_the_one_place_of_summaries(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    first, second = burst(2); due()
+    step(200); del posts[:]
+    day_count(ctx, 450)
+    mark_still_open(ctx, first["id"]); step()
+    assert posts == [] and queue(ctx) == [] and get_item(ctx.db, first["id"])["notified"]["result"] == "sent"
+    day_count(ctx, 0)
+    mark_still_open(ctx, first["id"], marked=False); step()
+    Notices(ctx).open("scanner-silent", ctx.clock.now()); step(); step(20); del posts[:]   # its own notice goes
+    mark_still_open(ctx, first["id"]); step()
+    assert posts == [] and queue(ctx) == []                                 # an outage that concerns it: the card stays
+    Notices(ctx).clear("scanner-silent", ctx.clock.now())
+    mark_still_open(ctx, first["id"], marked=False); step(180); del posts[:]
+    day_count(ctx, 300)
+    mark_still_open(ctx, first["id"], second["id"]); step()
+    assert cards(posts) == [(first["tag"], "active")] and queue(ctx) == []  # the mode's one place; the second stands
+    assert meta_get(ctx.db, "ha_summary_owed") is None and summaries(posts) == []   # and a re-page joins nothing
+
+
+def test_a_changed_notice_is_posted_again_passive_and_a_summarized_item_gets_nothing(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    notice = Notices(ctx).open("scanner-silent", ctx.clock.now())
+    (joined,) = burst(1); due()                                             # the notice's own, and a join for the outage
+    assert cards(posts) == [(notice["tag"], "time-sensitive")] and len(summaries(posts)) == 1
+    reword(ctx, notice["id"], "Scanner has not completed a pass for 10 min")
+    reword(ctx, joined["id"], "Other words")
+    step()
+    assert cards(posts)[1:] == [(notice["tag"], "passive")] and len(posts) == 3
+    assert posts[-1]["body"] == "Scanner has not completed a pass for 10 min"
+    assert nonce_states(ctx, notice["tag"]) == {"void": 1, "unused": 1}
+    assert get_item(ctx.db, notice["id"])["notified"]["count"] == 2
+
+
+def test_a_fresh_notification_takes_no_place_and_opens_no_window(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    (item,) = burst(1); due()
+    step(200)                                                               # its window has ended
+    reword(ctx, item["id"], "Both, or neither?"); step()
+    assert cards(posts)[1:] == [(item["tag"], "passive")]
+    assert json.loads(meta_get(ctx.db, "ha_windows")) == {"f10774211135067e": {"opened_at": ctx.clock.now() - 200,
+                                                                              "taken": 1}}
+    reword(ctx, item["id"], "Neither, or both?"); leave(ctx, item["id"]); step()
+    assert queue(ctx) == [] and "dropped" not in [result for _, result, _ in records(ctx)]   # out of the stream: none

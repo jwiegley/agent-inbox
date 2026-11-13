@@ -2,15 +2,19 @@
 together, and its loop.
 
 A step is everything the notifier does at one moment, in one order: it sees whether it is on (C7.7); where it has
-just turned on, what was already waiting is settled (C7.8); the items newly in the stream are noted, and those whose
-time has come fall due, each queued for a notification of its own or joined to the summary; the summary is queued
-where one was owed and its hour has ended, and its clear where none of its items is left (`policy`); the queue is
-pumped (`sender`); and the episodes of its notices are brought up to date. While it is off a step forgets that it was
-on, does that upkeep, and nothing else: nothing is noted, composed, queued or posted, and no nonce is issued.
+just turned on, what was already waiting is settled (C7.8); the hosts it has seen unreachable are brought up to
+date; the items newly in the stream are noted, and those whose time has come fall due, each queued for a
+notification of its own or joined to the summary; the summary is queued where one was owed and its hour has ended,
+and its clear where none of its items is left; a steward's re-page is queued, and the fresh notification of an item
+that changed under its own (`policy`); the queue is pumped (`sender`); and the episodes of its notices are brought up
+to date. While it is off a step forgets that it was on, does that upkeep, and nothing else: nothing is noted,
+composed, queued or posted, and no nonce is issued.
 
 The sender's `compose` is the notifier's: a row of the queue becomes a body, and its buttons take their nonces, at
 each attempt and never before (C7.5, C7.9), each new body voiding the nonces of the one before it under its tag.
 What the summary counts, the host it names and its level are judged then too, since each depends on the moment.
+And the sender's `on_outage` is the policy's: when an outage of Home Assistant's opens, the blocking items whose
+first notification is still queued join the summary (C7.9).
 """
 import asyncio
 import json
@@ -35,7 +39,9 @@ if TYPE_CHECKING:  # the context names the notifier, so its module is imported o
 
 class Notifier:
     """The notifier of one context. `hook` is the webhook's address, read once at the start (C7.6); `sender` the
-    queue and its poster, whose `post` is `post`, or for want of one the webhook call to `hook`."""
+    queue and its poster, whose `post` is `post`, or for want of one the webhook call to `hook`, and whose
+    `on_outage` has the blocking items whose first notification is still queued join the summary
+    (`policy.join_queued`)."""
 
     STEP_S = 1.0  # a step this often, and at each word on the bus
 
@@ -43,7 +49,8 @@ class Notifier:
                  post: Callable[[bytes], Awaitable[None]] | None = None) -> None:
         self.ctx = ctx
         self.hook = hook
-        self.sender = Sender(ctx, self._compose, post or (lambda body: webhook.post(hook, ctx.cfg.ha, body)))
+        self.sender = Sender(ctx, self._compose, post or (lambda body: webhook.post(hook, ctx.cfg.ha, body)),
+                             on_outage=lambda now: policy.join_queued(ctx, self.sender, now))
 
     def on(self) -> bool:
         """Whether the notifier works (C7.6, C7.7): the configuration is there, and the device it names as the
@@ -67,10 +74,13 @@ class Notifier:
             self._upkeep(now)
             return
         policy.turn_on(db, now)
+        policy.note_hosts_down(self.ctx, now)
         policy.note_arrivals(db, now)
         policy.fall_due(self.ctx, self.sender, now)
         policy.queue_owed_summary(self.ctx, self.sender, now)
         policy.clear_summary(self.ctx, self.sender, now)
+        policy.repage(self.ctx, self.sender, now)
+        policy.refresh_changed(self.ctx, self.sender, now)
         await self.sender.pump(now)
         self._upkeep(now)
 

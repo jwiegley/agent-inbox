@@ -1,18 +1,23 @@
 """The notifier's policy (design §9.1, §9.2, §12.11; C7.8; CC-57, CC-64). Its first part: which items notify, the
 20 s that each waits first, what presence holds back, and what turning the notifier on does to what was already
 waiting. Its second: what a blocking item that falls due gets, a place of its group's window and so a notification of
-its own, or a part in the one summary, by the day's mode.
+its own, or a part in the one summary, by the day's mode. Its third: the outages, Home Assistant's, a host's and the
+scanner's, during which and for 180 s after which the items they concern join the summary; the steward's re-page;
+and the fresh notification of an item that changed under its own.
 
 What the policy remembers of an item is its row of `ha_arrivals`, beside the queue and outside the item as it is
 served, so that a restart loses none of it: `seen_at`, the moment the store was first seen to hold the item in the
-unread stream as one that notifies, from which its 20 s run; `held`, once presence has held it back; and `state`,
-`waiting` until the item falls due or never will, and `settled` from then on. A row is never made `waiting` again,
-which is why an item notifies once: one that comes back into the stream finds its row settled.
+unread stream as one that notifies, from which its 20 s run; `held`, once presence has held it back; `state`,
+`waiting` until the item falls due or never will, and `settled` from then on; and `still_open`, the item's
+`marks.still_open` as the policy last saw it, so that each turn of the steward's mark is re-paged once. A row is
+never made `waiting` again, which is why an item notifies once: one that comes back into the stream finds its row
+settled.
 
 The rest of what it remembers is under keys of `meta`. The moment the notifier last turned on is `ha_on_since`,
 absent while it is off: whatever was in the stream at that moment, with a row or without one, is settled then and
-never falls due. The windows still open are `ha_windows`. And `ha_summary_owed` is there while the mode
-`health_only` has held a summary back.
+never falls due. The windows still open are `ha_windows`. `ha_summary_owed` is there while the mode `health_only`
+has held a summary back. And `ha_hosts_down` names the hosts the notifier has seen unreachable, which the catalog
+alone cannot tell from the hosts it has only just tried for the first time.
 
 An item that joins the summary is told from the others by its `notifications` row, whose `result` is `summarized`:
 the summary counts those of them that are still in the unread stream, each time its body is made. The summary's own
@@ -23,8 +28,10 @@ import sqlite3
 from typing import TYPE_CHECKING
 
 from agent_inbox.clock import parse_ts
+from agent_inbox.health import Notices
 from agent_inbox.model import group_of, summary_tag
-from agent_inbox.notify.compose import compose_summary
+from agent_inbox.notify import nonces
+from agent_inbox.notify.compose import carries_nonce, compose_summary
 from agent_inbox.readers import catalog
 from agent_inbox.store import get_item, meta_get, meta_set, notification, set_notified, txn
 
@@ -38,6 +45,7 @@ WINDOW_S = 180.0  # C7.8: a group's window lasts this long from the moment it op
 PLACES = 5  # C7.8: a window's places, the first `active` and the second to the fifth `passive`
 SUMMARY_GAP_S = 180.0  # C7.8: a summary is `passive` while the one that stands was accepted under this long ago
 HEALTH_ONLY_GAP_S = 3600.0  # C7.8: in the mode `health_only` the summary is posted at most once in this long
+RETURN_S = 180.0  # C7.8: after an outage ends, the items it concerned still join the summary for this long
 
 ON_SINCE_KEY = "ha_on_since"  # meta: the moment the notifier last turned on (C7.8), absent while it is off
 # meta: the windows still open (C7.8), `{"<group>": {"opened_at": <the moment it opened>, "taken": <its places
@@ -46,9 +54,16 @@ WINDOWS_KEY = "ha_windows"
 # meta: the moment of the first join for which the mode `health_only` posted no summary (C7.8), absent while none is
 # owed: the summary is queued when the 3,600 s since the last one accepted end.
 OWED_KEY = "ha_summary_owed"
+# meta: the hosts the notifier has seen unreachable (C7.8), a sorted JSON list of their names: a host joins it while
+# its `reachable` is false and leaves it once it has been reachable for 180 s, or the catalog has it no longer. A
+# reachable host's `since` is when it returned only for a host of this list: for any other it is when the host was
+# first tried, which is no return.
+HOSTS_DOWN_KEY = "ha_hosts_down"
 
 _BLOCKING_KINDS = ("poll", "yesno", "chat")  # C7.8: the kinds that notify for being blocking
 _HA_DOWN = "pipe:ha-down:"  # the one health notice that is never sent: Home Assistant cannot carry word of its failure
+_SCANNER_SILENT = "scanner-silent"  # C11.8: the check whose open episode is the scanner's outage
+_STEWARD_QUESTION = "stq:"  # a steward's question, which the gateway reads from the steward's own files (C7.8)
 
 
 def level_of(item: dict) -> str | None:
@@ -77,6 +92,30 @@ def present(ctx: Context, item: dict, now: float) -> bool:
                and abs(now - parse_ts(report["touched_at"])) < PRESENCE_S for report in ctx.presence.values())
 
 
+def concerned(ctx: Context, item: dict, now: float) -> bool:
+    """Whether an outage concerns `item` at `now` (C7.8): one that is open, or one that ended under 180 s ago, a
+    return. The outages are three. Home Assistant's, open from its opening by unaccepted posts or by a start that
+    found notifications unsent until a post is accepted (`Sender.outage`), concerns every item. A host's, while the
+    catalog has the host unreachable, concerns the items whose `asker.host` it is; its return is the 180 s from the
+    `since` of a host the notifier has seen unreachable (`note_hosts_down`), and a host the catalog has not tried
+    concerns nothing. The scanner's, while a `scanner-silent` episode is open and for the 180 s after it is cleared,
+    concerns every item but a steward's question, which is read from the steward's own files."""
+    db, sender = ctx.db, ctx.notifier.sender
+    ended_at = sender.outage_ended_at()
+    if sender.outage() or (ended_at is not None and now - ended_at < RETURN_S):
+        return True
+    host = item["asker"]["host"]
+    state = None if ctx.catalog is None else ctx.catalog.hosts().get(host)
+    if state is not None and (not state.reachable or (host in _hosts_down(db) and now - state.since < RETURN_S)):
+        return True
+    if item["id"].startswith(_STEWARD_QUESTION):
+        return False
+    if _SCANNER_SILENT in Notices(ctx).open_checks():
+        return True
+    episode = db.execute("SELECT cleared_at FROM checks WHERE name = ?", (_SCANNER_SILENT,)).fetchone()
+    return episode is not None and episode["cleared_at"] is not None and now - episode["cleared_at"] < RETURN_S
+
+
 def turn_off(db: sqlite3.Connection) -> None:
     """The notifier is off: the moment it was on is forgotten, in a transaction of its own, so that the next time it
     is on it turns on afresh (C7.8). Nothing is written while that moment is forgotten already."""
@@ -99,6 +138,21 @@ def turn_on(db: sqlite3.Connection, now: float) -> None:
             _note(db, item, now, "settled")
 
 
+def note_hosts_down(ctx: Context, now: float) -> None:
+    """Each step that is on, before its arrivals: `meta.ha_hosts_down` brought up to the catalog at `now` (C7.8). A
+    host whose `reachable` is false is of it; one of it that is reachable stays for the 180 s from its `since`, its
+    return, and leaves it then; and so does one the catalog has no longer. Nothing is written while it stays as it
+    is."""
+    db = ctx.db
+    kept = _hosts_down(db)
+    hosts = {} if ctx.catalog is None else ctx.catalog.hosts()
+    seen = sorted(name for name, state in hosts.items()
+                  if not state.reachable or (name in kept and now - state.since < RETURN_S))
+    if seen != kept:
+        with txn(db):
+            meta_set(db, HOSTS_DOWN_KEY, json.dumps(seen))
+
+
 def note_arrivals(db: sqlite3.Connection, now: float) -> None:
     """Each item in the unread stream that notifies (`level_of`) and has no row yet takes one, `waiting`, its 20 s
     running from `now` (C7.8). Nothing is written while there is none."""
@@ -114,10 +168,11 @@ def fall_due(ctx: Context, sender: Sender, now: float) -> None:
     `settled`, with nothing sent. One whose 20 s have not passed waits. A blocking one that John is present for
     (`present`) is marked `held` and waits; a time-sensitive one is never held back. Any other falls due: its row is
     `settled` and, in the same transaction, a time-sensitive item's own notification is queued with `sender`,
-    `time-sensitive` whatever the mode, and a blocking item either takes a place, its own notification queued at the
-    place's level, or joins the summary (`_place`, `join_summary`). Those that fall due together are taken in the
-    order of their `since`, ties by id. Nothing is written while nothing changes, and the bus is told when an item
-    joined, since its `notified` changed."""
+    `time-sensitive` whatever the mode and whatever outage, and a blocking item either takes a place, its own
+    notification queued at the place's level, or joins the summary (`_place`, `join_summary`), by the mode, then the
+    outages that concern it, then its group's window. Those that fall due together are taken in the order of their
+    `since`, ties by id. Nothing is written while nothing changes, and the bus is told when an item joined, since
+    its `notified` changed."""
     db = ctx.db
     over, held, due = [], [], []
     for row in db.execute("SELECT item_id, seen_at, held FROM ha_arrivals WHERE state = 'waiting'").fetchall():
@@ -159,7 +214,7 @@ def take_place(db: sqlite3.Connection, group: str, now: float, *, mode: str) -> 
     moment it opened, and where the group has none open one opens at `now`: the windows that have ended, any
     group's, are dropped from `meta.ha_windows` then, so that the value holds only the windows still open. A place
     once taken is never given again, whatever comes of the post it was taken for. The mode `health_only`, in which
-    no item takes a place, is tried by the caller before this (`_place`)."""
+    no item takes a place, and the outages are tried by the caller before this (`_place`)."""
     with txn(db):
         kept = meta_get(db, WINDOWS_KEY)
         windows = {} if kept is None else json.loads(kept)
@@ -191,6 +246,34 @@ def join_summary(ctx: Context, item: dict, now: float) -> None:
         else:
             sender.enqueue(tag, "summary", now)
             db.execute("DELETE FROM meta WHERE key = ?", (OWED_KEY,))  # the one queued is the one that was owed
+
+
+def join_queued(ctx: Context, sender: Sender, now: float) -> None:
+    """An outage of Home Assistant's opens at `now` (C7.9; the sender's `on_outage`, in the transaction that opens
+    it): the queued notifications of blocking items are dropped unposted, and their items, those still in the unread
+    stream, join the summary (`join_summary`), whose own row is then what the queue tries again. Replacements,
+    clears and time-sensitive notifications stay queued as they are.
+
+    The rows dropped are the `item` rows whose level is not `time-sensitive` and under whose tag no body was ever
+    accepted: an item's first notification. A row of an item whose card is on the phone, a re-page or a changed
+    item's fresh notification, stays queued as a replacement does, and goes when Home Assistant is back. Such an
+    item cannot join the summary: its `notified` is its card's, by which the card is withdrawn when the item closes.
+    And an attempt at its row has already voided the nonces of the card that stands (C7.5), so that only the row's
+    own post gives that card buttons that work again. The bus is told when an item joined, since its `notified`
+    changed."""
+    db = ctx.db
+    joined = False
+    for row in sender.queued("item"):
+        stands = notification(db, row["tag"])
+        if row["level"] == "time-sensitive" or (stands is not None and stands["count"] > 0):
+            continue
+        sender.drop(tag=row["tag"], what="item")
+        stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (row["tag"],)).fetchone()
+        if stored is not None:
+            join_summary(ctx, json.loads(stored["data"]), now)
+            joined = True
+    if joined:
+        ctx.bus.notify()
 
 
 def queue_owed_summary(ctx: Context, sender: Sender, now: float) -> None:
@@ -225,6 +308,62 @@ def clear_summary(ctx: Context, sender: Sender, now: float) -> None:
         sender.enqueue(tag, "clear", now)
 
 
+def repage(ctx: Context, sender: Sender, now: float) -> None:
+    """Each step, after the summary's clear: the steward's re-page (C7.8). Each row of `ha_arrivals` whose
+    `still_open` is not its item's `marks.still_open` is brought up to it, so that a turn of the mark is dealt with
+    once. Where the mark turned true on an item in the unread stream that has had a notification of its own, its
+    `notifications` row's `result` other than `summarized`, that notification is queued again under its tag, at
+    the level of the place it takes at `now` (`_place`), with no debounce and no hold for presence; its body, and
+    its new nonces, are made when it is posted. With no place left, in the mode `health_only` and during an outage
+    that concerns the item, nothing is queued and the card stands. Items whose marks turned together take places in
+    the order of their `since`, ties by id, as arrivals do. Nothing is written while no mark has turned."""
+    db = ctx.db
+    rows = db.execute("SELECT items.data FROM ha_arrivals JOIN items ON items.id = ha_arrivals.item_id "
+                      "WHERE ha_arrivals.still_open != COALESCE(json_extract(items.data, '$.marks.still_open'), 0)"
+                      ).fetchall()
+    if not rows:
+        return
+    turned = sorted((json.loads(row["data"]) for row in rows), key=lambda item: (item["since"], item["id"]))
+    mode = sender.mode(now)
+    with txn(db):
+        for item in turned:
+            marked = bool(item["marks"]["still_open"])
+            db.execute("UPDATE ha_arrivals SET still_open = ? WHERE item_id = ?", (int(marked), item["id"]))
+            had = notification(db, item["tag"])
+            if not marked or item["stream"] is None or had is None or had["result"] == "summarized":
+                continue
+            level = _place(ctx, item, now, mode)
+            if level is not None:
+                sender.enqueue(item["tag"], "item", now, level=level)
+
+
+def refresh_changed(ctx: Context, sender: Sender, now: float) -> None:
+    """Each step, after the re-page: the changed item (C7.8, C7.5). Where an item in the unread stream has another
+    `display_digest` than the one its `notifications` row holds, the one its card shows, while that row's `result`
+    is `sent` and its buttons carry a nonce (`carries_nonce`), the item's unused nonces are voided and a fresh
+    notification is queued under the same tag: `passive`, at once, in every mode, taking no place and opening no
+    window. It is composed from the item as it stands when it is posted, and the row then holds that digest, so one
+    change is one fresh card. A card with Later and Open alone carries no nonce and does not change with its item.
+
+    A tag that has an `item` row queued already is left as it is: that row's body will be the item as it then
+    stands, with new nonces, under whatever level it has, so that nothing is written at each step while a fresh
+    notification waits its turn."""
+    db = ctx.db
+    rows = db.execute("SELECT notifications.tag, notifications.buttons, items.id FROM notifications "
+                      "JOIN items ON items.id = notifications.item_id "
+                      "WHERE notifications.result = 'sent' AND items.stream IS NOT NULL "
+                      "AND items.display_digest != notifications.display_digest "
+                      "AND notifications.tag NOT IN (SELECT tag FROM ha_queue WHERE what = 'item') "
+                      "ORDER BY items.seq").fetchall()
+    changed = [row for row in rows if carries_nonce(json.loads(row["buttons"]))]
+    if not changed:
+        return
+    with txn(db):
+        for row in changed:
+            nonces.void_item(db, row["id"])
+            sender.enqueue(row["tag"], "item", now, level="passive")
+
+
 def summary(ctx: Context, now: float) -> dict | None:
     """The summary's body for an attempt at `now` (C7.2, C7.8), or None when no item that joined it is still in the
     unread stream, so that there is nothing to say. `{n}` counts those items. The host is named only when all of
@@ -252,11 +391,19 @@ def summarized(db: sqlite3.Connection) -> list[sqlite3.Row]:
 
 def _place(ctx: Context, item: dict, now: float, mode: str) -> str | None:
     """The due decision for the blocking `item` at `now`, in the day's `mode` (C7.8), in the caller's transaction:
-    the level of the place it takes, for a notification of its own, or None for an item that joins the summary. The
-    mode is tried before the window: in `health_only` no item takes a place or opens a window."""
-    if mode == "health_only":
+    the level of the place it takes, for a notification of its own, or None for an item that gets none, which an
+    arrival answers by joining the summary and a re-page by leaving its card as it stands. The three are tried in
+    C7.8's order, the mode, the outage, the window: in `health_only`, and during an outage that concerns the item or
+    its return (`concerned`), no item takes a place or opens a window."""
+    if mode == "health_only" or concerned(ctx, item, now):
         return None
     return take_place(ctx.db, group_of(item["asker"]["session_id"], ctx.tag_key), now, mode=mode)
+
+
+def _hosts_down(db: sqlite3.Connection) -> list[str]:
+    """`meta.ha_hosts_down`: the hosts the notifier has seen unreachable, sorted; none before it has seen one."""
+    kept = meta_get(db, HOSTS_DOWN_KEY)
+    return [] if kept is None else json.loads(kept)
 
 
 def _summary_age(db: sqlite3.Connection, tag: str, now: float) -> float | None:
