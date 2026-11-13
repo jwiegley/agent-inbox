@@ -52,7 +52,10 @@ extension InboxApp {
 
 #if targetEnvironment(macCatalyst)
 /// Hears the Mac's screen lock and unlock, `com.apple.screenIsLocked` and `com.apple.screenIsUnlocked`, on the distributed
-/// notification center, sets `ScreenLock.shared.locked` and tells `changed` (§9.4, §13.13).
+/// notification center, sets `ScreenLock.shared.locked` and tells `changed` (§9.4, §13.13). As it starts it reads whether the
+/// screen is locked now, from the login session's own record (`CGSessionCopyCurrentDictionary`, looked up as the center is),
+/// and tells a lock at once, so that an app launched behind a locked screen, as by a link opened over ssh, stays out of the
+/// front until the unlock; where that record cannot be read the screen is taken as unlocked until a lock is heard.
 ///
 /// The SDK declares `CFNotificationCenterGetDistributedCenter` only for macOS and Windows (`CFNotificationCenter.h`), not
 /// under Catalyst, though the Mac's CoreFoundation has it: the observer looks it up at run time. If the symbol is missing it
@@ -70,6 +73,11 @@ final class ScreenLockObserver {
     init(changed: @escaping @MainActor (Bool) -> Void) {
         self.changed = changed
         center = Self.distributedCenter()
+        switch Self.lockedNow() {
+        case true?: heard(locked: true)
+        case false?: break
+        case nil: Self.log.error("CGSessionCopyCurrentDictionary is missing: the screen is taken as unlocked at launch")
+        }
         guard let center else {
             Self.log.error("CFNotificationCenterGetDistributedCenter is missing: the screen lock is not heard")
             return
@@ -97,11 +105,21 @@ final class ScreenLockObserver {
         changed(locked)
     }
 
-    /// The distributed notification center, looked up at run time: `nil` when the symbol is missing.
+    /// The distributed notification center, looked up at run time: `nil` when the symbol is missing. A Get function's result
+    /// is not the caller's to release.
     private static func distributedCenter() -> CFNotificationCenter? {
         guard let symbol = dlsym(dlopen(nil, RTLD_NOW), "CFNotificationCenterGetDistributedCenter") else { return nil }
-        let get = unsafeBitCast(symbol, to: (@convention(c) () -> CFNotificationCenter).self)
-        return get()
+        let get = unsafeBitCast(symbol, to: (@convention(c) () -> Unmanaged<CFNotificationCenter>).self)
+        return get().takeUnretainedValue()
+    }
+
+    /// Whether the screen is locked now, by the login session's record, looked up at run time as the center is: `nil` when
+    /// the symbol is missing or gives no record. A Copy function's result is the caller's to release.
+    private static func lockedNow() -> Bool? {
+        guard let symbol = dlsym(dlopen(nil, RTLD_NOW), "CGSessionCopyCurrentDictionary") else { return nil }
+        let copy = unsafeBitCast(symbol, to: (@convention(c) () -> Unmanaged<CFDictionary>?).self)
+        guard let session = copy()?.takeRetainedValue() as? [String: Any] else { return nil }
+        return session["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
 }
 #endif
