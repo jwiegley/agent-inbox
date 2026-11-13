@@ -13,8 +13,9 @@ import SwiftUI
 /// The text is the flow's (`AnswerFlow.sheetDraft(for:form:)`, `keepTyping`), so that an unsent text, a refused one or one
 /// an Undo put back is there when the sheet opens again (§9.5). Send awaits the flow: a Reply goes as a held Reply, and a No,
 /// then chat's text as a held Chat (`AnswerFlow.heldChat(on:text:asCommand:)`), which, when hera asks whether a text whose
-/// first non-blank character is `!` or `/` goes as a command, asks John `Send as a command?` and goes again on Yes; Cancel
-/// there clears the line under the field, which would repeat the question (M12). Once hera holds the write the sheet closes
+/// first non-blank character is `!` or `/` goes as a command, asks John `Send as a command?` and goes again on Yes; the
+/// line under the field, which would repeat the question, is cleared as the question is asked, so that it is gone however
+/// the question closes: its Cancel, a tap outside its popover, Escape (M12, R8). Once hera holds the write the sheet closes
 /// and says so (`sent`), with the chat hera names for a No, then chat; after an outcome the device cannot tell
 /// (`uncertain`) it closes and says nothing, since the text may have been typed, and the strip and the item say Uncertain
 /// (M16), as it does on hera's replay of a write whose receipt is final and keeps the text, the receipt's line on the
@@ -100,7 +101,7 @@ struct ReplySheet: View {
                 Text(verbatim: Lines.yes)
             }
             Button(role: .cancel) {
-                flow.clearSheetLine(of: item.id)
+                // Nothing to clear: the question's line went as it was asked (R8).
             } label: {
                 Text(verbatim: Lines.cancel)
             }
@@ -147,6 +148,8 @@ struct ReplySheet: View {
         case .noThenChat:
             let held = await flow.heldChat(on: item, text: text, asCommand: asCommand)
             askingCommand = held.asksCommand
+            // The question is the dialog's: the draft's line would repeat it under the field, and stay after it (R8).
+            if held.asksCommand { flow.clearSheetLine(of: item.id) }
             result = held.result
             chatId = held.chatId
         }

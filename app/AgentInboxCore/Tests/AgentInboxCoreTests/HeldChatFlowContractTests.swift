@@ -151,8 +151,9 @@ import AgentInboxFixtures
         #expect(!ReplyText.looksLikeCommand("a /x") && !ReplyText.looksLikeCommand(""))
     }
 
-    /// M12: Cancel on `Send as a command?` clears the line the sheet shows under the field, which would repeat the question
-    /// John has just answered; the text and its `message_id` stay, so that a later Send goes under the same id.
+    /// M12, R8: the sheet, as it asks `Send as a command?`, clears the line it would show under the field, which would
+    /// repeat the question and stay after it; the text and its `message_id` stay, so that the Yes, or a later Send, goes
+    /// under the same id.
     @Test func cancellingTheCommandQuestionClearsTheSheetsLine() async throws {
         let fake = fake(), (f, _, store) = try make(fake)
         _ = await f.heldChat(on: item(permission), text: "/compact", asCommand: false)

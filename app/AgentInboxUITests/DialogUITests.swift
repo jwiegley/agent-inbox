@@ -63,8 +63,12 @@ final class DialogUITests: XCTestCase {
         field.typeText("b")
         app.buttons["reply-send"].tap()
         XCTAssertTrue(app.staticTexts["One line only: no line break or tab."].waitForExistence(timeout: 60))
+        XCTAssertEqual(app.staticTexts["reply-line"].label, "One line only: no line break or tab.")   // under the field
         XCTAssertEqual(field.value as? String, "a\nb")
         XCTAssertFalse(app.buttons["Undo"].exists)          // no strip: nothing was sent
+        XCTAssertTrue(hasTheKeyboard(field))                // the field again, to correct the text at once (R5)
+        app.typeText("c")                                   // with no tap on the field: XCTest refuses it without focus
+        XCTAssertEqual(field.value as? String, "a\nbc")
     }
 
     /// A steward's Reply still opens the letter sheet, never the text sheet.
@@ -183,6 +187,46 @@ final class DialogUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Undo"].exists)
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["ingest-worker-2"].exists)   // the chat chat:c3d4e5f6-1794010000
+    }
+
+    /// R8, R5: hera asks `Send as a command?` of a No, then chat's text that begins with `/`, once the text has gone out.
+    /// No line under the field repeats the question while it is up, so that none is left however it closes; closed
+    /// without Yes, by a tap outside its popover, or by its own Cancel where it has one, it leaves the sheet open on the
+    /// text, nothing held, and the field with the keyboard again, though it took no typing while the send was out: what
+    /// John types next, with no tap on the field, goes into it. Run on the iPad Pro 13-inch (M5) as well.
+    func testTheCommandQuestionClosedWithoutYesLeavesNoLineAndTheKeyboard() {
+        app.row("qna:4e7a1c9b0d2f").tap()
+        let chat = app.buttons["Chat (No, then chat)"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 60))
+        chat.tap()
+        let field = app.textFields["reply-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
+        field.typeText("/compact")
+        app.buttons["reply-send"].tap()
+        // The question's own title, never the line under the field.
+        let asked = NSPredicate(format: "label == %@ AND identifier != %@", "Send as a command?", "reply-line")
+        let question = app.staticTexts.matching(asked).firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 60))
+        XCTAssertFalse(app.staticTexts["reply-line"].exists, "the line under the field repeats the question")   // R8
+        // iOS 26 shows the question as a popover with no Cancel, on the iPhone too; the region outside it is the last of
+        // those on screen, since an iPad has others beneath.
+        let outside = app.otherElements.matching(identifier: "PopoverDismissRegion")
+        if outside.count > 0 {
+            outside.element(boundBy: outside.count - 1).tap()
+        } else {
+            // The sheet's own Cancel lies under the question's, which comes after it.
+            let cancels = app.buttons.matching(identifier: "Cancel")
+            XCTAssertEqual(cancels.count, 2)
+            cancels.element(boundBy: cancels.count - 1).tap()
+        }
+        XCTAssertTrue(question.waitForNonExistence(timeout: 60))
+        XCTAssertTrue(field.exists, "the sheet stays open")
+        XCTAssertFalse(app.staticTexts["reply-line"].exists)
+        XCTAssertEqual(field.value as? String, "/compact")
+        XCTAssertTrue(hasTheKeyboard(field))
+        app.typeText(" now")                                // with no tap on the field
+        XCTAssertEqual(field.value as? String, "/compact now")
+        XCTAssertFalse(app.buttons["Undo"].exists)          // nothing is held
     }
 
     /// A pinned question's Chat in its own session's chat holds and stays in that chat: no second chat screen is stacked.
@@ -356,6 +400,13 @@ final class DialogUITests: XCTestCase {
         let shown = NSPredicate(format: "label == %@", question)
         let result = XCTWaiter.wait(for: [expectation(for: shown, evaluatedWith: app.staticTexts["item-question"])], timeout: 60)
         XCTAssertEqual(result, .completed, question, file: file, line: line)
+    }
+
+    /// Whether `field` has the keyboard's focus, within 60 s: XCUITest's own `hasKeyboardFocus` attribute, read by key,
+    /// since the Simulator shows no software keyboard while a hardware one is connected.
+    private func hasTheKeyboard(_ field: XCUIElement) -> Bool {
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+        return XCTWaiter.wait(for: [focused], timeout: 60) == .completed
     }
 
     /// The text sheet, as one container (`ReplySheet`), whatever type XCUITest gives it.

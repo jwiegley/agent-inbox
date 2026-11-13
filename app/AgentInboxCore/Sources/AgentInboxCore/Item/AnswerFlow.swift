@@ -637,8 +637,9 @@ public final class AnswerFlow {
         setDraft(draft, for: item.id)
     }
 
-    /// Clears the line under the field of `itemId`'s sheet, keeping its text and `message_id`: John cancelled the question
-    /// the line repeats, `Send as a command?` (M12). An item with no draft is left as it is.
+    /// Clears the line under the field of `itemId`'s sheet, keeping its text and `message_id`: the line repeats a question
+    /// the sheet asks by itself, `Send as a command?`, and would stay under the field however John closed it (M12, R8). An
+    /// item with no draft is left as it is.
     public func clearSheetLine(of itemId: String) {
         guard var draft = sheetDrafts[itemId], draft.line != nil else { return }
         draft.line = nil
