@@ -7,8 +7,9 @@ and nothing of hera's live fleet is read, typed into or written.
 
 `write_fleet` writes what agent-deck's stand-in (`devbin/agent-deck`, `fake_cli`) answers from, `<state>/fleet/
 fleet.json` (C4.6): hera's rows, the pane fixtures' (FLEET) and then the listed ones' (LISTED); the remote with its own
-(REMOTE_LISTED); every session's last response with its time; and the conductors, the director's, the two stewards'
-and dev-ops's. It writes each pane fixture's transcript, which the copy's transcript reader finds by the row's
+(REMOTE_LISTED); every session's last response with its time; the conductors, the director's, the two stewards'
+and dev-ops's; and `mail`, the topics and the pause that agent-mail's stand-in (`devbin/agent-mail`, `fake_mail`)
+answers from (MAIL). It writes each pane fixture's transcript, which the copy's transcript reader finds by the row's
 `transcript_path`, a listed session having none; and the two stewards' files under `<state>/fleet/conductor/`, where
 the development gateway reads its stewards (`sources.stewards_dir`): dev-steward's, with its question, its digest and
 two decisions, and dev-quiet-steward's, whose STATUS is hours old and whose state says it is paused. `up` writes it
@@ -27,7 +28,9 @@ session it monitors; `tick` stands in for the discussion worker (`dev-tick`), th
 step 3); `register` is one `scan`, for the menu's row; `bind_discussion` binds a session a discussion through the
 copy's own `direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; `rearm_menu` opens
 a fresh menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`), the dialog in
-either of its forms (`FORMS`); and `down` kills the fleet's tmux server, and nothing else.
+either of its forms (`FORMS`); `set_session`, `set_remote` and `set_mail` change the fleet while the app watches
+(`dev-fleet set`, whose words `set_words` reads): a session's row, the remote's reach or the mail pause, fleet.json
+written whole each time; and `down` kills the fleet's tmux server, and nothing else.
 
 Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
 Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that
@@ -181,14 +184,28 @@ REMOTE_LISTED = (
     Listed("dev-remote-shell", "de0e0021-1794100000", "waiting", "background-work", detail="1 shell"),
 )
 
+# What agent-mail's stand-in answers from, fleet.json's `mail` (C4.6): the topics, a channel's `last_post` a steward's
+# stamp, as agent-mail prints one, or None; and whether hera's mail is paused. `write_fleet` writes the stamp of the
+# writing in place of each of the two stamps here.
+MAIL = {"channels": [
+    {"name": "fleet", "purpose": "Fleet-wide notices; every host reads them", "posts_7d": 3,
+     "last_post": "20261112T184803Z", "subscribers": []},
+    {"name": "dev-fleet", "purpose": "The fixture fleet's pins", "posts_7d": 12, "last_post": "20261112T184803Z",
+     "subscribers": ["dev-worker", "dev-steward"]},
+    {"name": "dev-quiet", "purpose": "A topic nobody posts on", "posts_7d": 0, "last_post": None, "subscribers": []}],
+    "paused": False}
+# What `dev-fleet set` changes of a session's row, by the key it takes for each (`set_session`).
+SESSION_KEYS = ("status", "substate", "detail", "background", "archived")
+
 
 def write_fleet(cfg: Config) -> None:
     """The fleet's files, each written whole, and no tmux: first `<state>/tmux`, the directory of the fleet's tmux
     server, so that fleet.json is never there without it, and the director directory the stores go in; then
     `<state>/fleet/live` (`talkback.LIVE`), emptied of a past fleet's live state, so that each session reads its row's
     own again, and a past fleet's `panes.MANGLE_DRAFTS` removed; then each pane fixture's transcript, the two
-    stewards' files, and fleet.json (C4.6). Of a listed session nothing is written but its row and its output: no
-    transcript and no live state."""
+    stewards' files, and fleet.json (C4.6), its `mail` MAIL with the stamp of this writing as each channel's last
+    post that has one. Of a listed session nothing is written but its row and its output: no transcript and no live
+    state."""
     _development(cfg)
     ensure_state_dir(cfg)
     now = time.time()
@@ -209,14 +226,17 @@ def write_fleet(cfg: Config) -> None:
             _write(stewards_dir(cfg) / steward / name, text)
     at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
     conductors = {session.conductor: session for session in (*FLEET, *LISTED) if session.conductor is not None}
-    _write(cfg.state_dir / fake_cli.FLEET_FILE, json.dumps({
+    posted = _stamp(now)
+    _write_doc(cfg, {
         "sessions": [*(_row(cfg, fixture, at) for fixture in FLEET), *(_listed_row(listed, at) for listed in LISTED)],
         "remotes": [{"name": REMOTE, "reachable": True,
                      "sessions": [_listed_row(listed, at) for listed in REMOTE_LISTED]}],
         "outputs": {session.id: {"content": _response(session), "timestamp": at}
                     for session in (*FLEET, *LISTED, *REMOTE_LISTED)},
         "conductors": [_conductor(conductors[name], at) for name in CONDUCTORS],
-        "conductors_enabled": True}, indent=1))
+        "conductors_enabled": True,
+        "mail": {**MAIL, "channels": [{**channel, "last_post": channel["last_post"] and posted}
+                                      for channel in MAIL["channels"]]}})
 
 
 def seed_state(cfg: Config, now: float) -> None:
@@ -462,6 +482,142 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     _wait_drawn(cfg, (fixture,))
 
 
+def set_session(cfg: Config, title: str, changes: dict[str, str]) -> dict:
+    """The row of the session `title`, one of hera's or the remote's, changed as `changes` say, each a key of
+    SESSION_KEYS with its value as `dev-fleet set` takes it (C4.6), and fleet.json written whole; the row as written.
+
+    - `status` and `substate` are agent-deck's words, any text: `substate=none` leaves the row with no substate;
+    - `detail` is the row's `substate_detail`, and an empty one takes it out of the row;
+    - `background` is `<kind>` or `<kind>:<task>`, written as the row's `background_work`, `{"kind", "task",
+      "source": "pane"}` with no `task` where none is given, and `none` takes it out of the row; it is refused for a
+      remote's row, which carries none;
+    - `archived` is `true` or `false`, the key left out of a row that is not archived, as `write_fleet` leaves it.
+
+    The session's live `status` and `substate` are then cleared (`talkback.clear_live`), whatever the keys changed, so
+    that the row's own are the ones the stand-in lists. A FleetError, with nothing written or cleared, for no change
+    at all, a key that is none of these, a value out of its form and a title the fleet lacks."""
+    _development(cfg)
+    if not changes:
+        raise FleetError(f"nothing to set on {title}: dev-fleet set takes one <key>=<value> or more, of "
+                         f"{', '.join(SESSION_KEYS)}")
+    unknown = [key for key in changes if key not in SESSION_KEYS]
+    if unknown:
+        raise FleetError(f"{unknown[0]} is no key of a session's row: dev-fleet set takes {', '.join(SESSION_KEYS)}")
+    doc = _fleet_doc(cfg)
+    row, remote = _find(doc, title)
+    written = dict(_row_value(key, value, remote) for key, value in changes.items())
+    for key, value in written.items():
+        if value is None:
+            row.pop(key, None)
+        else:
+            row[key] = value
+    _write_doc(cfg, doc)
+    talkback.clear_live(cfg.state_dir, row["id"], ("status", "substate"))
+    return row
+
+
+def set_remote(cfg: Config, name: str, *, reachable: bool) -> None:
+    """Whether the remote `name` can be reached, as agent-deck's stand-in answers for it from then on, fleet.json
+    written whole; a FleetError for a remote the fleet lacks."""
+    _development(cfg)
+    doc = _fleet_doc(cfg)
+    remote = next((remote for remote in doc.get("remotes", ()) if remote.get("name") == name), None)
+    if remote is None:
+        raise FleetError(f"the fixture fleet has no remote {name}")
+    remote["reachable"] = reachable
+    _write_doc(cfg, doc)
+
+
+def set_mail(cfg: Config, *, paused: bool) -> None:
+    """Whether hera's mail is paused, as agent-mail's stand-in answers `doctor` from then on, fleet.json written
+    whole; a FleetError for a fleet.json with no `mail`, as an earlier build's."""
+    _development(cfg)
+    doc = _fleet_doc(cfg)
+    if not isinstance(doc.get("mail"), dict):
+        raise FleetError(f"{cfg.state_dir / fake_cli.FLEET_FILE} holds no mail: run dev-fleet down, then dev-fleet up")
+    doc["mail"]["paused"] = paused
+    _write_doc(cfg, doc)
+
+
+def set_words(cfg: Config, words: list[str], *, remote: str | None = None, mail: bool = False) -> dict:
+    """`dev-fleet set`'s words read and the fleet changed as they say (C4.6); what was written, for the command to
+    print. With `remote`, the words are `reachable=<true or false>` alone, for `set_remote`: `{"name", "reachable"}`.
+    With `mail`, they are `paused=<true or false>` alone, for `set_mail`: `{"paused"}`. With neither, the first word
+    is a session's title and the rest are its changes, each `<key>=<value>`, split at its first `=`, for
+    `set_session`: the row. A production configuration is refused before a word is read; then a FleetError, with
+    nothing written, for both `remote` and `mail`, no title, a word that is no `<key>=<value>`, a key given twice,
+    and whatever the setter refuses."""
+    _development(cfg)
+    if remote is not None and mail:
+        raise FleetError("dev-fleet set takes --remote or --mail, not both")
+    if remote is not None:
+        reachable = _only_flag(words, "reachable", "--remote")
+        set_remote(cfg, remote, reachable=reachable)
+        return {"name": remote, "reachable": reachable}
+    if mail:
+        paused = _only_flag(words, "paused", "--mail")
+        set_mail(cfg, paused=paused)
+        return {"paused": paused}
+    if not words:
+        raise FleetError("dev-fleet set takes a session's title and its changes, each <key>=<value>")
+    return set_session(cfg, words[0], _assignments(words[1:]))
+
+
+def _assignments(words: list[str]) -> dict[str, str]:
+    """Each of `words`, a `<key>=<value>`, as its key with its value, split at its first `=`; a FleetError for a word
+    with no `=` or no key before it, and for a key given twice."""
+    given: dict[str, str] = {}
+    for word in words:
+        key, assigned, value = word.partition("=")
+        if not (key and assigned):
+            raise FleetError(f"{word} is no <key>=<value>")
+        if key in given:
+            raise FleetError(f"{key} is given twice")
+        given[key] = value
+    return given
+
+
+def _only_flag(words: list[str], key: str, flag: str) -> bool:
+    """The value of `words`' one assignment, `<key>=<true or false>`, which is all that `dev-fleet set <flag>`
+    takes."""
+    given = _assignments(words)
+    if set(given) != {key}:
+        raise FleetError(f"dev-fleet set {flag} takes {key}=<true or false> alone")
+    return _flag(key, given[key])
+
+
+def _flag(key: str, value: str) -> bool:
+    if value not in ("true", "false"):
+        raise FleetError(f"{key} takes true or false, not {value}")
+    return value == "true"
+
+
+def _row_value(key: str, value: str, remote: bool) -> tuple[str, object]:
+    """The key of a session's row that `dev-fleet set`'s `key` names, and what its `value` writes there, None for a
+    key taken out of the row (`set_session`); a FleetError for a value out of its form, and for `background` on a
+    remote's row."""
+    if key == "status":
+        if not value:
+            raise FleetError("status takes agent-deck's word for one, as running")
+        return "status", value
+    if key == "substate":
+        if not value:
+            raise FleetError("substate takes agent-deck's word for one, as background-work, or none")
+        return "substate", None if value == "none" else value
+    if key == "detail":
+        return "substate_detail", value or None
+    if key == "archived":
+        return "archived", _flag(key, value) or None
+    if remote:
+        raise FleetError("background is hera's rows' alone: a remote's row carries no background_work")
+    if value == "none":
+        return "background_work", None
+    kind, colon, task = value.partition(":")
+    if not kind or (colon and not task):
+        raise FleetError("background takes <kind>, <kind>:<task> or none")
+    return "background_work", {"kind": kind, **({"task": task} if task else {}), "source": "pane"}
+
+
 def session_id(cfg: Config, title: str) -> str:
     """The agent-deck id of the session `title`, any of hera's or the remote's, as the fleet's listing gives it."""
     return _listed(cfg, title)["id"]
@@ -618,16 +774,27 @@ def _fleet_doc(cfg: Config) -> dict:
 def _listed(cfg: Config, title: str) -> dict:
     """The row of the session `title` as the fleet's listing gives it, from fleet.json: one of hera's, or else one of
     a remote's."""
-    doc = _fleet_doc(cfg)
-    rows = [*doc["sessions"], *(row for remote in doc.get("remotes", ()) for row in remote["sessions"])]
-    row = next((row for row in rows if row.get("title") == title), None)
-    if row is None:
-        raise FleetError(f"the fixture fleet lists no {title}")
-    return row
+    return _find(_fleet_doc(cfg), title)[0]
+
+
+def _find(doc: dict, title: str) -> tuple[dict, bool]:
+    """The row of the session `title` in fleet.json's `doc`, and whether it is a remote's: the first of hera's with
+    that title, or else of a remote's; a FleetError for a title the fleet lacks."""
+    for remote, rows in ((False, doc["sessions"]), *((True, there["sessions"]) for there in doc.get("remotes", ()))):
+        row = next((row for row in rows if row.get("title") == title), None)
+        if row is not None:
+            return row, remote
+    raise FleetError(f"the fixture fleet lists no {title}")
 
 
 def _write(path: Path, text: str) -> None:
     replace_file(path, text.encode("utf-8"), 0o600)
+
+
+def _write_doc(cfg: Config, doc: dict) -> None:
+    """`doc` as fleet.json, written whole: a temporary file beside it and a rename (`_write`), so that the stand-ins
+    read the old fleet or the new one and never a part."""
+    _write(cfg.state_dir / fake_cli.FLEET_FILE, json.dumps(doc, indent=1))
 
 
 def _where(fixture: Fixture) -> str:

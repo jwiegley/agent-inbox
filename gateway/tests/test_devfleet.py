@@ -72,7 +72,7 @@ from agent_inbox.readers.discussions import read_discussions
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.scanstate import parse_view
 from agent_inbox.readers.stewards import StewardReader, parse_q_line, ready
-from agent_inbox.routercopy import COPY_FILES, COPY_KEY, current
+from agent_inbox.routercopy import COPY_FILES, COPY_KEY, copy_files, current
 from agent_inbox.sanitize import strip_ansi
 from agent_inbox.server import build_context, startup
 from agent_inbox.shape.steward import steward_detail
@@ -817,8 +817,12 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
             ctx.db.close()
     finally:
         fleet.down(cfg)
-    (copy,) = cfg.router_copy_dir.iterdir()  # the copy keeps its six files, and no bytecode beside them
-    assert sorted(path.name for path in (copy / "director").iterdir()) == sorted(COPY_FILES)
+    (copy,) = cfg.router_copy_dir.iterdir()  # the copy keeps its own files, and no bytecode beside them
+    # amended in Task 13 of the dashboard plan, for the conductor's HEAD as it stands since 86965ae (A15), which holds
+    # the two optional files: the copy's files are the six and each optional one its commit holds (`copy_files`)
+    with closing(open_store(cfg.store_path, cfg.env)) as db:
+        held = copy_files(current(db, cfg))
+    assert set(COPY_FILES) <= set(held) and sorted(path.name for path in (copy / "director").iterdir()) == sorted(held)
 
 
 # Task 11: the stand-in talks back. A send appends John's prompt and a scripted reply to the session's transcript, which
@@ -2058,3 +2062,215 @@ def test_the_stand_in_runner_answers_as_run_json_does_and_leaves_the_process_as_
     assert run(deck(send, stdin="Append speed most.", timeout=5)).data["message"] == "Append speed most."
     assert sent == [(PROSE_ID, "Append speed most.")]
     assert (dict(os.environ), sys.stdin, sys.stdout, sys.stderr) == kept
+
+
+# Task 13 of the dashboard plan: `dev-fleet set` (C4.6), which rewrites fleet.json whole while the app watches.
+
+DEV = lambda tmp_path: ["--env", "dev", "--state-dir", str(tmp_path)]
+
+def test_dev_fleet_set_rewrites_fleet_json_whole_in_its_three_forms(tmp_path, capsys):
+    cfg = dev_state(tmp_path); cli = lambda *words: main([*DEV(tmp_path), "dev-fleet", "set", *words])
+    doc = lambda: json.loads((cfg.state_dir / "fleet" / "fleet.json").read_text())
+    row = lambda title: next(r for r in [*doc()["sessions"], *doc()["remotes"][0]["sessions"]] if r["title"] == title)
+    assert cli("dev-idle", "status=running", "substate=background-work", "detail=agent Explore", "background=agent:Explore the archive") == 0
+    assert {k: row("dev-idle").get(k) for k in ("status", "substate", "substate_detail", "background_work")} == {
+        "status": "running", "substate": "background-work", "substate_detail": "agent Explore",
+        "background_work": {"kind": "agent", "task": "Explore the archive", "source": "pane"}}
+    assert cli("dev-idle", "background=none", "detail=", "substate=none", "archived=true") == 0
+    assert not {"background_work", "substate_detail"} & set(row("dev-idle")) and row("dev-idle")["archived"] is True
+    assert cli("dev-remote-shell", "status=running", "detail=workflow x 1/2") == 0 and row("dev-remote-shell")["status"] == "running"
+    assert cli("--remote", "dev-remote", "reachable=false") == 0 and doc()["remotes"][0]["reachable"] is False
+    assert cli("--mail", "paused=true") == 0 and doc()["mail"]["paused"] is True
+    for bad in (["dev-idle"], ["dev-idle", "colour=red"], ["dev-idle", "archived=maybe"], ["no-such", "status=idle"],
+                ["dev-remote-shell", "background=bash"], ["--remote", "other", "reachable=true"], ["--mail", "paused=1"],
+                ["--remote", "dev-remote", "status=idle"], ["--mail"]):
+        before = doc(); assert cli(*bad) == 1 and doc() == before
+    # and against a production state directory, set up as test_dev_fleet_commands_refuse_production sets one: exit 1,
+    # its refusal on stderr, nothing written
+    prod = tmp_path / "prod"; (prod / "fleet").mkdir(parents=True); capsys.readouterr()
+    (prod / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (prod / "fleet/keep").write_text("kept")
+    for words in (["dev-idle", "status=running"], ["--remote", "dev-remote", "reachable=false"], ["--mail", "paused=true"],
+                  ["dev-idle"], ["dev-idle", "colour"], ["--mail", "paused=1"], ["--mail", "--remote", "x"], []):
+        assert main(["--env", "prod", "--state-dir", str(prod), "dev-fleet", "set", *words]) == 1
+        assert capsys.readouterr() == ("", "the fixture fleet is the development gateway's: run it with --env dev\n")
+    assert sorted(path.name for path in prod.iterdir()) == ["fleet", "gateway.toml"]
+    assert [path.name for path in (prod / "fleet").iterdir()] == ["keep"] and (prod / "fleet/keep").read_text() == "kept"
+
+def test_a_set_row_is_the_one_listed_whatever_its_live_state_says(tmp_path):
+    cfg = dev_state(tmp_path); menu = fleet.session_id(cfg, "dev-menu")
+    talkback.write_live(cfg.state_dir, menu, status="waiting", substate="idle-at-empty-prompt", response="said")
+    fleet.set_session(cfg, "dev-menu", {"status": "running", "substate": "running"})
+    assert talkback.read_live(cfg.state_dir, menu).keys() == {"response", "response_at"}
+    listed = run(stand_in_runner(cfg)(["agent-deck", "list", "--json"], timeout=5)).data
+    assert [(r["status"], r["substate"]) for r in listed if r["title"] == "dev-menu"] == [("running", "running")]
+
+def test_what_set_can_show_that_the_fleet_does_not_show_at_its_start(tmp_path):
+    cfg = dev_state(tmp_path); deck = stand_in_runner(cfg)
+    def reads(**changes):
+        fleet.set_session(cfg, "dev-idle", {"status": "waiting", "substate": "none", "detail": "", "background": "none", **changes})
+        rows = run(deck(["agent-deck", "list", "--json"], timeout=5)).data
+        return word_of(parse_session(next(r for r in rows if r["title"] == "dev-idle"), "hera", None), Around(), "UTC")[1]
+    assert [reads(substate="account-blocked"), reads(substate="model-unavailable"), reads(substate="unknown-exit"),
+            reads(status="error"), reads(status="zzz"), reads(substate="model-limit"), reads(status="starting"),
+            reads(substate="background-work", background="agent:Explore"), reads(substate="background-work", background="teammate"),
+            reads(substate="background-work", background="monitor"), reads(substate="watching", background="watcher"),
+            reads(substate="interactive-menu")] == [
+        "account_blocked", "model_unavailable", "exited_unknown", "error", "status_unknown", "model_limit", "starting",
+        "background_agent", "background_work", "at_prompt_monitor", "at_prompt_watcher", "menu_open"]
+
+
+# Everything below goes beyond the three tests above: what the command prints and says, each key's values, the two
+# other setters, the live state's clearing, and the files as they are left.
+
+def set_cli(tmp_path, capsys, *words):
+    """`dev-fleet set` with `words` on the development state at `tmp_path`: its exit, and what it printed and said."""
+    capsys.readouterr()
+    code = main([*DEV(tmp_path), "dev-fleet", "set", *words])
+    return code, *capsys.readouterr()
+
+def test_dev_fleet_set_prints_what_it_wrote_as_one_line_of_json_and_says_why_it_refuses(tmp_path, capsys):
+    cfg = dev_state(tmp_path); ask = lambda *words: set_cli(tmp_path, capsys, *words)
+    code, out, err = ask("dev-idle", "status=running", "substate=running")
+    assert (code, err, out.count("\n")) == (0, "", 1) and json.loads(out) == fleet_doc(cfg)["sessions"][5] == {
+        **fleet._listed_row(fleet.LISTED[0], fleet_doc(cfg)["sessions"][5]["last_activity_at"]), "status": "running",
+        "substate": "running"}
+    assert ask("--remote", "dev-remote", "reachable=false") == (0, '{"name": "dev-remote", "reachable": false}\n', "")
+    assert ask("--remote", "dev-remote", "reachable=true") == (0, '{"name": "dev-remote", "reachable": true}\n', "")
+    assert ask("--mail", "paused=true") == (0, '{"paused": true}\n', "") and fleet_doc(cfg)["mail"]["paused"] is True
+    assert ask("--mail", "paused=false") == (0, '{"paused": false}\n', "") and fleet_doc(cfg)["mail"]["paused"] is False
+    before = fleet_doc(cfg)
+    for words, why in (
+            ((), "dev-fleet set takes a session's title and its changes, each <key>=<value>"),
+            (("dev-idle",), "nothing to set on dev-idle: dev-fleet set takes one <key>=<value> or more, of status, "
+                            "substate, detail, background, archived"),
+            (("dev-idle", "colour=red"), "colour is no key of a session's row: dev-fleet set takes status, substate, "
+                                         "detail, background, archived"),
+            (("dev-idle", "running"), "running is no <key>=<value>"),
+            (("dev-idle", "=running"), "=running is no <key>=<value>"),
+            (("dev-idle", "status=idle", "status=running"), "status is given twice"),
+            (("dev-idle", "archived=maybe"), "archived takes true or false, not maybe"),
+            (("dev-idle", "archived=True"), "archived takes true or false, not True"),
+            (("dev-idle", "status="), "status takes agent-deck's word for one, as running"),
+            (("dev-idle", "substate="), "substate takes agent-deck's word for one, as background-work, or none"),
+            (("dev-idle", "background="), "background takes <kind>, <kind>:<task> or none"),
+            (("dev-idle", "background=agent:"), "background takes <kind>, <kind>:<task> or none"),
+            (("dev-idle", "background=:Explore"), "background takes <kind>, <kind>:<task> or none"),
+            (("no-such", "status=idle"), "the fixture fleet lists no no-such"),
+            (("dev-remote-shell", "background=bash"), "background is hera's rows' alone: a remote's row carries no "
+                                                      "background_work"),
+            (("--remote", "other", "reachable=true"), "the fixture fleet has no remote other"),
+            (("--remote", "dev-remote", "status=idle"), "dev-fleet set --remote takes reachable=<true or false> alone"),
+            (("--remote", "dev-remote"), "dev-fleet set --remote takes reachable=<true or false> alone"),
+            (("--remote", "dev-remote", "reachable=true", "reachable=false"), "reachable is given twice"),
+            (("--remote", "dev-remote", "reachable=yes"), "reachable takes true or false, not yes"),
+            (("--mail",), "dev-fleet set --mail takes paused=<true or false> alone"),
+            (("--mail", "paused=true", "status=idle"), "dev-fleet set --mail takes paused=<true or false> alone"),
+            (("--mail", "paused=1"), "paused takes true or false, not 1"),
+            (("--mail", "--remote", "dev-remote", "reachable=false"), "dev-fleet set takes --remote or --mail, not both")):
+        assert ask(*words) == (1, "", why + "\n") and fleet_doc(cfg) == before, words
+
+def test_each_key_of_a_set_writes_the_row_as_agent_deck_would_list_it(tmp_path):
+    cfg = dev_state(tmp_path); first = fleet_doc(cfg); idle = dict(first["sessions"][5])
+    change = lambda **changes: fleet.set_session(cfg, "dev-idle", changes)
+    assert change(detail="1 shell") == {**idle, "substate_detail": "1 shell"} == fleet_doc(cfg)["sessions"][5]
+    assert change(detail="") == idle and change(detail="") == idle                # a key that is not there stays out
+    assert change(background="bash") == {**idle, "background_work": {"kind": "bash", "source": "pane"}}
+    assert change(background="workflow:a: b")["background_work"] == {"kind": "workflow", "task": "a: b", "source": "pane"}
+    assert change(background="none") == idle and change(background="none") == idle
+    assert change(archived="true") == {**idle, "archived": True} and change(archived="false") == idle
+    assert change(substate="none") == {k: v for k, v in idle.items() if k != "substate"}
+    assert change(substate="idle-at-empty-prompt", status="waiting") == idle
+    assert change(status="none")["status"] == "none"                             # `none` is a word like any other here
+    change(status="waiting")
+    # nothing else of the file moved: the other rows, the remote, the outputs, the conductors and the mail
+    assert fleet_doc(cfg) == first
+    # a remote's row takes every key but `background`, and a pane fixture's row every key
+    there = fleet.set_session(cfg, "dev-remote-workflow", {"status": "waiting", "substate": "none", "detail": "",
+                                                           "archived": "true"})
+    assert there == fleet_doc(cfg)["remotes"][0]["sessions"][0] == {
+        "id": REMOTE_ID, "title": "dev-remote-workflow", "group": "dev-fleet", "tool": "claude", "status": "waiting",
+        "last_activity_at": there["last_activity_at"], "archived": True}
+    menu = fleet.set_session(cfg, "dev-menu", {"substate": "none", "background": "watcher"})
+    assert "substate" not in menu and menu["background_work"] == {"kind": "watcher", "source": "pane"}
+    assert menu["tmux_session"] == first["sessions"][0]["tmux_session"]
+    # a pane fixture whose row names no substate asks nothing, and is no open menu to a send
+    assert talkback.live_substate(cfg.state_dir, MENU_ID, menu) is None
+    # the file as `write_fleet` leaves one: mode 0600, and no temporary file beside it
+    path = cfg.state_dir / "fleet" / "fleet.json"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.read_text() == json.dumps(fleet_doc(cfg), indent=1)
+    assert sorted(p.name for p in path.parent.iterdir() if p.is_file()) == ["fleet.json"]
+
+@pytest.mark.parametrize("changes,why", [({}, "nothing to set on dev-idle"), ({"colour": "red"}, "colour is no key"),
+                                         ({"status": "running", "exit_code": "1"}, "exit_code is no key"),
+                                         ({"archived": "yes"}, "archived takes true or false, not yes")])
+def test_a_set_that_is_refused_writes_nothing_and_clears_no_live_state(tmp_path, changes, why):
+    cfg = dev_state(tmp_path); path = cfg.state_dir / "fleet" / "fleet.json"; before = (path.read_text(), path.stat().st_mtime_ns)
+    talkback.write_live(cfg.state_dir, IDLE_ID, status="running", substate="running")
+    with pytest.raises(fleet.FleetError, match=why):
+        fleet.set_session(cfg, "dev-idle", changes)
+    assert (path.read_text(), path.stat().st_mtime_ns) == before
+    assert talkback.read_live(cfg.state_dir, IDLE_ID) == {"status": "running", "substate": "running"}
+
+def test_set_remote_and_set_mail_write_their_one_value_and_nothing_else(tmp_path):
+    cfg = dev_state(tmp_path); first = fleet_doc(cfg); deck = stand_in_runner(cfg)
+    assert fleet.set_remote(cfg, "dev-remote", reachable=False) is None
+    assert fleet_doc(cfg) == {**first, "remotes": [{**first["remotes"][0], "reachable": False}]}
+    assert run(deck(["agent-deck", "remote", "sessions", "dev-remote", "--json", "--with-errors"], timeout=5)).data == UNREACHABLE
+    fleet.set_remote(cfg, "dev-remote", reachable=True)
+    assert fleet.set_mail(cfg, paused=True) is None and fleet_doc(cfg) == {**first, "mail": {**first["mail"], "paused": True}}
+    fleet.set_mail(cfg, paused=False)
+    assert fleet_doc(cfg) == first
+    with pytest.raises(fleet.FleetError, match="the fixture fleet has no remote hera"):
+        fleet.set_remote(cfg, "hera", reachable=False)
+    # a fleet whose files an earlier build wrote, with no `mail`, and one that is not written
+    rewritten(cfg, lambda doc: doc.pop("mail"))
+    with pytest.raises(fleet.FleetError, match="holds no mail: run dev-fleet down, then dev-fleet up"):
+        fleet.set_mail(cfg, paused=True)
+    (cfg.state_dir / "fleet" / "fleet.json").unlink()
+    for call in (lambda: fleet.set_mail(cfg, paused=True), lambda: fleet.set_remote(cfg, "dev-remote", reachable=False),
+                 lambda: fleet.set_session(cfg, "dev-idle", {"status": "running"}),
+                 lambda: fleet.set_words(cfg, ["dev-idle", "status=running"])):
+        with pytest.raises(fleet.FleetError, match="the fixture fleet is not written: run dev-fleet up first"):
+            call()
+    assert not (cfg.state_dir / "fleet" / "fleet.json").exists()
+
+@pytest.mark.parametrize("call", [lambda cfg: fleet.set_session(cfg, "dev-idle", {"status": "running"}),
+                                  lambda cfg: fleet.set_session(cfg, "dev-idle", {}),
+                                  lambda cfg: fleet.set_remote(cfg, "dev-remote", reachable=False),
+                                  lambda cfg: fleet.set_mail(cfg, paused=True),
+                                  lambda cfg: fleet.set_words(cfg, ["dev-idle", "status=running"]),
+                                  lambda cfg: fleet.set_words(cfg, ["dev-idle", "colour"])])
+def test_the_setters_refuse_production_s_configuration_before_they_read_a_word(tmp_path, call):
+    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    with pytest.raises(fleet.FleetError, match="--env dev"):
+        call(load_config("prod", state_dir=tmp_path))
+    assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
+
+def test_clear_live_takes_its_keys_out_and_writes_nothing_where_there_is_nothing_to_take(tmp_path):
+    cfg = dev_state(tmp_path); live = cfg.state_dir / "fleet" / "live" / f"{IDLE_ID}.json"
+    talkback.clear_live(cfg.state_dir, IDLE_ID, ("status", "substate"))
+    assert not live.exists()                                                     # no live state: none is made
+    talkback.write_live(cfg.state_dir, IDLE_ID, response="said", form=None)
+    written = live.stat().st_mtime_ns
+    talkback.clear_live(cfg.state_dir, IDLE_ID, ("status", "substate"))
+    assert live.stat().st_mtime_ns == written                                    # none of the keys: not written again
+    talkback.write_live(cfg.state_dir, IDLE_ID, status="running", substate="running", last_activity_at="2026-11-13T05:10:00Z")
+    talkback.clear_live(cfg.state_dir, IDLE_ID, ("status", "substate"))
+    kept = talkback.read_live(cfg.state_dir, IDLE_ID)
+    assert kept.keys() == {"response", "response_at", "form", "last_activity_at"} and kept["response"] == "said"
+    assert stat.S_IMODE(live.stat().st_mode) == 0o600 and [p.name for p in live.parent.iterdir()] == [live.name]
+    talkback.clear_live(cfg.state_dir, IDLE_ID, ("response", "response_at", "form", "last_activity_at"))
+    assert talkback.read_live(cfg.state_dir, IDLE_ID) == {}
+    with pytest.raises(ValueError, match="not a live key: colour"):
+        talkback.clear_live(cfg.state_dir, IDLE_ID, ("status", "colour"))
+
+def test_a_set_clears_the_live_status_and_substate_of_a_remote_s_session_too_and_of_no_other_session(tmp_path):
+    cfg = dev_state(tmp_path); deck = stand_in_runner(cfg)
+    for session in (REMOTE_ID, IDLE_ID):
+        talkback.write_live(cfg.state_dir, session, status="waiting", substate="idle-at-empty-prompt")
+    fleet.set_session(cfg, "dev-remote-workflow", {"detail": "1 shell"})         # whatever the keys it sets
+    assert talkback.read_live(cfg.state_dir, REMOTE_ID) == {}
+    assert talkback.read_live(cfg.state_dir, IDLE_ID) == {"status": "waiting", "substate": "idle-at-empty-prompt"}
+    rows = run(deck(["agent-deck", "remote", "sessions", "dev-remote", "--json", "--with-errors"], timeout=5)).data["sessions"]
+    assert (rows[0]["status"], rows[0]["substate"], rows[0]["substate_detail"]) == ("running", "background-work", "1 shell")
