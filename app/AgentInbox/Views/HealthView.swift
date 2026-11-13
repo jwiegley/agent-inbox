@@ -88,13 +88,18 @@ struct HealthView: View {
             }
         }
         .confirmationDialog(
-            Text(verbatim: Lines.loginPasswordOnly), isPresented: approveConfirming, titleVisibility: .visible,
+            Text(verbatim: approving?.approvalConfirmation ?? ""), isPresented: approveConfirming, titleVisibility: .visible,
             presenting: approving
         ) { device in
             Button {
                 approve(device)
             } label: {
                 Text(verbatim: Lines.approve)
+            }
+            Button(role: .cancel) {
+                approving = nil
+            } label: {
+                Text(verbatim: Lines.cancel)
             }
         }
         .task { device = await app.thisDevice() }
