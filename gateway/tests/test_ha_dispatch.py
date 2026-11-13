@@ -4,20 +4,21 @@ device, and every executor and every settle that reads one of them finds its row
 its call in flight under `ha`, and its reply or its event as `app:ha:<via>:<answer_id>`. And the tap that leaves
 one there (C7.3's `answer`): the checks of an answer from a card, in their order, each refusal with its line; its
 acceptance, the item `sending` at once with the receipt `accepted`; and its task, which carries it through R1 or
-types it to its steward. Each test stands on `ha_ctx`, with time the context's clock."""
+types it to its steward. And the tap of Reply (C7.3's `reply`): a message's checks, John's message in the chat,
+`sending` at once, and its task, by the chat's route. Each test stands on `ha_ctx`, with time the context's clock."""
 import asyncio
 import json
 
 import pytest
 
 from agent_inbox import limits, server
-from agent_inbox.api import ha, writes
+from agent_inbox.api import chats, ha, writes
 from agent_inbox.api.app import build_app
 from agent_inbox.audit import CALLING, append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.engine import Engine
 from agent_inbox.executors import discussion, router, steward
-from agent_inbox.executors.conductor import match_replies, send, send_message
+from agent_inbox.executors.conductor import follow_catalog, match_replies, send, send_message
 from agent_inbox.executors.discussion import (CUT_OFF_BOUND_S, app_event, event_of, ha_event, settle_left,
                                               stored_message, submit_turn, turn_key, write_event)
 from agent_inbox.executors.router import send_router_answer, settle_cut_off
@@ -30,7 +31,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.receipts import HA_DEVICE, as_write
 from agent_inbox.store import events_after, get_item, get_messages, head_seq, put_item, txn
-from agent_inbox.vocab import ANSWER_IN_PANE
+from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
 from tests.fakes import FakeSources
 from tests.helpers import (ARES, NIX, blocking_chat, client_for, fake_runner, ha_answer_row, ha_ctx, ha_due,
@@ -865,3 +866,243 @@ def test_an_executors_failure_is_logged_by_its_class_and_the_item_is_left_to_the
     left = get_item(ctx.db, item["id"])
     assert (left["state"], left["answer"]["receipt"]["text"]) == ("sending", "Sending 1")
     assert answers_row(ctx, answer_id)["state"] == "sending"                # the engine's to settle, as one cut off
+
+
+# A reply from a card (C7.3's `reply`): its checks, a message's to the chat, its acceptance, John's message stored
+# `sending` at once, and its task, which carries the message by the chat's route.
+
+REPLY = "do the second one"  # what John typed under the card's Reply button
+
+
+def chat_card(tmp_path, session=ARES, route="conductor", binding=None):
+    """`carded`, with a blocking chat of `session` by `route` with `binding` run due, so that its card stands: the
+    context, its posts, the chat as stored and the card's buttons, each by its kind. The chat is stored as the
+    catalog's row of its session has it (`follow_catalog`), a steward's naming its steward, so that a call's own
+    reading of the chat moves nothing of it and the card that stands is the chat's."""
+    ctx, posts = carded(tmp_path)
+    chat = follow_catalog(ctx, blocking_chat(ctx, session, route, binding), ctx.clock.now())
+    ha_due(ctx)
+    return ctx, posts, chat, {button["kind"]: button for button in posts[-1]["buttons"]}
+
+
+async def replied(c, button, **over):
+    """A tap of the Reply `button` with REPLY as its text and `over` over the body, accepted: the `answer_id`, once
+    the reply's task, which the acceptance made, has ended."""
+    reply = await tap(c, button["id"], reply_text=REPLY, **over)
+    assert (reply.status, (await reply.json())["status"], (await reply.json())["notified"]) == (202, "accepted", False)
+    await until(lambda: not ha._DISPATCHES, timeout=60)
+    return (await reply.json())["answer_id"]
+
+
+def test_a_reply_is_johns_message_in_the_chat_by_the_direct_route(tmp_path):
+    ctx, posts, chat, buttons = chat_card(tmp_path)
+    assert list(buttons) == ["later", "reply", "done", "open"] and buttons["reply"]["auth"] is True
+    nonce, calls, head = buttons["reply"]["id"][-22:], [], head_seq(ctx.db)
+    ctx.run = answering(calls, identity={**IDENTITY, "session": ARES})
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"])
+    answer_id = run(go())
+    message = stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))
+    assert {**message, "seq": None, "rev": None, "delivery": None} == {     # John's message, every key of C2.2's
+        "chat_id": chat["id"], "message_id": answer_id, "seq": None, "rev": None, "from": "john", "via": "ha",
+        "device_id": None, "at": ts(ctx.clock.now()), "text": REPLY, "format": "plain", "ask": None, "binding": None,
+        "divider": None, "after_other_input": False, "delivery": None, "withheld": False}
+    assert sends(calls) == [REPLY]                                          # the direct route typed exactly that
+    assert ctx.switches._typed[ctx.cfg.ha.iphone]._level == (limits.TYPED_BURST - 1) * limits.MS_PER_MINUTE
+    assert delivered(ctx, answer_id) == ("sent", "Sent; no reply matched yet")
+    # the message as its acceptance announced it, `sending` at once, before its route had it
+    first = next(e["data"] for e in events_after(ctx.db, head, 10) if e["type"] == "message")
+    assert (first["message_id"], first["from"], first["via"], first["delivery"]["state"],
+            first["delivery"]["line"]) == (answer_id, "john", "ha", "sending", "Sending")
+    row = ctx.db.execute("SELECT * FROM answers WHERE device_id = 'ha'").fetchone()
+    assert (row["answer_id"], row["op"], row["target"], row["state"], row["hold_id"], row["signature"]) == (
+        answer_id, "message", chat["id"], "sent", None, None)
+    assert row["binding_sha256"] == writes.binding_sha256("ha", chat["id"], "reply", nonces.hash_of(nonce))
+    assert json.loads(row["payload"]) == {"route": "conductor", "via": "iphone", "nonce_sha256": nonces.hash_of(nonce),
+                                          "ha_user_id": "devuser"}
+    assert ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0   # the reply is not held
+    assert [(r["verdict"], r["device_id"], r["answer_id"], r["iphone"], r["tag"], r["choice"], r["via"],
+             r["ha_user_id"], r["nonce_sha256"]) for r in ha_answers(ctx)] == [
+        ("accepted", "ha", answer_id, ctx.cfg.ha.iphone, chat["tag"], "reply", "iphone", "devuser",
+         nonces.hash_of(nonce))]
+    (sent,) = ctx.db.execute("SELECT device_id, message_id, op, state FROM conductor_sends").fetchall()
+    assert tuple(sent) == ("ha", answer_id, "message", "sent")
+    ha_step(ctx)
+    assert len(posts) == 1                                                  # sent: no line
+    assert answers_row(ctx, answer_id)["payload"]["lined"] == "none"
+    # a reply closes nothing: the chat is still in the stream, and its card's Done for now still works
+    assert get_item(ctx.db, chat["id"])["stream"] == "blocking"
+    assert [r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces WHERE kind = 'done'")] == ["unused"]
+    assert nonce_states(ctx) == ["unused", "used"]
+    for _ in range(3):
+        ha_step(ctx, 60)
+    assert len(posts) == 1
+    with txn(ctx.db):
+        put_item(ctx.db, close(get_item(ctx.db, chat["id"]), "done_for_now", "done_for_now", ctx.clock.now(),
+                               ctx.cfg.tz), ctx.clock.now(), ctx.tag_key)
+    ha_step(ctx)
+    assert len(posts) == 1                                                  # closed by its own reply: nothing more
+    assert nonce_states(ctx) == ["used", "void"]
+    assert nonce not in "\n".join(ctx.db.iterdump())                        # the nonce itself is kept nowhere
+
+
+def test_a_reply_by_the_discussion_route_submits_app_ha_as_its_event(tmp_path):
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
+    submitted = submitting(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"])
+    answer_id = run(go())
+    assert submitted == [{"discussion_id": DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}"}]
+    message = stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))
+    assert (message["from"], message["via"], message["device_id"], message["binding"], message["text"]) == (
+        "john", "ha", None, DISC, REPLY)
+    assert delivered(ctx, answer_id) == ("saved", "Saved")
+    row = answers_row(ctx, answer_id)
+    assert (row["state"], row["payload"]["route"], row["payload"]["via"]) == ("saved", "discussion", "iphone")
+    assert [(r["device_id"], r["message_id"], r["status"]) for r in records(ctx, "discussion-call")] == [
+        ("ha", answer_id, "calling"), ("ha", answer_id, "saved")]
+    assert discussion._SUBMITTING == set()
+
+
+def submitting(ctx):
+    """Make the context's runner R2 as a copy that saves every turn it is given, and return the list of what it was
+    given, each call's stdin decoded (C8.4)."""
+    submitted = []
+
+    async def r2(argv, *, stdin=None, timeout, env=None):
+        sent = json.loads(stdin)
+        submitted.append(sent)
+        saved = {"status": "saved", "reason": None, "state": "received", "event_id": sent["event_id"],
+                 "discussion_id": sent["discussion_id"]}
+        return await fake_runner({"discussion-submit": saved}, [])(argv, stdin=stdin, timeout=timeout, env=env)
+
+    ctx.run = r2
+    return submitted
+
+
+def not_sent(tmp_path, session, text, refusal, fault=None, line="Not sent"):
+    """A tap of the Reply button of a blocking chat of `session`, by the direct route, with `text`, after `fault`,
+    given the context, has been set: refused with `refusal`, its status and its code, and `notified` true; its
+    `line` under the tag, with no button; and nothing typed, stored or bound, and no token spent."""
+    ctx, posts, chat, buttons = chat_card(tmp_path, session)
+    calls = []
+    ctx.run = answering(calls)
+    if fault is not None:
+        fault(ctx)
+    assert get_item(ctx.db, chat["id"])["display_digest"] == chat["display_digest"]   # the card still shows the chat
+    levels = {device: bucket._level for device, bucket in ctx.switches._typed.items()}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, buttons["reply"]["id"], reply_text=text)) == (*refusal, True)
+            await ctx.notifier.step()
+    run(go())
+    assert [(p["tag"], p["body"], p["level"], p["buttons"]) for p in posts[1:]] == [(chat["tag"], line, "passive", [])]
+    assert calls == [] and ha._DISPATCHES == set()                          # nothing typed, and no task made
+    assert get_messages(ctx.db, chat["id"], None, 10)[0] == []
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
+    # a refused reply spends no token
+    assert {device: bucket._level for device, bucket in ctx.switches._typed.items()} == levels
+    assert [(r["verdict"], r["answer_id"], r["choice"]) for r in ha_answers(ctx)] == [(refusal[1], None, "reply")]
+    assert nonce_states(ctx) == ["used", "void"]                            # spent at H5; Done's gone with the line
+
+
+@pytest.mark.parametrize("text, code", [(None, "empty_text"), ("  ", "empty_text"), ("x" * 4001, "text_too_long"),
+                                        ("/clear", "confirm_command"), ("!ls", "confirm_command")])
+def test_a_reply_the_app_would_have_to_confirm_is_never_sent_from_a_notification(tmp_path, text, code):
+    not_sent(tmp_path, ARES, text, (422, code))
+
+
+@pytest.mark.parametrize("text, code", [("dev-4 A", "use_answer_bar"), ("pause", "confirm_control")])
+def test_a_reply_in_a_stewards_grammar_is_never_sent_from_a_notification(tmp_path, text, code):
+    not_sent(tmp_path, NIX, text, (422, code))                              # the steward's own session's chat
+
+
+# Beyond the brief: the Watch's via in the turn's event and its source key; the chat's other checks, each with its
+# line, the iPhone's rate last; an item that is no chat; and a route's failure, which leaves the message to the
+# settles that every message left `sending` has.
+
+def test_a_reply_from_the_watch_is_stored_and_submitted_under_its_via(tmp_path):
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
+    submitted = submitting(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"], source_device_id="dev-watch")
+    answer_id = run(go())
+    assert [turn["event_id"] for turn in submitted] == [f"app:ha:watch:{answer_id}"]
+    message = stored_message(ctx.db, turn_key(f"app:ha:watch:{answer_id}"))   # the one copy, under its turn's key
+    assert (message["via"], message["device_id"], message["delivery"]["state"]) == ("ha", None, "saved")
+    assert event_of(ctx.db, message) == f"app:ha:watch:{answer_id}"         # read again from what its row keeps
+    assert len(get_messages(ctx.db, chat["id"], None, 10)[0]) == 1
+    assert answers_row(ctx, answer_id)["payload"]["via"] == "watch"
+    assert [r["via"] for r in ha_answers(ctx)] == ["watch"]
+
+
+def _paused(ctx):
+    ctx.switches.pause_path("conductor", "router_drift", ctx.clock.now())
+
+
+def _host_down(ctx):
+    ctx.catalog.set_hosts({"hera": HostState(False, ctx.clock.now() - 600, None)})
+
+
+def _rate_spent(ctx):
+    for _ in range(limits.TYPED_BURST):
+        ctx.switches.take_typed(ctx.cfg.ha.iphone, False, ctx.clock.now())
+
+
+def _done_held(ctx):
+    """Done for now from the app on the iPhone, held: the chat `held`, out of the stream, its pending write the
+    hold, whose device the refusal names as its winner."""
+    with txn(ctx.db):
+        chat = get_item(ctx.db, f"chat:{ARES}")
+        ctx.holds.place(ctx.cfg.ha.iphone, "done", chat["id"], 5000, ctx.clock.now(), request_sig=None)
+        put_item(ctx.db, writes._held_by_write(chat), ctx.clock.now(), ctx.tag_key)
+
+
+@pytest.mark.parametrize("fault, refusal, line", [
+    (_paused, (503, "router_drift"), "Not sent: answers paused on hera"),
+    (_done_held, (409, "already_answered"), "Not sent: already answered on iPhone"),   # the winner's line (C11.5)
+    (_host_down, (503, "host_unreachable"), "Not sent"), (_rate_spent, (429, "device_rate"), "Not sent")])
+def test_each_refusal_of_a_replys_checks_is_notified_true_with_its_line(tmp_path, fault, refusal, line):
+    not_sent(tmp_path, ARES, REPLY, refusal, fault, line)
+
+
+def test_a_reply_nonce_for_an_item_that_is_no_chat_is_not_found(tmp_path):
+    ctx, posts = carded(tmp_path)
+    item, body = card(ctx)
+    nonce = ctx.db.execute("SELECT * FROM ha_nonces WHERE item_id = ? LIMIT 1", (item["id"],)).fetchone()
+    with pytest.raises(GatewayError) as refused:
+        run(ha.KINDS["reply"](ctx, item, nonce, {"via": "iphone", "reply_text": REPLY, "user_id": "devuser"}))
+    assert refused.value.code == "not_found"
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
+    assert ctx.db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+
+
+def test_a_routes_failure_is_logged_by_its_class_and_the_reply_is_left_to_the_settles(tmp_path, monkeypatch, caplog):
+    ctx, posts, chat, buttons = chat_card(tmp_path)
+
+    async def failing(ctx, chat, message):
+        raise ConnectionError(f"lost while sending {message['text']}")
+
+    monkeypatch.setitem(chats._ROUTES, "conductor", failing)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"])
+    with caplog.at_level("INFO", logger="agent_inbox"):
+        answer_id = run(go())
+    lines = [json.loads(record.getMessage()) for record in caplog.records
+             if '"ha.dispatch_failed"' in record.getMessage()]
+    assert [{key: line[key] for key in line if key != "at"} for line in lines] == [
+        {"event": "ha.dispatch_failed", "target": chat["id"], "answer": answer_id, "error": "connectionerror"}]
+    assert REPLY not in caplog.text                                         # nothing of what John wrote is logged
+    assert delivered(ctx, answer_id) == ("sending", "Sending") and answers_row(ctx, answer_id)["state"] == "accepted"
+    ha_step(ctx)
+    assert len(posts) == 1 and "lined" not in answers_row(ctx, answer_id)["payload"]   # no outcome yet
+    run(server._settle_messages(ctx, ctx.clock.now()))                      # as the next start finds it: never sent
+    assert delivered(ctx, answer_id) == ("refused", "Not sent") and answers_row(ctx, answer_id)["state"] == "refused"
+    ha_step(ctx)
+    assert [(p["tag"], p["body"], p["level"], p["buttons"]) for p in posts[1:]] == [
+        (chat["tag"], "Not sent", "passive", [])]
+    assert answers_row(ctx, answer_id)["payload"]["lined"] == "delivery"

@@ -17,8 +17,8 @@ comes from, and its checks run in C7.3's order, the first failure its refusal:
   `nonce_expired`;
 - H6, the binding: the item's display digest is still the one the nonce was issued for, `item_changed`, which counts
   nothing toward the breaker, being a race with the gateway's own voiding and no sign of a forged answer;
-- then the checks of the nonce's kind and its acceptance (`KINDS`): this module's own are `answer`, an option of a
-  poll or a yes/no, and `read`, Mark read, and `done`, Done for now.
+- then the checks of the nonce's kind and its acceptance (`KINDS`): `answer`, an option of a poll or a yes/no;
+  `reply`, John's text for the item's chat; `read`, Mark read; and `done`, Done for now.
 
 Every refusal carries `notified` beside its error: false before H5, where nothing was consumed and nothing is sent;
 true from H5 on, where the nonce is spent whatever follows and the gateway itself queues the refusal's line under
@@ -40,6 +40,12 @@ module's (`_dispatch`) then gives it C11.2's `Sending {key}` and hands it to its
 the conductor route for a steward's question, as the applier of an app's answer does once its hold has fallen due
 (`writes._apply_answer`). No nonce is voided at the acceptance: `sending` is no close (C7.9), so a tap of another
 button meanwhile names the winner, and the item's nonces go when it closes or a line goes out under its tag.
+
+A reply (`_reply`) takes the checks of a message to the item's chat (C3.4), with no `as_command` and no `confirm`,
+which a notification can give neither, and the iPhone's rate last. Accepted, it is John's message in the chat, `via`
+`ha` with no device, its `message_id` the `answer_id`, `sending` at once, and a task of this module's (`_carry`)
+hands it to the chat's route, R2's submit or the direct route, as the applier of an app's message does once its hold
+has fallen due (`chats._apply_message`). A reply closes nothing either, and voids no nonce.
 """
 import asyncio
 import copy
@@ -57,13 +63,15 @@ from agent_inbox.api.app import json_body, json_response, listener_of
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
+from agent_inbox.executors.discussion import SENDING_LINE, delivery, ha_event, turn_key
 from agent_inbox.ids import new_uuid
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.logrule import log_event
+from agent_inbox.model import blank_message
 from agent_inbox.notify import nonces
 from agent_inbox.notify.policy import NO_LINE
 from agent_inbox.receipts import HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
-from agent_inbox.store import get_item, put_item, txn
+from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import GatewayError
 
 SECRET_HEADER = "X-Agent-Inbox-Secret"  # C7.3: the header that carries Home Assistant's secret
@@ -83,8 +91,8 @@ _PAUSED = ("writes_disabled", "breaker_tripped", "router_drift")  # C7.3: writes
 # read and the call. A kind with no entry is refused `not_answerable`.
 KINDS: dict[str, Callable[[Context, dict, sqlite3.Row, dict], Awaitable[str]]] = {}
 
-# The tasks that carry accepted answers to their owners (`_dispatch`), each kept from its start until it ends, so that
-# none is collected while it is at work.
+# The tasks that carry accepted answers to their owners (`_dispatch`) and accepted replies to their chats' routes
+# (`_carry`), each kept from its start until it ends, so that none is collected while it is at work.
 _DISPATCHES: set[asyncio.Task] = set()
 
 
@@ -440,6 +448,73 @@ def _not_sent(ctx: Context, item: dict | None, answer_id: str, now: float) -> No
         record_receipt(ctx.db, HA_DEVICE, answer_id, receipt)
 
 
+# A reply (C7.3's `reply`).
+
+async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> str:
+    """A tap of Reply with John's text, `reply_text`: the checks of a message to the item's chat (C3.4) without
+    idempotency, in C7.3's order, and then its acceptance. Nothing is awaited, so that the checks and the write see
+    one state of the store.
+
+    The item is read as the chat it is (`chats._chat`), None for an item that is no chat; then the switches, the kill
+    switch, the breaker and the pause of the chat's path (`chats._check_switches`); the chat and the text, as the
+    app's message takes them (`chats._check_chat`), with `as_command` false and `confirm` null, which a notification
+    can give neither, and no text read as empty: `not_found` for no chat, `already_answered` for one held or being
+    sent and while a held Chat on an item of its session is under way, `needs_pane` for one with no text path,
+    `host_unreachable` on the direct route, `empty_text`, `text_too_long`, `confirm_command` for a line that a
+    composer takes as a command, and to a steward `use_answer_bar` and `confirm_control`, so that what the app would
+    have John confirm is never sent from a notification; and last the rate of the iPhone, whose buckets the pseudo
+    device spends (C7.7), so that a refused tap spends no token.
+
+    Accepted, in one transaction (C7.3, C7.7): John's message, `from` `john`, `via` `ha` with no device, its
+    `message_id` the new `answer_id` and its text as it will be typed, bound to the chat's discussion, where it goes
+    (C1.2), and `sending` from the start, since nothing holds it, stored under the source key of its turn,
+    `turn:app:ha:<via>:<answer_id>`, so that the engine's reading of the turn takes it over, its event withheld for
+    a Positron chat (C1.6); its row of `answers` under the pseudo device (`writes.bind_write`), op `message` on the
+    chat, bound to the nonce, with no hold and no signature, its receipt `accepted`, and in its payload the route
+    that carries it, the via, by which its turn's event is read again (`discussion.event_of`), the nonce's hash and
+    the user id; and the accepted `ha-answer` record. No nonce is voided, and the chat stays where it is: a reply
+    closes nothing (C7.9). The event streams are told, and the message is handed to a task of its own (`_carry`),
+    kept in `_DISPATCHES` until it ends."""
+    db, now = ctx.db, ctx.clock.now()
+    chat = chats._chat(ctx, item["id"])
+    chats._check_switches(ctx, chat, now)
+    text = chats._check_chat(ctx, chat, {"text": given["reply_text"] or "", "as_command": False, "confirm": None}, now)
+    ctx.switches.take_typed(ctx.cfg.ha.iphone, False, now)
+    answer_id, via, chat_id, route = new_uuid(), given["via"], chat["id"], chat["chat"]["route"]
+    message = blank_message(chat_id, answer_id, "john", ts(now))
+    message.update(via="ha", text=text, binding=chat["chat"]["binding"], delivery=delivery("sending", SENDING_LINE))
+    payload = {"route": route, "via": via, "nonce_sha256": nonce["hash"], "ha_user_id": given["user_id"]}
+    with txn(db):
+        message = put_message(db, message, now, turn_key(ha_event(via, answer_id)), chat["positron"])
+        writes.bind_write(db, HA_DEVICE, answer_id, "message", chat_id,
+                          writes.binding_sha256(HA_DEVICE, chat_id, nonce["choice"], nonce["hash"]), None,
+                          new_receipt("accepted", None, None, now), payload, None, now)
+        _record_taken(ctx, nonce, given, answer_id, now)
+    ctx.bus.notify()
+    task = asyncio.get_running_loop().create_task(_carry(ctx, route, chat, message))
+    _DISPATCHES.add(task)
+    task.add_done_callback(_DISPATCHES.discard)
+    return answer_id
+
+
+async def _carry(ctx: Context, route: str, chat: dict, message: dict) -> None:
+    """The task of an accepted reply: John's `message`, `sending` as its acceptance stored it, carried into `chat` by
+    the executor of `route`, the route it was accepted for (`chats._ROUTES`), R2's submit or agent-deck's send, which
+    writes the outcome on the message and on its row of `answers`. An executor's failure is logged as
+    `ha.dispatch_failed` by its error's class alone, since what it says may quote a session or John's text; the
+    message, left `sending`, is then settled as one whose executor was cut off is, by the engine's tick for the
+    discussion route (`discussion.settle_left`) and by the next start (`server._settle_messages`). The event streams
+    are woken when the task ends."""
+    try:
+        await chats._ROUTES[route](ctx, chat, message)
+    except Exception as error:
+        log_event("ha.dispatch_failed", target=chat["id"], answer=message["message_id"],
+                  error=type(error).__name__.lower())
+    finally:
+        ctx.bus.notify()
+
+
 KINDS["answer"] = _answer_option
+KINDS["reply"] = _reply
 KINDS["read"] = _read
 KINDS["done"] = _done
