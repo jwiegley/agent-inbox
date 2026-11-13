@@ -72,7 +72,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.readers.scanstate import Page, StateView, host_of
+from agent_inbox.readers.scanstate import Page, PassResult, StateView, host_of, location_clean
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_q_line
 from agent_inbox.receipts import record_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
@@ -86,12 +86,16 @@ from agent_inbox.shape.steward import shape_steward_question, steward_line_and_d
 from agent_inbox.sources import Snapshot, Sources
 from agent_inbox.store import (get_item, head_seq, holds_message, items_by_ids, meta_get, meta_set, newest_message,
                                open_items, put_item, put_message, txn)
-from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, asked_again, asked_sessions, is_open,
-                                    send_in_flight)
+from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, _as_served, asked_again, asked_sessions,
+                                    is_open, send_in_flight)
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
 FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imported what was open (§12.11)
 FIRST_START_ROWS = "first_start_rows"  # meta's key: what the first start read of the router's rows (`_rows_read`)
+# meta's key: for each location, when the newest pass began that read it cleanly and found no question there
+# (`_clean_passes`), which ends the window in which a page is the reply that the direct route has just matched
+# (`_asks_again`; N1 of Task 6's second re-review)
+CLEAN_PASSES = "prose_clean_passes"
 HELD_READ_RETRY_S = 60.0  # a transcript read that came back held, which joins nothing, is made again this long after
 FIRST_START_WAIT_S = 60.0  # the first start ends this long after its first tick, its stores read or not (Task 25c)
 _READS = ("pending", "completed")  # `thread_transcript.py`'s outcomes of a `question` read that read the transcript
@@ -682,8 +686,11 @@ class Engine(Withdrawal):
         discussions bind it (`_bound`). A prose question whose session the catalog or the scanner's record names is
         no `page:` item but a message of that session's chat (`_fold_prose`, CC-9); and a page whose key its chat
         holds already (`_folded`) stays the chat's whatever form its session's substate would now give it, so that a
-        folded question never becomes a menu's `page:` item beside its chat (M11, Task 6's review)."""
-        for page in snap.state.pass_result.pages:
+        folded question never becomes a menu's `page:` item beside its chat (M11, Task 6's review). The pass's pages
+        are read against the clean passes before it (`_clean_passes`), and then the pass is noted among them."""
+        p = snap.state.pass_result
+        clean = _clean_passes(self.ctx.db)
+        for page in p.pages:
             try:
                 if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
                     continue
@@ -695,7 +702,7 @@ class Engine(Withdrawal):
                 named = session.id if session is not None else recorded_session(page)
                 folded = named is not None and _folded(self.ctx.db, page, named)
                 if folded or (named is not None and form_of(page, session, kept) == "prose"):
-                    self._fold_prose(page, named, session, stored, snap.now, folded=folded)
+                    self._fold_prose(page, named, session, stored, snap.now, folded=folded, clean=clean)
                     continue
                 item = shape_page(page, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                                   first_seen=snap.now if stored is None else parse_ts(stored["since"]), form=kept,
@@ -703,9 +710,14 @@ class Engine(Withdrawal):
                 self._store(merge(stored, item), stored, snap.now)
             except Exception as error:
                 log_event("shape.failed", item=page.item_id, error=type(error).__name__.lower())
+        try:
+            with txn(self.ctx.db):
+                meta_set(self.ctx.db, CLEAN_PASSES, json.dumps(_noted_clean(clean, p), separators=(",", ":")))
+        except sqlite3.Error as error:
+            log_event("shape.failed", item=CLEAN_PASSES, error=type(error).__name__.lower())
 
     def _fold_prose(self, page: Page, session_id: str, session: Session | None, stored: dict | None,
-                    now: float, *, folded: bool) -> None:
+                    now: float, *, folded: bool, clean: dict[str, float]) -> None:
         """A prose question of the session `session_id` folded into its chat, `chat:<session_id>` (§4.3 row 10, CC-9):
         the agent's message of the page (`pages.prose_message`), stored once for each page key, so that a pass that
         pages the question again, and a restart, add nothing, and with it the chat, John's turn, its newest agent
@@ -718,10 +730,11 @@ class Engine(Withdrawal):
 
         Two cases add no message (Task 6's review). A page paged while a send of the gateway's to the session is
         `sending` or `sent` (`withdrawal.send_in_flight`) waits for a later pass: it is most likely the reply that the
-        send awaits, which the direct route stores itself. And a page that asks again what the reply the direct route
-        has just matched asks, not yet paged (`_asks_again`), is that reply: the chat takes only its location, kind and
-        key, so that rule 3 holds while it is unanswered, and stays where it is. Any other page whose ask repeats an
-        older one, a session's "Shall I proceed?" after each step, is a new question (N1 of Task 6's re-review)."""
+        send awaits, which the direct route stores itself. And a page of the reply that the direct route has just
+        matched, not yet paged and still in its window (`_asks_again`, `clean` the clean passes before this one), is
+        that reply: the chat takes only its location, kind and key, so that rule 3 holds while it is unanswered, and
+        comes back when it was parked, since its session asks John something. Any other page whose ask repeats an
+        older one, a session's "Shall I proceed?" after each step, is a new question (N1 of Task 6's re-reviews)."""
         chat_id = f"chat:{session_id}"
         source_key, message = prose_message(page, chat_id, now if stored is None else parse_ts(stored["since"]))
         db = self.ctx.db
@@ -739,7 +752,7 @@ class Engine(Withdrawal):
                     if session is None:  # the scanner's record names the session, and the location its title
                         made["asker"]["title"] = location.partition("/")[2] or None
                     chat = empty(made, now)
-                if _asks_again(chat, newest_message(db, chat_id, "agent"), message["text"]):
+                if _asks_again(chat, newest_message(db, chat_id, "agent"), message["text"], clean.get(location)):
                     self._store(_asking_at(chat, location, page.key), before, now)
                 else:
                     written = self._store(_with_prose(chat, message, location, page.key), before, now)
@@ -892,27 +905,62 @@ def _letters(text: str) -> str:
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
-def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str) -> bool:
+def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at: float | None) -> bool:
     """Whether a prose question's page, `text` as the pane showed it, is the reply of the direct route that `chat` has
-    just taken (Task 6's review: a reply that ends in a question, which the scanner then pages): the chat's newest agent
-    message, `newest` (`store.newest_message`), is a reply to a send (`REPLY_KEY`), the chat is open and no page has
-    yet taken its kind (the conductor executor's `_with_reply` clears it, `_asking_at` sets it), and the reply's ask's
-    letters and digits stand among the page's (`_letters`), since the pane wraps the message and renders its markdown.
-    An older ask, answered in the pane or still the chat's question, is never such a reply, so that a session's new
-    question that repeats it is a message of its own (N1 of Task 6's re-review)."""
-    if newest is None or chat["state"] in _BROUGHT_BACK or chat["native"].get("kind") is not None:
+    just taken (Task 6's review: a reply that ends in a question, which the scanner then pages). Each of these holds:
+    - the chat's newest agent message, `newest` (`store.newest_message`), is a reply to a send (`REPLY_KEY`), and no
+      page has yet taken the chat's kind (the conductor executor's `_with_reply` clears it, `_asking_at` sets it);
+    - the reply's window is open: no pass begun after the reply has read the page's location cleanly and found no
+      question there, `clean_at` being when the newest such pass began (`_clean_passes`), None for none. Such a pass
+      shows that the reply's question left the pane, answered there, so that a page after it is a new question;
+    - the page is a part of the reply: its letters and digits stand among the reply's (`_letters`), since the pane
+      wraps the message and renders its markdown, and the scanner pages the question's paragraph alone.
+    So a session's new question that repeats an older ask, "Shall I proceed?" after each step, is a message of its
+    own, whether that ask was paged and answered in the pane, or answered there before any pass paged it (N1 of Task
+    6's re-reviews)."""
+    if newest is None or chat["native"].get("kind") is not None:
         return False
     source_key, message = newest
-    letters = _letters(message.get("ask") or "")
-    return source_key.startswith(REPLY_KEY) and bool(letters) and letters in _letters(text)
+    if not source_key.startswith(REPLY_KEY) or (clean_at is not None and clean_at > parse_ts(message["at"])):
+        return False
+    letters = _letters(text)
+    return bool(letters) and letters in _letters(message["text"] or "")
 
 
 def _asking_at(chat: dict, location: str, key: str) -> dict:
     """`chat`, as a copy, whose newest agent message the scanner paged as a prose question at `location` under the
     page key `key` (`_asks_again`): the location, the kind `question` and the key in `native`, for withdrawal's rule 3
-    and for `_folded`; nothing else changes, since the message is the one the chat holds already."""
+    and for `_folded`, and back in its run when it was done for now or answered in the pane (§7.3), since a reply to
+    an op not John's own joins such a chat without bringing it back (`executors.conductor._with_reply`), and its
+    session now asks John something (minor 1 of Task 6's second re-review); no message is stored, since the message
+    is the one the chat holds already."""
     out = copy.deepcopy(chat)
     out["native"].update(location=location, kind="question", dedupe_key=key)
+    return reopen(out) if out["state"] in _BROUGHT_BACK else out
+
+
+def _clean_passes(db: sqlite3.Connection) -> dict[str, float]:
+    """meta's `CLEAN_PASSES`: for each location, as an item's `native.location` holds it, sanitized, when the newest
+    pass began that read it cleanly and found no question there (`_noted_clean`); empty when meta has none, or holds
+    something else."""
+    try:
+        value = json.loads(meta_get(db, CLEAN_PASSES) or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    return {where: at for where, at in value.items() if isinstance(at, (int, float)) and not isinstance(at, bool)}
+
+
+def _noted_clean(clean: dict[str, float], p: PassResult) -> dict[str, float]:
+    """`clean` (`_clean_passes`) with the pass `p`: each location it monitored, read cleanly (`location_clean`) and with
+    no question there, at `p.started_at`. Any other location keeps the time it had for the chats' 30 days
+    (`RETENTION_S`), counted back from the pass, and then goes."""
+    served = _as_served(p)
+    out = {where: at for where, at in clean.items() if at >= p.started_at - RETENTION_S}
+    for where in map(sanitize, p.session_ids):
+        if location_clean(served, where) and where not in served.question_locations:
+            out[where] = max(p.started_at, out.get(where, p.started_at))
     return out
 
 

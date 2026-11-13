@@ -1656,10 +1656,13 @@ class ProseFleet:
                            hosts={"hera": HostState(True, 0.0, self.now)},
                            state=StateView(self.minute, parse_pass(raw, PROSE_TZ), {}, {}), state_changed=True)
 
-    def tick(self, questions):
-        self.minute += 1
+    def tick(self, questions, *, new_pass=True):
+        """A tick a minute after the last, over a new pass, or, not `new_pass`, over the pass the last tick read."""
+        if new_pass:
+            self.minute += 1
         self.now += 60
         self.engine.sources = self.sources(questions)
+        self.engine.sources.state_changed = new_pass
         run(self.engine.tick())
 
     def restart(self):
@@ -1805,7 +1808,9 @@ def test_a_reply_that_asks_again_is_its_questions_one_message(tmp_path):
     fleet = ProseFleet(tmp_path)
     fleet.tick([PROSE_PAGE])
     johns_answer_sent(fleet, {"outcome": "completed", "content": REPLY_TEXT})
-    fleet.tick([])  # the reply matched
+    # The reply matched by a tick that reads no new pass: this fleet's passes begin after their ticks, and a clean pass
+    # begun after the reply would end its window (N1 of Task 6's second re-review), which a pass that pages it does not.
+    fleet.tick([PROSE_PAGE], new_pass=False)
     fleet.tick([REPLY_PAGE])  # and paged by the scanner
     reply_page = prose_page_of(fleet, REPLY_PAGE)
     chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
