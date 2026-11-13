@@ -198,13 +198,29 @@ def test_the_onscreen_read_answers_while_a_read_still_runs(tmp_path, monkeypatch
             for _ in range(3):                                                      # three asks, one read
                 body = await (await get(ctx, c, d, "/v1/sessions", f"ids={ANDORIA}")).json()
                 assert body["sessions"] == [{"id": ANDORIA, "said": None, "said_at": None, "doing": None, "as_of": None}]
+                ctx.clock.advance(60)                              # each past the floor: it is the read in flight that says no
             assert len(calls) == 1
             detail = await (await get(ctx, c, d, f"/v1/sessions/{ANDORIA}")).json()   # and the detail waits no longer
             assert (detail["said"], detail["last_response"], detail["as_of"]) == (None, None, None) and len(calls) == 1
             release.set(); await until(lambda: ctx.fleet.said.in_flight() == 0, timeout=60)
-            body = await (await get(ctx, c, d, "/v1/sessions", f"ids={ANDORIA}")).json()
-            assert body["sessions"][0]["said"] == SAID and len(calls) == 1
+            body = await (await get(ctx, c, d, "/v1/sessions", f"ids={ANDORIA}")).json()   # due again by now: read by its version
+            assert body["sessions"][0]["said"] == SAID and len(calls) == 2 and calls[1][6:8] == ["--if-version", "v"]
     run(go())
+
+def test_a_response_is_sanitized_when_it_is_read_and_not_again_at_each_serve(tmp_path, monkeypatch):   # M4 and M15 of the review
+    cleaned = []; clean = said.sanitize
+    monkeypatch.setattr(said, "sanitize", lambda text: cleaned.append(text) or clean(text))
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); calls = []
+    ctx.run = fake_runner({OUT: {"content": f"Pins {TOKEN}\nmore", "content_version": "v1"}}, calls)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for _ in range(3):
+                listed = await (await get(ctx, c, d, "/v1/sessions", f"ids={ARES}")).json()
+                assert listed["sessions"][0]["said"] == f"Pins {MASKED}"; ctx.clock.advance(2)
+            body = await (await get(ctx, c, d, f"/v1/sessions/{ARES}")).json()
+            assert (body["said"], body["last_response"]["text"]) == (f"Pins {MASKED}", f"Pins {MASKED}\nmore")
+    run(go())
+    assert len(calls) == 1 and cleaned == [f"Pins {TOKEN}\nmore"]                 # one read, sanitized once, served four times
 
 def test_the_detail_reads_again_at_ten_seconds_and_the_onscreen_read_at_sixty(tmp_path):   # CC-54, CC-53
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); calls = []

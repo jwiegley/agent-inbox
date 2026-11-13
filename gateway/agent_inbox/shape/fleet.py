@@ -19,7 +19,8 @@ The status word is C3.8's table, walked from its top (`word_of`): the first row 
 session wrote. The table's order is the words' precedence (ruling 1 of phase 2B).
 
 The said line and the last response (C3.7) are a session's own words, so each is stripped of its escape sequences
-and sanitized before it is cut to its cap of CC-24 (`said_line`, `response_block`)."""
+and sanitized before it is cut to its cap of CC-24: once, by the said read, which keeps them as they are served
+(`readers.said.kept_of`, its caps there). `response_block` gives the block of what it kept."""
 import re
 from dataclasses import dataclass
 
@@ -27,12 +28,10 @@ from agent_inbox.clock import ts, utc_hhmm
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.said import Said
 from agent_inbox.readers.scanstate import StateView
-from agent_inbox.sanitize import cut, cut_bytes, sanitize, strip_ansi
+from agent_inbox.sanitize import cut, sanitize
 from agent_inbox.vocab import DOING, FLEET_REASONS, line
 
 DETAIL_MOST = 200  # CC-24: the most characters of a `substate_detail` that is served
-SAID_MOST = 200  # of a said line
-RESPONSE_MOST = 64 * 1024  # and the most bytes of UTF-8 of a last response
 
 # A background-work row with a detail and no `background_work` is read by the detail's first words, as agent-deck's
 # Summary begins: the kind, or a footer counter's "N shell(s)" or "N watching", as a whole word, so that
@@ -240,24 +239,12 @@ def limit_at(state: StateView | None, where: str | None, now: float) -> float | 
     return min((at for at in state.limit_jobs.get(where, ()) if at >= now), default=None)
 
 
-def said_line(content: str | None) -> str | None:
-    """C3.7's `said` of a last response as agent-deck gave it: the first line holding more than white space of the
-    text with its escape sequences removed and sanitized, its ends trimmed, cut at SAID_MOST; None when the session
-    has no last response, or no line of it holds more."""
-    if content is None:
-        return None
-    for line in sanitize(strip_ansi(content)).split("\n"):
-        if line.strip():
-            return cut(line.strip(), SAID_MOST)
-    return None
-
-
 def response_block(said: Said | None) -> dict | None:
-    """C3.7's `last_response` of what the said read kept: its text with its escape sequences removed and sanitized,
-    cut at the last line end within RESPONSE_MOST bytes (`sanitize.cut_bytes`) with `truncated` saying whether it was,
-    as Markdown, and `at` its time as C0.3's, None when agent-deck gave none. None when nothing was read, or the
-    session has no last response."""
-    if said is None or said.content is None:
+    """C3.7's `last_response` of what the said read kept: its text as that read made it, with its escape sequences
+    removed, sanitized and cut at the last line end within 64 KiB (`readers.said.kept_of`), `truncated` saying
+    whether it was cut, as Markdown, and `at` its time as C0.3's, None when agent-deck gave none. None when nothing
+    was read, or the session has no last response."""
+    if said is None or said.text is None:
         return None
-    text, truncated = cut_bytes(sanitize(strip_ansi(said.content)), RESPONSE_MOST)
-    return {"text": text, "format": "markdown", "at": None if said.at is None else ts(said.at), "truncated": truncated}
+    return {"text": said.text, "format": "markdown", "at": None if said.at is None else ts(said.at),
+            "truncated": said.truncated}

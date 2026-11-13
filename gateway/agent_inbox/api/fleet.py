@@ -11,11 +11,11 @@ mail reader last read, and runs no program for it.
 The session reads alone start the said read (`readers.said`), so that only a session someone looks at is read: each
 names the sessions it serves to it, which reads those that are due and waits at most `said.WAIT_S` for them, and then
 serves what its cache holds, with the doing line of each session's row. They serve a Positron session's words whole,
-as any other's: they are two of C1.6's six calls. What a session said is stripped of its escape sequences and
-sanitized as it is served (`shape.fleet`), off the event loop, since a last response may be long. Each read checks
-its request's form, then, the detail, that its session is listed, and only then spends the device's budget, the
-on-screen read's or the details' (`limits.ReadPacer`; C3.2's fourth and fifth), so that a refusal spends nothing and
-runs nothing.
+as any other's: they are two of C1.6's six calls. What a session said is stripped of its escape sequences,
+sanitized and cut once, when it is read (`readers.said.kept_of`), and served as the said read's cache holds it. Each
+read checks its request's form, then, the detail, that its session is listed, and only then spends the device's
+budget, the on-screen read's or the details' (`limits.ReadPacer`; C3.2's fourth and fifth), so that a refusal spends
+nothing and runs nothing.
 
 The steward's detail starts no said read and runs no program: it serves the steward's files as the collector holds
 them, sanitized (`FleetCollector.steward_detail`), a Positron steward's whole, as its title is (C1.6). It checks its
@@ -24,8 +24,6 @@ that is DIGEST.md read, so that a refusal reads no file of the steward's.
 
 None of the four writes or records anything, and none logs anything of its own: the said read logs each read by its
 session's id, its host and a code (SEC-11)."""
-import asyncio
-
 from aiohttp import web
 
 from agent_inbox.api.app import DEVICE, json_response
@@ -35,7 +33,7 @@ from agent_inbox.ids import SESSION_ID
 from agent_inbox.limits import ReadPacer
 from agent_inbox.readers import said
 from agent_inbox.readers.catalog import Session
-from agent_inbox.shape.fleet import doing_line, response_block, said_line
+from agent_inbox.shape.fleet import doing_line, response_block
 from agent_inbox.vocab import GatewayError
 
 IDS_MOST = 50  # CC-24: the ids of one `GET /v1/sessions?ids=`
@@ -66,9 +64,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         shown = [listed[one] for one in dict.fromkeys(wanted) if one in listed and not listed[one].archived]
         await ctx.fleet.said.ensure(shown, fresh_s=said.FLOOR_S, wait_s=said.WAIT_S)
         at = ts(ctx.clock.now())
-        kept = [(session, ctx.fleet.said.get(session.id)) for session in shown]
-        rows = await asyncio.to_thread(
-            lambda: [{"id": session.id, **_onscreen_values(session, entry)} for session, entry in kept])
+        rows = [{"id": session.id, **_onscreen_values(session, ctx.fleet.said.get(session.id))} for session in shown]
         return json_response({"sessions": rows, "at": at})
 
     async def detail(request: web.Request) -> web.Response:
@@ -88,7 +84,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         pacer.take_detail_read(request[DEVICE]["device_id"], ctx.clock.now())
         await ctx.fleet.said.ensure([session], fresh_s=said.DETAIL_FRESH_S, wait_s=said.WAIT_S)
         at, kept = ts(ctx.clock.now()), ctx.fleet.said.get(session_id)
-        values, response = await asyncio.to_thread(lambda: (_onscreen_values(session, kept), response_block(kept)))
+        values, response = _onscreen_values(session, kept), response_block(kept)
         return json_response({"session": row, "said": values["said"], "said_at": values["said_at"],
                               "doing": values["doing"], "last_response": response, "as_of": values["as_of"], "at": at})
 
@@ -125,7 +121,7 @@ def _onscreen_values(session: Session, kept: said.Said | None) -> dict:
     """The on-screen read's four values for `session` (C3.7), `kept` what the said read holds of it: `said`, the
     said line of its last response, and `said_at`, that response's time, each None when it has none; `doing`, the
     doing line of its row (C11.9); and `as_of`, when the read that `said` comes from was made, None before one."""
-    return {"said": None if kept is None else said_line(kept.content),
+    return {"said": None if kept is None else kept.said,
             "said_at": None if kept is None or kept.at is None else ts(kept.at),
             "doing": doing_line(session),
             "as_of": None if kept is None else ts(kept.as_of)}

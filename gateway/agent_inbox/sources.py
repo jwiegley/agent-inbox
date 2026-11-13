@@ -11,6 +11,7 @@ sessions and the hosts are the catalog's, which keeps itself fresh (Task 13). Ev
 wrote it; the shapers sanitize it (§12.2 item 2).
 """
 import asyncio
+import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,7 @@ from typing import Protocol
 
 from agent_inbox.config import Config
 from agent_inbox.launch import data_dir, development_env
-from agent_inbox.readers.catalog import LIST_TIMEOUT_S, REMOTE_TIMEOUT_S, Catalog, HostState, Session
+from agent_inbox.readers.catalog import LIST_TIMEOUT_S, REMOTE_TIMEOUT_S, Catalog, HostState, Session, parse_time
 from agent_inbox.readers.discussions import Discussion, Turn, read_discussions
 from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_rows
 from agent_inbox.readers.run import RunResult, run_json
@@ -30,6 +31,9 @@ ROUTER_STORE = "discord-qna.sqlite3"
 DISCUSSION_STORE = "direct-threads.sqlite3"
 STATE_FILE = "state.json"
 ROUTER_WINDOW_S = 7 * 86400  # the router rows read by age; an older row is read only when an open item names it
+# A `content_version` as agent-deck gives one (`v1-<path hash>-<size>-<mtime ns>`): one word of these characters,
+# which begins with none that a flag begins with. It goes back to agent-deck on a command line, so no other is kept.
+VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+/=-]{0,127}")
 
 
 @dataclass(frozen=True)
@@ -118,31 +122,18 @@ class LiveSources:
         return await self._transcripts.question(identity, tool)
 
     async def last_response(self, session: Session) -> str | None:
-        """`agent-deck session output --json` for the session, with `--if-version` once a read has given a
-        `content_version`: while the transcript has not moved, agent-deck answers `{"unchanged": true}` from a stat
-        alone, logs no read, and the response kept from before stands. An `unchanged` answer that names another version
-        than the one kept says nothing of the kept response, which is dropped, so that the next call reads in full.
-        None when the call fails or gives no text."""
+        """The session's last response by `read_output`, asked after by the `content_version` of the response kept
+        once a read has given one: an `unchanged` answer gives the response kept, and one that does not confirm it
+        drops it, so that the next call reads in full. None when the call fails or gives no text."""
         known = self._responses.get(session.id)
-        result = await session_call(self._cfg, self._run, session,
-                                    ["session", "output", "--json", *(["--if-version", known[0]] if known else []),
-                                     session.id])
-        data = result.data
-        if result.code != 0 or not isinstance(data, dict):
-            return None
-        if data.get("unchanged") is True:
-            if known is not None and data.get("content_version") == known[0]:
-                return known[1]
+        got = await read_output(self._cfg, self._run, session, None if known is None else known[0])
+        if got.outcome == "unchanged":
+            return known[1]
+        if got.outcome == "read" and got.version is not None:
+            self._responses[session.id] = (got.version, got.content)
+        elif got.outcome != "failed":  # unconfirmed, or a response not parsed from one transcript file, with no version
             self._responses.pop(session.id, None)
-            return None
-        content, version = data.get("content"), data.get("content_version")
-        if not isinstance(content, str):
-            return None
-        if isinstance(version, str) and version:
-            self._responses[session.id] = (version, content)
-        else:  # a response not parsed from one transcript file carries no version to ask after
-            self._responses.pop(session.id, None)
-        return content
+        return got.content
 
     async def pane(self, session: Session) -> str | None:
         return await capture_pane(self._cfg, self._run, session)
@@ -170,6 +161,47 @@ async def capture_pane(cfg: Config, run: Callable[..., Awaitable[RunResult]], se
     result = await session_call(cfg, run, session, ["session", "output", "--pane", "--json", session.id])
     content = result.data.get("content") if result.code == 0 and isinstance(result.data, dict) else None
     return content if isinstance(content, str) else None
+
+
+@dataclass(frozen=True)
+class Output:
+    """One answer of `session output --json`, as `read_output` reads it."""
+    outcome: str  # `read`, `unchanged`, `unconfirmed` or `failed`
+    content: str | None = None  # the response, as agent-deck gave it, for `read`; "" when the session has none
+    version: str | None = None  # its `content_version` in VERSION's form, for `read`, and the one asked after, for
+    # `unchanged`; None when agent-deck named none, or one out of that form
+    timestamp: float | None = None  # its `timestamp`, Unix seconds (`catalog.parse_time`), for `read`; None for none
+
+
+async def read_output(cfg: Config, run: Callable[..., Awaitable[RunResult]], session: Session,
+                      known: str | None) -> Output:
+    """`agent-deck session output --json <id>` for the session, by `run`: its last response, as agent-deck parses it
+    from its transcript. The one reader of that call, for the engine (`LiveSources.last_response`) and for the said
+    read (`readers.said`). With `known`, the `content_version` of the response the caller keeps, the call is made with
+    `--if-version <known>`: while the transcript has not moved, agent-deck answers `{"unchanged": true}` from a stat
+    alone and logs no read. `known` is sent only in VERSION's form. The answer is one of four:
+
+    - `read`: exit 0 with a `content` that is text, with its version and its time;
+    - `unchanged`: exit 0 with `unchanged` true, naming `known`: the response the caller keeps stands;
+    - `unconfirmed`: exit 0 with `unchanged` true and any other version, or none, or with no `known` asked after: the
+      answer says nothing of the response kept, which the caller drops, so that its next call reads in full;
+    - `failed`: anything else, another exit, a timeout, a program not started, or JSON with neither: the caller
+      keeps what it had."""
+    known = known if known is not None and VERSION.fullmatch(known) else None
+    result = await session_call(cfg, run, session,
+                                ["session", "output", "--json", *(["--if-version", known] if known else []),
+                                 session.id])
+    data = result.data
+    if result.code != 0 or not isinstance(data, dict):
+        return Output("failed")
+    version = data.get("content_version")
+    version = version if isinstance(version, str) and VERSION.fullmatch(version) else None
+    if data.get("unchanged") is True:
+        return Output("unchanged", version=known) if known is not None and version == known else Output("unconfirmed")
+    content = data.get("content")
+    if not isinstance(content, str):
+        return Output("failed")
+    return Output("read", content, version, parse_time(data.get("timestamp")))
 
 
 async def session_call(cfg: Config, run: Callable[..., Awaitable[RunResult]], session: Session,

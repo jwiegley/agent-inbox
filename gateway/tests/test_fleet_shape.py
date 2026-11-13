@@ -5,10 +5,10 @@ import itertools
 import pytest
 from agent_inbox.clock import parse_ts
 from agent_inbox.readers.catalog import parse_session
-from agent_inbox.readers.said import Said
+from agent_inbox.readers.said import RESPONSE_MOST, SAID_MOST, Said, kept_of, said_line
 from agent_inbox.readers.scanstate import PassResult, StateView
-from agent_inbox.shape.fleet import (DETAIL_MOST, RESPONSE_MOST, SAID_MOST, Around, background_kind, busy, doing_line,
-                                     halted, limit_at, location, response_block, said_line, word_of)
+from agent_inbox.shape.fleet import (DETAIL_MOST, Around, background_kind, busy, doing_line, halted, limit_at, location,
+                                     response_block, word_of)
 from agent_inbox.vocab import FLEET_REASONS
 
 ARES = "0a1b2c3d-1794000000"
@@ -311,11 +311,15 @@ def test_a_sessions_location_and_its_limits_reset():
 def test_said_is_the_first_line_that_holds_more_than_white_space(content, line):
     assert said_line(content) == line
 
-def test_the_last_response_is_cut_at_a_line_end_within_64_kib():
+def test_the_last_response_is_what_the_said_read_kept_cut_at_a_line_end_within_64_kib():
     assert (SAID_MOST, RESPONSE_MOST) == (200, 65536)
-    assert response_block(None) is None and response_block(Said(None, None, None, 1.0)) is None
-    assert response_block(Said("\x1b[1mhi\x1b[0m\n| a |\n", "v", 1794519552.0, 1.0)) == {
+    read = lambda content, at=None: Said(*kept_of(content), "v", at, 1.0)      # what one read keeps of a response
+    assert response_block(None) is None and response_block(read("")) is None and read("").said is None
+    assert response_block(read("\x1b[1mhi\x1b[0m\n| a |\n", 1794519552.0)) == {
         "text": "hi\n| a |\n", "format": "markdown", "at": "2026-11-12T21:39:12.000Z", "truncated": False}
-    got = response_block(Said("line\n" * 13107 + "tail" * 100, None, None, 1.0))          # 65,535 bytes of lines, then more
+    got = response_block(read("line\n" * 13107 + "tail" * 100))                  # 65,535 bytes of lines, then more
     assert (got["text"], got["truncated"], got["at"]) == ("line\n" * 13107, True, None)
-    got = response_block(Said("é" * 40000, None, None, 1.0)); assert (got["text"], got["truncated"]) == ("é" * 32768, True)
+    got = response_block(read("é" * 40000)); assert (got["text"], got["truncated"]) == ("é" * 32768, True)
+    long = "x " + "ghp_" + "A1b2C3d4" * 5 + "\n" + "y" * RESPONSE_MOST          # the cut counts a mask as it is shown
+    assert response_block(read(long)) == {"text": "x ghp_⟨masked 44⟩C3d4\n", "format": "markdown", "at": None, "truncated": True}
+    assert read(long).said == "x ghp_⟨masked 44⟩C3d4" == said_line(long)
