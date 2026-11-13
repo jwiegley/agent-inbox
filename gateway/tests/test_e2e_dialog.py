@@ -1,7 +1,7 @@
 # gateway/tests/test_e2e_dialog.py
 """Every dialog path, end to end on the fixture fleet (Task 14 of the dialog plan): the development gateway's context
-over a copy of the director's commit that AGENT_INBOX_DIALOG_COMMIT names (`dialog_config`), the fleet up, scanned once
-and the engine ticked once (`begun`), a device enrolled, and each path taken through the signed API with a hold of 0,
+over a copy of the director's commit that AGENT_INBOX_DIALOG_COMMIT names (`dialog_config`), the fleet up, scanned
+twice, a second apart (`dialog`), and the engine ticked once (`begun`), a device enrolled, and each path taken through the signed API with a hold of 0,
 its receipt waited for (`settled`) and the fleet brought down after it. The direct route's paths need R1 and R2 alone;
 those marked `needs_r6r8` skip while the copy's capabilities lack the flag each names (C8.9)."""
 import asyncio
