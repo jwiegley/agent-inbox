@@ -95,11 +95,16 @@ public struct SyncBatch: Sendable {
 /// The gateway decides every item's state and its place in the unread stream (C1.1). The store keeps each snapshot as it
 /// arrives, as its `WireCoding` JSON, so every string stays as it came (C0.4), and copies out only the columns it looks rows
 /// up by. A Positron item is kept only in its `withheldForm()` and with no context, and a message of its chat with no text or
-/// ask, whichever call writes them (C1.6, §13.13).
+/// ask, whichever call writes them (C1.6, §13.13). The write of a chat's first Positron snapshot also takes the messages
+/// queued for that chat out of the outbox, which never holds a Positron chat's (C3.4), and hands them out once, in memory
+/// (`takeMessagesTurnedPositron()`).
 /// Each call reads or writes in one transaction.
 public final class InboxStore: AnswerJournal, Sendable {
     private let writer: any DatabaseWriter
     private let skipped = Mutex(0)
+    /// The outbox's messages removed as their chat's first Positron snapshot was written, oldest first, in memory only,
+    /// until they are taken (`takeMessagesTurnedPositron()`) or the store is wiped.
+    private let turned = Mutex<[OutboxEntry]>([])
 
     /// How many stored rows a read skipped since the store was opened, because they could not be read, as a row a later
     /// build wrote: each read skips such a row and counts it, so that the rest still reads, and the next sync or resync
@@ -202,9 +207,10 @@ public final class InboxStore: AnswerJournal, Sendable {
         if let counts = batch.counts { metas.append((.counts, try StoredJSON.text(counts))) }
         if let health = batch.health { metas.append((.health, try StoredJSON.text(health))) }
         if let audit = batch.audit { metas.append((.audit, try StoredJSON.text(audit))) }
-        try writer.write { db in
+        let removed = try writer.write { db in
+            var removed: [OutboxEntry] = []
             for item in items {
-                try Self.write(item, in: db)
+                try Self.write(item, in: db, removing: &removed)
             }
             for (message, json) in messages {
                 try Self.write(message, json: json, in: db)
@@ -217,17 +223,22 @@ public final class InboxStore: AnswerJournal, Sendable {
             for (key, json) in metas {
                 try db.execute(sql: "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", arguments: [key.rawValue, json])
             }
+            return removed
         }
+        noteTurned(removed)
     }
 
     /// Writes each item over any stored snapshot of it. A context saved for an item stays, unless the item is Positron's.
     public func upsert(items: [Item]) throws {
         let stored = try items.map(StoredItem.init)
-        try writer.write { db in
+        let removed = try writer.write { db in
+            var removed: [OutboxEntry] = []
             for item in stored {
-                try Self.write(item, in: db)
+                try Self.write(item, in: db, removing: &removed)
             }
+            return removed
         }
+        noteTurned(removed)
     }
 
     /// Replaces the cache after a `410 resync` (C2.5): clears the items, the chat messages and the holds, writes `open` and
@@ -235,16 +246,38 @@ public final class InboxStore: AnswerJournal, Sendable {
     /// and no chat counts as refilled at it. The device's own marks, its journal, its alarms and the other meta values stay.
     public func replaceAll(open: [Item], history: [Item], head: Int) throws {
         let items = try (open + history).map(StoredItem.init)
-        try writer.write { db in
+        let removed = try writer.write { db in
+            var removed: [OutboxEntry] = []
             try db.execute(sql: "DELETE FROM item; DELETE FROM message; DELETE FROM hold")
             for item in items {
-                try Self.write(item, in: db)
+                try Self.write(item, in: db, removing: &removed)
             }
             try Self.setMeta(.cursor, head, in: db)
             let epoch = try Self.meta(.resyncEpoch, as: Int.self, in: db) ?? 0
             try Self.setMeta(.resyncEpoch, epoch + 1, in: db)
             try Self.setMeta(.chatRefills, [String: Int]?.none, in: db)
+            return removed
         }
+        noteTurned(removed)
+    }
+
+    // MARK: A chat that turns Positron, and the outbox (C1.6, C3.4)
+
+    /// The outbox's messages the store removed as it wrote their chat's first Positron snapshot (`write(_:in:removing:)`),
+    /// oldest first, each handed out once: the answer flow takes them at each change it hears of, and gives each text
+    /// back to its chat's composer, in memory (`AnswerFlow`). Until then they are held here, in memory only, on no stored
+    /// form.
+    func takeMessagesTurnedPositron() -> [OutboxEntry] {
+        turned.withLock { entries in
+            defer { entries = [] }
+            return entries
+        }
+    }
+
+    /// Keeps `removed`, the outbox's messages a write's transaction removed, once it has committed, until they are taken.
+    private func noteTurned(_ removed: [OutboxEntry]) {
+        guard !removed.isEmpty else { return }
+        turned.withLock { $0 += removed }
     }
 
     // MARK: The refill of a chat after a resync (C3.2, F12)
@@ -504,6 +537,7 @@ public final class InboxStore: AnswerJournal, Sendable {
                 try db.execute(sql: "DELETE FROM \(table)")
             }
         }
+        turned.withLock { $0 = [] }
         try? writer.writeWithoutTransaction { db in
             try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
             try db.execute(sql: "VACUUM")
@@ -567,9 +601,10 @@ public final class InboxStore: AnswerJournal, Sendable {
     /// Writes `stored` over any stored snapshot of its item, with the columns the store looks it up by. A Positron item is
     /// written in its withheld form and loses any context and any draft saved for it; and one the store did not hold as
     /// Positron until now, a chat that turns Positron or one whose first stored snapshot this is, loses the text of the
-    /// messages kept of it, each withheld from then on (`withholdMessages`; C1.6). The new snapshot is whole, so the row is
-    /// no longer `pruned`.
-    private static func write(_ stored: StoredItem, in db: Database) throws {
+    /// messages kept of it, each withheld from then on (`withholdMessages`; C1.6), and the messages queued for it leave the
+    /// outbox in the same transaction, added to `removed` (`removeQueuedMessages`; C3.4). The new snapshot is whole, so the
+    /// row is no longer `pruned`.
+    private static func write(_ stored: StoredItem, in db: Database, removing removed: inout [OutboxEntry]) throws {
         let kept = stored.item
         let leftAt = kept.stream == nil ? kept.reason?.at.millis : nil
         let held = kept.positron ? try Bool.fetchOne(db, sql: "SELECT positron FROM item WHERE id = ?", arguments: [kept.id]) : nil
@@ -591,7 +626,28 @@ public final class InboxStore: AnswerJournal, Sendable {
             // An item that turns Positron loses the draft kept for it, a sheet's or a chat composer's (C1.6; S4).
             try db.execute(sql: "UPDATE localMark SET draft = NULL WHERE id = ? AND draft IS NOT NULL", arguments: [kept.id])
         }
-        if turnsPositron { try withholdMessages(of: kept.id, in: db) }
+        if turnsPositron {
+            try withholdMessages(of: kept.id, in: db)
+            removed += try removeQueuedMessages(to: kept.id, in: db)
+        }
+    }
+
+    /// Removes the messages the outbox holds for the chat `chatId`, and returns them, oldest first, for a chat that turns
+    /// Positron: the outbox is a stored form, which keeps nothing of a Positron chat's, and the app never sends to one
+    /// from it (C1.6, C3.4). Answers are left: the outbox takes none for a chat. A row that cannot be read names no chat
+    /// the store can tell, and stays.
+    private static func removeQueuedMessages(to chatId: String, in db: Database) throws -> [OutboxEntry] {
+        let rows = try Row.fetchAll(
+            db, sql: "SELECT id, json FROM outbox WHERE kind = ? ORDER BY givenAt, id",
+            arguments: [OutboxEntry.Kind.message.rawValue])
+        var removed: [OutboxEntry] = []
+        for row in rows {
+            let id: String = row["id"], json: String = row["json"]
+            guard let entry = try? StoredJSON.value(OutboxEntry.self, from: json), entry.target == chatId else { continue }
+            try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [id])
+            removed.append(entry)
+        }
+        return removed
     }
 
     /// Withholds every message the store keeps of the chat `chatId`, its `text` and `ask` blanked (`withheldForm`), for a

@@ -726,6 +726,172 @@ import AgentInboxFixtures
         #expect(t.flow.strip == nil && t.flow.sending == [permission])
     }
 
+    // MARK: Round FR: the outbox and a chat that turns Positron (C1.6, C3.4)
+
+    /// Routes the text the flow puts back into the chat `chatId` to `model`, as `InboxApp` routes it to the chat's open
+    /// model.
+    func route(_ w: World, _ chatId: String, to model: ChatModel) {
+        w.flow.putBack = { [weak model] id, text, line in
+            guard let model, id == chatId else { return false }
+            model.takeBack(text: text, line: line)
+            return true
+        }
+    }
+
+    /// Keeps `text` in the outbox as a message to the chat `chatId`, given now, as the chat's model keeps one while hera
+    /// cannot be reached, from the snapshot `chat` it holds.
+    @discardableResult
+    func queue(_ w: World, _ text: String, to chat: Item) throws -> String {
+        let id = Ids.newUUID()
+        try w.outbox.enqueueMessage(chat: chat, messageId: id, text: text, givenAt: WireTime(date: clock.now), holdMs: 3000)
+        return id
+    }
+
+    func messagePosts(_ w: World, _ chatId: String) -> [HTTPRequest] {
+        w.fake.requests.filter { $0.method == "POST" && $0.path == "/v1/chats/\(chatId)/messages" }
+    }
+
+    /// Round FR, FR1: a message that waits in the outbox for a chat that then turns Positron leaves the outbox as the
+    /// store writes the chat's first Positron snapshot, and its text goes back to the chat's composer, in memory only,
+    /// with `Not sent · Send` under it and on the strip; nothing of the chat's is sent from the outbox, and John sends
+    /// it again by hand. Another chat's message waits on.
+    @Test func aMessageQueuedForAChatThatTurnsPositronGoesBackToItsComposer() async throws {
+        let w = try world()
+        try await sync(w)
+        let model = try await chat(w, proseChat)
+        route(w, proseChat, to: model)
+        // Two sends whose calls come back with no answer: each waits in the outbox under its id.
+        for text in ["Append speed, then.", "And size least."] {
+            w.fake.fail(.lan, with: .lost, times: 1)
+            w.fake.fail(.wg, with: .lost, times: 1)
+            model.draft = text
+            await model.send()
+            #expect(model.line == "Queued: sends when hera answers" && model.draft == "")
+            clock.advance(1)
+        }
+        let waiting = try w.outbox.all()
+        #expect(waiting.map(\.text) == ["Append speed, then.", "And size least."] && messagePosts(w, proseChat).isEmpty)
+        let other = try queue(w, "Skip the slow ones.", to: try item(w, dialogChat))
+        model.draft = "Typed since."
+        #expect(try w.store.draft(chatId: proseChat) == "Typed since.")
+
+        w.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+        // The flow hears of the sync before the chat's model is handed its messages, as in `InboxApp`.
+        try await sync(w)
+        #expect(try w.outbox.all().map(\.id) == [other])
+        #expect(model.draft == "Append speed, then.\nAnd size least.\nTyped since." && model.line == "Not sent · Send")
+        #expect(try w.store.draft(chatId: proseChat) == nil, "the composer's text is in memory only")
+        #expect(w.flow.strip == Strip(
+            text: "Not sent · Send", undoable: false, tone: .neutral, target: proseChat, until: clock.now.addingTimeInterval(2)))
+        model.messagesChanged(try w.store.messages(chatId: proseChat))
+        #expect(model.navigationTitle == "Positron item" && model.line == "Not sent · Send")
+        #expect(model.draft == "Append speed, then.\nAnd size least.\nTyped since.")
+        #expect(try w.store.draft(chatId: proseChat) == nil)
+
+        // The flush sends the other chat's message, and nothing to the chat that turned.
+        await w.flow.flush()
+        #expect(messagePosts(w, proseChat).isEmpty && messagePosts(w, dialogChat).count == 1)
+        #expect(try w.outbox.all().isEmpty)
+        // John sends it again by hand: it goes at once, under an id of its own, and never waits in the outbox.
+        await model.send()
+        let sent = messagePosts(w, proseChat).map { body($0) }
+        #expect(sent.count == 1 && sent.first?["text"] as? String == "Append speed, then.\nAnd size least.\nTyped since.")
+        #expect(!waiting.map(\.id).contains(sent.first?["message_id"] as? String ?? ""))
+        #expect(try model.draft == "" && w.outbox.all().isEmpty && w.store.draft(chatId: proseChat) == nil)
+    }
+
+    /// Round FR, FR1: with no screen of the chat open, the flow holds the text in memory, for the chat's composer to take
+    /// when it opens, once, and lets go of it at the app's next purge of Positron text, heard of or not; the store keeps
+    /// none of it either way.
+    @Test func aQueuedMessageOfAChatWithNoScreenWaitsInMemoryForItsComposer() async throws {
+        let w = try world()
+        try await sync(w)
+        try queue(w, "Append speed, then.", to: try item(w, proseChat))
+        clock.advance(1)
+        try queue(w, "And size least.", to: try item(w, proseChat))
+        w.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+        try await sync(w)
+        #expect(try w.outbox.all().isEmpty && w.store.draft(chatId: proseChat) == nil)
+        #expect(w.flow.strip?.text == "Not sent · Send" && w.flow.strip?.undoable == false && w.flow.strip?.target == proseChat)
+        await w.flow.flush()
+        #expect(messagePosts(w, proseChat).isEmpty)
+        let model = try await chat(w, proseChat)
+        #expect(model.draft == "Append speed, then.\nAnd size least." && model.line == "Not sent · Send")
+        #expect(try model.navigationTitle == "Positron item" && w.store.draft(chatId: proseChat) == nil)
+        await model.load()
+        #expect(model.draft == "Append speed, then.\nAnd size least.")
+        #expect(try await chat(w, proseChat).draft == "", "the text goes to one composer, once")
+
+        // The purge comes first: nothing is left for the chat when it opens.
+        let v = try world()
+        try await sync(v)
+        try queue(v, "Append speed, then.", to: try item(v, proseChat))
+        v.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+        try await sync(v)
+        v.flow.forgetPositronDrafts()
+        let late = try await chat(v, proseChat)
+        #expect(try late.draft == "" && late.line == nil && v.outbox.all().isEmpty && v.store.draft(chatId: proseChat) == nil)
+
+        // The purge comes before the flow has heard of the sync that turned the chat: the text goes all the same.
+        let u = try world()
+        try await sync(u)
+        var turned = try item(u, proseChat)
+        try queue(u, "Append speed, then.", to: turned)
+        turned.positron = true
+        turned.rev += 1
+        try u.store.upsert(items: [turned])
+        #expect(try u.outbox.all().isEmpty)
+        u.flow.forgetPositronDrafts()
+        u.flow.holdsChanged([])
+        #expect(try await chat(u, proseChat).draft == "" && u.flow.strip == nil)
+
+        // The chat turns back before it opens: a personal chat's composer takes the text, and its stored draft follows.
+        let t = try world()
+        try await sync(t)
+        try queue(t, "Append speed, then.", to: try item(t, proseChat))
+        t.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+        try await sync(t)
+        t.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: false)
+        try await sync(t)
+        #expect(try t.outbox.all().isEmpty && t.store.draft(chatId: proseChat) == nil)
+        let back = try await chat(t, proseChat)
+        #expect(back.draft == "Append speed, then." && back.line == "Not sent · Send" && back.navigationTitle == "ares-pipeline")
+        #expect(try t.store.draft(chatId: proseChat) == "Append speed, then.")
+    }
+
+    /// Round FR, FR1: an outbox message whose chat the store holds as Positron is never sent (C3.4), however it came to
+    /// be there, as from a model that had not yet heard of the turn: the flush takes it out and gives its text back in
+    /// memory. And a message that went from the outbox while its chat was personal, undone after the chat turned, puts no
+    /// text in the store.
+    @Test func anOutboxMessageToAChatTheStoreHoldsAsPositronIsNeverSent() async throws {
+        let w = try world()
+        try await sync(w)
+        let personal = try item(w, proseChat)
+        w.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+        try await sync(w)
+        #expect(try w.store.item(id: proseChat)?.positron == true && w.flow.strip == nil)
+        try queue(w, "Append speed, then.", to: personal)
+        let other = try queue(w, "Skip the slow ones.", to: try item(w, dialogChat))
+        #expect(try w.outbox.all().count == 2)
+        await w.flow.flush()
+        #expect(messagePosts(w, proseChat).isEmpty && messagePosts(w, dialogChat).count == 1)
+        #expect(try w.outbox.all().isEmpty && w.store.draft(chatId: proseChat) == nil)
+        #expect(body(try #require(messagePosts(w, dialogChat).first))["message_id"] as? String == other)
+        let model = try await chat(w, proseChat)
+        #expect(model.draft == "Append speed, then." && model.line == "Not sent · Send")
+        #expect(try w.store.draft(chatId: proseChat) == nil)
+
+        let v = try world()
+        try await sync(v)
+        try queue(v, "Append speed, then.", to: try item(v, proseChat))
+        await v.flow.flush()
+        #expect(messagePosts(v, proseChat).count == 1 && v.flow.strip?.text == "Message to ares-pipeline · Undo")
+        v.fake.catalogLists(session: pollSession, title: "ares-pipeline", positron: true)
+        try await sync(v)
+        #expect(await v.flow.undo() == .undone)
+        #expect(try v.store.draft(chatId: proseChat) == nil && v.outbox.all().isEmpty)
+    }
+
     // MARK: (j) back in its run, its escapes disabled until the next tick
 
     /// F2(j): an item back in its run after Mark unread has its Reply and its Chat drawn disabled, under hera's reason,

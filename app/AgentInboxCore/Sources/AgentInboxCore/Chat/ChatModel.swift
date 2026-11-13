@@ -60,7 +60,9 @@ public enum ChatPrompt: Equatable, Sendable {
 /// text back in the composer, or, once the model is gone, where the flow puts text back: the chat's open model, else a
 /// personal chat's stored draft (§9.5). While hera cannot be reached, or when its answer is lost, a personal chat's message
 /// waits in the outbox under its id, and a Positron chat's stays in the composer with `Not sent · Send` (§9.5). Text the
-/// flow puts back from elsewhere, a message the outbox's flush could not send among it, comes in through `takeBack`.
+/// flow puts back from elsewhere, a message the outbox's flush could not send among it, comes in through `takeBack`; so
+/// does a message that waited in the outbox when its chat turned Positron, which leaves the outbox then and is never sent
+/// from it (C3.4): its text is the composer's again, in memory, for John to send by hand.
 @MainActor @Observable
 public final class ChatModel {
     /// The chat's messages, oldest first, as its screen lists them.
@@ -226,10 +228,13 @@ public final class ChatModel {
     /// `forgetPositronText`. While the app may not show Positron text, as once it has idled, a Positron chat fetches nothing
     /// and holds no text, and keeps its withheld form until a load once it may (C1.6, §13.13). A fetch hera refuses shows its
     /// `error.reason`, and one that gets no answer the offline line, until a send or a fetch that succeeds. The chat is
-    /// first the kind its newest stored snapshot says, Positron's or personal (`takeStoredSnapshot()`).
+    /// first the kind its newest stored snapshot says, Positron's or personal (`takeStoredSnapshot()`). The composer
+    /// takes what the flow kept for it, the messages that waited in the outbox when the chat turned Positron, with `Not
+    /// sent · Send` (`takeTextsBack()`).
     public func load() async {
         takeStoredSnapshot()
         if chat.positron {
+            takeTextsBack()
             if mayShowPositronText() {
                 holdsText = true
                 await fetchText().value
@@ -237,6 +242,7 @@ public final class ChatModel {
         } else {
             if let messages = try? store.messages(chatId: chat.id) { stored = messages }
             if draft.isEmpty, let kept = try? store.draft(chatId: chat.id) { draft = kept }
+            takeTextsBack()
             firstUnreadID = firstUnread()
             rebuild()
             await refillIfNeeded().value
@@ -534,10 +540,23 @@ public final class ChatModel {
     /// about the last send, `nil` clearing it (ruling on text put back into a chat, Task 25b). The flow's `putBack` routes
     /// here the text it puts back into this chat while it is open: an Undo hera settled after the model that sent the
     /// message had gone, `nil`; a message the outbox's flush could not send, or one moved back from the outbox, `Not sent ·
-    /// Send`. A personal chat's stored draft follows, as it does a keystroke; a Positron chat's stays in the model (C1.6).
+    /// Send`, as one that waited there for a chat that then turned Positron. A personal chat's stored draft follows, as it
+    /// does a keystroke; a Positron chat's stays in the model (C1.6), so the chat is first the kind its newest stored
+    /// snapshot says (`takeStoredSnapshot()`): text that comes back as the chat turns Positron, before the model is
+    /// handed the change, is not stored.
     public func takeBack(text: String, line: String?) {
+        takeStoredSnapshot()
         draft = Self.composer(putting: text, before: draft)
         setSendLine(line)
+    }
+
+    /// Takes the texts the flow kept for this chat's composer while no model of it was open
+    /// (`AnswerFlow.takeTextsBack(for:)`): the messages that waited in the outbox for the chat when it turned Positron,
+    /// oldest first, before what the composer holds, with `Not sent · Send` (C1.6, C3.4).
+    private func takeTextsBack() {
+        for text in flow.takeTextsBack(for: chat.id).reversed() {
+            takeBack(text: text, line: Lines.notSentSend)
+        }
     }
 
     /// hera dropped `message`'s hold on John's Undo: its text goes back in the composer, before anything typed since.

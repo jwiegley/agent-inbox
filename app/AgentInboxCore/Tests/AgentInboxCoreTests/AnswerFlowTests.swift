@@ -117,6 +117,77 @@ import AgentInboxFixtures
     @Test func flushKeepsTheEntryWhenRateLimited() async throws {
         #expect(try await queuedThenFlushed(status: 429, json: #"{"error": {"code": "rate_limited", "reason": "Too many requests: wait 5 s.", "args": {}, "retry_after_s": 5}}"#) == 1)
     }
+    /// Round FR, FR1: a message the outbox kept past its 600 s, whose chat the store holds as Positron, goes back in memory
+    /// only, for the chat's composer, never into the chat's stored draft (C1.6); a personal chat's goes there as before.
+    /// A message the store's own write took out as its chat turned is handed on by that write alone, once.
+    @Test func anExpiredMessageOfAChatTheStoreHoldsAsPositronGoesBackInMemoryOnly() throws {
+        let (f, outbox) = try flow(ScriptedTransport()), store = outbox.store
+        let chat = item("chat:48d63b54-1793914207"), old = WireTime(date: clock.now - 700)
+        var positron = chat; positron.positron = true
+        try store.upsert(items: [positron])
+        // Kept by a model that had not yet heard of the turn: the snapshot it held said personal.
+        try outbox.enqueueMessage(chat: chat, messageId: "m-1", text: "Migrate it.", givenAt: old, holdMs: 3000)
+        let entry = try #require(try outbox.expiredMessages(now: WireTime(date: clock.now)).first)
+        #expect(f.moveBack(entry, text: "Migrate it.", line: Lines.notSentSend))
+        #expect(try outbox.all().isEmpty && store.draft(chatId: chat.id) == nil)
+        #expect(f.strip?.text == "Not sent · Send" && f.strip?.undoable == false && f.strip?.target == chat.id)
+        #expect(f.takeTextsBack(for: chat.id) == ["Migrate it."] && f.takeTextsBack(for: chat.id).isEmpty)
+        #expect(!f.moveBack(entry, text: "Migrate it.", line: Lines.notSentSend) && f.takeTextsBack(for: chat.id).isEmpty)
+
+        try store.upsert(items: [chat])
+        try outbox.enqueueMessage(chat: chat, messageId: "m-2", text: "Keep it greppable.", givenAt: old, holdMs: 3000)
+        let personal = try #require(try outbox.expiredMessages(now: WireTime(date: clock.now)).first)
+        #expect(f.moveBack(personal, text: "Keep it greppable.", line: Lines.notSentSend))
+        #expect(try outbox.all().isEmpty && store.draft(chatId: chat.id) == "Keep it greppable.")
+        #expect(f.takeTextsBack(for: chat.id).isEmpty)
+
+        // The store's write takes a queued message out as the chat turns: a move back of the same entry finds nothing.
+        try store.setDraft(nil, chatId: chat.id)
+        try outbox.enqueueMessage(chat: chat, messageId: "m-3", text: "Size least.", givenAt: old, holdMs: 3000)
+        let taken = try #require(try outbox.expiredMessages(now: WireTime(date: clock.now)).first)
+        try store.upsert(items: [positron])
+        #expect(try outbox.all().isEmpty)
+        #expect(!f.moveBack(taken, text: "Size least.", line: Lines.notSentSend) && f.takeTextsBack(for: chat.id).isEmpty)
+        f.holdsChanged([])
+        #expect(try f.takeTextsBack(for: chat.id) == ["Size least."] && store.draft(chatId: chat.id) == nil)
+    }
+
+    /// Round FR, FR1: the flow takes what the store removed from the outbox at a chat's turn whenever it hears of a
+    /// change, of items or of holds, and before a flush; a wipe leaves the store nothing to hand over; and a flow whose
+    /// pairing has ended takes it and keeps none of it.
+    @Test func theFlowTakesWhatTheStoreRemovedAtEachChangeAndBeforeAFlush() async throws {
+        let (f, outbox) = try flow(ScriptedTransport()), store = outbox.store
+        let chat = item("chat:48d63b54-1793914207")
+        var positron = chat; positron.positron = true
+        /// A message queued for the chat while it is personal, and the chat's turn to Positron after it.
+        func queuedThenTurned(_ text: String) throws {
+            try store.upsert(items: [chat])
+            try outbox.enqueueMessage(chat: chat, messageId: Ids.newUUID(), text: text, givenAt: WireTime(date: clock.now), holdMs: 3000)
+            try store.upsert(items: [positron])
+            #expect(try outbox.all().isEmpty)
+        }
+        try queuedThenTurned("One.")
+        #expect(f.takeTextsBack(for: chat.id).isEmpty && f.strip == nil, "nothing until the flow hears of a change")
+        f.itemsChanged([])
+        #expect(f.takeTextsBack(for: chat.id) == ["One."] && f.strip?.text == "Not sent · Send")
+        try queuedThenTurned("Two.")
+        f.holdsChanged([])
+        #expect(f.takeTextsBack(for: chat.id) == ["Two."])
+        try queuedThenTurned("Three.")
+        await f.flush()
+        #expect(f.takeTextsBack(for: chat.id) == ["Three."])
+        try queuedThenTurned("Four.")
+        try store.wipe()
+        f.holdsChanged([])
+        #expect(f.takeTextsBack(for: chat.id).isEmpty)
+        // The pairing ends while the flow keeps one text and the store another.
+        try queuedThenTurned("Five.")
+        f.holdsChanged([])
+        try queuedThenTurned("Six.")
+        f.close()
+        f.holdsChanged([])
+        #expect(f.takeTextsBack(for: chat.id).isEmpty && store.takeMessagesTurnedPositron().isEmpty)
+    }
     @Test func reopenedOutboxSendsOnce() async throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), clock = self.clock
         // Ruling on the brief tests' hygiene (Task 25b): the directory goes when the test ends, and the first POST is taken

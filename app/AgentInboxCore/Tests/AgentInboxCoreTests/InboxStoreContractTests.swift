@@ -897,6 +897,47 @@ import AgentInboxFixtures
         #expect(try store.messages(chatId: other.id).allSatisfy { $0.text == "Which constraints matter?" && !$0.withheld })
     }
 
+    /// Round FR, FR1 (C1.6, C3.4): the write of a chat's first Positron snapshot takes the messages queued for that chat
+    /// out of the outbox, in its own transaction, so that a page that fails removes none; another chat's message and an
+    /// answer wait on, and a later snapshot of either chat removes nothing more.
+    @Test func aChatsFirstPositronSnapshotTakesItsQueuedMessagesOutOfTheOutbox() throws {
+        let (store, path, directory) = try onDisk()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let outbox = Outbox(store: store)
+        let chat = try poll("chat:aaaaaaaa-1794000000"), other = try poll("chat:bbbbbbbb-1794000000")
+        let question = try poll("qna:aaaaaaaaaaaa")
+        try store.apply(page(items: [chat, other, question]))
+        func queue(_ id: String, _ text: String, to chat: Item, ago millis: Int64) throws {
+            try outbox.enqueueMessage(chat: chat, messageId: id, text: text, givenAt: ago(0, plus: millis), holdMs: 3000)
+        }
+        try queue("m-1", "Append speed most.", to: chat, ago: 4000)
+        try queue("m-2", "Keep it greppable.", to: other, ago: 3000)
+        try queue("m-3", "Size least.", to: chat, ago: 2000)
+        try outbox.enqueueAnswer(
+            item: question, key: "1", condition: nil, path: .screen, answerId: "a-1", givenAt: ago(0, plus: 1000), holdMs: 3000)
+        var positron = chat
+        positron.positron = true
+        positron.rev += 1
+        _ = try Self.sql(path, "CREATE TRIGGER refuse BEFORE INSERT ON hold BEGIN SELECT RAISE(ABORT, 'refused'); END")
+        #expect(throws: (any Error).self) { try store.apply(page(items: [positron], holds: [hold("h-1", dueAt: ago(0))])) }
+        #expect(try outbox.all().map(\.id) == ["m-1", "m-2", "m-3", "a-1"] && store.item(id: chat.id)?.positron == false)
+        _ = try Self.sql(path, "DROP TRIGGER refuse")
+        try store.apply(page(items: [positron]))
+        #expect(try outbox.all().map(\.id) == ["m-2", "a-1"])
+        #expect(try Self.sql(path, "SELECT id FROM outbox ORDER BY givenAt").map { $0[0] } == ["m-2", "a-1"])
+        // A chat the store holds as Positron already, and a personal chat, lose nothing at their next snapshot.
+        try queue("m-4", "And append speed.", to: other, ago: 500)
+        try queue("m-5", "Kept by a model that had not heard.", to: chat, ago: 400)
+        positron.rev += 1
+        var next = other
+        next.rev += 1
+        try store.apply(page(items: [positron, next]))
+        #expect(try outbox.all().map(\.id) == ["m-2", "a-1", "m-4", "m-5"])
+        // A resync writes every item anew, a chat's first Positron snapshot among them.
+        try store.replaceAll(open: [positron, next, question], history: [], head: 30)
+        #expect(try outbox.all().map(\.id) == ["m-2", "a-1", "m-4"])
+    }
+
     /// F14 (for F7's pairing to another gateway): the checkpoint and the journal go together, and nothing else does.
     @Test func resettingTheAuditTakesTheCheckpointAndTheJournalOnly() throws {
         let store = try InboxStore.inMemory()

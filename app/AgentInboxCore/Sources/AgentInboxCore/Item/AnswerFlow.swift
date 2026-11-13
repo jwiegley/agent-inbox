@@ -95,6 +95,11 @@ public enum WriteOp: Equatable, Sendable {
 /// dropped hold or a refused receipt, so that it is never lost; a Positron item's draft is in memory only and goes when the
 /// app leaves the front (C1.6).
 ///
+/// A chat message waits in the outbox only while its chat is personal (C1.6, C3.4): the store takes a chat's messages
+/// out of the outbox as it writes the chat's first Positron snapshot, the flow gives their texts back to the chat's
+/// composer, in memory only, with `Not sent · Send` there and on the strip, and no entry whose chat the store holds as
+/// Positron is ever sent or moved into a stored draft.
+///
 /// The flow belongs to one pairing. Once `InboxApp` closes it, as a revocation begins (`close()`), it refuses every write with
 /// C11.1's `device_revoked` line before anything is signed, sends and keeps nothing, and drops every reply that comes back for
 /// a call made before (ruling on Task 30's revocation, Task 30b).
@@ -121,7 +126,9 @@ public final class AnswerFlow {
     /// `Not sent · Send`, or whose Undo hera settles. When it is not set, or no chat takes the text, the flow writes the text
     /// into the chat's stored draft itself, before what the draft keeps; a Positron chat's text is never stored (C1.6).
     /// `InboxApp` keeps a chat's `ChatModel` once its screen has closed while any hold of its is pending (`holdsPending(on:)`),
-    /// so that its own Undo reaches it.
+    /// so that its own Undo reaches it. A message that waited in the outbox for a chat that then turned Positron comes
+    /// this way too, with `Not sent · Send`; while no chat takes it, the flow keeps it in memory for the chat's composer
+    /// (`giveBack`).
     @ObservationIgnored public var putBack: (@MainActor (_ chatId: String, _ text: String, _ line: String?) -> Bool)?
     /// Reads the item `itemId` again from hera, whole, `nil` when it cannot be had. `InboxApp` sets it to its `whole(_:)`,
     /// which keeps what it reads as it keeps any whole copy. The flow calls it when hera refuses a Reply or a held Chat with
@@ -196,6 +203,12 @@ public final class AnswerFlow {
     /// memory only, until its receipt is final (M18): it comes back when hera refuses or drops it, since a Positron item's
     /// text cannot be read back from its answer, and goes when hera records it, and at background either way (C1.6).
     private var takenDrafts: [String: SheetDraft] = [:]
+
+    /// The texts of the messages that waited in the outbox for a chat that then turned Positron, by chat id, oldest
+    /// first, each kept while no model of the chat is open to take it (`giveBack`): in memory only, until the chat's
+    /// composer takes them as it loads (`takeTextsBack(for:)`) or the app's next purge of Positron text
+    /// (`forgetPositronDrafts()`; C1.6, C3.4).
+    private var textsBack: [String: [String]] = [:]
 
     /// Each item as the flow read it again after hera's 409 `item_changed` on a Reply or a held Chat, by item id, in memory
     /// only (`sheetItem(for:)`): it goes when hera takes a write on the item, and a Positron item's at the purge (C1.6).
@@ -685,8 +698,11 @@ public final class AnswerFlow {
 
     /// The app left the front (C1.6): every Positron item's draft goes, the copy of one read again (`sheetItem(for:)`), and
     /// the text a write on a Positron item carries, so that an Undo or a refused receipt after it puts no Positron text
-    /// back.
+    /// back; and the texts kept for the composer of a chat that turned Positron (`textsBack`), those the store has not
+    /// yet handed over among them.
     public func forgetPositronDrafts() {
+        _ = outbox.store.takeMessagesTurnedPositron()
+        textsBack = [:]
         for write in writes + onTheirWay where write.sheet?.positron == true {
             write.sheet = nil
         }
@@ -1138,6 +1154,7 @@ public final class AnswerFlow {
     /// it goes, or, when the receipt puts the text back, comes back under a new id with the receipt's `text` (C3.3). The
     /// feed holds the stored items of the sheet drafts too (`InboxApp.refresh`), whose items have left `sending`.
     public func itemsChanged(_ items: [Item], serverTime: WireTime? = nil) {
+        takeMessagesTurnedPositron()
         for item in items {
             for write in writes where write.holdUnknown && write.answerId != nil && write.marks.contains(item.id) {
                 learn(write, from: item, serverTime: serverTime)
@@ -1188,6 +1205,7 @@ public final class AnswerFlow {
     /// or not the chat is on screen (design §9.5: no outcome is silent). Nothing goes back into the composer: the message
     /// stays in its chat as hera marks it, with Send again where hera offers it (C2.2).
     public func holdsChanged(_ holds: [Hold], serverTime: WireTime? = nil) {
+        takeMessagesTurnedPositron()
         for hold in holds {
             if let write = writes.first(where: { $0.holdId == hold.holdId }) {
                 ended(write, hold)
@@ -1403,6 +1421,10 @@ public final class AnswerFlow {
     /// 25b), and its 202 is tracked as a fresh send's is: `Message to {title} · Undo` until its hold's end, and an Undo hera
     /// settles puts its text back into its chat (`putBack`).
     ///
+    /// A message whose chat the store holds as Positron is never sent (C3.4): it leaves the outbox, and its text goes back
+    /// to the chat's composer in memory, with `Not sent · Send` (`withdraw`), as the messages do that the store removed
+    /// when the chat turned (`takeMessagesTurnedPositron()`), which every flush takes first.
+    ///
     /// An entry leaves the outbox on hera's 202, `replayed` or not, or on a refusal of the item or the message itself (400,
     /// 404, 409, 413, 422); a refused message's text goes back into its chat with `Not sent · Send`. A 503 that names a scope,
     /// `host_unreachable` its item's host, `target_paused` its item's session and `router_drift` its path, keeps it, and the
@@ -1418,6 +1440,7 @@ public final class AnswerFlow {
     /// runs at a time. Its strip and its outcomes never replace a newer write's live Undo strip (ruling on F10's strip guard).
     public func flush() async {
         guard !flushing, !closed else { return }
+        takeMessagesTurnedPositron()
         if let retryNotBefore, now() < retryNotBefore { return }
         flushing = true
         defer { flushing = false }
@@ -1580,6 +1603,11 @@ public final class AnswerFlow {
     /// Sends one outbox message (C3.4): `flush` says how.
     private func sendMessage(_ entry: OutboxEntry) async -> (result: FlowResult, goOn: Bool) {
         guard let text = entry.text else { return discard(entry, lacking: "its text") }
+        // The app never sends to a Positron chat from the outbox (C3.4): the message leaves it for the chat's composer.
+        if storeHoldsAsPositron(entry.target) {
+            withdraw(entry, text: text)
+            return (.refused(line: Lines.notSentSend), true)
+        }
         let body = MessageBody(messageId: entry.id, text: text, asCommand: false, confirm: nil, holdMs: entry.holdMs)
         switch await call(.postMessage(chatId: entry.target, body: body)) {
         case .accepted(let accepted):
@@ -1716,22 +1744,84 @@ public final class AnswerFlow {
 
     /// Puts `text` back into the chat `chatId`: into its open model's composer, with `line`, when `putBack` finds one, else
     /// into its stored draft, before what the draft keeps, on a line of its own, unless `storable` is false, as for a
-    /// Positron chat, whose text never reaches the store (C1.6).
+    /// Positron chat, whose text never reaches the store (C1.6), or the store holds the chat as Positron now, as one that
+    /// turned since the message went.
     func putTextBack(_ text: String, chatId: String, line: String?, storable: Bool) {
         if putBack?(chatId, text, line) == true { return }
-        guard storable else { return }
+        guard storable, !storeHoldsAsPositron(chatId) else { return }
         ChatModel.putBack(text, inStoredDraftOf: chatId, store: outbox.store)
     }
 
     /// Moves the outbox's message `entry`, whose text is `text`, back to its chat, so that the text is never in neither the
     /// outbox nor the chat (M35): when a model of the chat is open, into its composer with `line` first, then out of the
     /// outbox; else out of the outbox and into the chat's stored draft in one write (`Outbox.moveMessageToDraft(id:)`).
+    /// A message whose chat the store holds as Positron goes back in memory only (`withdraw`; C1.6).
     /// Returns whether it left the outbox: one the store keeps goes back at a later flush.
     @discardableResult
     func moveBack(_ entry: OutboxEntry, text: String, line: String?) -> Bool {
+        if storeHoldsAsPositron(entry.target) { return withdraw(entry, text: text) }
         if putBack?(entry.target, text, line) == true { return removeFromOutbox(entry.id) }
         defer { refreshQueued() }
         return (try? outbox.moveMessageToDraft(id: entry.id)) ?? false
+    }
+
+    // MARK: The outbox and a chat that turns Positron (C1.6, C3.4)
+
+    /// Whether the store holds the chat `chatId` as a Positron chat: nothing of it is stored, and nothing goes to it from
+    /// the outbox.
+    private func storeHoldsAsPositron(_ chatId: String) -> Bool {
+        (try? outbox.store.item(id: chatId))?.positron == true
+    }
+
+    /// Takes the messages the store removed from the outbox as it wrote their chat's first Positron snapshot
+    /// (`InboxStore.takeMessagesTurnedPositron()`), and gives each chat's texts back to its composer (`giveBack`). The
+    /// flow takes them whenever it hears of a change (`itemsChanged`, `holdsChanged`) and before each flush; a flow whose
+    /// pairing has ended takes them and keeps none.
+    private func takeMessagesTurnedPositron() {
+        let entries = outbox.store.takeMessagesTurnedPositron()
+        guard !closed, !entries.isEmpty else { return }
+        var chats: [String] = [], texts: [String: [String]] = [:]
+        for entry in entries {
+            guard let text = entry.text else { continue }
+            if texts[entry.target] == nil { chats.append(entry.target) }
+            texts[entry.target, default: []].append(text)
+        }
+        for chatId in chats {
+            giveBack(texts[chatId] ?? [], to: chatId)
+        }
+    }
+
+    /// Takes `entry`, a message whose chat the store holds as Positron, out of the outbox, and gives its text `text`
+    /// back to the chat's composer in memory (`giveBack`). Returns whether this call took it out: one the store cannot
+    /// remove stays, unsent, and leaves at a later flush, and one the store's own write removed meanwhile comes back
+    /// through `takeMessagesTurnedPositron()`, once.
+    @discardableResult
+    private func withdraw(_ entry: OutboxEntry, text: String) -> Bool {
+        guard (try? outbox.take(id: entry.id)) == true else { return false }
+        giveBack([text], to: entry.target)
+        return true
+    }
+
+    /// Gives `texts`, messages that waited in the outbox for the chat `chatId`, Positron's now, back to its composer,
+    /// oldest first, in memory only (C1.6, C3.4): into its open model's, with `Not sent · Send` under it (`putBack`), else
+    /// kept here until the chat's composer takes them as it loads (`takeTextsBack(for:)`) or the app's next purge of
+    /// Positron text. The strip reads `Not sent · Send` for 2 s, unless a newer write's Undo strip is live (design §9.5:
+    /// nothing about a write is silent). Nothing is sent again by itself: John sends the text by hand.
+    private func giveBack(_ texts: [String], to chatId: String) {
+        guard !texts.isEmpty else { return }
+        var kept: [String] = []
+        // A composer puts each text before what it holds, so the newest goes first and they read oldest first.
+        for text in texts.reversed() where putBack?(chatId, text, Lines.notSentSend) != true {
+            kept.insert(text, at: 0)
+        }
+        if !kept.isEmpty { textsBack[chatId, default: []] += kept }
+        showLate(Lines.notSentSend, tone: .neutral, target: chatId, about: nil)
+    }
+
+    /// The texts the flow keeps for the composer of the chat `chatId` (`textsBack`), oldest first, each handed out once:
+    /// the chat's model takes them as it loads, with `Not sent · Send` (`ChatModel.load()`).
+    func takeTextsBack(for chatId: String) -> [String] {
+        textsBack.removeValue(forKey: chatId) ?? []
     }
 
     // MARK: The write's life
@@ -1905,6 +1995,7 @@ public final class AnswerFlow {
         onTheirWay = []
         earlyEnds = [:]
         appliedMessageHolds = []
+        textsBack = [:]
         if !sheetDrafts.isEmpty { sheetDrafts = [:] }
         takenDrafts = [:]
         unsentChatIds = [:]
