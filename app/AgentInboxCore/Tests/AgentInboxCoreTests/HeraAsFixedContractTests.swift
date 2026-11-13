@@ -31,6 +31,12 @@ import AgentInboxFixtures
         let store: InboxStore
         let outbox: Outbox
         let flow: AnswerFlow
+        /// The last event the store has, as the engine's cursor would hold it.
+        let cursor = Cursor()
+    }
+
+    @MainActor final class Cursor {
+        var after = 0
     }
 
     // MARK: Helpers
@@ -47,25 +53,27 @@ import AgentInboxFixtures
         return World(fake: fake, client: client, store: store, outbox: outbox, flow: flow)
     }
 
-    /// One sync of hera's whole log into the store, as the app's would bring it, and the flow told of what it brought.
+    /// One sync of what hera's log gained since the last into the store, and the flow told of it as `InboxApp` tells it
+    /// (`SyncEngine`, `InboxApp.refresh`): the stored snapshot of each item it watches, then every hold event the page
+    /// brought, in its order, an `applied` before the `dropped` that may follow it (C2.3).
     func sync(_ w: World) async throws {
         let page = try await w.client.call(.sync(
-            after: 0, limit: 500, auditAfter: 0, build: BuildReport(commit: "dev", profileExpiresAt: nil)))
-        var items: [Item] = [], messages: [ChatMessage] = [], holds: [String: Hold] = [:]
+            after: w.cursor.after, limit: 500, auditAfter: 0, build: BuildReport(commit: "dev", profileExpiresAt: nil)))
+        var items: [Item] = [], messages: [ChatMessage] = [], holds: [Hold] = []
         for event in page.events.compactMap(\.value) {
             switch event.payload {
             case .item(let item): items.append(item)
             case .message(let message): messages.append(message)
-            case .hold(let hold): holds[hold.holdId] = hold
+            case .hold(let hold): holds.append(hold)
             default: break
             }
         }
-        let latest = holds.keys.sorted().compactMap { holds[$0] }
         try w.store.apply(SyncBatch(
-            items: items, messages: messages, holds: latest, roster: nil, next: page.next, counts: nil, health: nil, audit: nil))
+            items: items, messages: messages, holds: holds, roster: nil, next: page.next, counts: nil, health: nil, audit: nil))
+        w.cursor.after = page.next
         let watched = Set(w.flow.sending).union(w.flow.sheetDrafts.keys).union(w.flow.itemsToWatch)
         w.flow.itemsChanged(try watched.sorted().compactMap { try w.store.item(id: $0) })
-        w.flow.holdsChanged(latest)
+        w.flow.holdsChanged(holds)
     }
 
     func item(_ w: World, _ id: String) throws -> Item {
@@ -490,7 +498,8 @@ import AgentInboxFixtures
             #expect(dropped.delivery?.state == .refused && dropped.delivery?.line == "Not sent" && dropped.delivery?.resend == false)
         }
         #expect(message(notSent, in: model.entries)?.delivery?.resend == true, "hera offers Send again on the original once more")
-        #expect(w.flow.strip?.text == "Not sent")
+        // The line is the message's own: its text stays in the chat, and nothing goes back into the composer (C2.2).
+        #expect(model.draft == "" && w.flow.sending.isEmpty)
         // A send the session's state refused offers Send again on the message itself.
         advance(w, 6)
         w.fake.nextSendOutcome(.notSentMenu)
