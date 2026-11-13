@@ -986,6 +986,44 @@ def test_revoke_at_hera_takes_no_factor(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr() == ("", "no device ffffffffffff\n")
 
 
+def test_devices_lists_the_roster_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    # rulings-2c.md, 12: `ha_iphone` names a device by its id, which only `agent-inbox pair` printed until now.
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2))
+    second = pair(db, cfg, (4, 5), name="iPad of John")["device_id"]  # confirmed by nobody: pending
+    monkeypatch.setattr(cli, "factor_for", lambda cfg: pytest.fail("devices asked for hera's factor"))
+    before = tables(db)  # the audit's records among them
+    assert main(["--state-dir", str(tmp_path), "devices"]) == 0
+    out, err = capsys.readouterr()
+    assert (out.splitlines(), err) == ([f"{first}  active  ios  iPhone", f"{second}  pending  ios  iPad of John"], "")
+    assert tables(db) == before
+    assert main(["--state-dir", str(tmp_path), "revoke", first]) == 0 and capsys.readouterr()
+    assert main(["--state-dir", str(tmp_path), "devices"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"{first}  revoked  ios  iPhone"  # it keeps its line
+
+
+def test_devices_prints_nothing_for_an_empty_roster_and_one_tab_free_line_a_device(tmp_path, monkeypatch, capsys):
+    db, cfg = setup(tmp_path)
+    opened = []
+
+    def open_and_note(path, *names):
+        opened.append(open_store(path, *names))
+        return opened[-1]
+
+    monkeypatch.setattr(cli, "open_store", open_and_note)
+    assert main(["--state-dir", str(tmp_path), "devices"]) == 0
+    assert capsys.readouterr() == ("", "")
+    # A name is kept as the sanitizer leaves it, which keeps a line break and a tab: the line shows each run of
+    # whitespace as one space, as the terminal's confirmation does (`pair_confirm_prompt`).
+    device = pair(db, cfg, name="John’s\tiPad\r\nmini ", platform="ipados")["device_id"]
+    assert main(["--state-dir", str(tmp_path), "devices"]) == 0
+    assert capsys.readouterr() == (f"{device}  pending  ipados  John’s iPad mini\n", "")
+    assert len(opened) == 2
+    for store in opened:  # each run closes the store it opened
+        with pytest.raises(sqlite3.ProgrammingError):
+            store.execute("SELECT 1")
+
+
 def test_pair_and_revoke_close_the_store_they_open(tmp_path, monkeypatch, capsys):
     db, cfg = setup(tmp_path)
     opened = []

@@ -500,7 +500,7 @@ def test_a_store_made_by_one_environment_is_refused_by_the_other(tmp_path, monke
     assert main(["--env", made, "--state-dir", str(tmp_path), "audit", "verify"]) == 0
     capsys.readouterr()
     monkeypatch.setattr(cli, "factor_for", lambda cfg, on_mismatch=None: pytest.fail("the factor was asked for"))
-    for command in (["audit", "verify"], ["pair", "--name", "iPhone"], ["revoke", "ffffffffffff"],
+    for command in (["audit", "verify"], ["pair", "--name", "iPhone"], ["revoke", "ffffffffffff"], ["devices"],
                     ["approve-router"]):
         assert main(["--env", opened, "--state-dir", str(tmp_path), *command]) == 2, command
         assert capsys.readouterr() == ("", f"agent-inbox: the store {tmp_path / 'inbox.sqlite3'} is the {made} "

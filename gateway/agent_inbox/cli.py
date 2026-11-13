@@ -313,6 +313,20 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
+@command("devices", "list the paired devices with their ids, read-only")
+def devices(args: argparse.Namespace, cfg: Config) -> int:
+    """Print the roster, revoked devices included, in the order of their first requests to pair, one line a device:
+    `<device_id>  <state>  <platform>  <name>`, two spaces between the four, the name last because it alone may hold
+    spaces, each run of whitespace in it shown as one space so that a line holds no tab and no line break. An empty
+    roster prints nothing. Nothing is written, no audit record either; return 0. The id is what `ha_iphone` and
+    `revoke` take."""
+    with closing(open_store(cfg.store_path, cfg.env)) as db:
+        listed = roster(db)
+    for device in listed:
+        print(f"{device['device_id']}  {device['state']}  {device['platform']}  {' '.join(device['name'].split())}")
+    return 0
+
+
 @command("disable", "set the kill switch: every write is refused, answers and messages alike, until enable",
          reads_config=False)
 def disable(args: argparse.Namespace, cfg: StatePaths) -> int:
