@@ -13,6 +13,7 @@
 		0BBD461FA685F767C5DBEBCB /* ChatUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BACF33129E7FE9EE2C75BFF /* ChatUITests.swift */; };
 		0BE9A1CC59CAB4C48D447F34 /* InspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32F74D207658A1A428587D8A /* InspectorView.swift */; };
 		0F5CE0D314ADA572D1A046C6 /* FilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7183E8CFF3AE535F7E39FAD /* FilterSheet.swift */; };
+		1046EA850E886614EB7AC12B /* FleetDetailParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6CEB03738CA79296485E83A /* FleetDetailParts.swift */; };
 		10519745DF93A45706C272F8 /* StreamUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95E125FB1386782B947070E1 /* StreamUITests.swift */; };
 		105BEB1666ED6D48B0E66CA9 /* StreamView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E6402A847B4A8F9C9024DC /* StreamView.swift */; };
 		11238A6C8C2032BB1F6194A3 /* FleetShowing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 501B9198B18847B5A9554463 /* FleetShowing.swift */; };
@@ -141,6 +142,7 @@
 		CA84E4BE7C943FE570B24243 /* AnswerBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerBarView.swift; sourceTree = "<group>"; };
 		CF31B30A190089F32F7EAF0A /* LaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchUITests.swift; sourceTree = "<group>"; };
 		D09A3639E5AC1D1893087680 /* NoticeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoticeView.swift; sourceTree = "<group>"; };
+		D6CEB03738CA79296485E83A /* FleetDetailParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetDetailParts.swift; sourceTree = "<group>"; };
 		D749433C4F92B298BF423F1D /* StewardReplySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StewardReplySheet.swift; sourceTree = "<group>"; };
 		E3BF3D6E89A54500211FA174 /* QRScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRScannerView.swift; sourceTree = "<group>"; };
 		E49D0AC8952A3C6959AE53BC /* MarkdownView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownView.swift; sourceTree = "<group>"; };
@@ -264,6 +266,7 @@
 				2057C610DC4ABA810D29DD63 /* ComposerView.swift */,
 				C57CDA31AC96407DAD555A25 /* ConductorsView.swift */,
 				B7183E8CFF3AE535F7E39FAD /* FilterSheet.swift */,
+				D6CEB03738CA79296485E83A /* FleetDetailParts.swift */,
 				501B9198B18847B5A9554463 /* FleetShowing.swift */,
 				76D47B40DDDAA9105D0286A4 /* HealthView.swift */,
 				1C34BBBD612C63717713F582 /* HistoryView.swift */,
@@ -427,6 +430,7 @@
 				5BFB2D11AA6E4936002F4B1D /* ComposerView.swift in Sources */,
 				BFF1D7292AA3868E7733F752 /* ConductorsView.swift in Sources */,
 				0F5CE0D314ADA572D1A046C6 /* FilterSheet.swift in Sources */,
+				1046EA850E886614EB7AC12B /* FleetDetailParts.swift in Sources */,
 				11238A6C8C2032BB1F6194A3 /* FleetShowing.swift in Sources */,
 				DF29D4C61C76CF51D34DE2E0 /* HealthView.swift in Sources */,
 				78D9FBA1F3E6A8C5C32DB71A /* HistoryView.swift in Sources */,

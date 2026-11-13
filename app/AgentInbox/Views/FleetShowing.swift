@@ -78,7 +78,7 @@ private final class FleetCount {
 }
 
 /// The way from an item to the detail of the session, or the steward, that asks it (§10.7): the item screen's header line
-/// opens it in one tap.
+/// opens it in one tap. And the way on from either detail to its chat (§7.8).
 enum FleetOpening {
     /// Opens the detail of the steward, or the session, that asks `item`, over the screen that asked, on `path`.
     ///
@@ -99,6 +99,38 @@ enum FleetOpening {
         guard fleet.servesSessions, let destination = destination(of: item, in: fleet), path.wrappedValue.last == asking
         else { return }
         path.wrappedValue.append(destination)
+    }
+
+    /// What Chat does on the detail `detail`, a session's or a steward's (§7.8, C3.4), from its button and from the key C
+    /// alike: it asks hera for the chat of the session `sessionId`, whatever chat the fleet names for it, and opens it over
+    /// the detail, titled `Positron item` until it loads for a Positron session, `positron` (`ChatOpening.push`); or shows
+    /// on `line` for 2 s why hera did not open one, hera's reason or the offline line, and for a steward with no session,
+    /// `sessionId` `nil`, that it has none to chat with (`FleetModel.openChat(session:)`). `nil` while the app has no
+    /// fleet to ask.
+    ///
+    /// It acts only while the detail is the screen shown, `path`'s last, and pushes the chat only if it still is once hera
+    /// has answered, as when John did not go Back meanwhile. `opening`, the detail's own, holds while hera is asked, so
+    /// that a second tap opens nothing more.
+    @MainActor
+    static func chat(
+        with sessionId: String?, positron: Bool, from detail: Destination, app: InboxApp, path: Binding<[Destination]>,
+        opening: Binding<Bool>, line: TransientLine
+    ) -> (@MainActor () -> Void)? {
+        guard let fleet = app.fleet else { return nil }
+        return {
+            guard path.wrappedValue.last == detail, !opening.wrappedValue else { return }
+            opening.wrappedValue = true
+            Task {
+                let chatId = await fleet.openChat(session: sessionId)
+                opening.wrappedValue = false
+                if let chatId {
+                    guard path.wrappedValue.last == detail else { return }
+                    ChatOpening.push(.chat(chatId), heldOn: nil, positron: positron, app: app, path: path)
+                } else if let refusal = fleet.line {
+                    line.show(refusal, sleep: app.sleep)
+                }
+            }
+        }
     }
 
     /// Where the header of `item` leads: an item whose `asker.steward` names a Conductor of the fleet's leads to that

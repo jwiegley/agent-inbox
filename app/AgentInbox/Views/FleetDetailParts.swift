@@ -1,0 +1,117 @@
+import AgentInboxCore
+import SwiftUI
+
+// What a session's detail and a steward's are both made of (§10.5, §10.6), each written once so that the two screens, and
+// the fleet views after them, draw and act alike: a section under its heading, the foot pinned under the screen with its
+// Chat, the ages that follow the model's ticks, and the open items read from the store. What Chat does is
+// `FleetOpening.chat`.
+
+/// A section's heading on a detail, which VoiceOver reads as a header.
+struct DetailHeading: View {
+    let title: String
+
+    init(_ title: String) {
+        self.title = title
+    }
+
+    var body: some View {
+        Text(verbatim: title)
+            .font(.headline)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// `content` under the heading `title`, as wide as its place.
+struct DetailSection<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            DetailHeading(title)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// What is pinned at a detail's foot, on the panels' glass: the line `notice` shows for 2 s, why a chat could not be
+/// opened, over `content`, the screen's buttons.
+struct DetailFoot<Content: View>: View {
+    let notice: TransientLine
+    let content: Content
+
+    init(notice: TransientLine, @ViewBuilder content: () -> Content) {
+        self.notice = notice
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let line = notice.text {
+                Text(verbatim: line)
+                    .font(.footnote)
+            }
+            content
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panelGlass(in: .rect(cornerRadius: 20))
+        .padding(.horizontal, 8)
+    }
+}
+
+/// Chat at a detail's foot, found by `identifier`: as wide as its place and at least 44 pt tall (§15). It does `chat`
+/// (`FleetOpening.chat`), and nothing while there is none, as until the fleet has listed what the detail shows.
+struct DetailChatButton: View {
+    let identifier: String
+    let chat: (@MainActor () -> Void)?
+
+    var body: some View {
+        Button {
+            chat?()
+        } label: {
+            Text(verbatim: Lines.chatAction)
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(chat == nil)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// Draws `content` again at each tick of the fleet's model (`FleetModel.ticks`), so that the ages and the grey in it follow
+/// the clock (C3.7) while the screen around it, a long last response or a DIGEST.md among it, is not drawn again each
+/// second. A session's detail and a steward's draw their ages in it.
+struct AtEachTick<Content: View>: View {
+    let fleet: FleetModel
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let _ = fleet.ticks
+        content()
+    }
+}
+
+extension View {
+    /// Keeps `items` the open items `ids` names, a session's open items or a steward's open questions as the fleet lists
+    /// them, as the store holds them: read as the screen appears, when the list changes, and at each of the app's updates,
+    /// each of which follows every change to the items; never again at each drawing.
+    func readsOpenItems(_ ids: [String], of app: InboxApp, into items: Binding<[Item]>) -> some View {
+        onChange(of: OpenItemsSource(ids: ids, updates: app.updates), initial: true) { _, source in
+            items.wrappedValue = app.items(ids: source.ids)
+        }
+    }
+}
+
+/// What a detail's open items are read again on: the ids the fleet lists, and the app's updates.
+private struct OpenItemsSource: Equatable {
+    let ids: [String]
+    let updates: Int
+}

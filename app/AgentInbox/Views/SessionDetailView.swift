@@ -24,7 +24,8 @@ struct SessionDetailView: View {
     let sessionId: String
     @Binding var path: [Destination]
 
-    /// The session's open items as the store held them at the app's last update, never read again at each drawing.
+    /// The session's open items as the store held them at the app's last update, never read again at each drawing
+    /// (`readsOpenItems`).
     @State private var openItems: [Item] = []
     /// A line shown for 2 s over Pane and Chat: why the chat could not be opened.
     @State private var notice = TransientLine()
@@ -54,7 +55,7 @@ struct SessionDetailView: View {
                 }
                 if let fleet, let session, let doing = detail?.doing {
                     AtEachTick(fleet: fleet) {
-                        section(Lines.doingHeading) {
+                        DetailSection(Lines.doingHeading) {
                             Text(verbatim: doing)
                                 .font(.body)
                                 .foregroundStyle(row(of: session, in: fleet)?.grey == true ? Theme.secondary : .primary)
@@ -65,7 +66,7 @@ struct SessionDetailView: View {
                 }
                 if !openItems.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        heading(Lines.openItems)
+                        DetailHeading(Lines.openItems)
                             .padding(.horizontal)
                         // Each panel keeps its own margins from the screen's edges, as under a chat.
                         OpenQuestionsView(app: app, items: openItems, host: .session(sessionId), path: $path)
@@ -87,11 +88,7 @@ struct SessionDetailView: View {
         .navigationTitle(Text(verbatim: title(of: session)))
         .navigationBarTitleDisplayMode(.inline)
         .showsFleet(app, .session(sessionId))
-        // The open items follow the session's list of them and the app's updates, each of which follows every change to
-        // the items.
-        .onChange(of: OpenItemsSource(ids: session?.openItems ?? [], updates: app.updates), initial: true) { _, source in
-            openItems = app.items(ids: source.ids)
-        }
+        .readsOpenItems(session?.openItems ?? [], of: app, into: $openItems)
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: false),
             front: isShown, active: isShown, screen: KeyResponder(commands) { keyCommand($0, on: session) })
@@ -193,7 +190,7 @@ struct SessionDetailView: View {
             .accessibilityIdentifier("session-last-response")
             AtEachTick(fleet: fleet) {
                 let grey = fleet.lastResponseIsGrey(sessionId, now: app.now())
-                section(Lines.lastResponse(at: response.at.map { Lines.hm($0.date, app.timeZone) })) {
+                DetailSection(Lines.lastResponse(at: response.at.map { Lines.hm($0.date, app.timeZone) })) {
                     if grey, let asOf = detail.asOf {
                         Text(verbatim: Lines.asOf(Lines.hm(asOf.date, app.timeZone)))
                             .font(Theme.meta)
@@ -215,39 +212,16 @@ struct SessionDetailView: View {
         }
     }
 
-    /// `content` under the heading `title`.
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            heading(title)
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func heading(_ title: String) -> some View {
-        Text(verbatim: title)
-            .font(.headline)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    /// Pinned at the foot: a line shown for 2 s, then Pane and Chat, each at least 44 pt tall (§15), which do nothing
-    /// until the fleet has listed the session.
+    /// Pinned at the foot (`DetailFoot`): a line shown for 2 s, then Pane and Chat, each at least 44 pt tall (§15), which
+    /// do nothing until the fleet has listed the session.
     private func foot(_ session: FleetSession?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let line = notice.text {
-                Text(verbatim: line)
-                    .font(.footnote)
-            }
+        DetailFoot(notice: notice) {
             // Side by side while their words fit, and one over the other at the text sizes where they do not.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { footButtons(session) }
                 VStack(spacing: 8) { footButtons(session) }
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .panelGlass(in: .rect(cornerRadius: 20))
-        .padding(.horizontal, 8)
     }
 
     /// Pane (`session-pane`) and Chat (`session-chat`), each as wide as its place.
@@ -262,16 +236,7 @@ struct SessionDetailView: View {
         .buttonStyle(.bordered)
         .disabled(openPane(of: session) == nil)
         .accessibilityIdentifier("session-pane")
-        Button {
-            openChat(with: session)?()
-        } label: {
-            Text(verbatim: Lines.chatAction)
-                .font(.body.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 44)
-        }
-        .buttonStyle(.borderedProminent)
-        .disabled(openChat(with: session) == nil)
-        .accessibilityIdentifier("session-chat")
+        DetailChatButton(identifier: "session-chat", chat: openChat(with: session))
     }
 
     // MARK: What John does
@@ -291,26 +256,15 @@ struct SessionDetailView: View {
         }
     }
 
-    /// What Chat does (§7.8, C3.4): it asks hera for the session's chat, whatever chat the fleet names for it, and opens it
-    /// over the detail while the detail is still the screen shown, titled `Positron item` until it loads for a Positron
-    /// session (`ChatOpening.push`); or shows for 2 s why hera did not open one, hera's reason or the offline line. `nil`
-    /// until the fleet has listed the session.
+    /// What Chat does (§7.8, C3.4), as on every detail (`FleetOpening.chat`): it asks hera for the session's chat, whatever
+    /// chat the fleet names for it, and opens it over the detail while the detail is still the screen shown, titled
+    /// `Positron item` until it loads for a Positron session; or shows for 2 s why hera did not open one, hera's reason or
+    /// the offline line. `nil` until the fleet has listed the session.
     private func openChat(with session: FleetSession?) -> (@MainActor () -> Void)? {
-        guard let session, let fleet = app.fleet else { return nil }
-        return {
-            guard isShown, !opening else { return }
-            opening = true
-            Task {
-                let chatId = await fleet.openChat(session: sessionId)
-                opening = false
-                if let chatId {
-                    guard isShown else { return }
-                    ChatOpening.push(.chat(chatId), heldOn: nil, positron: session.positron, app: app, path: $path)
-                } else if let line = fleet.line {
-                    notice.show(line, sleep: app.sleep)
-                }
-            }
-        }
+        guard let session else { return nil }
+        return FleetOpening.chat(
+            with: sessionId, positron: session.positron, from: .session(sessionId), app: app, path: $path,
+            opening: $opening, line: notice)
     }
 
     /// What the keys do on the detail (§11): C is Chat and P is Pane. Everything else is the window's.
@@ -320,24 +274,5 @@ struct SessionDetailView: View {
         case .pane: openPane(of: session)
         default: nil
         }
-    }
-
-    /// What the open items are read again on: the ids the fleet lists for the session, and the app's updates.
-    private struct OpenItemsSource: Equatable {
-        let ids: [String]
-        let updates: Int
-    }
-}
-
-/// Draws `content` again at each tick of the fleet's model (`FleetModel.ticks`), so that the ages and the grey in it follow
-/// the clock (C3.7) while the screen around it, a long last response or a DIGEST.md among it, is not drawn again each
-/// second. A session's detail and a steward's draw their ages in it.
-struct AtEachTick<Content: View>: View {
-    let fleet: FleetModel
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        let _ = fleet.ticks
-        content()
     }
 }

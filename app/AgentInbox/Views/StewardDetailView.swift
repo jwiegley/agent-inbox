@@ -27,7 +27,8 @@ struct StewardDetailView: View {
     let name: String
     @Binding var path: [Destination]
 
-    /// The steward's open questions as the store held them at the app's last update, never read again at each drawing.
+    /// The steward's open questions as the store held them at the app's last update, never read again at each drawing
+    /// (`readsOpenItems`).
     @State private var openQuestions: [Item] = []
     /// A line shown for 2 s over Chat: why the chat could not be opened.
     @State private var notice = TransientLine()
@@ -46,7 +47,7 @@ struct StewardDetailView: View {
                 if let fleet, let conductor {
                     AtEachTick(fleet: fleet) {
                         if let row = row(of: conductor, session: session, in: fleet) {
-                            section(Lines.status) { status(row) }
+                            DetailSection(Lines.status) { status(row) }
                         }
                     }
                     .padding(.horizontal)
@@ -61,7 +62,7 @@ struct StewardDetailView: View {
                         // TOPIC.md's purpose is one of the steward's own fields, grey as its row is, whose `as of` is
                         // under Status.
                         let grey = row(of: conductor, session: session, in: fleet)?.grey == true
-                        section(Lines.purpose) {
+                        DetailSection(Lines.purpose) {
                             Text(verbatim: purpose)
                                 .font(.body)
                                 .foregroundStyle(grey ? Theme.secondary : .primary)
@@ -71,18 +72,18 @@ struct StewardDetailView: View {
                 }
                 if !openQuestions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        heading(Lines.openQuestions)
+                        DetailHeading(Lines.openQuestions)
                             .padding(.horizontal)
                         // Each panel keeps its own margins from the screen's edges, as under a chat.
                         OpenQuestionsView(app: app, items: openQuestions, host: .steward(name), path: $path)
                     }
                 }
                 if let detail, !detail.members.isEmpty {
-                    section(Lines.membersHeading) { members(detail.members) }
+                    DetailSection(Lines.membersHeading) { members(detail.members) }
                         .padding(.horizontal)
                 }
                 if let detail, !detail.decisions.isEmpty {
-                    section(Lines.decisions) { decisions(detail.decisions) }
+                    DetailSection(Lines.decisions) { decisions(detail.decisions) }
                         .padding(.horizontal)
                 }
                 if let fleet, conductor != nil {
@@ -101,13 +102,7 @@ struct StewardDetailView: View {
         .navigationTitle(Text(verbatim: title(of: session, in: fleet)))
         .navigationBarTitleDisplayMode(.inline)
         .showsFleet(app, .steward(name))
-        // The open questions follow the steward's list of them and the app's updates, each of which follows every change to
-        // the items.
-        .onChange(
-            of: OpenQuestionsSource(ids: conductor?.steward?.openQuestions ?? [], updates: app.updates), initial: true
-        ) { _, source in
-            openQuestions = app.items(ids: source.ids)
-        }
+        .readsOpenItems(conductor?.steward?.openQuestions ?? [], of: app, into: $openQuestions)
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: false),
             front: isShown, active: isShown,
@@ -252,44 +247,12 @@ struct StewardDetailView: View {
         .accessibilityIdentifier("steward-read-digest")
     }
 
-    /// `content` under the heading `title`.
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            heading(title)
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func heading(_ title: String) -> some View {
-        Text(verbatim: title)
-            .font(.headline)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    /// Pinned at the foot: a line shown for 2 s, then Chat (`steward-chat`), at least 44 pt tall (§15), which does nothing
-    /// until the fleet has listed the steward.
+    /// Pinned at the foot (`DetailFoot`): a line shown for 2 s, then Chat (`steward-chat`), at least 44 pt tall (§15),
+    /// which does nothing until the fleet has listed the steward.
     private func foot(_ conductor: Conductor?, positron: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let line = notice.text {
-                Text(verbatim: line)
-                    .font(.footnote)
-            }
-            Button {
-                openChat(with: conductor, positron: positron)?()
-            } label: {
-                Text(verbatim: Lines.chatAction)
-                    .font(.body.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(openChat(with: conductor, positron: positron) == nil)
-            .accessibilityIdentifier("steward-chat")
+        DetailFoot(notice: notice) {
+            DetailChatButton(identifier: "steward-chat", chat: openChat(with: conductor, positron: positron))
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .panelGlass(in: .rect(cornerRadius: 20))
-        .padding(.horizontal, 8)
     }
 
     // MARK: What John does
@@ -306,27 +269,16 @@ struct StewardDetailView: View {
         Task { _ = await flow.write(.digest(steward: name)) }
     }
 
-    /// What Chat does (§7.8, C3.4), as on a session's detail: it asks hera for the chat of the steward's session, whatever
-    /// chat the fleet names for it, and opens it over the detail while the detail is still the screen shown, titled
-    /// `Positron item` until it loads for a Positron session (`ChatOpening.push`); or shows for 2 s why hera did not open
-    /// one, hera's reason or the offline line, and for a steward with no session that it has none to chat with
-    /// (`FleetModel.openChat(session:)`). `nil` until the fleet has listed the steward.
+    /// What Chat does (§7.8, C3.4), as on every detail (`FleetOpening.chat`): it asks hera for the chat of the steward's
+    /// session, whatever chat the fleet names for it, and opens it over the detail while the detail is still the screen
+    /// shown, titled `Positron item` until it loads for a Positron session; or shows for 2 s why hera did not open one,
+    /// hera's reason or the offline line, and for a steward with no session that it has none to chat with. `nil` until
+    /// the fleet has listed the steward.
     private func openChat(with conductor: Conductor?, positron: Bool) -> (@MainActor () -> Void)? {
-        guard let conductor, let fleet = app.fleet else { return nil }
-        return {
-            guard isShown, !opening else { return }
-            opening = true
-            Task {
-                let chatId = await fleet.openChat(session: conductor.sessionId)
-                opening = false
-                if let chatId {
-                    guard isShown else { return }
-                    ChatOpening.push(.chat(chatId), heldOn: nil, positron: positron, app: app, path: $path)
-                } else if let line = fleet.line {
-                    notice.show(line, sleep: app.sleep)
-                }
-            }
-        }
+        guard let conductor else { return nil }
+        return FleetOpening.chat(
+            with: conductor.sessionId, positron: positron, from: .steward(name), app: app, path: $path,
+            opening: $opening, line: notice)
     }
 
     /// What the keys do on the detail (§11): C is Chat. Everything else is the window's.
@@ -335,11 +287,5 @@ struct StewardDetailView: View {
         case .chat: openChat(with: conductor, positron: positron)
         default: nil
         }
-    }
-
-    /// What the open questions are read again on: the ids the fleet lists for the steward, and the app's updates.
-    private struct OpenQuestionsSource: Equatable {
-        let ids: [String]
-        let updates: Int
     }
 }
