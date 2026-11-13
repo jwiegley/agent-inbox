@@ -201,6 +201,24 @@ final class DialogUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Next"].exists)
     }
 
+    // MARK: A chat with any session (Task 12)
+
+    /// The ⋯ menu's Chat with the session on the prose yes/no opens ingest-worker-5's chat (`POST /v1/chats`, C3.4): nothing
+    /// is held, and the chat, empty and out of the stream until John sends, offers Next, not Done for now.
+    func testChatWithTheSessionFromTheItemMenu() {
+        app.row("qna:4a5b6c7d8e9f").tap()
+        XCTAssertTrue(app.staticTexts["Shall I restart ingest-worker on andoria-08 now?"].waitForExistence(timeout: 60))
+        app.buttons["item-menu"].tap()
+        let entry = app.buttons["Chat with the session"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 60))
+        entry.tap()
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.navigationBars["ingest-worker-5"].exists)
+        XCTAssertFalse(app.buttons["Undo"].exists)   // no strip: not held
+        XCTAssertFalse(app.buttons["done-for-now"].exists)
+        XCTAssertTrue(app.buttons["Next"].exists)
+    }
+
     // MARK: Permission dialogs (Task 10)
 
     /// On the iPad's keyboard Y arms the permission dialog's Yes, which reads `Return to confirm` under its command shown whole,

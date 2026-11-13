@@ -290,6 +290,13 @@ struct ItemPagerView: View {
             } label: {
                 Text(verbatim: RowAction.copyId.accessibilityName)
             }
+            if item.kind != .chat, let session = item.asker.sessionId {
+                Button {
+                    chatWithSession(session)
+                } label: {
+                    Text(verbatim: Lines.chatWithSession)
+                }
+            }
             if item.source == .steward, let escape = item.escapes.drop {
                 Button(role: .destructive) {
                     dropping = item
@@ -453,6 +460,22 @@ struct ItemPagerView: View {
             return
         default:
             Task { await ChatOpening.chat(from: item, app: app, path: $path, line: notice) }
+        }
+    }
+
+    /// The ⋯ menu's Chat with the session (§7.8, C3.4): the chat hera opens for `session` (`SessionChat`), over the pager while
+    /// the pager is the screen shown, or hera's refusal, or the offline line, on the panel's line for 2 s, as Chat shows one.
+    /// Nothing is held: the chat is out of the stream until John sends or the agent writes.
+    private func chatWithSession(_ session: String) {
+        guard let client = app.client else { return }
+        Task {
+            let opened = await SessionChat.open(session: session, client: client, offlineLine: { app.offlineLine })
+            if let chatId = opened.chatId {
+                guard path.last == .item(first) else { return }
+                ChatOpening.push(.chat(chatId), heldOn: nil, app: app, path: $path)
+            } else if let line = opened.line {
+                notice.show(line, sleep: app.sleep)
+            }
         }
     }
 
