@@ -123,6 +123,32 @@ def test_a_reply_in_the_answers_name_while_it_is_held_raises_a_notice_and_credit
     assert ctx.calls == []  # its hold dropped, R1 is never called for it
 
 
+def test_a_row_that_expired_in_the_name_of_an_answer_still_held_is_given_no_receipt_by_rule_1(tmp_path):
+    # C8.1's `expired` under the reply of an answer whose hold is still pending: no call of the gateway's claimed the
+    # row. The card goes out with its question and nobody won; rule 1 writes the answer no receipt of its own, and the
+    # hold's listener, told of the close, drops the hold, Not sent, so that R1 is never called for it
+    ctx, device, engine = fleet(tmp_path)
+    answer(ctx, device)
+    ctx.clock.advance(1)
+    told = []
+    def as_rule_1_left_it(item_id, winner):  # heard before the holds hear it
+        row = ctx.db.execute("SELECT state FROM answers WHERE answer_id = ?", (ANSWER,)).fetchone()
+        told.append((item_id, winner, row["state"], get_item(ctx.db, CARD)["answer"]["receipt"]["state"]))
+    engine.listeners.insert(0, as_rule_1_left_it)
+    row_reads(ctx, engine, f"app:{device}:screen:{ANSWER}", None, status="expired")
+    assert told == [(CARD, None, "held", "held")]
+    item = get_item(ctx.db, CARD)
+    assert (item["state"], item["stream"], item["reason"]["code"], item["reason"]["text"]) == (
+        "resolved_elsewhere", None, "question_gone", "Question gone")
+    state, reason = hold_of(ctx)
+    assert (state, reason["code"], reason["text"]) == ("dropped", "resolved", "Not sent")
+    assert (item["answer"]["receipt"]["state"], item["answer"]["receipt"]["code"],
+            item["answer"]["receipt"]["text"]) == ("dropped", "resolved", "Not sent")
+    ctx.clock.advance(3)
+    run(ctx.holds.tick(ctx.clock.now()))
+    assert ctx.calls == []
+
+
 def test_the_gateways_own_answer_raises_nothing_and_its_reply_is_judged_once(tmp_path):
     ctx, device, engine = fleet(tmp_path)
     answer(ctx, device)
