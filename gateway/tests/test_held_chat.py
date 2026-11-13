@@ -936,6 +936,45 @@ def test_the_sessions_next_turn_sets_the_chats_question_and_chips(tmp_path):
     assert asks(ctx) == ("Shall I use it anyway?", ["Yes", "No"], "Shall I use it anyway?")
 
 
+# The applier's own path to a recorded No, then chat that cannot tell whether R8 typed the text (C3.3, C8.8): John's
+# text is never sent by the gateway itself, which would type it into the session a second time.
+
+def prompted_sends(ctx):
+    return [row for row in sends(ctx) if row["prompt"] != ""]
+
+
+@pytest.mark.parametrize("result,delivery", [
+    (TYPED_ROW, ("sent", "Sent; no reply matched yet")),
+    ("Q:4e7a1c9b0d2f: chose 3. The dialog closed.", UNCERTAIN),
+    (None, UNCERTAIN),
+])
+def test_a_no_then_chat_whose_call_timed_out_is_settled_from_its_row_and_never_sent(tmp_path, result, delivery):
+    # the call ran R1's whole timeout and told nothing; the row, pending when the payload was made, reads recorded
+    # under the write's own reply once the router was at work
+    ctx, d = setup(tmp_path)
+    ctx.read_row = lambda qid: (recorded_row(qid, d, result) if ctx.programs.launched("router")
+                                and qid == PERMISSION_QID else ctx.rows.get(qid))
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=RunResult(-9, None, 0, "", True))
+    item = get_item(ctx.db, PERMISSION_ID)
+    assert (item["state"], item["reason"]["text"]) == ("answered", "Answered 3, then chat")
+    john = john_message(ctx, d)
+    assert (john["delivery"]["state"], john["delivery"]["line"]) == delivery
+    assert ctx.programs.agent_deck_sends() == [] and prompted_sends(ctx) == []
+    assert [row["message_id"] for row in continuations(ctx)] == [MID if delivery[0] == "sent" else None]
+    assert len(ctx.programs.launched("router")) == 1
+
+
+@pytest.mark.parametrize("extra", [{}, {"body_typed": None}, {"body_typed": "false"}, {"body_typed": 0}])
+def test_a_recorded_no_then_chat_that_does_not_say_whether_it_typed_is_never_sent(tmp_path, extra):
+    # `body_typed` is read only as a boolean (C8.8): absent, null or anything else is unknown, never "not typed"
+    ctx, d = setup(tmp_path)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", **extra))
+    john = john_message(ctx, d)
+    assert (john["delivery"]["state"], john["delivery"]["line"]) == UNCERTAIN
+    assert ctx.programs.agent_deck_sends() == [] and prompted_sends(ctx) == []
+    assert [row["message_id"] for row in continuations(ctx)] == [None]
+
+
 # The sweep (C3.3): a held Chat that closed its item answered while its chat was never opened on the question.
 
 def failing_once(monkeypatch):
