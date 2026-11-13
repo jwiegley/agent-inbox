@@ -16,8 +16,8 @@ def test_refusal_table_is_c11_1():
     # `store_busy` is gone: the Task 33 ruling keeps a store-busy message sending, so nothing says it. Amended for the
     # whole-branch review's finding on gitrepo.py:79 and M36 (the coordinator's rulings): `review_altered` and
     # `review_stale`, the phone's two refusals of an approval whose review it may not approve; phase 2A's `one_line`
-    # and `placeholder_text`
-    assert len(REFUSALS) == 69
+    # and `placeholder_text`; phase 2B's `session_not_listed`
+    assert len(REFUSALS) == 70
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
     assert REFUSALS["writes_disabled"] == (503, "Answers paused on hera.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
@@ -95,8 +95,9 @@ def placeholders(template):
 def test_refusals_are_c11_1_row_for_row():
     rows = contract_table("11.1")
     # amended for the whole-branch review's gitrepo.py:79 and M36: review_altered, review_stale; phase 2A: one_line,
-    # and placeholder_text, a Reply's or a No, then chat's text that is its field's own placeholder
-    assert len(rows) == 69
+    # and placeholder_text, a Reply's or a No, then chat's text that is its field's own placeholder; phase 2B:
+    # session_not_listed
+    assert len(rows) == 70
     # C11.1's `text_too_long` row prints its limit as `{n}` (the coordinator's ruling on Task 31, in 35c; the docs pass).
     assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses
@@ -447,7 +448,7 @@ def test_the_held_line_without_its_title_is_an_entry_of_its_own():
 # Phase 2A (the amended contracts): a Reply, a held Chat and a No, then chat; the direct route's delivery lines.
 
 def test_phase_2a_refusals():
-    assert len(REFUSALS) == 69 and len(contract_table("11.1")) == 69
+    assert len(REFUSALS) == 70 and len(contract_table("11.1")) == 70  # 69 in phase 2A; phase 2B: session_not_listed
     assert REFUSALS["one_line"] == (422, "One line only: no line break or tab.")
     assert REFUSALS["placeholder_text"] == (422, "That is the field's own placeholder: word it differently.")
     assert REFUSALS["resend_needs_pane"] == (422, "Not sent: the session is no longer listed.")
@@ -477,3 +478,56 @@ def test_untitled_held_lines_are_c11_0s():
     assert HELD_UNTITLED == {None: "Answered {key} · Undo", "reply": "Replied · Undo", "chat": "Chat · Undo",
                              "no_then_chat": "No, then chat · Undo"}
     assert all(f"`{line}`" in text for line in HELD_UNTITLED.values())
+
+
+# Phase 2B (the dashboard's contracts): C3.8's status words and their reasons, C11.9's doing lines, C11.1's
+# `session_not_listed`, and the fleet's three sources of C10.1.
+
+from agent_inbox.vocab import FLEET_STATUSES, FLEET_REASONS, DOING, FLEET_SOURCES
+
+
+def test_fleet_reasons_are_c3_8_row_for_row():
+    rows = contract_table("3.8")
+    assert len(rows) == 26 == len(FLEET_REASONS)
+    # the usage_limit row's When cell holds an escaped bar, which contract_table splits: a row is read from its two ends
+    assert [quoted(row[-2])[0] for row in rows] == list(FLEET_REASONS)
+    for row in rows:
+        status, code = quoted(row[1])[0], quoted(row[-2])[0]
+        assert FLEET_REASONS[code] == (status, tuple(quoted(row[-1])))
+        assert int(row[0]) == FLEET_STATUSES.index(status) + 1 and row[2] == status.replace("_", " ").capitalize()
+    assert FLEET_STATUSES == ("unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle",
+                              "stopped")
+    assert FLEET_REASONS["host_unreachable"] == ("unreachable", ("{host} unreachable since {time}",))
+    assert FLEET_REASONS["waiting_on_you"] == ("needs_you", ("{n} waiting on you",))
+    assert FLEET_REASONS["process_exited"] == ("error", ("process exited with code {n}", "process exited"))
+    assert FLEET_REASONS["usage_limit"] == ("limited", ("usage limit, resets {time}", "usage limit"))
+    assert FLEET_REASONS["paused"] == ("paused", ("paused since {hhmm}Z",))
+    assert FLEET_REASONS["status_old"] == ("stale", ("no STATUS since {hhmm}Z",))
+    assert FLEET_REASONS["no_progress"] == ("stale", ("no pane progress since {time}", "no pane progress for 30 min"))
+    assert FLEET_REASONS["queued"] == ("stopped", ("queued; starts when its group has room",))
+
+
+def test_doing_lines_are_c11_9_row_for_row():
+    assert [quoted(row[1])[0] for row in contract_table("11.9")] == list(DOING.values())
+    assert DOING == {"workflow_task": "workflow: {task}", "workflow": "workflow", "agent_task": "agent: {task}",
+                     "agent": "agent", "shell": "background shell", "monitor": "monitor", "watcher": "watcher armed",
+                     "other": "background work", "progress": " · {step}/{steps}", "elapsed": " · {elapsed}",
+                     "detail": "{detail}"}
+
+
+def test_session_not_listed_is_c11_1s_row():
+    assert len(REFUSALS) == 70 and len(contract_table("11.1")) == 70
+    assert REFUSALS["session_not_listed"] == (404, "Session not listed.")
+    assert list(REFUSALS)[list(REFUSALS).index("not_a_steward") + 1] == "session_not_listed"
+
+
+def test_the_fleet_headers_failure_lines_name_the_sources_health_serves():
+    text = CONTRACTS.read_text(encoding="utf-8")
+    lines = {"channels": "Topics unreadable: agent-mail channels failed",
+             "mail_doctor": "Mail pause unknown: agent-mail doctor failed",
+             "session_output": "Last responses unreadable: agent-deck session output failed"}
+    assert FLEET_SOURCES == tuple(lines)
+    header = next(line for line in text.split("\n") if line.startswith("**The Fleet's header line**"))
+    row = next(row for row in contract_table("11.10") if row[0].startswith("a fleet source that is"))
+    for source, said in lines.items():
+        assert f"`{source}`, `{said}`" in header and f"`{said}`" in row[1] and f"| `sources.{source}` |" in text

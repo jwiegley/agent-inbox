@@ -3,7 +3,8 @@
 Each table holds the contracts' lines as they print them, with one change: a placeholder takes a Python name, so
 `{HH:MM}` is `{hhmm}`, `{device name}` is `{device}`, `{q-id}` is `{q_id}`, `{iPhone or Watch}` is `{via}` and
 `{secret or host}` is `{what}`. `line` fills a template and `error_body` makes a refusal's body. C11.5, the
-notification replacements, waits for slice 2.
+notification replacements, waits for slice 2. The fleet's reasons and doing lines are C3.8's and C11.9's, and C11.10's
+lines are the app's.
 """
 from agent_inbox.clock import local_hhmm, local_hhmmss, parse_ts, utc_hhmm
 
@@ -32,6 +33,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "not_found": (404, "Item not found."),
     "hold_not_found": (404, "Nothing to undo."),
     "not_a_steward": (404, "No such steward."),
+    "session_not_listed": (404, "Session not listed."),
     "unknown_decision": (404, "No such decision."),
     "already_answered": (409, "Already answered in the pane ({key})."),
     "item_changed": (409, "Item changed: look again."),
@@ -257,6 +259,61 @@ CONTROL_EFFECTS: dict[str, str] = {
     "add": "add members to the topic",
     "channel": "change the steward's channel",
 }
+
+# C3.8: a fleet session's `status`, the nine values in the order of their precedence.
+FLEET_STATUSES: tuple[str, ...] = ("unreachable", "needs_you", "error", "limited", "paused", "stale", "working",
+                                   "idle", "stopped")
+
+# C3.8, keyed by `reason.code` in the table's row order: the row's `status` and its `reason.text` lines. A row with
+# two lines holds the one with a placeholder first and, second, the line for when that value is not known.
+FLEET_REASONS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "host_unreachable": ("unreachable", ("{host} unreachable since {time}",)),
+    "waiting_on_you": ("needs_you", ("{n} waiting on you",)),
+    "menu_open": ("needs_you", ("menu open, not yet in the inbox",)),
+    "auth_failed": ("error", ("authentication failed",)),
+    "account_blocked": ("error", ("account blocked",)),
+    "model_unavailable": ("error", ("model unavailable",)),
+    "process_exited": ("error", ("process exited with code {n}", "process exited")),
+    "exited_unknown": ("error", ("exited for an unknown reason",)),
+    "error": ("error", ("agent-deck reports an error",)),
+    "status_unknown": ("error", ("agent-deck status not known",)),
+    "usage_limit": ("limited", ("usage limit, resets {time}", "usage limit")),
+    "model_limit": ("limited", ("model limit, resets {time}", "model limit")),
+    "paused": ("paused", ("paused since {hhmm}Z",)),
+    "status_old": ("stale", ("no STATUS since {hhmm}Z",)),
+    "no_progress": ("stale", ("no pane progress since {time}", "no pane progress for 30 min")),
+    "starting": ("working", ("starting",)),
+    "turn_running": ("working", ("turn running",)),
+    "background_workflow": ("working", ("background workflow running",)),
+    "background_agent": ("working", ("background agent running",)),
+    "background_work": ("working", ("background work running",)),
+    "at_prompt_shell": ("idle", ("at its prompt; a background shell runs",)),
+    "at_prompt_monitor": ("idle", ("at its prompt; a monitor runs",)),
+    "at_prompt_watcher": ("idle", ("at its prompt; a watcher is armed",)),
+    "at_prompt": ("idle", ("at its prompt",)),
+    "queued": ("stopped", ("queued; starts when its group has room",)),
+    "stopped": ("stopped", ("stopped",)),
+}
+
+# C11.9, a fleet session's `doing`, in the table's order: a kind's line, with and without its task; then the two
+# segments appended to a line, a workflow's progress and the elapsed time; then the line that is a `substate_detail`.
+DOING: dict[str, str] = {
+    "workflow_task": "workflow: {task}",
+    "workflow": "workflow",
+    "agent_task": "agent: {task}",
+    "agent": "agent",
+    "shell": "background shell",
+    "monitor": "monitor",
+    "watcher": "watcher armed",
+    "other": "background work",
+    "progress": " · {step}/{steps}",
+    "elapsed": " · {elapsed}",
+    "detail": "{detail}",
+}
+
+# C10.1: the fleet's three sources, the keys of the health snapshot's `sources` that the fleet adds. The failure line
+# of each is the app's (C10.2, C11.10).
+FLEET_SOURCES: tuple[str, ...] = ("channels", "mail_doctor", "session_output")
 
 # The arguments of a refusal that carry a Positron item's words (C1.6's text set: `asker.title` and `default`), which
 # its body leaves out, and what its line says in the title's place: C1.6's own words for such an item.
