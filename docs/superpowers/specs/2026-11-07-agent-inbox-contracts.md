@@ -936,7 +936,7 @@ A **Topic**, one for each channel line of `agent-mail channels`:
 
 ```json
 {"sessions": [{"id": "7f6e5d4c-1794002400", "said": "Pushed a59751f: the ledger check now reads both archive formats.",
-               "said_at": "2026-11-12T21:39:12.000Z", "doing": "workflow ledger-check 3/5 · 6m12s",
+               "said_at": "2026-11-12T21:39:12.000Z", "doing": "workflow: ledger-check · 3/5 · 6m12s",
                "as_of": "2026-11-12T22:19:40.000Z"}],
  "at": "2026-11-12T22:20:05.000Z"}
 ```
