@@ -1012,7 +1012,7 @@ h     = SHA-256(input)
 code  = (the first 8 bytes of h as a big-endian unsigned integer) mod 1,000,000, as six digits with leading zeros
 ```
 
-- The app computes the code itself and compares it with `comparison_code`; on a difference it stops with "Pairing failed: codes differ".
+- The app computes the code itself and compares it with `comparison_code`; on a difference it stops with "Pairing failed: codes differ". It then compares `env` with its build's own gateway (C4.6), whatever the link said, and on a difference stops with the line for a link of that environment, `This code is for the development gateway.` or the production one, keeping nothing.
 - It shows `Confirm on hera: 239 620`. The terminal shows the same code and asks John to confirm the match. That confirmation takes hera's factor again (CC-31), so no process that can type into John's terminal or read its QR code can enrol a key of its own.
 - Until then the device is `pending`. The app polls `GET /v1/sync` every 2 s, which answers 403 `device_pending` with `args.awaiting`. It succeeds once the device is active.
 - A pending device not confirmed within 10 minutes of its POST is dropped.

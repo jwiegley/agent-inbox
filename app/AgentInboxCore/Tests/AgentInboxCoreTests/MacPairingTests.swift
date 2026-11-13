@@ -78,6 +78,16 @@ import AgentInboxFixtures
         await f.handle(URL(string: link("dev"))!)
         #expect(f.step == .failed(line: "This code is for the development gateway."))
     }
+    /// The gateway that answers the pairing must be the build's own, whatever the link said: a Release build whose link was
+    /// edited, answered by the development gateway, stops, and keeps nothing.
+    @Test func aReleaseBuildAnsweredByTheDevelopmentGatewayStops() async throws {
+        let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })   // it answers "env": "dev"
+        let f = try flow(fake, env: .prod, platformName: "macos")
+        await f.handle(URL(string: link("prod"))!)
+        #expect(fake.requests.contains { $0.path == "/v1/pair" })
+        #expect(f.step == .failed(line: Lines.codeForTheDevelopmentGateway))
+        #expect(try f.app.store.meta(.pairing, as: Pairing.self) == nil && f.app.store.meta(.rosterGuard, as: RosterGuard.self) == nil)
+    }
     @Test func aMacDeclaresItsGuardAndSavesItsState() async throws {
         let fake = FakeGateway(now: { Date(timeIntervalSince1970: 1_794_090_005) })
         let f = try flow(fake, env: .dev, platformName: "macos", keyFactory: GuardedSoftware(rosterGuard: .companion),

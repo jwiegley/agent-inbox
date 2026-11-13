@@ -146,6 +146,13 @@ public final class PairingFlow {
             fail(Lines.pairingCodesDiffer)
             return
         }
+        // The gateway that answered is the build's own (C4.6), whatever the link said: a Release build never pairs with the
+        // development gateway, nor a Debug build of a Mac with production.
+        guard accepted.env == app.platform.env.rawValue else {
+            let other: GatewayEnv = app.platform.env == .prod ? .dev : .prod
+            fail(line(refusing: PairingInviteError.wrongEnvironment(GatewayEnv(rawValue: accepted.env) ?? other)))
+            return
+        }
         let state = app.platform.enrolmentState(of: keys.rosterGuard)
         let stateBefore = try? app.store.meta(.faceIDState, as: Data.self)
         let rosterGuardBefore = try? app.store.meta(.rosterGuard, as: RosterGuard.self)
