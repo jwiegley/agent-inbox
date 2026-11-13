@@ -44,9 +44,11 @@ The held Chat's applier (`HOLD_APPLIERS["chat"]`) sets the item `sending` and ca
 baseline of its transcript, through a copy that verifies, and keeps it with the write (`_take_baseline`), whose
 failure stops nothing. On `recorded`, whoever settles it, the chat opens on the question (`chat_recorded`), and a No,
 then chat whose text R8 did not type goes after it by the direct route, its send marked the gateway's own write
-(`own_write`), so that its reply is never read as following other input. While such a Chat is under way, a message to its session's chat, and a Send again of one of its messages, is refused
-`already_answered`, and one already in its own hold is sent nothing when that hold falls due (`held_chat_of`,
-`api.chats`).
+(`own_write`), so that its reply is never read as following other input. A held Chat that closed its item answered
+and whose chat was not opened then, the chat's write having failed or a stop having come between, is opened by the
+sweep, at each start and each tick (`sweep_recorded`). While such a Chat is under way, a message to its session's
+chat, and a Send again of one of its messages, is refused `already_answered`, and one already in its own hold is sent
+nothing when that hold falls due (`held_chat_of`, `api.chats`).
 
 This module imports what it takes from `writes` at its top and nothing from `chats`; `writes` imports it only inside
 its handlers, and `server` imports it beside both, so that its appliers are registered at startup (`APPLIER_MODULES`).
@@ -68,7 +70,8 @@ from agent_inbox.context import Context
 from agent_inbox.executors.conductor import (_identity, _turn_of, _with_reply, add_continuation, conductor_of,
                                              delivery_of, send_message, session_chat)
 from agent_inbox.executors.discussion import app_event, delivery, stored_message, turn_key
-from agent_inbox.executors.router import read_router_row, send_router_op, writable_copy
+from agent_inbox.executors.router import (body_typed_of_row, call_age, read_router_row, reply_of, send_router_op,
+                                          writable_copy)
 from agent_inbox.grammar import check_steward_text
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.logrule import log_event
@@ -437,8 +440,9 @@ async def _apply_chat(ctx: Context, hold: dict) -> NotSent | None:
     the write (`_take_baseline`), so that whoever settles the write `recorded` finds it, this applier, withdrawal's
     rule 1 or the settle at a start. On `recorded`, from R6's or R8's stdout or from the row after a call that told
     nothing, the chat opens on the question in one transaction (`chat_recorded`), while the item, answered, still
-    holds this write; and a No, then chat whose text R8 did not type is then sent by the direct route, outside the router's lock,
-    as the gateway's own write (`own_write`), while John's message is still `sending` as `chat_recorded` wrote it."""
+    holds this write; and a No, then chat whose text R8 did not type is then sent by the direct route, outside the
+    router's lock, as the gateway's own write (`own_write`), while John's message is still `sending` as
+    `chat_recorded` wrote it."""
     taken = _set_sending(ctx, hold, "chat")
     if isinstance(taken, NotSent):
         return taken
@@ -510,7 +514,7 @@ def _kept_baseline(db: sqlite3.Connection, device_id: str, message_id: str) -> d
 def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: float) -> None:
     """In the caller's transaction, that of the item's close `answered` by its held Chat (C3.3): the chat of the
     item's session opens on the question, once for a held Chat, whoever settles it first (the applier, withdrawal's
-    rule 1, the settle at a start or the sweep, `settle_recorded`). The item's `ask`, and for a permission dialog a
+    rule 1 or the sweep, `sweep_recorded`). The item's `ask`, and for a permission dialog a
     blank line and its `command.text`, is the chat's agent message, `format` `plain`, at `now`. With the baseline that
     the applier kept with the write (`_kept_baseline`), the continuation that carries the session's reply
     (`executors.conductor.add_continuation`), but for a No, then chat whose text goes by the direct route
@@ -523,7 +527,8 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: flo
     delivery stays on the message alone: the row of `answers` under that id is the held Chat's, which keeps its
     receipt. The chat takes the question as its newest agent message, back in the stream, its turn the agent's while a
     continuation waits, else John's; that message is stored with no `ask` of its own, so the chat serves no question
-    and no quick replies on what John has just answered, until the session's next turn gives one (C1.2). A chat no longer stored, and a held Chat already recorded, write nothing."""
+    and no quick replies on what John has just answered, until the session's next turn gives one (C1.2). A chat no
+    longer stored, and a held Chat already recorded, write nothing."""
     answer, db = item["answer"], ctx.db
     device_id, message_id, text = answer["device_id"], answer["answer_id"], answer["text"]
     session_id = item["asker"]["session_id"]
@@ -553,6 +558,63 @@ def chat_recorded(ctx: Context, item: dict, *, body_typed: bool | None, now: flo
             put_message(db, john, now, turn_key(app_event(device_id, message_id)), chat["positron"])
         put_item(db, _with_reply(get_item(db, chat_id), asked, _turn_of(db, chat_id), bring_back=True), now,
                  ctx.tag_key)
+
+
+async def sweep_recorded(ctx: Context, now: float) -> int:
+    """The sweep of the held Chats that closed their items `answered` and whose chats never opened on the question
+    (C3.3), at each start and at each tick of the engine; and how many it opened. The router's record closes the item
+    in one transaction and the chat's write is another, so a failure or a stop between the two, at the applier or at
+    the settle at a start, or a row that rule 1 read `recorded` while the applier's call was still out and that the
+    call's own return then told nothing of, leaves the history saying `Answered 3, then chat` with John's text in no
+    message. Each such write, found by its row of `answers` with no question message under its key, is settled as a
+    row settles one (`_settle_recorded`). One that cannot be settled is logged as `chat.sweep_failed` and keeps no
+    other from its turn."""
+    found = ctx.db.execute(
+        "SELECT a.device_id, a.answer_id, a.target FROM answers AS a JOIN items AS i ON i.id = a.target WHERE "
+        "a.op = 'chat' AND i.state = 'answered' AND NOT EXISTS (SELECT 1 FROM messages AS m WHERE m.source_key = "
+        "? || a.device_id || ':' || a.answer_id) ORDER BY a.created_at, a.rowid", (_ASKED,)).fetchall()
+    opened = 0
+    for row in found:
+        try:
+            opened += await _settle_recorded(ctx, row["target"], row["device_id"], row["answer_id"], now)
+        except Exception as error:
+            log_event("chat.sweep_failed", target=row["target"], message=row["answer_id"],
+                      error=type(error).__name__.lower())
+    if opened:
+        ctx.bus.notify()
+    return opened
+
+
+async def _settle_recorded(ctx: Context, item_id: str, device_id: str, message_id: str, now: float) -> bool:
+    """The chat of the held Chat `message_id` of `device_id`, which closed the card `item_id` `answered`, opened on
+    the question now (`chat_recorded`), and whether it was. For a No, then chat the router's row, read off the event
+    loop, says whether R8 typed John's text, as it does at any settle from the row
+    (`executors.router.body_typed_of_row`, for the write's own row), else unknown, which holds John's message
+    uncertain: it is never sent by the gateway here. Left alone: an item that this write no longer holds answered; one
+    whose session's chat the store no longer holds; and one for which this process's call of the router is still out
+    (`call_age`), whose applier opens the chat itself when the call returns."""
+    def held() -> dict | None:
+        item = get_item(ctx.db, item_id)
+        answer = None if item is None else item["answer"]
+        mine = item is not None and item["state"] == "answered" and holds_answer(item, device_id, message_id)
+        return item if mine and answer.get("path") == "chat" else None
+
+    item = held()
+    if (item is None or get_item(ctx.db, f"chat:{item['asker']['session_id']}") is None
+            or call_age(ctx, device_id, message_id) is not None):
+        return False
+    typed = None
+    if item["answer"]["text"] is not None:
+        row = await read_router_row(ctx, item["native"]["router_id"])
+        if row is not None and row.reply == reply_of(device_id, "chat", message_id):
+            typed = body_typed_of_row(row)
+    with txn(ctx.db):
+        item = held()
+        if item is None or stored_message(ctx.db, f"{_ASKED}{device_id}:{message_id}") is not None:
+            return False
+        chat_recorded(ctx, item, body_typed=typed, now=now)
+    log_event("chat.swept", target=item_id, message=message_id)
+    return True
 
 
 def _asked_text(item: dict) -> str:

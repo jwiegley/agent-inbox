@@ -11,6 +11,7 @@ Each test's context carries R6 and R8, the No, then chat op among them, before i
 row does not say `with typed text` is `held_uncertain`, never `held_unsent` (the coordinator's ruling on Task 8, and the
 amended C3.3 and C8.8)."""
 import json
+import sqlite3
 from unittest.mock import ANY
 
 import pytest
@@ -21,6 +22,7 @@ from agent_inbox.api.writes import _sending
 from agent_inbox.clock import ts
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
+from agent_inbox.executors import router
 from agent_inbox.executors.conductor import match_replies
 from agent_inbox.executors.discussion import app_event, stored_message, turn_key, unfinished
 from agent_inbox.launch import LAUNCHER
@@ -932,6 +934,99 @@ def test_the_sessions_next_turn_sets_the_chats_question_and_chips(tmp_path):
                                        "native-1:r1"))
     assert run(match_replies(ctx, CTX_NOW + 30)) == 1
     assert asks(ctx) == ("Shall I use it anyway?", ["Yes", "No"], "Shall I use it anyway?")
+
+
+# The sweep (C3.3): a held Chat that closed its item answered while its chat was never opened on the question.
+
+def failing_once(monkeypatch):
+    """`dialog.chat_recorded` failing at its first call, as a store locked past its busy timeout fails it, and then
+    as it is."""
+    real, failed = dialog.chat_recorded, []
+    def recorded_once(*args, **kwargs):
+        if not failed:
+            failed.append(True)
+            raise sqlite3.OperationalError("database is locked")
+        return real(*args, **kwargs)
+    monkeypatch.setattr(dialog, "chat_recorded", recorded_once)
+
+
+def tick(ctx, at, rows=()):
+    """One tick of a new engine at `at`, the router's store holding `rows`."""
+    run(Engine(ctx, FakeSources(now=at, router_rows=list(rows), hosts={"hera": HostState(True, 0.0, CTX_NOW)},
+                                sessions={s.id: s for s in ctx.catalog.sessions().values()})).tick())
+
+
+@pytest.mark.parametrize("by", ["tick", "start"])
+@pytest.mark.parametrize("typed,result,delivery", [
+    (True, TYPED_ROW, ("sent", "Sent; no reply matched yet")),
+    (False, "Q:4e7a1c9b0d2f: chose 3. The dialog closed.", UNCERTAIN),  # the row cannot tell: never sent again
+])
+def test_a_recorded_no_then_chat_whose_chat_write_failed_is_swept(tmp_path, monkeypatch, typed, result, delivery, by):
+    # the router's record closes the item in one transaction and the chat's write is another: a failure between
+    # them left "Answered 3, then chat" with John's text in no message. The sweep opens the chat by the row's word
+    ctx, d = setup(tmp_path)
+    failing_once(monkeypatch)
+    apply(ctx, d, PERMISSION_ID, text=TEXT, router=recorded("no-then-chat", body_typed=typed))
+    item = get_item(ctx.db, PERMISSION_ID)
+    assert (item["state"], item["reason"]["text"]) == ("answered", "Answered 3, then chat") and messages(ctx) == []
+    ctx.rows[PERMISSION_QID] = row = recorded_row(PERMISSION_QID, d, result)
+    if by == "tick":
+        tick(ctx, CTX_NOW + 5, [row])
+    else:
+        run(startup(ctx))
+    john = john_message(ctx, d)
+    assert (john["text"], john["delivery"]["state"], john["delivery"]["line"]) == (TEXT, *delivery)
+    assert [m["text"] for m in agent_messages(ctx)] == [f"{PERMISSION_ASK}\n\n{COMMAND}"]
+    assert get_item(ctx.db, CHAT)["stream"] is not None and ctx.programs.agent_deck_sends() == []
+    assert [row["message_id"] for row in continuations(ctx)] == [MID if typed else None]  # the baseline was kept
+    tick(ctx, CTX_NOW + 10, [row])  # swept once
+    assert len(agent_messages(ctx)) == 1 and len(continuations(ctx)) == 1
+
+
+def test_a_recorded_menu_chat_whose_chat_write_failed_is_swept(tmp_path, monkeypatch):
+    ctx, d = setup(tmp_path)
+    failing_once(monkeypatch)
+    apply(ctx, d, MENU_ID, router=recorded("chat"))
+    assert messages(ctx) == [] and get_item(ctx.db, CHAT)["stream"] is None
+    tick(ctx, CTX_NOW + 5)
+    assert [m["text"] for m in agent_messages(ctx)] == [ASK] and len(continuations(ctx)) == 1
+    assert get_item(ctx.db, CHAT)["chat"]["turn"] == "agent"
+
+
+def test_a_held_chat_that_rule_1_closes_while_its_call_is_in_flight_waits_for_the_call(tmp_path):
+    # rule 1 reads the row recorded while this process's call of the router is still out: the applier opens the chat
+    # once its call returns, by R8's own word, so neither rule 1 nor the sweep opens it meanwhile; a call that then
+    # ends without that, as one whose reply told nothing, leaves the chat to the sweep
+    ctx, d = setup(tmp_path)
+    sending_held_chat(ctx, d, PERMISSION_ID, TEXT)
+    row = recorded_row(PERMISSION_QID, d, TYPED_ROW)
+    ctx.rows[PERMISSION_QID] = row
+    router._CALLS[(d, MID)] = ctx.clock.monotonic()
+    try:
+        tick(ctx, CTX_NOW + 5, [row])
+        assert get_item(ctx.db, PERMISSION_ID)["state"] == "answered" and messages(ctx) == []
+    finally:
+        del router._CALLS[(d, MID)]
+    tick(ctx, CTX_NOW + 10, [row])
+    assert john_message(ctx, d)["delivery"]["state"] == "held_no_reply"  # typed, by the row, with no baseline kept
+    assert len(agent_messages(ctx)) == 1
+
+
+def test_the_sweep_leaves_what_is_not_a_recorded_held_chat(tmp_path):
+    # an answered Reply, a held Chat refused or undone, one still on its way, and one whose chat is gone: none is
+    # opened, and the sweep reads no router row for them
+    ctx, d = setup(tmp_path)
+    digest = get_item(ctx.db, MENU_ID)["display_digest"]
+    ctx.programs.router.append({"handled": True, "status": "recorded", "reason": None, "op": "text"})
+    calls(ctx, d, (f"/v1/items/{MENU_ID}/reply", {"message_id": OTHER_MID, "text": "Strict.", "display_digest": digest,
+                                                   "hold_ms": 0}),
+          until_done=lambda: get_item(ctx.db, MENU_ID)["state"] == "answered")
+    apply(ctx, d, PERMISSION_ID, text=TEXT, state="refused",
+          router={"handled": True, "status": "refused", "reason": "changed", "op": "no-then-chat"})
+    read = []
+    ctx.read_row = lambda qid: read.append(qid)
+    assert run(dialog.sweep_recorded(ctx, CTX_NOW + 5)) == 0
+    assert messages(ctx) == [] and read == []
 
 
 def test_restart_settles_an_orphaned_no_then_chat_message_held_unsent(tmp_path, monkeypatch, caplog):  # Review Focus 5

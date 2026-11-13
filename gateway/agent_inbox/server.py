@@ -15,9 +15,10 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    its text back in the composer, its hold dropped if its applier was cut off (`_settle_in_hold`).
 2. Each send of the conductor route cut off is settled from its row (`executors.conductor.settle_cut_off`), John's
    message that it carried with it; then each card left `sending` from its router row
-   (`executors.router.settle_cut_off`); each steward answer whose executor was cut off from DECISIONS.md and then its
-   send's row (`executors.steward.settle_cut_off`); and each message of John's still `sending` from its route's record
-   (`_settle_messages`). A thing that cannot be settled is logged and keeps no other from its settle; one whose record
+   (`executors.router.settle_cut_off`), and each held Chat that closed its card answered, now or before the stop,
+   with its chat still to open on the question (`api.dialog.sweep_recorded`); each steward answer whose executor was
+   cut off from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); and each message of
+   John's still `sending` from its route's record (`_settle_messages`). A thing that cannot be settled is logged and keeps no other from its settle; one whose record
    says nothing yet is left to the engine, whose ticks read the same records.
 3. Each item still `held` is settled (`Holds.settle_cut_off`): through the applied hold that holds it, whose applier
    wrote nothing, dropped as a restart, `Not sent: gateway restarted`, the item back; or `uncertain` alone when no hold
@@ -81,7 +82,6 @@ from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.transcripts import Transcripts
-from agent_inbox.receipts import holds_answer
 from agent_inbox.routercopy import STORES, CopyGuard, current
 from agent_inbox.sources import LiveSources
 from agent_inbox.store import compact, get_item, open_store, prune, txn
@@ -302,36 +302,21 @@ def _sending(ctx: Context, prefix: str) -> list[dict]:
 async def _settle_cards(ctx: Context, now: float) -> None:
     """Each card left `sending`, settled from its router row by the router executor's settle of a call cut off
     (`executors.router.settle_cut_off`), which reads the row off the event loop and writes the answer's receipt, the
-    item's state and the call's record in one transaction; and a held Chat that it closes `answered` opens its chat on
-    the question (`_held_chat_settled`). One that cannot be settled is logged, and keeps no other from its settle."""
+    item's state and the call's record in one transaction. One that cannot be settled is logged, and keeps no other
+    from its settle. Then the sweep of the held Chats (`dialog.sweep_recorded`, C3.3): each that a settle here has
+    just closed `answered` from its row, and each that an earlier run closed so and stopped or failed before the
+    chat's write, opens its session's chat on the question, with the baseline that its applier kept with the write,
+    if it took one, and for a No, then chat the row's word on whether R8 typed John's text, else unknown, which
+    holds John's message uncertain (the coordinator's ruling on Task 8)."""
     for item in _sending(ctx, "qna:"):
         try:
-            if await router.settle_cut_off(ctx, item, now):
-                await _held_chat_settled(ctx, item, now)
+            await router.settle_cut_off(ctx, item, now)
         except Exception as error:
             log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
-
-
-async def _held_chat_settled(ctx: Context, item: dict, now: float) -> None:
-    """A held Chat that the start's settle closed `answered` from its router row: its session's chat opens on the
-    question (`dialog.chat_recorded`, C3.3), with the baseline that its applier kept with the write before its call,
-    if it took one, and for a No, then chat the row's word on whether R8
-    typed John's text, the row read again off the event loop, `executors.router.body_typed_of_row` for the write's own
-    row, else unknown, which holds John's message uncertain (the coordinator's ruling on Task 8). Any other card, and
-    one that the settle left otherwise, writes nothing more."""
-    answer = item["answer"] or {}
-    if answer.get("path") != "chat":
-        return
-    typed = None
-    if answer.get("text") is not None:
-        row = await router.read_router_row(ctx, item["native"]["router_id"])
-        if row is not None and row.reply == router.reply_of(answer["device_id"], "chat", answer["answer_id"]):
-            typed = router.body_typed_of_row(row)
-    with txn(ctx.db):
-        stored = get_item(ctx.db, item["id"])
-        if stored is not None and stored["state"] == "answered" and holds_answer(stored, answer["device_id"],
-                                                                                 answer["answer_id"]):
-            dialog.chat_recorded(ctx, stored, body_typed=typed, now=now)
+    try:
+        await dialog.sweep_recorded(ctx, now)
+    except Exception as error:
+        log_event("startup.settle_failed", work="held_chats", error=type(error).__name__.lower())
 
 
 async def _settle_steward_answers(ctx: Context, now: float) -> None:

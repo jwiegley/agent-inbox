@@ -244,9 +244,10 @@ class Engine(Withdrawal):
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
         (`_settle_steward_answers`); then John's discussion messages left `sending` (`_settle_messages`); then the
-        rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); and last the gateway's health
-        checks (`_check_health`). Every write of the tick, a matched reply's, a settle's and a notice's included, moves
-        the head, so `tick` wakes the streams for it."""
+        rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then the sweep of the held Chats
+        that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); and last the
+        gateway's health checks (`_check_health`). Every write of the tick, a matched reply's, a settle's and a
+        notice's included, moves the head, so `tick` wakes the streams for it."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
         snap = await self.sources.snapshot(self.ctx.clock.now(), self._named_rows())
@@ -267,8 +268,20 @@ class Engine(Withdrawal):
         await self._settle_steward_answers(snap.now)
         await self._settle_messages()
         await self._withdraw(snap)
+        await self._sweep_held_chats(snap.now)
         await self._check_health(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
+
+    async def _sweep_held_chats(self, now: float) -> None:
+        """The held Chats that closed their items answered and whose chats have yet to open on the question, opened
+        (`api.dialog.sweep_recorded`, C3.3): one whose chat write failed after the router's record, and one that rule
+        1 closed while its applier's call was still out. A failure, which the sweep keeps to one write where it can,
+        is logged, and the tick goes on."""
+        from agent_inbox.api.dialog import sweep_recorded  # the web layer's, which imports withdrawal's module
+        try:
+            await sweep_recorded(self.ctx, now)
+        except Exception as error:
+            log_event("engine.sweep_failed", error=type(error).__name__.lower())
 
     async def _check_health(self, snap: Snapshot) -> None:
         """The gateway's health checks over the tick's snapshot (`health.Health.evaluate`, Task 36), when the context
