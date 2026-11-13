@@ -88,6 +88,27 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(a.stream.filter == nil)
     }
 
+    /// A key restarts the filter's idle clock where a touch started it (§5.5): 600 s after the touch, with a key between, the
+    /// filter stands, and it goes 600 s after the key.
+    @Test func aKeyRestartsTheFiltersIdleClock() async throws {
+        let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
+        let a = try await launched(platform(f, now: { clock.now }, sleep: { _ in try await ticks.sleep() }))
+        await a.foreground()
+        try await ticks.sleeping()
+        a.stream.filter = StreamFilter(kinds: [], host: "andoria-08", group: nil, steward: nil, topic: nil, riskyOnly: false)
+        a.touched(by: "w")
+        a.stream.setHolding(false, by: "w")
+        clock.advance(300); try await ticks.step()
+        a.keyed()
+        clock.advance(300); try await ticks.step()
+        #expect(a.stream.filter != nil)                // 600 s after the touch, 300 s after the key
+        clock.advance(299); try await ticks.step()
+        #expect(a.stream.filter != nil)
+        clock.advance(1); try await ticks.step()
+        #expect(a.stream.filter == nil)
+        await a.background()
+    }
+
     /// A key press in the app is a touch on any device with a hardware keyboard, an iPad's as a Mac's, and out of the front
     /// tells hera nothing (CC-16, §9.2).
     @Test func anIPadsKeyIsATouchAsAMacsIs() async throws {
