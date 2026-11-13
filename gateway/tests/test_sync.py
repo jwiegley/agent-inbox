@@ -124,7 +124,9 @@ async def next_frame(resp):
     return lines
 
 async def frames(resp, n):
-    return [await asyncio.wait_for(next_frame(resp), 2) for _ in range(n)]
+    # Each frame is one that must come, so each is given a loaded hera's time for it (M39 of the dashboard's
+    # whole-branch review): no test waits here for a frame that must not come.
+    return [await asyncio.wait_for(next_frame(resp), 60) for _ in range(n)]
 
 def test_a_sync_answers_c24s_keys_in_order_with_the_audit_after_the_devices_checkpoint(tmp_path):
     # The development gateway, whose device's `dev` build passes the build check (Task 37), so that no sync here
@@ -767,6 +769,23 @@ async def next_event(resp):
         if not frame[0].startswith(":"):
             return frame
 
+async def no_fleet_frame(ctx, resp):
+    """Show that the stream `resp` has no `fleet` frame to send: two items are stored, one after the other, and every
+    frame up to the second one's event is read. A round sends its events first and a `fleet` frame last (C2.4), so
+    a frame that the first item's round sent stands behind that item's event and its `counts`, which are read before
+    the second item is stored, and ahead of the second item's event: reading one item alone could never see it (M31
+    of the dashboard's whole-branch review)."""
+    async def stored(n):
+        """Store item `n`, wake the streams, and give the frames up to and with its event."""
+        add(ctx, n); ctx.bus.notify(); got = []
+        while not got or got[-1][1:2] != ["event: item"]:
+            got.extend(await frames(resp, 1))
+        return got
+    first = await stored(1)
+    tally = await next_event(resp)                            # the first item's round has gone on past its events
+    assert tally[0] == "event: counts"
+    assert not any(frame[0] == "event: fleet" for frame in [*first, *await stored(2)])
+
 def fleet_stream(tmp_path):
     """A fixture-fleet context with one device, whose catalog lists hera from `rows`, the fixture's three, the second
     at a workflow's fourth step; the device; the rows; and `move(title)`: hera listed again with its first session
@@ -794,8 +813,8 @@ def test_a_fleet_frame_follows_each_move_at_most_one_in_ten_seconds(tmp_path):
             await move("c"); await move("d")                  # revisions 3 and 4, inside the 10 s
             ctx.clock.advance(10); ctx.bus.notify()
             assert await next_event(r) == ["event: fleet", 'data: {"fleet_rev":4,"at":"2026-11-07T22:20:20.000Z"}']   # the newest alone
-            ctx.fleet.refresh(ctx.clock.now()); ctx.clock.advance(10); add(ctx, 1); ctx.bus.notify()
-            assert (await next_event(r))[1] == "event: item"  # no move, no frame
+            ctx.fleet.refresh(ctx.clock.now()); ctx.clock.advance(10)
+            await no_fleet_frame(ctx, r)                      # no move, no frame, though its ten seconds have ended
     run(go())
 
 def test_a_frame_held_back_goes_out_when_its_ten_seconds_end_with_no_word_on_the_bus(tmp_path):
@@ -848,8 +867,8 @@ def test_no_frame_follows_a_listing_that_changes_only_activity(tmp_path):    # R
                 row["last_activity_at"] = "2026-11-07T22:20:09Z"
             rows[1]["background_work"].update(step=5, elapsed="8m12s")
             await ctx.catalog.refresh_local(); ctx.fleet.refresh(ctx.clock.now())    # hera listed again, the fleet built
-            ctx.clock.advance(10); add(ctx, 1); ctx.bus.notify()
-            assert (await next_event(r))[1] == "event: item" and ctx.fleet.rev == 1
+            ctx.clock.advance(10)
+            await no_fleet_frame(ctx, r); assert ctx.fleet.rev == 1
             assert ctx.catalog.session(rows[1]["id"]).last_activity_at == NOW - 1    # the listing was read
     run(go())
 
@@ -861,7 +880,7 @@ def test_a_revoked_device_gets_no_fleet_frame(tmp_path):
             r = await get(c, d, "/v1/stream", "after=2")
             await frames(r, 2)
             ctx.bus.close_device(d); await move("b")
-            rest = await asyncio.wait_for(r.content.read(), 2)
+            rest = await asyncio.wait_for(r.content.read(), 60)   # the stream's end, which must come (M39)
             assert r.content.at_eof() and ctx.fleet.rev == 2
             assert not any(line.startswith(b"event: fleet") for line in rest.split(b"\n"))
     run(go())
@@ -874,6 +893,7 @@ def test_a_context_with_no_collector_sends_no_fleet_frame(tmp_path):
             r = await get(c, d, "/v1/stream", "after=2")
             await frames(r, 2)
             rows[0]["title"] = "a"; await ctx.catalog.refresh_local(); collector.refresh(ctx.clock.now())
-            ctx.clock.advance(10); add(ctx, 1); ctx.bus.notify()
-            assert collector.rev == 1 and (await next_event(r))[1] == "event: item"
+            ctx.clock.advance(10)
+            assert collector.rev == 1
+            await no_fleet_frame(ctx, r)
     run(go())

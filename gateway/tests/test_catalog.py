@@ -259,19 +259,21 @@ def test_run_json_logs_a_timeout_by_program_alone(caplog):
     assert "half an answer" not in record.getMessage()
 
 
-# The runner's text (the dashboard's Task 6): `run_text`, for agent-mail's two calls, which print text and no JSON
+# The runner's text (the dashboard's Task 6): `run_text`, for agent-mail's two calls, which print text and no JSON.
+# A child that ends by itself is given 60 s, a loaded hera's time to start a Python (M39 of the dashboard's
+# whole-branch review); a timeout that is meant to end the wait stays short, since a slow start only meets it sooner.
 
 from agent_inbox.readers.run import TextResult, run_text
 
 
 def test_run_text_gives_the_text_whatever_the_exit():
     code = "import sys; sys.stdout.buffer.write('caf\\u00e9\\n'.encode('utf-8'))"
-    assert run(run_text([sys.executable, "-c", code], timeout=5)) == TextResult(0, "café\n", False)
-    failed = run(run_text([sys.executable, "-c", "print('finding: paused: p'); raise SystemExit(1)"], timeout=5))
+    assert run(run_text([sys.executable, "-c", code], timeout=60)) == TextResult(0, "café\n", False)
+    failed = run(run_text([sys.executable, "-c", "print('finding: paused: p'); raise SystemExit(1)"], timeout=60))
     assert failed == TextResult(1, "finding: paused: p\n", False)
-    assert run(run_text([sys.executable, "-c", "pass"], timeout=5)) == TextResult(0, "", False)
+    assert run(run_text([sys.executable, "-c", "pass"], timeout=60)) == TextResult(0, "", False)
     kept = "import sys; sys.stdout.buffer.write(b'one\\r\\ntwo\\x0b\\n\\n'); raise SystemExit(3)"
-    assert run(run_text([sys.executable, "-c", kept], timeout=5)) == TextResult(3, "one\r\ntwo\x0b\n\n", False)  # as printed
+    assert run(run_text([sys.executable, "-c", kept], timeout=60)) == TextResult(3, "one\r\ntwo\x0b\n\n", False)  # as printed
     with pytest.raises(dataclasses.FrozenInstanceError):
         failed.text = "other"
 
@@ -280,38 +282,46 @@ def test_run_text_gives_no_text_for_a_program_that_never_exited_or_printed_no_ut
     slow = run(run_text([sys.executable, "-c", "import time; print('half', flush=True); time.sleep(5)"], timeout=0.5))
     assert slow == TextResult(None, None, True)
     for argv in ([str(tmp_path / "no-such-program")], [str(tmp_path)]):
-        assert run(run_text(argv, timeout=5)) == TextResult(None, None, False)
+        assert run(run_text(argv, timeout=60)) == TextResult(None, None, False)
     for bad in (b"\xff", b"caf\xe9\n", b"\xed\xa0\x80", b"ok\n\xc3"):  # Latin-1, a surrogate's bytes, a cut-off character
         code = f"import sys; sys.stdout.buffer.write({bad!r})"
-        assert run(run_text([sys.executable, "-c", code], timeout=5)) == TextResult(0, None, False)
+        assert run(run_text([sys.executable, "-c", code], timeout=60)) == TextResult(0, None, False)
 
 
 def test_run_text_adds_env_and_gives_the_program_an_empty_stdin(monkeypatch):
     monkeypatch.setenv("INBOX_TEST_KEPT", "kept")
     code = ("import os, sys; "
             "print(os.environ.get('INBOX_TEST_KEPT'), os.environ.get('INBOX_TEST_ADDED'), repr(sys.stdin.read()))")
-    assert run(run_text([sys.executable, "-c", code], timeout=5, env={"INBOX_TEST_ADDED": "added"})).text == "kept added ''\n"
-    assert run(run_text([sys.executable, "-c", code], timeout=5)).text == "kept None ''\n"
+    assert run(run_text([sys.executable, "-c", code], timeout=60, env={"INBOX_TEST_ADDED": "added"})).text == "kept added ''\n"
+    assert run(run_text([sys.executable, "-c", code], timeout=60)).text == "kept None ''\n"
 
 
-def test_run_text_kills_a_child_that_outlives_its_timeout(tmp_path):
-    pid_file = tmp_path / "pid"
+def test_run_text_kills_a_child_that_outlives_its_timeout(monkeypatch):
+    # The child's pid is taken where the runner starts it, not from a file the child writes once its Python is up: so
+    # the timeout that ends the wait can be short, and nothing waits on how soon a loaded hera starts a child (M39).
+    started, start = [], asyncio.create_subprocess_exec
+    async def recorded(*argv, **how):
+        process = await start(*argv, **how)
+        started.append(process.pid)
+        return process
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", recorded)
     began = time.monotonic()
-    result = run(run_text([sys.executable, "-c", SLEEPS_AFTER_WRITING_ITS_PID, str(pid_file)], timeout=3))
-    assert time.monotonic() - began < 15  # the child sleeps for 20 s: the call did not wait for it to end
+    result = run(run_text([sys.executable, "-c", "import time; time.sleep(120)"], timeout=1))
+    assert time.monotonic() - began < 60  # the child sleeps for 120 s: the call did not wait for it to end
     assert result == TextResult(None, None, True)
-    assert gone(int(pid_file.read_text()))
+    (pid,) = started
+    assert gone(pid)
 
 
 def test_run_text_logs_what_run_json_logs_and_none_of_the_text(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     printed = "agent-mail: 1 channel(s)\n+positron: SECRET purpose caf\u00e9; 0 post(s) in 7 days\n".encode("utf-8")
     stand_in(tmp_path / "agent-mail", f"import sys\nsys.stdout.buffer.write({printed!r})\nraise SystemExit(1)\n")
-    result = run(run_text(["agent-mail", "channels"], timeout=5,
+    result = run(run_text(["agent-mail", "channels"], timeout=60,
                           env={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "INBOX_TEST_ADDED": "PRIVATE"}))
     assert result == TextResult(1, printed.decode("utf-8"), False)
     run(run_text([sys.executable, "-c", "import time; print('half an answer', flush=True); time.sleep(5)"], timeout=1))
-    run(run_text([str(tmp_path / "no-such-program"), "doctor"], timeout=5))
+    run(run_text([str(tmp_path / "no-such-program"), "doctor"], timeout=60))
     done, timeout, unstarted = (json.loads(record.getMessage()) for record in caplog.records)
     assert set(done) == {"at", "event", "argv0", "code", "stdout"}
     assert (done["event"], done["argv0"], done["code"]) == ("run.done", "agent-mail", 1)
