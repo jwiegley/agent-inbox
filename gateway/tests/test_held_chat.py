@@ -439,8 +439,18 @@ def test_a_message_to_the_chat_during_the_hold_is_already_answered(tmp_path):
     assert held_chat[0] == 202
     status, body = message
     assert (status, body["error"]["code"], body["winner"]["by"]) == (409, "already_answered", "app")
-    assert (body["winner"]["device_id"], body["winner"]["choice"]) == (d, "4")
+    # "Chat about this" is no option that the card showed: the winner's line names no key (C3.1, C11.0)
+    assert (body["winner"]["device_id"], body["winner"]["choice"]) == (d, None)
+    assert body["error"]["reason"].startswith("Already answered on ") and ":" not in body["error"]["reason"]
     assert messages(ctx) == []
+
+
+def test_a_no_then_chats_winner_names_the_no_it_chose(tmp_path):
+    # the dialog's own No is an option of the card, and the line may name it
+    ctx, d = setup(tmp_path)
+    _, message = calls(ctx, d, chat_of(ctx, PERMISSION_ID, text=TEXT), (f"/v1/chats/{CHAT}/messages", msg()))
+    assert (message[0], message[1]["winner"]["choice"]) == (409, "3")
+    assert message[1]["error"]["reason"].endswith(": 3.")
 
 
 AWAITING = {"handled": True, "status": "awaiting_confirmation", "reason": None, "op": "chat"}

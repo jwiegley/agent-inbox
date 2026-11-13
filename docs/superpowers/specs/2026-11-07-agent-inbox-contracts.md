@@ -651,7 +651,7 @@ data: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"
    "winner": {"by": "discord", "device_id": null, "via": null, "choice": "2", "at": "2026-11-07T22:19:58.000Z"}}
   ```
 
-  `winner.by` takes Answer's `by` values (C1.2). The gateway reads it from the router's `reply` prefix (C8.1), from DECISIONS.md, or from its own store. An item held by a pending write of John's that carries no answer, a Mark read, a batch of notices read or Done for now, names that write as its winner: `by: app`, its device, the time it was placed, and no choice.
+  `winner.by` takes Answer's `by` values (C1.2). The gateway reads it from the router's `reply` prefix (C8.1), from DECISIONS.md, or from its own store. An item held by a pending write of John's that carries no answer, a Mark read, a batch of notices read or Done for now, names that write as its winner: `by: app`, its device, the time it was placed, and no choice. A Reply that wins, and a Chat on a menu, win with no choice either: the row each chose, "Type something." or "Chat about this", is no option the card showed, so the winner's line names no key (C11.0), as the history's reason names none (C8.8). A No, then chat wins with the key of the dialog's No.
 
 | Call | Key | Held | Success |
 |---|---|---|---|
@@ -1622,7 +1622,7 @@ A tap on the line opens the health view, which shows the whole snapshot.
 - The app composes only its own device-local lines (C11.7), from the same table.
 - `{time}` is `HH:MM` and `{time_s}` is `HH:MM:SS`, 24-hour, in hera's local zone. A steward's times keep its own `HH:MMZ`.
 - `{key}` is an option key, `{default}` a default's words (never for a Positron item), `{host}` a host, `{title}` a session's title as shown, `{n}` a number: in `text_too_long`, the limit that refused the text, 4000 for a message, 2000 for a Reply or a No, then chat's text, and 300 for a condition.
-- A winner's line (C11.1's `already_answered`) names a device by the roster's name for it, `{device name}`, and as `another device` when the roster holds none; it leaves out `: {key}` or ` ({key})` when the winner's choice is not known.
+- A winner's line (C11.1's `already_answered`) names a device by the roster's name for it, `{device name}`, and as `another device` when the roster holds none; it leaves out `: {key}` or ` ({key})` when the winner's choice is not known, and for a Reply or a Chat on a menu, which chose no option of the card (C3.1).
 - C11.2's `held` line for an item whose title is not shown, a Positron item's (C1.6) or one whose asker has none, leaves out its title: `Answered {key} · Undo`; a Reply's reads `Replied · Undo`, a Chat's `Chat · Undo`, and a No, then chat's `No, then chat · Undo`.
 - A Reply's and a held Chat's `sending` receipt has no key to name, and reads `Sending`, C11.4's line.
 

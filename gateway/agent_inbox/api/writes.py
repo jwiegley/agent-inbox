@@ -489,7 +489,8 @@ def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: St
     or once it has decided the item, at its tap; else whom the item's source names, its router row by its reply and the
     option the router keyed, at the time of the item's reason, or the DECISIONS.md line that names its q-id, by its
     label and its letter, at its stamp, as the engine names it (F-7), so that a default's line prints the default's own
-    time; and an unknown winner, with no choice, where neither is read or names one, at the time of the item's
+    time; a Reply and a Chat on a menu winning with no choice, the row they chose being no option of the card
+    (`_winning_choice`); and an unknown winner, with no choice, where neither is read or names one, at the time of the item's
     reason."""
     holding = _write_holding(db, item)
     if holding is not None:
@@ -506,7 +507,26 @@ def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: St
             at = named["at"]
     named = named or {"by": "unknown"}
     return {"by": named["by"], "device_id": named.get("device_id"), "via": named.get("via"),
-            "choice": named.get("choice"), "at": at}
+            "choice": _winning_choice(named, row), "at": at}
+
+
+def _winning_choice(named: dict, row: RouterRow | None) -> str | None:
+    """The option that a winner's line names (C3.1, C11.0): the winner's `choice`, but none for a Reply, whose row is
+    the menu's "Type something.", nor for a Chat on a menu, whose row is its "Chat about this": neither is an option
+    that the card ever showed, as the history's reason names neither (C8.8). A No, then chat keeps its key, the
+    dialog's own No. A Reply is told by its path, `text`; a Chat on a menu by its path, `chat`, with no text where the
+    item's own answer is the winner, and, where only the router's `row` names the winner, by the row's snapshot
+    marking the keyed row as `escapes.chat` (C8.1)."""
+    choice, path = named.get("choice"), named.get("path")
+    if path == "text":
+        return None
+    if path == "chat":
+        if "text" in named:
+            return choice if named["text"] is not None else None
+        marks = None if row is None else row.snapshot.get("escapes")
+        if isinstance(marks, dict) and marks.get("chat") == choice:
+            return None
+    return choice
 
 
 def _write_holding(db: sqlite3.Connection, item: dict) -> dict | None:

@@ -157,8 +157,10 @@ def test_reply_checks_in_order(tmp_path, change, status, code):
         assert body["error"]["reason"] == "Too long: at most 2000 characters."
     if code == "placeholder_text":
         assert body["error"]["reason"] == "That is the field's own placeholder: word it differently."
-    if code == "already_answered":
-        assert body["winner"]["by"] == "app" and body["winner"]["choice"] == "3"
+    if code == "already_answered":  # the winner is the other device's Reply: no option of the card, so no key
+        assert body["winner"]["by"] == "app" and body["winner"]["choice"] is None
+        assert body["error"]["reason"].startswith("Already answered on ") and ":" not in body["error"]["reason"]
+        assert get_item(ctx.db, MENU_ID)["answer"]["choice"] == "3"  # the "Type something." row, kept on the answer
         return
     assert holds(ctx) == [] and get_item(ctx.db, MENU_ID)["state"] == "open"
     if code != "malformed":
