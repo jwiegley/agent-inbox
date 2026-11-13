@@ -1285,6 +1285,34 @@ def test_up_on_a_fleet_whose_menu_was_answered_returns_at_once_and_starts_a_lack
     assert "⏺ Append speed it is" in fleet.capture(cfg, "dev-prose")
 
 
+def test_up_starts_a_lacking_dialog_pane_in_the_form_its_open_call_was_opened_in(fleet_up):
+    # the two forms of the dialog read as different dialogs to the router, so a pane that is gone while its `(esc)`
+    # dialog is open comes back as that dialog, over the same call: the one the registered row and John's card show
+    cfg = fleet_up
+    keys(cfg, "dev-permission", "Enter")  # Yes
+    until_idle(cfg, "dev-permission")
+    fleet.rearm_menu(cfg, "dev-permission", form="esc")
+    (asked,) = pending_tool_use_ids(cfg, "dev-permission")
+    kill_session(cfg, "dev-permission")
+    assert fleet.up(cfg)["sessions"] == 4
+    pane = fleet.capture(cfg, "dev-permission")
+    assert all(line.rstrip() in pane for line in panes.PERMISSION_ESC.splitlines())
+    assert pending_tool_use_ids(cfg, "dev-permission") == [asked]
+    # and one opened again in the fixture's own form, the input row, comes back in that
+    keys(cfg, "dev-permission", "Enter")
+    until_idle(cfg, "dev-permission")
+    fleet.rearm_menu(cfg, "dev-permission")
+    kill_session(cfg, "dev-permission")
+    assert fleet.up(cfg)["sessions"] == 4
+    pane = fleet.capture(cfg, "dev-permission")
+    assert all(line.rstrip() in pane for line in PERMISSION_DRAWN.splitlines())
+    # a form that the fixture has none of, as a live state written by hand might name, is the fixture's own
+    talkback.write_live(cfg.state_dir, fleet.session_id(cfg, "dev-permission"), form="esc")
+    talkback.write_live(cfg.state_dir, fleet.session_id(cfg, "dev-menu"), substate="interactive-menu", form="esc")
+    assert fleet._open_form(cfg, fleet._fixture("dev-permission")) == "esc"
+    assert fleet._open_form(cfg, fleet._fixture("dev-menu")) is None
+
+
 @needs_tmux
 def test_up_refuses_a_fleet_that_runs_over_files_this_build_did_not_write(tmp_path):
     cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)

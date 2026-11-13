@@ -149,10 +149,11 @@ def up(cfg: Config) -> dict:
     only what it lacks and restamps nothing that it has; `state.json` is written `{}` only when it is absent, so that a
     pass that `register` wrote stays (the coordinator's ruling on Task 39, in 40d). Only the panes it started are
     waited for: one that runs may have answered its menu since, and draws a composer. A session it starts while
-    others run draws what its files say: a menu or dialog while its transcript holds its call open, else a composer
-    below its last response (`panes`). A fleet that runs over files this build did not write, fleet.json without one
-    of the fixtures or no `fleet/live`, as one left up by an earlier build, is refused, naming `dev-fleet down`,
-    after which `up` writes the fleet again."""
+    others run draws what its files say: a menu or dialog while its transcript holds its call open, in the form that
+    the call was opened in (`_open_form`), since the router reads another form as another dialog than the one its row
+    and John's card show, else a composer below its last response (`panes`). A fleet that runs over files this build
+    did not write, fleet.json without one of the fixtures or no `fleet/live`, as one left up by an earlier build, is
+    refused, naming `dev-fleet down`, after which `up` writes the fleet again."""
     copy = _approved(cfg)
     running = _running(cfg)
     if not running:
@@ -163,7 +164,8 @@ def up(cfg: Config) -> dict:
     started = []
     for fixture in FLEET:
         if fixture.title not in running:
-            began = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE, *_program(cfg, fixture))
+            began = _tmux(cfg, "new-session", "-d", "-s", _target(fixture), *PANE_SIZE,
+                          *_program(cfg, fixture, _open_form(cfg, fixture)))
             if began.returncode:
                 raise FleetError(f"tmux could not start {fixture.title}: "
                                  f"{began.stderr.strip() or f'exit {began.returncode}'}")
@@ -302,8 +304,10 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     AskUserQuestion call, for dev-permission a new Bash call, appended to its transcript as the assistant's record
     that waits on it; its live substate `interactive-menu`; and its pane's program started again (`tmux respawn-pane
     -k`), which draws the menu or dialog that answers the new call: the fixture's own, or, with `form`, that form of
-    it (`FORMS`: dev-permission's `esc`, whose No row takes no text). A session that asks nothing, a form the session
-    has none of, a call still open and a fleet that is down are each a FleetError, and nothing is written."""
+    it (`FORMS`: dev-permission's `esc`, whose No row takes no text). The form is kept with the session's live state,
+    null for the fixture's own, so that `up` starts a pane that is gone in the form its open call was opened in
+    (`_open_form`). A session that asks nothing, a form the session has none of, a call still open and a fleet that
+    is down are each a FleetError, and nothing is written."""
     _development(cfg)
     fixture = _fixture(title)
     call = _call(fixture)
@@ -322,7 +326,7 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
         [{"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex, "name": name, "input": given}],
         parent=talkback.last_uuid(transcript), session_uuid=_uuid(fixture, "thread"), now=time.time(), stop="tool_use")
     talkback.append(transcript, [asked])
-    talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate)
+    talkback.write_live(cfg.state_dir, fixture.id, substate=fixture.substate, form=form)
     respawned = _tmux(cfg, "respawn-pane", "-k", "-t", _target(fixture), *_program(cfg, fixture, form))
     if respawned.returncode:
         raise FleetError(f"tmux could not start {title} again: "
@@ -425,6 +429,14 @@ def _program(cfg: Config, fixture: Fixture, form: str | None = None) -> list[str
     this interpreter, unbuffered, with the state directory and the fixture's title."""
     program = fixture.pane if form is None else FORMS[fixture.pane][form]
     return [sys.executable, "-u", str(PANES), program, str(cfg.state_dir), fixture.title]
+
+
+def _open_form(cfg: Config, fixture: Fixture) -> str | None:
+    """The form in which the fixture's menu or dialog was last opened again, as `rearm_menu` kept it with the
+    session's live state; None for the fixture's own form, for a fleet just written, whose live state is empty, and
+    for a form that the fixture has none of (`FORMS`)."""
+    form = talkback.read_live(cfg.state_dir, fixture.id).get("form")
+    return form if form in FORMS.get(fixture.pane, {}) else None
 
 
 def _shows(cfg: Config, fixture: Fixture) -> str:

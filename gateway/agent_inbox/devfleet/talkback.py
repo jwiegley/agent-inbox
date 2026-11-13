@@ -4,7 +4,9 @@ gateway reads the session as agent-deck and the copy's transcript reader would r
 
 - Each session's live state, `<state>/fleet/live/<id>.json`: its `status`, `substate`, `last_activity_at` and last
   `response`, each merged over its row of fleet.json, which stays as `fleet.write_fleet` wrote it. `live_substate` is
-  the one reading of the session's substate now.
+  the one reading of the session's substate now. With them, the `form` in which the session's menu or dialog was
+  last opened again (`fleet.rearm_menu`), null for its own, which no row shows and `fleet.up` starts a lacking pane
+  by.
 - Its transcript's records, as Claude writes them: a human prompt, and the assistant's turn that answers it.
 - The scripted replies of the fixture sessions that are not the steward, whose answers are `fixture_steward`'s.
 
@@ -17,7 +19,7 @@ import uuid
 from pathlib import Path
 
 LIVE = Path("fleet") / "live"  # under the state directory
-LIVE_KEYS = ("status", "substate", "last_activity_at", "response")
+LIVE_KEYS = ("status", "substate", "last_activity_at", "response", "form")
 
 # Each fixture session's replies, by its title, in the order a session gives them, going round once all are given.
 # dev-prose's second ends with a question, so that the app offers its chips.
