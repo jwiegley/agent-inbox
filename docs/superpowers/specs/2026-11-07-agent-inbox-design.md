@@ -533,7 +533,7 @@ Reply and Chat are mockup B's escape hatches to free text, which John chose (dec
 
   | Form | What Reply does |
   |---|---|
-  | Claude menu | The router chooses "Type something.", types the text literally, checks the draft and presses Enter (R6). The text is one line: the gateway refuses a line break or a tab, and caps it at 2,000 characters until a capture of the real field sets another cap. A draft that does not verify is cleared and nothing is entered: the Reply is refused, Not sent, and never tried again. While the approved copy lacks R6: disabled, with the reason |
+  | Claude menu | The router chooses "Type something.", types the text literally, checks the draft and presses Enter (R6). The text is one line: the gateway refuses a line break, a tab or any other control character, and caps it at 2,000 characters until a capture of the real field sets another cap. A draft that does not verify is cleared and nothing is entered: the Reply is refused, Not sent, and never tried again. While the approved copy lacks R6: disabled, with the reason |
   | Prose question | It is its session's chat (§4.3 row 10), whose composer takes John's message as his answer, sent by the direct route (§7.4 step 6) |
   | Steward question | A letter from the picker, with a condition (§6.4) |
   | Form with no text path (Pi and Codex forms, which no change yet gives one) | Disabled, with the reason, and Pane offered |
@@ -1166,7 +1166,7 @@ The drafter's call (d2 §12.10, with d3 §12.7):
 
 - Both surfaces show every item. The router's claim makes a double answer harmless: the second surface finds the question no longer pending (r3 Implications). The app learns of a Discord answer within 5 s, and the Discord card follows an app answer through `sync_statuses()`.
 - At its first start, the gateway imports only the items still open, marks them unread and never notifies them (d3; d2 §18).
-- **Rolling back the app** is stopping the gateway (`launchctl bootout`). That does not undo the changes elsewhere, because R1 and R2 also change Discord's own paths: R1 the reset in `publish()`, and R2 the discussion worker's claim, its readiness rule and its prompts (completeness critic 10). So each change lands as its own commit and rolls back by its own revert, with John's word before the reload; S2 and S3 roll back the same way, under rollout decision 69.
+- **Rolling back the app** is stopping the gateway (`launchctl bootout`). That does not undo the changes elsewhere, because R1 and R2 also change Discord's own paths: R1 the reset in `publish()`, and R2 the discussion worker's claim, its readiness rule and its prompts (completeness critic 10). So each change lands as its own commit and rolls back by its own revert, with John's word before the reload; S2 and S3 roll back the same way, under rollout decision 69. R6 and R8 live in `discord_qna.py` alone, in the app's path and in the helpers that Discord's and the policy's answers share with it (the walk to a row, Enter and its settling, the claim), and they build on one another, so they revert together, R8's commits first, with John's word before the reload. For the app, rolling them back is approving an earlier commit as the router copy (`agent-inbox approve-router <commit>`), since the gateway types through its own approved copy and goes on running it whatever the director reverts: at that approval the copy's capabilities read `r6`, `r8` and `no_then_chat` false, and every Reply, router Chat and one-time answer goes back to `Needs the pane for now` (contracts C8.9).
 
 ## 13. Security and privacy
 
