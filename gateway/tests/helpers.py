@@ -33,7 +33,7 @@ from yarl import URL
 
 from agent_inbox import copycaps
 from agent_inbox.clock import Clock, FakeClock, ts
-from agent_inbox.config import Config, load_config
+from agent_inbox.config import Config, HaConfig, load_config, parse_webhook
 from agent_inbox.context import Context
 from agent_inbox.devfleet import fleet
 from agent_inbox.holds import Holds
@@ -41,6 +41,7 @@ from agent_inbox.ids import new_token
 from agent_inbox.launch import LAUNCHER, data_dir
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.notify.notifier import Notifier
 from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
 from agent_inbox.readers.catalog import Catalog
@@ -773,3 +774,61 @@ def short_tmux_dir(cfg: Config) -> None:
     short = tempfile.mkdtemp(prefix="aif-")  # mode 0700
     atexit.register(shutil.rmtree, short, ignore_errors=True)
     cfg.tmux_tmpdir.symlink_to(short, target_is_directory=True)
+
+
+# The SHA-256 of the notifier's test secret, H1's (C12), as `ha_secret_sha256` holds it: the secret itself is no part
+# of a configuration.
+HA_SECRET_SHA256 = "fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5"
+
+# Two sessions of tests/fixtures/catalog_list.json, neither with a viewer: `ares-pipeline`, D1's asker, and the
+# steward's conductor session.
+ARES = "0a1b2c3d-1794000000"
+NIX = "5e6f7a8b-1794003600"
+
+
+def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, list[dict]]:
+    """A context whose notifier is on, and the list its posts are recorded in: `make_ctx` in `env` with the fixture
+    fleet; an enrolled iPhone (`enrol`); a configuration whose `ha` names it, with the test secret's hash, a webhook
+    over plain http and `over` applied; the store's `ha_on_since` a second before CTX_NOW, so that the notifier was
+    on before anything the test stores; and `ctx.notifier`, a Notifier whose `post` appends each body it is given,
+    decoded, to the list and accepts it. Nothing is posted anywhere: a test that wants a failure gives
+    `ctx.notifier.sender.post` a coroutine of its own.
+
+    In development `<tmp_path>/tmux` is made, a plain directory, since `launch.call_launcher` runs nothing in
+    development while it is absent, and a test's fake launcher would then never be called; no tmux server is started
+    there, the context's runner being `fake_runner`'s. A test on `ha_ctx` never calls `copycaps.refresh` and reads no
+    transcript, the two launcher calls that take `run_json` itself: one that needs the copy's capabilities sets them
+    (`set_capabilities`)."""
+    ctx = make_ctx(tmp_path, env, with_fixture_fleet=True)
+    ha = HaConfig(host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id="devuser", watch_id="dev-watch",
+                  iphone=enrol(ctx), webhook_pin=None, webhook_http=True)
+    ctx.cfg = dataclasses.replace(ctx.cfg, ha=dataclasses.replace(ha, **over))
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))
+    posts: list[dict] = []
+
+    async def record(body: bytes) -> None:
+        posts.append(json.loads(body))
+
+    ctx.notifier = Notifier(ctx, parse_webhook("http://127.0.0.1:7445/api/webhook/" + "w" * 32), post=record)
+    if ctx.cfg.tmux_tmpdir is not None:
+        ctx.cfg.tmux_tmpdir.mkdir()
+    return ctx, posts
+
+
+def ha_step(ctx: Context, dt: float = 0) -> None:
+    """Move `ctx`'s clock on by `dt` seconds and run one step of its notifier at that time: nothing else moves it."""
+    ctx.clock.t += dt
+    run(ctx.notifier.step())
+
+
+def ha_due(ctx: Context) -> None:
+    """Two steps of `ctx`'s notifier, 20 s apart: what the first saw arrive falls due at the second."""
+    ha_step(ctx)
+    ha_step(ctx, 20)
+
+
+def ha_burst(ctx: Context, n: int, session: str = ARES, start: int = 0) -> list[dict]:
+    """`n` polls of `session` stored at once (`poll`), `qna:` and the 12 hex digits of `start + i`, as stored."""
+    asker = {**json.loads(contract_blocks("1.7")[0])["asker"], "session_id": session}
+    return [poll(ctx, item_id=f"qna:{start + i:012x}", asker=asker) for i in range(n)]

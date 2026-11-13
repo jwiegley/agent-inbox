@@ -21,6 +21,7 @@ if TYPE_CHECKING:  # the engine and the holds take a context, so their modules a
     from agent_inbox.engine import Engine
     from agent_inbox.health import Health
     from agent_inbox.holds import Holds
+    from agent_inbox.notify.notifier import Notifier
     from agent_inbox.sources import Sources
 
 
@@ -61,6 +62,8 @@ class Context:
     # The gateway's health (Task 36): its checks, which the engine runs at each tick, and its notices. None runs no
     # check; `attach_health` sets it.
     health_checks: Health | None = None
+    # The notifier (C7.6): None while gateway.toml holds no configuration for it, and nothing is then notified.
+    notifier: Notifier | None = None
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event

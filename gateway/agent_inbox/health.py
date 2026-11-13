@@ -72,7 +72,8 @@ if TYPE_CHECKING:  # the context names this module's Health, so it is imported o
 
 SILENT_AFTER_S = 300  # §8.1: the scanner's notice, this long after its last pass completed
 UNREACHABLE_AFTER_S = 900  # §8.1: a host's notice, once it has been unreachable this long with open items
-NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}  # C10.1 in slice 1
+# C10.1's `notifier` while the notifier is off: with no configuration for it, or an iPhone that is not active (C7.7).
+NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}
 RECONCILE_FROM = "reconcile_from"  # meta: when the gateway first checked its health, from which receipts count
 DAY_KEY = "reconciliation:"  # meta: a day's reconciliation, under this and its local date, `YYYY-MM-DD`
 RECONCILED_DAY = "reconcile_day"  # meta: the local day the reconciliation is on, each day before it settled
@@ -521,8 +522,9 @@ class Health:
     def snapshot(self, now: float) -> dict:
         """C10.1's health snapshot at `now`, every key present: the scanner and the sources as the last check read them,
         `unreadable` before any; each host's state, the catalog's as it stands, and its rows of the stream; the write
-        switches; the router copy as its guard reports it (`CopyGuard.status`); the notifier, off in slice 1; the
-        executors' writes in hand; each active device's build; and the latest reconciliation, null before the first.
+        switches; the router copy as its guard reports it (`CopyGuard.status`); the notifier as it reports itself
+        (`Notifier.health`), off where the context has none; the executors' writes in hand; each active device's
+        build; and the latest reconciliation, null before the first.
         It is read for every sync and every round of each stream, so what it reads of the store is index-backed, the
         builds' approvals by the audit's index on its op, or served from the engine's last tick: the hosts' rows and
         the executors' writes, the messages' scan among them, as the last check read them (`_read_for_snapshot`), and
@@ -545,7 +547,7 @@ class Health:
             "writes": {"enabled": not kill and not breaker["tripped"], "kill_switch": kill, "breaker": breaker,
                        "paused": switches.paused()},
             "router_copy": dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status(),
-            "notifier": dict(NOTIFIER_OFF),
+            "notifier": dict(NOTIFIER_OFF) if self.ctx.notifier is None else self.ctx.notifier.health(now),
             "executors": _executors(db) if self._executors is None else dict(self._executors),
             "builds": _builds(db, self.ctx.cfg.env),
             "reconciliation": self._reconciliation,

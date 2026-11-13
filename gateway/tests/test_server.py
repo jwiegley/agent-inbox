@@ -1312,3 +1312,93 @@ def test_r2s_bound_counts_from_the_calls_calling_record_not_from_the_messages_en
     assert deliveries(ctx)[mid] == ("refused", "Not sent")
     assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
                                                                                     ("error", "cut_off")]
+
+
+# The notifier in the context, the startup and the loops (C7.6, C7.8; the notifier plan's Task 7). All three use
+# `load_config("dev", ...)`: a production configuration would make build_context read the login keychain. `_loops`
+# returns coroutine objects, so each is closed unawaited, and each context's store is closed in a `finally`.
+
+from contextlib import closing
+
+from agent_inbox.notify.notifier import Notifier
+from agent_inbox.store import meta_get, meta_set, open_store, txn
+from agent_inbox.vocab import NOTICE_ASKS
+from tests.helpers import ha_ctx, poll
+
+HA_TOML = ('ha_host = "127.0.0.1"\nha_secret_sha256 = "fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5"\n'
+           'ha_user_id = "devuser"\nha_watch_id = "dev-watch"\nha_iphone = "7c1e2b9a40d3"\nha_webhook_http = true\n')
+
+def dev_cfg(tmp_path, extra=""):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "gateway.toml").write_text(
+        f'lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = {json.dumps(str(tmp_path / "c"))}\n' + extra)
+    return load_config("dev", state_dir=tmp_path)
+
+def loop_names(ctx):
+    loops = server._loops(ctx, asyncio.Event(), None)
+    for loop in loops.values():
+        loop.close()                                                        # never awaited: closed, so that none warns
+    return set(loops)
+
+def test_a_context_without_ha_keys_has_no_notifier_and_no_loop(tmp_path):
+    ctx = server.build_context(dev_cfg(tmp_path))
+    try:
+        assert ctx.notifier is None and "notifier" not in loop_names(ctx)
+    finally:
+        ctx.db.close()
+
+def test_a_development_context_with_the_keys_reads_the_webhooks_file_and_runs_the_loop(tmp_path):
+    cfg = dev_cfg(tmp_path / "a", HA_TOML)
+    (cfg.state_dir / "ha-webhook-url").write_text("http://127.0.0.1:7445/api/webhook/" + "d" * 32 + "\n")
+    ctx = server.build_context(cfg)
+    try:
+        assert isinstance(ctx.notifier, Notifier) and "notifier" in loop_names(ctx)
+    finally:
+        ctx.db.close()
+    bare = dev_cfg(tmp_path / "b", HA_TOML)                                 # the keys and no file: the start stops
+    with pytest.raises(RuntimeError, match="ha-webhook-url"):
+        server.build_context(bare)
+    assert not bare.store_path.exists()                                     # before the store is opened: nothing leaks
+
+def test_a_start_without_the_keys_forgets_that_the_notifier_was_on(tmp_path):
+    cfg = dev_cfg(tmp_path)
+    with closing(open_store(cfg.store_path, "dev")) as db, txn(db):
+        meta_set(db, "ha_on_since", "1794090000.0")                         # the last run ended with the notifier on
+    ctx = server.build_context(cfg)
+    try:
+        assert meta_get(ctx.db, "ha_on_since") is None
+    finally:
+        ctx.db.close()
+
+def test_the_startup_takes_up_the_notifiers_queue_last_and_goes_on_when_that_fails(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    setup_logging(tmp_path / "gateway.log")
+    item = poll(ctx)
+    with txn(ctx.db):                                                       # a notification the stop left unsent
+        ctx.notifier.sender.enqueue(item["tag"], "item", ctx.clock.now(), level="active")
+        ctx.db.execute("UPDATE ha_queue SET next_at = next_at + 60")        # its next attempt a minute away
+    order, check_files, at_start = [], ctx.copy.check_files, ctx.notifier.at_start
+
+    def copy_checked(now):
+        order.append("copy")
+        return check_files(now)
+
+    def queue_taken_up(now):
+        order.append("notifier")
+        at_start(now)
+
+    ctx.copy.check_files, ctx.notifier.at_start = copy_checked, queue_taken_up
+    ctx.clock.advance(5)
+    run(startup(ctx))
+    assert order == ["copy", "notifier"]                                    # after the last of the start's checks
+    assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == NOTICE_ASKS["ha-unsent"].format(n=1)
+    assert [r["next_at"] for r in ctx.notifier.sender.queued()] == [ctx.clock.now()] and posts == []
+
+    def fails(now):
+        raise sqlite3.OperationalError("database is locked")
+
+    ctx.notifier.at_start = fails
+    assert logged(tmp_path, "startup.notifier_failed") == []
+    assert set(run(startup(ctx))) == {"holds_dropped", "sends_settled", "pending_expired"}
+    assert [line["error"] for line in logged(tmp_path, "startup.notifier_failed")] == ["operationalerror"]
+    assert len(logged(tmp_path, "server.recovered")) == 2                   # the second start went on to its end too

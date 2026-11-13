@@ -1177,3 +1177,23 @@ def test_a_reply_keyed_by_r1_for_an_answer_that_left_no_option_and_no_outcome_is
     for at in (T0, T0 + 5, T0 + 10):
         check(h, at, router_rows=[recorded_row(device, COPIED, None)])
     assert (unsigned(ctx), kept_pairs(ctx)) == ([], [])
+
+
+# The notifier's own health (C10.1's `notifier`; the notifier plan's Task 7).
+
+from tests.helpers import ha_ctx
+
+def test_the_snapshots_notifier_is_the_notifiers_own(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    ctx.attach_health(Health(ctx))
+    assert ctx.health()["notifier"] == {"state": "ok", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_day", json.dumps({"day": "2026-11-07", "n": 312}))
+    assert ctx.health()["notifier"]["mode"] == "summaries" and ctx.health()["notifier"]["sent_today"] == 312
+    ctx.notifier.sender.note_failed_report(ctx.clock.now() - 5)
+    ctx.notifier.sender.check_down(ctx.clock.now())
+    assert ctx.health()["notifier"] == {"state": "down", "since": ts(ctx.clock.now() - 5), "sent_today": 312,
+                                        "limit": 500, "mode": "summaries"}
+    plain = make_ctx(tmp_path / "plain")
+    plain.attach_health(Health(plain))
+    assert plain.health()["notifier"] == {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}
