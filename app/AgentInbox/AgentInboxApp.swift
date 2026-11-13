@@ -14,6 +14,10 @@ import os
 struct AgentInboxApp: App {
     @State private var running = Running()
     @Environment(\.scenePhase) private var phase
+    #if targetEnvironment(macCatalyst)
+    /// Takes the Format and Help menus out of the Mac's menu bar, which the commands below cannot.
+    @UIApplicationDelegateAdaptor(MacMenus.self) private var menus
+    #endif
 
     init() {
         #if DEBUG
