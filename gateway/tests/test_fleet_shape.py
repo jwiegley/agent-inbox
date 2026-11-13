@@ -5,9 +5,10 @@ import itertools
 import pytest
 from agent_inbox.clock import parse_ts
 from agent_inbox.readers.catalog import parse_session
+from agent_inbox.readers.said import Said
 from agent_inbox.readers.scanstate import PassResult, StateView
-from agent_inbox.shape.fleet import (DETAIL_MOST, Around, background_kind, busy, doing_line, halted, limit_at,
-                                     location, word_of)
+from agent_inbox.shape.fleet import (DETAIL_MOST, RESPONSE_MOST, SAID_MOST, Around, background_kind, busy, doing_line,
+                                     halted, limit_at, location, response_block, said_line, word_of)
 from agent_inbox.vocab import FLEET_REASONS
 
 ARES = "0a1b2c3d-1794000000"
@@ -299,3 +300,22 @@ def test_a_sessions_location_and_its_limits_reset():
     assert limit_at(state, None, 5.0) is None and limit_at(None, "local/renamed", 5.0) is None
     assert location(S(), StateView(0, None, {}, {})) == "local/ares-pipeline" and location(S(title=""), None) is None
     assert limit_at(state, "local/ares-pipeline", 5.0) is None
+
+# The said line and the last response (C3.7, CC-24).
+
+@pytest.mark.parametrize("content,line", [
+    (None, None), ("", None), (" \n\t\n", None),
+    ("\x1b[1m\n\n  Pushed a59751f: the ledger check now reads both archive formats.\x1b[0m\nmore",
+     "Pushed a59751f: the ledger check now reads both archive formats."),
+    ("token ghp_" + "A1b2C3d4" * 5, "token ghp_⟨masked 44⟩C3d4"), ("x" * 300, "x" * 199 + "…"), ("a\u200bb\nc", "ab")])
+def test_said_is_the_first_line_that_holds_more_than_white_space(content, line):
+    assert said_line(content) == line
+
+def test_the_last_response_is_cut_at_a_line_end_within_64_kib():
+    assert (SAID_MOST, RESPONSE_MOST) == (200, 65536)
+    assert response_block(None) is None and response_block(Said(None, None, None, 1.0)) is None
+    assert response_block(Said("\x1b[1mhi\x1b[0m\n| a |\n", "v", 1794519552.0, 1.0)) == {
+        "text": "hi\n| a |\n", "format": "markdown", "at": "2026-11-12T21:39:12.000Z", "truncated": False}
+    got = response_block(Said("line\n" * 13107 + "tail" * 100, None, None, 1.0))          # 65,535 bytes of lines, then more
+    assert (got["text"], got["truncated"], got["at"]) == ("line\n" * 13107, True, None)
+    got = response_block(Said("é" * 40000, None, None, 1.0)); assert (got["text"], got["truncated"]) == ("é" * 32768, True)
