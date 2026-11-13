@@ -330,6 +330,16 @@ import AgentInboxFixtures
         #expect(f.strip?.text == "✓ Recorded" && f.strip?.undoable == false)
     }
 
+    /// R6: hera's `Send as a command?` is the sheet's to ask, so the strip, which says what became of the send once the
+    /// sheet is closed, reads `Not sent · Send` and never the question.
+    @Test func aCommandQuestionLeavesNotSentOnTheStrip() async throws {
+        let fake = fake(), (f, _, _) = try make(fake)
+        let asked = await f.heldChat(on: item(permission), text: "/compact", asCommand: false)
+        #expect(asked == HeldChat(result: .refused(line: "Send as a command?"), chatId: nil, asksCommand: true))
+        #expect(f.strip?.text == "Not sent · Send" && f.strip?.undoable == false && f.strip?.target == permission)
+        #expect(f.sheetDrafts[permission]?.text == "/compact" && f.sending.isEmpty)
+    }
+
     /// The triage's Task 6 minor: an Undo during a lost Chat about this, honoured once a sync shows its hold, binds the id
     /// hera took, so that the next tap goes under a new one.
     @Test func anUndoneLostChatAboutThisBindsItsId() async throws {

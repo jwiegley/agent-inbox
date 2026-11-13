@@ -414,7 +414,8 @@ public final class AnswerFlow {
     /// cannot be read drops the text and the kept id and settles `.uncertain`, after which the sheet closes, since the text
     /// may have been typed (M16); a call that comes back with no status keeps the text and the id with `Not sent · Send` and
     /// ends, or, when John asked to undo it meanwhile, waits for a sync. A refusal's line and `Not sent · Send` show on the
-    /// strip for 2 s for a write that carries a sheet (`showUnsent`; S3). A 202 that is hera's replay of a write whose
+    /// strip for 2 s for a write that carries a sheet (`showUnsent`; S3), but for hera's 422 `confirm_command`, whose
+    /// question is the sheet's to ask: the strip then reads `Not sent · Send` (R6). A 202 that is hera's replay of a write whose
     /// receipt is final is not held: `.refused` where the receipt put the text back, else `.uncertain` (M17, R1).
     private func send(_ write: TrackedWrite, _ endpoint: Endpoint<HoldAccepted>, draft: SheetDraft?) async -> DialogOutcome {
         let itemId = write.target, messageId = write.answerId ?? ""
@@ -449,7 +450,10 @@ public final class AnswerFlow {
         case .refused(_, let refusal):
             end(write)
             keepUnsent(write, line: refusal.error.reason)
-            showUnsent(write, line: refusal.error.reason)
+            // hera's `Send as a command?` is the sheet's to ask (`HeldChat.asksCommand`): the strip, which stays once the
+            // sheet is closed, says only that nothing was sent (R6).
+            let asksCommand = refusal.error.code == "confirm_command"
+            showUnsent(write, line: asksCommand ? Lines.notSentSend : refusal.error.reason)
             return DialogOutcome(result: .refused(line: refusal.error.reason), code: refusal.error.code)
         case .unreadable:
             release()
@@ -521,7 +525,8 @@ public final class AnswerFlow {
     /// Otherwise the strip reads `Chat · {title} · Undo` or `No, then chat · {title} · Undo` until the 202's `receipt.text`,
     /// and the write, of op `chat`, is held, undone, tracked and settled as a Reply's: its 202 gives `chatId`, the session's
     /// chat, unless it is not held, as a Reply's may not be (M17, R1), when it names none; hera's refusal shows its `error.reason`, and for 422 `confirm_command` asks first (`asksCommand`), its text and
-    /// `message_id` kept, so that the Yes goes again with `asCommand` under the same id; and a call that comes back with no
+    /// `message_id` kept, so that the Yes goes again with `asCommand` under the same id, the strip reading `Not sent · Send`
+    /// meanwhile, never the question (R6); and a call that comes back with no
     /// status is refused with `Not sent · Send`, unless John asked to undo it meanwhile, when its Undo waits for a sync.
     /// `as_command` is `true` only for a No, then chat's text whose first non-blank character is `!` or `/`, as hera's
     /// `looks_like_command` reads it (`ReplyText.looksLikeCommand`), and only when `asCommand` says John confirmed it.
