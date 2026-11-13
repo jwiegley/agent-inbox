@@ -219,6 +219,19 @@ def test_open_items_are_the_open_ones_oldest_first_and_a_notice_never_asks(tmp_p
     assert rows[ARES]["reason"]["text"] == "2 waiting on you"
     assert rows[POSITRON]["reason"] == {"code": "no_progress", "text": "no pane progress since 13:50"}   # state.json's
 
+@pytest.mark.parametrize("item_id,native_kind,reads", [
+    ("page:" + "a" * 32, "stall", ("stale", "no_progress")),                    # row 6's own condition: a `page:` item of kind `stall`
+    ("page:" + "a" * 32, "error", ("working", "turn_running")), ("page:" + "a" * 32, "steward", ("working", "turn_running")),
+    ("page:" + "a" * 32, "question", ("working", "turn_running")), ("page:" + "a" * 32, None, ("working", "turn_running")),
+    ("menu:" + "a" * 32, "stall", ("working", "turn_running"))])                # and no other item, whatever its native kind
+def test_only_a_stall_notice_reads_stale_and_any_other_page_leaves_the_word(tmp_path, item_id, native_kind, reads):   # C3.8 row 6; F4
+    ex = example_fleet(tmp_path); ctx = ex.ctx
+    before = session_of(body_of(ctx), POSITRON)
+    assert (before["status"], before["reason"]["code"]) == ("working", "turn_running")   # a session no higher row reads
+    session_item(ctx, item_id, "notice", "page", POSITRON, "2026-11-12T22:10:00.000Z", stream="rest", native_kind=native_kind)
+    row = session_of(body_of(ctx), POSITRON)
+    assert (row["status"], row["reason"]["code"]) == reads and row["open_items"] == [item_id]
+
 def test_a_stewards_session_reads_its_conductors_steward_fields(tmp_path):      # C3.8 rows 5 and 6
     ex = example_fleet(tmp_path); ctx = ex.ctx; nix = ctx.cfg.conductor_dir / "nix-steward"
     put_item(ctx.db, {**get_item(ctx.db, "stq:nix-steward:nix-4"), "stream": None, "state": "answered"},

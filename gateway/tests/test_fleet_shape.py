@@ -255,6 +255,9 @@ STEWARD = {"status": "waiting", "conductor_name": "nix-steward"}
 MENU = {"status": "waiting", "substate": "interactive-menu"}
 SINCE = T("2026-11-12T20:14:00.000Z")       # 12:14 on hera
 RESET = T("2026-11-13T00:00:00.000Z")       # 16:00 on hera
+PAUSED = T("2026-11-12T21:05:00.000Z")      # a steward's pause
+OLD = T("2026-11-12T19:30:00.000Z")         # the stamp of a STATUS gone stale
+PROGRESS = T("2026-11-12T21:48:00.000Z")    # when a stalled pane last changed: 13:48 on hera
 
 WORDS = [  # row, around, what it reads: in C3.8's order, a comment where a row is reached by its precedence
     (dict(status="running", substate="running"), Around(reachable=False, since=SINCE, asked=2, asking_open=True),
@@ -315,7 +318,39 @@ WORDS = [  # row, around, what it reads: in C3.8's order, a comment where a row 
     (dict(status="idle", substate="idle-at-empty-prompt"), Around(), ("idle", "at_prompt", "at its prompt")),
     (dict(status="waiting", substate="background-work"), Around(), ("idle", "at_prompt", "at its prompt")),
     (dict(status="queued"), Around(), ("stopped", "queued", "queued; starts when its group has room")),
-    (dict(status="stopped"), Around(), ("stopped", "stopped", "stopped"))]
+    (dict(status="stopped"), Around(), ("stopped", "stopped", "stopped")),
+    # The table's order where two rows' conditions hold at once (F4 of the whole-branch review), the higher row first.
+    (dict(status="error", substate="auth-401"), Around(stalled=True, progress_at=PROGRESS),
+     ("error", "auth_failed", "authentication failed")),                           # Error precedes a stall notice
+    (dict(status="error"), Around(stalled=True), ("error", "error", "agent-deck reports an error")),
+    ({**STEWARD, "substate": "auth-401"}, Around(steward=True, paused_since=PAUSED, stale=True, status_at=OLD),
+     ("error", "auth_failed", "authentication failed")),                           # and Paused, and a stale STATUS
+    ({**STEWARD, "status": "zzz"}, Around(steward=True, paused_since=PAUSED, stale=True, status_at=OLD, stalled=True),
+     ("error", "status_unknown", "agent-deck status not known")),
+    (dict(substate="usage-limit"), Around(limit_at=RESET), ("error", "status_unknown", "agent-deck status not known")),   # and Limited
+    (dict(status="zzz", substate="model-limit"), Around(), ("error", "status_unknown", "agent-deck status not known")),
+    ({**STEWARD, "substate": "usage-limit"}, Around(steward=True, paused_since=PAUSED, limit_at=RESET),
+     ("limited", "usage_limit", "usage limit, resets 16:00")),                     # Limited precedes Paused
+    ({**STEWARD, "substate": "model-limit"}, Around(steward=True, stale=True, status_at=OLD),
+     ("limited", "model_limit", "model limit")),                                   # and a stale STATUS
+    (dict(status="waiting", substate="usage-limit"), Around(stalled=True, progress_at=PROGRESS),
+     ("limited", "usage_limit", "usage limit")),                                   # and a stall notice
+    (STEWARD, Around(steward=True, paused_since=PAUSED, stalled=True, progress_at=PROGRESS),
+     ("paused", "paused", "paused since 21:05Z")),                                 # Paused precedes a stall notice
+    (STEWARD, Around(steward=True, stale=True, status_at=OLD, stalled=True, progress_at=PROGRESS),
+     ("stale", "status_old", "no STATUS since 19:30Z")),                           # within Stale, the STATUS first
+    (dict(status="running", substate="background-work", background_work={"kind": "workflow"}),
+     Around(stalled=True, progress_at=PROGRESS), ("stale", "no_progress", "no pane progress since 13:48")),   # Stale precedes Working
+    (dict(status="waiting"), Around(stalled=True, progress_at=PROGRESS), ("stale", "no_progress", "no pane progress since 13:48")),   # and Idle
+    # rows 3 to 6 are of a session that is not halted: a halted one reads Stopped whatever stands around it
+    ({**STEWARD, "status": "stopped"}, Around(steward=True, paused_since=PAUSED, stale=True, status_at=OLD, stalled=True,
+                                              progress_at=PROGRESS), ("stopped", "stopped", "stopped")),
+    ({**STEWARD, "status": "stopped"}, Around(steward=True, paused_since=PAUSED), ("stopped", "stopped", "stopped")),
+    ({**STEWARD, "status": "stopped"}, Around(steward=True, stale=True, status_at=OLD), ("stopped", "stopped", "stopped")),
+    (dict(status="stopped"), Around(stalled=True, progress_at=PROGRESS), ("stopped", "stopped", "stopped")),
+    (dict(status="queued", substate="model-limit"), Around(stalled=True), ("stopped", "queued", "queued; starts when its group has room")),
+    ({**STEWARD, "status": "queued", "substate": "auth-401"}, Around(steward=True, paused_since=PAUSED, stale=True, status_at=OLD),
+     ("stopped", "queued", "queued; starts when its group has room"))]
 
 @pytest.mark.parametrize("row,around,reads", WORDS)
 def test_every_row_of_c3_8(row, around, reads):
