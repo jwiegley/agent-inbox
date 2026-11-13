@@ -105,7 +105,7 @@ import AgentInboxFixtures
     /// about this" for Chat on a menu and the dialog's No for No, then chat; the fake's stand-in for the row marks the rows
     /// after the options unless a test sets it.
     @Test func lines2and9_theChoiceIsTheRowTheSnapshotMarks() async throws {
-        let (fake, c, _) = setup()
+        let (_, c, _) = setup()
         _ = try await c.call(.reply(itemId: poll, body: reply("Both.")))
         #expect(try await latest(c, poll)?.answer?.choice == "4")
         let (other, d, _) = setup()
@@ -115,7 +115,6 @@ import AgentInboxFixtures
         #expect(try await latest(d, poll)?.answer?.choice == "7")
         _ = try await d.call(.heldChat(itemId: permission, body: heldChat("Skip them.", digest: digest(permission))))
         #expect(try await latest(d, permission)?.answer?.choice == "2")
-        _ = fake
     }
 
     /// Lines 3 and 11: while the card's router row cannot be read, or marks no row for the call, 409 `item_changed`, after
@@ -398,5 +397,373 @@ import AgentInboxFixtures
         #expect(summary(always) == "422 invalid_choice Not one of its options.")
         let served = await refused { try await c.call(.answer(itemId: permission, body: answer("1"))) }
         #expect(summary(served) == "422 needs_pane Answer in the pane.")
+    }
+
+    // MARK: What a Reply or a held Chat ends as (lines 17 to 27)
+
+    let positron = "qna:7d0e4b1c9a2f"
+    let sentLine = "Sent; no reply matched yet"
+
+    /// The events the log gained after `seq`, in order.
+    func events(_ c: GatewayClient, after seq: Int) async throws -> [Event] {
+        try await sync(c).events.compactMap(\.value).filter { $0.seq > seq }
+    }
+    /// Each delivery state the message `id` went through after `seq`, in order.
+    func deliveries(_ c: GatewayClient, _ id: String, after seq: Int) async throws -> [DeliveryState?] {
+        try await events(c, after: seq).compactMap { if case .message(let message) = $0.payload { message } else { nil } }
+            .filter { $0.messageId == id }.map { $0.delivery?.state }
+    }
+    func noThenChat(_ text: String = "Run only the fast tests.") -> HeldChatBody {
+        heldChat(text, digest: digest(permission))
+    }
+
+    /// Line 17: the router's `expired`: the receipt `refused`, `not_sent`, `Not sent`; the item closed
+    /// `resolved_elsewhere`, `Question gone`, John's text left on its answer; no message written, and the session's chat
+    /// taking messages again.
+    @Test func line17_anExpiredDialogIsNotSentAndItsQuestionGone() async throws {
+        let (fake, c, clock) = setup()
+        fake.nextTextOutcome(.expired)
+        let body = noThenChat()
+        _ = try await c.call(.heldChat(itemId: permission, body: body))
+        let head = try await sync(c).head
+        advance(fake, clock, 3)
+        let after = try #require(try await latest(c, permission))
+        #expect(after.state == .resolvedElsewhere && after.stream == nil)
+        #expect(after.reason?.code == "question_gone" && after.reason?.text == "Question gone")
+        #expect(after.answer?.receipt == Receipt(state: .refused, code: "not_sent", text: "Not sent", at: WireTime(date: clock.now)))
+        #expect(after.answer?.text == body.text && after.escapes.reply == nil)
+        #expect(try await messages(c, dialogChat, after: head).isEmpty)
+        #expect(try await c.call(.postMessage(chatId: dialogChat, body: message("Then skip them."))).op == .message)
+        let (other, d, _) = setup()
+        other.nextTextOutcome(.expired)
+        _ = try await d.call(.reply(itemId: poll, body: reply("Both.")))
+        advance(other, clock, 3)
+        let reply = try #require(try await latest(d, poll))
+        #expect(reply.state == .resolvedElsewhere && reply.reason?.code == "question_gone" && reply.answer?.text == "Both.")
+        #expect(reply.answer?.receipt.code == "not_sent")
+    }
+
+    /// Lines 18 and 27: a write left `awaiting_confirmation` keeps its item out of the stream and the session's chat
+    /// closed to messages, and the row settles it later: `recorded`, a No, then chat's message `sent` when the row says
+    /// the text was typed, and `held_uncertain` when the row cannot tell.
+    @Test func lines18and27_anAwaitedWriteIsSettledFromTheRow() async throws {
+        for typed in [true, nil] as [Bool?] {
+            let (fake, c, clock) = setup()
+            fake.nextTextOutcome(.awaitingConfirmation)
+            let body = noThenChat()
+            _ = try await c.call(.heldChat(itemId: permission, body: body))
+            let head = try await sync(c).head
+            advance(fake, clock, 3)
+            let awaited = try #require(try await latest(c, permission))
+            #expect(awaited.state == .awaitingConfirmation && awaited.stream == nil)
+            #expect(awaited.reason?.code == "awaiting_confirmation")
+            #expect(awaited.answer?.receipt.state == .awaitingConfirmation)
+            #expect(awaited.answer?.receipt.text == "Sent; the display has not caught up")
+            #expect(awaited.escapes.chat?.via == .noThenChat, "an item awaiting confirmation keeps its escapes")
+            #expect(try await messages(c, dialogChat, after: head).isEmpty)
+            let waiting = await refused { try await c.call(.postMessage(chatId: dialogChat, body: message("Skip them."))) }
+            #expect(waiting?.status == 409 && waiting?.body.error.code == "already_answered")
+            fake.rowSettles(permission, typed: typed)
+            let settled = try #require(try await latest(c, permission))
+            #expect(settled.state == .answered && settled.reason?.text == "Answered 3, then chat")
+            #expect(settled.answer?.receipt.state == .recorded && settled.answer?.receipt.text == "✓ Recorded")
+            let john = try #require(try await messages(c, dialogChat, after: head).last)
+            #expect(john.messageId == body.messageId && john.text == body.text)
+            if typed == true {
+                #expect(john.delivery?.state == .sent && john.delivery?.line == sentLine)
+            } else {
+                #expect(john.delivery?.state == .heldUncertain && john.delivery?.resend == false)
+                #expect(john.delivery?.line == "Held: input may have landed; check the session")
+            }
+        }
+        // A Reply awaited settles `recorded` likewise.
+        let (fake, c, clock) = setup()
+        fake.nextTextOutcome(.awaitingConfirmation)
+        _ = try await c.call(.reply(itemId: poll, body: reply("Both.")))
+        advance(fake, clock, 3)
+        #expect(try await latest(c, poll)?.state == .awaitingConfirmation)
+        fake.rowSettles(poll, typed: nil)
+        let settled = try #require(try await latest(c, poll))
+        #expect(settled.state == .answered && settled.reason?.text == "Answered (text)")
+    }
+
+    /// Lines 19 and 20: a refused write keeps its reason and its marks: `refused` with the reason `refused`, re-reading for
+    /// a form that lost its text path or a session that changed, needs-pane for labels that differ, and an item that
+    /// follows the row for one another answer claimed; `unconfirmed` leaves it `uncertain` with the reason `uncertain`.
+    @Test func lines19and20_aRefusedWriteKeepsItsReasonAndMarks() async throws {
+        let changed = "That question changed or was answered locally. No input sent."
+        let rows: [(RouterRefusal, String, String, Bool, String?)] = [
+            (.changed, "changed", changed, false, nil),
+            (.noTextPath, "changed", changed, true, nil),
+            (.sessionChanged, "session_changed", "Changed in the pane: re-reading", true, nil),
+            (.labelMismatch, "label_mismatch", "Labels differ: answer in the pane", false, "Labels differ: answer in the pane"),
+            (.alwaysAllow, "not_sent", "Not sent", false, nil),
+        ]
+        for (refusal, code, line, rereading, needsPane) in rows {
+            let (fake, c, clock) = setup()
+            fake.nextTextOutcome(.refused(refusal))
+            _ = try await c.call(.reply(itemId: poll, body: reply("Both.")))
+            advance(fake, clock, 3)
+            let after = try #require(try await latest(c, poll))
+            #expect(after.state == .refused && after.stream == .blocking, "\(refusal)")
+            #expect(after.reason?.code == "refused" && after.reason?.text == "Changed or answered in the pane; nothing sent")
+            #expect(after.answer?.receipt == Receipt(state: .refused, code: code, text: line, at: WireTime(date: clock.now)),
+                    "\(refusal)")
+            #expect(after.marks.rereading == rereading && after.marks.needsPane == needsPane, "\(refusal)")
+            #expect(after.escapes.reply?.via == .routerText, "a refused item in its run keeps its escapes")
+        }
+        for (key, line, reason) in [("2", "Already answered in the pane (2).", "Answered in the pane: 2"),
+                                    (nil, "Already answered in the pane", "Answered in the pane")] as [(String?, String, String)] {
+            let (fake, c, clock) = setup()
+            fake.nextTextOutcome(.refused(.claimed(key: key)))
+            _ = try await c.call(.reply(itemId: poll, body: reply("Both.")))
+            advance(fake, clock, 3)
+            let after = try #require(try await latest(c, poll))
+            #expect(after.state == .resolvedElsewhere && after.stream == nil)
+            #expect(after.reason?.code == "answered_in_pane" && after.reason?.text == reason)
+            #expect(after.answer?.receipt.state == .refused && after.answer?.receipt.code == "claimed")
+            #expect(after.answer?.receipt.text == line)
+        }
+        let (fake, c, clock) = setup()
+        fake.nextTextOutcome(.unconfirmed)
+        _ = try await c.call(.reply(itemId: poll, body: reply("Both.")))
+        advance(fake, clock, 3)
+        let uncertain = try #require(try await latest(c, poll))
+        #expect(uncertain.state == .uncertain && uncertain.stream == .blocking)
+        #expect(uncertain.reason?.code == "uncertain" && uncertain.reason?.text == "Uncertain: check the session")
+        fake.nextTextOutcome(.draftMismatch)
+        _ = try await c.call(.heldChat(itemId: permission, body: noThenChat()))
+        advance(fake, clock, 3)
+        #expect(try await latest(c, permission)?.reason == nil, "a draft that did not verify is open again, with no reason")
+    }
+
+    /// Lines 21 and 33: a recorded held Chat whose chat is Positron's has both its messages withheld in their events,
+    /// though the item is not; and John's text of a held write on a Positron item is on no stored or pushed form, and on
+    /// the calls that return the text set.
+    @Test func lines21and33_positronWordsAreWithheldAndServedByTheTextCalls() async throws {
+        let (fake, c, clock) = setup()
+        _ = try emit(fake, "chat-dialogs") { $0.replacingOccurrences(of: #""positron": false"#, with: #""positron": true"#) }
+        let body = noThenChat()
+        _ = try await c.call(.heldChat(itemId: permission, body: body))
+        let head = try await sync(c).head
+        advance(fake, clock, 3)
+        let pushed: [ChatMessage] = try await events(c, after: head).compactMap {
+            if case .message(let message) = $0.payload { message } else { nil }
+        }
+        #expect(pushed.count == 2 && pushed.allSatisfy { $0.withheld && $0.text == nil })
+        let served = try await messages(c, dialogChat, after: head)
+        #expect(served.map(\.text) == ["Do you want to proceed?\n\npytest -q gateway/tests", body.text])
+        #expect(served.allSatisfy { !$0.withheld })
+
+        let shown = try #require(Fixtures.manifestItems("dialog-basic").first { $0.id == positron }).withText(from: "positron-text")
+        _ = try await c.call(.reply(itemId: positron, body: reply("Retry it once.", digest: shown.displayDigest)))
+        #expect(try await latest(c, positron)?.answer?.text == nil)
+        #expect(try await c.call(.item(id: positron)).item.answer?.text == "Retry it once.")
+        #expect(try await c.call(.items(ids: [positron])).items.first?.value?.answer?.text == "Retry it once.")
+    }
+
+    /// Lines 22 to 24: on `recorded` the chat opens on the question, at its time, asking nothing and offering no chip, its
+    /// turn the agent's while the session's next turn is awaited and its run its blocking's; that turn joins the chat as
+    /// the agent's message, or adds none when the session said nothing more, and the turn is John's again.
+    @Test func lines22to24_aRecordedChatOpensOnTheQuestionAndTakesTheNextTurn() async throws {
+        for said in ["Then I will write both.", nil] as [String?] {
+            let (fake, c, clock) = setup()
+            let before = try #require(try await latest(c, proseChat))
+            #expect(before.ask != nil)
+            _ = try await c.call(.heldChat(itemId: poll, body: heldChat(nil, digest: pollDigest)))
+            let head = try await sync(c).head
+            advance(fake, clock, 3)
+            let opened = try #require(try await latest(c, proseChat))
+            #expect(opened.since == WireTime(date: clock.now) && opened.ask == nil && opened.chat?.quickReplies == [])
+            #expect(opened.chat?.turn == .agent && opened.state == .open && opened.stream == .rest)
+            #expect(opened.chat?.lastAgentAt == WireTime(date: clock.now))
+            #expect(DisplayDigest.compute(for: opened) == opened.displayDigest && opened.displayDigest != before.displayDigest)
+            #expect(try await messages(c, proseChat, after: head).map(\.text) == ["Write the migration for file (2) only, or both?"])
+            clock.advance(20)
+            fake.sessionReplies(pollSession, text: said, ask: said == nil ? nil : "Shall I start?", quickReplies: ["Yes", "No"])
+            let after = try #require(try await latest(c, proseChat))
+            #expect(after.chat?.turn == .john)
+            let written = try await messages(c, proseChat, after: head)
+            if let said {
+                #expect(written.count == 2 && written.last?.from == .agent && written.last?.text == said)
+                #expect(written.last?.format == .markdown && written.last?.ask == "Shall I start?")
+                #expect(written.last?.at == WireTime(date: clock.now) && written.last?.messageId == "m-\(written.last?.seq ?? 0)")
+                #expect(after.ask == "Shall I start?" && after.chat?.quickReplies == ["Yes", "No"])
+                #expect(after.since == WireTime(date: clock.now) && DisplayDigest.compute(for: after) == after.displayDigest)
+            } else {
+                #expect(written.count == 1 && after.ask == nil && after.since == opened.since)
+            }
+        }
+    }
+
+    /// Line 24: the reply to a No, then chat that R8 typed turns John's message `replied`.
+    @Test func line24_aTypedNoThenChatIsRepliedTo() async throws {
+        let (fake, c, clock) = setup()
+        let body = noThenChat()
+        _ = try await c.call(.heldChat(itemId: permission, body: body))
+        let head = try await sync(c).head
+        advance(fake, clock, 3)
+        #expect(try await latest(c, dialogChat)?.chat?.turn == .agent)
+        clock.advance(5)
+        fake.sessionReplies("c3d4e5f6-1794010000", text: "Understood: only the fast tests.")
+        let written = try await messages(c, dialogChat, after: head)
+        let john = try #require(written.first { $0.messageId == body.messageId })
+        #expect(john.delivery?.state == .replied && john.delivery?.repliedAt == WireTime(date: clock.now))
+        #expect(john.delivery?.line == nil && john.delivery?.sentAt != nil)
+        #expect(written.last { $0.from == .agent }?.text == "Understood: only the fast tests.")
+        #expect(try await latest(c, dialogChat)?.chat?.turn == .john)
+    }
+
+    /// Line 25: a No, then chat that R8 typed while the write kept no baseline is `held_no_reply` at once, the chat's turn
+    /// John's.
+    @Test func line25_aTypedNoThenChatWithNoBaselineIsHeldAtOnce() async throws {
+        let (fake, c, clock) = setup()
+        fake.nextTextOutcome(.recordedNoBaseline)
+        let body = noThenChat()
+        _ = try await c.call(.heldChat(itemId: permission, body: body))
+        let head = try await sync(c).head
+        advance(fake, clock, 3)
+        #expect(try await deliveries(c, body.messageId, after: head) == [.heldNoReply])
+        let john = try #require(try await messages(c, dialogChat, after: head).last)
+        #expect(john.delivery?.line == "Held: no reply yet; check the session" && john.delivery?.sentAt == WireTime(date: clock.now))
+        #expect(john.delivery?.resend == false)
+        #expect(try await latest(c, dialogChat)?.chat?.turn == .john)
+    }
+
+    /// Line 26: a No, then chat that R8 did not type goes by the direct route and takes its outcome.
+    @Test func line26_anUntypedNoThenChatTakesTheDirectRoutesOutcome() async throws {
+        let rows: [(SendOutcome, DeliveryState, String, Bool, ChatTurn)] = [
+            (.sent, .sent, sentLine, false, .agent),
+            (.queued, .sent, "Queued; the session is working", false, .agent),
+            (.notSentMenu, .heldUnsent, "Not sent: a menu or a draft is open in the session", true, .john),
+            (.notSentWorking, .heldUnsent, "Not sent: the session is working", true, .john),
+            (.sessionChanged, .heldUnsent, "Held: the session changed; nothing sent", true, .john),
+            (.uncertain, .heldUncertain, "Held: input may have landed; check the session", false, .john),
+            (.sessionStopped, .sessionStopped, "Session stopped 14:20; your message was not sent", false, .john),
+            (.refused, .refused, "Not sent", false, .john),
+        ]
+        for (outcome, state, line, resend, turn) in rows {
+            let (fake, c, clock) = setup()
+            fake.nextTextOutcome(.recordedNotTyped)
+            fake.nextSendOutcome(outcome)
+            let body = noThenChat()
+            _ = try await c.call(.heldChat(itemId: permission, body: body))
+            let head = try await sync(c).head
+            advance(fake, clock, 3)
+            #expect(try await deliveries(c, body.messageId, after: head) == [.sending, state], "\(outcome)")
+            let john = try #require(try await messages(c, dialogChat, after: head).last)
+            #expect(john.delivery?.line == line && john.delivery?.resend == resend, "\(outcome)")
+            #expect(try await latest(c, dialogChat)?.chat?.turn == turn, "\(outcome)")
+            #expect(try await latest(c, permission)?.state == .answered)
+        }
+    }
+
+    // MARK: Messages after their hold (lines 29, 30, 32, 36, 38)
+
+    /// Lines 29 and 30: a message on the direct route ends `sent`, the chat's turn the agent's, and `replied` once the
+    /// session's next turn joins the chat, or as the session's state leaves it, `Not sent` with Send again; a message on
+    /// the discussion route is `saved`.
+    @Test func lines29and30_aDirectRouteMessageIsSentThenReplied() async throws {
+        let (fake, c, clock) = setup()
+        let body = message("Append speed, then.")
+        _ = try await c.call(.postMessage(chatId: proseChat, body: body))
+        let head = try await sync(c).head
+        advance(fake, clock, 3)
+        #expect(try await deliveries(c, body.messageId, after: head) == [.sending, .sent])
+        let sent = try #require(try await messages(c, proseChat).first { $0.messageId == body.messageId })
+        #expect(sent.delivery?.line == sentLine && sent.delivery?.sentAt == WireTime(date: clock.now))
+        #expect(sent.delivery?.savedAt == nil)
+        #expect(try await latest(c, proseChat)?.chat?.turn == .agent)
+        clock.advance(30)
+        fake.sessionReplies(pollSession, text: "Day segments it is.")
+        let replied = try #require(try await messages(c, proseChat).first { $0.messageId == body.messageId })
+        #expect(replied.delivery?.state == .replied && replied.delivery?.repliedAt == WireTime(date: clock.now))
+        #expect(replied.delivery?.line == nil)
+        #expect(try await latest(c, proseChat)?.chat?.turn == .john)
+
+        fake.nextSendOutcome(.notSentMenu)
+        let refusedBody = message("And keep it greppable.")
+        _ = try await c.call(.postMessage(chatId: proseChat, body: refusedBody))
+        advance(fake, clock, 3)
+        let unsent = try #require(try await messages(c, proseChat).first { $0.messageId == refusedBody.messageId })
+        #expect(unsent.delivery?.state == .heldUnsent && unsent.delivery?.resend == true)
+        #expect(unsent.delivery?.line == "Not sent: a menu or a draft is open in the session")
+        #expect(try await latest(c, proseChat)?.chat?.turn == .john)
+        let again = try await c.call(.resend(chatId: proseChat, messageId: refusedBody.messageId,
+                                             body: ResendBody(resendId: Ids.newUUID(), holdMs: 3000)))
+        #expect(again.op == .resend, "Send again is reachable from a message the fake refused")
+
+        let bound = message("Skip the slow ones.")
+        _ = try await c.call(.postMessage(chatId: dialogChat, body: bound))
+        advance(fake, clock, 3)
+        let saved = try #require(try await messages(c, dialogChat).first { $0.messageId == bound.messageId })
+        #expect(saved.delivery?.state == .saved && saved.delivery?.line == "Saved")
+    }
+
+    /// Line 32: John's message to a Positron chat is withheld in its events, and served with its text by the chat's
+    /// messages.
+    @Test func line32_aMessageToAPositronChatIsWithheld() async throws {
+        let (fake, c, clock) = setup()
+        _ = try emit(fake, "prose-chat") { $0.replacingOccurrences(of: #""positron": false"#, with: #""positron": true"#) }
+        let body = message("Append speed, then.")
+        let head = try await sync(c).head
+        _ = try await c.call(.postMessage(chatId: proseChat, body: body))
+        advance(fake, clock, 3)
+        let pushed: [ChatMessage] = try await events(c, after: head).compactMap {
+            if case .message(let message) = $0.payload { message } else { nil }
+        }
+        #expect(pushed.count == 3 && pushed.allSatisfy { $0.withheld && $0.text == nil })
+        let served = try #require(try await messages(c, proseChat).first { $0.messageId == body.messageId })
+        #expect(served.text == body.text && !served.withheld && served.delivery?.state == .sent)
+    }
+
+    /// Line 36: a message, or a Send again, already in its hold when a held Chat begins is sent nothing: its hold is
+    /// dropped, it reads `refused`, `Not sent`, and a Send again's original offers Send again once more.
+    @Test func line36_aMessageInItsHoldIsNotSentIntoAHeldChat() async throws {
+        let (fake, c, clock) = setup()
+        let body = message("Append speed, then.")
+        let held = try await c.call(.postMessage(chatId: proseChat, body: body))
+        let resendId = Ids.newUUID()
+        let again = try await c.call(.resend(chatId: proseChat, messageId: unsent, body: ResendBody(resendId: resendId, holdMs: 3000)))
+        _ = try await c.call(.heldChat(itemId: poll, body: HeldChatBody(
+            messageId: Ids.newUUID(), displayDigest: pollDigest, text: nil, asCommand: false, holdMs: 9000)))
+        let head = try await sync(c).head
+        advance(fake, clock, 3)
+        let written = try await messages(c, proseChat)
+        for id in [body.messageId, resendId] {
+            let message = try #require(written.first { $0.messageId == id })
+            #expect(message.delivery?.state == .refused && message.delivery?.line == "Not sent" && message.delivery?.resend == false)
+            #expect(try await deliveries(c, id, after: head) == [.refused], "never `sending`")
+        }
+        #expect(written.first { $0.messageId == unsent }?.delivery?.resend == true)
+        let holds: [Hold] = try await events(c, after: head).compactMap { if case .hold(let hold) = $0.payload { hold } else { nil } }
+        for id in [held.holdId, again.holdId] {
+            let dropped = try #require(holds.last { $0.holdId == id })
+            #expect(dropped.state == .dropped && dropped.reason?.code == "not_sent" && dropped.reason?.text == "Not sent")
+        }
+        // Once the Chat is over, the original goes again.
+        advance(fake, clock, 6)
+        #expect(try await c.call(.resend(chatId: proseChat, messageId: unsent,
+                                         body: ResendBody(resendId: Ids.newUUID(), holdMs: 3000))).op == .resend)
+    }
+
+    /// Line 38: Send again ends as any direct-route send: by the session's state, and `replied` once its reply joins.
+    @Test func line38_sendAgainEndsAsADirectRouteSend() async throws {
+        let (fake, c, clock) = setup()
+        fake.nextSendOutcome(.uncertain)
+        let first = Ids.newUUID()
+        _ = try await c.call(.resend(chatId: proseChat, messageId: unsent, body: ResendBody(resendId: first, holdMs: 3000)))
+        advance(fake, clock, 3)
+        let uncertain = try #require(try await messages(c, proseChat).first { $0.messageId == first })
+        #expect(uncertain.delivery?.state == .heldUncertain)
+        #expect(try await messages(c, proseChat).first { $0.messageId == unsent }?.delivery?.resend == false)
+
+        let (other, d, _) = setup()
+        let second = Ids.newUUID()
+        _ = try await d.call(.resend(chatId: proseChat, messageId: unsent, body: ResendBody(resendId: second, holdMs: 3000)))
+        advance(other, clock, 3)
+        #expect(try await messages(d, proseChat).first { $0.messageId == second }?.delivery?.state == .sent)
+        other.sessionReplies(pollSession, text: "Greppable it stays.")
+        #expect(try await messages(d, proseChat).first { $0.messageId == second }?.delivery?.state == .replied)
     }
 }

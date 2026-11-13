@@ -238,16 +238,18 @@ import AgentInboxFixtures
     }
 
     /// M26: the router's refusals other than a draft that did not verify, `changed` (no text path) and `not_sent` (an
-    /// always-allow row), leave the item `refused` in its run with the receipt's code and line.
+    /// always-allow row), leave the item `refused` in its run with the receipt's code and line, and, as hera leaves it,
+    /// the reason `refused` (slice F, line 19 of fake-vs-hera.md).
     @Test func aRefusedTextOutcomeLeavesTheItemRefused() async throws {
         let (fake, c, clock) = setup()
-        fake.nextTextOutcome(.refused(code: "changed", line: "Not sent: the menu changed"))
+        fake.nextTextOutcome(.refused(.noTextPath))
         _ = try await c.call(.reply(itemId: poll, body: reply("Both.")))
         advance(fake, clock, 3)
         let after = try #require(try await latest(c, poll))
-        #expect(after.state == .refused && after.stream == .blocking && after.reason == nil)
-        #expect(after.answer?.receipt == Receipt(state: .refused, code: "changed", text: "Not sent: the menu changed",
-                                                 at: WireTime(date: clock.now)))
+        #expect(after.state == .refused && after.stream == .blocking && after.reason?.code == "refused")
+        #expect(after.answer?.receipt == Receipt(
+            state: .refused, code: "changed", text: "That question changed or was answered locally. No input sent.",
+            at: WireTime(date: clock.now)))
     }
 
     /// M27: every receipt the fake writes is stamped, a held one with the time of the tap, as hera's `new_receipt` does.
