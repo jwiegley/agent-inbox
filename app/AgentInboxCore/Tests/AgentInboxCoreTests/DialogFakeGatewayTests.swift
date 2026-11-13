@@ -105,6 +105,55 @@ import AgentInboxFixtures
         #expect(again.replayed && again.holdId == first.holdId && again.receipt?.code == "reply")
     }
 
+    /// The ruling on Task 2's parked one_line: the fake judges a text as hera's `sanitize.one_line` does, `empty_text` and
+    /// `text_too_long` on the sanitized text, then `one_line` for any control character or U+2028 or U+2029 as sent; and
+    /// holds the line trimmed, each run of spaces made one.
+    @Test func aReplysTextIsJudgedAsHeraJudgesIt() async throws {
+        let (_, c, _) = setup()
+        for text in ["a\rb", "a\u{1}b", "a\u{1B}[0mb", "a\u{7F}b", "a\u{85}b", "a\u{0}b"] {
+            let broken = await refused { try await c.call(.reply(itemId: poll, body: reply(text))) }
+            #expect(summary(broken) == "422 one_line One line only: no line break or tab.", "\(text.unicodeScalars.map(\.value))")
+        }
+        for text in ["\u{200B}", "\u{1}", " \u{FEFF} "] {
+            let empty = await refused { try await c.call(.reply(itemId: poll, body: reply(text))) }
+            #expect(summary(empty) == "422 empty_text Nothing to send.", "\(text.unicodeScalars.map(\.value))")
+        }
+        let long = await refused {
+            try await c.call(.reply(itemId: poll, body: reply(String(repeating: "e\u{301}", count: 1001))))
+        }
+        #expect(summary(long) == "422 text_too_long Too long: at most 2000 characters.")
+        let body = reply("  Rename   the columns\u{200B} only. ")
+        _ = try await c.call(.reply(itemId: poll, body: body))
+        #expect(try await latest(c, poll)?.answer?.text == "Rename the columns only.")
+    }
+
+    /// M1: the digest of a Reply and of a held Chat is checked against the item's, and a No, then chat's text as a Reply's.
+    @Test func aStaleDigestAndANoThenChatsTextAreRefused() async throws {
+        let (_, c, _) = setup()
+        let stale = String(repeating: "0", count: 64)
+        let reply = await refused { try await c.call(.reply(itemId: poll, body: reply("Both.", digest: stale))) }
+        #expect(summary(reply) == "409 item_changed Item changed: look again.")
+        let chat = await refused { try await c.call(.heldChat(itemId: poll, body: heldChat(nil, digest: stale))) }
+        #expect(summary(chat) == "409 item_changed Item changed: look again.")
+        let noThenChat = await refused {
+            try await c.call(.heldChat(itemId: permission, body: heldChat("Skip them.", digest: stale)))
+        }
+        #expect(summary(noThenChat) == "409 item_changed Item changed: look again.")
+        let rows: [(String, String)] = [
+            ("", "422 empty_text Nothing to send."),
+            (String(repeating: "a", count: 2001), "422 text_too_long Too long: at most 2000 characters."),
+            ("a\nb", "422 one_line One line only: no line break or tab."),
+            ("a\rb", "422 one_line One line only: no line break or tab."),
+            ("a\u{1B}b", "422 one_line One line only: no line break or tab."),
+        ]
+        for (text, line) in rows {
+            let refusal = await refused {
+                try await c.call(.heldChat(itemId: permission, body: heldChat(text, digest: digest(permission))))
+            }
+            #expect(summary(refusal) == line, "\(text.unicodeScalars.map(\.value).prefix(4))")
+        }
+    }
+
     @Test func aDraftMismatchPutsTheItemBackOpen() async throws {
         let (fake, c, clock) = setup()
         fake.nextTextOutcome(.draftMismatch)

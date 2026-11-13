@@ -149,6 +149,34 @@ import AgentInboxFixtures
         #expect(ReplyText.limit == 2000)
     }
 
+    /// The ruling on Task 2's parked one_line (S5, M2, M10, M20): the check at the tap refuses hera's whole set, any
+    /// control character (Cc) or U+2028 or U+2029, with the same line, keeping every character; and decides `Nothing to
+    /// send.` and the limit on the text with hera's removed set (C0.4) taken out, as `sanitize.one_line` does.
+    @Test func everyControlCharacterIsRefusedAtTheTapAndKept() async throws {
+        for text in ["a\u{0001}b", "a\u{1B}[0mb", "a\u{7F}b", "a\u{0}b", "a\u{85}b", "a\u{9F}b", "a\u{0C}b"] {
+            let fake = fake(), (f, _, _) = try make(fake)
+            #expect(await f.reply(item(poll), text: text) == .refused(line: "One line only: no line break or tab."),
+                    "\(text.unicodeScalars.map(\.value))")
+            #expect(f.sheetDrafts[poll]?.text == text && fake.requests.allSatisfy { !$0.path.hasSuffix("/reply") })
+        }
+        for text in ["\u{0001}", "\u{200B}", " \u{200B}\u{1} ", "\u{E0041}\u{FEFF}", "\r\n"] {
+            #expect(ReplyText.refusal(text) == "Nothing to send.", "\(text.unicodeScalars.map(\.value))")
+        }
+        // A format character inside a text is taken out before it is judged: no one_line for it, and nothing refused.
+        #expect(ReplyText.refusal("a\u{200B}b\u{00AD}c") == nil)
+    }
+
+    /// M29, S5's limit: the limit counts Unicode scalars (a decomposed é is two), of the text with hera's removed set
+    /// taken out, so that emoji joined by U+200D, which hera removes, count as hera counts them.
+    @Test func theLimitCountsTheScalarsHeraKeeps() {
+        #expect(ReplyText.refusal(String(repeating: "e\u{301}", count: 1001)) == "Too long: at most 2000 characters.")
+        #expect(ReplyText.refusal(String(repeating: "e\u{301}", count: 1000)) == nil)
+        #expect(ReplyText.refusal(String(repeating: "a\u{200D}", count: 1500)) == nil)
+        #expect(ReplyText.refusal(String(repeating: "a\u{200D}", count: 2001)) == "Too long: at most 2000 characters.")
+        // hera refuses a text of more than 16,000 scalars as typed before it sanitizes it.
+        #expect(ReplyText.refusal(String(repeating: "\u{200B}", count: 16_001)) == "Too long: at most 2000 characters.")
+    }
+
     @Test func aStewardsReplyIsNotThisCall() async throws {
         let fake = fake(), (f, _, _) = try make(fake)
         #expect(await f.reply(item(steward), text: "A if green") == .refused(line: "Needs the pane for now"))

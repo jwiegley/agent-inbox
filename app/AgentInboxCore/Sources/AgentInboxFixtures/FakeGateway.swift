@@ -904,11 +904,11 @@ private struct Gateway {
         guard escape?["enabled"]?.boolValue == true else { throw refused("not_answerable") }
         if escape?["via"]?.stringValue == "steward-condition" { throw refused("use_answer_bar") }
         guard digest == item["display_digest"]?.stringValue else { throw refused("item_changed") }
-        try oneLine(text)
+        let line = try oneLine(text)
         var hold = HoldRecord(op: "reply", target: id, dueAt: due(in: ms), effect: .reply)
         hold.heldCode = "reply"
         hold.heldText = heldLine("Replied", item)
-        return holdText(hold, messageId: messageId, item: item, tuple: tuple, path: "text", choice: nil, text: text)
+        return holdText(hold, messageId: messageId, item: item, tuple: tuple, path: "text", choice: nil, text: line)
     }
 
     /// `POST /v1/items/{id}/chat`: the held Chat for a body with a `message_id`, else the Chat that types nothing.
@@ -942,12 +942,14 @@ private struct Gateway {
         }
         let via = escape?["via"]?.stringValue
         guard via == "router-chat" || via == "no-then-chat" else { throw refused("item_changed") }
-        let noThenChat = via == "no-then-chat", text = given.stringValue
+        let noThenChat = via == "no-then-chat"
+        var text = given.stringValue
         if noThenChat ? text == nil : (text != nil || asCommand) { throw malformed }
         guard digest == item["display_digest"]?.stringValue else { throw refused("item_changed") }
-        if noThenChat, let text {
-            try oneLine(text)
-            if text.hasPrefix("!") || text.hasPrefix("/"), !asCommand { throw refused("confirm_command") }
+        if noThenChat, let given = text {
+            let line = try oneLine(given)
+            if given.hasPrefix("!") || given.hasPrefix("/"), !asCommand { throw refused("confirm_command") }
+            text = line
         }
         let options = withText(item, context: false)["options"]?.arrayValue ?? []
         let no = options.last { $0["label"]?.stringValue?.hasPrefix("No") == true } ?? options.last
@@ -971,17 +973,27 @@ private struct Gateway {
     /// The most a Reply's or a No, then chat's text holds, in Unicode scalars (CC-24, CC-50).
     private static let textMost = 2000
 
-    /// A Reply's or a No, then chat's text checked as the gateway plan's `sanitize.one_line` checks it (C3.3): nothing but
-    /// white space, 422 `empty_text`; over 2,000 Unicode scalars, 422 `text_too_long` with `n`; a line feed, U+2028, U+2029
-    /// or a tab, 422 `one_line`.
-    private func oneLine(_ text: String) throws(Refusal) {
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw refused("empty_text") }
-        if text.unicodeScalars.count > Self.textMost {
-            throw refusal(422, "text_too_long", "Too long: at most 2000 characters.", args: obj(["n": num(Self.textMost)]))
-        }
-        if text.unicodeScalars.contains(where: { ["\n", "\u{2028}", "\u{2029}", "\t"].contains($0) }) {
+    /// A Reply's or a No, then chat's text checked as hera's `sanitize.one_line` checks it (C3.3; the ruling on Task 2's
+    /// parked one_line): more than 16,000 scalars as sent, 422 `text_too_long`; then, on the text sanitized, CRLF and CR made
+    /// LF and C0.4's forbidden code points taken out (`ReplyText.isRemoved`), nothing but white space, 422 `empty_text`, and
+    /// over 2,000 Unicode scalars, 422 `text_too_long` with `n`; then any control character (category Cc) or U+2028 or
+    /// U+2029 in the text as sent, 422 `one_line`. Returns the line hera holds, shows and types: the sanitized text trimmed,
+    /// each run of spaces made one.
+    private func oneLine(_ text: String) throws(Refusal) -> String {
+        let tooLong = refusal(422, "text_too_long", "Too long: at most 2000 characters.", args: obj(["n": num(Self.textMost)]))
+        if text.unicodeScalars.count > 16_000 { throw tooLong }
+        let lf = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var clean = String.UnicodeScalarView()
+        clean.append(contentsOf: lf.unicodeScalars.filter { !ReplyText.isRemoved($0) })
+        let sanitized = String(clean)
+        if sanitized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw refused("empty_text") }
+        if sanitized.unicodeScalars.count > Self.textMost { throw tooLong }
+        if text.unicodeScalars.contains(where: {
+            $0 == "\u{2028}" || $0 == "\u{2029}" || $0.properties.generalCategory == .control
+        }) {
             throw refused("one_line")
         }
+        return sanitized.trimmingCharacters(in: .whitespacesAndNewlines).replacing(/\ {2,}/, with: " ")
     }
 
     /// C11.2's `held` line of a Reply or a held Chat, `{verb} · {title} · Undo`, its title left out for a Positron item or
