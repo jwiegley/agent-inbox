@@ -1,8 +1,8 @@
 """Rate limits and switches (design §12.7 checks 0 and 3, §13.9, §13.10): the requests per source address, which
-every request passes before authentication; the pace of each device's item, history and pane reads, and its one capture
-of a pane in flight; and the switches every write passes: the typed operations per device, the global breaker, the
-kill switch, the write paths paused for router drift (C10.1's `writes.paused`) and the sessions whose answers are paused
-after the router refused them.
+every request passes before authentication; the pace of each device's item, history, pane, on-screen and detail reads,
+and its one capture of a pane in flight; and the switches every write passes: the typed operations per device, the
+global breaker, the kill switch, the write paths paused for router drift (C10.1's `writes.paused`) and the sessions
+whose answers are paused after the router refused them.
 
 The breaker and the paused paths are kept in the store's `meta` table, so they hold across a restart, and each trip
 and reset of the breaker is recorded in the audit with the change (§12.9). The kill switch is a file that only the
@@ -26,7 +26,8 @@ from agent_inbox.vocab import GatewayError
 
 TYPED_PER_MINUTE, TYPED_BURST = 15, 5  # §13.9: a device's typed operations
 RISKY_PER_MINUTE, RISKY_BURST = 2, 2  # §13.9: a device's risky answers
-READS_PER_MINUTE, READS_BURST = 30, 30  # §13.9: a device's item reads, and its pane reads (`ReadPacer`)
+# §13.9, C3.2: a device's item reads, its pane reads, its on-screen reads and its detail reads, each (`ReadPacer`)
+READS_PER_MINUTE, READS_BURST = 30, 30
 HISTORY_PER_MINUTE, HISTORY_BURST = 10, 10  # a device's history pages (the coordinator's ruling on Task 28)
 PANE_GAP_PER_MINUTE = 60  # C3.2: a device's pane reads one a second, a bucket that holds one
 IN_FLIGHT_RETRY_S = 1  # the `retry_after_s` of a pane read refused while the device's capture is in flight
@@ -93,16 +94,21 @@ class ReadPacer:
     minute's worth at once; its history pages, apart from those, 10 a minute likewise, since a page with a search reads
     every item out of the stream (the coordinator's ruling on Task 28); and its pane reads, apart from both, 30 a
     minute likewise and no two within a second (C3.2). The pane has a budget of its own because the app reads it every
-    2 s while it is shown (§6.9), which is all of 30 a minute. A read beyond them is `rate_limited`, its `n` and
-    `retry_after_s` the whole seconds until it would be taken, and spends nothing. A device has one capture of a pane in
-    flight at a time (`pane_read`). The buckets and the captures in flight are kept in memory, one set for each device,
-    and start again at a restart."""
+    2 s while it is shown (§6.9), which is all of 30 a minute. The fleet's reads have two more (C3.2's fourth and
+    fifth): the on-screen read, 30 a minute likewise, and the details, a session's and a steward's together, 30 a
+    minute likewise, so that an inspector that follows the selection (§11) never spends the item reads. A read beyond
+    its budget is `rate_limited`, its `n` and `retry_after_s` the whole seconds until it would be taken, and spends
+    nothing. A device has one capture of a pane in flight at a time (`pane_read`). The buckets and the captures in
+    flight are kept in memory, one set for each device, and start again at a restart; a pacer counts only the reads
+    of whoever made it, so each budget is taken from one pacer alone (`api.reads`, `api.fleet`)."""
 
     def __init__(self) -> None:
         self._items: dict[str, TokenBucket] = {}
         self._history: dict[str, TokenBucket] = {}
         self._panes: dict[str, TokenBucket] = {}
         self._pane_gaps: dict[str, TokenBucket] = {}
+        self._onscreen: dict[str, TokenBucket] = {}
+        self._details: dict[str, TokenBucket] = {}
         self._capturing: set[str] = set()  # the devices whose capture of a pane is in flight
 
     def take_item_read(self, device_id: str, now: float) -> None:
@@ -117,6 +123,14 @@ class ReadPacer:
         """Count one pane read of the device at `now`, or refuse it."""
         _take_all([_bucket(self._panes, device_id, READS_PER_MINUTE, READS_BURST),
                    _bucket(self._pane_gaps, device_id, PANE_GAP_PER_MINUTE, 1)], now)
+
+    def take_onscreen_read(self, device_id: str, now: float) -> None:
+        """Count one on-screen read of the device (`GET /v1/sessions?ids=`) at `now`, or refuse it."""
+        _take_all([_bucket(self._onscreen, device_id, READS_PER_MINUTE, READS_BURST)], now)
+
+    def take_detail_read(self, device_id: str, now: float) -> None:
+        """Count one detail read by the device, a session's or a steward's, at `now`, or refuse it."""
+        _take_all([_bucket(self._details, device_id, READS_PER_MINUTE, READS_BURST)], now)
 
     @contextmanager
     def pane_read(self, device_id: str, now: float) -> Iterator[None]:

@@ -2,10 +2,12 @@
 the pages of the event log a device catches up with; `GET /v1/stream`, the same events as server-sent events while the
 app is in front; and `POST /v1/presence`, whether John is using the app. Then the reads (C3.2): the open items and the
 history, which serve snapshots; and the rows on screen, one item whole, a chat's messages and a session's pane, the
-four calls that serve C1.6's text set. A device's item reads, history pages and pane reads are paced, and it has one
-capture of a pane in flight at a time (`limits.ReadPacer`; design §13.9). The fleet (C3.7), its conductors (CC-22)
-among it, is `api.fleet`'s to serve, from the collector's snapshot (`fleet.FleetCollector`); the stream carries its
-revision alone, as `fleet` frames (CC-52; `_send_live`).
+four calls that serve C1.6's text set, of the six calls that serve a Positron session's words: the other two are
+`api.fleet`'s, the on-screen read (`GET /v1/sessions?ids=`) and a session's detail (`GET /v1/sessions/{session_id}`).
+A device's item reads, history pages and pane reads are paced, and it has one capture of a pane in flight at a time
+(`limits.ReadPacer`; design §13.9). The fleet (C3.7), its conductors (CC-22) among it, is `api.fleet`'s to serve, from
+the collector's snapshot (`fleet.FleetCollector`); the stream carries its revision alone, as `fleet` frames (CC-52;
+`_send_live`).
 
 Every event is served in the form C1.6 lets out (`_served`): an item's snapshot, and a chat message, are withheld while
 their item is Positron's as the store holds it now, or is gone, since the gateway then cannot tell. So an event that
