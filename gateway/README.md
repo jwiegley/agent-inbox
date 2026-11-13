@@ -253,7 +253,7 @@ Then, from the repository's root:
 
 6. To answer again: `gateway/bin/agent-inbox --env dev dev-fleet menu dev-menu` opens a fresh menu on `dev-menu` once it has answered its own, and `dev-fleet menu dev-permission` a fresh dialog on `dev-permission`; the loop's next scan pages it.
 
-7. To start again as new: `gateway/bin/agent-inbox --env dev dev-fleet reset`, which kills the fleet's tmux server, removes the state directory's `fleet/`, with the fleet's files, its stores and its pass, and runs `up`. A loop that is running ends at the reset; `dev-fleet run` starts it again. When done for the day: `dev-fleet down`, which kills the fleet's tmux server and nothing else, keeping its files and stores for the next `up`.
+7. To start again as new: first stop the loop of step 3 with Ctrl-C, then `gateway/bin/agent-inbox --env dev dev-fleet reset`, which kills the fleet's tmux server, removes the state directory's `fleet/`, with the fleet's files, its stores and its pass, and runs `up`, then `dev-fleet run` again in its terminal. The reset does not stop a loop that is running: a loop left running carries on against the new fleet, and a pass that falls in the reset's gap may fail or make a store of its own, so a second `dev-fleet run` beside it would run two workers on one store. When done for the day: `dev-fleet down`, which kills the fleet's tmux server and nothing else, keeping its files and stores for the next `up`.
 
 Two things stand for John to decide or confirm:
 
