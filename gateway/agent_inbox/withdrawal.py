@@ -54,12 +54,16 @@ if TYPE_CHECKING:  # the context's own module needs nothing of this one
 
 OPEN_ROWS = ("pending", "publishing")  # the router row states that hold a question open (C8.1)
 AWAITING_CONFIRMATION_S = 120.0  # C1.4: `awaiting_confirmation` unsettled this long is uncertain
+# C8.1: a row still `submitting` under Discord's reply or the policy's is credited to it only once it has stayed so
+# this long, the router's own longest run (`discord_qna.CLAIM_HOLD`): its call was killed before it settled the row
+CLAIM_HOLD_S = 120.0
 CONTINUITY_S = 600.0  # UX-15: a question asked again within 10 minutes of the last one leaving keeps its place
 CHAT_READ_S = 60.0  # rule 5: one `question` read a minute for each open discussion chat, at its own second of it
 
 _HEARD = ("open", "held", "sending")  # the states whose leaving the listeners hear
 _ASKING = ("qna", "stq", "menu")  # the items that ask their session's question whatever they show (`asks`)
 _TIMED = ("awaiting_confirmation", "submitting")  # the rows of the app's answers whose first sight starts a timer
+_CLAIMS = ("discord", "policy")  # the replies that rule 1 credits by the row alone, once it has left `submitting`
 _UNSETTLED = ("open", "held", "sending", "refused")  # no outcome yet: `awaiting_confirmation` may begin from these
 _CONTINUED = ("superseded", "question_gone")  # the ways the router lets a question go when it is asked again
 _BROUGHT_BACK = ("done_for_now", "resolved_elsewhere")  # the chats that an agent's new message brings back (§7.3)
@@ -219,7 +223,11 @@ class Withdrawal:
         `resolved_elsewhere`, `question_gone`, with no winner, so that nobody is credited with an answer that was never
         entered, and the item's own answer, when the reply names it and no hold holds the item, is refused Not sent,
         as the executor settles it (C8.2). For any other status, a Discord reply is `answered_on_discord` and a
-        `policy:` one `policy`. An answer of the app's is read as the router executor reads its row
+        `policy:` one `policy`, but not while the row is still `submitting`: the router claims a row so before its
+        walk and may yet end it `expired`, so such a row says nothing yet, and the reply is credited once the row has
+        left `submitting`, or has stayed so for CLAIM_HOLD_S from the engine's first sight of it, the router's own
+        longest run, after which its call was killed before it settled the row and the card must not wait on it for
+        good. An answer of the app's is read as the router executor reads its row
         (`executors.router.settle_from_row`): `answered` once `recorded`, as the executor itself normally settles it
         first; `uncertain` once `unconfirmed`; `awaiting_confirmation` while the row is, until 120 s after the engine
         first saw it so, and `uncertain` then; and `uncertain` once `submitting` has lasted 90 s, counted while the
@@ -254,6 +262,11 @@ class Withdrawal:
             return "resolved_elsewhere", code, winner, 0, {}, receipt
         named = winner or {"by": "unknown", "device_id": None, "via": None, "choice": _choice(row), "at": ts(snap.now)}
         receipt = None
+        if named["by"] in _CLAIMS and row.status == "submitting":  # the router at its walk: it may yet read `expired`
+            seen = (row.id, row.status)
+            timed[seen] = self._row_first_seen.get(seen, snap.now)
+            if snap.now - timed[seen] < CLAIM_HOLD_S:
+                return None
         if named["by"] == "discord":
             outcome = "answered_on_discord", "answered_on_discord", 0, {}
         elif named["by"] == "policy":

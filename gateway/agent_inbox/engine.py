@@ -117,6 +117,9 @@ _MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose 
 _REDETECTED = "resolved_elsewhere"  # the state of a missed menu that closed; a new one in its session reopens it
 _STEWARD_PANE = re.compile(rf"local/conductor-({STEWARD.pattern})")  # a steward's own conductor session (UX-7, SEC-5)
 _IN_FLIGHT = ("held", "sending", "awaiting_confirmation")  # an answer on its way: the item keeps its escapes (C1.2)
+# The statuses of a row under the policy's reply that the history takes no approval from (C8.1): `expired`, no Enter
+# sent, and `submitting`, the router still at its walk, which may yet end `expired`
+_UNAPPROVED = (EXPIRED, "submitting")
 
 # What a shaper decides of an item, every field that its source says; the stored item keeps the rest (`merge`).
 _SHAPED = ("kind", "source", "positron", "asker", "ask", "context", "context_format", "options", "escapes", "blocking",
@@ -454,14 +457,16 @@ class Engine(Withdrawal):
         turn; and each row the standing policy answered, into the history once. The first start imports nothing
         closed, so a policy answer waits for its end (`seen`, what it read of the router's rows, None while it lasts),
         and one that it read closed is never imported (§12.11). Nor is a row that the policy claimed and that then
-        `expired`, its dialog's timer having ended it with no Enter sent (C8.1): nothing was approved."""
+        `expired`, its dialog's timer having ended it with no Enter sent (C8.1): nothing was approved. A row that the
+        policy has claimed and that is still `submitting` may yet end so, and is imported only once it has left
+        `submitting`."""
         rows = snap.router_rows
         for gone in self._cards.keys() - {row.id for row in rows if row.status in OPEN_ROWS}:
             del self._cards[gone]
         for row in rows:
             try:
                 if row.reply is not None and row.reply.startswith("policy:"):
-                    if (seen is not None and row.status != EXPIRED and not _read_closed(row, seen)
+                    if (seen is not None and row.status not in _UNAPPROVED and not _read_closed(row, seen)
                             and get_item(self.ctx.db, f"qna:{row.id}") is None):
                         self._register_policy(row, snap)
                 elif row.status in OPEN_ROWS and not _awaits_policy(row, snap.state):
