@@ -764,8 +764,10 @@ import AgentInboxFixtures
         let unknown = await refused { try await c.call(.chatFromItem(itemId: "qna:ffffffffffff")) }
         #expect(unknown?.status == 404)
     }
-    /// C3.4: a conductor's chat is made out of the stream (`done_for_now`, no reason, John's turn); a session the log's items
-    /// name opens its stored chat as it stands, `created` false; one not of C0.5's form is 400 `malformed`.
+    /// C3.4: a conductor's chat is made out of the stream (`done_for_now`, no reason, John's turn), and once stored is
+    /// returned as it stands, `created` false; a stored chat whose session nothing but the chat names, one the catalog no
+    /// longer lists (the ruling on Task 3's parked `resend_needs_pane`), is 422 `chat_unavailable`, as hera's
+    /// `session_chat` asks its catalog first (R7); a session not of C0.5's form is 400 `malformed`.
     @Test func aConductorChatIsOpenedBySessionAndCreatedOnce() async throws {
         let (fake, c, _) = setup()
         let director = try await c.call(.openChat(session: "0d1e2c3f-1793990000"))
@@ -781,8 +783,9 @@ import AgentInboxFixtures
         let nixChat = try await c.call(.item(id: nix.chatId)).item
         #expect(nix.created && nixChat.asker.steward == "nix-steward" && nixChat.asker.topic == "nix-config")
         #expect(try await events(c, after: 1012).compactMap(\.item).map(\.id) == [director.chatId, nix.chatId])
-        let worker = try await c.call(.openChat(session: "48d63b54-1793914207"))
-        #expect(worker == ChatOpened(chatId: discussion, created: false))
+        let worker = await refused { try await c.call(.openChat(session: "48d63b54-1793914207")) }
+        #expect(worker?.status == 422 && worker?.body.error.code == "chat_unavailable")
+        #expect(worker?.body.error.reason == "Chat with this session in the pane for now.")
         let garbled = try await raw(fake, "POST", "/v1/chats", body: #"{"session": "not a session"}"#)
         let headAfter = try await sync(c).head
         #expect(garbled.status == 400 && headAfter == 1014)

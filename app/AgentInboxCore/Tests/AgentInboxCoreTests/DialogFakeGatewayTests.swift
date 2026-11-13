@@ -417,6 +417,25 @@ import AgentInboxFixtures
         #expect(summary(unlisted) == "422 chat_unavailable Chat with this session in the pane for now.")
     }
 
+    /// R7: a stored chat whose session the catalog no longer lists is refused, as hera's `session_chat` asks its catalog
+    /// before it reads the store: the prose chat is returned as it stands while the poll names its session, and is 422
+    /// `chat_unavailable`, with hera's line and no new event, once no item but the chat does.
+    @Test func aStoredChatWhoseSessionIsNoLongerListedIsRefused() async throws {
+        let (fake, c, _) = setup()
+        let session = "0a1b2c3d-1794000000"
+        #expect(try await c.call(.openChat(session: session)) == ChatOpened(chatId: "chat:\(session)", created: false))
+        // The poll, the one item but the chat that names the chat's session, moves to another session.
+        var moved = String(decoding: Fixtures.data("c17-poll-r6"), as: UTF8.self)
+            .replacingOccurrences(of: session, with: "9f8e7d6c-1794030000")
+        let movedItem = try WireCoding.decoder.decode(Item.self, from: Data(moved.utf8))
+        moved = moved.replacingOccurrences(of: pollDigest, with: try #require(DisplayDigest.compute(for: movedItem)))
+        fake.emit(#"{"seq": 1012, "at": "2026-11-07T22:20:00.000Z", "type": "item", "data": \#(moved)}"#)
+        let head = try await sync(c).head
+        let unlisted = await refused { try await c.call(.openChat(session: session)) }
+        #expect(summary(unlisted) == "422 chat_unavailable Chat with this session in the pane for now.")
+        #expect(try await sync(c).head == head, "a refused call logs nothing")
+    }
+
     @Test func aProseYesNosChatOpensItsSessionsChatUnheld() async throws {
         let (_, c, _) = setup()
         let head = try await sync(c).head

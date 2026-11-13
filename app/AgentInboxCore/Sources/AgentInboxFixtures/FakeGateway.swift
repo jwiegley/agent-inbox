@@ -53,7 +53,8 @@ import Foundation
 ///   offers the original's Send again.
 /// - `POST /v1/chats` and `POST /v1/items/{id}/chat` with `{}`: the chat of any session the fake's catalog lists, which
 ///   stands for hera's: the sessions the log's items that are no chat name, the fleet's conductors and the manifest's
-///   `sessions` (422 `chat_unavailable` for any other). The stored chat is returned as it stands; one made is logged once, out of the
+///   `sessions` (422 `chat_unavailable` for any other, a stored chat's included once nothing else lists its session, as
+///   hera's `session_chat` asks its catalog first). The stored chat is returned as it stands; one made is logged once, out of the
 ///   stream (`done_for_now` with no reason, John's turn), and `created` is true then (C3.4). `{}` refuses an item whose
 ///   Chat is null or disabled, 422 `chat_unavailable`, and one whose Chat is held (via `router-chat` or `no-then-chat`),
 ///   409 `item_changed`; a `chat:` item opens itself and a steward question its steward's chat, which, when this call
@@ -1598,11 +1599,14 @@ private struct Gateway {
         reply(200, obj(["chat_id": .string(chatId), "created": .bool(created)]))
     }
 
-    /// The chat of the session `session`, as hera's `conductor.session_chat` opens it (C3.4): the one the log holds, as it
-    /// stands; else one made now and logged out of the stream (`logChat`), a conductor's or a steward's as its conductor, from
-    /// the fleet's row, and any other's from the asker of the newest item that names the session, or else from the manifest's
-    /// `sessions`. `nil` for a session the fake's catalog does not list: none of those three names it, as `isListed` reads it.
+    /// The chat of the session `session`, as hera's `conductor.session_chat` opens it (C3.4): `nil` for a session the fake's
+    /// catalog does not list (`isListed`), asked first, as hera asks its catalog before it reads its store, so that a
+    /// stored chat whose session is no longer listed is not opened either (R7); else the one the log holds, as it stands;
+    /// else one made now and logged out of the stream (`logChat`), a conductor's or a steward's as its conductor, from the
+    /// fleet's row, and any other's from the asker of the newest item that names the session, or else from the manifest's
+    /// `sessions`.
     private mutating func sessionChat(_ session: String) -> (id: String, created: Bool)? {
+        guard isListed(session) else { return nil }
         let id = "chat:\(session)"
         if snapshot(id) != nil { return (id, false) }
         if let conductor = Self.conductors.first(where: { $0["session_id"]?.stringValue == session }),
