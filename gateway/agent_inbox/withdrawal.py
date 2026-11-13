@@ -295,7 +295,7 @@ class Withdrawal:
         pass read cleanly (`location_clean`) and where it found no question, is gone, provided the pass began after the
         question did (`_waiting_since`). A chat that holds a prose question's message, its location and kind kept in
         `native` (CC-9), leaves the same way as `Answered in the pane`, but not while a send of the gateway's to its
-        session is `sending` or `sent` (`_send_in_flight`), since John's own answer may be what took the question
+        session is `sending` or `sent` (`send_in_flight`), since John's own answer may be what took the question
         away. A card that a router refusal marked `rereading` has the mark cleared by the first such pass that began
         after the refusal and found its question still there. Locations are compared as the items hold them, sanitized
         (the ruling carried to Task 26, (d)). A card being sent is the executor's."""
@@ -316,7 +316,7 @@ class Withdrawal:
                         continue
                     if not item["id"].startswith("chat:"):
                         written.append(self._close(item, "resolved_elsewhere", "question_gone", snap.now, None))
-                    elif not _send_in_flight(self.ctx.db, item["chat"]["session_id"]):
+                    elif not send_in_flight(self.ctx.db, item["chat"]["session_id"]):
                         written.append(self._close(item, "resolved_elsewhere", "answered_in_pane", snap.now, None))
                 elif item["marks"]["rereading"] and p.started_at > _refused_at(item):
                     cleared = copy.deepcopy(item)
@@ -637,8 +637,11 @@ def _served_progress(progress: dict[str, float]) -> dict[str, float]:
 def _waiting_since(item: dict, rows: dict[str, RouterRow] | None) -> float | None:
     """When an item's question began, for rule 3: a card's while its row is still `pending`, the later of its `since`
     and its row's `created`, since a form's later step and a card asked again have rows newer than their `since`; a
-    question page's, its `since`; and a prose question's chat's (CC-9), its `since`, its newest agent message, the
-    question or a later one. None for any other item, and for a card while the router's store cannot be read."""
+    question page's, its `since`; and a prose question's chat's (CC-9), its `since`, while its newest agent message
+    is a question that the scanner paged, `native.kind` `question`, which the engine sets with that message and the
+    direct route clears with the session's reply to John (`executors.conductor`), so that the reply never leaves as
+    answered in the pane (Task 6's review). None for any other item, and for a card while the router's store cannot be
+    read."""
     since = parse_ts(item["since"])
     if item["id"].startswith("qna:"):
         row = None if rows is None else rows.get(item["native"]["router_id"])
@@ -648,7 +651,7 @@ def _waiting_since(item: dict, rows: dict[str, RouterRow] | None) -> float | Non
     return since if item["id"].startswith("page:") and _page_kind(item) == "question" else None
 
 
-def _send_in_flight(db: sqlite3.Connection, session_id: str) -> bool:
+def send_in_flight(db: sqlite3.Connection, session_id: str) -> bool:
     """Whether a send of the gateway's direct route to the session `session_id` is `sending` or `sent`, its reply not
     yet matched (CC-9)."""
     return db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND state IN ('sending', 'sent') LIMIT 1",

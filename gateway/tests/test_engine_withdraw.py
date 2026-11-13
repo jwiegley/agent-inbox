@@ -1209,9 +1209,59 @@ def test_a_prose_chat_stays_while_a_send_to_its_session_is_sent(tmp_path, monkey
     chat = prose_chat_then(tmp_path, prose_snap([], "2026-11-07T14:21:00", T0 + 90), send, monkeypatch)
     assert (chat["state"], chat["stream"]) == ("open", "rest")
 
-def test_a_prose_chat_leaves_once_its_sessions_send_is_replied(tmp_path):
+def test_a_send_replied_before_the_question_holds_no_prose_chat(tmp_path):
+    # A send's row that reads `replied` holds nothing by itself: only `sending` and `sent` do (CC-9). What keeps the
+    # chat once the session has replied to John is the reply's own write into the chat, which ends rule 3's hold (the
+    # test below). Renamed in fix round 1 of Task 6's review, which found that this test, as
+    # test_a_prose_chat_leaves_once_its_sessions_send_is_replied, read as asserting the chat's close after the reply.
     chat = prose_chat_then(tmp_path, prose_snap([], "2026-11-07T14:21:00", T0 + 90), "replied")
     assert chat["reason"]["code"] == "answered_in_pane"
+
+
+def johns_answer_replied(ctx, engine, reply, now):
+    """John's answer to the prose question, sent by the direct route, and its `reply` matched by a tick at `now` that
+    reads no new pass."""
+    from tests.helpers import fake_runner
+    ctx.run = fake_runner({"transcript": {"outcome": "completed", "content": reply}}, [])
+    baseline = {"identity": {"session": PROSE_SESSION, "tool": "claude"}, "state": {"cursor": 1}}
+    with txn(ctx.db):
+        ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, baseline, sent_at, "
+                       "state, created_at) VALUES ('s-1', ?, ?, 'message', 'Durability first.', ?, ?, 'sent', ?)",
+                       (PROSE_SESSION, PROSE_CHAT, json.dumps(baseline), now - 20, now - 20))
+    engine.sources = prose_snap([], "2026-11-07T14:19:40", now)
+    engine.sources.state_changed = False
+    run(engine.tick())
+
+
+def test_a_prose_chat_stays_once_its_session_replies_to_johns_answer(tmp_path):
+    # Rule 3 holds while the question is the chat's newest agent message: after the session's reply to John's answer
+    # a clean pass that finds no question at its location is no evidence that the question was answered in the pane.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    johns_answer_replied(ctx, engine, "Durability first, then: the synchronous path stays.", T0 + 30)
+    replied = get_item(ctx.db, PROSE_CHAT)
+    assert (replied["since"], replied["native"]["kind"]) == (ts(T0 + 30), None)
+    engine.sources = prose_snap([], "2026-11-07T14:21:00", T0 + 90)  # begun after the reply, clean, no question
+    run(engine.tick())
+    chat = get_item(ctx.db, PROSE_CHAT)
+    assert (chat["state"], chat["stream"], chat["reason"]) == ("open", "rest", None)
+
+
+def test_a_reply_that_asks_again_leaves_as_answered_in_the_pane_once_its_question_is_gone(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    johns_answer_replied(ctx, engine, "Durability first, then. Shall I make the synchronous path the default?", T0 + 30)
+    asked = {**PROSE_PAGE, "question": "Durability first, then. Shall I make the synchronous path the\ndefault?"}
+    engine.sources = prose_snap([asked], "2026-11-07T14:21:00", T0 + 90)  # the scanner pages the reply's question
+    run(engine.tick())
+    chat = get_item(ctx.db, PROSE_CHAT)
+    assert (chat["state"], chat["native"]["kind"], chat["since"]) == ("open", "question", ts(T0 + 30))
+    engine.sources = prose_snap([], "2026-11-07T14:22:00", T0 + 150)  # answered in the pane
+    run(engine.tick())
+    assert get_item(ctx.db, PROSE_CHAT)["reason"] == {"code": "answered_in_pane", "text": "Answered in the pane",
+                                                      "at": ANY}
 
 @pytest.mark.parametrize("later", [
     prose_snap([PROSE_PAGE], "2026-11-07T14:21:00", T0 + 90),  # the question still there

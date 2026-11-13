@@ -1763,3 +1763,71 @@ def test_a_listed_sessions_notice_offers_its_chat(tmp_path):
     run(fleet.engine.tick())
     (item_id,) = open_ids(fleet.ctx)
     assert get_item(fleet.ctx.db, item_id)["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+
+
+# Fix round 1 of Task 6's review: a folded key stays folded whatever the session's substate (M11), and a reply of the
+# direct route that asks a question is the chat's one message of that question.
+
+REPLY_TEXT = ("Then the synchronous path stays the default.\n\n"
+              "Shall I write that into the fixture store's **README**?")
+# the same turn as the pane shows it: the emphasis rendered away, the line wrapped
+REPLY_PAGE = {"where": "local/dev-prose", "status": "waiting",
+              "question": "Then the synchronous path stays the default.\n\nShall I write that into the fixture\n"
+                          "store's README?"}
+
+
+def johns_answer_sent(fleet, transcript):
+    """A send of the gateway's direct route to dev-prose, John's answer, `sent` and awaiting its reply, which every
+    poll of its transcript gives as `transcript`."""
+    fleet.ctx.run = fake_runner({"transcript": transcript}, [])
+    baseline = {"identity": {"session": PROSE_SESSION, "tool": "claude"}, "state": {"cursor": 1}}
+    with txn(fleet.ctx.db):
+        fleet.ctx.db.execute(
+            "INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, baseline, sent_at, state, "
+            "created_at) VALUES ('s-1', ?, ?, 'message', 'Durability first.', ?, ?, 'sent', ?)",
+            (PROSE_SESSION, f"chat:{PROSE_SESSION}", json.dumps(baseline), fleet.now, fleet.now))
+
+
+def test_a_folded_prose_question_stays_its_chats_when_its_session_enters_a_menu(tmp_path):
+    # M11 of the whole-branch review, its first scenario restored for CC-9: the session idle, then in a menu, then idle
+    # again; the question stays its chat's one message, and no `page:` item is made for it.
+    fleet = ProseFleet(tmp_path)
+    page = prose_page_of(fleet)
+    for substate in ("idle-at-empty-prompt", "interactive-menu", "idle-at-empty-prompt"):
+        fleet.sessions = {PROSE_SESSION: dataclasses.replace(DEV_PROSE, substate=substate)}
+        fleet.tick([PROSE_PAGE])
+        assert get_item(fleet.ctx.db, page.item_id) is None, substate
+        assert open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"], substate
+    assert len(agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")) == 1
+
+
+def test_a_reply_that_asks_again_is_its_questions_one_message(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    johns_answer_sent(fleet, {"outcome": "completed", "content": REPLY_TEXT})
+    fleet.tick([])  # the reply matched
+    fleet.tick([REPLY_PAGE])  # and paged by the scanner
+    reply_page = prose_page_of(fleet, REPLY_PAGE)
+    chat = get_item(fleet.ctx.db, f"chat:{PROSE_SESSION}")
+    texts = [m["text"] for m in agent_messages(fleet.ctx, chat["id"])]
+    assert texts == [REPLY_TEXT, PROSE_TEXT]
+    assert (chat["native"]["location"], chat["native"]["kind"], chat["native"]["dedupe_key"]) == (
+        "local/dev-prose", "question", reply_page.key)
+    fleet.sessions = {PROSE_SESSION: dataclasses.replace(DEV_PROSE, substate="interactive-menu")}
+    fleet.tick([REPLY_PAGE])  # the page key is the chat's whatever the substate
+    assert open_ids(fleet.ctx) == [chat["id"]]
+    assert len(agent_messages(fleet.ctx, chat["id"])) == 2
+
+
+def test_a_prose_question_paged_while_johns_answer_awaits_its_reply_waits_for_it(tmp_path):
+    fleet = ProseFleet(tmp_path)
+    fleet.tick([PROSE_PAGE])
+    johns_answer_sent(fleet, {"outcome": "pending", "state": {"cursor": 2}})
+    fleet.tick([REPLY_PAGE])  # paged before the reply is matched: nothing yet
+    assert open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"]
+    assert len(agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")) == 1
+    fleet.ctx.run = fake_runner({"transcript": {"outcome": "completed", "content": REPLY_TEXT}}, [])
+    fleet.tick([REPLY_PAGE])  # the reply matched after the pages were registered
+    fleet.tick([REPLY_PAGE])
+    assert [m["text"] for m in agent_messages(fleet.ctx, f"chat:{PROSE_SESSION}")] == [REPLY_TEXT, PROSE_TEXT]
+    assert open_ids(fleet.ctx) == [f"chat:{PROSE_SESSION}"]

@@ -20,7 +20,9 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   owner's session, the one whose location the page's `where` is or lies under; a stale steward STATUS page, and an
   error at a steward's conductor, with that steward's own conductor session. But a prose question whose session the
   catalog or the scanner's record names is a message of that session's chat, once for each page key, and no `page:`
-  item; a `page:` item stored for it before then closes `superseded` (§4.3 row 10, CC-9).
+  item, whatever its session's substate later says; a `page:` item stored for it before then closes `superseded`
+  (§4.3 row 10, CC-9). One paged while a send to the session awaits its reply waits for a later pass, and one that
+  asks what the chat's newest agent message asks is that message (Task 6's review).
 - The discussions of a session with one open are one chat, its messages upserted by their source keys (§7.1).
 - A menu that the scanner did not read is a `menu:` item (row 19), while no open item asks its session's question.
 - The replies to the conductor route's sends, which no source holds, are read from each send's transcript and joined to
@@ -82,9 +84,10 @@ from agent_inbox.shape.pages import (form_of, missed_menus, page_form, prose_mes
 from agent_inbox.shape.risk import assess
 from agent_inbox.shape.steward import shape_steward_question, steward_line_and_detail
 from agent_inbox.sources import Snapshot, Sources
-from agent_inbox.store import (get_item, head_seq, items_by_ids, meta_get, meta_set, open_items, put_item, put_message,
-                               txn)
-from agent_inbox.withdrawal import _BROUGHT_BACK, OPEN_ROWS, Withdrawal, asked_again, asked_sessions, is_open
+from agent_inbox.store import (get_item, head_seq, holds_message, items_by_ids, meta_get, meta_set, newest_message,
+                               open_items, put_item, put_message, txn)
+from agent_inbox.withdrawal import (_BROUGHT_BACK, OPEN_ROWS, Withdrawal, asked_again, asked_sessions, is_open,
+                                    send_in_flight)
 
 TICK_S = 5.0  # the stores' cadence (§12.2): the router's, the discussions' and state.json's
 FIRST_START = "first_start_done"  # meta's key, "1" once the first start has imported what was open (§12.11)
@@ -677,7 +680,9 @@ class Engine(Withdrawal):
         25). A page stored already keeps the form it first took (`pages.page_form`; M11 of the whole-branch
         review). A notice of a session the catalog lists offers its chat, via its discussion while this tick's
         discussions bind it (`_bound`). A prose question whose session the catalog or the scanner's record names is
-        no `page:` item but a message of that session's chat (`_fold_prose`, CC-9)."""
+        no `page:` item but a message of that session's chat (`_fold_prose`, CC-9); and a page whose key its chat
+        holds already (`_folded`) stays the chat's whatever form its session's substate would now give it, so that a
+        folded question never becomes a menu's `page:` item beside its chat (M11, Task 6's review)."""
         for page in snap.state.pass_result.pages:
             try:
                 if page.question_id or page.discussion_id or _steward_question_page(page) is not None:
@@ -688,8 +693,9 @@ class Engine(Withdrawal):
                            else _steward_session(steward, snap.sessions))
                 kept = None if stored is None else page_form(stored)
                 named = session.id if session is not None else recorded_session(page)
-                if named is not None and form_of(page, session, kept) == "prose":
-                    self._fold_prose(page, named, session, stored, snap.now)
+                folded = named is not None and _folded(self.ctx.db, page, named)
+                if folded or (named is not None and form_of(page, session, kept) == "prose"):
+                    self._fold_prose(page, named, session, stored, snap.now, folded=folded)
                     continue
                 item = shape_page(page, session=session, positron_hosts=self.ctx.cfg.positron_hosts,
                                   first_seen=snap.now if stored is None else parse_ts(stored["since"]), form=kept,
@@ -699,21 +705,32 @@ class Engine(Withdrawal):
                 log_event("shape.failed", item=page.item_id, error=type(error).__name__.lower())
 
     def _fold_prose(self, page: Page, session_id: str, session: Session | None, stored: dict | None,
-                    now: float) -> None:
+                    now: float, *, folded: bool) -> None:
         """A prose question of the session `session_id` folded into its chat, `chat:<session_id>` (§4.3 row 10, CC-9):
         the agent's message of the page (`pages.prose_message`), stored once for each page key, so that a pass that
         pages the question again, and a restart, add nothing, and with it the chat, John's turn, its newest agent
         message the question, back in the stream when it was done for now or answered in the pane (§7.3), keeping the
-        page's location and kind for withdrawal's rule 3; in one transaction. The chat is the stored one, or else one
-        made now (`shape_session_chat`, `executors.conductor.empty`): by the direct route while the catalog lists the
-        session (`session`), else with no text path, the pane's. The message is at the page's first read: the `since`
-        of a `page:` item stored for it before then, `stored`, which then closes `superseded`, once, else `now`."""
+        page's location, kind and key for withdrawal's rule 3 and for `_folded`; in one transaction. The chat is the
+        stored one, or else one made now (`shape_session_chat`, `executors.conductor.empty`): by the direct route while
+        the catalog lists the session (`session`), else with no text path, the pane's. The message is at the page's
+        first read: the `since` of a `page:` item stored for it before then, `stored`, which then closes `superseded`,
+        once, else `now`. A page that the chat holds already, `folded`, adds nothing.
+
+        Two cases add no message (Task 6's review). A page paged while a send of the gateway's to the session is
+        `sending` or `sent` (`withdrawal.send_in_flight`) waits for a later pass: it is most likely the reply that the
+        send awaits, which the direct route stores itself. And a page that asks again what the chat's newest agent
+        message asks (`_asks_again`), such a reply of the direct route paged once it is matched, is that message: the
+        chat takes only its location, kind and key, so that rule 3 holds while it is unanswered, and stays where it
+        is."""
         chat_id = f"chat:{session_id}"
         source_key, message = prose_message(page, chat_id, now if stored is None else parse_ts(stored["since"]))
-        if not _holds_message(self.ctx.db, source_key):
+        db = self.ctx.db
+        if not folded:
+            if send_in_flight(db, session_id):
+                return
             location = sanitize(page.where)
-            with txn(self.ctx.db):
-                chat = before = get_item(self.ctx.db, chat_id)
+            with txn(db):
+                chat = before = get_item(db, chat_id)
                 if chat is None:
                     made = shape_session_chat(session_id, session,
                                               host=host_of(location) if session is None else session.host,
@@ -722,8 +739,11 @@ class Engine(Withdrawal):
                     if session is None:  # the scanner's record names the session, and the location its title
                         made["asker"]["title"] = location.partition("/")[2] or None
                     chat = empty(made, now)
-                written = self._store(_with_prose(chat, message, location), before, now)
-                put_message(self.ctx.db, message, now, source_key, written["positron"])
+                if _asks_again(newest_message(db, chat_id, "agent"), message["text"]):
+                    self._store(_asking_at(chat, location, page.key), before, now)
+                else:
+                    written = self._store(_with_prose(chat, message, location, page.key), before, now)
+                    put_message(db, message, now, source_key, written["positron"])
         if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
             self._close(stored, "resolved_elsewhere", "superseded", now, None)
 
@@ -856,23 +876,54 @@ class Engine(Withdrawal):
         self._store(merged, stored, snap.now)
 
 
-def _holds_message(db: sqlite3.Connection, source_key: str) -> bool:
-    """Whether the store holds a chat message under `source_key`."""
-    return db.execute("SELECT 1 FROM messages WHERE source_key = ?", (source_key,)).fetchone() is not None
+def _folded(db: sqlite3.Connection, page: Page, session_id: str) -> bool:
+    """Whether the chat of the session `session_id` holds the prose question that `page` pages: its message, stored
+    under `prose:<the page's key>` (`pages.prose_message`), or the key kept in its `native.dedupe_key`, where the page
+    asked again what the chat's newest agent message asks (`_asks_again`) and no message was stored for it."""
+    if holds_message(db, f"prose:{page.key}"):
+        return True
+    chat = get_item(db, f"chat:{session_id}")
+    return chat is not None and chat["native"].get("dedupe_key") == page.key
 
 
-def _with_prose(chat: dict, message: dict, location: str) -> dict:
-    """`chat` with a prose question's `message` (`pages.prose_message`), as a copy (§4.3 row 10, CC-9): John's turn;
-    the question's location and its kind, `question`, in `native`, which withdrawal's rule 3 reads; its `since`, its
-    ask, its chips and its risk the message's, as a page of prose took them (`shape_page`), while no agent message of
-    the chat is newer; and back in its run when it was done for now or answered in the pane (§7.3), no longer
-    parked."""
+def _letters(text: str) -> str:
+    """The letters and digits of `text`, in order, case folded: what the pane keeps of a message whatever it wraps and
+    whatever markdown it renders."""
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def _asks_again(newest: dict | None, text: str) -> bool:
+    """Whether a prose question's page, `text` as the pane showed it, asks what the chat's newest agent message
+    `newest` asks: that message has an ask, and the ask's letters and digits stand among the page's (`_letters`), since
+    the pane wraps the message and renders its markdown (Task 6's review: a reply of the direct route that ends in a
+    question, which the scanner then pages)."""
+    ask = None if newest is None else newest.get("ask")
+    letters = _letters(ask or "")
+    return bool(letters) and letters in _letters(text)
+
+
+def _asking_at(chat: dict, location: str, key: str) -> dict:
+    """`chat`, as a copy, whose newest agent message the scanner paged as a prose question at `location` under the
+    page key `key` (`_asks_again`): the location, the kind `question` and the key in `native`, for withdrawal's rule 3
+    and for `_folded`; nothing else changes, since the message is the one the chat holds already."""
     out = copy.deepcopy(chat)
-    out["native"].update(location=location, kind="question")
-    out["chat"]["turn"] = "john"
+    out["native"].update(location=location, kind="question", dedupe_key=key)
+    return out
+
+
+def _with_prose(chat: dict, message: dict, location: str, key: str) -> dict:
+    """`chat` with a prose question's `message` (`pages.prose_message`), its page's key `key`, as a copy (§4.3 row 10,
+    CC-9): while no agent message of the chat is newer, John's turn; the question's location, its kind, `question`,
+    and its page's key in `native`, which withdrawal's rule 3 and `_folded` read; and its `since`, its ask, its chips
+    and its risk the message's, as a page of prose took them (`shape_page`). Rule 3 thus holds only while the question
+    is the chat's newest agent message (Task 6's review). And back in its run when it was done for now or answered in
+    the pane (§7.3), no longer parked."""
+    out = copy.deepcopy(chat)
     newest = out["chat"]["last_agent_at"]
     if newest is None or parse_ts(message["at"]) >= parse_ts(newest):
         ask, text = message["ask"], message["text"]
+        out["native"].update(location=location, kind="question", dedupe_key=key)
+        out["chat"]["turn"] = "john"
         out.update(since=message["at"], ask=ask,
                    risk=assess(ask=ask, options=[], command=None,
                                context=None if prose_parts(text)[0] is None else around_ask(text)))

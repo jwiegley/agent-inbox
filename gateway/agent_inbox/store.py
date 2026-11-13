@@ -503,6 +503,19 @@ def get_messages(db: sqlite3.Connection, chat_id: str, before: int | None, limit
     return [json.loads(row["data"]) for row in rows[:limit]], len(rows) > limit
 
 
+def holds_message(db: sqlite3.Connection, source_key: str) -> bool:
+    """Whether the store holds a chat message under `source_key`."""
+    return db.execute("SELECT 1 FROM messages WHERE source_key = ?", (source_key,)).fetchone() is not None
+
+
+def newest_message(db: sqlite3.Connection, chat_id: str, sender: str) -> dict | None:
+    """The chat's newest message from `sender` (C2.2's `from`), whole, placed as `get_messages` places it, by its `at`,
+    ties by `seq`; None when the chat has none."""
+    row = db.execute("SELECT data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = ? "
+                     "ORDER BY at DESC, seq DESC LIMIT 1", (chat_id, sender)).fetchone()
+    return None if row is None else json.loads(row["data"])
+
+
 def _message_at(db: sqlite3.Connection, chat_id: str, seq: int) -> str | None:
     """The `at` of the chat's message that has `seq`, or that its `message` event of that seq carried; None when
     neither is the chat's."""

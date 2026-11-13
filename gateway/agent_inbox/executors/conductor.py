@@ -1218,9 +1218,13 @@ def _with_reply(chat: dict, reply: dict | None, turn: str, *, bring_back: bool) 
     reply's time, its ask the reply's, with the chips and the risk that ask gives, as a discussion chat takes them from
     its newest agent message (Task 22); its `turn`; and, for a reply to John's own ask, back in the stream when it was
     done for now or answered in the pane (§7.3), no longer parked. A reply with no text changes only the turn and
-    that."""
+    that, and, with or without text, ends a prose question's hold on withdrawal's rule 3: the session has answered
+    John since, so a question no longer at its location is no sign that it was answered in the pane (CC-9, Task 6's
+    review); `native.kind` goes back to None until the scanner pages the session's next question."""
     out = copy.deepcopy(chat)
     out["chat"]["turn"] = turn
+    if out["native"].get("kind") == "question":
+        out["native"]["kind"] = None
     if reply is not None:
         ask = prose_parts(reply["text"])[0]
         out.update(since=reply["at"], ask=ask,
