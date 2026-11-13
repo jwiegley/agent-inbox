@@ -213,8 +213,8 @@ def op_payload(row: RouterRow, op: str, *, device_id: str, message_id: str, body
     John's `body`; and the reply that names the write, `app:<device>:text:<message_id>` for `text`, else
     `app:<device>:chat:<message_id>`. A mark that the snapshot lacks, or that names no option, is
     `ValueError("no_mark")`; a label that would grant a standing permission (`escapes.is_always_allow`, the router's
-    own rule, on the label sanitized as a card's is and normalized) is `ValueError("always_allow")`, so that no key
-    is pressed for it."""
+    own rule, on the label normalized as it stands or sanitized as a card's is) is `ValueError("always_allow")`, so
+    that no key is pressed for it."""
     group, which = _OP_MARK[op]
     marks = row.snapshot.get(group)
     key = marks.get(which) if isinstance(marks, dict) else None

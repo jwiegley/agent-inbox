@@ -45,12 +45,14 @@ def _escapes(reply: dict | None, chat: dict | None) -> dict:
 
 
 def is_always_allow(label: str) -> bool:
-    """Whether `label` is a permission dialog's always-allow row, by the router's own rule (C1.2, C8.8): sanitized,
-    as a card's label is served, and normalized as C8.2 normalizes a label, it begins `Yes, and don't ask again`. The
-    check is the backstop for a snapshot whose marks are wrong, so it catches whatever the router's guard catches: a
-    label with other words after those, one wrapped over two lines, and one that differs only by a code point that
-    the sanitizer removes."""
-    return norm_label(sanitize(label)).startswith(ALWAYS_ALLOW)
+    """Whether `label` is a permission dialog's always-allow row, by the router's own rule (C1.2, C8.8): normalized
+    as C8.2 normalizes a label, it begins `Yes, and don't ask again`, in either of two readings, as it stands, which
+    is the router's, or sanitized first, as a card's label is served. The check is the backstop for a snapshot whose
+    marks are wrong, so it catches whatever the router's guard catches: a label with other words after those, one
+    wrapped over two lines, one that differs only by a code point that the sanitizer removes, and one whose words a
+    control character parts that the normalization takes as white space and the sanitizer removes (U+000B, U+000C,
+    U+001C to U+001F, U+0085)."""
+    return any(norm_label(read).startswith(ALWAYS_ALLOW) for read in (label, sanitize(label)))
 
 
 def always_allow_keys(snapshot: dict) -> list[str]:

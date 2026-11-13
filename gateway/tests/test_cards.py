@@ -730,14 +730,17 @@ def test_missing_or_bad_one_time_marks_close_the_chat_of_a_copy_with_no_then_cha
 
 
 # The always-allow check is the router's own rule (C1.2, C8.8): the label, sanitized and normalized as C8.2
-# normalizes a label, begins `Yes, and don't ask again`. It is the backstop for the day the router's marks are wrong,
-# which is when a label is least likely to be clean.
+# normalizes a label, begins `Yes, and don't ask again`, and so does the label as the router reads it, normalized
+# alone, since seven control characters are white space to that normalization and nothing once sanitized. It is the
+# backstop for the day the router's marks are wrong, which is when a label is least likely to be clean.
 
 @pytest.mark.parametrize("label", [
     "Yes, and don't ask again", ALWAYS, "Yes, and don't ask again this session", "Yes, and don't ask again: pytest",
     "Yes, and don't\nask again for pytest commands", "  Yes,  and don't   ask again  ",
     "Yes, and don't ask again for pytest commands (Recommended)",
     "Yes, and don't ask\u200b again for pytest commands",  # a code point that the sanitizer removes
+    "Yes,\u000band don't ask again", "Yes, and don't\u0085ask\u001f\u001fagain for pytest commands",  # white space
+    # to the router's normalization, removed by the sanitizer: always-allow in the router's reading alone
 ])
 def test_every_form_of_the_always_allow_label_is_dropped_whatever_the_marks_say(monkeypatch, label):
     bugs = []
