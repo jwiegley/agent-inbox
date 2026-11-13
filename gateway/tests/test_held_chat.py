@@ -321,6 +321,89 @@ def test_a_held_chat_whose_rows_mark_cannot_be_read_is_refused_before_the_hold(t
     assert [record["code"] for record in records(ctx, "chat")] == ["item_changed"] * 3
 
 
+STEWARDS_SESSION = "5e6f7a8b-1794003600"  # hera's conductor-nix-steward, the steward's own session
+STEWARDS_CHAT = f"chat:{STEWARDS_SESSION}"
+STEWARDS_QID = "4e7a1c9b0d30"
+STEWARDS_DIALOG, STEWARDS_MENU = f"qna:{STEWARDS_QID}", "qna:0000000000b1"
+CONTROLS = [("pause", "confirm_control"), ("close", "confirm_control"), ("D-3 undo", "confirm_control"),
+            ("drop pi", "confirm_control"), ("nix-4 a", "use_answer_bar"), ("digest", "use_answer_bar")]
+
+
+def stewards_cards(ctx):
+    """A permission dialog and a menu of the steward's own session, as cards, their rows readable."""
+    for item_id, kind, source, snapshot, extra in (
+            (STEWARDS_DIALOG, "yesno", "permission", PERMISSION_SNAPSHOT,
+             {"command": {"text": COMMAND, "warning": None, "clipped": False}}),
+            (STEWARDS_MENU, "poll", "menu", MENU_SNAPSHOT, {})):
+        item = card(ctx, item_id, kind, source, snapshot, ALL, ask=PERMISSION_ASK, **extra)
+        item["asker"].update(session_id=STEWARDS_SESSION, title="nix-steward")
+        with txn(ctx.db):
+            put_item(ctx.db, item, float(NOW), ctx.tag_key)
+        ctx.rows[item_id.removeprefix("qna:")] = RouterRow(**router_row(id=item_id.removeprefix("qna:"),
+                                                                        snapshot=snapshot))
+
+
+def stored_stewards_chat(ctx, **asker):
+    """The steward's chat as the store may hold it, its asker's `steward`, `conductor` and `topic` as given."""
+    chat = blank_item(STEWARDS_CHAT, "chat", "conductor")
+    chat.update(since=ts(NOW), state="done_for_now")
+    chat["asker"].update(session_id=STEWARDS_SESSION, title="conductor-nix-steward", **asker)
+    chat["chat"] = {"session_id": STEWARDS_SESSION, "route": "conductor", "binding": None, "turn": "john",
+                    "live_line": None, "quick_replies": [], "last_agent_at": None, "parked": False}
+    with txn(ctx.db):
+        put_item(ctx.db, chat, float(NOW), ctx.tag_key)
+
+
+# what names the session a steward's: the chat the call makes, a stored chat's `asker.steward`, a stored chat's
+# `asker.conductor` of a steward's form, and the catalog's row alone
+@pytest.mark.parametrize("stored", [None, {"steward": "nix-steward", "conductor": "nix-steward", "topic": "nix-config"},
+                                    {"steward": None, "conductor": "nix-steward"},
+                                    {"steward": None, "conductor": None}])
+@pytest.mark.parametrize("text,code", CONTROLS)
+def test_a_no_then_chat_to_a_stewards_session_takes_the_stewards_grammar(tmp_path, text, code, stored):
+    # text bound for a steward passes its grammar first (SEC-1): R8 types it into the steward's dialog, or the direct
+    # route into its session; the held body has no `confirm`, so a control is refused outright
+    ctx, d = setup(tmp_path)
+    stewards_cards(ctx)
+    if stored is not None:
+        stored_stewards_chat(ctx, **stored)
+    for _ in range(4):  # one token left: a refused call spends none
+        ctx.switches.take_typed(d, False, CTX_NOW)
+    refused, accepted = calls(ctx, d, chat_of(ctx, STEWARDS_DIALOG, text=text),
+                              chat_of(ctx, STEWARDS_DIALOG, text="Run only the fast tests."))
+    assert (refused[0], refused[1]["error"]["code"]) == (422, code)
+    if code == "confirm_control":
+        assert refused[1]["error"]["reason"].startswith("Confirm: ") and refused[1]["error"]["args"]["control"]
+    assert accepted[0] == 202 and [hold["target"] for hold in holds(ctx)] == [STEWARDS_DIALOG]
+    assert ctx.programs.calls == []
+
+
+def test_the_stewards_grammar_comes_after_the_texts_checks_and_before_the_rows_mark(tmp_path):
+    ctx, d = setup(tmp_path)
+    stewards_cards(ctx)
+    ctx.read_row = unread
+    command, control = calls(ctx, d, chat_of(ctx, STEWARDS_DIALOG, text="/pause"),
+                             chat_of(ctx, STEWARDS_DIALOG, text="pause"))
+    assert [got[1]["error"]["code"] for got in (command, control)] == ["confirm_command", "confirm_control"]
+
+
+@pytest.mark.parametrize("text,code", CONTROLS)
+def test_a_reply_to_a_stewards_menu_takes_the_stewards_grammar(tmp_path, text, code):
+    ctx, d = setup(tmp_path)
+    stewards_cards(ctx)
+    digest = get_item(ctx.db, STEWARDS_MENU)["display_digest"]
+    reply = lambda line: (f"/v1/items/{STEWARDS_MENU}/reply",
+                          {"message_id": MID, "text": line, "display_digest": digest, "hold_ms": 3000})
+    refused, accepted = calls(ctx, d, reply(text), reply("Rename the columns only."))
+    assert (refused[0], refused[1]["error"]["code"]) == (422, code)
+    assert accepted[0] == 202 and [hold["op"] for hold in holds(ctx)] == ["reply"]
+
+
+def test_a_worker_sessions_dialog_takes_a_controls_word_as_text(tmp_path):
+    ctx, d = setup(tmp_path)
+    assert [status for status, _ in calls(ctx, d, chat_of(ctx, PERMISSION_ID, text="pause"))] == [202]
+
+
 def test_the_rows_mark_is_checked_after_the_body_and_the_text_and_before_the_rate(tmp_path):
     ctx, d = setup(tmp_path)
     ctx.read_row = unread

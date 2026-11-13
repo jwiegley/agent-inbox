@@ -8,11 +8,12 @@ digest (C3.1, CC-18), a replay answering 202 with its current receipt; the item,
 decided, `already_answered` with the winner; its `escapes.reply`, `use_answer_bar` via `steward-condition`, since a
 steward's condition travels on the answer call (CC-19), else `not_answerable` unless it is enabled via `router-text`;
 the display digest, `item_changed`, which counts toward the breaker (§13.9); the text, one line of 1 to 2,000
-characters (`sanitize.one_line`: `empty_text`, `text_too_long`, `one_line`); the row's mark, `item_changed` again, so
-that the device reads the item again, while the card's router row cannot be read or its snapshot marks no "Type
-something." row, which counts nothing toward the breaker; and last the device's rate, a typed operation. What the
-checks read of the router, the card's row, is read off the event loop before them, and nothing is awaited from the
-first check that reads the store to the write, as for an answer.
+characters (`sanitize.one_line`: `empty_text`, `text_too_long`, `one_line`), and for a card of a steward's own
+session the steward's grammar (`_check_steward`: `use_answer_bar`, `confirm_control`); the row's mark, `item_changed`
+again, so that the device reads the item again, while the card's router row cannot be read or its snapshot marks no
+"Type something." row, which counts nothing toward the breaker; and last the device's rate, a typed operation. What
+the checks read of the router, the card's row, is read off the event loop before them, and nothing is awaited from
+the first check that reads the store to the write, as for an answer.
 
 Accepted, in one transaction: the hold, op `reply`; the item `held`, its answer the Reply's, by its path `text`, its
 choice the "Type something." row's number as the router row's snapshot marks it now (C8.1's `escapes.text`), its text
@@ -30,9 +31,9 @@ Chat on a menu's "Chat about this" row, via `router-chat` (R6), and No, then cha
 `accept_held_chat`). Their checks are the Reply's from the body's shape on, but for the escape, `chat_unavailable` for
 an `escapes.chat` null or disabled, or whose session's chat cannot be opened, and `item_changed` for one now via
 `conductor` or `discussion`; the via's own body (`text` null and `as_command` false for `router-chat`, `text` given for
-`no-then-chat`, else `malformed`); for No, then chat, the Reply's text checks and then `confirm_command`, since the
-text may reach a Claude composer by the direct route; and the row's mark, `escapes.chat` or `one_time.no`, as the
-Reply's. Accepted, in one transaction: the hold, op `chat`; the session's
+`no-then-chat`, else `malformed`); for No, then chat, the Reply's text checks, then `confirm_command`, since the
+text may reach a Claude composer by the direct route, and then the steward's grammar, as the Reply's; and the row's
+mark, `escapes.chat` or `one_time.no`, as the Reply's. Accepted, in one transaction: the hold, op `chat`; the session's
 chat, made empty when the store holds none (`executors.conductor.session_chat`), out of the stream; the item `held`, its
 answer by its path `chat`, its choice the row the snapshot marks now (`escapes.chat` or `one_time.no`) and its text
 John's or null; the row of `answers`, op `chat`, with its receipt and the chat's id; and the `chat` record.
@@ -61,10 +62,11 @@ from agent_inbox.appliers import HOLD_APPLIERS, NOT_SENT, Applier, NotSent
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import (_identity, _turn_of, _with_reply, add_continuation, delivery_of,
-                                             send_message, session_chat)
+from agent_inbox.executors.conductor import (_identity, _turn_of, _with_reply, add_continuation, conductor_of,
+                                             delivery_of, send_message, session_chat)
 from agent_inbox.executors.discussion import app_event, delivery, stored_message, turn_key
 from agent_inbox.executors.router import read_router_row, send_router_op
+from agent_inbox.grammar import check_steward_text
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
@@ -113,11 +115,39 @@ async def accept_reply(ctx: Context, request: web.Request, device_id: str, item_
         ctx.switches.note_digest_mismatch(now)
         raise GatewayError("item_changed")
     sent = one_line(text)
+    _check_steward(ctx, item, None, sent)
     choice = _marked_choice(item, marked)
     if choice is None:
         raise GatewayError("item_changed")
     ctx.switches.take_typed(device_id, False, now)
     return _accept(ctx, request, device_id, item, message_id, sent, choice, hold_ms, binding, now)
+
+
+def steward_of(ctx: Context, session_id: str | None, chat: dict | None = None) -> tuple[str, str | None] | None:
+    """The steward whose own session `session_id` is, and its topic where the chat knows it, by the union of what
+    names one, so that the check of text bound for a steward fails closed (design §7.4 step 6, SEC-1): the `asker` of
+    `chat`, the session's chat as a call read or made it, else the one the store holds, by its `steward`, or by a
+    `conductor` of a steward's form (`ids.STEWARD`), as a chat made before its steward was known carries it; else the
+    catalog's row of the session, by the one evidence rule (`executors.conductor.conductor_of`). None for a session
+    that none of them names a steward's, and for no session."""
+    if session_id is None:
+        return None
+    asker = (chat or get_item(ctx.db, f"chat:{session_id}") or {}).get("asker") or {}
+    listed = conductor_of(ctx, session_id)
+    for name in (asker.get("steward"), asker.get("conductor"), None if listed is None else listed[0]):
+        if isinstance(name, str) and ids.STEWARD.fullmatch(name):
+            return name, asker.get("topic")
+    return None
+
+
+def _check_steward(ctx: Context, item: dict, chat: dict | None, text: str) -> None:
+    """C3.3's check of a Reply's or a No, then chat's `text`, as it will be typed, where the item's session is a
+    steward's own (`steward_of`): the steward's grammar, as a message to its chat takes it
+    (`grammar.check_steward_text`), `use_answer_bar` for a line in its answer grammar and `confirm_control` for a
+    control, which neither call can confirm, its body having no `confirm`: a control goes by the steward's chat."""
+    bound = steward_of(ctx, item["asker"]["session_id"], chat)
+    if bound is not None:
+        check_steward_text(text, None, steward=bound[0], topic=bound[1], tz=ctx.cfg.tz)
 
 
 def _reply_given(body: dict) -> tuple[str, str, str, int]:
@@ -271,7 +301,8 @@ async def accept_held_chat(ctx: Context, request: web.Request, device_id: str, i
     `escapes.chat` null or disabled `chat_unavailable`, one whose via is now `conductor` or `discussion` `item_changed`,
     and one whose session's chat cannot be opened `chat_unavailable`; the via's body, `malformed`; the digest,
     `item_changed`, which counts toward the breaker; for No, then chat the text, as a Reply's (`sanitize.one_line`),
-    and then `confirm_command` for one that starts with `!` or `/` without `as_command`; the row's mark, `item_changed`
+    then `confirm_command` for one that starts with `!` or `/` without `as_command`, and then, for a card of a
+    steward's own session, the steward's grammar (`_check_steward`); the row's mark, `item_changed`
     while the card's router row cannot be read or its snapshot marks no row for the via, uncounted; and last the
     device's rate."""
     message_id, digest, text, as_command, hold_ms = _held_chat_given(body)
@@ -311,6 +342,7 @@ async def accept_held_chat(ctx: Context, request: web.Request, device_id: str, i
         sent = one_line(text)
         if looks_like_command(sent) and not as_command:
             raise GatewayError("confirm_command")
+        _check_steward(ctx, item, chat, sent)
     choice, sig = _marked_choice(item, marked, *_HELD_CHAT_MARKS[via]), request_sig(request)
     if choice is None:
         raise GatewayError("item_changed")
