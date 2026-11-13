@@ -162,9 +162,10 @@ final class AccessibilityUITests: XCTestCase {
     /// The Mac's grounds (§15, MAC-16): in both appearances, the accent's words on its controls' grounds and the words in
     /// `Theme.secondary`, `Theme.deadline` and `Theme.confirmed` on theirs, each printed as a `mac-contrast` line for the
     /// README's record. Each keeps 4.5:1 but the accent in dark mode, which is recorded only, since it waits for John's word
-    /// (README, "The dark-mode accent"). The appearance is the Mac's own, which the test puts back as it was. A pass whose
-    /// bar above the list does not stand on the appearance's ground, light or dark, fails and records nothing: the app did
-    /// not take it, as a launch in the iOS 26.4.1 Simulator was seen not to.
+    /// (README, "The dark-mode accent"). The appearance is the Mac's own, which the test puts back as it was. The accent and
+    /// the theme's colours are read on two launches, and a pass whose bar above the list does not stand on the appearance's
+    /// ground, light or dark, on either launch (under Select on the first, under the freshness line on the second) fails
+    /// and records nothing: the app did not take it, as a launch in the iOS 26.4.1 Simulator was seen not to.
     func testTheMacsColoursKeepTheirContrastInBothAppearances() throws {
         try XCTSkipUnless(onTheMac, "the Mac only: the iPhone's and the iPad's are measured in the Simulator (README)")
         keepTheAppearance()
@@ -172,9 +173,11 @@ final class AccessibilityUITests: XCTestCase {
             XCUIDevice.shared.appearance = appearance
             let mode = appearance == .light ? "light" : "dark"
             let accent = accentContrasts(), colours = themeContrasts()
-            let bar = accent[0].contrast
-            let took = (bar.ground.luminance > 0.5) == (appearance == .light)
-            XCTAssertTrue(took, "The app did not take the \(mode) appearance: the bar above the list reads \(bar)")
+            // Each helper launches the app, and a launch may not take the appearance: the bar's ground is read on both.
+            let bars = [accent[0].contrast, colours[0].contrast]
+            let took = bars.allSatisfy { ($0.ground.luminance > 0.5) == (appearance == .light) }
+            XCTAssertTrue(took, "The app did not take the \(mode) appearance on both launches: the bar above the list reads "
+                + "\(bars[0]) under Select and \(bars[1]) under the freshness line")
             guard took else { continue }
             for reading in accent + colours {
                 print("mac-contrast \(mode) \(reading.name): \(reading.contrast)")
