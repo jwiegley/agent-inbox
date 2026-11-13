@@ -9,7 +9,7 @@ from agent_inbox import ids
 from agent_inbox.clock import ts
 from agent_inbox.model import blank_item
 from agent_inbox.notify import nonces
-from agent_inbox.store import put_item
+from agent_inbox.store import put_item, txn
 from agent_inbox.vocab import GatewayError
 
 KEY = bytes(range(32))
@@ -49,6 +49,30 @@ def test_a_nonce_works_once_and_only_for_its_tag_and_choice(store):
     with pytest.raises(GatewayError) as unknown:
         nonces.consume(store, "A" * 22, item["tag"], "1", NOW + 2)
     assert unknown.value.code == "nonce_invalid"
+
+def test_a_consumed_nonce_stays_spent_when_what_follows_is_refused(store):
+    item = ITEM(store)
+    nonce = nonces.issue(store, item, "1", "answer", auth=False, destructive=False, now=NOW)
+    assert nonces.consume(store, nonce, item["tag"], "1", NOW + 1)["state"] == "used"   # H5, committed by itself
+    with pytest.raises(GatewayError), txn(store):                       # a later check's transaction, rolled back
+        store.execute("UPDATE ha_nonces SET choice = '2'")
+        raise GatewayError("item_changed")
+    row = store.execute("SELECT * FROM ha_nonces").fetchone()
+    assert (row["state"], row["choice"]) == ("used", "1")              # C7.3: spent whatever follows
+    with pytest.raises(GatewayError) as again:
+        nonces.consume(store, nonce, item["tag"], "1", NOW + 2)
+    assert again.value.code == "nonce_used"
+
+def test_consume_is_refused_inside_a_callers_transaction_and_spends_nothing(store):
+    item = ITEM(store)
+    nonce = nonces.issue(store, item, "1", "answer", auth=False, destructive=False, now=NOW)
+    with pytest.raises(RuntimeError) as refused, txn(store):            # the caller's rollback would un-spend it
+        nonces.consume(store, nonce, item["tag"], "1", NOW + 1)
+    assert nonce not in str(refused.value) and nonces.hash_of(nonce) not in str(refused.value)
+    assert store.execute("SELECT state FROM ha_nonces").fetchone()["state"] == "unused"
+    with pytest.raises(RuntimeError), txn(store):                       # and so is one that would name a refusal
+        nonces.consume(store, "A" * 22, item["tag"], "1", NOW + 1)
+    assert nonces.consume(store, nonce, item["tag"], "1", NOW + 2)["state"] == "used"   # outside one, it is taken
 
 def test_an_unused_nonce_expires_at_24_hours_and_a_void_one_is_invalid(store):
     item = ITEM(store)

@@ -37,12 +37,18 @@ def issue(db: sqlite3.Connection, item: dict, choice: str, kind: str, *, auth: b
 
 
 def consume(db: sqlite3.Connection, nonce: str, tag: str, choice: str, now: float) -> sqlite3.Row:
-    """Use `nonce` for `choice` under `tag`, and return its row as consumed, `used`. C7.5's one conditional update,
-    in a transaction of its own (`txn`, which joins a caller's), changes the row only when it is the nonce's own tag and choice, still `unused` and
-    not yet expired at `now`, so that of two taps of one button one alone is taken. When it changes none, the row is
-    left as it was and read only to name the refusal, each a GatewayError with `notified` true beside it (C7.3's H5):
-    `nonce_invalid` for a nonce the store has no row of, one offered under another tag or for another choice, and a
-    void one; `nonce_used` for one used before; and `nonce_expired` for an unused one at or past its expiry."""
+    """Use `nonce` for `choice` under `tag`, and return its row as consumed, `used`. C7.5's one conditional update
+    changes the row only when it is the nonce's own tag and choice, still `unused` and not yet expired at `now`, so
+    that of two taps of one button one alone is taken. When it changes none, the row is left as it was and read only
+    to name the refusal, each a GatewayError with `notified` true beside it (C7.3's H5): `nonce_invalid` for a nonce
+    the store has no row of, one offered under another tag or for another choice, and a void one; `nonce_used` for
+    one used before; and `nonce_expired` for an unused one at or past its expiry.
+
+    The update is committed in a transaction of its own before this returns, so that the nonce is spent whatever
+    follows (C7.3): a later refusal's rollback cannot give it back. A call inside a caller's transaction, which `txn`
+    would join and whose rollback would do that, is a RuntimeError, and changes nothing."""
+    if db.in_transaction:
+        raise RuntimeError("a nonce is consumed in a transaction of its own, outside any other")
     digest = hash_of(nonce)
     with txn(db):
         consumed = db.execute("UPDATE ha_nonces SET state = 'used' WHERE hash = ? AND tag = ? AND choice = ? "
