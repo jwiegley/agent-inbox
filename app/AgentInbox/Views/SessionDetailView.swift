@@ -7,7 +7,9 @@ import SwiftUI
 /// is, with its time. Pinned at the foot are Pane, the session's pane, read-only (§6.9), and Chat, which opens the chat
 /// hera holds for the session by the direct route (§7.8; `FleetModel.openChat(session:)`), or says for 2 s why it could
 /// not. The keys P and C do the same (§11), in the iPad's detail column too, where the detail lies over its item, whose row
-/// stays the selection of the stream beside it, so that the stream leaves the keys to the screen on top there.
+/// stays the selection of the stream beside it, so that the stream leaves the keys to the screen on top there. Beside the
+/// Fleet in that column it leaves the keys to the Fleet's list, whose C and P act on the row selected there
+/// (`fleetListHoldsKeys`), so that one screen holds them.
 ///
 /// The screen is a fleet view (`showsFleet`), and it draws the fleet's model and holds nothing of the fleet itself: the
 /// session as its detail serves it, else as the snapshot lists it (`FleetRow`), and the model's line, why the detail's
@@ -33,6 +35,8 @@ struct SessionDetailView: View {
     @State private var opening = false
     /// The screen's commands, which its keys and the menu bar read as they act (§11).
     @State private var commands = ScreenCommands()
+    /// Whether the Fleet's list beside the detail holds the keys, which the detail then leaves to it.
+    @Environment(\.fleetListHoldsKeys) private var listHoldsKeys
 
     var body: some View {
         let fleet = app.fleet
@@ -73,8 +77,9 @@ struct SessionDetailView: View {
                     }
                 }
                 if let fleet, let detail {
-                    lastResponse(of: detail, in: fleet)
-                        .padding(.horizontal)
+                    LastResponseView(
+                        app: app, fleet: fleet, sessionId: sessionId, detail: detail, identifier: "session-last-response")
+                    .padding(.horizontal)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -91,7 +96,7 @@ struct SessionDetailView: View {
         .readsOpenItems(session?.openItems ?? [], of: app, into: $openItems)
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: false),
-            front: isShown, active: isShown, screen: KeyResponder(commands) { keyCommand($0, on: session) })
+            front: holdsKeys, active: holdsKeys, screen: KeyResponder(commands) { keyCommand($0, on: session) })
     }
 
     // MARK: What it draws
@@ -166,52 +171,6 @@ struct SessionDetailView: View {
         fleet.detailLines[.session(sessionId)] ?? (fleet.snapshot == nil ? fleet.line : nil)
     }
 
-    /// `Last response {time}` over the session's last response: through `MarkdownView` when hera says it is Markdown, else
-    /// as sent; `Last response cut at 64 KB` under a text hera cut; and, while the read behind it is too old or the snapshot
-    /// is (`FleetModel.lastResponseIsGrey`), `as of {time}` from that read, with the text in the secondary colour. A session
-    /// that has said nothing reads `No last response`.
-    ///
-    /// The text's view is made here, once for each detail read, and only its colour follows the ticks, so that a long
-    /// response's Markdown is not read again each second.
-    @ViewBuilder
-    private func lastResponse(of detail: SessionDetail, in fleet: FleetModel) -> some View {
-        if let response = detail.lastResponse {
-            let text = Group {
-                if response.isMarkdown {
-                    MarkdownView(response.text)
-                } else {
-                    Text(verbatim: response.text)
-                        .font(.body)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-            // An element of its own that keeps its texts, a table's cells among them, as elements under it.
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("session-last-response")
-            AtEachTick(fleet: fleet) {
-                let grey = fleet.lastResponseIsGrey(sessionId, now: app.now())
-                DetailSection(Lines.lastResponse(at: response.at.map { Lines.hm($0.date, app.timeZone) })) {
-                    if grey, let asOf = detail.asOf {
-                        Text(verbatim: Lines.asOf(Lines.hm(asOf.date, app.timeZone)))
-                            .font(Theme.meta)
-                            .foregroundStyle(Theme.secondary)
-                    }
-                    text
-                        .foregroundStyle(grey ? Theme.secondary : .primary)
-                    if response.truncated {
-                        Text(verbatim: Lines.lastResponseCut)
-                            .font(.footnote)
-                            .foregroundStyle(Theme.secondary)
-                    }
-                }
-            }
-        } else {
-            Text(verbatim: Lines.noLastResponse)
-                .font(.body)
-                .foregroundStyle(Theme.secondary)
-        }
-    }
-
     /// Pinned at the foot (`DetailFoot`): a line shown for 2 s, then Pane and Chat, each at least 44 pt tall (§15), which
     /// do nothing until the fleet has listed the session.
     private func foot(_ session: FleetSession?) -> some View {
@@ -241,9 +200,15 @@ struct SessionDetailView: View {
 
     // MARK: What John does
 
-    /// Whether the detail is the screen shown, on top of its stack: only then does it push a screen, and take the keys.
+    /// Whether the detail is the screen shown, on top of its stack: only then does it push a screen.
     private var isShown: Bool {
         path.last == .session(sessionId)
+    }
+
+    /// Whether the keys act on the detail (§11): while it is the screen shown, but beside the Fleet's list in the iPad's
+    /// columns, which holds them there.
+    private var holdsKeys: Bool {
+        isShown && !listHoldsKeys
     }
 
     /// What Pane does (§6.9): the session's pane, read-only, over the detail, while the detail is the screen shown; `nil`

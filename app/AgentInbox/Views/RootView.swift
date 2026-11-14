@@ -40,8 +40,10 @@ enum Destination: Hashable {
 /// history, a search and the Fleet do, or to the detail column, in place of what it showed (`show(_:)`), a row opened
 /// from the stream a new pass each time. The stream's selection follows the item or chat the detail shows (`shown`), which
 /// the pager tells as it moves
-/// (§5.7), so that an answer moves the selection to the next item with the detail. The inspector, beside the detail column,
-/// shows the selected item's status line and its pane (`InspectorView`). In a narrow window, in Slide Over or a small Stage
+/// (§5.7), so that an answer moves the selection to the next item with the detail. The Fleet's follows the session, the
+/// steward or the topic the detail shows, and its list holds the keys beside such a screen (`fleetListHoldsKeys`). The
+/// inspector, beside the detail column, shows the selected item's status line, its session's word and last response,
+/// and its pane (`InspectorView`). In a narrow window, in Slide Over or a small Stage
 /// Manager window, or a Mac window narrower than the columns need (`SplitColumns`), the columns collapse into one stack with
 /// the stream in front (`preferredCompactColumn`), and what it
 /// opens comes in over it; Back from it is the phone's Back, which leaves the detail empty (`emptyTheDetailBehind()`), and
@@ -159,6 +161,8 @@ struct RootView: View {
                     PushedScreen(app: app, destination: destination, depth: 1, path: $path)
                 }
             }
+            // Beside the Fleet, a session's or a steward's detail leaves the keys to its list (§11).
+            .environment(\.fleetListHoldsKeys, fleetListHoldsKeys)
             .inspector(isPresented: $inspecting) {
                 // Made only while it shows, so that its pane reads nothing, and puts no Copy in the bar, while it is hidden.
                 if inspecting {
@@ -213,7 +217,9 @@ struct RootView: View {
         case .read:
             HistoryView(app: app, path: columnPath(searching ? .search : .history), searching: searching)
         case .fleet(let part):
-            FleetView(app: app, path: columnPath(.fleet), part: part, shown: path.first)
+            FleetView(
+                app: app, path: columnPath(.fleet), part: part, shown: path.first, columns: true,
+                holdsKeys: fleetListHoldsKeys)
         }
     }
 
@@ -277,6 +283,20 @@ struct RootView: View {
     private var detailPane: PaneSession? {
         guard case .pane(let session)? = path.last else { return nil }
         return session
+    }
+
+    /// Whether the Fleet's list, in the content column, holds the keys (`SplitColumns.fleetListHoldsKeys`; §11): while
+    /// the content column shows the Fleet and the detail column no item or chat on top, each of which holds them itself;
+    /// in a narrow window, only while no screen lies over the Fleet. The Fleet is told, and so are the screens of the
+    /// detail column, where a session's or a steward's detail then leaves the keys to the list.
+    private var fleetListHoldsKeys: Bool {
+        let showsFleet = if case .fleet = section { true } else { false }
+        let itemOrChatOnTop = switch path.last {
+        case .item?, .chat?: true
+        default: false
+        }
+        return SplitColumns.fleetListHoldsKeys(
+            showsFleet: showsFleet, compact: sizeClass == .compact, detailEmpty: path.isEmpty, itemOrChatOnTop: itemOrChatOnTop)
     }
 
     /// Whether the screen on top of the detail column draws the strip, an item's pager, a chat, a session's detail or a
@@ -477,7 +497,7 @@ private struct DetailScreenID: Hashable {
 }
 
 /// The screen of a destination, where the window shows it: on the iPhone's stack, in the iPad's detail column, and in a
-/// chat's window of its own.
+/// chat's window, or the Fleet's, of its own.
 struct DestinationScreen: View {
     let app: InboxApp
     let destination: Destination
@@ -598,8 +618,9 @@ struct ChatWindowView: View {
 /// `inactive-cover`. Its level is above an alert's, so that it lies over the scene's window and over every sheet, dialog
 /// and menu presented in that window, which a view drawn in the window, as an overlay, lies under (review 1 of Task 35b).
 /// It is shown only while `covered`, never made the key window, and let go once the view is not covered or leaves its
-/// window. Each scene of an iPad has its own `RootView`, and so its own cover.
-private struct SceneCover: UIViewRepresentable {
+/// window. Each scene of an iPad has its own cover: the stream's window (`RootView`), a chat's (`ChatWindowView`) and the
+/// Fleet's (`FleetWindowView`).
+struct SceneCover: UIViewRepresentable {
     let covered: Bool
 
     func makeUIView(context: Context) -> Anchor {

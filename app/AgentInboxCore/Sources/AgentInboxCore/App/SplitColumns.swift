@@ -30,6 +30,16 @@ public enum SplitColumns {
         detailInFront && detailEmpty
     }
 
+    /// Whether the Fleet's list, in the content column, holds the keys (§11), so that one screen of the window does:
+    /// while the content column shows the Fleet, `showsFleet`, and the detail column beside it no item or chat on top,
+    /// `itemOrChatOnTop`, each of which holds them itself; a session's or a steward's detail there leaves them to the
+    /// list. In a narrow window, `compact`, whose columns are one stack, the list holds them only while no screen lies
+    /// over it, `detailEmpty`, and the screen in front holds its own, as on the phone.
+    public static func fleetListHoldsKeys(showsFleet: Bool, compact: Bool, detailEmpty: Bool, itemOrChatOnTop: Bool) -> Bool {
+        guard showsFleet else { return false }
+        return compact ? detailEmpty : !itemOrChatOnTop
+    }
+
     // MARK: The detail column's stack
 
     // The window's path is the iPhone's stack and the iPad's detail column alike: its first destination is the column's own

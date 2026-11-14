@@ -90,6 +90,19 @@ public struct FleetSections: Equatable, Sendable {
             })
     }
 
+    /// The sessions under the hosts as one run in `sort`'s order (§11), each to be drawn with its host and the stopped
+    /// ones among them; `nil` for `host`, the order of the sections by host themselves.
+    public func run(_ sort: FleetSort) -> [FleetSession]? {
+        sort == .host ? nil : sort.sorted(others, hosts: hosts.map(\.host))
+    }
+
+    /// Every session the table draws a row of its own for, in the table's order in `sort`: Needs you, then the sessions
+    /// under the hosts, by host or as one run. The rows on screen are told to the model in this order (C3.7's
+    /// on-screen read).
+    public func sessionsDrawn(_ sort: FleetSort) -> [FleetSession] {
+        needsYou + (run(sort) ?? others)
+    }
+
     /// `sessions` with the oldest `last_activity_at` first and those that have none last, ties in the given order.
     private static func oldestFirst(_ sessions: [FleetSession]) -> [FleetSession] {
         inOrder(sessions) { activityOrders($0, before: $1, newestFirst: false) }
@@ -117,6 +130,15 @@ private func activityOrders(_ a: FleetSession, before b: FleetSession, newestFir
 /// The orders the Fleet's table can take (§11): by host, by status or by last activity.
 public enum FleetSort: String, CaseIterable, Sendable {
     case host, status, lastActivity
+
+    /// The order's name in the table's sort menu (C11.10).
+    public var title: String {
+        switch self {
+        case .host: Lines.sortHost
+        case .status: Lines.status
+        case .lastActivity: Lines.sortLastActivity
+        }
+    }
 
     /// `sessions` in this order.
     ///
@@ -147,5 +169,68 @@ public enum FleetSort: String, CaseIterable, Sendable {
             return stopped
         }
         return FleetStatus.precedence.firstIndex(of: status) ?? stopped - 1
+    }
+}
+
+/// What a row of the Fleet opens (§10.1): a session's detail, by the session's id; a steward's, by the steward's name;
+/// or a topic's screen, by its channel without the `+`. The list's selection and the keys name a row by it.
+public enum FleetRowTarget: Hashable, Sendable {
+    case session(String)
+    case steward(String)
+    case topic(String)
+
+    /// What `conductor`'s row opens: a steward's the steward's detail, whether or not the steward has a session, since
+    /// its files are read without one; the director's its session's detail. `nil` for a director with no session, and
+    /// for a Conductor of a role this build does not know with none, whose rows open nothing.
+    public static func of(_ conductor: Conductor) -> FleetRowTarget? {
+        conductor.role == ConductorRow.stewardRole ? .steward(conductor.name) : conductor.sessionId.map(FleetRowTarget.session)
+    }
+}
+
+/// The rows of the Fleet's table that the keys move over (§11), in the order the table draws them, and where each key
+/// takes the selection.
+public struct FleetKeyRows: Equatable, Sendable {
+    /// Every row that opens something, top to bottom, each once.
+    public let rows: [FleetRowTarget]
+
+    /// The rows of `sections` as the table draws them in `sort`: Needs you; the conductors whose rows open something;
+    /// the topics; then the sessions under the hosts, by host, a host's stopped ones only while their group is open
+    /// (`openGroups` holds the host's name), or as `sort`'s one run, the stopped ones among them.
+    ///
+    /// A row drawn twice is here once, at its first place: a director's session that needs John stands under Needs you
+    /// and is the director's row too, and a key that came to it a second time would step on from its first place again.
+    public init(_ sections: FleetSections, sort: FleetSort, openGroups: Set<String>) {
+        var rows = sections.needsYou.map { FleetRowTarget.session($0.id) }
+        rows += sections.conductors.compactMap(FleetRowTarget.of)
+        rows += sections.topics.map { .topic($0.channel) }
+        let under = sections.run(sort) ?? sections.hosts.flatMap { section in
+            section.sessions + (openGroups.contains(section.host.host) ? section.stopped : [])
+        }
+        rows += under.map { .session($0.id) }
+        var seen: Set<FleetRowTarget> = []
+        self.rows = rows.filter { seen.insert($0).inserted }
+    }
+
+    /// The row a key selects (§11), as `StreamModel.keyTarget` gives the stream's: for Return or O (`.open`) the row
+    /// `selected`, for J (`.next`) the one after it and for K (`.previous`) the one before it; the first row while none
+    /// is selected, or the one selected is not among the rows drawn; `nil` past either end, with no row drawn, and for
+    /// any other action.
+    public func target(_ action: KeyAction, from selected: FleetRowTarget?) -> FleetRowTarget? {
+        let step: Int
+        switch action {
+        case .next: step = 1
+        case .previous: step = -1
+        case .open: step = 0
+        default: return nil
+        }
+        guard let selected, let place = rows.firstIndex(of: selected) else { return rows.first }
+        return rows.indices.contains(place + step) ? rows[place + step] : nil
+    }
+
+    /// The session that C and P act on (§11): the one whose row is `selected`, a session's row or the director's, while
+    /// the table draws it; `nil` for a steward's row, a topic's, and with none selected.
+    public func session(_ selected: FleetRowTarget?) -> String? {
+        guard let selected, rows.contains(selected), case .session(let id) = selected else { return nil }
+        return id
     }
 }

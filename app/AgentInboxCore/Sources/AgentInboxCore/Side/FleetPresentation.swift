@@ -183,7 +183,7 @@ public struct ConductorRow: Equatable, Sendable, Identifiable {
     public let accessibilityLabel: String
 
     /// A Conductor's `role` for a steward (C3.2).
-    private static let stewardRole = "steward"
+    static let stewardRole = "steward"
     /// A STATUS `doorbell` that the row reports. `ok` and a value this build does not know show nothing (C3.7).
     private static let doorbellMissing = "missing"
 

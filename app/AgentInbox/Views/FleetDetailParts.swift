@@ -3,8 +3,8 @@ import SwiftUI
 
 // What a session's detail and a steward's are both made of (§10.5, §10.6), each written once so that the two screens, and
 // the fleet views after them, draw and act alike: a section under its heading, the foot pinned under the screen with its
-// Chat, the ages that follow the model's ticks, and the open items read from the store. What Chat does is
-// `FleetOpening.chat`.
+// Chat, the ages that follow the model's ticks, the open items read from the store, and a session's last response, which
+// the iPad's inspector draws too. What Chat does is `FleetOpening.chat`.
 
 /// A section's heading on a detail, which VoiceOver reads as a header.
 struct DetailHeading: View {
@@ -96,6 +96,60 @@ struct AtEachTick<Content: View>: View {
     var body: some View {
         let _ = fleet.ticks
         content()
+    }
+}
+
+/// `Last response {time}` over a session's last response (§10.6), as its detail serves it, `detail`: through `MarkdownView`
+/// when hera says it is Markdown, else as sent; `Last response cut at 64 KB` under a text hera cut; and, while the read
+/// behind it is too old or the snapshot is (`FleetModel.lastResponseIsGrey`), `as of {time}` from that read, with the text
+/// in the secondary colour. A session that has said nothing reads `No last response`. The session's detail draws it, and
+/// the iPad's inspector for the session of the selected item (§11); the text is found by `identifier`, each screen's own.
+///
+/// The text's view is made here, once for each detail read, and only its colour follows the ticks, so that a long
+/// response's Markdown is not read again each second.
+struct LastResponseView: View {
+    let app: InboxApp
+    let fleet: FleetModel
+    let sessionId: String
+    let detail: SessionDetail
+    let identifier: String
+
+    var body: some View {
+        if let response = detail.lastResponse {
+            let text = Group {
+                if response.isMarkdown {
+                    MarkdownView(response.text)
+                } else {
+                    Text(verbatim: response.text)
+                        .font(.body)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            // An element of its own that keeps its texts, a table's cells among them, as elements under it.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(identifier)
+            AtEachTick(fleet: fleet) {
+                let grey = fleet.lastResponseIsGrey(sessionId, now: app.now())
+                DetailSection(Lines.lastResponse(at: response.at.map { Lines.hm($0.date, app.timeZone) })) {
+                    if grey, let asOf = detail.asOf {
+                        Text(verbatim: Lines.asOf(Lines.hm(asOf.date, app.timeZone)))
+                            .font(Theme.meta)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                    text
+                        .foregroundStyle(grey ? Theme.secondary : .primary)
+                    if response.truncated {
+                        Text(verbatim: Lines.lastResponseCut)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                }
+            }
+        } else {
+            Text(verbatim: Lines.noLastResponse)
+                .font(.body)
+                .foregroundStyle(Theme.secondary)
+        }
     }
 }
 

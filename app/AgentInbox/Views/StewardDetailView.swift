@@ -9,7 +9,8 @@ import SwiftUI
 /// asks hera for the file's text, which is read only then (`FleetModel.readDigest(_:)`), and shows it as Markdown. Pinned
 /// at the foot is Chat, which opens the chat hera holds for the steward's session by the direct route (§7.8;
 /// `FleetModel.openChat(session:)`), or says for 2 s why it could not. The key C does the same (§11), in the iPad's detail
-/// column too, where the detail lies over the question it was opened from.
+/// column too, where the detail lies over the question it was opened from; beside the Fleet there it leaves the keys to
+/// the Fleet's list (`fleetListHoldsKeys`), so that one screen holds them.
 ///
 /// The screen is a fleet view (`showsFleet`), and it draws the fleet's model and holds nothing of the fleet itself: the
 /// steward's Conductor as the snapshot lists it, else as its detail serves it, the detail's members and decisions, the
@@ -36,6 +37,8 @@ struct StewardDetailView: View {
     @State private var opening = false
     /// The screen's commands, which its keys and the menu bar read as they act (§11).
     @State private var commands = ScreenCommands()
+    /// Whether the Fleet's list beside the detail holds the keys, which the detail then leaves to it.
+    @Environment(\.fleetListHoldsKeys) private var listHoldsKeys
 
     var body: some View {
         let fleet = app.fleet
@@ -105,7 +108,7 @@ struct StewardDetailView: View {
         .readsOpenItems(conductor?.steward?.openQuestions ?? [], of: app, into: $openQuestions)
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: false),
-            front: isShown, active: isShown,
+            front: holdsKeys, active: holdsKeys,
             screen: KeyResponder(commands) { keyCommand($0, on: conductor, positron: session?.positron == true) })
     }
 
@@ -257,9 +260,15 @@ struct StewardDetailView: View {
 
     // MARK: What John does
 
-    /// Whether the detail is the screen shown, on top of its stack: only then does it push a screen, and take the keys.
+    /// Whether the detail is the screen shown, on top of its stack: only then does it push a screen.
     private var isShown: Bool {
         path.last == .steward(name)
+    }
+
+    /// Whether the keys act on the detail (§11): while it is the screen shown, but beside the Fleet's list in the iPad's
+    /// columns, which holds them there.
+    private var holdsKeys: Bool {
+        isShown && !listHoldsKeys
     }
 
     /// The steward's Digest (`POST /v1/stewards/{name}/digest`, C3.4), as slice 1 built it: held, with no item, its line
