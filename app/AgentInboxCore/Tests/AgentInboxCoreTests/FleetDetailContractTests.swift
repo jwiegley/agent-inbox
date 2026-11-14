@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import AgentInboxCore
 import AgentInboxFixtures
@@ -504,6 +505,59 @@ extension FleetDetailContractTests {
         #expect(digestAsks(fake) == 3 && m.digests["nix-steward"] != .loading)
     }
 
+    /// G5 of the fix wave's re-review, ruled as R1: when a refused digest's wait ends, John's own ask goes before the
+    /// details that are due at the same tick. hera's budget earns one token in the wait it names (C3.2): the digest's
+    /// retry takes it and is served, and the steward's own read, refused in its turn, keeps what it showed, says
+    /// nothing, and is made when its own wait ends.
+    @Test func aRefusedDigestsRetryGoesBeforeTheStewardsOwnReadAndTakesHerasOneToken() async {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let budget = OneToken(fake, path: stewardPath, refusal: refusal("rate_limited", "Too many requests: wait 2 s.", retry: 2))
+        let m = fleetModel(budget, clock)
+        await m.show(.steward("nix-steward"))
+        let shown = m.stewardDetails["nix-steward"]; #expect(shown != nil && budget.queries == [""])
+        clock.advance(20)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 10 s.", retry: 10))
+        await m.readDigest("nix-steward"); #expect(m.digests["nix-steward"] == .loading && budget.queries == ["", "digest=1"])
+        // The wait ends as the detail's own 30 s do: both are due at this tick, and hera has one token for them.
+        budget.arm()
+        clock.advance(10); await m.tick(now: clock.now)
+        #expect(budget.queries == ["", "digest=1", "digest=1", ""], "the steward's own read went before John's ask")
+        guard case .text(let digest)? = m.digests["nix-steward"] else { Issue.record("the digest's retry was refused"); return }
+        #expect(digest.text.contains("Two workers idle.") && m.stewardDetails["nix-steward"] == shown && m.detailLines.isEmpty)
+        // Its own read was refused with a wait of 2 s: it is made again when that wait ends, and not 30 s on.
+        budget.serveAll()
+        clock.advance(1); await m.tick(now: clock.now); #expect(budget.queries.count == 4)
+        clock.advance(1); await m.tick(now: clock.now); #expect(budget.queries == ["", "digest=1", "digest=1", "", ""])
+    }
+
+    /// G1 of the fix wave's re-review, ruled with R1: a detail is due at a wait's end only when its own read was
+    /// refused. A digest's 429 holds the steward's detail for its wait, as before, but the detail's own read was
+    /// served: it keeps its 30 s, and no read of it goes beside the digest's retry. Once its own read has been
+    /// refused, a digest's later wait leaves it due when that wait ends.
+    @Test func aDigestsWaitDoesNotMakeTheStewardsOwnReadDueWhenItEnds() async {
+        let (fake, m, clock) = setup()
+        func queries() -> [String] { fake.requests.filter { $0.path == stewardPath }.map(\.query) }
+        await m.show(.steward("nix-steward"))
+        clock.advance(5)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 10 s.", retry: 10))
+        await m.readDigest("nix-steward"); #expect(queries() == ["", "digest=1"])
+        await m.loadSteward("nix-steward"); #expect(queries() == ["", "digest=1"], "the digest's wait holds the detail too")
+        clock.advance(10); await m.tick(now: clock.now)
+        #expect(queries() == ["", "digest=1", "digest=1"], "the detail was read beside the digest's retry")
+        clock.advance(14); await m.tick(now: clock.now); #expect(queries().count == 3)
+        clock.advance(1); await m.tick(now: clock.now); #expect(queries() == ["", "digest=1", "digest=1", ""])
+        // The steward's own read is refused with a wait of 40 s; 5 s on, John's ask is refused with a wait of 10 s,
+        // hera's newer word. The detail's own read is still the one not served: it is due when that wait ends.
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 40 s.", retry: 40))
+        clock.advance(30); await m.tick(now: clock.now); #expect(queries().count == 5 && m.detailLines.isEmpty)
+        clock.advance(5)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 10 s.", retry: 10))
+        await m.readDigest("nix-steward"); #expect(queries().count == 6)
+        clock.advance(9); await m.tick(now: clock.now); #expect(queries().count == 6)
+        clock.advance(1); await m.tick(now: clock.now)
+        #expect(Array(queries().dropFirst(6)) == ["digest=1", ""])
+    }
+
     /// A purge drops a digest that waits to be asked for again, with its wait: nothing of it is asked for afterwards.
     /// And while the app may not read, the ask waits on.
     @Test func aPurgeDropsAWaitingDigestAndNoAskIsMadeWhileTheAppMayNotRead() async {
@@ -539,6 +593,57 @@ extension FleetDetailContractTests {
         #expect(digestAsks(fake) == 2, "the forgotten wait asked again beside the ask on its way")
         held.release(); await asking.value
         guard case .text? = m.digests["nix-steward"] else { Issue.record("the digest was not read"); return }
+    }
+}
+
+/// hera's budget for the details with one token left (C3.2), over `gateway`: once armed, the first GET of `path` is
+/// served and every later one is refused 429 with `refusal`, which the gateway never sees, until `serveAll()`. It
+/// notes the query of every GET of `path`, served or refused.
+private final class OneToken: HTTPTransport, Sendable {
+    private struct State {
+        /// How many GETs of `path` are still served; `nil` while every one is.
+        var left: Int?
+        var queries: [String] = []
+    }
+
+    private let gateway: FakeGateway
+    private let path: String
+    private let refusal: Data
+    private let state = Mutex(State())
+
+    init(_ gateway: FakeGateway, path: String, refusal: String) {
+        self.gateway = gateway
+        self.path = path
+        self.refusal = Data(refusal.utf8)
+    }
+
+    /// The query of each GET of `path`, in order.
+    var queries: [String] { state.withLock { $0.queries } }
+
+    /// One token is left from now on.
+    func arm() { state.withLock { $0.left = 1 } }
+
+    /// Every GET is served again.
+    func serveAll() { state.withLock { $0.left = nil } }
+
+    func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
+        guard request.method == "GET", request.path == path else {
+            return try await gateway.send(request, via: listener, timeout: timeout)
+        }
+        let served = state.withLock { state in
+            state.queries.append(request.query)
+            guard let left = state.left else { return true }
+            state.left = max(0, left - 1)
+            return left > 0
+        }
+        guard served else { return HTTPResponse(status: 429, body: refusal, listener: listener) }
+        return try await gateway.send(request, via: listener, timeout: timeout)
+    }
+
+    func lines(_ request: HTTPRequest, via listener: Listener) async throws
+        -> (status: Int, body: Data?, lines: AsyncThrowingStream<String, any Error>)
+    {
+        try await gateway.lines(request, via: listener)
     }
 }
 

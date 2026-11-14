@@ -55,8 +55,9 @@ struct FleetDetailPace: Sendable {
     private var onTheirWay: Set<FleetShown> = []
     /// The device's clock when each detail's last read began; no entry before its first one and after `reset()`.
     private var began: [FleetShown: Date] = [:]
-    /// When hera last refused each detail's read with 429, and for how long it asked that detail to wait.
-    private var limited: [FleetShown: (at: Date, for: TimeInterval)] = [:]
+    /// When hera last refused a read of each detail with 429, and for how long it asked that detail to wait; `ownRead`
+    /// when a refused read was the detail's own, and not only the ask for its DIGEST.md.
+    private var limited: [FleetShown: (at: Date, for: TimeInterval, ownRead: Bool)] = [:]
     /// The sessions whose rows a snapshot read changed while their details' reads were on their way.
     private var rowsChanged: Set<FleetShown> = []
     /// The device's clock when each detail's last reply came with nothing read of the session's last response
@@ -74,16 +75,18 @@ struct FleetDetailPace: Sendable {
     }
 
     /// Whether a tick at `now` reads `what` again: it has not been read since the last `reset()`, or 30 s have passed since
-    /// its last read began, or the device's clock was set back behind that; and while a 429 that named a wait holds it,
-    /// whose read was not served: it is then read as soon as `begin(_:at:)` lets it, when that wait ends, and not 30 s
-    /// after the refused read began.
+    /// its last read began, or the device's clock was set back behind that; and while a 429 that named a wait holds it
+    /// whose own read was not served: it is then read as soon as `begin(_:at:)` lets it, when that wait ends, and not
+    /// 30 s after the refused read began. A wait that only its digest's ask was given holds the detail too, but its own
+    /// read was served, so it keeps its 30 s: read at that wait's end, it would take the one token hera has earned by
+    /// then from under the digest's retry (G1 and G5 of the fix wave's re-review).
     ///
     /// And early, while `mayBeEarly`: 5 s after a reply that came with nothing read (`notRead(_:at:)`), or with the
     /// clock set back behind that reply, until three reads of this showing have begun early; after them the detail
     /// keeps its 30 s. `mayBeEarly` is the caller's word that hera can read the session now
     /// (`FleetModel.mayBeReadEarly`).
     func isDue(_ what: FleetShown, at now: Date, mayBeEarly: Bool = false) -> Bool {
-        guard let began = began[what], limited[what] == nil else { return true }
+        guard let began = began[what], limited[what]?.ownRead != true else { return true }
         let since = now.timeIntervalSince(began)
         if since < 0 || since >= Self.again { return true }
         guard mayBeEarly, let replied = notRead[what], earlyReads[what, default: 0] < Self.earlyMost else { return false }
@@ -135,9 +138,11 @@ struct FleetDetailPace: Sendable {
     }
 
     /// hera refused a read of `what` at `now` with 429 and asked for `seconds` (its `retry_after_s`): no read of it begins
-    /// before then.
-    mutating func rateLimited(_ what: FleetShown, for seconds: TimeInterval, at now: Date) {
-        limited[what] = (now, seconds)
+    /// before then. `ownRead` says that the refused read was the detail's own, which is then due when the wait ends
+    /// (`isDue(_:at:mayBeEarly:)`); a digest's ask says no, and leaves a detail whose own read is still unserved as
+    /// due as it was, by hera's newer wait.
+    mutating func rateLimited(_ what: FleetShown, for seconds: TimeInterval, at now: Date, ownRead: Bool) {
+        limited[what] = (now, seconds, ownRead || limited[what]?.ownRead == true)
     }
 
     /// The reply to the read of `what` came at `now` with nothing read of the session's last response
@@ -269,9 +274,10 @@ extension FleetModel {
             // The asking task was cancelled: neither hera nor the network refused, and nothing is said.
             digests[name] = nil
         case .failure(GatewayError.refused(429, let refusal)) where !again:
-            // A wait hera names is the steward's detail's too, whose reads it holds as a refused read of its own would.
+            // A wait hera names is the steward's detail's too, whose reads it holds as a refused read of its own would;
+            // but that wait's end makes the detail due no sooner, since its own read was not the one refused.
             if let wait = refusal.error.retryAfterS {
-                detailPace.rateLimited(.steward(name), for: TimeInterval(wait), at: now())
+                detailPace.rateLimited(.steward(name), for: TimeInterval(wait), at: now(), ownRead: false)
             }
             let wait = refusal.error.retryAfterS.map(TimeInterval.init) ?? Self.digestAgain
             detailPace.digestWaits(name, for: wait, at: now())
@@ -313,8 +319,9 @@ extension FleetModel {
     /// A read of the detail `what` failed with `error`. What is held of the detail stays, and its line says why the read
     /// failed.
     ///
-    /// A 429 has no line, and holds that detail's reads for its `retry_after_s`, after which the detail is read at the
-    /// next tick; one that names no wait holds nothing, and the detail is read again at its 30 s.
+    /// A 429 has no line, and holds that detail's reads for its `retry_after_s`, after which the detail, whose own
+    /// read it was, is read at the next tick; one that names no wait holds nothing, and the detail is read again at
+    /// its 30 s.
     /// A 404 `not_found` is an older gateway's answer (C3.7 "An older gateway"): it has no line either, and the snapshot
     /// is read again, alone, so that the Fleet shows what that gateway serves. Any other refusal shows hera's reason as
     /// it stands, `Session not listed.` and `No such steward.` among them, and a call with no answer that could be read
@@ -330,7 +337,7 @@ extension FleetModel {
         case GatewayError.refused(429, let refusal):
             detailLines[what] = nil
             if let wait = refusal.error.retryAfterS {
-                detailPace.rateLimited(what, for: TimeInterval(wait), at: now())
+                detailPace.rateLimited(what, for: TimeInterval(wait), at: now(), ownRead: true)
             }
         case GatewayError.refused(404, let refusal) where refusal.error.code == "not_found":
             detailLines[what] = nil
@@ -353,19 +360,26 @@ extension FleetModel {
         }
     }
 
-    /// The clock moved to `now`: each detail that is shown is read again once 30 s have passed since its last read began,
-    /// at once when it has not been read since the last `forget()`, and 5 s after a reply that came with nothing read
-    /// while hera can read the session (`FleetDetailPace.isDue`); only while the snapshot serves the sessions, since
-    /// an older gateway has no details (C3.7). Then each DIGEST.md whose ask hera refused with 429 is asked for again,
-    /// once, when its wait has ended (`readDigest(_:)`), while `mayRead()` holds.
+    /// The clock moved to `now`, while the snapshot serves the sessions, since an older gateway has no details (C3.7).
+    ///
+    /// First each DIGEST.md whose ask hera refused with 429 is asked for again, once, when its wait has ended
+    /// (`readDigest(_:)`), while `mayRead()` holds. John's own ask goes before the details: hera counts both against
+    /// one budget, which has earned one token by the end of the wait it named, and a detail's read made first would
+    /// take it, so that the retry met a second 429 and his tap ended as a failure (G5 of the fix wave's re-review).
+    ///
+    /// Then each detail that is shown is read again once 30 s have passed since its last read began, at once when it
+    /// has not been read since the last `forget()`, when the wait of its own refused read has ended, and 5 s after a
+    /// reply that came with nothing read while hera can read the session (`FleetDetailPace.isDue`). One that hera
+    /// refuses in its turn is read when its own wait ends.
     func loadDueDetails(now: Date) async {
         guard servesSessions else { return }
+        if mayRead() {
+            for name in detailPace.digestsDue(at: now) where digests[name] == .loading {
+                await askForDigest(name, again: true)
+            }
+        }
         for what in shownDetails where isShown(what) && detailPace.isDue(what, at: now, mayBeEarly: mayBeReadEarly(what)) {
             await loadDetail(of: what)
-        }
-        guard mayRead() else { return }
-        for name in detailPace.digestsDue(at: now) where digests[name] == .loading {
-            await askForDigest(name, again: true)
         }
     }
 

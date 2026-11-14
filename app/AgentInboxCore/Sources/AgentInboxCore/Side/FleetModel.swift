@@ -278,9 +278,10 @@ public final class FleetModel {
     }
 
     /// What is due at `now` is read: while a fleet view is shown, the snapshot once 30 s have passed since the last read
-    /// began, whatever the frames, so that a quiet fleet neither freezes nor greys (C3.7); then each shown detail
-    /// again once 30 s have passed since its last read began (`loadDueDetails(now:)`); and then the rows on screen are
-    /// asked for their lines when that is due (`askForRows(now:)`). It returns once those reads have ended.
+    /// began, whatever the frames, so that a quiet fleet neither freezes nor greys (C3.7); then a DIGEST.md whose
+    /// refused ask's wait has ended, and each shown detail again once 30 s have passed since its last read began
+    /// (`loadDueDetails(now:)`); and then the rows on screen are asked for their lines when that is due
+    /// (`askForRows(now:)`). It returns once those reads have ended.
     ///
     /// A `now` earlier than the last read's start means that the device's clock was set back; it counts as due, so that no
     /// read waits for the clock to catch up with where it was.
