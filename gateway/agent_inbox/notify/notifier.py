@@ -181,6 +181,28 @@ class Notifier:
             nonces.void_tag(db, tag)
             self.sender.enqueue(tag, "replacement", now, line={"code": code, "args": args})
 
+    def line_then_card(self, tag: str, code: str, now: float, **args: object) -> bool:
+        """Queue a refusal's line under `tag` (`send_line`, which this is in everything else) and, where that line
+        takes the place of a card whose buttons worked, the item's own notification behind it, in one transaction;
+        whether the card was queued (C7.3's H6 paragraph: "The fresh notification of C7.8 then takes the place of
+        either line"; F5 with F9 of the whole-branch review).
+
+        It is for the intake's refusal of a tap that did not come from the card that stands: the tap of an old
+        card's button, delivered after the changed item's fresh card or a re-page took its place, is refused, and
+        its line, as any replacement, voids the tag's nonces and replaces what stands. Without the card again the
+        phone would end on `Not sent` with every button void, for an item that still waits. The card is queued
+        where one stood that worked (`policy.card_works`, judged before the line voids anything): `passive`, taking
+        no place and opening no window, counted, in every mode, as a changed item's fresh notification is; its body
+        and its new nonces are made when it is posted, after the line. A line over no such card, one whose buttons
+        were void already, a card with Later and Open alone, or an item out of the stream, is the line alone."""
+        db = self.ctx.db
+        with txn(db):
+            card = policy.card_works(db, tag)
+            self.send_line(tag, code, now, **args)
+            if card:
+                self.sender.enqueue(tag, "item", now, level="passive")
+        return card
+
     def refused(self, word: str, now: float) -> None:
         """A call from Home Assistant was refused at `now` for `word`, its secret, its host or its user (`secret`,
         `host`, `user`: C7.4's `ha-refused`, raised by `ha_secret`, `ha_source` and `ha_user` and by no other

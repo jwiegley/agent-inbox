@@ -476,6 +476,18 @@ def refresh_changed(ctx: Context, sender: Sender, now: float) -> None:
                 sender.enqueue(row["tag"], "item", now, level="passive")
 
 
+def card_works(db: sqlite3.Connection, tag: str) -> bool:
+    """Whether a card stands under `tag` whose buttons work, for an item still in the unread stream: the tag's
+    `notifications` row has the `result` `sent`, its buttons carry a nonce (`carries_nonce`), its item is in the
+    stream, and an unused nonce is kept under the tag. It is what a line that goes out under the tag would destroy
+    (`Notifier.line_then_card`)."""
+    row = db.execute("SELECT notifications.buttons FROM notifications JOIN items ON items.id = notifications.item_id "
+                     "WHERE notifications.tag = ? AND notifications.result = 'sent' AND items.stream IS NOT NULL "
+                     "AND EXISTS (SELECT 1 FROM ha_nonces WHERE ha_nonces.tag = notifications.tag "
+                     "AND ha_nonces.state = 'unused')", (tag,)).fetchone()
+    return row is not None and carries_nonce(json.loads(row["buttons"]))
+
+
 def closed(item: dict) -> bool:
     """Whether `item` has closed, as C7.9 reads a close: it is out of the unread stream in one of CLOSES, or in
     `refused` with its question gone, which is `refused` out of the stream. `held`, `sending` and

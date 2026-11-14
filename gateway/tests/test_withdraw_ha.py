@@ -10,10 +10,12 @@ import pytest
 
 from agent_inbox.clock import ts
 from agent_inbox.lifecycle import close, reopen, stream_of
+from agent_inbox.notify.nonces import consume
 from agent_inbox.notify.policy import CLOSES, closed, closed_by_own
 from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.receipts import HA_DEVICE, new_receipt
-from agent_inbox.store import get_item, notification, put_item, txn
+from agent_inbox.store import get_item, meta_get, notification, put_item, txn
+from agent_inbox.vocab import GatewayError
 from tests.helpers import (CTX_NOW, NIX, blocking_chat, contract_blocks, ha_answer, ha_answer_row, ha_burst, ha_ctx,
                            ha_due, ha_reply_row, ha_step, poll)
 
@@ -540,3 +542,87 @@ def test_the_helpers_chat_answer_and_reply(tmp_path):
     assert (row["op"], row["target"], row["created_at"]) == ("message", chat["id"], CTX_NOW)
     assert (message["from"], message["via"], message["device_id"]) == ("john", "ha", None)
     assert (message["delivery"]["state"], message["delivery"]["line"]) == ("sent", "Sent; no reply matched yet")
+
+
+# The fix wave of the whole-branch review, F5 with F9, the notifier's part: a refusal's line that takes the place of a
+# card whose buttons worked is followed by the item's own card again. The tap itself is the intake's: here the
+# notifier is told as the intake tells it of a refusal's line (`Notifier.line_then_card`), in the order that failed,
+# the step that posts the fresh card first and the stale tap after it.
+
+def nonce_of(post, key):
+    """The nonce that the answer button `key` of the notify body `post` carries (C7.1's `AINBOX:<tag>:<key>:<nonce>`)."""
+    (button,) = [b["id"] for b in post["buttons"] if b["kind"] == "answer" and b["id"].split(":")[2] == key]
+    return button.split(":")[3]
+
+
+def works(ctx, post, key="1"):
+    """Whether the answer button `key` of `post` would be taken now: its nonce is consumed (C7.5), or refused."""
+    try:
+        consume(ctx.db, nonce_of(post, key), post["tag"], key, ctx.clock.now())
+    except GatewayError as err:
+        return err.code
+    return True
+
+
+def test_a_stale_taps_line_over_the_fresh_card_is_followed_by_the_items_card_with_buttons_that_work(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "ask": "Both, or neither?"}, ctx.clock.now(), ctx.tag_key)
+    step()                                                                  # the step first: the fresh card is posted
+    assert len(posts) == 2 and posts[1]["body"].startswith("Both, or neither?")
+    assert works(ctx, posts[0]) == "nonce_invalid"                          # then the tap of the old card's button
+    with txn(ctx.db):                                                       # and its refusal's line, as the intake's
+        assert ctx.notifier.line_then_card(item["tag"], "not_sent", ctx.clock.now()) is True
+    step()
+    assert [(p["body"].split("\n")[0], p["level"], len(p["buttons"])) for p in posts[2:]] == [
+        ("Not sent", "passive", 0), ("Both, or neither?", "passive", 4)]    # the line, and then the item's own card
+    assert posts[3]["tag"] == item["tag"] and notification(ctx.db, item["tag"])["result"] == "sent"
+    assert json.loads(meta_get(ctx.db, "ha_windows"))[posts[3]["group"]]["taken"] == 1   # it took no place
+    assert works(ctx, posts[1]) == "nonce_invalid" and works(ctx, posts[3]) is True      # the phone ends with buttons
+    step(30); step(3600)
+    assert len(posts) == 4                                                  # once
+
+
+def test_the_card_follows_a_stale_taps_line_after_a_repage_too(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    step(14400)
+    with txn(ctx.db):
+        stored = get_item(ctx.db, item["id"])
+        put_item(ctx.db, {**stored, "marks": {**stored["marks"], "still_open": True}}, ctx.clock.now(), ctx.tag_key)
+    step()                                                                  # the re-page's card stands
+    assert len(posts) == 2 and works(ctx, posts[0]) == "nonce_invalid"
+    with txn(ctx.db):
+        assert ctx.notifier.line_then_card(item["tag"], "not_sent", ctx.clock.now()) is True
+    step()
+    assert [(p["level"], len(p["buttons"])) for p in posts[2:]] == [("passive", 0), ("passive", 4)]
+    assert works(ctx, posts[3], "2") is True
+
+
+def test_a_line_over_no_card_whose_buttons_worked_brings_no_card_back(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):                                                       # a line stands already: no button works
+        ctx.notifier.send_line(item["tag"], "not_sent", ctx.clock.now())
+    step()
+    with txn(ctx.db):
+        assert ctx.notifier.line_then_card(item["tag"], "changed", ctx.clock.now()) is False
+    step()
+    assert [p["body"] for p in posts[1:]] == ["Not sent", "Not sent: the question changed"]
+    positron = poll(ctx, item_id="qna:aaaaaaaaaaaa", positron=True)
+    left = poll(ctx, item_id="qna:bbbbbbbbbbbb"); ha_due(ctx)
+    n = len(posts)
+    with txn(ctx.db):                                                       # Later and Open: no nonce to lose
+        assert ctx.notifier.line_then_card(positron["tag"], "not_sent", ctx.clock.now()) is False
+    with txn(ctx.db):                                                       # an item out of the stream gets no card
+        moved = {**get_item(ctx.db, left["id"]), "state": "sending"}
+        put_item(ctx.db, {**moved, "stream": stream_of(moved)}, ctx.clock.now(), ctx.tag_key)
+        assert ctx.notifier.line_then_card(left["tag"], "not_sent", ctx.clock.now()) is False
+    step()
+    assert [len(p["buttons"]) for p in posts[n:]] == [0, 0]                 # the two lines, and no card behind either
+    with pytest.raises(ValueError):                                         # refused as `send_line` refuses
+        ctx.notifier.line_then_card(item["tag"], "no_such_line", ctx.clock.now())
