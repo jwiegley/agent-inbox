@@ -444,8 +444,13 @@ extension View {
     /// and a scene whose destruction was asked stayed connected in the background, its views still there, for more
     /// than a minute (the ruling on the dashboard's UI baseline, U1).
     ///
+    /// A closed window that is still there draws its screens again (`WindowClosing`): when the system refuses the
+    /// destruction, and when its scene becomes active again, as for the same chat opened again while its scene
+    /// lingers. It would else stay blank for good, with no Done.
+    ///
     /// In a Debug build launched under a fixture, the root also tells `OneWindowAtAFixturesLaunch` that its window has
-    /// come, and a window the system restored beside the launch's one draws nothing and is closed.
+    /// come, and a window the system restored beside the launch's one draws nothing, whatever its scene then does, and
+    /// is closed.
     func rootOfWindow(_ kind: WindowKind) -> some View {
         modifier(WindowRoot(kind: kind))
     }
@@ -456,27 +461,40 @@ private struct WindowRoot: ViewModifier {
     let kind: WindowKind
     /// The window the root is in, whose scene's session a close destroys.
     @State private var place = WindowPlace()
-    /// Whether the window has been closed: it draws nothing from then on.
-    @State private var closed = false
+    /// Whether the window has been closed and draws nothing, as Core decides it.
+    @State private var closing = WindowClosing()
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         Group {
-            if closed {
+            if closing.drawsNothing {
                 Color.clear
             } else {
                 content
             }
         }
-        .environment(\.closeWindow, kind == .own ? CloseWindowAction(close: close) : CloseWindowAction())
-        .background(WindowJoin(kind: kind, place: place, restoredBesideTheLaunchs: close))
+        .environment(\.closeWindow, kind == .own ? CloseWindowAction(close: { close() }) : CloseWindowAction())
+        .background(WindowJoin(kind: kind, place: place, restoredBesideTheLaunchs: { close(discarding: true) }))
+        .onChange(of: scenePhase) { _, phase in
+            closing.scene(became: WindowPhase(phase))
+        }
     }
 
-    /// Closes the window: nothing more is drawn, and its scene's session is destroyed.
-    private func close() {
-        closed = true
+    /// Closes the window: nothing more is drawn, and its scene's session is destroyed. `discarding`, the window is one
+    /// a fixture's launch does not keep, which stays blank whatever comes; any other draws again if the system refuses
+    /// the destruction, which it says on a queue of its own.
+    private func close(discarding: Bool = false) {
+        if discarding {
+            closing.discard()
+        } else {
+            closing.close()
+        }
         if let session = place.window?.windowScene?.session {
-            UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
+            let closing = $closing
+            UIApplication.shared.requestSceneSessionDestruction(session, options: nil) { @Sendable _ in
+                Task { @MainActor in closing.wrappedValue.destructionRefused() }
+            }
         }
         dismissWindow()
     }
