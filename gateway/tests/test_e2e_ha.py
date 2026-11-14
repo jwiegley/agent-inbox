@@ -1,7 +1,8 @@
 """Every path of a notification, end to end (design §9, §12.7, §18; C4.6, C7.2 to C7.9; rulings-2c.md, 8 and 11):
 the gateway's notifier and its answer intake joined to the development fleet's fake Home Assistant, with nothing
-faked between them. A routine answer, a risky one's two steps with its unlock, Later, a reply and Done for now, a
-withdrawal's replacement and its clear, a voided nonce, each refusal of C7.3, the two reports and Home Assistant
+faked between them. A routine answer, from the iPhone and from the Watch, a risky one's two steps with its unlock,
+Later, a reply and Done for now, a withdrawal's replacement and its clear, a voided nonce, each refusal of C7.3, a
+late tap of an old card while a fresh one stands, the reports, each as C7.4 reads it, and Home Assistant
 unreachable.
 
 Each test stands on `ha_ctx` (`joined`). Its notifier posts every body to the fake's webhook, served on 127.0.0.1,
@@ -17,6 +18,7 @@ holds. Time is the context's clock; the router's launcher is `fake_runner`'s and
 it runs."""
 import functools
 import json
+import tomllib
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 
@@ -193,6 +195,7 @@ def test_a_routine_answer_end_to_end(tmp_path):
             assert fakeha.standing(j.cfg) == {}                             # the tap removed the card,
             assert len(bodies(j.cfg)) == 1                                  # and nothing more was posted
             assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
+            assert ctx.notifier.health(ctx.clock.now())["sent_today"] == 1  # the one body counts against the day's 500
             return answer_id
     answer_id = run(go())
     (r1,) = launched                                                        # R1, called once,
@@ -207,6 +210,38 @@ def test_a_routine_answer_end_to_end(tmp_path):
     assert nonce_states(ctx) == {"used", "void"}
     assert [(record["verdict"], record["answer_id"], record["via"]) for record in ha_answers(ctx)] == [
         ("accepted", answer_id, "iphone")]
+
+
+def test_a_routine_answer_from_the_watch_end_to_end(tmp_path):
+    # The Watch's seam, run together: the device the fake taps from with `watch`, the `ha_watch_id` line that the
+    # fake prints for gateway.toml (`toml_lines`), the package's `source_device_id` and the intake's `via`.
+    ctx, _ = ha_ctx(tmp_path, watch_id="")                                  # no Watch is told apart,
+    launched = launcher(ctx)
+    item = poll(ctx)
+    tag = item["tag"]
+
+    async def go():
+        async with joined(ctx) as j:
+            lines = tomllib.loads("\n".join(fakeha.toml_lines(j.cfg)))      # until gateway.toml takes the fake's line
+            ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, watch_id=lines["ha_watch_id"]))
+            await due(ctx)
+            (card,) = bodies(j.cfg)
+            answer_id = await accepted(ctx, await fakeha.tap(j.cfg, tag, "1", watch=True, post=j.post))
+            assert fakeha.calls(j.cfg)[-1]["tap"] == {"tag": tag, "button": "1", "action": card["buttons"][0]["id"],
+                                                      "watch": True}
+            await step(ctx)
+            assert fakeha.standing(j.cfg) == {} and len(bodies(j.cfg)) == 1
+            assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
+            return answer_id
+    answer_id = run(go())
+    (r1,) = launched
+    assert json.loads(r1[1])["message"] == f"app:ha:watch:{answer_id}"      # R1's reply names the Watch,
+    done = get_item(ctx.db, item["id"])
+    assert (done["state"], done["reason"]["text"]) == ("answered", "Answered 1 from the Watch")   # as the reason does
+    assert (done["answer"]["answer_id"], done["answer"]["by"], done["answer"]["via"]) == (answer_id, "ha", "watch")
+    assert [(record["verdict"], record["answer_id"], record["via"]) for record in ha_answers(ctx)] == [
+        ("accepted", answer_id, "watch")]                                   # and the audit's `via`
+    assert answers_rows(ctx) == [("ha", "answer", "recorded")]
 
 
 def test_a_risky_answers_two_steps_and_its_auth(tmp_path):
@@ -375,9 +410,12 @@ def test_a_voided_nonce(tmp_path):
 
 
 # What the gateway posts after a tap that it refused from H5 on, each body as its op and the number of its buttons:
-# the line alone; the line and then the item's card again, for a tap whose nonce is of another wording or past its
-# day (C7.3's H6 paragraph; the fix wave's F5 with F9, and R3 of its round R); and, for an item answered elsewhere,
-# the line and then the withdrawal's replacement and its clear.
+# the line alone; the line and then a card of the item's; and, for an item answered elsewhere, the line and then the
+# withdrawal's replacement and its clear. The card after `expired` is the item's card again, which C7.3's H6
+# paragraph sends after a nonce past its day (the fix wave's F5 with F9, and R3 of its round R), and that row fails
+# without it. The card after `changed` is the changed item's own fresh notification (C7.8), which the same step
+# queues with or without that paragraph: the card again after a tap of other words, and after a voided nonce, is held
+# by `test_a_late_tap_of_an_old_card_while_a_fresh_one_stands` below and by the intake's own tests.
 LINE, CARD, CLEAR = ("notify", 0), ("notify", 4), ("clear", 0)
 POSTED_AFTER = {"replay": [], "expired": [LINE, CARD], "changed": [LINE, CARD], "answered": [LINE, LINE, CLEAR],
                 "paused": [LINE], "unlock": [LINE], "needs_pane": [LINE]}
@@ -497,6 +535,53 @@ def test_each_refusal_end_to_end(tmp_path, how, status, code, line):
     assert (notice and notice["ask"]) == (word and f"Notification answer refused: {word}")
 
 
+def test_a_late_tap_of_an_old_card_while_a_fresh_one_stands(tmp_path):
+    # C7.3's H6 paragraph, on the case the fix wave's F5 was found on: the item changes, its fresh card takes the old
+    # one's place and voids its nonces, and a tap of the old card's button then arrives late. The identifier goes as
+    # it stands (`action`), since `stale` would find the fresh card's button, the newest that carries the name.
+    ctx, _ = ha_ctx(tmp_path)
+    launched = launcher(ctx)
+    item = poll(ctx)
+    tag = item["tag"]
+
+    async def go():
+        async with joined(ctx) as j:
+            await due(ctx)
+            (old,) = bodies(j.cfg)
+            rewritten(ctx, item, ask="Both files, or neither?")
+            await step(ctx)
+            fresh = bodies(j.cfg)[-1]                                       # the changed item's own card is posted,
+            assert len(bodies(j.cfg)) == 2 and fakeha.standing(j.cfg) == {tag: fresh}   # and stands
+            assert names(fresh) == names(old) and fresh["body"].startswith("Both files, or neither?")
+            status, response, fallback = await fakeha.tap(j.cfg, tag, "1", action=old["buttons"][0]["id"], post=j.post)
+            assert (status, response["error"]["code"], response["notified"], fallback) == (
+                409, "nonce_invalid", True, None)
+            assert fakeha.standing(j.cfg) == {tag: fresh}                   # no button of what stands: nothing removed
+            await step(ctx)
+            after = bodies(j.cfg)[2:]                                       # the line, and then the item's card again
+            assert [(body["op"], len(body.get("buttons", []))) for body in after] == [LINE, CARD]
+            line, again = after
+            assert line == {**fresh, "body": "Not sent", "level": "passive", "buttons": []}
+            assert (again["level"], names(again)) == ("passive", names(fresh))
+            assert again["body"] == fresh["body"] and fakeha.standing(j.cfg) == {tag: again}   # the phone ends on it,
+            ids = [[button["id"] for button in body["buttons"][:3]] for body in (old, fresh, again)]
+            assert len({one for three in ids for one in three}) == 9        # with nonces of its own,
+            await step(ctx, 30)
+            assert len(bodies(j.cfg)) == 4 and launched == []               # once, and nothing was sent for the tap
+            answer_id = await accepted(ctx, await fakeha.tap(j.cfg, tag, "1", post=j.post))   # and its buttons work
+            await step(ctx)
+            assert fakeha.standing(j.cfg) == {} and len(bodies(j.cfg)) == 4 and j.reports == []
+            return answer_id
+    answer_id = run(go())
+    (r1,) = launched
+    assert json.loads(r1[1])["message"] == f"app:ha:iphone:{answer_id}"
+    assert get_item(ctx.db, item["id"])["state"] == "answered"
+    assert [(record["verdict"], record["answer_id"]) for record in ha_answers(ctx)] == [
+        ("nonce_invalid", None), ("accepted", answer_id)]
+    assert sorted(row["state"] for row in ctx.db.execute("SELECT state FROM ha_nonces WHERE state != 'void'")) == [
+        "used"]                                                             # the answer's own; every other is void
+
+
 def test_a_report_shows_ha_limit_and_ha_down(tmp_path):
     ctx, _ = ha_ctx(tmp_path)
 
@@ -516,7 +601,10 @@ def test_a_report_shows_ha_limit_and_ha_down(tmp_path):
             limit = get_item(ctx.db, "pipe:ha-limit:1")
             (card,) = bodies(j.cfg)                                         # the limit's notice is posted,
             assert (card["tag"], card["level"]) == (limit["tag"], "time-sensitive")
-            assert fakeha.standing(j.cfg) == {limit["tag"]: card}           # and `ha-down`'s never is
+            await due(ctx)                                                  # 40 s after `ha-down` opened, the 20 s of
+            assert get_item(ctx.db, "pipe:ha-down:1")["stream"] is not None   # a notice long over and it still open,
+            assert bodies(j.cfg) == [card]                                  # `ha-down`'s was never sent (C7.8)
+            assert fakeha.standing(j.cfg) == {limit["tag"]: card}
             assert j.posted == [fakeha.REPORT_PATH] * 2 and j.reports == []
             return [entry for entry in fakeha.calls(j.cfg) if "report" in entry]
     reports = run(go())
@@ -528,6 +616,28 @@ def test_a_report_shows_ha_limit_and_ha_down(tmp_path):
     kinds = [json.loads(row["body"])["kind"] for row in ctx.db.execute("SELECT body FROM audit WHERE op = 'ha-report' "
                                                                        "ORDER BY seq")]
     assert kinds == ["rate_limited", "notify_failed"]
+
+
+def test_a_rate_limited_report_that_names_no_rate_limit_is_ha_down_alone(tmp_path):
+    # Ruling 6 (C7.4, CC-60): the companion app's every warning is reported `rate_limited`, and only one whose detail
+    # names the rate limit is the relay's limit; any other is a notify that failed.
+    ctx, _ = ha_ctx(tmp_path)
+
+    async def go():
+        async with joined(ctx) as j:
+            arrived = ctx.clock.now()
+            assert await fakeha.report(j.cfg, "rate_limited", "Timeout sending to Dev iPhone", post=j.post) == 200
+            await step(ctx)
+            health = ctx.notifier.health(ctx.clock.now())
+            assert (health["state"], health["since"]) == ("down", ts(arrived))
+            assert Notices(ctx).open_checks() & {"ha-limit", "ha-down"} == {"ha-down"}   # `down`, and no limit's notice
+            await due(ctx)
+            assert fakeha.calls(j.cfg)[1:] == [] and j.posted == [fakeha.REPORT_PATH]   # and nothing is posted for it
+    run(go())
+    assert get_item(ctx.db, "pipe:ha-limit:1") is None
+    assert get_item(ctx.db, "pipe:ha-down:1")["ask"] == "Notifications down: Home Assistant unreachable since 14:20"
+    assert [json.loads(row["body"])["kind"] for row in ctx.db.execute(
+        "SELECT body FROM audit WHERE op = 'ha-report' ORDER BY seq")] == ["rate_limited"]
 
 
 async def refusing(body: bytes) -> None:
@@ -551,6 +661,8 @@ def test_stopping_the_fake_is_home_assistant_unreachable(tmp_path):
             assert down["ask"] == "Notifications down: Home Assistant unreachable since 14:20"
             assert ctx.notifier.health(ctx.clock.now())["state"] == "down" and ctx.notifier.sender.outage()
             assert fakeha.calls(j.cfg) == [] and fakeha.standing(j.cfg) == {}   # nothing reached the phone
+            await due(ctx)                                                  # `ha-down` has been open 20 s and more,
+            # and is not queued, as a notice of any other check would be: it is never sent to Home Assistant (C7.8)
             assert [(row["what"], row["tag"]) for row in ctx.notifier.sender.queued()] == [("summary", summary)]
             assert get_item(ctx.db, item["id"])["notified"]["result"] == "summarized"
             ctx.notifier.sender.post = j.to_fake                            # restored
