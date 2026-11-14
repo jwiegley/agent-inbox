@@ -220,6 +220,29 @@ def test_a_send_to_the_steward_is_answered_in_its_grammar_and_applied(tmp_path, 
     assert cfg.state_dir / "fleet/conductor" == tmp_path / "fleet/conductor"
 
 
+def test_a_send_to_the_steward_whose_record_was_broken_by_hand_is_answered_and_applied_whole(tmp_path, capsys,
+                                                                                           monkeypatch):
+    # phase 2D, Task 4, fix round 1: the README's runbook invites a hand edit of `questions/dev-1.json`; one that
+    # leaves it no JSON, then a tap on dev-1's card, is a send like any other, and the record is left as it stands
+    dev(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    typing_recorded(monkeypatch)
+    d = tmp_path / "fleet/conductor/dev-steward"
+    (d / "questions" / "dev-1.json").write_text('{"v": 1,')
+    last_said = lambda: records(listed(tmp_path, "conductor-dev-steward")["transcript_path"])[-1]["message"]["content"][0]["text"]
+    assert send(capsys, monkeypatch, STEWARD_ID, "dev-1 A")[0] == 0
+    said = last_said()
+    assert parse_receipt(said)[:3] == ("applied", "dev-1", "A") and read_live(tmp_path, STEWARD_ID)["response"] == said
+    steward = StewardReader(tmp_path / "fleet/conductor").scan()["dev-steward"]
+    last = steward.decisions[-1]
+    assert (last.n, last.q_id, last.letter, last.option) == (3, "dev-1", "A", "pin 24.11")
+    assert steward.ledger.questions == () and [(item.slug, item.state) for item in steward.ledger.items] == [("dev-pin", "active")]
+    assert parse_status((d / "STATUS").read_text()).waiting_john == 0
+    assert (d / "questions" / "dev-1.json").read_text() == '{"v": 1,' and "dev-1" not in steward.records
+    assert send(capsys, monkeypatch, STEWARD_ID, "dev-1 A")[0] == 0     # decided: the ledger no longer asks
+    assert last_said() == "closed dev-1 D-3, nothing applied"
+
+
 def test_the_fixture_steward_s_other_answers(tmp_path):
     d = steward_files(tmp_path)
     # amended for phase 2D, Task 4: nor is dev-1's record written by any of them

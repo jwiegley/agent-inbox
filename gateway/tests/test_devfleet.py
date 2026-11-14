@@ -1938,6 +1938,71 @@ def test_the_fixture_steward_closes_its_record_with_its_decision_line(tmp_path, 
     read = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
     assert not read.records["dev-1"].open and read.decisions[-1].n == 3
 
+# Phase 2D, Task 4, fix round 1: a record of dev-1 that the fixture steward cannot read as a JSON object is left as it
+# stands, and dev-1's answer is applied whole all the same: none, as a fleet written before the steward read S1 left
+# its files, or one broken by hand, as the README's runbook invites.
+
+from agent_inbox.readers.stewards import parse_status
+
+A_DIRECTORY = object()  # in place of a record's bytes: a directory under the record's name
+
+
+def laid_out(directory, now):
+    """The fixture steward's files as `fleet._steward_files` lays them out at `now`, in `directory / "dev-steward"`."""
+    d = directory / "dev-steward"
+    for file, text in fleet._steward_files(now).items():
+        (d / file).parent.mkdir(parents=True, exist_ok=True)
+        (d / file).write_text(text)
+    return d
+
+
+@pytest.mark.parametrize("typed, reply, waiting, items", [
+    ("dev-1 A", "applied dev-1 A at 22:21Z", 0, [("dev-pin", "active")]),
+    ("dev-1 drop", "dropped dev-1: dev-pin follows its default.", 1, [("dev-pin", "waiting-john")])])
+@pytest.mark.parametrize("left", [None, b'{"v": 1,', b"", b"[1, 2]\n", b"null\n", b'"closed"\n', b'\xff{"v": 1}\n', A_DIRECTORY],
+                         ids=["missing", "cut short", "empty", "an array", "null", "a string", "not UTF-8", "a directory"])
+def test_a_record_the_fixture_steward_cannot_read_is_left_as_it_stands_and_the_answer_is_applied_whole(
+        tmp_path, left, typed, reply, waiting, items):
+    now = 1794090010.0  # 2026-11-07T22:20:10Z
+    whole, broken = laid_out(tmp_path / "whole", now), laid_out(tmp_path / "broken", now)
+    path = broken / "questions" / "dev-1.json"
+    path.unlink()
+    if left is A_DIRECTORY:
+        path.mkdir()
+    elif left is not None:
+        path.write_bytes(left)
+    assert respond(broken, typed, now + 60) == reply == respond(whole, typed, now + 60)
+    # the line, the ledger and STATUS are what the steward with a record it can read wrote
+    for name in ("DECISIONS.md", "LEDGER.md", "STATUS"):
+        assert (broken / name).read_bytes() == (whole / name).read_bytes(), name
+    assert (broken / "DECISIONS.md").read_text().splitlines()[-1].startswith("D-3 20261107T222110Z dev-1 ")
+    read = StewardReader(tmp_path / "broken").scan()["dev-steward"]
+    assert read.ledger.questions == () and [(item.slug, item.state) for item in read.ledger.items] == items
+    assert parse_status((broken / "STATUS").read_text()).waiting_john == waiting and read.decisions[-1].n == 3
+    # the record as it was left, none made and none half written; the gateway's reader takes none from it
+    if left is A_DIRECTORY:
+        assert path.is_dir() and list(path.iterdir()) == []
+    else:
+        assert (path.read_bytes() if path.exists() else None) == left
+    assert sorted(entry.name for entry in (broken / "questions").iterdir()) == ([] if left is None else ["dev-1.json"])
+    assert "dev-1" not in read.records
+    # and dev-1 is decided: a letter after it is closed by that line
+    assert respond(broken, "dev-1 B", now + 120) == "closed dev-1 D-3, nothing applied"
+
+
+def test_a_record_with_one_field_broken_by_hand_is_closed_with_that_field_as_it_stands(tmp_path):
+    now = 1794090010.0  # 2026-11-07T22:20:10Z
+    steward = laid_out(tmp_path, now)
+    path = steward / "questions" / "dev-1.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "time_sensitive": "yes"}))
+    assert failure(path.read_bytes(), "dev-1", "conductor-dev-steward") == "time_sensitive"
+    assert respond(steward, "dev-1 A", now + 60) == "applied dev-1 A at 22:21Z"
+    record = json.loads(path.read_text())
+    assert (record["time_sensitive"], record["state"], record["closed"]) == (
+        "yes", "closed", {"at": "20261107T222110Z", "how": "john", "letter": "A", "decision": "D-3"})
+    assert failure(path.read_bytes(), "dev-1", "conductor-dev-steward") == "time_sensitive"
+
+
 def test_the_gateway_fills_dev_1_from_its_record_and_a_dropped_dev_1_leaves_by_its_line(tmp_path):
     # beyond the brief's tests, its Step 3 on the drop: no tmux and no stand-in, the engine over the fleet's files
     cfg = dev_state(tmp_path); steward = stewards_dir(cfg) / "dev-steward"; reader = StewardReader(stewards_dir(cfg))

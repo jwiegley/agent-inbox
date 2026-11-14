@@ -65,7 +65,8 @@ def _stamp(now: float) -> str:
 def _decide(steward_dir: Path, stamp: str, word: str, text: str, *, how: str, letter: str | None) -> None:
     """dev-1 decided at `stamp`: its line appended to DECISIONS.md, `D-<n> <stamp> dev-1 <word> <text>` by John,
     numbered after the highest `D-<n>` the file holds (D-1 over a file that holds none), and in the same call its
-    record closed by that line, `how` and `letter` as C8.11 gives a record's `closed`."""
+    record closed by that line, `how` and `letter` as C8.11 gives a record's `closed`, where there is a record to
+    close (`_close_record`)."""
     decisions = steward_dir / "DECISIONS.md"
     n = max((int(number) for number in _NUMBER.findall(decisions.read_text(encoding="utf-8"))), default=0) + 1
     with decisions.open("a", encoding="utf-8") as f:
@@ -77,11 +78,15 @@ def _close_record(steward_dir: Path, closed: dict) -> None:
     """dev-1's record rewritten with `state` `closed` and `closed`, every other key as it stands: written whole to
     `questions/.dev-1.json.tmp` and renamed into place, as a steward writes one (C8.11), so that a reader never meets
     half of it. A steward's files with no record, as a fleet written before the steward read S1 left them, gain
-    none."""
+    none; and a record that cannot be read as a JSON object, one broken by hand (it cannot be opened, is not UTF-8,
+    is no JSON, or is JSON and no object), is left as it stands, so that the decision's line is never left without
+    the ledger and STATUS that follow it. A record that is an object is closed whatever its fields say."""
     path = steward_dir / "questions" / f"{Q_ID}.json"
     try:
         record = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    except (OSError, ValueError):  # no file, or one not to be read; ValueError: not UTF-8, or no JSON
+        return
+    if not isinstance(record, dict):
         return
     temp = path.with_name(f".{path.name}.tmp")
     temp.write_text(json.dumps({**record, "state": "closed", "closed": closed}) + "\n", encoding="utf-8")
