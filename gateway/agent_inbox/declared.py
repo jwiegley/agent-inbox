@@ -69,7 +69,12 @@ more:
   (`asked_since`) is stored closed, `superseded`, by the engine's registration, and one open already at the
   acceptance closes the same way (`Declared._supersede_prose_cards`);
 - at an `ask:` item's acceptance, the chat whose newest agent message is that question's page, come first
-  (`_page_came_first`), leaves the stream `superseded` (`Declared._supersede_chat`).
+  (`_page_came_first`), leaves the stream `superseded` (`Declared._supersede_chat`);
+- while an `ask:` item's declaration stands, the chat whose newest agent message is the response that asked, come
+  to it as the reply that the direct route matched to a send, a message of John's that the session answered with
+  the question, leaves the stream `superseded` too, at the tick's evidence, whichever of the reply and the
+  acceptance came first (`Declared._supersede_asked_chat`). It comes back with the session's next agent message,
+  the reply to the poll's own answer among them (`executors.conductor._replied`).
 
 **How a declared question leaves** when John does not answer it in the app (`Declared._declared_evidence`; C8.12;
 C1.8's rule 5, its second half), once a tick, in withdrawal's order, for each declaration that stands as an `ask:`
@@ -874,6 +879,34 @@ class Declared:
                 and _page_came_first(newest_message(self.ctx.db, chat_id, "agent"), since)):
             self._close(chat, "resolved_elsewhere", "superseded", now, None)
 
+    def _supersede_asked_chat(self, row: sqlite3.Row, now: float) -> dict | None:
+        """One wait, one row (C8.12), for `row`, a declaration with its `ask:` item, once this tick's evidence has
+        judged it: while it still stands, its session's chat, in the stream, whose newest agent message is the
+        response that asked, come to the chat as the reply that the direct route matched to a send (a message of
+        John's that the session answered with the declared question), closed `resolved_elsewhere`, `superseded`,
+        with no winner, as the chat whose newest message is the question's page is at the acceptance
+        (`_supersede_chat`); the chat as written, else None. The reply stays the chat's message, and the chat comes
+        back with the session's next agent message (§7.3).
+
+        The reply is that response by `executors.conductor.same_response`: by the request that its send's poll
+        named against the one that the row keeps, where both are known, and else by its words, the item's context
+        being the response whole. It is judged at each tick while the declaration stands, after the replies are
+        matched, so that it holds whichever came first, the reply or the acceptance. A chat out of the stream, one
+        whose newest agent message came any other way, and a chat of a declaration that has ended are left as they
+        are."""
+        db, chat_id = self.ctx.db, f"chat:{row['session_id']}"
+        stood, chat = standing(db, row["item_id"]), get_item(db, chat_id)
+        if stood is None or stood["id"] != row["id"] or chat is None or chat["stream"] is None:
+            return None
+        newest, item = newest_message(db, chat_id, "agent"), get_item(db, row["item_id"])
+        if newest is None or item is None or not newest[0].startswith(REPLY_KEY):
+            return None
+        source_key, message = newest
+        if not same_response(json.loads(row["response"])["request_id"], reply_request(db, source_key[len(REPLY_KEY):]),
+                             item["context"], message["text"]):
+            return None
+        return self._close(chat, "resolved_elsewhere", "superseded", now, None)
+
     def _supersede_asks(self, session_id: str, accepted: str | None, now: float) -> None:
         """In an acceptance's transaction, once its cap is judged: the session `session_id` asked again, so every
         `ask:` item of it but `accepted`, the one that this acceptance made, None for one on the chat, leaves
@@ -911,6 +944,9 @@ class Declared:
                 wrote = await judge(row, snap)
                 if wrote is not None:
                     written.append(wrote)
+                left = self._supersede_asked_chat(row, snap.now) if row["verdict"] == "item" else None
+                if left is not None:
+                    written.append(left)
             except Exception as error:  # one declaration that cannot be judged is not the others'
                 log_event("withdraw.failed", item=row["item_id"], error=type(error).__name__.lower())
         return written

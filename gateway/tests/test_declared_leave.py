@@ -23,7 +23,7 @@ from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.shape.declared import PRIOR
 from agent_inbox.sources import Output
 from agent_inbox.store import due_returns, get_item, newest_message, put_item, put_message, set_return_at, txn
-from tests.helpers import CTX_NOW, enrol, run
+from tests.helpers import CTX_NOW, blocking_chat, enrol, open_ids, run
 
 # Test helpers
 from tests.test_conductor_route import PENDING, answering    # that file's runner, and a poll still pending
@@ -646,3 +646,106 @@ def test_a_message_that_holds_the_declared_responses_words_is_not_the_agents_nex
     put_message(ctx.db, {**blank_message(CHAT, None, "agent", ts(CTX_NOW + 8)), "text": text, "format": "markdown"}, CTX_NOW + 8, key, False)
     stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
     assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, made["id"])["ended_at"]) == (("derived", CTX_NOW + 10) if ends else ("declared", None))
+
+
+# One wait, one row (C8.12; slice B's concern 4, as ruled): the reply to a message of John's that is a declared
+# question with options makes the `ask:` item, and its chat, whose newest agent message is that reply, leaves the
+# stream `superseded` while the item's declaration stands, in whichever order the reply and the acceptance come.
+
+def asked_in_a_reply(tmp_path, request="r1", text=BODY):
+    """ARES's chat stored, in the stream, a send of the gateway's to it awaiting its reply (`sent_row`), C8.12's
+    example declared after the send, and the session's next response `text`, which each poll of the send's reply
+    gives as answering `request`: the scene, the record still waiting."""
+    ctx, engine, sources, spool = scene(tmp_path, fleet=True)
+    blocking_chat(ctx)
+    sent_row(ctx, sent_at=CTX_NOW + 1)
+    made = declare(spool.path, ARGV, now=CTX_NOW + 2)
+    polled(ctx, {"outcome": "completed", "content": text, **({} if request is None else {"request_id": request})})
+    return ctx, engine, sources, spool, made
+
+def chat_state(ctx):
+    chat = get_item(ctx.db, CHAT)
+    return chat["state"], chat["stream"], None if chat["reason"] is None else chat["reason"]["code"]
+
+SUPERSEDED = ("resolved_elsewhere", None, "superseded")
+
+@pytest.mark.parametrize("request_id", ["r1", None])             # known by its request, or, where no poll named one, by its words
+def test_a_chat_whose_reply_is_the_declared_poll_leaves_the_stream_when_the_reply_is_matched_after_the_acceptance(tmp_path, request_id):
+    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path, request_id)
+    said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)      # accepted, and then the reply matched, in one tick
+    assert send_state(ctx) == "replied" and newest_message(ctx.db, CHAT, "agent")[0] == "reply:send:" + SEND   # the chat keeps the reply
+    assert chat_state(ctx) == SUPERSEDED and open_ids(ctx) == ["ask:" + made["id"]]      # and one row asks
+    assert verdict_of(ctx, made["id"])["ended_at"] is None
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert chat_state(ctx) == SUPERSEDED and open_ids(ctx) == ["ask:" + made["id"]]      # and stays so
+
+def test_a_chat_whose_reply_is_the_declared_poll_leaves_the_stream_when_the_acceptance_comes_after_the_reply(tmp_path):
+    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path)
+    tick_at(ctx, engine, sources, CTX_NOW + 5)                   # no response read for the record yet: the reply is matched first
+    assert chat_state(ctx) == ("open", "blocking", None) and waits(spool, made)
+    said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert chat_state(ctx) == SUPERSEDED and open_ids(ctx) == ["ask:" + made["id"]]
+
+def test_a_marked_read_ask_item_still_keeps_its_replys_chat_out_of_the_stream(tmp_path):
+    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path)
+    polled(ctx, PENDING)
+    said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)      # accepted, the send's reply not yet read
+    assert chat_state(ctx) == ("open", "blocking", None)
+    read, at = mark_read(ask_item(ctx, made), CTX_NOW + 6, "America/Los_Angeles", noise=False)
+    put_item(ctx.db, read, CTX_NOW + 6, ctx.tag_key); set_return_at(ctx.db, read["id"], at)
+    polled(ctx, {"outcome": "completed", "content": BODY, "request_id": "r1"})
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert chat_state(ctx) == SUPERSEDED and open_ids(ctx) == []                         # Mark read holds: no row comes back for it
+
+@pytest.mark.parametrize("request_id, text", [
+    ("r0", BODY),                                                # the same words in answer to another request: another turn
+    (None, "Rebased; the suite is green."),                      # other words, and no request named
+    ("r1", "")])                                                 # a reply that says nothing is no message
+def test_a_reply_that_is_not_the_response_that_asked_leaves_the_chat_in_the_stream(tmp_path, request_id, text):
+    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path, request_id, text)
+    said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert send_state(ctx) == "replied" and chat_state(ctx) == ("open", "blocking", None)
+    assert open_ids(ctx) == [CHAT, "ask:" + made["id"]] or open_ids(ctx) == ["ask:" + made["id"], CHAT]
+
+def test_a_chat_that_was_out_of_the_stream_is_brought_back_by_johns_reply_and_leaves_again_for_the_poll(tmp_path):
+    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path)
+    chat = get_item(ctx.db, CHAT)
+    put_item(ctx.db, close(chat, "done_for_now", "done_for_now", CTX_NOW + 1, ctx.cfg.tz), CTX_NOW + 1, ctx.tag_key)
+    said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    assert chat_state(ctx) == SUPERSEDED and open_ids(ctx) == ["ask:" + made["id"]]      # one row, the poll's
+
+def test_once_the_ask_items_declaration_has_ended_its_replys_chat_is_left_as_it_is(tmp_path):
+    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path)
+    polled(ctx, PENDING)
+    said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    with txn(ctx.db):
+        declared.end(ctx.db, made["id"], CTX_NOW + 6)             # ended, as by an answer: the item asks no more
+    polled(ctx, {"outcome": "completed", "content": BODY, "request_id": "r1"})
+    tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert send_state(ctx) == "replied" and chat_state(ctx) == ("open", "blocking", None)
+
+def test_an_ask_item_that_johns_words_close_in_the_ticks_evidence_leaves_its_replys_chat_in_the_stream(tmp_path):
+    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path)
+    polled(ctx, PENDING)
+    said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 6)                # his own words answer the poll, sent before the reply is matched
+    polled(ctx, {"outcome": "completed", "content": BODY, "request_id": "r1"})
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)  # the evidence closes the item, and its declaration ends, in this tick
+    assert (ask_item(ctx, made)["reason"]["code"], verdict_of(ctx, made["id"])["ended_at"]) == ("answered_text", CTX_NOW + 10)
+    assert send_state(ctx) == "replied" and chat_state(ctx) == ("open", "blocking", None)
+
+def test_a_chat_put_down_after_the_reply_is_not_taken_out_again_for_the_poll(tmp_path):
+    ctx, engine, sources, spool, made = asked_in_a_reply(tmp_path)
+    tick_at(ctx, engine, sources, CTX_NOW + 5)                   # the reply matched first
+    put_item(ctx.db, close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", CTX_NOW + 6, ctx.cfg.tz), CTX_NOW + 6, ctx.tag_key)
+    said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert chat_state(ctx) == ("done_for_now", None, "done_for_now") and open_ids(ctx) == ["ask:" + made["id"]]
+
+@pytest.mark.parametrize("key", ["turn:d1:t9", "prose:0123456789abcdef"])
+def test_only_the_direct_routes_reply_takes_the_chat_out_and_a_discussions_turn_of_the_response_does_not(tmp_path, key):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)
+    blocking_chat(ctx)                                           # the response in the chat by another way, as a bound chat's turn has it
+    put_message(ctx.db, {**blank_message(CHAT, None, "agent", ts(CTX_NOW + 4)), "text": BODY, "format": "markdown"}, CTX_NOW + 6, key, False)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert chat_state(ctx) == ("open", "blocking", None) and verdict_of(ctx, made["id"])["ended_at"] is None

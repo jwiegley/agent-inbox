@@ -379,6 +379,33 @@ def test_the_sessions_reply_joins_its_chat_only_where_the_store_holds_one(tmp_pa
         assert (agents, get_item(ctx.db, CHAT) is not None) == ((1, True) if case == "a_chat" else (0, False)), case
         assert now_item(ctx, item)["state"] == "answered", case  # a steward answer's settle is not run on it
 
+@pytest.mark.parametrize("state, code, back", [("resolved_elsewhere", "superseded", True),      # out of the stream for the poll: its answer's reply brings it back
+                                               ("done_for_now", "done_for_now", False),          # put down by John: a label is no ask of his
+                                               ("resolved_elsewhere", "answered_in_pane", False)])
+def test_the_reply_to_a_polls_label_brings_back_the_chat_that_the_poll_superseded(tmp_path, state, code, back):
+    ctx, made, item = declared_poll(tmp_path)
+    chat = blocking_chat(ctx)
+    put_item(ctx.db, close(chat, state, code, CTX_NOW, ctx.cfg.tz), CTX_NOW, ctx.tag_key)
+    answer(ctx, item, "B")
+    ctx.run = answering(ctx.calls, identity=IDENTITY, transcript={"outcome": "completed", "content": "Holding. Shall I rebase meanwhile?"})
+    ctx.clock.t = ctx.sources.now = CTX_NOW + 10
+    run(ctx.engine.tick())                                       # the session's next message: the reply to the label
+    after = get_item(ctx.db, CHAT)
+    assert ctx.db.execute("SELECT state FROM conductor_sends").fetchone()["state"] == "replied"
+    assert (after["state"], after["stream"]) == (("open", "blocking") if back else (state, None))
+    assert (after["chat"]["turn"], after["ask"]) == ("john", "Shall I rebase meanwhile?")
+
+def test_a_reply_that_says_nothing_brings_no_superseded_chat_back(tmp_path):
+    ctx, made, item = declared_poll(tmp_path)
+    chat = blocking_chat(ctx)
+    put_item(ctx.db, close(chat, "resolved_elsewhere", "superseded", CTX_NOW, ctx.cfg.tz), CTX_NOW, ctx.tag_key)
+    answer(ctx, item, "B")
+    ctx.run = answering(ctx.calls, identity=IDENTITY, transcript={"outcome": "completed", "content": "  "})
+    ctx.clock.t = ctx.sources.now = CTX_NOW + 10
+    run(ctx.engine.tick())                                       # matched, and no message of the agent's: nothing has come
+    assert ctx.db.execute("SELECT state FROM conductor_sends").fetchone()["state"] == "replied"
+    assert (get_item(ctx.db, CHAT)["state"], get_item(ctx.db, CHAT)["stream"]) == ("resolved_elsewhere", None)
+
 def test_an_uncertain_answers_reply_runs_no_steward_settle_on_it(tmp_path, monkeypatch):
     ctx, made, item = declared_poll(tmp_path, sent={"success": True, "tagged": False, "delivery": "queued"})
     blocking_chat(ctx)

@@ -1398,7 +1398,10 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
     this one; and the row, `replied`, its baseline `baseline`, which keeps the request that the poll gave. The reply
     to a declared poll's label, the row of an `ask:` item (`executors.declared`), is the agent's message only where
     the store holds the row's chat, the session's, and no chat is made for it (C8.12); and the steward answer's
-    settle is run for no item but a steward's question.
+    settle is run for no item but a steward's question. A reply to any send that says something brings its chat
+    back to the stream where a declared poll had taken it out, `superseded`, the session's next agent message
+    having come (`_superseded`; C8.12, "One wait, one row"); a chat that John put down or that was answered in the
+    pane comes back only for a reply to an ask of his own (`_johns_ask`), which a poll's label is not.
 
     A reply that is the response which a declaration standing on the chat has already made the chat's message
     (`_declared_message`), the tick having judged the declaration before it matched the reply, is stored no second
@@ -1428,11 +1431,19 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
                    ((reply or held or {}).get("message_id"), json.dumps(baseline, ensure_ascii=False),
                     row["send_id"]))
         if chat is not None and chat["chat"] is not None:
-            put_item(db, _with_reply(chat, reply, _turn_of(db, row["chat_id"]), bring_back=_johns_ask(row)), now,
+            bring_back = _johns_ask(row) or (reply is not None and _superseded(chat))
+            put_item(db, _with_reply(chat, reply, _turn_of(db, row["chat_id"]), bring_back=bring_back), now,
                      ctx.tag_key)
     _POLL_FAILED.pop(row["send_id"], None)
     _LATE_POLLED.pop(row["send_id"], None)
     return 1
+
+
+def _superseded(chat: dict) -> bool:
+    """Whether `chat` is out of the stream as `resolved_elsewhere`, `superseded`: put out by a declared poll of its
+    session, whose question was the chat's newest agent message (C8.12, "One wait, one row"), and due back with the
+    session's next agent message."""
+    return chat["state"] == "resolved_elsewhere" and (chat["reason"] or {}).get("code") == "superseded"
 
 
 def _johns_ask(row: sqlite3.Row) -> bool:
