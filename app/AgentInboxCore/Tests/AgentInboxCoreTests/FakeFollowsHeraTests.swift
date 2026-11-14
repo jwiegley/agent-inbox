@@ -637,7 +637,7 @@ import AgentInboxFixtures
             (.queued, .sent, "Queued; the session is working", false, .agent),
             (.notSentMenu, .heldUnsent, "Not sent: a menu or a draft is open in the session", true, .john),
             (.notSentWorking, .heldUnsent, "Not sent: the session is working", true, .john),
-            (.sessionChanged, .heldUnsent, "Held: the session changed; nothing sent", true, .john),
+            (.sessionChanged, .heldUnsent, "Held: nothing sent", true, .john),
             (.uncertain, .heldUncertain, "Held: input may have landed; check the session", false, .john),
             (.sessionStopped, .sessionStopped, "Session stopped 14:20; your message was not sent", false, .john),
             (.refused, .refused, "Not sent", false, .john),

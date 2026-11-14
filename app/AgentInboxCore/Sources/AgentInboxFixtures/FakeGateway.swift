@@ -46,7 +46,7 @@ import Foundation
 ///   `answered` so; `uncertain` in its run with `Uncertain: check the session`; back `open` in its run with no reason
 ///   and the receipt `refused`, `not_sent`, `Not sent`; or `refused` out of the stream, the receipt `refused`, `changed`,
 ///   its question gone, after which a later answer to it is 409 `already_answered` with a winner not known, `Already
-///   answered in the pane.`, and nothing is held (`taken`).
+///   answered in the pane.`, and nothing is held (`questionGone`), while a Reply on it is 422 `not_answerable`.
 /// - `POST /v1/items/{id}/reply` and `POST /v1/items/{id}/chat` with a `message_id`, the held Chat: refused in hera's order
 ///   (C3.3), the digest checked against the item's, the text against its field's placeholder and, on a card of a steward's
 ///   own session, the steward's grammar, and the row's mark read for the answer's `choice`; an id is bound to its call, and
@@ -375,7 +375,7 @@ public enum SendOutcome: Equatable, Sendable {
     case notSentMenu
     /// `held_unsent`, `Not sent: the session is working`, with Send again.
     case notSentWorking
-    /// `held_unsent`, `Held: the session changed; nothing sent`, with Send again.
+    /// `held_unsent`, `Held: nothing sent`, with Send again: the session changed before anything was typed.
     case sessionChanged
     /// `held_uncertain`, `Held: input may have landed; check the session`.
     case uncertain
@@ -1945,7 +1945,7 @@ private struct Gateway {
                                      body["path"] ?? .null])
         if let replayed = try replay(answerId, tuple, op: "answer") { return replayed }
         guard let item = snapshot(id) else { throw notFound }
-        if taken(item) { throw alreadyAnswered(item) }
+        if taken(item) || questionGone(item) { throw alreadyAnswered(item) }
         guard ["poll", "yesno"].contains(item["kind"]?.stringValue ?? "") else { throw refused("not_answerable") }
         let options = withText(item, context: false)["options"]?.arrayValue ?? []
         guard let chosen = options.first(where: { $0["key"]?.stringValue == key }) else { throw refused("invalid_choice") }
@@ -1994,16 +1994,23 @@ private struct Gateway {
     private static let ownAnswer = ["held", "sending", "answered", "awaiting_confirmation", "uncertain"]
     private static let decidedElsewhere = ["not_applied", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy"]
 
-    /// Whether another write holds `item` or it is decided (hera's `_taken`, its source unread). A declared question's
-    /// `ask:` item `refused` out of the stream is decided too: its own answer's check closed it, its question gone
-    /// (C8.12's `changed` row), which ended its declaration, and hera takes such an item once no declaration stands on
-    /// it, so that no later answer is held, sent `changed` again, or by an Undo put back `open` for good (F3 and M6 of
-    /// phase 2D's whole-branch review). Its winner is not known (`alreadyAnswered`). The fake keeps no declarations:
-    /// the state says it, since only that close leaves an `ask:` item so.
+    /// Whether another write holds `item` or it is decided (hera's `_taken` with no store, its source unread), which
+    /// every call that takes an item asks: an answer, a Reply, a held Chat, More and Drop.
     private func taken(_ item: JSONValue) -> Bool {
         let state = item["state"]?.stringValue ?? ""
-        if Self.ownAnswer.contains(state) || Self.decidedElsewhere.contains(state) { return true }
-        return item["id"]?.stringValue?.hasPrefix("ask:") == true && state == "refused" && item["stream"]?.isNull != false
+        return Self.ownAnswer.contains(state) || Self.decidedElsewhere.contains(state)
+    }
+
+    /// Whether `item` is a declared question's `ask:` item `refused` out of the stream: its own answer's check closed
+    /// it, its question gone (C8.12's `changed` row), which ended its declaration. The answer call alone takes such
+    /// an item for decided (hera passes its store to `_taken` there and nowhere else), once no declaration stands on
+    /// it, so that no later answer is held, sent `changed` again, or by an Undo put back `open` for good (F3 and M6 of
+    /// phase 2D's whole-branch review); its winner is not known (`alreadyAnswered`). A Reply and a held Chat on it
+    /// fall to their own escape checks (G5 of the fix wave's re-review). The fake keeps no declarations: the state
+    /// says it, since only that close leaves an `ask:` item so.
+    private func questionGone(_ item: JSONValue) -> Bool {
+        item["id"]?.stringValue?.hasPrefix("ask:") == true && item["state"]?.stringValue == "refused"
+            && item["stream"]?.isNull != false
     }
 
     /// C3.1's 409 for a taken `item` (hera's `_already_answered`): its winner beside it, and as args its choice, the item's
@@ -2249,7 +2256,7 @@ private struct Gateway {
         case .notSentMenu:
             deliveryJSON("held_unsent", line: "Not sent: a menu or a draft is open in the session", resend: true)
         case .notSentWorking: deliveryJSON("held_unsent", line: "Not sent: the session is working", resend: true)
-        case .sessionChanged: deliveryJSON("held_unsent", line: "Held: the session changed; nothing sent", resend: true)
+        case .sessionChanged: deliveryJSON("held_unsent", line: "Held: nothing sent", resend: true)
         case .uncertain: deliveryJSON("held_uncertain", line: "Held: input may have landed; check the session")
         case .sessionStopped:
             deliveryJSON("session_stopped",

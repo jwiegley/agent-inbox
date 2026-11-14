@@ -182,6 +182,20 @@ import AgentInboxFixtures
                 let winner = second?.body.winner
                 #expect(winner?.by == .unknown && winner?.deviceId == nil && winner?.via == nil && winner?.choice == nil)
                 #expect(winner?.at == after?.reason?.at && winner?.at == WireTime(date: clock.now))
+                // That reading is the answer call's alone (hera passes its store to `_taken` there and nowhere else; G5
+                // of the fix wave's re-review): a Reply and a held Chat on the item fall to their own escape checks,
+                // a closed item's Reply being none and its Chat no held one.
+                let digest = declaredItem(DeclaredIDs.routine).displayDigest
+                let reply = await refused {
+                    try await c.call(.reply(itemId: DeclaredIDs.routine, body: ReplyBody(
+                        messageId: Ids.newUUID(), text: "Neither.", displayDigest: digest, holdMs: 3000)))
+                }
+                #expect(summary(reply) == "422 not_answerable Needs the pane for now.")
+                let chat = await refused {
+                    try await c.call(.heldChat(itemId: DeclaredIDs.routine, body: HeldChatBody(
+                        messageId: Ids.newUUID(), displayDigest: digest, text: nil, asCommand: false, holdMs: 3000)))
+                }
+                #expect(summary(chat) == "409 item_changed Item changed: look again.")
                 advance(fake, clock, 3)
                 #expect(try await sync(c).head == head)
                 #expect(try await latest(c, DeclaredIDs.routine) == after)
