@@ -2,12 +2,15 @@
 """A declaration with no options (phase 2D, Task 7b; contracts C8.12, C7.8; G-20, the chat): its session's chat takes
 the response that asked as the agent's next message and carries what was declared, `shape` `declared`, its blocking,
 its time-sensitivity, its deadline and a risk on the declared floor, through every later shaping of the chat; a page
-that came first is the declared message; each declaration that makes the chat notify is an arrival of its own; and a
-second declaration ends the first and never takes a declared chat's fields for what stood before."""
+that came first is the declared message; each declaration that makes the chat notify is an arrival of its own,
+whether or not it changed the chat; and a second declaration ends the first and never takes a declared chat's fields
+for what stood before, nor the first's risk for a message that is not the first's."""
 import copy
 import json
 import logging
 from dataclasses import replace
+
+import pytest
 
 from agent_inbox.clock import ts
 from agent_inbox.declared import Reading, end, standing
@@ -15,12 +18,13 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors.conductor import REPLY_KEY
 from agent_inbox.lifecycle import close
 from agent_inbox.model import blank_message
+from agent_inbox.notify.policy import arrive_again
 from agent_inbox.readers.declarations import from_json
-from agent_inbox.shape.declared import PRIOR, decorate_chat, overlay, undecorate
+from agent_inbox.shape.declared import PRIOR, decorate_chat, overlay, own_risk, undecorate
 from agent_inbox.shape.risk import find_action
-from agent_inbox.store import events_after, get_item, newest_message, put_item, put_message, txn
+from agent_inbox.store import events_after, get_item, meta_get, newest_message, put_item, put_message, txn
 from tests.fakes import FakeSources
-from tests.helpers import CTX_NOW, ha_ctx, ha_due, open_ids
+from tests.helpers import CTX_NOW, blocking_chat, ha_ctx, ha_due, ha_step, open_ids
 
 # Test helpers
 from tests.test_declared_accept import (ARES, HERA_UP, SESSIONS, TRON, declare, events, message_count, page_pass, said,
@@ -36,6 +40,9 @@ BLOCKS = {"value": True, "how": "declared", "blocks": None}
 # a session at its prompt, and only that is folded into its chat (CC-9).
 AT_PROMPT = {**SESSIONS, ARES: replace(SESSIONS[ARES], substate="idle-at-empty-prompt")}
 PUSH = "Shall I push the ingest fix to origin/main now?"         # an ask that the vocabulary protects by its own rule
+PUSH_RISK = {"level": "protected", "rule": "vocab:" + find_action(PUSH), "context_word": None}     # C1.2's rules over it
+ROUTINE = {"level": "routine", "rule": None, "context_word": None}
+NEXT = "And which one after that?"
 
 def accepted_chat(tmp_path, *flags):
     """A declaration with no options and `flags`, declared at CTX_NOW, said at CTX_NOW + 4 and accepted by a tick at
@@ -48,6 +55,21 @@ def accepted_chat(tmp_path, *flags):
 def record(tmp_path, *flags, ask=CANARY[1]):
     """The declaration that `inbox-declare --ask <ask> <flags>` writes, as the gateway reads it."""
     return from_json(declare(tmp_path / "records", ["--ask", ask, *flags], now=CTX_NOW))
+
+def priors(ctx, *made):
+    """What the row of each of the records `made` keeps as `prior`."""
+    return [json.loads(verdict_of(ctx, one["id"])["prior"]) for one in made]
+
+def arrivals(ctx, item_id=CHAT):
+    """The notifier's rows for the item: each one's state and whether its close was dealt with."""
+    return [(row["state"], row["closed_at"] is not None)
+            for row in ctx.db.execute("SELECT state, closed_at FROM ha_arrivals WHERE item_id = ?", (item_id,))]
+
+def notifier_scene(tmp_path, sessions=SESSIONS):
+    """A context whose notifier is on and the posts it records, with an engine over a FakeSources as `scene` has it."""
+    ctx, posts = ha_ctx(tmp_path)
+    sources = FakeSources(now=CTX_NOW, sessions=dict(sessions), hosts=dict(HERA_UP), stewards={}, spool=tmp_path / "spool")
+    return ctx, posts, Engine(ctx, sources), sources
 
 
 def test_no_options_makes_the_sessions_chat_the_declared_question(tmp_path):
@@ -149,6 +171,73 @@ def test_a_time_sensitive_declaration_is_an_arrival_too(tmp_path):
     assert (chat["blocking"], chat["time_sensitive"]) == (PLAIN, {"value": True, "how": "declared"})
     assert [p["tag"] for p in posts if p["op"] == "notify"] == [chat["tag"]] * 2
 
+def test_a_second_declaration_whose_page_came_first_is_an_arrival_though_nothing_of_the_chat_changes(tmp_path):
+    ctx, posts, engine, sources = notifier_scene(tmp_path, AT_PROMPT)
+    declare(sources.spool().path, [*CANARY, "--blocking"], now=CTX_NOW)
+    said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5); ha_due(ctx)
+    tag = get_item(ctx.db, CHAT)["tag"]
+    notified = lambda: [p for p in posts if p["op"] == "notify" and p.get("tag") == tag]
+    assert len(notified()) == 1 and arrivals(ctx) == [("settled", False)]
+    t = ctx.clock.t
+    second = declare(sources.spool().path, ["--ask", NEXT, "--blocking"], now=t + 20)
+    page_pass(sources, where="local/ares-pipeline", question=NEXT, at=t + 25)
+    tick_at(ctx, engine, sources, t + 26); ha_due(ctx)           # the page comes first: the changed chat's fresh card (C7.8)
+    asked_at, t, before, shown = t + 24, ctx.clock.t, get_item(ctx.db, CHAT), len(notified())
+    sources.state_changed = False
+    said(sources, "Noted.\n\n" + NEXT, at=asked_at, version="v2", request="r2", message="m2")
+    tick_at(ctx, engine, sources, t + 5)                         # the second is accepted: it says what the first said, and adds
+    assert verdict_of(ctx, second["id"])["verdict"] == "chat" and get_item(ctx.db, CHAT) == before     # no message: the chat is as it was
+    assert arrivals(ctx) == [] and json.loads(meta_get(ctx.db, "ha_arriving_again")) == [CHAT]
+    ha_due(ctx)                                                  # and it arrives all the same, 20 s on, under the chat's tag
+    assert len(notified()) == shown + 1 and arrivals(ctx) == [("settled", False)] and meta_get(ctx.db, "ha_arriving_again") is None
+    ha_due(ctx)
+    assert len(notified()) == shown + 1                          # once
+    sent, t = len(posts), ctx.clock.t
+    put_item(ctx.db, close(get_item(ctx.db, CHAT), "done_for_now", "done_for_now", t + 1, ctx.cfg.tz), t + 1, ctx.tag_key)
+    ha_due(ctx)                                                  # the chat closes: its card is withdrawn, the line and then the clear
+    assert [(p["op"], p.get("tag")) for p in posts[sent:]] == [("notify", tag), ("clear", tag)] and arrivals(ctx) == [("settled", True)]
+
+def test_arrive_again_is_read_at_the_next_step_whatever_changed(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    assert [p["tag"] for p in posts if p["op"] == "notify"] == [chat["tag"]] and arrivals(ctx) == [("settled", False)]
+    gone = "chat:" + "f" * 8 + "-1794000000"                     # an item that the store does not hold
+    with txn(ctx.db):
+        arrive_again(ctx.db, gone)
+    assert json.loads(meta_get(ctx.db, "ha_arriving_again")) == [gone] and arrivals(ctx) == [("settled", False)]
+    with txn(ctx.db):                                            # nothing of the chat is written: no step would read it again
+        arrive_again(ctx.db, CHAT); arrive_again(ctx.db, CHAT)
+    assert json.loads(meta_get(ctx.db, "ha_arriving_again")) == [CHAT] and arrivals(ctx) == []   # each id once, of items held, and its own
+    ha_step(ctx)
+    assert arrivals(ctx) == [("waiting", False)] and meta_get(ctx.db, "ha_arriving_again") is None and arrivals(ctx, gone) == []
+    ha_step(ctx, 19)
+    assert len(posts) == 1                                       # its 20 s run from that step
+    ha_step(ctx, 1)
+    assert [p["tag"] for p in posts if p["op"] == "notify"] == [chat["tag"]] * 2 and arrivals(ctx) == [("settled", False)]
+
+def test_an_item_that_left_the_stream_before_the_next_step_has_its_row_and_its_card_withdrawn(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    sent, t = len(posts), ctx.clock.t
+    with txn(ctx.db):                                            # to arrive again, and closed before the notifier's next step
+        arrive_again(ctx.db, CHAT)
+        put_item(ctx.db, close(chat, "done_for_now", "done_for_now", t, ctx.cfg.tz), t, ctx.tag_key)
+    ha_due(ctx)                                                  # it does not arrive, and the card that stood is withdrawn
+    assert [(p["op"], p.get("tag")) for p in posts[sent:]] == [("notify", chat["tag"]), ("clear", chat["tag"])]
+    assert arrivals(ctx) == [("settled", True)] and meta_get(ctx.db, "ha_arriving_again") is None
+
+def test_an_item_that_was_to_arrive_again_is_settled_by_a_turning_on(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    with txn(ctx.db):
+        arrive_again(ctx.db, CHAT)
+        ctx.db.execute("DELETE FROM meta WHERE key = 'ha_on_since'")       # the notifier was off since
+    ha_due(ctx); ha_step(ctx, 30)
+    assert posts == [] and arrivals(ctx) == [("settled", False)] and meta_get(ctx.db, "ha_arriving_again") is None
+    assert get_item(ctx.db, CHAT)["notified"] is None and chat["stream"] == "blocking"
+
 def test_a_declaration_that_says_neither_is_no_arrival(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     sources = FakeSources(now=CTX_NOW, sessions=dict(SESSIONS), hosts=dict(HERA_UP), stewards={}, spool=tmp_path / "spool")
@@ -164,11 +253,86 @@ def test_a_second_declaration_on_a_chat_ends_the_first_and_takes_its_prior(tmp_p
     tick_at(ctx, engine, sources, CTX_NOW + 25)
     one, two = verdict_of(ctx, first["id"]), verdict_of(ctx, second["id"])
     assert (one["ended_at"], two["ended_at"], standing(ctx.db, CHAT)["id"]) == (CTX_NOW + 25, None, second["id"])
+    # Both questions are routine by their own rules, so the two rows keep the same: of PRIOR the risk alone is its own
+    # message's (the next test), and the rest is the first's, never the decorated chat's.
     assert json.loads(two["prior"]) == json.loads(one["prior"]) and json.loads(two["prior"])["blocking"] == PLAIN
     chat = get_item(ctx.db, CHAT)                                # never the decorated chat's fields: undecorated, it blocks nothing
     assert (undecorate(chat, json.loads(two["prior"]))["shape"], undecorate(chat, json.loads(two["prior"]))["blocking"]) == ("derived", PLAIN)
     assert message_count(ctx, CHAT, "agent") == 2 and chat["shape"] == "declared"
     assert one["winner"] is None                                 # ended by the session's asking again: no winner is kept
+
+def test_a_second_declaration_keeps_the_risk_of_its_own_question_as_what_stood_before(tmp_path):
+    ctx, engine, sources, spool, first = accepted_chat(tmp_path, "--blocking")    # the canary: routine by its own rules
+    second = declare(spool.path, ["--ask", PUSH, "--blocking"], now=CTX_NOW + 20)        # the vocabulary protects this one
+    said(sources, "It passes.\n\n" + PUSH, at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    tick_at(ctx, engine, sources, CTX_NOW + 25)
+    one, two = priors(ctx, first, second)
+    assert (one["risk"], two["risk"]) == (ROUTINE, PUSH_RISK)    # each row keeps the risk of its own message
+    assert {key: two[key] for key in PRIOR if key != "risk"} == {key: one[key] for key in PRIOR if key != "risk"}
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["risk"], chat["ask"], undecorate(chat, two)["risk"]) == (PUSH_RISK, PUSH, PUSH_RISK)    # ended, no lower
+    third = declare(spool.path, ["--ask", NEXT, "--risky"], now=CTX_NOW + 40)       # and a routine one after it
+    said(sources, "Pushed.\n\n" + NEXT, at=CTX_NOW + 44, version="v3", request="r3", message="m3")
+    tick_at(ctx, engine, sources, CTX_NOW + 45)
+    assert priors(ctx, third)[0]["risk"] == ROUTINE              # is not kept protected by the question before it
+    assert get_item(ctx.db, CHAT)["risk"] == {"level": "risky", "rule": "declared-risky", "context_word": None}
+
+@pytest.mark.parametrize("first_says", [("--blocking",), ("--blocking", "--protected")])
+def test_a_second_declaration_whose_page_came_first_keeps_the_paged_questions_risk(tmp_path, first_says):
+    ctx, engine, sources, spool = scene(tmp_path, sessions=AT_PROMPT)
+    first = declare(spool.path, [*CANARY, *first_says], now=CTX_NOW)             # the canary: routine by its own rules
+    said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    second = declare(spool.path, ["--ask", PUSH, "--blocking"], now=CTX_NOW + 20)
+    page_pass(sources, where="local/ares-pipeline", question=PUSH, at=CTX_NOW + 25)
+    tick_at(ctx, engine, sources, CTX_NOW + 26)                  # the second question's page, folded while the first stands
+    paged = get_item(ctx.db, CHAT)                               # protected by the vocabulary; the first's floor names its own rule
+    assert paged["risk"] == {**PUSH_RISK, "rule": "declared-protected" if "--protected" in first_says else PUSH_RISK["rule"]}
+    assert (own_risk(paged), paged["ask"], verdict_of(ctx, second["id"])) == (PUSH_RISK, PUSH, None)
+    sources.state_changed = False
+    said(sources, "It passes.\n\n" + PUSH, at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    tick_at(ctx, engine, sources, CTX_NOW + 31)
+    one, two = priors(ctx, first, second)
+    assert (verdict_of(ctx, first["id"])["ended_at"], standing(ctx.db, CHAT)["id"]) == (CTX_NOW + 31, second["id"])
+    assert message_count(ctx, CHAT, "agent") == 2 and newest_message(ctx.db, CHAT, "agent")[1]["format"] == "pane"   # no message added
+    assert (one["risk"], two["risk"]) == (ROUTINE, PUSH_RISK)    # the first's was the canary's: it is not put back over the page's
+    for t in (31, 36, 41):                                       # at the acceptance, and through the engine's next ticks
+        tick_at(ctx, engine, sources, CTX_NOW + t)
+        chat = get_item(ctx.db, CHAT)
+        assert (chat["risk"], chat["shape"], chat["blocking"]) == (PUSH_RISK, "declared", BLOCKS)   # the first's floor gone with it
+    assert undecorate(chat, two)["risk"] == PUSH_RISK            # and ending the second lowers nothing below the page's own
+
+@pytest.mark.parametrize("first_says", [("--blocking",), ("--blocking", "--protected")])
+def test_a_response_that_joins_behind_a_newer_message_keeps_that_messages_risk(tmp_path, first_says):
+    ctx, engine, sources, spool, first = accepted_chat(tmp_path, *first_says)    # the canary: routine by its own rules
+    reply = {**blank_message(CHAT, None, "agent", ts(CTX_NOW + 30)), "text": PUSH, "ask": PUSH}
+    with txn(ctx.db):                                            # a later message that asks to push, stamped when the gateway read
+        stored = get_item(ctx.db, CHAT)                          # it, and the chat as its maker leaves it (C1.1, C1.2), written
+        chat = {**copy.deepcopy(stored), "since": reply["at"], "ask": PUSH, "risk": dict(PUSH_RISK)}     # by the engine's one write
+        chat["chat"]["last_agent_at"] = reply["at"]
+        engine._store(chat, stored, CTX_NOW + 30)
+        put_message(ctx.db, reply, CTX_NOW + 30, REPLY_KEY + "test", False)
+    under = get_item(ctx.db, CHAT)["risk"]
+    assert under == {**PUSH_RISK, "rule": "declared-protected" if "--protected" in first_says else PUSH_RISK["rule"]}
+    second = declare(spool.path, ["--ask", NEXT, "--blocking"], now=CTX_NOW + 20)
+    said(sources, "Noted.\n\n" + NEXT, at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    tick_at(ctx, engine, sources, CTX_NOW + 35)                  # its response is older than that message, and joins behind it
+    one, two = priors(ctx, first, second)
+    chat = get_item(ctx.db, CHAT)
+    assert message_count(ctx, CHAT, "agent") == 3 and newest_message(ctx.db, CHAT, "agent")[0] == REPLY_KEY + "test"
+    assert (one["risk"], two["risk"], chat["risk"], chat["ask"]) == (ROUTINE, PUSH_RISK, PUSH_RISK, PUSH)   # its newest message's own
+    assert (chat["shape"], chat["blocking"], standing(ctx.db, CHAT)["id"]) == ("declared", BLOCKS, second["id"])
+
+def test_own_risk_is_the_chats_under_whatever_floor_stands_on_it(tmp_path):
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path)
+    plain = undecorate(get_item(ctx.db, CHAT), priors(ctx, made)[0])
+    asks = {**plain, "ask": PUSH, "risk": {**PUSH_RISK, "context_word": "deploy"}}       # as a maker leaves a chat that asks to push
+    assert own_risk(plain) == ROUTINE and own_risk(asks) == asks["risk"] and own_risk(asks) is not asks["risk"]    # a copy
+    for flags, rule in ((("--protected",), "declared-protected"), (("--risky",), asks["risk"]["rule"]), ((), asks["risk"]["rule"])):
+        decorated = decorate_chat(asks, record(tmp_path, *flags), capped=False)
+        assert decorated["risk"] == {**asks["risk"], "rule": rule} and own_risk(decorated) == asks["risk"]
+    for flags, level in ((("--protected",), "protected"), (("--risky",), "risky")):          # and a routine chat's, raised
+        decorated = decorate_chat({**plain, "risk": {**ROUTINE, "context_word": "push"}}, record(tmp_path, *flags), capped=False)
+        assert decorated["risk"]["level"] == level and own_risk(decorated) == {**ROUTINE, "context_word": "push"}
 
 def test_a_second_declaration_carries_only_what_it_declares(tmp_path):
     ctx, engine, sources, spool, first = accepted_chat(tmp_path, "--blocking", "--risky", "--deadline", "1h", "--time-sensitive")

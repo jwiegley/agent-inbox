@@ -29,10 +29,12 @@ session has moved on.
 takes the response as the agent's next message, unless the scanner's page of the question came first and is the
 chat's newest already, and from then on carries what was declared (`shape.declared.decorate_chat`), which the engine
 puts on at every write of the chat (`Engine._store`, by `standing`). The row keeps what the decoration changes as it
-stood before it (`prior`), which is taken once, from the chat with the declared question its newest and nothing yet
-declared on it: a second declaration on a chat that still carries one ends the first (`end`) and takes the chat with
-the first's decoration off, so that what is put back is never a declared chat's fields. A declaration that makes the
-chat notify is an arrival of its own (`notify.policy.arrive_again`).
+stood before it (`prior`), which is taken once, at the acceptance, from the chat with nothing declared on it: a
+second declaration on a chat that still carries one ends the first (`end`) and takes the chat with the first's
+decoration off, so that what is put back is never a declared chat's fields. The risk that the row keeps is the
+chat's own for the agent message that is its newest at the acceptance, the response or the page that came first, and
+never the first declaration's, which was for another message (`shape.declared.own_risk`). A declaration that makes
+the chat notify is an arrival of its own (`notify.policy.arrive_again`), whether or not it changed the chat.
 
 Nothing a declaration says is logged: `declare.dropped` carries the record's id, the reason, one of DROP_REASONS, and
 for `malformed` the field, one of `readers.declarations.FAILURES`, never a name or a value that the record chose; and
@@ -55,7 +57,7 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.declarations import FAILURES, FILES_A_TICK, Declaration, Spool, parse
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.declared import PRIOR, holds_ask, shape_ask, undecorate
+from agent_inbox.shape.declared import PRIOR, holds_ask, own_risk, shape_ask, undecorate
 from agent_inbox.sources import Output, Snapshot
 from agent_inbox.store import get_item, newest_message, put_message, txn
 from agent_inbox.withdrawal import _BROUGHT_BACK
@@ -340,19 +342,27 @@ class Declared:
         The chat is the stored `chat:<session>` as the catalog's row of its session now has it
         (`executors.conductor.following`), or, where the store holds none, one made now as a call's is
         (`made_chat`, `empty`), by the direct route until the tick's discussions shape it. A declaration that still
-        stands on it (`standing`) is ended first (`end`), and its decoration taken off by its own `prior`
-        (`undecorate`). Then the response joins the chat as the agent's message (`_with_response`), stored under
-        `declared:<the record's id>`: its text the `question` read's body, sanitized as every text of a session's
-        is (C0.4), in Markdown, its ask the declared ask, at the response's timestamp. None is added where the
-        scanner's page of the question came first (`_page_came_first`): that page is the declared message, and the
-        chat stays as the page left it.
+        stands on it (`standing`) is ended first (`end`), and its decoration taken off: the fields of PRIOR by its
+        own `prior` (`undecorate`), but the risk, which is the chat's own as the chat now stands
+        (`shape.declared.own_risk`), since the `prior` of the first kept the risk of the message that was the newest
+        at its own acceptance, and another may be the newest by now. Then the response joins the chat as the agent's
+        message (`_with_response`), stored under `declared:<the record's id>`: its text the `question` read's body,
+        sanitized as every text of a session's is (C0.4), in Markdown, its ask the declared ask, at the response's
+        timestamp. None is added where the scanner's page of the question came first (`_page_came_first`): that
+        page is the declared message, and the chat stays as the page left it.
 
         The row is the verdict `chat` with the chat's id and, as `prior`, the fields of PRIOR as the chat then has
-        them, the declared question its newest and nothing declared on it: so the risk kept is the chat's own for
-        that message, and ending the declaration lowers nothing below it. The chat is written by the engine's one
-        write (`_store`), which decorates it by the new row. Where the declaration says `--blocking` or
-        `--time-sensitive`, the chat arrives again for the notifier (`notify.policy.arrive_again`; C7.8). The
-        declaration is taken as it states, uncapped."""
+        them, nothing declared on it. So the risk kept is the chat's own for its newest agent message, in each of
+        the three cases: the response's, read by `_with_response`, where the response joins as the newest; the
+        page's, as its fold left it, where the page came first; and that of a message newer than the response, as
+        its maker left it, where the response joins behind it. The declaration adds its floor to that and no more,
+        so that no acceptance lowers the risk that the chat's own rules give its newest message (C8.12: raised,
+        never lowered), and ending this declaration by that `prior` puts back no less while that message is still
+        the newest (`shape.declared.undecorate` says what holds after it is not). The chat is
+        written by the engine's one write (`_store`), which decorates it by the new row. Where the declaration says
+        `--blocking` or `--time-sensitive`, the chat arrives again for the notifier (`notify.policy.arrive_again`;
+        C7.8), also where the write changed nothing of it, as where the page came first to a chat that carried the
+        same already. The declaration is taken as it states, uncapped."""
         db, chat_id = self.ctx.db, f"chat:{session.id}"
         chat = before = get_item(db, chat_id)
         if chat is None:
@@ -361,7 +371,7 @@ class Declared:
             chat = following(chat, session, None, positron_hosts=self.ctx.cfg.positron_hosts)
         stands = standing(db, chat_id)
         if stands is not None:
-            chat = undecorate(chat, json.loads(stands["prior"]))
+            chat = {**undecorate(chat, json.loads(stands["prior"])), "risk": own_risk(chat)}
             end(db, stands["id"], now)
         message = None
         if not _page_came_first(newest_message(db, chat_id, "agent"), out.timestamp):

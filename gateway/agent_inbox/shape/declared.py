@@ -18,7 +18,9 @@ its context is the response whole, sanitized here, as every text that a session 
 time-sensitivity and the deadline that the declaration states, and never the chat's own, and a risk raised to the
 declared floor. No shaper learns of declarations: the engine passes each chat it stores through `overlay` with the
 declaration that stands on it, so that every later shaping of the chat carries the decoration. What the decoration
-changes (`PRIOR`) is kept from before it, in the declaration's row, and `undecorate` puts it back."""
+changes (`PRIOR`) is kept from before it, in the declaration's row, and `undecorate` puts it back. Of those the risk
+alone is not the chat's for good: it is its newest agent message's (C1.2), so what the row keeps is the risk for the
+message that was the newest then, and for a later one the chat's own risk is read from the chat itself (`own_risk`)."""
 import copy
 import json
 import re
@@ -38,6 +40,8 @@ _LINK = re.compile(r"\[([^\]\n]+)\]\([^\s)]+\)")  # an inline link: its text hol
 _MARKS = re.compile(r"\*\*|__|`")
 # What a declaration changes on a chat, kept from before it (`decorate_chat`, `undecorate`).
 PRIOR = ("shape", "blocking", "time_sensitive", "deadline", "risk")
+# C1.2's rule of a risk that stands on a declared floor, by the floor's level: no item has one by its own rules.
+FLOOR_RULES = {"protected": "declared-protected", "risky": "declared-risky"}
 
 
 def prose_text(text: str) -> str:
@@ -69,9 +73,9 @@ def _floor(d: Declaration) -> tuple[str, str | None]:
     """The risk that a declaration states, as `assess`'s floor and its rule (C8.12): `protected` before `risky`, and
     routine with no rule for one that states neither. It only raises: the vocabulary's rules stand over it."""
     if d.protected:
-        return "protected", "declared-protected"
+        return "protected", FLOOR_RULES["protected"]
     if d.risky:
-        return "risky", "declared-risky"
+        return "risky", FLOOR_RULES["risky"]
     return "routine", None
 
 
@@ -131,10 +135,33 @@ def decorate_chat(chat: dict, d: Declaration, *, capped: bool) -> dict:
 def undecorate(item: dict, prior: dict) -> dict:
     """`item` with each field of PRIOR as `prior` holds it, what stood before a declaration decorated the item, as a
     copy; and, for an item in the stream, in the run that its blocking then gives it. An item out of the stream stays
-    out of it."""
+    out of it.
+
+    The risk put back is `prior`'s like the rest: the chat's own for the agent message that was its newest when
+    `prior` was taken. It is the chat's own risk still only while that message is the newest. Where a later one has
+    joined the chat under the decoration, the caller gives the result `own_risk` of the chat as it stood decorated,
+    or what this puts back may be below the risk of the message that the chat now shows
+    (`agent_inbox.declared.Declared._accept_chat` does so)."""
     out = copy.deepcopy(item)
     out.update({key: copy.deepcopy(prior[key]) for key in PRIOR})
     return _in_its_run(out)
+
+
+def own_risk(chat: dict) -> dict:
+    """The risk of `chat`, a `chat:` item, by its own rules, whatever declaration decorates it, as a copy: for its
+    newest agent message as the chat now stands, which a risk kept in a declaration's row (`PRIOR`) is not once a
+    later message has joined.
+
+    A risk under a rule of the chat's own is the chat's own whole: a decoration leaves it as it is (`decorate_chat`).
+    One on a declared floor (FLOOR_RULES) hides the level and the rule that the chat's own rules gave, and they are
+    read again as every maker of a chat reads them, C1.2's rules over the chat's ask with no options, no command and
+    no floor (`shape.chats.shape_chat`, `executors.conductor._with_reply`, the engine's fold of a prose question);
+    the context's word is the one that stands, which no decoration changes."""
+    risk = copy.deepcopy(chat["risk"])
+    if risk["rule"] in FLOOR_RULES.values():
+        own = assess(ask=chat["ask"], options=[], command=None, context=None)
+        risk.update(level=own["level"], rule=own["rule"])
+    return risk
 
 
 def _in_its_run(item: dict) -> dict:

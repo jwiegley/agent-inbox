@@ -15,7 +15,8 @@ unread stream as one that notifies, from which its 20 s run; `held`, once presen
 `closed_at`, the moment the item's close was dealt with, by the withdrawal or by the intake whose Mark read or Done
 for now closed it, null again once the item is back in the stream, so that each close is dealt with once. A row is
 never made `waiting` again, which is why an item notifies once: one that comes back into the stream finds its row
-settled.
+settled. The one item that notifies again is a chat that a declaration makes notify (C8.12), whose row is removed
+for it (`arrive_again`) and made anew at the next step.
 
 What it remembers of an answer or a reply from a card is in that write's own row of `answers`, under the pseudo
 device: `lined` in its payload, once its outcome has been dealt with, the code of the line queued for it or `none`
@@ -29,7 +30,8 @@ already sent from one that never had them. The windows still open are `ha_window
 while the mode `health_only` has held a summary back. `ha_hosts_down` names the hosts the notifier has seen
 unreachable, which the catalog alone cannot tell from the hosts it has only just tried for the first time. And
 `ha_cards_owed` names the tags of the standing cards that a drop of the queue left with no button that works, until
-the next turning on has dealt with them.
+the next turning on has dealt with them. And `ha_arriving_again` names the items whose row a declaration removed
+(`arrive_again`; C8.12), until the next step that is on has given each of them a row again.
 
 An item that joins the summary is told from the others by its `notifications` row, whose `result` is `summarized`:
 the summary counts those of them that are still in the unread stream, each time its body is made. The summary's own
@@ -80,6 +82,11 @@ HOSTS_DOWN_KEY = "ha_hosts_down"
 # sorted JSON list, absent while there is none: the next turning on queues each on the iPhone that has it, or ends
 # it on another, and forgets the list (`_queue_owed_cards`). A start without the keys leaves it for that turning on.
 CARDS_OWED_KEY = "ha_cards_owed"
+# meta: the ids of the items that are to arrive again (C8.12), a sorted JSON list, absent while there is none: an
+# item joins it as its row of `ha_arrivals` is removed (`arrive_again`), and the next step that is on gives each of
+# them that the store still holds a row again and forgets the list (`note_arrivals`). It is what makes that step
+# read the item whether or not it changed: a step otherwise reads only the items changed since the one before it.
+AGAIN_KEY = "ha_arriving_again"
 
 _BLOCKING_KINDS = ("poll", "yesno", "chat")  # C7.8: the kinds that notify for being blocking
 _HA_DOWN = "pipe:ha-down:"  # the one health notice that is never sent: Home Assistant cannot carry word of its failure
@@ -318,22 +325,47 @@ def note_arrivals(db: sqlite3.Connection, now: float, *, after: int = 0) -> None
     `after` is the seq up to which a step before this one has judged the items (`newest`), 0 for none: only the
     items changed since are read, and a row of the stream that does not notify, which has no row to mark it as seen,
     is not parsed again at every step (M6 of the whole-branch review). Whether an item notifies is in its own
-    fields, so one that did not, unchanged, still does not."""
+    fields, so one that did not, unchanged, still does not.
+
+    An item that is to arrive again (`arrive_again`; `meta.ha_arriving_again`) is read whatever `after` is, since
+    the declaration that removed its row may have changed nothing of it: each one that the store still holds and
+    that has no row takes one, `waiting` from `now`, in the stream or out of it and whether or not it notifies, and
+    the list is forgotten in the same transaction. So the item of every card has its row again by the end of this
+    step, and what becomes of it is `fall_due`'s to judge, as of any row that waits: one that notifies falls due,
+    and one that left the stream meanwhile, or notifies no longer, is settled with nothing sent and its close
+    withdrawn as any other is (`withdraw`)."""
+    again = _arriving_again(db)
     arrived = [item for item in _unseen(db, after) if level_of(item) is not None]
-    if arrived:
-        with txn(db):
-            for item in arrived:
+    if not (arrived or again):
+        return
+    with txn(db):
+        for item in arrived:
+            _note(db, item, now, "waiting")
+        for item_id in again:
+            item = get_item(db, item_id)
+            if item is not None and db.execute("SELECT 1 FROM ha_arrivals WHERE item_id = ?",
+                                               (item_id,)).fetchone() is None:
                 _note(db, item, now, "waiting")
+        db.execute("DELETE FROM meta WHERE key = ?", (AGAIN_KEY,))
 
 
 def arrive_again(db: sqlite3.Connection, item_id: str) -> None:
     """In the caller's transaction: the item `item_id` is to arrive again (C8.12, "an arrival of its own"). Its row
-    of `ha_arrivals` is removed, whatever it held, so that the next step sees the item as first held in the stream
-    (`note_arrivals`): where it then notifies, its 20 s run from that step, a blocking one is held back for presence,
-    and it is posted under its own tag with new nonces and takes its place as any arrival of its level does. Only a
-    chat that a declaration makes notify arrives so: any other item notifies once. The write that makes it notify is
-    in the same transaction, so that the step reads the item as changed since it last judged it."""
+    of `ha_arrivals` is removed, whatever it held, and its id is kept in `meta.ha_arriving_again`, with those kept
+    there already of items that the store still holds. The next step that is on gives it a row again, `waiting` from
+    that step (`note_arrivals`), whether or not the caller's transaction changed the item: where it then notifies,
+    its 20 s run from that step, a blocking one is held back for presence, and it is posted under its own tag with
+    new nonces and takes its place as any arrival of its level does. A step that is a turning on settles it with the
+    rest of the stream first, and it does not fall due (`turn_on`). Only a chat that a declaration makes notify
+    arrives so: any other item notifies once.
+
+    Between this and that step the item has no row: a close of it in that time is dealt with at that step, when the
+    row is made again, and the stamp of an intake that closed it meanwhile from its own card is lost, so that such a
+    close is withdrawn as another's would be."""
     db.execute("DELETE FROM ha_arrivals WHERE item_id = ?", (item_id,))
+    kept = json.dumps(sorted({item_id, *_arriving_again(db)}))
+    held = db.execute("SELECT id FROM items WHERE id IN (SELECT value FROM json_each(?))", (kept,)).fetchall()
+    meta_set(db, AGAIN_KEY, json.dumps(sorted({item_id, *(row["id"] for row in held)})))
 
 
 def fall_due(ctx: Context, sender: Sender, now: float) -> None:
@@ -656,7 +688,8 @@ def withdraw(ctx: Context, now: float) -> None:
     A clear that still waits in the queue for the tag, an earlier withdrawal's that Home Assistant never took, is
     dropped first: the queue keeps one clear a tag, and this one's place is after this line. A `notifications` row
     is made only for an item that fell due, which has its row of `ha_arrivals` from then on, so the item of every
-    card has a row to stamp. Nothing is written while no close waits."""
+    card has a row to stamp: a row that a declaration removed (`arrive_again`) is made anew earlier in the same step
+    (`note_arrivals`). Nothing is written while no close waits."""
     db, sender = ctx.db, ctx.notifier.sender
     rows = db.execute("SELECT items.data, notifications.result FROM items "
                       "JOIN notifications ON notifications.item_id = items.id "
@@ -776,6 +809,12 @@ def _cards_owed(db: sqlite3.Connection) -> list[str]:
 def _unused_under(db: sqlite3.Connection, tag: str) -> bool:
     """Whether an unused nonce is kept under `tag`."""
     return db.execute("SELECT 1 FROM ha_nonces WHERE tag = ? AND state = 'unused'", (tag,)).fetchone() is not None
+
+
+def _arriving_again(db: sqlite3.Connection) -> list[str]:
+    """`meta.ha_arriving_again`: the ids of the items that are to arrive again, sorted; none while it is absent."""
+    kept = meta_get(db, AGAIN_KEY)
+    return [] if kept is None else json.loads(kept)
 
 
 def _hosts_down(db: sqlite3.Connection) -> list[str]:
