@@ -12,7 +12,7 @@ import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.config import HaConfig, parse_webhook
-from agent_inbox.devfleet import fleet, panes, talkback
+from agent_inbox.devfleet import fakeha, fleet, panes, talkback
 from agent_inbox.devfleet.panes import IDLE
 from agent_inbox.launch import data_dir, development_env
 from agent_inbox.notify.notifier import Notifier
@@ -20,10 +20,10 @@ from agent_inbox.notify.policy import DEBOUNCE_S
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.sources import stewards_dir
 from agent_inbox.store import get_item
-from tests.helpers import HA_SECRET_SHA256, client_for, open_ids, run, settled, until, until_sync
+from tests.helpers import HA_SECRET_SHA256, client_for, open_ids, run, settled, until_sync
 from tests.test_e2e_dialog import (MENU_ID, PROSE_ID, STQ, Ahead, answer_body, begin, by, dialog, message_body, new_id,
                                    pane_keys, post, sends, ticked)
-from tests.test_ha_intake import button_of, tap
+from tests.test_e2e_ha import accepted, bodies, joined         # the gateway and the fake Home Assistant, joined
 
 pytestmark = pytest.mark.hera
 
@@ -94,7 +94,8 @@ def notifying(d, iphone):
     """The dialog's context with its notifier on, as `helpers.ha_ctx` gives a context one: a configuration whose `ha`
     names `iphone`, an enrolled device, with the test secret's hash, and a Notifier whose `post` appends each body it
     is given, decoded, to the list returned, and accepts it. The store does not yet say that a notifier was ever on,
-    so its first step is a turning on (C7.8). Nothing is posted anywhere: the list stands for the phone."""
+    so its first step is a turning on (C7.8). Nothing is posted anywhere until the test joins the fake Home
+    Assistant (`tests.test_e2e_ha.joined`), which makes the notifier post to the fake's webhook."""
     d.ctx.cfg = dataclasses.replace(d.ctx.cfg, ha=HaConfig(
         host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id="devuser", watch_id="dev-watch", iphone=iphone,
         webhook_pin=None, webhook_http=True))
@@ -164,39 +165,41 @@ def test_a_declared_poll_leaves_when_the_fixture_session_is_typed_into(tmp_path)
         assert d.ctx.db.execute("SELECT COUNT(*) FROM conductor_sends").fetchone()[0] == 0
 
 
-def test_a_declared_chat_notifies_with_reply_and_done_for_now_and_a_reply_from_its_card_ends_the_declaration(tmp_path):
-    # The plan gives this test by its two assertions and a set-up on the notifier's last task, the fake Home Assistant
-    # joined to the gateway (`tests/test_e2e_ha.py`, `fakeha.standing`, `fakeha.tap`), which this tree does not hold.
-    # It stands here on what the tree has: the notifier's posts recorded as `helpers.ha_ctx` records them, the
-    # standing notification read from that record, and the tap posted to the intake as the package's answer
-    # automation posts one (`tests/test_ha_intake.py`'s `tap`).
+def test_a_declared_chat_carries_reply_and_done_for_now_to_the_fake_home_assistant_and_a_reply_ends_the_declaration(tmp_path):
+    # The plan's last test, on the notifier's last task as the plan sets it up: the fake Home Assistant joined to the
+    # gateway with nothing faked between them (`tests/test_e2e_ha.py`'s `joined`). The notifier posts the declared
+    # chat's card to the fake's webhook, which reads it as the package's script does; what stands on the phone is
+    # read from the fake's record (`fakeha.standing`); and the Reply is tapped there (`fakeha.tap`), as the package's
+    # answer automation posts one. So a chat's Reply and Done for now pass through the package's own template (M20).
     with dialog(tmp_path) as d:
-        posts = notifying(d, begin(d))
+        notifying(d, begin(d))
         chat_id = f"chat:{PROSE_ID}"
 
         async def go():
-            async with client_for(build_app(d.ctx)) as c:
+            async with joined(d.ctx) as j:
                 await d.ctx.notifier.step()             # a turning on: what the stream held already never falls due
                 fleet.declare(d.cfg, "dev-prose", ["--ask", "Which host takes the canary?", "--blocking"])
                 await ticked(d.ctx, lambda: (get_item(d.ctx.db, chat_id) or {}).get("shape") == "declared", timeout_s=60)
                 declared = get_item(d.ctx.db, chat_id)
-                await d.ctx.notifier.step()             # the declared chat is seen arriving,
+                await d.ctx.notifier.step()             # the declared chat arrived at its acceptance,
                 d.ctx.clock = Ahead(DEBOUNCE_S)         # and with the wall clock moved on past its 20 s,
                 await d.ctx.notifier.step()             # its card is posted, the one notification there is
-                (standing_card,) = [body for body in posts if body["op"] == "notify"]
-                reply = await tap(c, button_of(standing_card, "reply"), reply_text="clio")
-                assert reply.status == 202, await reply.json()
-                await until(lambda: not d.ctx.ha_tasks, timeout=60)
+                (standing_card,) = bodies(j.cfg)        # which the fake takes, with no problem,
+                assert fakeha.standing(j.cfg) == {declared["tag"]: standing_card}      # and it stands on the phone
+                tapped = await fakeha.tap(j.cfg, declared["tag"], "reply", text="clio", unlocked=True, post=j.post)
+                await accepted(d.ctx, tapped)
                 await ticked(d.ctx, lambda: get_item(d.ctx.db, chat_id)["shape"] == "derived", timeout_s=60)
+                assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
                 return declared, standing_card
 
         declared, standing_card = run(go())
         assert (declared["blocking"]["value"], declared["blocking"]["how"], declared["ask"]) == (
             True, "declared", "Which host takes the canary?")
-        assert standing_card["tag"] == declared["tag"]
+        assert standing_card["tag"] == declared["tag"] and standing_card["title"].startswith("CHAT · ")
         kinds = [button["kind"] for button in standing_card["buttons"]]
         assert [kind for kind in kinds if kind in ("reply", "done")] == ["reply", "done"]          # C7.2's, under the chat's tag
         assert kinds == ["later", "reply", "done", "open"]
+        assert [button["title"] for button in standing_card["buttons"]] == ["Later", "Reply", "Done for now", "Open"]
         john = by(d.ctx, chat_id, "john")
         assert john[-1]["text"] == "clio" and state_of(d, chat_id) == "open" and get_item(d.ctx.db, chat_id)["shape"] == "derived"
         assert (john[-1]["via"], get_item(d.ctx.db, chat_id)["blocking"]["value"]) == ("ha", False)
