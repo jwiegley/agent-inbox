@@ -189,10 +189,12 @@ public final class FleetModel {
         await loadDetailsOfChangedRows()
     }
 
-    /// A view that showed `what` has gone. What is held stays; it is read again only while another view is shown.
+    /// A view that showed `what` has gone. What is held stays; it is read again only while another view is shown. With
+    /// the last view of a detail its showing ends (`FleetDetailPace.hidden(_:)`).
     public func hide(_ what: FleetShown) {
         guard let count = shown[what] else { return }
         shown[what] = count > 1 ? count - 1 : nil
+        if count == 1 { detailPace.hidden(what) }
     }
 
     /// The Fleet view `view` has the rows of the sessions `ids` on screen, in screen order; `[]` when it has none, which

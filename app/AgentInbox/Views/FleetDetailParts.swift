@@ -102,8 +102,10 @@ struct AtEachTick<Content: View>: View {
 /// `Last response {time}` over a session's last response (§10.6), as its detail serves it, `detail`: through `MarkdownView`
 /// when hera says it is Markdown, else as sent; `Last response cut at 64 KB` under a text hera cut; and, while the read
 /// behind it is too old or the snapshot is (`FleetModel.lastResponseIsGrey`), `as of {time}` from that read, with the text
-/// in the secondary colour. A session that has said nothing reads `No last response`. The session's detail draws it, and
-/// the iPad's inspector for the session of the selected item (§11); the text is found by `identifier`, each screen's own.
+/// in the secondary colour. A session that hera read and that has said nothing reads `No last response`; one whose last
+/// response hera has not read yet shows nothing here (`SessionDetail.showsNoLastResponse`), and the model reads its
+/// detail again soon. The session's detail draws it, and the iPad's inspector for the session of the selected item
+/// (§11); the text is found by `identifier`, each screen's own.
 ///
 /// The text's view is made here, once for each detail read, and only its colour follows the ticks, so that a long
 /// response's Markdown is not read again each second.
@@ -145,7 +147,7 @@ struct LastResponseView: View {
                     }
                 }
             }
-        } else {
+        } else if detail.showsNoLastResponse {
             Text(verbatim: Lines.noLastResponse)
                 .font(.body)
                 .foregroundStyle(Theme.secondary)

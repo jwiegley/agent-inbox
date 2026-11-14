@@ -332,6 +332,97 @@ extension FleetDetailContractTests {
         #expect(count(fake, aresPath) == 3 && !m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
     }
 
+    /// F11 of the whole-branch review, ruled. hera serves `last_response` and `as_of` both null while it has not read
+    /// the session: a read still waiting or running after its 5 s, one that failed, a session never read. That is not
+    /// a session that has said nothing, which has an `as_of`: `No last response` is said of the second alone.
+    @Test func noLastResponseIsSaidOnlyOfASessionThatWasRead() async throws {
+        let (fake, m, _) = setup("fleet-words")
+        let read = "e0000008-1794100000", unread = "e0000006-1794100000", spoke = "e0000007-1794100000"
+        await m.loadSession(read); await m.loadSession(unread); await m.loadSession(spoke)
+        let empty = try #require(m.sessionDetails[read]), never = try #require(m.sessionDetails[unread])
+        #expect(empty.lastResponse == nil && empty.asOf != nil && empty.showsNoLastResponse && !empty.lastResponseNotRead)
+        #expect(never.lastResponse == nil && never.asOf == nil && !never.showsNoLastResponse && never.lastResponseNotRead)
+        #expect(never.doing == "agent: review the migration")
+        let said = try #require(m.sessionDetails[spoke])
+        #expect(said.lastResponse != nil && !said.showsNoLastResponse && !said.lastResponseNotRead)
+        #expect(count(fake, "/v1/sessions/\(unread)") == 1)
+    }
+
+    /// F11, the pace as ruled: a detail that came back with nothing read is due again 5 s after that reply, at most
+    /// three times in one showing, then at its 30 s; a showing that begins again has three more.
+    @Test func aDetailNotReadYetIsReadAgainFiveSecondsOnThreeTimes() async {
+        let (fake, m, clock) = setup()
+        let path = "/v1/sessions/\(FleetIDs.director)"
+        await m.show(.session(FleetIDs.director)); await m.show(.session(FleetIDs.ares))
+        #expect(count(fake, path) == 1 && m.sessionDetails[FleetIDs.director]?.lastResponseNotRead == true && m.detailLines.isEmpty)
+        clock.advance(4); await m.tick(now: clock.now); #expect(count(fake, path) == 1)
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, path) == 2)
+        clock.advance(5); await m.tick(now: clock.now); #expect(count(fake, path) == 3)
+        clock.advance(4); await m.tick(now: clock.now); #expect(count(fake, path) == 3)
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, path) == 4)
+        // Three early reads made: the next is 30 s after the last one began, and so on.
+        clock.advance(29); await m.tick(now: clock.now); #expect(count(fake, path) == 4)
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, path) == 5)
+        clock.advance(29); await m.tick(now: clock.now); #expect(count(fake, path) == 5)
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, path) == 6)
+        // A session whose last response was read keeps the 30 s throughout: three reads in those 75 s.
+        #expect(count(fake, aresPath) == 3 && m.sessionDetails[FleetIDs.ares]?.lastResponseNotRead == false)
+        // The view goes and comes back: a new showing, read as it opens and then early again.
+        m.hide(.session(FleetIDs.director)); await m.show(.session(FleetIDs.director)); #expect(count(fake, path) == 7)
+        clock.advance(5); await m.tick(now: clock.now); #expect(count(fake, path) == 8)
+    }
+
+    /// F11: hera reads no session of an unreachable host, so a detail that lacks its last response there is not asked
+    /// for early, by its row's word, and its reads at the 30 s use up none of its showing's three; and a clock set
+    /// back stops no early read.
+    @Test func aDetailNotReadOnAnUnreachableHostKeepsItsThirtySeconds() async {
+        let (fake, m, clock) = setup("fleet-words")
+        let far = "e000000c-1794100000", path = "/v1/sessions/\(far)"
+        await m.show(.session(far))
+        #expect(count(fake, path) == 1 && m.sessionDetails[far]?.lastResponseNotRead == true && m.session(far)?.status == .unreachable)
+        clock.advance(5); await m.tick(now: clock.now); #expect(count(fake, path) == 1)
+        clock.advance(24); await m.tick(now: clock.now); #expect(count(fake, path) == 1)
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, path) == 2)
+        clock.advance(30); await m.tick(now: clock.now); clock.advance(30); await m.tick(now: clock.now)
+        #expect(count(fake, path) == 4 && m.sessionDetails[far]?.lastResponseNotRead == true)
+        // Those reads at the 30 s were no early ones: once the row is no longer `unreachable`, the showing still has
+        // its three, the first of them the read its row's change brings.
+        let json = String(decoding: Fixtures.data("fleet-every-word"), as: UTF8.self)
+        let back = json.replacingOccurrences(of: #""status": "unreachable", "reason": {"code": "host_unreachable", "text": "clio unreachable since 12:14"}"#,
+                                             with: #""status": "idle", "reason": {"code": "at_prompt", "text": "at its prompt"}"#)
+        #expect(back != json)
+        fake.setFleet(back); clock.advance(1); await m.refresh(); #expect(count(fake, path) == 5 && m.session(far)?.status == .idle)
+        clock.advance(5); await m.tick(now: clock.now); #expect(count(fake, path) == 6)
+        clock.advance(5); await m.tick(now: clock.now); #expect(count(fake, path) == 7)
+        clock.advance(5); await m.tick(now: clock.now); #expect(count(fake, path) == 7)
+        let (other, n, nclock) = setup()
+        await n.show(.session(FleetIDs.director))
+        nclock.advance(-600); await n.tick(now: nclock.now)
+        #expect(count(other, "/v1/sessions/\(FleetIDs.director)") == 2)
+    }
+
+    /// F11: a reply with nothing read never takes away a last response already held, as after hera's said read dropped
+    /// its entry: the response, its said line and the time of its read stay, greyed by that read's age against the new
+    /// reply's `at`, under the row and the doing line the reply brought; and the detail is read again 5 s on.
+    @Test func aReplyWithNothingReadKeepsTheLastResponseAlreadyHeld() async throws {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares))
+        let held = try #require(m.sessionDetails[FleetIDs.ares]); #expect(held.lastResponse != nil && held.asOf == WireTime(date: clock.now))
+        let at = WireTime(date: clock.now + 181)
+        fake.script("GET", aresPath, status: 200, json: #"{"session": {"id": "0a1b2c3d-1794000000", "host": "hera", "title": "ares-pipeline", "tool": "claude", "group": "my-sessions", "positron": false, "role": null, "conductor": null, "status": "working", "reason": {"code": "turn_running", "text": "turn running"}, "as_of": "2026-11-07T22:20:01.000Z", "last_activity_at": "2026-11-07T22:08:10.000Z", "open_items": [], "chat_id": null}, "said": null, "said_at": null, "doing": "agent: plan", "last_response": null, "as_of": null, "at": "\#(at.string)"}"#)
+        #expect(!m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+        clock.advance(30); await m.tick(now: clock.now)
+        let kept = try #require(m.sessionDetails[FleetIDs.ares])
+        #expect(kept.lastResponse == held.lastResponse && kept.said == held.said && kept.saidAt == held.saidAt && kept.asOf == held.asOf)
+        #expect(kept.session.status == .working && kept.doing == "agent: plan" && kept.at == at && !kept.lastResponseNotRead)
+        #expect(m.lastResponseIsGrey(FleetIDs.ares, now: clock.now) && m.clock(now: clock.now)?.old == false)
+        // The reply itself read nothing, so the detail is due 5 s after it; the read that is served is fresh again.
+        clock.advance(4); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 2)
+        clock.advance(1); await m.tick(now: clock.now)
+        #expect(count(fake, aresPath) == 3 && m.sessionDetails[FleetIDs.ares]?.asOf == WireTime(date: clock.now))
+        #expect(!m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+    }
+
     /// A digest is `.loading` while it is on its way and a second tap meanwhile asks nothing; its reply is kept as the
     /// digest alone. A 429 leaves no entry and no line and holds the steward's own loads, though not John's next tap; a
     /// read with no answer leaves no entry and the offline line, which the digest that is read next takes away.

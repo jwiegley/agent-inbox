@@ -5,15 +5,50 @@ import Foundation
 // and its newest decisions), and a steward's DIGEST.md, which is read only when John asks for it.
 //
 // A detail is read when its view opens, again every 30 s while it is shown, and when a read of the snapshot changes the
-// session's row. Like the fleet they are held in memory only, and `FleetModel.forget()` drops them at every purge.
+// session's row; and a session's that came back with nothing read of its last response, 5 s after that reply, three
+// times in one showing. Like the fleet they are held in memory only, and `FleetModel.forget()` drops them at every purge.
 
-/// When each detail is read (C3.7): which reads are on their way, when each detail's last read began, and how long a 429
-/// asked it to wait.
+extension SessionDetail {
+    /// hera has not read the session's last response: `last_response` and `as_of` are both `null` (C3.7: `as_of` is
+    /// `null` "when none has been" made). So it is while the read hera began for this call still waits its turn or
+    /// runs after the call's 5 s, after a read that failed, and for a session never read, as on a host that was
+    /// unreachable all along. It says nothing of what the session said (F11 of the dashboard's whole-branch review).
+    public var lastResponseNotRead: Bool {
+        lastResponse == nil && asOf == nil
+    }
+
+    /// The detail reads `No last response` (C11.10): hera read the session and it has none. A session not read yet
+    /// (`lastResponseNotRead`) shows no such line, which would say of it what nobody has seen.
+    public var showsNoLastResponse: Bool {
+        lastResponse == nil && asOf != nil
+    }
+
+    /// This reply as the model keeps it over `held`, the detail it had of the session. A reply with nothing read
+    /// never takes away a last response already held, as when hera's said read dropped its entry and has not read
+    /// again yet: the held response stays, with its said line and the `as_of` of the read that brought them, so that
+    /// it greys by that read's age (`FleetGrey.readIsGrey`) against this reply's `at`; the row, the doing line and
+    /// `at` are this reply's. Any other reply is kept as it came.
+    func keeping(_ held: SessionDetail?) -> SessionDetail {
+        guard lastResponseNotRead, let held, held.lastResponse != nil else { return self }
+        return SessionDetail(
+            session: session, said: held.said, saidAt: held.saidAt, doing: doing, lastResponse: held.lastResponse,
+            asOf: held.asOf, at: at)
+    }
+}
+
+/// When each detail is read (C3.7): which reads are on their way, when each detail's last read began, how long a 429
+/// asked it to wait, and which came back with nothing read.
 ///
 /// It holds no session's or steward's words, only which details were asked for and when.
 struct FleetDetailPace: Sendable {
     /// How long after a read's start the same detail is read again while it is shown, in seconds.
     private static let again: TimeInterval = 30
+    /// How long after a reply with nothing read the same detail is read again, in seconds: hera's own call waits up to
+    /// 5 s on the read it began, so by then that read has most often ended.
+    private static let earlyAfter: TimeInterval = 5
+    /// How many such early reads one showing of a detail makes. The details share a budget of 30 reads a minute with
+    /// the inspector and the stewards' (C3.2), which a standing early read would spend.
+    private static let earlyMost = 3
 
     /// The details whose reads are on their way. `reset()` keeps them: a read begun before a purge is still on its way.
     private var onTheirWay: Set<FleetShown> = []
@@ -23,6 +58,11 @@ struct FleetDetailPace: Sendable {
     private var limited: [FleetShown: (at: Date, for: TimeInterval)] = [:]
     /// The sessions whose rows a snapshot read changed while their details' reads were on their way.
     private var rowsChanged: Set<FleetShown> = []
+    /// The device's clock when each detail's last reply came with nothing read of the session's last response
+    /// (`notRead(_:at:)`); no entry once another read of it has begun.
+    private var notRead: [FleetShown: Date] = [:]
+    /// How many reads of each detail began early after such a reply, in its showing (`hidden(_:)` ends one).
+    private var earlyReads: [FleetShown: Int] = [:]
 
     /// A read of `what` is on its way.
     func isOnItsWay(_ what: FleetShown) -> Bool {
@@ -33,10 +73,18 @@ struct FleetDetailPace: Sendable {
     /// its last read began, or the device's clock was set back behind that; and while a 429 that named a wait holds it,
     /// whose read was not served: it is then read as soon as `begin(_:at:)` lets it, when that wait ends, and not 30 s
     /// after the refused read began.
-    func isDue(_ what: FleetShown, at now: Date) -> Bool {
+    ///
+    /// And early, while `mayBeEarly`: 5 s after a reply that came with nothing read (`notRead(_:at:)`), or with the
+    /// clock set back behind that reply, until three reads of this showing have begun early; after them the detail
+    /// keeps its 30 s. `mayBeEarly` is the caller's word that hera can read the session now
+    /// (`FleetModel.mayBeReadEarly`).
+    func isDue(_ what: FleetShown, at now: Date, mayBeEarly: Bool = false) -> Bool {
         guard let began = began[what], limited[what] == nil else { return true }
         let since = now.timeIntervalSince(began)
-        return since < 0 || since >= Self.again
+        if since < 0 || since >= Self.again { return true }
+        guard mayBeEarly, let replied = notRead[what], earlyReads[what, default: 0] < Self.earlyMost else { return false }
+        let waited = now.timeIntervalSince(replied)
+        return waited < 0 || waited >= Self.earlyAfter
     }
 
     /// Whether a read of `what` may begin at `now`, which it then does: none while one of it is on its way, and none
@@ -44,12 +92,19 @@ struct FleetDetailPace: Sendable {
     ///
     /// A device clock set back stops nothing: a wait holds only while `now` is at or after the 429's time and less than
     /// its seconds after it.
+    ///
+    /// A read that begins after a reply with nothing read, and before the 30 s since the read that brought it, is one
+    /// of its showing's early reads, whoever asked for it: the tick, a view that opened or a row that changed.
     mutating func begin(_ what: FleetShown, at now: Date) -> Bool {
         guard !onTheirWay.contains(what) else { return false }
         if let limited = limited[what] {
             let waited = now.timeIntervalSince(limited.at)
             if waited >= 0 && waited < limited.for { return false }
         }
+        if notRead[what] != nil, let before = began[what], now.timeIntervalSince(before) < Self.again {
+            earlyReads[what, default: 0] += 1
+        }
+        notRead[what] = nil
         onTheirWay.insert(what)
         began[what] = now
         limited[what] = nil
@@ -81,12 +136,26 @@ struct FleetDetailPace: Sendable {
         limited[what] = (now, seconds)
     }
 
-    /// Forgets every read's time, every wait and every changed row, so that each shown detail is read at the next tick.
-    /// The reads on their way stay on their way.
+    /// The reply to the read of `what` came at `now` with nothing read of the session's last response
+    /// (`SessionDetail.lastResponseNotRead`): the detail is due again early (`isDue(_:at:mayBeEarly:)`).
+    mutating func notRead(_ what: FleetShown, at now: Date) {
+        notRead[what] = now
+    }
+
+    /// The last view that showed `what` has gone: its showing has ended, and the next one has its own early reads.
+    mutating func hidden(_ what: FleetShown) {
+        notRead[what] = nil
+        earlyReads[what] = nil
+    }
+
+    /// Forgets every read's time, every wait, every changed row and every reply with nothing read, so that each shown
+    /// detail is read at the next tick. The reads on their way stay on their way, and the early reads each showing
+    /// has made stay counted: a purge begins no new showing.
     mutating func reset() {
         began = [:]
         limited = [:]
         rowsChanged = []
+        notRead = [:]
     }
 }
 
@@ -114,8 +183,15 @@ extension FleetModel {
     ///
     /// When a read of the snapshot changed the session's row while this read was on its way, what it brought may be the
     /// row as it was: the detail is then read once more, if it is still not as its row is.
+    ///
+    /// A reply with nothing read of the session's last response (`SessionDetail.lastResponseNotRead`) takes away no
+    /// last response already held (`SessionDetail.keeping(_:)`), and makes the detail due again 5 s on, three times in
+    /// one showing (`FleetDetailPace`), while hera can read the session (`mayBeReadEarly(_:)`).
     public func loadSession(_ id: String) async {
-        let rowChanged = await load(.session(id), .session(id: id)) { sessionDetails[id] = $0 }
+        let rowChanged = await load(.session(id), .session(id: id)) { reply in
+            sessionDetails[id] = reply.keeping(sessionDetails[id])
+            if reply.lastResponseNotRead { detailPace.notRead(.session(id), at: now()) }
+        }
         if rowChanged, rowDiffersFromDetail(id) {
             await loadSession(id)
         }
@@ -226,13 +302,22 @@ extension FleetModel {
     }
 
     /// The clock moved to `now`: each detail that is shown is read again once 30 s have passed since its last read began,
-    /// and at once when it has not been read since the last `forget()`; only while the snapshot serves the sessions, since
+    /// at once when it has not been read since the last `forget()`, and 5 s after a reply that came with nothing read
+    /// while hera can read the session (`FleetDetailPace.isDue`); only while the snapshot serves the sessions, since
     /// an older gateway has no details (C3.7).
     func loadDueDetails(now: Date) async {
         guard servesSessions else { return }
-        for what in shownDetails where isShown(what) && detailPace.isDue(what, at: now) {
+        for what in shownDetails where isShown(what) && detailPace.isDue(what, at: now, mayBeEarly: mayBeReadEarly(what)) {
             await loadDetail(of: what)
         }
+    }
+
+    /// Whether hera can read now what the detail `what` came back without: a session's, while its row, the snapshot's
+    /// or else the detail's own, is not `unreachable`. hera reads no session of an unreachable host (C3.7), so asking
+    /// early for one would spend the details' budget on the same answer.
+    private func mayBeReadEarly(_ what: FleetShown) -> Bool {
+        guard case .session(let id) = what, let row = session(id) ?? sessionDetails[id]?.session else { return false }
+        return row.status != .unreachable
     }
 
     /// After a read of the snapshot: each shown session whose row is no longer its detail's `session` in anything but its

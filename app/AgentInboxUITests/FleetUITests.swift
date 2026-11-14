@@ -85,6 +85,20 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Last response 14:11"].waitForExistence(timeout: 60))
     }
 
+    /// F11 of the dashboard's whole-branch review: `No last response` is said of a session hera read and found to have
+    /// said nothing, and not of one whose last response it has not read yet, which shows no such line. In the fleet of
+    /// every word w-working is the second, with its doing line from its row, and w-ops the first.
+    func testNoLastResponseIsSaidOnlyOfASessionThatWasRead() {
+        launch("fleet-words")
+        let working = element("fleet-session-e0000006-1794100000"); reach(working); working.tap()
+        XCTAssertTrue(app.staticTexts["session-doing"].waitForExistence(timeout: 60))   // its detail has been read
+        XCTAssertEqual(app.staticTexts["session-doing"].label, "agent: review the migration")
+        XCTAssertFalse(app.staticTexts["No last response"].exists)
+        app.backOnTheStack()
+        let ops = element("fleet-session-e0000008-1794100000"); reach(ops); ops.tap()
+        XCTAssertTrue(app.staticTexts["No last response"].waitForExistence(timeout: 60))
+    }
+
     /// §10.7: three taps from the Inbox reach a chat with any session: Fleet, the session, Chat. The session's doing line,
     /// which its row below the first screen is never asked for here, shows on its detail.
     func testThreeTapsReachAChatWithASession() {

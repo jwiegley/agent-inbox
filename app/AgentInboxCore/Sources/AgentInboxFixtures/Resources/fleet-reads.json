@@ -43,6 +43,12 @@
       "last_response": null,
       "as_of": null
     },
+    "e0000008-1794100000": {
+      "said": null,
+      "said_at": null,
+      "doing": null,
+      "last_response": null
+    },
     "e0000007-1794100000": {
       "said": "Waiting for mail.",
       "said_at": "2026-11-07T22:12:00.000Z",
