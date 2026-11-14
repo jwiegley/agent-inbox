@@ -143,8 +143,8 @@ def test_h1_the_secret(tmp_path):
                 reply = await tap(c, button, headers=headers)
                 assert (reply.status, (await reply.json())["notified"], (await reply.json())["error"]["code"]) == (
                     401, False, "ha_secret")
-            twice = await c.post("/v1/ha/answer", data=b"{}", headers=[(SECRET_HEADER, HA_SECRET), (SECRET_HEADER, HA_SECRET)])
-            assert twice.status == 401
+            twice = c.post("/v1/ha/answer", data=b"{}", headers=[(SECRET_HEADER, HA_SECRET), (SECRET_HEADER, HA_SECRET)])
+            assert await code_of(twice) == (401, "ha_secret", False)        # the right secret, sent twice, is none
     run(go())
     assert ctx.db.execute("SELECT COUNT(*) FROM audit WHERE op = 'ha-answer'").fetchone()[0] == 0   # logged, not audited
     assert get_item(ctx.db, "pipe:ha-refused:1")["ask"] == "Notification answer refused: secret"
@@ -189,6 +189,7 @@ def test_h2_the_source_and_the_body_and_h3_the_user_in_that_order(tmp_path):
             for bad in ({"v": 2}, {"action": 7}, {"reply_text": 7}, {"action_data": []}, {"source_device_id": 1}):
                 assert await code_of(tap(c, button, user_id="stranger", **bad)) == (400, "malformed", False)
             assert await code_of(raw(c, b"[]")) == (400, "malformed", False)
+            assert await code_of(raw(c, b"\xff not json")) == (400, "malformed", False)   # bytes that are no JSON
             assert await code_of(raw(c, json.dumps({"v": 1, "action": button}).encode())) == (400, "malformed", False)
             assert await code_of(tap(c, button, action_data=None, user_id="stranger")) == (403, "ha_user", False)
             assert await code_of(tap(c, button, user_id=None)) == (403, "ha_user", False)
@@ -201,7 +202,7 @@ def test_h2_the_source_and_the_body_and_h3_the_user_in_that_order(tmp_path):
                                                           "nonce_sha256": None, "ha_user_id": None, "via": None,
                                                           "verdict": "ha_source"}
     assert [v["ha_user_id"] for v in verdicts[-2:]] == ["stranger", None]
-    assert len(verdicts) == 10 and ctx.switches.breaker()["tripped"] is False   # one `ha_source`: no trip
+    assert len(verdicts) == 11 and ctx.switches.breaker()["tripped"] is False   # one `ha_source`: no trip
 
 
 def test_the_bodys_shape_takes_one_as_an_integer_and_keeps_no_text_of_a_user_id(tmp_path):

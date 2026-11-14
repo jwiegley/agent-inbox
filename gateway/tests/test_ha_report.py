@@ -288,6 +288,22 @@ def test_an_invalid_call_is_logged_by_the_names_of_its_fields_and_no_text(tmp_pa
     assert notification(ctx.db, tag) is None                                # no row is made for a tag that has none
 
 
+def test_a_detail_with_a_lone_surrogate_is_taken_and_logged_by_its_size(tmp_path, caplog):
+    # JSON's escapes can carry half of a surrogate pair, which plain UTF-8 cannot encode: the report is taken all the
+    # same, 200, and its detail logged by its length and the SHA-256 of its bytes with the surrogate kept.
+    ctx, posts = ha_ctx(tmp_path)
+    detail = "sent \ud800 half"
+    size = {"len": len(detail.encode("utf-8", "surrogatepass")),
+            "sha256": hashlib.sha256(detail.encode("utf-8", "surrogatepass")).hexdigest()}
+    with caplog.at_level("INFO", logger="agent_inbox"):
+        for kind in ("notify_failed", "rate_limited", "invalid_call"):
+            reported(ctx, kind, detail)
+    assert lines(caplog, "ha.report") == [{"event": "ha.report", "kind": kind, "tag": None, "detail": size}
+                                          for kind in ("notify_failed", "rate_limited")]
+    assert lines(caplog, "ha.invalid_call") == [{"event": "ha.invalid_call", "tag": None, "detail": size}]
+    assert [r["kind"] for r in ha_reports(ctx)] == ["notify_failed", "rate_limited", "invalid_call"]
+
+
 @pytest.mark.parametrize("kind, detail, raised", [
     ("rate_limited", "Rate limit exceeded sending notification to iPhone", "ha-limit"),
     ("rate_limited", "RATE LIMIT hit", "ha-limit"), ("rate_limited", "Timeout sending to device", "ha-down"),

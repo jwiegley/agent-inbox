@@ -7,11 +7,12 @@ acceptance, the item `sending` at once with the receipt `accepted`; and its task
 types it to its steward. And the tap of Reply (C7.3's `reply`): a message's checks, John's message in the chat,
 `sending` at once, and its task, by the chat's route. Each test stands on `ha_ctx`, with time the context's clock."""
 import asyncio
+import dataclasses
 import json
 
 import pytest
 
-from agent_inbox import limits, server
+from agent_inbox import copycaps, limits, server
 from agent_inbox.api import chats, ha, writes
 from agent_inbox.api.app import build_app
 from agent_inbox.audit import CALLING, append_audit, audit_body
@@ -35,7 +36,7 @@ from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
 from tests.fakes import FakeSources
 from tests.helpers import (ARES, NIX, blocking_chat, client_for, fake_runner, ha_answer_row, ha_ctx, ha_due,
-                           ha_reply_row, ha_step, poll, router_row, run, until)
+                           ha_reply_row, ha_step, poll, router_row, run, set_capabilities, until)
 from tests.test_conductor_route import IDENTITY, answering
 from tests.test_ha_intake import code_of, ha_answers, tap
 from tests.test_router_executor import r1, recording
@@ -812,6 +813,47 @@ def test_an_item_that_changes_while_the_evidence_is_read_is_refused(tmp_path):
     assert [r["verdict"] for r in ha_answers(ctx)] == ["item_changed"]
 
 
+def test_an_answer_to_an_item_that_no_executor_carries_is_not_answerable(tmp_path):
+    # a poll of an owner with no executor, as a pass's page would be: the card's checks pass, and nothing can carry it
+    ctx, posts = carded(tmp_path)
+    launched = launcher(ctx)
+    item, body = card(ctx, item_id="page:0000000000a2")
+    iphone = ctx.cfg.ha.iphone
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, press(body, "1"))) == (422, "not_answerable", True)
+            await ctx.notifier.step()
+    run(go())
+    assert [(p["tag"], p["body"], p["buttons"]) for p in posts[1:]] == [(item["tag"], "Not sent", [])]
+    left = get_item(ctx.db, item["id"])
+    assert launched == [] and (left["state"], left["answer"]) == ("open", None)
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
+    assert iphone not in ctx.switches._typed                                # refused before the rate: no token spent
+    assert [(r["verdict"], r["answer_id"]) for r in ha_answers(ctx)] == [("not_answerable", None)]
+
+
+def test_an_item_that_is_gone_once_the_evidence_is_read_is_not_found(tmp_path):
+    ctx, posts = carded(tmp_path, env="prod")
+    item, body = asked(ctx)
+    read = ctx.sources.stewards
+
+    async def vanishing():                                                  # the item goes while its files are read
+        files = await read()
+        with txn(ctx.db):
+            ctx.db.execute("DELETE FROM items WHERE id = ?", (item["id"],))
+        return files
+
+    ctx.sources.stewards = vanishing
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, press(body, "A"))) == (404, "not_found", True)
+            await ctx.notifier.step()
+    run(go())
+    assert ctx.calls == [] and ha._DISPATCHES == set()                      # nothing is typed, and no task made
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
+    assert [(r["verdict"], r["answer_id"]) for r in ha_answers(ctx)] == [("not_found", None)]
+
+
 # Beyond the brief: an answer whose item left `sending` before its task began, and one whose executor fails.
 
 def test_an_answer_whose_item_closed_before_its_task_began_is_sent_nothing_and_says_not_sent(tmp_path):
@@ -1067,6 +1109,37 @@ def _done_held(ctx):
     (_host_down, (503, "host_unreachable"), "Not sent"), (_rate_spent, (429, "device_rate"), "Not sent")])
 def test_each_refusal_of_a_replys_checks_is_notified_true_with_its_line(tmp_path, fault, refusal, line):
     not_sent(tmp_path, ARES, REPLY, refusal, fault, line)
+
+
+def _no_r2(ctx):
+    set_capabilities(ctx, dataclasses.replace(copycaps.of(ctx.db), r2=False))
+
+
+def _session_gone(ctx):
+    """The chat's session gone from the catalog, and its chat with no text path, as a chat made without its session
+    is (`shape.chats.chat_route`): nothing of what its card shows moves."""
+    del ctx.catalog._local[ARES]
+    rewritten(ctx, get_item(ctx.db, f"chat:{ARES}"), chat={**get_item(ctx.db, f"chat:{ARES}")["chat"], "route": "pane"})
+
+
+@pytest.mark.parametrize("route, binding, fault", [("discussion", DISC, _no_r2), ("conductor", None, _session_gone)])
+def test_a_reply_to_a_chat_with_no_text_path_needs_the_pane(tmp_path, route, binding, fault):
+    # C7.3's `reply`: `needs_pane` for a discussion's chat while the approved copy lacks R2, and for a `pane` route
+    ctx, posts, chat, buttons = chat_card(tmp_path, route=route, binding=binding)
+    submitted = submitting(ctx)
+    fault(ctx)
+    assert get_item(ctx.db, chat["id"])["display_digest"] == chat["display_digest"]   # the card still shows the chat
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, buttons["reply"]["id"], reply_text=REPLY)) == (422, "needs_pane", True)
+            await ctx.notifier.step()
+    run(go())
+    assert [(p["tag"], p["body"], p["buttons"]) for p in posts[1:]] == [(chat["tag"], "Not sent", [])]
+    assert submitted == [] and ha._DISPATCHES == set()
+    assert get_messages(ctx.db, chat["id"], None, 10)[0] == []
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
+    assert ctx.cfg.ha.iphone not in ctx.switches._typed                     # a refused reply spends no token
+    assert [(r["verdict"], r["answer_id"], r["choice"]) for r in ha_answers(ctx)] == [("needs_pane", None, "reply")]
 
 
 def test_a_reply_nonce_for_an_item_that_is_no_chat_is_not_found(tmp_path):
