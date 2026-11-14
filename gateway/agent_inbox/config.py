@@ -186,16 +186,21 @@ def _setting(raw: dict, key: str, kind: type, default):
     return value
 
 
-def _unicast_ipv4(raw: dict, key: str) -> str:
+def _unicast_ipv4(raw: dict, key: str, *, said: bool = True) -> str:
+    """The unicast IPv4 address that `key` holds. A refusal says the value written unless `said` is false, as it is
+    for `ha_host`: at setup the notifier's values are pasted side by side, and what stands in the host's place may
+    be Home Assistant's secret or the webhook's address, which no line on stderr or in a log may hold (the
+    whole-branch review's triage, ruled must-fix)."""
     if key not in raw:
         raise ValueError(f"gateway.toml: {key} is required")
     value = _setting(raw, key, str, None)
+    written = f", not {value!r}" if said else ""
     try:
         address = ipaddress.IPv4Address(value)
     except ValueError:
-        raise ValueError(f"gateway.toml: {key} must be an IPv4 address, not {value!r}") from None
+        raise ValueError(f"gateway.toml: {key} must be an IPv4 address{written}") from None
     if address.is_unspecified or address.is_multicast:
-        raise ValueError(f"gateway.toml: {key} must be a unicast address, not {value!r}")
+        raise ValueError(f"gateway.toml: {key} must be a unicast address{written}")
     return str(address)
 
 
@@ -214,7 +219,7 @@ def _ha_config(raw: dict) -> HaConfig | None:
     for key in HA_KEYS:
         if key not in raw:
             raise ValueError(f"gateway.toml: {key} is required with the other ha_ keys")
-    host = _unicast_ipv4(raw, "ha_host")
+    host = _unicast_ipv4(raw, "ha_host", said=False)
     secret_sha256 = _sha256_hex(raw, "ha_secret_sha256")
     user_id = _setting(raw, "ha_user_id", str, None)
     if not _HA_USER_ID.fullmatch(user_id):  # the value is never said: what is out of form may be anything

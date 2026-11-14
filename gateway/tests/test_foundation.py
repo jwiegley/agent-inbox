@@ -737,14 +737,31 @@ def test_a_value_out_of_form_is_refused_by_its_keys_name(tmp_path, key, value):
             cfg_of(tmp_path, BASE + "\n".join(lines) + "\n", env)
 
 
+# The last three are `ha_host`'s (the whole-branch review's triage, ruled must-fix): at setup John pastes five values
+# side by side, and the secret or the webhook's address pasted as the host must not be said on stderr, nor in the log
+# that launchd keeps of every restart. Each value here is made up.
 @pytest.mark.parametrize("key, value", [("ha_secret_sha256", "f" * 63 + "G"), ("ha_user_id", "not a user id"),
-                                        ("ha_webhook_pin", "e" * 63 + "G")],
-                         ids=["the secret's hash", "the user id", "the pin"])
+                                        ("ha_webhook_pin", "e" * 63 + "G"),
+                                        ("ha_host", "Zm9yLXRoZS10ZXN0LW9ubHktbm8tc2VjcmV0"),
+                                        ("ha_host", "https://192.168.1.20:8123/api/webhook/" + "k" * 32),
+                                        ("ha_host", "224.0.0.251")],
+                         ids=["the secret's hash", "the user id", "the pin", "a secret as the host",
+                              "the webhook's address as the host", "a multicast host"])
 def test_a_refusal_never_says_the_value_of_a_hash_or_of_the_user_id(tmp_path, key, value):
     lines = [line for line in FIVE.splitlines() if not line.startswith(key + " ")] + [f'{key} = "{value}"']
     with pytest.raises(ValueError) as refused:
         cfg_of(tmp_path, BASE + "\n".join(lines) + "\n")
-    assert value not in str(refused.value)
+    said = str(refused.value)
+    assert said.startswith(f"gateway.toml: {key} must be ") and value not in said and value[:8] not in said
+    assert value[:8] not in "".join(traceback.format_exception(refused.value))        # nor in a traceback's chain
+
+
+def test_the_gateways_own_addresses_are_still_said_in_their_refusals(tmp_path):
+    # `lan` and `wg` are hera's own addresses and no secret's neighbours: their refusals say what was written.
+    with pytest.raises(ValueError, match=r"gateway\.toml: lan must be an IPv4 address, not 'hera\.local'"):
+        cfg_of(tmp_path, 'lan = "hera.local"\nwg = "10.6.0.1"\n')
+    with pytest.raises(ValueError, match=r"gateway\.toml: wg must be a unicast address, not '0\.0\.0\.0'"):
+        cfg_of(tmp_path, 'lan = "127.0.0.1"\nwg = "0.0.0.0"\n')
 
 
 def test_the_webhooks_form():
