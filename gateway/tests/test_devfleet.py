@@ -462,7 +462,8 @@ def test_the_steward_s_files_are_read_by_the_gateway_s_readers_and_its_last_resp
     cfg = dev(tmp_path); fleet.write_fleet(cfg)
     steward = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
     assert steward.dir == tmp_path / "fleet/conductor/dev-steward"
-    assert ready(steward.state) and steward.state.text_version == 1 and steward.channel == "dev-fleet"
+    # amended for phase 2D, Task 4: the fixture steward has read S1, the text's version 2 (C8.11)
+    assert ready(steward.state) and steward.state.text_version == 2 and steward.channel == "dev-fleet"
     # amended for Task 12a of the dashboard plan: two seeded decisions, and an output is its content and its time
     assert steward.status is not None and [d.n for d in steward.decisions] == [1, 2]
     (row,) = steward.ledger.questions
@@ -1637,8 +1638,13 @@ def test_the_discord_tripwire_trips_on_a_published_question_a_queued_post_and_a_
 # and one quiet and paused; the stall of dev-stalled; and the limit job and the progress entry seeded into state.json.
 # None of these needs tmux.
 
+from agent_inbox.devfleet import fixture_steward
 from agent_inbox.devfleet.fixture_steward import respond
+from agent_inbox.engine import Engine
 from agent_inbox.readers.catalog import Background, parse_time
+from agent_inbox.readers.questionrecords import failure
+from agent_inbox.store import get_item
+from tests.fakes import FakeSources
 from agent_inbox.readers.stewards import Member, read_digest, stale
 from agent_inbox.shape.fleet import Around, doing_line, word_of
 from tests.helpers import dev_state
@@ -1768,9 +1774,12 @@ def test_the_two_stewards_files_read_as_one_live_and_one_stale_and_paused(tmp_pa
 def test_the_stewards_files_are_stamped_from_the_fleet_s_writing(tmp_path):
     now = 1794090010.0  # 2026-11-07T22:20:10Z
     live, quiet = fleet._steward_files(now), fleet._quiet_steward_files(now)
+    # amended for phase 2D, Task 4: both lines are stamped the topic's first second, `topic_since`, so that they stay
+    # the topic's own beside the record (C8.5, C8.11); and a file's directory is made before the file (`questions/`)
     assert live["DECISIONS.md"] == (
-        "D-1 20261107T202010Z - - adopt the fixture fleet's lock file | by: dev-worker, asserted | post: - | mail: -\n"
-        "D-2 20261107T212010Z - - keep the pins weekly | by: steward default | post: - | mail: -\n")
+        "D-1 20261107T222010Z - - adopt the fixture fleet's lock file | by: dev-worker, asserted | post: - | mail: -\n"
+        "D-2 20261107T222010Z - - keep the pins weekly | by: steward default | post: - | mail: -\n")
+    assert json.loads(live["steward-state.json"]) == {"next_q": 2, "text_version": 2, "topic_since": "20261107T222010Z"}
     heading, blank, *lines = live["DIGEST.md"].splitlines()
     assert heading.startswith("# ") and blank == "" and len(lines) == 3 and all(lines)  # a heading and three lines
     assert sorted(quiet) == ["CLAUDE.md", "DECISIONS.md", "LEDGER.md", "STATUS", "TOPIC.md", "steward-state.json"]
@@ -1782,6 +1791,7 @@ def test_the_stewards_files_are_stamped_from_the_fleet_s_writing(tmp_path):
     for name, files in (("dev-steward", live), ("dev-quiet-steward", quiet)):
         (tmp_path / name).mkdir()
         for file, text in files.items():
+            (tmp_path / name / file).parent.mkdir(exist_ok=True)
             (tmp_path / name / file).write_text(text)
     read = StewardReader(tmp_path).scan()
     quiet_read = read["dev-quiet-steward"]
@@ -1789,7 +1799,7 @@ def test_the_stewards_files_are_stamped_from_the_fleet_s_writing(tmp_path):
     assert quiet_read.status.stamp == now - 3 * 3600 and quiet_read.status.last_post == now - 3 * 3600
     assert (quiet_read.ledger.items, quiet_read.ledger.questions, quiet_read.decisions) == ((), (), ())
     assert quiet_read.purpose and len(quiet_read.members) == 1
-    assert [d.at for d in read["dev-steward"].decisions] == [now - 7200, now - 3600]
+    assert [d.at for d in read["dev-steward"].decisions] == [now, now] == [read["dev-steward"].state.topic_since] * 2
     assert [(d.q_id, d.letter, d.option) for d in read["dev-steward"].decisions] == [
         (None, None, "adopt the fixture fleet's lock file"), (None, None, "keep the pins weekly")]
 
@@ -1859,6 +1869,7 @@ def test_the_fixture_stewards_decision_takes_the_next_number(tmp_path):
         """The fixture steward's files as `fleet._steward_files` lays them out, `other` over them."""
         d = tmp_path / name; d.mkdir()
         for file, text in {**fleet._steward_files(now), **other}.items():
+            (d / file).parent.mkdir(exist_ok=True)  # amended for phase 2D, Task 4: `questions/dev-1.json`
             (d / file).write_text(text)
         return d
     def last_decision(d):
@@ -1882,6 +1893,69 @@ def test_the_fixture_stewards_decision_takes_the_next_number(tmp_path):
     assert respond(other, "digest", now) == "Digest: one item, dev-pin, waits on dev-1."
     assert respond(other, "dev-1 A", now) == "applied dev-1 A at 22:20Z" and last_decision(other).startswith("D-8 ")
     assert respond(other, "dev-1 A", now) == "closed dev-1 D-8, nothing applied"
+
+
+# Phase 2D, Task 4: the fixture steward has read S1 (C4.6's "A record."; C8.11). Its files hold dev-1's record, at
+# text version 2 in a topic that began at the fleet's making, and it closes the record with dev-1's decision line.
+
+def test_the_fixture_steward_keeps_a_valid_record_of_dev_1(tmp_path):
+    cfg = dev_state(tmp_path)
+    steward = stewards_dir(cfg) / "dev-steward"
+    raw = (steward / "questions" / "dev-1.json").read_bytes()
+    assert failure(raw, "dev-1", "conductor-dev-steward") is None
+    record, state = json.loads(raw), json.loads((steward / "steward-state.json").read_text())
+    assert (record["line"], record["recommended"], record["blocks"], record["time_sensitive"]) == (panes.STEWARD_LINE, "A", ["dev-pin"], False)
+    assert all(option["consequence"] for option in record["options"])
+    assert state["text_version"] == 2 and record["opened"] == state["topic_since"]
+    assert "Text version: 2" in (steward / "CLAUDE.md").read_text()
+    assert not (stewards_dir(cfg) / "dev-quiet-steward" / "questions").exists()
+    read = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
+    assert list(read.records) == ["dev-1"]
+    assert [decision.n for decision in read.decisions] == [1, 2]      # stamped the topic's first second: still the topic's own
+    # beyond the brief: the directory is made as the steward's own is, and the record written as its other files are
+    assert (steward / "questions").stat().st_mode & 0o777 == 0o700
+    assert (steward / "questions" / "dev-1.json").stat().st_mode & 0o777 == 0o600
+
+@pytest.mark.parametrize("typed, how, letter, line", [
+    ("dev-1 A", "john", "A", "dev-1 A pin 24.11 | by: " + fixture_steward.JOHN),
+    ("dev-1 drop", "drop", None, "dev-1 drop hold | by: " + fixture_steward.JOHN)])
+def test_the_fixture_steward_closes_its_record_with_its_decision_line(tmp_path, typed, how, letter, line):
+    cfg = dev_state(tmp_path)
+    steward = stewards_dir(cfg) / "dev-steward"
+    now = time.time()                                       # after the topic began, at the fleet's making
+    fixture_steward.respond(steward, typed, now)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    assert (steward / "DECISIONS.md").read_text().splitlines()[-1] == f"D-3 {stamp} {line} | post: - | mail: -"
+    raw = (steward / "questions" / "dev-1.json").read_bytes()
+    record = json.loads(raw)
+    assert failure(raw, "dev-1", "conductor-dev-steward") is None
+    assert (record["state"], record["closed"]) == ("closed", {"at": stamp, "how": how, "letter": letter, "decision": "D-3"})
+    assert not (steward / "questions" / ".dev-1.json.tmp").exists()
+    # beyond the brief: nothing else of the record moves, and the gateway's own reader takes it as closed
+    opened = json.loads(fleet._steward_files(0)["questions/dev-1.json"])
+    assert {key: record[key] for key in record if key not in ("opened", "state", "closed")} == {
+        key: opened[key] for key in opened if key not in ("opened", "state", "closed")}
+    read = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
+    assert not read.records["dev-1"].open and read.decisions[-1].n == 3
+
+def test_the_gateway_fills_dev_1_from_its_record_and_a_dropped_dev_1_leaves_by_its_line(tmp_path):
+    # beyond the brief's tests, its Step 3 on the drop: no tmux and no stand-in, the engine over the fleet's files
+    cfg = dev_state(tmp_path); steward = stewards_dir(cfg) / "dev-steward"; reader = StewardReader(stewards_dir(cfg))
+    ctx = make_ctx(tmp_path / "state")                      # the gateway's own store, in a directory beside the fleet's
+    listed_now = [parse_session(row, "hera", None) for row in fleet_doc(cfg)["sessions"]]    # the steward's among them
+    sources = FakeSources(now=time.time(), stewards=reader.scan(), sessions={session.id: session for session in listed_now})
+    engine = Engine(ctx, sources); run(engine.tick())
+    item = get_item(ctx.db, "stq:dev-steward:dev-1")
+    assert (item["asker"]["session_id"], item["positron"]) == (STEWARD_ID, False)
+    assert [(o["label"], o["description"], o["recommended"]) for o in item["options"]] == [
+        ("pin 24.11", "the fixture lock stays on 24.11", True), ("follow unstable", "the fixture lock moves every week", False)]
+    assert (item["state"], item["blocking"]) == ("open", {"value": True, "how": "steward-record", "blocks": 1})
+    assert (item["time_sensitive"], item["deadline"], item["default"]) == ({"value": False, "how": None}, None, None)
+    respond(steward, "dev-1 drop", sources.now + 5)
+    sources.now, sources.steward_files = sources.now + 10, reader.scan()
+    run(engine.tick())
+    item = get_item(ctx.db, "stq:dev-steward:dev-1")
+    assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == ("resolved_elsewhere", "dropped", "Dropped: hold applies")
 
 
 # Task 12b of the dashboard plan: agent-deck's stand-in answers for the whole fleet (C4.6): the remote's calls, each

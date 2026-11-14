@@ -11,8 +11,9 @@ fleet.json` (C4.6): hera's rows, the pane fixtures' (FLEET) and then the listed 
 and dev-ops's; and `mail`, the topics and the pause that agent-mail's stand-in (`devbin/agent-mail`, `fake_mail`)
 answers from (MAIL). It writes each pane fixture's transcript, which the copy's transcript reader finds by the row's
 `transcript_path`, a listed session having none; and the two stewards' files under `<state>/fleet/conductor/`, where
-the development gateway reads its stewards (`sources.stewards_dir`): dev-steward's, with its question, its digest and
-two decisions, and dev-quiet-steward's, whose STATUS is hours old and whose state says it is paused. `up` writes it
+the development gateway reads its stewards (`sources.stewards_dir`): dev-steward's, with its question, that question's
+record under `questions/` (C8.11), its digest and two decisions, and dev-quiet-steward's, whose STATUS is hours old and
+whose state says it is paused. `up` writes it
 while none of the fleet's sessions runs, starts the fleet's tmux server with a session for each pane fixture, running
 its pane program (`panes`), waits until each pane it started has drawn, then makes the director's two stores with the
 approved copy's own `connect()` (the launcher's `init-stores`), writes an empty `state.json` where there is none, and,
@@ -208,9 +209,9 @@ def write_fleet(cfg: Config) -> None:
     server, so that fleet.json is never there without it, and the director directory the stores go in; then
     `<state>/fleet/live` (`talkback.LIVE`), emptied of a past fleet's live state, so that each session reads its row's
     own again, and a past fleet's `panes.MANGLE_DRAFTS` removed; then each pane fixture's transcript, the two
-    stewards' files, and fleet.json (C4.6), its `mail` MAIL with the stamp of this writing as each channel's last
-    post that has one. Of a listed session nothing is written but its row and its output: no transcript and no live
-    state."""
+    stewards' files, each directory that holds one made as the steward's own is (dev-steward's `questions/`), and
+    fleet.json (C4.6), its `mail` MAIL with the stamp of this writing as each channel's last post that has one. Of a
+    listed session nothing is written but its row and its output: no transcript and no live state."""
     _development(cfg)
     ensure_state_dir(cfg)
     now = time.time()
@@ -218,7 +219,10 @@ def write_fleet(cfg: Config) -> None:
     # the default mode
     stewards = {STEWARD: _steward_files(now), QUIET: _quiet_steward_files(now)}
     for directory in (cfg.tmux_tmpdir, cfg.state_dir / "fleet", data_dir(cfg), _transcripts(cfg), stewards_dir(cfg),
-                      *(stewards_dir(cfg) / name for name in stewards), cfg.state_dir / talkback.LIVE):
+                      *(stewards_dir(cfg) / name for name in stewards),
+                      *((stewards_dir(cfg) / name / file).parent for name, files in stewards.items() for file in files
+                        if "/" in file),
+                      cfg.state_dir / talkback.LIVE):
         directory.mkdir(mode=0o700, exist_ok=True)
         directory.chmod(0o700)
     for live in (cfg.state_dir / talkback.LIVE).glob("*.json"):
@@ -964,21 +968,33 @@ _WORKERS = ("## Workers\n| name | host | harness | joined | last heard | class |
 
 
 def _steward_files(now: float) -> dict[str, str]:
-    """The steward's files, in steward/CLAUDE.md's forms: its text, which carries its version line; its topic; a STATUS
-    of now; steward-state.json at text_version 1; a ledger whose one question, the one its last response ends with,
-    is John's to answer, with the Workers table after the Questions table that the gateway's reader requires; two
-    decisions, a worker's of two hours before and the steward's own default of an hour before, neither of them dev-1's;
-    and its digest, a heading and three lines of Markdown."""
+    """The steward's files, each by its path in the steward's directory, in steward/CLAUDE.md's forms: its text, which
+    carries its version line, 2, the text with S1 (C8.11); its topic; a STATUS of now; steward-state.json at
+    text_version 2, its topic begun now (`topic_since`); a ledger whose one question, the one its last response ends
+    with, is John's to answer, with the Workers table after the Questions table that the gateway's reader requires;
+    that question's record, `questions/dev-1.json` (C8.11; C4.6's "A record."), opened now, so that it is its topic's,
+    its line the pane's own, with a consequence for each option, A recommended, dev-pin the item it blocks and no
+    default; two decisions, a worker's and the steward's own default, neither of them dev-1's, both stamped now, the
+    topic's first second, so that they stay the topic's own (a line stamped before `topic_since` is another topic's,
+    C8.5) and the steward's detail still serves them; and its digest, a heading and three lines of Markdown."""
     stamp = _stamp(now)
     hhmm = time.strftime("%H:%MZ", time.gmtime(now))
     purpose = "Keep the fixture fleet's pins agreed"
+    record = {
+        "v": 1, "q": "dev-1", "steward": f"conductor-{STEWARD}", "channel": "dev-fleet", "opened": stamp,
+        "line": panes.STEWARD_LINE, "ask": "pin the fixture fleet's nixpkgs",
+        "options": [{"letter": "A", "text": "pin 24.11", "consequence": "the fixture lock stays on 24.11"},
+                    {"letter": "B", "text": "follow unstable", "consequence": "the fixture lock moves every week"}],
+        "recommended": "A", "default": None, "blocks": ["dev-pin"], "protected": False, "time_sensitive": False,
+        "asked_by": "dev-worker", "refs": [], "state": "open", "closed": None}
     return {
-        "CLAUDE.md": "# The development fleet's steward\n\nText version: 1\n",
+        "CLAUDE.md": "# The development fleet's steward\n\nText version: 2\n",
         "TOPIC.md": (f"# +dev-fleet\nSteward: conductor-{STEWARD} on hera. Question prefix: dev. Discord prefix: "
                      f"{STEWARD}:\n\n## Purpose\n{purpose} (John, in this pane, {stamp})\n\n## Purpose history\n\n"
                      "## Members\n| name | host | harness |\n|---|---|---|\n| dev-worker | hera | claude |\n"),
         "STATUS": f"{stamp} tick=15 open=1 active=0 waiting-john=1 last-post={stamp} doorbell=ok\n",
-        "steward-state.json": json.dumps({"next_q": 2, "text_version": 1}) + "\n",
+        "steward-state.json": json.dumps({"next_q": 2, "text_version": 2, "topic_since": stamp}) + "\n",
+        "questions/dev-1.json": json.dumps(record) + "\n",
         "LEDGER.md": (
             f"# +dev-fleet ledger (conductor-{STEWARD} on hera)\nPurpose: {purpose}\n"
             f'Goal: "{purpose}" (John, in this pane, {stamp})\n\n'
@@ -991,9 +1007,8 @@ def _steward_files(now: float) -> dict[str, str]:
             f"| dev-worker | hera | claude | {hhmm} | {hhmm} | waiting on John | dev-pin | 0 |\n"
             f"## Watch\n- {stamp}: dev-pin waits on John's answer to dev-1\n"),
         "DECISIONS.md": (
-            f"D-1 {_stamp(now - 7200)} - - adopt the fixture fleet's lock file | by: dev-worker, asserted | post: - | "
-            "mail: -\n"
-            f"D-2 {_stamp(now - 3600)} - - keep the pins weekly | by: steward default | post: - | mail: -\n"),
+            f"D-1 {stamp} - - adopt the fixture fleet's lock file | by: dev-worker, asserted | post: - | mail: -\n"
+            f"D-2 {stamp} - - keep the pins weekly | by: steward default | post: - | mail: -\n"),
         "DIGEST.md": ("# +dev-fleet digest\n\n"
                       "- **dev-pin** waits on John's answer to dev-1: pin 24.11, or follow unstable.\n"
                       "- D-1: dev-worker adopted the fixture fleet's lock file.\n"

@@ -637,8 +637,11 @@ class Engine(Withdrawal):
                                    paged: tuple[Page, QLine] | None, response: str | None, session: Session | None,
                                    snap: Snapshot) -> None:
         """Question `q_id` of the steward whose files are `files`. Its line is the current page's, else the last line of
-        the steward's last response that is that question's (ruling S2130-14), else the one its item shows; its detail
-        is what stands above that line in the last response, else what its item shows (`_shown_line`). The item's
+        the steward's last response that is that question's (ruling S2130-14), else its record's own (C8.11), else the
+        one its item shows; its detail is what stands above that line in the last response, else what its item shows
+        (`_shown_line`). The question's record is taken only while it is open: `files.records` holds the valid ones of
+        the current topic, open and closed, and a closed one fills nothing. A record makes no item and closes none:
+        it only fills the item of a question that its row or its page asks (`shape_steward_question`). The item's
         `since` is the `first_seen` of every shaping, from which a deadline of `HH:MMZ` is counted. The page that
         brought the line keys the item while no newer one shows. While the steward's ledger cannot be read, the item
         keeps what its ledger said of it, its risk, deadline, default and blocking (`_LEDGER_SAYS`). A row that asks
@@ -660,11 +663,15 @@ class Engine(Withdrawal):
         page, line = paged if paged is not None else (None, None)
         shown_line, shown_detail = _shown_line(stored, q_id)
         said, detail = steward_line_and_detail(response, q_id)
+        record = files.records.get(q_id)
+        if record is not None and not record.open:
+            record = None
         item = shape_steward_question(files, q_id=q_id, row=row, page=page, session=session,
-                                      qline=line or said or shown_line,
+                                      qline=line or said or (None if record is None else record.qline) or shown_line,
                                       detail=shown_detail if said is None else detail,
                                       positron_hosts=self.ctx.cfg.positron_hosts,
-                                      first_seen=snap.now if stored is None else parse_ts(stored["since"]))
+                                      first_seen=snap.now if stored is None else parse_ts(stored["since"]),
+                                      record=record)
         if page is None and stored is not None:
             item["native"]["dedupe_key"] = stored["native"]["dedupe_key"]
         self._store(merge(stored, item, keep=_LEDGER_SAYS if files.ledger is None else ()), before, snap.now)

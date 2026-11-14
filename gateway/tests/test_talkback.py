@@ -38,6 +38,7 @@ def steward_files(tmp_path):
     d = tmp_path / "dev-steward"
     d.mkdir()
     for name, text in fleet._steward_files(NOW).items():
+        (d / name).parent.mkdir(exist_ok=True)  # amended for phase 2D, Task 4: `questions/dev-1.json`
         (d / name).write_text(text)
     return d
 
@@ -97,6 +98,9 @@ def test_the_fixture_steward_applies_once_and_writes_its_decision(tmp_path):
     assert "| dev-1 |" not in (d / "LEDGER.md").read_text() and "waiting-john=0" in (d / "STATUS").read_text()
     assert respond(d, "dev-1 B", NOW) == "closed dev-1 D-3, nothing applied"
     assert (d / "DECISIONS.md").read_text() == seeded + DECISION  # nothing applied
+    # phase 2D, Task 4: the record closed by that line, and the second letter leaves it as the first closed it
+    assert json.loads((d / "questions" / "dev-1.json").read_text())["closed"] == {
+        "at": "20261107T222010Z", "how": "john", "letter": "A", "decision": "D-3"}
     steward = StewardReader(tmp_path).scan()["dev-steward"]  # the gateway's own reader agrees
     assert steward.decisions[-1].q_id == "dev-1" and steward.decisions[-1].who_kind == "john"
     assert (steward.decisions[-1].letter, steward.decisions[-1].option) == ("A", "pin 24.11")
@@ -218,7 +222,8 @@ def test_a_send_to_the_steward_is_answered_in_its_grammar_and_applied(tmp_path, 
 
 def test_the_fixture_steward_s_other_answers(tmp_path):
     d = steward_files(tmp_path)
-    kept = {name: (d / name).read_text() for name in ("LEDGER.md", "STATUS", "DECISIONS.md")}
+    # amended for phase 2D, Task 4: nor is dev-1's record written by any of them
+    kept = {name: (d / name).read_text() for name in ("LEDGER.md", "STATUS", "DECISIONS.md", "questions/dev-1.json")}
     assert respond(d, "dev-1 more", NOW) == ("dev-1: pinning 24.11 freezes the fixture lock; following unstable moves "
                                              "it weekly.")
     assert respond(d, "  DIGEST ", NOW) == "Digest: one item, dev-pin, waits on dev-1."
@@ -235,9 +240,23 @@ def test_the_fixture_steward_drops_its_question(tmp_path):
     d = steward_files(tmp_path)
     assert respond(d, "dev-1 drop", NOW) == "dropped dev-1: dev-pin follows its default."
     steward = StewardReader(tmp_path).scan()["dev-steward"]
-    # amended for Task 12a of the dashboard plan: the two seeded decisions stand, and a drop adds none
-    assert steward.ledger.questions == () and [decision.n for decision in steward.decisions] == [1, 2]
+    # amended for Task 12a of the dashboard plan: the two seeded decisions stand; and for phase 2D, Task 4: a drop
+    # appends its own line after them, its letter `drop` and its text the default that applies (steward/CLAUDE.md
+    # section 10), and closes dev-1's record by it (C8.11)
+    assert steward.ledger.questions == () and [decision.n for decision in steward.decisions] == [1, 2, 3]
+    assert (d / "DECISIONS.md").read_text().splitlines()[-1] == (
+        "D-3 20261107T222010Z dev-1 drop hold | by: John, in my session (pane, Discord or app, not distinguishable) | "
+        "post: - | mail: -")
+    last = steward.decisions[-1]
+    assert (last.q_id, last.letter, last.option, last.who_kind) == ("dev-1", "drop", "hold", "john")
+    assert json.loads((d / "questions" / "dev-1.json").read_text())["closed"] == {
+        "at": "20261107T222010Z", "how": "drop", "letter": None, "decision": "D-3"}
     assert [(item.slug, item.state) for item in steward.ledger.items] == [("dev-pin", "waiting-john")]
+    # a second drop, and a drop of a question a letter decided, write no second line and leave the record as it is
+    kept = {name: (d / name).read_text() for name in ("DECISIONS.md", "questions/dev-1.json")}
+    assert respond(d, "dev-1 drop", NOW + 60) == "dropped dev-1: dev-pin follows its default."
+    assert respond(d, "dev-1 A", NOW + 60) == "closed dev-1 D-3, nothing applied"
+    assert {name: (d / name).read_text() for name in kept} == kept
 
 
 def test_write_fleet_makes_the_live_directory_and_empties_it_of_a_past_fleet_s_state(tmp_path):

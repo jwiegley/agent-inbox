@@ -1,4 +1,4 @@
-"""Steward questions to items (design §4.3 row 11, §4.5, §4.6, §6.4, §12.4 B; contracts C1.2, C1.7, C8.5).
+"""Steward questions to items (design §4.3 row 11, §4.5, §4.6, §6.4, §12.4 B; contracts C1.2, C1.7, C8.5, C8.11).
 
 A steward asks John through a Questions row of its LEDGER.md with rung `john`, and pages the question with the line its
 turn ends with, `Q <q-id>: <text>: A <x>, B <y>?`, from its own conductor session (UX-7; SEC-5).
@@ -6,6 +6,11 @@ turn ends with, `Q <q-id>: <text>: A <x>, B <y>?`, from its own conductor sessio
 the line's own words, the steward's detail above the line as its context, its protection and its default from the row,
 and blocking while an Items row that waits names it. A question whose line was never captured is still an item, from
 its row alone, with More on its bar (§12.4 B step 2).
+
+A steward that has read S1 keeps a record of each question (C8.11), and a valid, open record of the current topic
+fills what C8.11's table "What the record fills" gives it, and nothing else: each option's consequence and the star,
+what the question blocks, whether it is time-sensitive, a floor of protection that only rises, and a default where
+the row gives none. A record makes no item and closes none; without one the item is as it was before S1.
 
 The steward takes the app's answers only once it has read S2 and S3 (C8.5, `ready`). Until then its options, Reply and
 Drop are disabled under GATE_LINE, while Chat and More stay open, since `more` answers nothing (§6.4).
@@ -15,16 +20,17 @@ C0.4). The steward's name is held to C0.5's alphabet, and the item's id carries 
 `asker.steward` and `asker.conductor` do; its title and its topic are served as text, so they are sanitized as every
 served string is, since a C0.5 name or a channel name can hold what the sanitizer masks (`sk-...-steward`).
 
-The shaper takes only its own question's inputs: a line or a row of another question, or a page from a pane other than
-the steward's own conductor session (SEC-5), is a ValueError. Where the ledger cannot be read, a question paged with no
-row fails closed: protected, as a row whose protection cannot be parsed (§4.6).
+The shaper takes only its own question's inputs: a line, a row or a record of another question, or a page from a pane
+other than the steward's own conductor session (SEC-5), is a ValueError. Where the ledger cannot be read, a question
+paged with no row fails closed: protected, as a row whose protection cannot be parsed (§4.6).
 """
 import re
 
-from agent_inbox.clock import ts
+from agent_inbox.clock import ts, utc_hhmm
 from agent_inbox.ids import QID, STEWARD
 from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import Session, is_positron
+from agent_inbox.readers.questionrecords import Record
 from agent_inbox.readers.scanstate import Page, host_of
 from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse_default_by, parse_q_line, ready
 from agent_inbox.sanitize import sanitize
@@ -120,9 +126,14 @@ def _escape(via: str, gate: str | None) -> dict:
     return {"enabled": gate is None, "via": via, "reason": gate}
 
 
+def _consequences(record: Record) -> dict[str, str | None]:
+    """The record's consequences by the letter of its own line's option, each as the steward wrote it."""
+    return {letter: consequence for (letter, _), consequence in zip(record.qline.options, record.consequences)}
+
+
 def shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow | None, qline: QLine | None,
                            page: Page | None, detail: str | None, session: Session | None,
-                           positron_hosts: tuple[str, ...], first_seen: float) -> dict:
+                           positron_hosts: tuple[str, ...], first_seen: float, record: Record | None = None) -> dict:
     """The `stq:` item of question `q_id` of `steward`: all of it but `seq`, `rev`, `display_digest` and `tag`, which
     the store fills.
 
@@ -142,15 +153,28 @@ def shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow
     context gives its mark. Reply sends a letter, so a question with no options has it disabled, as needing the pane.
     Every text is sanitized before it is read (§12.2 item 2).
 
+    `record` is the question's record, given only when it is valid, of the current topic and open (C8.11), and it
+    fills what C8.11's table "What the record fills" gives it, and nothing else. Each option's `description` is its
+    consequence, sanitized, and the star is the record's letter, the detail then not read for one. Both go by letter:
+    where the line in use is not the record's own, the page's while the record lags a turn, each option that both
+    have takes the record's consequence and star for its letter, and an option the record lacks takes none. `blocking`
+    is the record's number of slugs, `steward-record`, when it names any, else the Items rows' as before;
+    `time_sensitive` is true, `steward-record`, when the record says so; a routine floor becomes protected,
+    `steward-protected`, when the record says `protected`, and no other floor moves, so that the record never lowers
+    what the row gives; and where the row's `default by` gives neither words nor a stamp, as with no row, the record's
+    default gives the `deadline`, its `at`, and the `default`, its kind with its `at` as `HH:MMZ`. The line is not the
+    shaper's to choose: its caller gives the record's own where nothing nearer the pane holds one.
+
     A steward name or a q-id outside C0.5, which no item id could carry, is a ValueError, and so are a question with
-    neither its row nor its line, a line or a row of another question, and a page from any pane but the steward's own
-    conductor session, `local/conductor-<steward>`, as the scanner wrote it (SEC-5)."""
+    neither its row nor its line, a line, a row or a record of another question, and a page from any pane but the
+    steward's own conductor session, `local/conductor-<steward>`, as the scanner wrote it (SEC-5)."""
     if not (STEWARD.fullmatch(steward.name) and QID.fullmatch(q_id)):
         raise ValueError("a steward question's id is C0.5's stq:<steward>:<q-id>")
     if row is None and qline is None:
         raise ValueError("a steward question is shaped from its row, its line, or both")
-    if (qline is not None and qline.q_id != q_id) or (row is not None and row.q != q_id):
-        raise ValueError("a steward question is shaped from its own line and row")
+    if ((qline is not None and qline.q_id != q_id) or (row is not None and row.q != q_id)
+            or (record is not None and record.q != q_id)):
+        raise ValueError("a steward question is shaped from its own line, row and record")
     if page is not None and page.where != f"local/conductor-{steward.name}":
         raise ValueError("a steward question is paged from the steward's own conductor session")
     location = f"local/conductor-{steward.name}" if page is None else sanitize(page.where)
@@ -173,9 +197,13 @@ def shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow
         context, context_format = None, None
 
     gate = None if ready(steward.state) else GATE_LINE
-    recommended = recommendation(detail)
-    options = [option(letter, sanitize(words), recommended=letter == recommended, enabled=gate is None,
-                      disabled_reason=gate) for letter, words in (qline.options if qline is not None else ())]
+    # With a record, the star is its letter and the detail is not read for one (C8.11).
+    recommended = recommendation(detail) if record is None else record.recommended
+    consequences = {} if record is None else _consequences(record)
+    options = [option(letter, sanitize(words),
+                      None if consequences.get(letter) is None else sanitize(consequences[letter]),
+                      recommended=letter == recommended, enabled=gate is None, disabled_reason=gate)
+               for letter, words in (qline.options if qline is not None else ())]
 
     if row is None:  # routine only where a ledger that was read lacks the row; an unread one fails closed
         floor, floor_rule = ("routine", None) if steward.ledger is not None else _UNPARSED
@@ -183,6 +211,12 @@ def shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow
     else:
         floor, floor_rule = _PROTECTION.get(sanitize(row.protected), _UNPARSED)
         words, stamp, deadline = parse_default_by(sanitize(row.default_by), _asked_at(row, first_seen))
+    if record is not None:
+        if record.protected and floor == "routine":  # the record raises a routine floor, and lowers none
+            floor, floor_rule = _PROTECTION["yes"]
+        if words is None and stamp is None and record.default_kind is not None:  # the row's `default by` first
+            words, deadline = record.default_kind, record.default_at
+            stamp = None if deadline is None else utc_hhmm(deadline) + "Z"
     item.update(since=ts(first_seen), ask=ask, context=context, context_format=context_format, options=options,
                 deadline=None if deadline is None else ts(deadline),
                 default=None if words is None else {"text": words, "by_text": stamp},  # Default.text is never null
@@ -192,9 +226,12 @@ def shape_steward_question(steward: StewardFiles, *, q_id: str, row: QuestionRow
                            else _escape("steward-condition", gate),
                            chat=_escape("conductor", None), more=_escape("conductor", None),
                            drop=_escape("conductor", gate))
-    blocks = _blocks(steward, q_id)
-    if blocks:
+    if record is not None and record.blocks:
+        item["blocking"] = {"value": True, "how": "steward-record", "blocks": record.blocks}
+    elif blocks := _blocks(steward, q_id):
         item["blocking"] = {"value": True, "how": "steward-items", "blocks": blocks}
+    if record is not None and record.time_sensitive:
+        item["time_sensitive"] = {"value": True, "how": "steward-record"}
     item["native"].update(steward=steward.name, q_id=q_id, dedupe_key=None if page is None else page.key,
                           location=location)
     item["marks"]["still_open"] = qline is not None and qline.still_open
