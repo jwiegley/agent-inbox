@@ -84,7 +84,7 @@ def test_the_action_pattern_is_c7_3s_and_reads_c7_5s_vectors_as_the_automation_d
     ours = ACTION.pattern.replace("([0-9a-f]{16})", "[0-9a-f]{16}").replace("([A-Za-z0-9_-]{22})", "[A-Za-z0-9_-]{22}")
     assert ours == theirs.replace("(?:", "(")                               # the same pattern, its three parts captured
     vectors = re.findall(r"^\| `(AINBOX:[^`]+)` \| (yes|no)(.*) \|$", section["7.5"], re.MULTILINE)
-    assert len(vectors) == 9
+    assert len(vectors) == 11                                               # `read` and `done` among them
     for action, valid, note in vectors:
         taken = valid == "yes" and "dropped by the automation" not in note
         assert (ACTION.fullmatch(action) is not None) == taken, action
