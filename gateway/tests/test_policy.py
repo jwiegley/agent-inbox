@@ -1482,3 +1482,50 @@ def test_the_notice_of_a_host_whose_items_are_all_positrons_carries_no_host_name
     other = Notices(ctx).open("scanner-silent", ctx.clock.now())            # and any other notice goes whole
     ha_due(ctx)
     assert [p["body"] for p in posts if p["tag"] == other["tag"]] == [other["ask"]]
+
+
+# The fix wave, M6: a step reads the JSON only of the items that changed since the step before it.
+
+def test_a_step_judges_only_the_items_that_changed_since_the_one_before(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    quiet = poll(ctx, blocking={"value": False, "how": None, "blocks": None})   # in the stream; it notifies nothing
+    item = poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)
+    assert cards(posts) == [(item["tag"], "active")]
+    newest = ctx.db.execute("SELECT MAX(seq) FROM events").fetchone()[0]
+    assert ctx.notifier.judged < newest                                     # what that step wrote itself, its card's
+    ha_step(ctx)                                                            # `notified`, is judged at the next
+    assert ctx.notifier.judged == newest                                    # every item as it stands has been judged
+    assert [unseen["id"] for unseen in policy._unseen(ctx.db)] == [quiet["id"]]
+    assert policy._unseen(ctx.db, after=newest) == []                       # so the next step parses none of them
+    with txn(ctx.db):                                                       # a change is judged at the next step
+        put_item(ctx.db, {**get_item(ctx.db, quiet["id"]), "blocking": D1["blocking"]}, ctx.clock.now(), ctx.tag_key)
+    assert [unseen["id"] for unseen in policy._unseen(ctx.db, after=newest)] == [quiet["id"]]
+    ha_step(ctx)
+    assert arrivals(ctx)[quiet["id"]] == ("waiting", 0) and ctx.notifier.judged > newest
+    ha_step(ctx, 14400)
+    mark_still_open(ctx, item["id"])                                        # a mark turns, and the gateway restarts
+    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post)
+    assert ctx.notifier.judged == 0                                         # a new notifier has judged nothing yet
+    ha_step(ctx)
+    assert cards(posts)[-1] == (item["tag"], "active") and len(cards(posts)) == 3   # the re-page, all the same
+    policy.repage(ctx, ctx.notifier.sender, ctx.clock.now(), after=ctx.notifier.judged)   # nothing since: no row read
+    assert len(posts) == 3 and queue(ctx) == []
+
+
+def test_a_step_that_fails_leaves_what_changed_to_be_judged_again(tmp_path, monkeypatch):
+    ctx, posts = ha_ctx(tmp_path)
+    ha_step(ctx)
+    judged = ctx.notifier.judged
+    item = poll(ctx)
+
+    def fails(*args, **kw):
+        raise RuntimeError("the step's own")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(policy, "note_arrivals", fails)
+        with pytest.raises(RuntimeError):
+            ha_step(ctx)
+    assert ctx.notifier.judged == judged and arrivals(ctx) == {}
+    ha_step(ctx)
+    assert arrivals(ctx) == {item["id"]: ("waiting", 0)} and ctx.notifier.judged > judged

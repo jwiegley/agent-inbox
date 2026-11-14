@@ -84,6 +84,9 @@ class Notifier:
         self.hook = hook
         self.sender = Sender(ctx, self._compose, post or (lambda body: webhook.post(hook, ctx.cfg.ha, body)),
                              on_outage=lambda now: policy.join_queued(ctx, self.sender, now))
+        # The seq up to which a step of this notifier has judged the items (`policy.newest`): its next reads only
+        # those changed since. A new notifier has judged none, so a start's first step reads them all.
+        self.judged = 0
 
     def on(self) -> bool:
         """Whether the notifier works (C7.6, C7.7): the configuration is there, and the device it names as the
@@ -114,17 +117,19 @@ class Notifier:
             self._upkeep(now)
             return
         try:
+            newest = policy.newest(db)
             policy.turn_on(self.ctx, now)
             policy.note_hosts_down(self.ctx, now)
-            policy.note_arrivals(db, now)
+            policy.note_arrivals(db, now, after=self.judged)
             policy.fall_due(self.ctx, self.sender, now)
             policy.queue_owed_summary(self.ctx, self.sender, now)
             policy.clear_summary(self.ctx, self.sender, now)
-            policy.repage(self.ctx, self.sender, now)
+            policy.repage(self.ctx, self.sender, now, after=self.judged)
             policy.refresh_changed(self.ctx, self.sender, now)
             policy.note_returns(db)
             policy.withdraw(self.ctx, now)
             policy.say_outcomes(self.ctx, now)
+            self.judged = newest  # read before any of it, so that what a step itself writes is judged at the next
             await self.sender.pump(now)
         except Exception:
             with contextlib.suppress(Exception):  # the step's error is the one that is raised, and logged

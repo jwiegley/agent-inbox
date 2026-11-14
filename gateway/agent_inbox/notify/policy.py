@@ -265,10 +265,22 @@ def note_hosts_down(ctx: Context, now: float) -> None:
             meta_set(db, HOSTS_DOWN_KEY, json.dumps(seen))
 
 
-def note_arrivals(db: sqlite3.Connection, now: float) -> None:
+def newest(db: sqlite3.Connection) -> int:
+    """The seq of the store's newest event, 0 before any: every item as it now stands has a `seq` at or below it,
+    since an item's seq is its last change's event's (`store.put_item`). A step keeps it once it has judged the
+    items, and its next reads only those that changed after it (`note_arrivals`, `repage`)."""
+    return db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
+
+
+def note_arrivals(db: sqlite3.Connection, now: float, *, after: int = 0) -> None:
     """Each item in the unread stream that notifies (`level_of`) and has no row yet takes one, `waiting`, its 20 s
-    running from `now` (C7.8). Nothing is written while there is none."""
-    arrived = [item for item in _unseen(db) if level_of(item) is not None]
+    running from `now` (C7.8). Nothing is written while there is none.
+
+    `after` is the seq up to which a step before this one has judged the items (`newest`), 0 for none: only the
+    items changed since are read, and a row of the stream that does not notify, which has no row to mark it as seen,
+    is not parsed again at every step (M6 of the whole-branch review). Whether an item notifies is in its own
+    fields, so one that did not, unchanged, still does not."""
+    arrived = [item for item in _unseen(db, after) if level_of(item) is not None]
     if arrived:
         with txn(db):
             for item in arrived:
@@ -427,7 +439,7 @@ def clear_summary(ctx: Context, sender: Sender, now: float) -> None:
         sender.enqueue(tag, "clear", now)
 
 
-def repage(ctx: Context, sender: Sender, now: float) -> None:
+def repage(ctx: Context, sender: Sender, now: float, *, after: int = 0) -> None:
     """Each step, after the summary's clear: the steward's re-page (C7.8). Each row of `ha_arrivals` whose
     `still_open` is not its item's `marks.still_open` is brought up to it, so that a turn of the mark is dealt with
     once. Where the mark turned true on an item in the unread stream that has had a notification of its own, its
@@ -435,11 +447,16 @@ def repage(ctx: Context, sender: Sender, now: float) -> None:
     the level of the place it takes at `now` (`_place`), with no debounce and no hold for presence; its body, and
     its new nonces, are made when it is posted. With no place left, in the mode `health_only` and during an outage
     that concerns the item, nothing is queued and the card stands. Items whose marks turned together take places in
-    the order of their `since`, ties by id, as arrivals do. Nothing is written while no mark has turned."""
+    the order of their `since`, ties by id, as arrivals do. Nothing is written while no mark has turned.
+
+    `after` is the seq up to which a step before this one has judged the items (`newest`), 0 for none: a mark turns
+    only by a change to its item, so only the items changed since are compared, and the JSON of every item the
+    notifier has ever had a row for is not read at every step (M6 of the whole-branch review)."""
     db = ctx.db
     rows = db.execute("SELECT items.data FROM ha_arrivals JOIN items ON items.id = ha_arrivals.item_id "
-                      "WHERE ha_arrivals.still_open != COALESCE(json_extract(items.data, '$.marks.still_open'), 0)"
-                      ).fetchall()
+                      "WHERE items.seq > ? "
+                      "AND ha_arrivals.still_open != COALESCE(json_extract(items.data, '$.marks.still_open'), 0)",
+                      (after,)).fetchall()
     if not rows:
         return
     turned = sorted((json.loads(row["data"]) for row in rows), key=lambda item: (item["since"], item["id"]))
@@ -693,10 +710,11 @@ def _summary_age(db: sqlite3.Connection, tag: str, now: float) -> float | None:
     return None if row is None or row["last_at"] is None else now - row["last_at"]
 
 
-def _unseen(db: sqlite3.Connection) -> list[dict]:
-    """The items in the unread stream that have no row of `ha_arrivals`, whole, oldest change first."""
-    rows = db.execute("SELECT data FROM items WHERE stream IS NOT NULL AND id NOT IN (SELECT item_id FROM ha_arrivals) "
-                      "ORDER BY seq").fetchall()
+def _unseen(db: sqlite3.Connection, after: int = 0) -> list[dict]:
+    """The items in the unread stream that have no row of `ha_arrivals`, whole, oldest change first: all of them,
+    or those changed after the seq `after`."""
+    rows = db.execute("SELECT data FROM items WHERE stream IS NOT NULL AND seq > ? "
+                      "AND id NOT IN (SELECT item_id FROM ha_arrivals) ORDER BY seq", (after,)).fetchall()
     return [json.loads(row["data"]) for row in rows]
 
 
