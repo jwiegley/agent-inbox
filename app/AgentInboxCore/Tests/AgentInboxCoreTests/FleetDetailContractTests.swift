@@ -85,7 +85,7 @@ import AgentInboxFixtures
         await m.readDigest("nix-steward"); #expect(m.digests["nix-steward"] == .absent)
         fake.script("GET", stewardPath, status: 404, json: refusal("not_a_steward", "No such steward."))
         await m.readDigest("nix-steward")
-        #expect(m.digests["nix-steward"] == nil && m.detailLines[.steward("nix-steward")] == "No such steward.")
+        #expect(m.digests["nix-steward"] == .failed("No such steward.") && m.detailLines.isEmpty)
     }
 
     @Test func aDetailBegunBeforeAPurgeKeepsNothingAndALastResponseGreysAfterThreeMinutes() async throws {
@@ -445,9 +445,10 @@ extension FleetDetailContractTests {
     }
 
     /// A digest is `.loading` while it is on its way and a second tap meanwhile asks nothing; its reply is kept as the
-    /// digest alone. A 429 leaves no entry and no line and holds the steward's own loads, though not John's next tap; a
-    /// read with no answer leaves no entry and the offline line, which the digest that is read next takes away.
-    @Test func aDigestIsLoadingMeanwhileAndAFailureLeavesNoEntry() async throws {
+    /// digest alone. A read that fails is a state of its own, with hera's reason as it stands or the offline line, which
+    /// the Digest section shows beside the button; it leaves the steward's line and the Fleet's alone, and the digest
+    /// that is read next replaces it (M6 of the dashboard's whole-branch review).
+    @Test func aDigestIsLoadingMeanwhileAndAFailureIsAStateOfItsOwn() async throws {
         let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
         let held = Holding(fake, holding: stewardPath, accepting: true), m = fleetModel(held, clock)
         let reading = Task { await m.readDigest("nix-steward") }
@@ -456,12 +457,88 @@ extension FleetDetailContractTests {
         held.release(); await reading.value
         guard case .text(let digest)? = m.digests["nix-steward"] else { Issue.record("no digest held"); return }
         #expect(!digest.truncated && m.stewardDetails.isEmpty && m.detailLines.isEmpty)
-        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 40 s.", retry: 40))
-        await m.readDigest("nix-steward"); #expect(m.digests.isEmpty && m.detailLines.isEmpty && count(fake, stewardPath) == 2)
-        await m.loadSteward("nix-steward"); #expect(count(fake, stewardPath) == 2 && m.stewardDetails.isEmpty)
+        fake.script("GET", stewardPath, status: 503, json: refusal("unavailable", "hera is restarting."))
+        await m.readDigest("nix-steward")
+        #expect(m.digests["nix-steward"] == .failed("hera is restarting.") && m.detailLines.isEmpty && m.line == nil)
         fake.fail(.lan, with: .notConnected, times: 1); fake.fail(.wg, with: .notConnected, times: 1)
-        await m.readDigest("nix-steward"); #expect(m.digests.isEmpty && m.detailLines == [.steward("nix-steward"): "Offline"])
+        await m.readDigest("nix-steward")
+        #expect(m.digests["nix-steward"] == .failed("Offline") && m.detailLines.isEmpty && m.line == nil)
         await m.readDigest("nix-steward"); #expect(m.digests["nix-steward"] == .text(digest) && m.detailLines.isEmpty)
+    }
+
+    func digestAsks(_ fake: FakeGateway) -> Int { fake.requests.filter { $0.path == stewardPath && $0.query == "digest=1" }.count }
+
+    /// M6 with G-M28: hera counts John's ask for DIGEST.md against the details' budget and may refuse it 429. The tap
+    /// does not vanish: the digest stays `.loading`, a tap meanwhile asks nothing, and the ask is made again when the
+    /// wait ends, at the tick that finds it over. The wait holds the steward's own detail too, as any 429 of it does.
+    @Test func aDigestRefusedWithAWaitStaysLoadingAndIsAskedForAgainWhenTheWaitEnds() async {
+        let (fake, m, clock) = setup()
+        await m.show(.fleet)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 40 s.", retry: 40))
+        await m.readDigest("nix-steward")
+        #expect(m.digests["nix-steward"] == .loading && m.detailLines.isEmpty && m.line == nil && digestAsks(fake) == 1)
+        await m.readDigest("nix-steward"); #expect(digestAsks(fake) == 1)
+        await m.loadSteward("nix-steward"); #expect(count(fake, stewardPath) == 1 && m.stewardDetails.isEmpty)
+        clock.advance(39); await m.tick(now: clock.now)
+        #expect(digestAsks(fake) == 1 && m.digests["nix-steward"] == .loading)
+        clock.advance(1); await m.tick(now: clock.now)
+        #expect(digestAsks(fake) == 2)
+        guard case .text(let digest)? = m.digests["nix-steward"] else { Issue.record("the digest was not read again"); return }
+        #expect(digest.text.contains("Two workers idle."))
+        clock.advance(120); await m.tick(now: clock.now); #expect(digestAsks(fake) == 2)
+    }
+
+    /// A 429 that names no wait is asked again 30 s on; refused a second time, the digest says why, hera's reason as it
+    /// stands, and is not asked for a third time until John taps again.
+    @Test func aDigestRefusedTwiceSaysWhyAndIsNotAskedForAThirdTime() async {
+        let (fake, m, clock) = setup()
+        await m.show(.fleet)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests."))
+        await m.readDigest("nix-steward"); #expect(m.digests["nix-steward"] == .loading)
+        clock.advance(29); await m.tick(now: clock.now); #expect(digestAsks(fake) == 1)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 20 s.", retry: 20))
+        clock.advance(1); await m.tick(now: clock.now)
+        #expect(digestAsks(fake) == 2 && m.digests["nix-steward"] == .failed("Too many requests: wait 20 s."))
+        clock.advance(120); await m.tick(now: clock.now); #expect(digestAsks(fake) == 2)
+        await m.readDigest("nix-steward")
+        #expect(digestAsks(fake) == 3 && m.digests["nix-steward"] != .loading)
+    }
+
+    /// A purge drops a digest that waits to be asked for again, with its wait: nothing of it is asked for afterwards.
+    /// And while the app may not read, the ask waits on.
+    @Test func aPurgeDropsAWaitingDigestAndNoAskIsMadeWhileTheAppMayNotRead() async {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now }), may = MayRead()
+        may.read = true
+        let m = fleetModel(fake, clock) { may.read }
+        await m.show(.fleet)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 10 s.", retry: 10))
+        await m.readDigest("nix-steward"); #expect(m.digests["nix-steward"] == .loading)
+        may.read = false
+        clock.advance(10); await m.tick(now: clock.now); #expect(digestAsks(fake) == 1 && m.digests["nix-steward"] == .loading)
+        may.read = true
+        clock.advance(1); await m.tick(now: clock.now); #expect(digestAsks(fake) == 2 && m.digests["nix-steward"] != .loading)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 10 s.", retry: 10))
+        await m.readDigest("nix-steward"); #expect(m.digests["nix-steward"] == .loading && digestAsks(fake) == 3)
+        m.forget(); #expect(m.isEmpty)
+        clock.advance(60); await m.tick(now: clock.now)
+        #expect(digestAsks(fake) == 3 && m.digests.isEmpty)
+    }
+
+    /// A purge forgets a digest's wait with the digest. John's next ask, still on its way when the old wait would have
+    /// ended, is then not made a second time beside itself.
+    @Test func aPurgeForgetsADigestsWaitSoThatTheNextAskIsNotDoubled() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let held = Holding(fake, holding: stewardPath, after: 1, accepting: true), m = fleetModel(held, clock)
+        await m.show(.fleet)
+        fake.script("GET", stewardPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 10 s.", retry: 10))
+        await m.readDigest("nix-steward"); #expect(m.digests["nix-steward"] == .loading && digestAsks(fake) == 1)
+        m.forget(); await m.refresh()
+        let asking = Task { await m.readDigest("nix-steward") }
+        try await held.arrived(); #expect(m.digests["nix-steward"] == .loading && digestAsks(fake) == 2)
+        clock.advance(10); await m.tick(now: clock.now)
+        #expect(digestAsks(fake) == 2, "the forgotten wait asked again beside the ask on its way")
+        held.release(); await asking.value
+        guard case .text? = m.digests["nix-steward"] else { Issue.record("the digest was not read"); return }
     }
 }
 

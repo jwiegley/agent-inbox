@@ -196,8 +196,10 @@ struct StewardDetailView: View {
 
     /// The steward's two digests (§10.5, §10.6): Digest (`steward-digest`), the typed one, and Read DIGEST.md
     /// (`steward-read-digest`), each at least 44 pt tall (§15); then what the model holds of DIGEST.md once John has asked
-    /// for it: its text through `MarkdownView`, `DIGEST.md cut at 32 KB` under a text hera cut, or `No DIGEST.md` for a
-    /// steward that has none. A read that failed says why on the model's line, above.
+    /// for it: its text through `MarkdownView`, `DIGEST.md cut at 32 KB` under a text hera cut, `No DIGEST.md` for a
+    /// steward that has none, or why the ask failed, hera's reason or the offline line as it stands
+    /// (`steward-digest-failed`), here beside the button that asked. An ask hera refused with a wait is still on its
+    /// way: the model makes it again when the wait ends (`FleetModel.readDigest`).
     private func digests(in fleet: FleetModel) -> some View {
         let digest = fleet.digests[name]
         return VStack(alignment: .leading, spacing: 8) {
@@ -221,6 +223,10 @@ struct StewardDetailView: View {
                 Text(verbatim: Lines.noDigest)
                     .font(.body)
                     .foregroundStyle(Theme.secondary)
+            case .failed(let line)?:
+                Text(verbatim: line)
+                    .font(.footnote)
+                    .accessibilityIdentifier("steward-digest-failed")
             case .loading?, nil:
                 EmptyView()
             }

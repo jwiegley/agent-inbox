@@ -2,7 +2,8 @@ import Foundation
 
 // The fleet model's details (§10.5, §10.6; C3.7, C1.6): a session's (`GET /v1/sessions/{session_id}`: its row, its said
 // and doing lines and its whole last response) and a steward's (`GET /v1/stewards/{name}`: its Conductor, its members
-// and its newest decisions), and a steward's DIGEST.md, which is read only when John asks for it.
+// and its newest decisions), and a steward's DIGEST.md, which is read only when John asks for it, and once more when
+// hera refused that ask with a wait.
 //
 // A detail is read when its view opens, again every 30 s while it is shown, and when a read of the snapshot changes the
 // session's row; and a session's that came back with nothing read of its last response, 5 s after that reply, three
@@ -63,6 +64,9 @@ struct FleetDetailPace: Sendable {
     private var notRead: [FleetShown: Date] = [:]
     /// How many reads of each detail began early after such a reply, in its showing (`hidden(_:)` ends one).
     private var earlyReads: [FleetShown: Int] = [:]
+    /// The stewards whose DIGEST.md John asked for and hera refused with 429, by name: when it refused, and for how long
+    /// it asked to wait. The ask is made again once, when that wait ends (`digestsDue(at:)`).
+    private var digestWaits: [String: (at: Date, for: TimeInterval)] = [:]
 
     /// A read of `what` is on its way.
     func isOnItsWay(_ what: FleetShown) -> Bool {
@@ -148,14 +152,31 @@ struct FleetDetailPace: Sendable {
         earlyReads[what] = nil
     }
 
-    /// Forgets every read's time, every wait, every changed row and every reply with nothing read, so that each shown
-    /// detail is read at the next tick. The reads on their way stay on their way, and the early reads each showing
-    /// has made stay counted: a purge begins no new showing.
+    /// hera refused the ask for the DIGEST.md of the steward `name` at `now` with 429: it is made again `seconds` later.
+    mutating func digestWaits(_ name: String, for seconds: TimeInterval, at now: Date) {
+        digestWaits[name] = (now, seconds)
+    }
+
+    /// The stewards whose refused ask for DIGEST.md is due again at `now`, by name, each given once: its wait has ended,
+    /// or the device's clock was set back behind the refusal.
+    mutating func digestsDue(at now: Date) -> [String] {
+        let due = digestWaits.filter { _, wait in
+            let waited = now.timeIntervalSince(wait.at)
+            return waited < 0 || waited >= wait.for
+        }.keys.sorted()
+        for name in due { digestWaits[name] = nil }
+        return due
+    }
+
+    /// Forgets every read's time, every wait, a digest's too, every changed row and every reply with nothing read, so
+    /// that each shown detail is read at the next tick. The reads on their way stay on their way, and the early reads
+    /// each showing has made stay counted: a purge begins no new showing.
     mutating func reset() {
         began = [:]
         limited = [:]
         rowsChanged = []
         notRead = [:]
+        digestWaits = [:]
     }
 }
 
@@ -165,13 +186,20 @@ extension FleetModel {
     /// The steward that has no DIGEST.md is `absent`, never `none`: `digests[name] = .none` would read as `Optional.none`
     /// and remove the entry.
     public enum DigestState: Equatable, Sendable {
-        /// Asked for, and on its way.
+        /// Asked for, and on its way; or refused with 429, and asked for again when that wait ends.
         case loading
         /// DIGEST.md's text, cut by hera at 32 KiB, and its time.
         case text(StewardDigest)
         /// The steward has no DIGEST.md, or hera could not read it.
         case absent
+        /// The ask failed, and why: hera's `error.reason` as it stands, or the offline line when no answer came that
+        /// could be read. The detail's Digest section shows it, beside the button John asked by.
+        case failed(String)
     }
+
+    /// How long a digest's ask that hera refused with 429 waits before it is made again when the refusal names no
+    /// wait, in seconds: a detail's own pace.
+    private static let digestAgain: TimeInterval = 30
 
     // MARK: The reads
 
@@ -206,13 +234,25 @@ extension FleetModel {
     /// Reads DIGEST.md of the steward `name` (`GET /v1/stewards/{name}?digest=1`), which only John's word asks for.
     ///
     /// The steward's entry in `digests` is `.loading` meanwhile, then `.text`, or `.absent` when the reply's `digest` is
-    /// `null`. Of the reply only the digest is kept: the steward's detail stays as its own read left it. A read that
-    /// fails removes the entry and says why on the steward's line, as a detail's does (`failed(_:of:)`).
+    /// `null`. Of the reply only the digest is kept: the steward's detail stays as its own read left it, and so does
+    /// its line, which is of the detail's read alone.
     ///
-    /// No read begins while `mayRead()` says no or while one for this steward is on its way. A wait that a 429 asked the
-    /// steward's detail for does not hold it: it is John's own ask, and hera answers it.
+    /// hera counts the ask against the details' budget like any detail's read (C3.2), so it may refuse John's own ask
+    /// with 429. His tap must not vanish: the entry then stays `.loading`, and the ask is made again once, when the wait
+    /// the refusal names has ended, or 30 s on when it names none (`loadDueDetails(now:)`). Any other failure, and a
+    /// second 429, is a state of its own, `.failed`, with hera's reason or the offline line, which the Digest section
+    /// shows beside the button (M6 and G-M28 of the dashboard's whole-branch review). An older gateway's 404
+    /// `not_found` removes the entry and reads the snapshot again, alone, as a detail's does.
+    ///
+    /// No ask begins while `mayRead()` says no, or while one for this steward is on its way or waits to be made again.
     public func readDigest(_ name: String) async {
         guard mayRead(), digests[name] != .loading else { return }
+        await askForDigest(name, again: false)
+    }
+
+    /// One ask for the DIGEST.md of the steward `name`: John's own, or, `again`, the one made after a 429's wait, which
+    /// is not made a third time. The reply is kept only in the epoch the ask began in.
+    private func askForDigest(_ name: String, again: Bool) async {
         digests[name] = .loading
         let began = epoch
         let reply: Result<StewardDetail, any Error>
@@ -224,12 +264,24 @@ extension FleetModel {
         guard epoch == began else { return }
         switch reply {
         case .success(let detail):
-            let read: DigestState = detail.digest.map { .text($0) } ?? .absent
-            digests[name] = read
-            detailLines[.steward(name)] = nil
-        case .failure(let error):
+            digests[name] = detail.digest.map { .text($0) } ?? .absent
+        case .failure where Task.isCancelled:
+            // The asking task was cancelled: neither hera nor the network refused, and nothing is said.
             digests[name] = nil
-            await failed(error, of: .steward(name))
+        case .failure(GatewayError.refused(429, let refusal)) where !again:
+            // A wait hera names is the steward's detail's too, whose reads it holds as a refused read of its own would.
+            if let wait = refusal.error.retryAfterS {
+                detailPace.rateLimited(.steward(name), for: TimeInterval(wait), at: now())
+            }
+            let wait = refusal.error.retryAfterS.map(TimeInterval.init) ?? Self.digestAgain
+            detailPace.digestWaits(name, for: wait, at: now())
+        case .failure(GatewayError.refused(404, let refusal)) where refusal.error.code == "not_found":
+            digests[name] = nil
+            await readSnapshot()
+        case .failure(GatewayError.refused(_, let refusal)):
+            digests[name] = .failed(refusal.error.reason)
+        case .failure:
+            digests[name] = .failed(offlineLine())
         }
     }
 
@@ -258,8 +310,8 @@ extension FleetModel {
         }
     }
 
-    /// A read of the detail `what`, or of its digest, failed with `error`. What is held of the detail stays, and its line
-    /// says why the read failed.
+    /// A read of the detail `what` failed with `error`. What is held of the detail stays, and its line says why the read
+    /// failed.
     ///
     /// A 429 has no line, and holds that detail's reads for its `retry_after_s`, after which the detail is read at the
     /// next tick; one that names no wait holds nothing, and the detail is read again at its 30 s.
@@ -304,11 +356,16 @@ extension FleetModel {
     /// The clock moved to `now`: each detail that is shown is read again once 30 s have passed since its last read began,
     /// at once when it has not been read since the last `forget()`, and 5 s after a reply that came with nothing read
     /// while hera can read the session (`FleetDetailPace.isDue`); only while the snapshot serves the sessions, since
-    /// an older gateway has no details (C3.7).
+    /// an older gateway has no details (C3.7). Then each DIGEST.md whose ask hera refused with 429 is asked for again,
+    /// once, when its wait has ended (`readDigest(_:)`), while `mayRead()` holds.
     func loadDueDetails(now: Date) async {
         guard servesSessions else { return }
         for what in shownDetails where isShown(what) && detailPace.isDue(what, at: now, mayBeEarly: mayBeReadEarly(what)) {
             await loadDetail(of: what)
+        }
+        guard mayRead() else { return }
+        for name in detailPace.digestsDue(at: now) where digests[name] == .loading {
+            await askForDigest(name, again: true)
         }
     }
 
