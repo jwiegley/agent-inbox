@@ -1,6 +1,8 @@
 """Declared questions as the gateway shapes them (design §4.4, §12.4 E; contracts C8.12): what an acceptance is judged
-by, C8.12's word for word and how a declared option answers to a card's; and the `ask:` item that a declaration with
-options makes of the response that asked it (`shape_ask`).
+by, C8.12's word for word and how a declared option answers to a card's; the `ask:` item that a declaration with
+options makes of the response that asked it (`shape_ask`); and what a declaration with none adds to its session's
+chat (`decorate_chat`), put on again at every write of the engine's (`overlay`) and taken off when it ends
+(`undecorate`).
 
 **Word for word.** A declaration is held to its session by its ask, which must stand, character for character, in
 what the session then says. Both texts pass the sanitizer (C0.4), and each is then read as the director's own binding
@@ -10,21 +12,32 @@ space becomes one space. Nothing else is folded: not case, not punctuation, not 
 
 **The `ask:` item** is C8.12's table "Prose with options", field for field. What it serves of the record is the ask
 and the labels, which the record's validation held to the sanitizer already, and the consequences, sanitized here;
-its context is the response whole, sanitized here, as every text that a session wrote is (C0.4)."""
+its context is the response whole, sanitized here, as every text that a session wrote is (C0.4).
+
+**A declared chat** is its `chat:` item with C8.12's bullets over it: `shape` `declared`, the blocking, the
+time-sensitivity and the deadline that the declaration states, and never the chat's own, and a risk raised to the
+declared floor. No shaper learns of declarations: the engine passes each chat it stores through `overlay` with the
+declaration that stands on it, so that every later shaping of the chat carries the decoration. What the decoration
+changes (`PRIOR`) is kept from before it, in the declaration's row, and `undecorate` puts it back."""
+import copy
+import json
 import re
+import sqlite3
 
 from agent_inbox.clock import ts
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import Session, is_positron
-from agent_inbox.readers.declarations import Declaration
+from agent_inbox.readers.declarations import Declaration, from_json
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.common import asker_block
 from agent_inbox.shape.escapes import session_chat_escape
-from agent_inbox.shape.risk import assess, norm_label
+from agent_inbox.shape.risk import LEVELS, assess, norm_label
 
 _LINK = re.compile(r"\[([^\]\n]+)\]\([^\s)]+\)")  # an inline link: its text holds no `]` and no line break
 _MARKS = re.compile(r"\*\*|__|`")
+# What a declaration changes on a chat, kept from before it (`decorate_chat`, `undecorate`).
+PRIOR = ("shape", "blocking", "time_sensitive", "deadline", "risk")
 
 
 def prose_text(text: str) -> str:
@@ -93,3 +106,48 @@ def shape_ask(d: Declaration, *, session: Session, since: float, body: str, posi
         item["time_sensitive"] = {"value": True, "how": "declared"}
     item["stream"] = stream_of(item)
     return item
+
+
+def decorate_chat(chat: dict, d: Declaration, *, capped: bool) -> dict:
+    """`chat`, a `chat:` item, as the declaration `d`, which has no options, decorates it (C8.12, "Prose with no
+    options"), as a copy: `shape` `declared`; its blocking, its time-sensitivity and its deadline the declaration's,
+    whatever the chat's were, `capped` saying that C8.12's cap takes the time-sensitivity; and its risk raised to the
+    declared floor (`_floor`), never lowered: a higher level of the chat's own stands with its own rule, and at the
+    floor's own level the declared rule is named, as a floor's is (C1.2). A chat in the stream is in the run that its
+    blocking then gives it (`lifecycle.stream_of`), the one way a chat is in the blocking run; one out of the stream
+    stays out of it. Applied to a chat that it decorated already, it changes nothing."""
+    out = copy.deepcopy(chat)
+    floor, floor_rule = _floor(d)
+    if floor != "routine" and LEVELS.index(floor) >= LEVELS.index(out["risk"]["level"]):
+        out["risk"].update(level=floor, rule=floor_rule)
+    urgent = d.time_sensitive and not capped
+    out.update(shape="declared",
+               blocking={"value": d.blocking, "how": "declared" if d.blocking else None, "blocks": None},
+               time_sensitive={"value": urgent, "how": "declared" if urgent else None},
+               deadline=None if d.deadline is None else ts(d.deadline))
+    return _in_its_run(out)
+
+
+def undecorate(item: dict, prior: dict) -> dict:
+    """`item` with each field of PRIOR as `prior` holds it, what stood before a declaration decorated the item, as a
+    copy; and, for an item in the stream, in the run that its blocking then gives it. An item out of the stream stays
+    out of it."""
+    out = copy.deepcopy(item)
+    out.update({key: copy.deepcopy(prior[key]) for key in PRIOR})
+    return _in_its_run(out)
+
+
+def _in_its_run(item: dict) -> dict:
+    """`item` itself, an item in the stream moved to the run that its blocking gives it (`lifecycle.stream_of`)."""
+    if item["stream"] is not None:
+        item["stream"] = stream_of(item)
+    return item
+
+
+def overlay(item: dict, row: sqlite3.Row | None) -> dict:
+    """`item` as the declaration that stands on it decorates it, `row` being that declaration's row of the store
+    (`agent_inbox.declared.standing`): `item` itself for none, and for an item that nothing here decorates; a `chat:`
+    item by the record and the cap that the row keeps (`decorate_chat`)."""
+    if row is None or not item["id"].startswith("chat:"):
+        return item
+    return decorate_chat(item, from_json(json.loads(row["record"])), capped=bool(row["capped"]))

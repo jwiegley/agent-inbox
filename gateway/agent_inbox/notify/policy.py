@@ -326,6 +326,16 @@ def note_arrivals(db: sqlite3.Connection, now: float, *, after: int = 0) -> None
                 _note(db, item, now, "waiting")
 
 
+def arrive_again(db: sqlite3.Connection, item_id: str) -> None:
+    """In the caller's transaction: the item `item_id` is to arrive again (C8.12, "an arrival of its own"). Its row
+    of `ha_arrivals` is removed, whatever it held, so that the next step sees the item as first held in the stream
+    (`note_arrivals`): where it then notifies, its 20 s run from that step, a blocking one is held back for presence,
+    and it is posted under its own tag with new nonces and takes its place as any arrival of its level does. Only a
+    chat that a declaration makes notify arrives so: any other item notifies once. The write that makes it notify is
+    in the same transaction, so that the step reads the item as changed since it last judged it."""
+    db.execute("DELETE FROM ha_arrivals WHERE item_id = ?", (item_id,))
+
+
 def fall_due(ctx: Context, sender: Sender, now: float) -> None:
     """Judge each `waiting` row at `now` (C7.8). An item that is gone, out of the stream or notifies no longer is
     `settled`, with nothing sent. One whose 20 s have not passed waits. A blocking one that John is present for

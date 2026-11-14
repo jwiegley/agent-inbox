@@ -25,34 +25,68 @@ An accepted declaration with options is its `ask:` item (`shape.declared.shape_a
 keeps the record and what the response was known by, so that the later parts of this module can tell when the
 session has moved on.
 
+**One with no options is its session's chat's** (`Declared._accept_chat`; C8.12, "Prose with no options"): the chat
+takes the response as the agent's next message, unless the scanner's page of the question came first and is the
+chat's newest already, and from then on carries what was declared (`shape.declared.decorate_chat`), which the engine
+puts on at every write of the chat (`Engine._store`, by `standing`). The row keeps what the decoration changes as it
+stood before it (`prior`), which is taken once, from the chat with the declared question its newest and nothing yet
+declared on it: a second declaration on a chat that still carries one ends the first (`end`) and takes the chat with
+the first's decoration off, so that what is put back is never a declared chat's fields. A declaration that makes the
+chat notify is an arrival of its own (`notify.policy.arrive_again`).
+
 Nothing a declaration says is logged: `declare.dropped` carries the record's id, the reason, one of DROP_REASONS, and
 for `malformed` the field, one of `readers.declarations.FAILURES`, never a name or a value that the record chose; and
 `declare.accepted` the record's id, its session's id, the verdict, and the names of what the record states
 (`Declaration.stated`)."""
+import copy
 import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
 
+from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
+from agent_inbox.executors.conductor import _with_reply, empty, following, made_chat
+from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
+from agent_inbox.model import blank_message
+from agent_inbox.notify.policy import arrive_again
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.declarations import FAILURES, FILES_A_TICK, Declaration, Spool, parse
 from agent_inbox.readers.scanstate import HERA
-from agent_inbox.shape.declared import holds_ask, shape_ask
+from agent_inbox.sanitize import sanitize
+from agent_inbox.shape.declared import PRIOR, holds_ask, shape_ask, undecorate
 from agent_inbox.sources import Output, Snapshot
-from agent_inbox.store import txn
+from agent_inbox.store import get_item, newest_message, put_message, txn
+from agent_inbox.withdrawal import _BROUGHT_BACK
 
 AHEAD_S = 60.0  # a record whose `at` is more than this ahead of the gateway's clock is expired
 WAIT_S = 600.0  # a record waits this long from its `at` for its session to ask, and is expired after
 WAITING_MOST = 4  # the records of one session that wait at once
 QUESTION_PACE_S = 10.0  # one `question` read of a session in this long, for its declarations
+_PROSE_KEY = "prose:"  # the source key of a prose question's page in its chat, before the page's key (`prose_message`)
+_DECLARED_KEY = "declared:"  # the source key of the response that a declaration made its chat's message, before its id
 DROP_REASONS = ("malformed", "expired", "unbound", "conductor", "too_many", "not_asked")  # C8.12's, in its order
 
 
 def judged(db: sqlite3.Connection, record_id: str) -> bool:
     """Whether the record of this id has its verdict, accepted or dropped: the store holds its row."""
     return db.execute("SELECT 1 FROM declarations WHERE id = ?", (record_id,)).fetchone() is not None
+
+
+def standing(db: sqlite3.Connection, item_id: str) -> sqlite3.Row | None:
+    """The accepted declaration that stands on the item `item_id`, its row whole: one whose verdict is `item`, `card`
+    or `chat`, whose item is this one, and that has not ended; the newest by when it was judged where there is more
+    than one. None for an item that no declaration stands on."""
+    return db.execute("SELECT * FROM declarations WHERE item_id = ? AND verdict IN ('item', 'card', 'chat') "
+                      "AND ended_at IS NULL ORDER BY judged_at DESC, rowid DESC LIMIT 1", (item_id,)).fetchone()
+
+
+def end(db: sqlite3.Connection, declaration_id: str, now: float, *, winner: dict | None = None) -> None:
+    """End the declaration `declaration_id` at `now`, in the caller's transaction: it stands on its item no longer
+    (`standing`). `winner` is C3.1's winner of the item where its close names one, kept as JSON; None for none."""
+    db.execute("UPDATE declarations SET ended_at = ?, winner = ? WHERE id = ?",
+               (now, None if winner is None else json.dumps(winner, ensure_ascii=False), declaration_id))
 
 
 def _judged_among(db: sqlite3.Connection, record_ids: list[str]) -> set[str]:
@@ -271,29 +305,116 @@ class Declared:
     def _accept(self, spool: Spool, declaration: Declaration, session: Session, out: Output, read: Reading,
                 now: float) -> None:
         """Accept `declaration`, which `session`'s response `out` asked, as `read` confirmed (C8.12): in one
-        transaction its row, the verdict `item` with the session, the item, when it was judged, the record
+        transaction its row, the verdict with the session, the item, when it was judged, the record
         (`Declaration.as_json`) and what the response was known by, its timestamp, its request and its message, its
-        `content_version`, and the SHA-256 of its content only where the read carried no version; and its `ask:` item
-        (`shape_ask`), taken as it states, uncapped. Then its file is removed, and `declare.accepted` logged with the
-        record's id, the session's, the verdict and the names of what it states. A record already judged keeps the
-        verdict it has: its file is removed again, and nothing is written or logged."""
-        if not declaration.options:
-            return  # one with no options is its session's chat's: it waits here until the chat's acceptance is built
+        `content_version`, and the SHA-256 of its content only where the read carried no version; and what it makes.
+        With options that is its `ask:` item (`shape_ask`), the verdict `item`, taken as it states, uncapped; with
+        none it is its session's chat (`_accept_chat`), the verdict `chat`. Then its file is removed, and
+        `declare.accepted` logged with the record's id, the session's, the verdict and the names of what it states.
+        A record already judged keeps the verdict it has: its file is removed again, and nothing is written or
+        logged."""
         response = {"timestamp": out.timestamp, "request_id": read.request_id, "message_id": read.message_id,
                     "content_version": out.version,
                     "content_sha256": _sha256(out.content) if out.version is None else None}
-        item = shape_ask(declaration, session=session, since=out.timestamp, body=read.body,
-                         positron_hosts=self.ctx.cfg.positron_hosts, bound=self._bound(session.id), capped=False)
+        verdict = "item" if declaration.options else "chat"
         with txn(self.ctx.db):
-            first = self.ctx.db.execute(
-                "INSERT OR IGNORE INTO declarations (id, session_id, at, verdict, item_id, judged_at, record, "
-                "response) VALUES (?, ?, ?, 'item', ?, ?, ?, ?)",
-                (declaration.id, session.id, declaration.at, item["id"], now,
-                 json.dumps(declaration.as_json(), ensure_ascii=False),
-                 json.dumps(response, ensure_ascii=False))).rowcount == 1
-            if first:
+            first = not judged(self.ctx.db, declaration.id)
+            if first and declaration.options:
+                item = shape_ask(declaration, session=session, since=out.timestamp, body=read.body,
+                                 positron_hosts=self.ctx.cfg.positron_hosts, bound=self._bound(session.id),
+                                 capped=False)
+                _keep(self.ctx.db, declaration, session, verdict, item["id"], now, response)
                 self._store(item, None, now)
+            elif first:
+                self._accept_chat(declaration, session, out, read, response, now)
         spool.remove(declaration.id)
         if first:
-            log_event("declare.accepted", id=declaration.id, session=session.id, verdict="item",
+            log_event("declare.accepted", id=declaration.id, session=session.id, verdict=verdict,
                       **dict.fromkeys(declaration.stated(), True))
+
+    def _accept_chat(self, declaration: Declaration, session: Session, out: Output, read: Reading, response: dict,
+                     now: float) -> None:
+        """In `_accept`'s transaction: `declaration`, which has no options, made its session's chat's (C8.12, "Prose
+        with no options").
+
+        The chat is the stored `chat:<session>` as the catalog's row of its session now has it
+        (`executors.conductor.following`), or, where the store holds none, one made now as a call's is
+        (`made_chat`, `empty`), by the direct route until the tick's discussions shape it. A declaration that still
+        stands on it (`standing`) is ended first (`end`), and its decoration taken off by its own `prior`
+        (`undecorate`). Then the response joins the chat as the agent's message (`_with_response`), stored under
+        `declared:<the record's id>`: its text the `question` read's body, sanitized as every text of a session's
+        is (C0.4), in Markdown, its ask the declared ask, at the response's timestamp. None is added where the
+        scanner's page of the question came first (`_page_came_first`): that page is the declared message, and the
+        chat stays as the page left it.
+
+        The row is the verdict `chat` with the chat's id and, as `prior`, the fields of PRIOR as the chat then has
+        them, the declared question its newest and nothing declared on it: so the risk kept is the chat's own for
+        that message, and ending the declaration lowers nothing below it. The chat is written by the engine's one
+        write (`_store`), which decorates it by the new row. Where the declaration says `--blocking` or
+        `--time-sensitive`, the chat arrives again for the notifier (`notify.policy.arrive_again`; C7.8). The
+        declaration is taken as it states, uncapped."""
+        db, chat_id = self.ctx.db, f"chat:{session.id}"
+        chat = before = get_item(db, chat_id)
+        if chat is None:
+            chat = empty(made_chat(session, None, now, binding=None, positron_hosts=self.ctx.cfg.positron_hosts), now)
+        else:
+            chat = following(chat, session, None, positron_hosts=self.ctx.cfg.positron_hosts)
+        stands = standing(db, chat_id)
+        if stands is not None:
+            chat = undecorate(chat, json.loads(stands["prior"]))
+            end(db, stands["id"], now)
+        message = None
+        if not _page_came_first(newest_message(db, chat_id, "agent"), out.timestamp):
+            message = blank_message(chat_id, None, "agent", ts(out.timestamp))
+            message.update(text=sanitize(read.body), format="markdown", ask=declaration.ask)
+            chat = _with_response(chat, message)
+        _keep(db, declaration, session, "chat", chat_id, now, response, prior={key: chat[key] for key in PRIOR})
+        written = self._store(chat, before, now)
+        if message is not None:
+            put_message(db, message, now, f"{_DECLARED_KEY}{declaration.id}", written["positron"])
+        if declaration.blocking or declaration.time_sensitive:
+            arrive_again(db, chat_id)
+
+
+def _keep(db: sqlite3.Connection, declaration: Declaration, session: Session, verdict: str, item_id: str, now: float,
+          response: dict, *, prior: dict | None = None) -> None:
+    """In the caller's transaction: the row of `declaration`, accepted at `now` with `verdict`, `item`, `card` or
+    `chat`: its session, its own `at`, the item it made or decorated, the record (`Declaration.as_json`), what the
+    response that asked was known by (`response`), and for a chat what stood on it before (`prior`), each as JSON."""
+    db.execute("INSERT INTO declarations (id, session_id, at, verdict, item_id, judged_at, record, response, prior) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               (declaration.id, session.id, declaration.at, verdict, item_id, now,
+                json.dumps(declaration.as_json(), ensure_ascii=False), json.dumps(response, ensure_ascii=False),
+                None if prior is None else json.dumps(prior, ensure_ascii=False)))
+
+
+def _page_came_first(newest: tuple[str, dict] | None, asked_at: float) -> bool:
+    """Whether the scanner's page of a declared question came before its declaration's acceptance (C8.12, "One wait,
+    one row"): the chat's newest agent message, `newest` (`store.newest_message`), is a prose question's page, in
+    the pane's format and kept under its page's key (CC-9), that the gateway first read at or after `asked_at`, the
+    timestamp of the response that asked. It is known by that time and by being the newest, never by its text, which
+    is the pane's and may be wrapped."""
+    if newest is None:
+        return False
+    source_key, message = newest
+    return (message["format"] == "pane" and source_key.startswith(_PROSE_KEY)
+            and parse_ts(message["at"]) >= asked_at)
+
+
+def _with_response(chat: dict, message: dict) -> dict:
+    """`chat` with `message`, the response that asked a declared question, as the agent's message, as a copy (C8.12):
+    John's turn, and back in its run when it was done for now or answered in the pane (§7.3). While no agent message
+    of the chat is newer, it joins as the reply to an ask of John's own does (`executors.conductor._with_reply`): the
+    chat's `since` and newest agent message its time, the chat's ask, chips and own risk its own (C1.1, C1.2), and an
+    earlier prose question's hold on withdrawal's rule 3 ended (CC-9). A response older than the chat's newest agent
+    message, one that the gateway stamped when it read it, joins behind that message, which the chat goes on
+    showing."""
+    newest = chat["chat"]["last_agent_at"]
+    if newest is None or parse_ts(message["at"]) >= parse_ts(newest):
+        return _with_reply(chat, message, "john", bring_back=True)
+    out = copy.deepcopy(chat)
+    out["chat"]["turn"] = "john"
+    if out["state"] in _BROUGHT_BACK:
+        out = reopen(out)
+    out["stream"] = stream_of(out)
+    return out

@@ -44,8 +44,10 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   tick's snapshot, so that the reconciliation finds the items that the tick registered.
 - A declared question (C8.12) is judged once the cards are registered (`declared.Declared`): each record of the
   spool that the sources read is bound to its session, waits for what that session says next, and is accepted only
-  when the session's next completed response holds its ask word for word, with options as an `ask:` item. A judging
-  that fails is logged as `engine.declarations_failed`, and the tick goes on.
+  when the session's next completed response holds its ask word for word, with options as an `ask:` item, and with
+  none on its session's chat, which takes the response as its message. A chat that a declaration stands on is
+  written, at every write of the engine's, as that declaration decorates it (`_store`), so no shaper learns of
+  declarations. A judging that fails is logged as `engine.declarations_failed`, and the tick goes on.
 - The decision-89 signal (`stewardlines.observe`, C8.11) reads each tick's snapshot once the pages are registered: the
   stewards' lines and the pass's pages of them, counted in the store for `agent-inbox report` and nowhere else. It
   makes no item, and what it passed over is kept in memory, by ids and hashes alone.
@@ -75,7 +77,7 @@ from dataclasses import dataclass
 from agent_inbox import copycaps, stewardlines
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.declared import Declared
+from agent_inbox.declared import Declared, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, conductor_name_of, empty, following, made_chat, match_replies,
                                              sent_again, session_of_conductor)
 from agent_inbox.executors.discussion import settle_left
@@ -94,6 +96,7 @@ from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
 from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick_replies, shape_discussion_chat,
                                      shape_session_chat)
+from agent_inbox.shape.declared import overlay
 from agent_inbox.shape.pages import (form_of, missed_menus, page_form, prose_message, recorded_session,
                                      shape_missed_menu, shape_page, steward_of)
 from agent_inbox.shape.risk import assess
@@ -468,7 +471,12 @@ class Engine(Withdrawal, Declared):
         return list(dict.fromkeys(row_id for row_id in named if row_id))
 
     def _store(self, item: dict, stored: dict | None, now: float) -> dict:
-        """Write `item` and count it: created when the store held none, updated when the write changed what it held."""
+        """Write `item` and count it: created when the store held none, updated when the write changed what it held.
+        A chat is written as the declaration that stands on it decorates it (`shape.declared.overlay`,
+        `declared.standing`; C8.12), so that every shaping of it that the engine stores carries what was declared,
+        and no shaper learns of declarations."""
+        if item["id"].startswith("chat:"):
+            item = overlay(item, standing(self.ctx.db, item["id"]))
         written = put_item(self.ctx.db, item, now, self.ctx.tag_key)
         if stored is None:
             self._report["created"] += 1
