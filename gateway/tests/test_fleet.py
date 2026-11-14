@@ -3,6 +3,7 @@
 # what moves `fleet_rev`.
 import asyncio
 import copy
+import hashlib
 import json
 import logging
 from dataclasses import replace
@@ -55,12 +56,25 @@ def test_the_collector_serves_c3_7s_first_example(tmp_path):                    
     assert [row["id"] for row in body["sessions"]] == [ARES, POSITRON, DIRECTOR, NIX, LEDGER, PI]
 
 APP_VECTOR = Path(__file__).resolve().parents[2] / "app/AgentInboxCore/Sources/AgentInboxFixtures/Resources/fleet-full.json"
+# The app's vector as the app's branch holds it (work/app-3, where its commit 96a3c69 last wrote fleet-full.json): the
+# SHA-256 of its JSON, keys sorted, no white space, ASCII (`canonical_sha256`). It stands for the file while the app's
+# dashboard is not in this tree, so that the test below can fail here (M30 of the dashboard's whole-branch review): a
+# change to C3.7's first example fails it until the app's vector has moved with it, and this digest after the vector.
+APP_VECTOR_SHA256 = "341355cb377eea93bca7cc4006375dbcd23c9cd678ed7a853454d0b2bb264b17"
 
-def test_the_apps_vector_is_this_example_five_days_back():
-    if not APP_VECTOR.exists():
-        pytest.skip("the app's dashboard is not in this tree yet")
-    moved = contract_blocks("3.7")[2].replace("2026-11-12", "2026-11-07").replace("2026-11-11", "2026-11-06")
-    assert json.loads(APP_VECTOR.read_text(encoding="utf-8")) == json.loads(moved)
+def canonical_sha256(doc):
+    return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
+
+def test_the_apps_vector_is_this_example_five_days_back():                      # ruling 22: one vector for both
+    moved = json.loads(contract_blocks("3.7")[2].replace("2026-11-12", "2026-11-07").replace("2026-11-11", "2026-11-06"))
+    assert canonical_sha256(moved) == APP_VECTOR_SHA256                          # in any tree: nothing here is skipped
+    if APP_VECTOR.exists():                                                      # and by the file itself once it is here
+        vector = json.loads(APP_VECTOR.read_text(encoding="utf-8"))
+        assert vector == moved and canonical_sha256(vector) == APP_VECTOR_SHA256
+
+def test_the_digest_of_a_vector_is_of_its_values_and_not_of_its_layout():
+    assert canonical_sha256({"b": [1, "é"], "a": None}) == canonical_sha256(json.loads('{"a": null,\n "b": [1, "\\u00e9"]}'))
+    assert canonical_sha256({"a": 1}) != canonical_sha256({"a": 2}) and len(APP_VECTOR_SHA256) == 64
 
 def test_the_contracts_blocks_are_read_by_their_section_in_order():
     blocks = contract_blocks("3.7")
