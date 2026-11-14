@@ -29,10 +29,26 @@
       "as_of": "2026-11-07T20:13:00.000Z"
     },
     "5e6f7a8b-1794003600": {
+      "said": "Asked nix-4 on +nix-config; waiting for the answer.",
+      "said_at": "2026-11-07T22:11:00.000Z",
+      "doing": "watcher armed",
+      "idle_work": true,
+      "last_response": {"text": "Asked nix-4 on +nix-config; waiting for the answer.\n\nares-1 and nix-1 hold their rollouts until it comes.",
+                        "format": "markdown", "at": "2026-11-07T22:11:00.000Z", "truncated": false}
+    },
+    "e0000006-1794100000": {
       "said": null,
       "said_at": null,
+      "doing": "agent: review the migration",
+      "last_response": null,
+      "as_of": null
+    },
+    "e0000007-1794100000": {
+      "said": "Waiting for mail.",
+      "said_at": "2026-11-07T22:12:00.000Z",
       "doing": "watcher armed",
-      "last_response": null
+      "idle_work": true,
+      "last_response": {"text": "Waiting for mail.", "format": "markdown", "at": "2026-11-07T22:12:00.000Z", "truncated": false}
     }
   },
   "stewards": {

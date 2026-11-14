@@ -91,14 +91,16 @@ import Foundation
 /// - `GET /v1/sessions?ids=`, `/v1/sessions/{id}` and `/v1/stewards/{name}`, the fleet's three reads (C3.7), while the
 ///   snapshot served has `sessions`; without them each is 404 `not_found`, as an older gateway answers a path that is no
 ///   route of its. The on-screen read: the asked sessions the fleet lists, in the request's order, each once, with `said`,
-///   `said_at` and `doing` from `fleet-reads.json` and `as_of`, when the read behind `said` was made: now for a session
+///   `said_at` and `doing` from `fleet-reads.json`, `doing` `null` where the entry's `idle_work` says that its line is a
+///   watcher's, a monitor's or a background shell's, and `as_of`, when the read behind `said` was made: now for a session
 ///   of a `reachable` host, the time of its last such read for one whose host no longer is, the entry's own `as_of`
 ///   where it writes one, and `null`, with no said line, for a session never read, one `fleet-reads.json` lacks among
 ///   them (`sessionRead`); no `ids`, more than 50, or an id out of C0.5's form is 400 `malformed`.
-///   A session's detail: its row of the fleet, those four and its `last_response`, and `at` now; an id out of C0.5's form
-///   is 400 `malformed`, and one the fleet does not list 404 `session_not_listed`. A steward's detail: its Conductor of
-///   the fleet with the `members` and `decisions` of `fleet-reads.json`, and its `digest` only with `digest=1`; any other
-///   query is 400 `malformed`, and a name that is no steward of the fleet's 404 `not_a_steward`.
+///   A session's detail: its row of the fleet, those four, its `doing` whatever its kind, and its `last_response`, and
+///   `at` now; an id out of C0.5's form is 400 `malformed`, and one the fleet does not list 404 `session_not_listed`. A
+///   steward's detail: its Conductor of the fleet with the `members` and `decisions` of `fleet-reads.json`, and its
+///   `digest` only with `digest=1`; any other query is 400 `malformed`, and a name that is no steward of the fleet's 404
+///   `not_a_steward`.
 /// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), and `/v1/router` and `/v1/builds`, which start as their
 ///   files: the router's head is a commit it does not list, one outside the six files, and the builds' diff is altered.
 /// - `POST /v1/router/approve` and `/v1/builds/approve`: as hera judges the phone's (C3.5): the head alone, 409 `review_stale`
@@ -1105,8 +1107,14 @@ private struct Gateway {
     /// clock's (`saidReadAt` keeps it); on a host that is not, hera reads nothing and serves what its last read of the
     /// session brought, with that read's time. A session never read has no said line, no last response and no `as_of`;
     /// its `doing` stands, since that is its row's and no read's.
-    private mutating func sessionRead(_ row: JSONValue) -> (said: JSONValue, saidAt: JSONValue, doing: JSONValue,
-                                                            lastResponse: JSONValue, asOf: JSONValue) {
+    ///
+    /// `doing` is the session's doing line as its detail serves it (C11.9). For the on-screen read, `onScreen`, it is
+    /// `null` where the entry's `idle_work` is true: its line is then of the idle-work kinds, a watcher, a monitor or a
+    /// background shell, which leave a session at its prompt, and the on-screen read names a session's own work alone,
+    /// so that its row shows what it said (the ruling on F12 of the dashboard's whole-branch review).
+    private mutating func sessionRead(_ row: JSONValue, onScreen: Bool = false)
+        -> (said: JSONValue, saidAt: JSONValue, doing: JSONValue, lastResponse: JSONValue, asOf: JSONValue)
+    {
         let id = row["id"]?.stringValue ?? ""
         guard let read = parse(Fixtures.data("fleet-reads"))["sessions"]?[id] else { return (.null, .null, .null, .null, .null) }
         let host = fleet["hosts"]?.arrayValue?.first { $0["host"] == row["host"] }
@@ -1117,7 +1125,7 @@ private struct Gateway {
             if host?["reachable"]?.boolValue == true { saidReadAt[id] = currentTime }
             asOf = stamp(saidReadAt[id])
         }
-        let doing = read["doing"] ?? .null
+        let doing = onScreen && read["idle_work"]?.boolValue == true ? .null : read["doing"] ?? .null
         guard !asOf.isNull else { return (.null, .null, doing, .null, .null) }
         return (read["said"] ?? .null, read["said_at"] ?? .null, doing, read["last_response"] ?? .null, asOf)
     }
@@ -1131,7 +1139,7 @@ private struct Gateway {
         guard wanted.count <= 50, wanted.allSatisfy({ Ids.isItemId("chat:\($0)") }) else { throw malformed }
         var seen: Set<String> = [], served: [JSONValue] = []
         for row in wanted.filter({ seen.insert($0).inserted }).compactMap(fleetSession) {
-            let read = sessionRead(row)
+            let read = sessionRead(row, onScreen: true)
             served.append(obj(["id": row["id"] ?? .null, "said": read.said, "said_at": read.saidAt, "doing": read.doing,
                                "as_of": read.asOf]))
         }

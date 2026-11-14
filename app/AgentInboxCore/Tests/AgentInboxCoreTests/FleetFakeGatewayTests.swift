@@ -97,6 +97,32 @@ import AgentInboxFixtures
         #expect(far == [SessionRead(id: "e000000c-1794100000", said: nil, saidAt: nil, doing: nil, asOf: nil)])
     }
 
+    /// F12 of the whole-branch review, ruled: the on-screen read's `doing` names a session's own work, so it is `null`
+    /// when the only work behind it is of the idle-work kinds, a watcher, a monitor or a background shell, and the row
+    /// then shows what the session said; the detail's `doing` is unchanged, so the detail keeps both. The steward's
+    /// session, at its doorbell, and the idle session of the fleet of every word are such sessions.
+    @Test func theOnScreenReadNamesNoIdleWorkAndTheDetailKeepsIt() async throws {
+        let (_, c, _) = setup()
+        let read = try await c.call(.sessions(ids: [FleetIDs.steward, FleetIDs.andoria]))
+        #expect(read.sessions[0].doing == nil && read.sessions[0].said == "Asked nix-4 on +nix-config; waiting for the answer.")
+        #expect(read.sessions[1].doing?.hasPrefix("workflow") == true && read.sessions[1].said != nil)   // its own work stays
+        let detail = try await c.call(.session(id: FleetIDs.steward))
+        #expect(detail.doing == "watcher armed" && detail.said == read.sessions[0].said && detail.saidAt == read.sessions[0].saidAt)
+        #expect(detail.lastResponse?.text.hasPrefix("Asked nix-4 on +nix-config; waiting for the answer.\n\n") == true)
+        let fleet = fullFleet(), clock = FleetClock(at: fleet.at, readAt: fleetT0, now: fleetT0)
+        let row = FleetRow.make(session: try #require(fleet.sessions?[3]), host: fleet.hosts?[0], read: read.sessions[0], readAt: read.at,
+                                clock: clock, timeZone: losAngeles)
+        #expect(row.last == #"said 14:11 "Asked nix-4 on +nix-config; waiting for the answer.""# && !row.lastGrey)
+        // An Idle row, `at its prompt; a watcher is armed`, as design 10.1 sketches it: its words, not its watcher twice.
+        let (_, words, _) = setup("fleet-words")
+        let idle = "e0000007-1794100000", working = "e0000006-1794100000"
+        let lines = try await words.call(.sessions(ids: [idle, working])).sessions
+        #expect(lines[0].doing == nil && lines[0].said == "Waiting for mail." && lines[0].asOf != nil)
+        #expect(try await words.call(.session(id: idle)).doing == "watcher armed")
+        // A session at work that hera has not read yet: its doing line, which is its row's, and nothing said (G-M5).
+        #expect(lines[1] == SessionRead(id: working, said: nil, saidAt: nil, doing: "agent: review the migration", asOf: nil))
+    }
+
     @Test func aStewardsDetailServesItsDigestOnlyOnRequest() async throws {
         let (fake, c, _) = setup()
         let detail = try await c.call(.steward(name: "nix-steward"))
