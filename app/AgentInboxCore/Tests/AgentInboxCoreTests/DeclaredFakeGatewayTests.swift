@@ -63,6 +63,19 @@ import AgentInboxFixtures
             }
         }.count
     }
+    /// The events after `seq`, each as one string: an item's id, state and its answer's receipt state and whether the
+    /// answer still names a hold; a hold's op and state.
+    func trail(_ c: GatewayClient, after seq: Int) async throws -> [String] {
+        try await sync(c, after: seq).events.compactMap(\.value).compactMap {
+            switch $0.payload {
+            case .item(let item):
+                let answer = item.answer.map { " \($0.receipt.state.rawValue) \($0.holdId == nil ? "unheld" : "held")" } ?? ""
+                return "item \(item.id) \(item.state.rawValue)\(answer)"
+            case .hold(let hold): return "hold \(hold.op.rawValue) \(hold.state.rawValue)"
+            default: return nil
+            }
+        }
+    }
     /// The code and the text of a reason, as one string.
     func words(_ reason: Reason?) -> String? {
         reason.map { "\($0.code): \($0.text)" }
@@ -238,13 +251,28 @@ import AgentInboxFixtures
             // Rule 7 on the decorated card, an answer in its hold.
             let (fake, c, clock) = setup()
             let tap = try await c.call(.answer(itemId: DeclaredIDs.menu, body: answer(DeclaredIDs.menu, "2", clock)))
+            let before = try await sync(c).head
             fake.withdraws(DeclaredIDs.menu, .answeredInPane)
+            // hera's order (M13): the engine's close of the item, its answer as the hold left it; then the drop, which
+            // writes the answer's receipt on the item, held no more, before the hold's own event.
+            #expect(try await trail(c, after: before) == [
+                "item \(DeclaredIDs.menu) resolved_elsewhere held held",
+                "item \(DeclaredIDs.menu) resolved_elsewhere dropped unheld",
+                "hold answer dropped",
+            ])
             let dropped = try await hold(c, tap.holdId)
             #expect(dropped?.state == .dropped && words(dropped?.reason) == "resolved: Not sent: already answered in the pane")
             let menu = try await latest(c, DeclaredIDs.menu)
             #expect(menu?.state == .resolvedElsewhere && menu?.stream == nil)
             #expect(menu?.reason == Reason(code: "answered_in_pane", text: "Answered in the pane", at: WireTime(date: clock.now)))
             #expect(words(menu?.answer?.receipt) == "dropped resolved: Not sent: already answered in the pane")
+            #expect(menu?.answer?.holdId == nil && menu?.answer?.dueAt == nil)
+            // An Undo of the hold that the withdrawal dropped finds nothing to undo, as hera's `Holds.cancel` answers
+            // one that the gateway dropped (C3.3; M4, M8, M14), and changes nothing.
+            let dropHead = try await sync(c).head
+            let undo = await refused { try await c.call(.cancelHold(id: tap.holdId)) }
+            #expect(summary(undo) == "404 hold_not_found Nothing to undo.")
+            #expect(try await sync(c).head == dropHead)
             let head = try await sync(c).head
             advance(fake, clock, 3)
             #expect(try await events(c, after: head, of: DeclaredIDs.menu, or: tap.holdId) == 0)
