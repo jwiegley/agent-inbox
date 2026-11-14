@@ -342,3 +342,176 @@ def test_a_refused_post_logs_the_tag_what_it_was_and_the_cause_and_nothing_else(
     assert [{name: value for name, value in line.items() if name != "at"}
             for line in lines if line["event"].startswith("ha.")] == [
         {"event": "ha.post_failed", "tag": item["tag"], "what": "item", "cause": "connect"}]
+
+
+# The fix wave of the whole-branch review (F6, M3, M5): what an attempt came to is stamped when it ended; an attempt
+# that an error ends is one not accepted; a body accepted and not recorded is never posted again; and an outage with
+# nothing left queued ends.
+
+def lines(caplog, prefix="ha."):
+    """The log lines whose event begins with `prefix`, oldest first, each without its time."""
+    found = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
+    return [{name: value for name, value in line.items() if name != "at"}
+            for line in found if line["event"].startswith(prefix)]
+
+
+def test_what_a_post_came_to_is_stamped_when_the_post_ended_not_when_the_step_began(tmp_path):
+    ctx, item, made, posts, _, accept, refuse = rig(tmp_path)
+    composed_at = []
+
+    def compose(row, now):
+        composed_at.append(now)
+        return Composed({"v": 1, "op": "notify", "tag": row["tag"], "level": row["level"] or "active", "buttons": []},
+                        (), item["id"] if row["what"] == "item" else None)
+
+    async def times_out(body):                                              # the call's whole 10 s, and no reply
+        ctx.clock.t += 10
+        raise NotAccepted("timeout")
+
+    async def slow(body):
+        ctx.clock.t += 10
+        await accept(body)
+
+    sender = Sender(ctx, compose, times_out)
+    with txn(ctx.db):
+        sender.enqueue(item["tag"], "item", CTX_NOW, level="active")
+        sender.enqueue(SUMMARY_TAG, "summary", CTX_NOW)
+    assert run(sender.pump(CTX_NOW)) == 0
+    head = sender.queued()[0]
+    assert (head["first_failed_at"], head["next_at"]) == (CTX_NOW + 10, CTX_NOW + 15)   # 5 s from the refusal
+    assert run(sender.pump(CTX_NOW + 14)) == 0 and len(composed_at) == 1    # what is due is judged by the step's time
+    sender.post = slow
+    ctx.clock.t = CTX_NOW + 15
+    assert run(sender.pump(CTX_NOW + 15)) == 2
+    assert composed_at[1:] == [CTX_NOW + 15, CTX_NOW + 25]                  # the second body, made after the first post
+    assert [notification(ctx.db, tag)["last_at"] for tag in (item["tag"], SUMMARY_TAG)] == [CTX_NOW + 25, CTX_NOW + 35]
+    assert [r["at"] for r in records(ctx)] == [ts(CTX_NOW + 25), ts(CTX_NOW + 35)]
+
+
+def test_a_body_whose_making_fails_is_an_attempt_not_accepted_counted_backed_off_and_said(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, item, made, posts, compose, accept, refuse = rig(tmp_path)
+
+    def failing(row, now):
+        made.append(row["what"])
+        if row["what"] == "item":
+            raise KeyError("the text of an error is never logged")
+        return compose(row, now)
+
+    sender = Sender(ctx, failing, accept)
+    at = pumping(ctx, sender)
+    with txn(ctx.db):
+        sender.enqueue(item["tag"], "item", CTX_NOW, level="active")
+        sender.enqueue(SUMMARY_TAG, "summary", CTX_NOW)
+    tried = []
+    for dt in range(0, 121):
+        before = len(made)
+        assert at(dt) == 0
+        sender.check_down(ctx.clock.now())
+        if len(made) > before:
+            tried.append(dt)
+    assert tried == [0, 5, 15, 35, 75] and made == ["item"] * 5             # C7.9's waits; the row behind it waits
+    row = sender.queued()[0]
+    assert (row["attempts"], row["first_failed_at"]) == (5, CTX_NOW) and posts == []
+    assert sender.outage() and sender.down_since(ctx.clock.now()) == CTX_NOW   # and at 120 s the outage is said
+    assert get_item(ctx.db, "pipe:ha-down:1")["stream"] is not None
+    assert lines(caplog) == [{"event": "ha.post_failed", "tag": item["tag"], "what": "item", "cause": "error",
+                              "error": "keyerror"}] * 5
+
+
+def test_a_post_that_raises_anything_else_is_an_attempt_not_accepted(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, item, made, posts, compose, accept, refuse = rig(tmp_path)
+
+    async def breaks(body):
+        raise UnicodeError("a class the webhook's call was never to raise")
+
+    sender = Sender(ctx, compose, breaks)
+    at = pumping(ctx, sender)
+    with txn(ctx.db):
+        sender.enqueue(item["tag"], "item", CTX_NOW, level="active")
+    assert at(0) == 0 and at(1) == 0 and made == ["item"]
+    row = sender.queued()[0]
+    assert (row["attempts"], row["next_at"], row["first_failed_at"]) == (1, CTX_NOW + 5, CTX_NOW)
+    assert lines(caplog) == [{"event": "ha.post_failed", "tag": item["tag"], "what": "item", "cause": "error",
+                              "error": "unicodeerror"}]
+
+
+def test_a_body_accepted_and_not_recorded_is_never_posted_again_and_its_record_is_tried_alone(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, item, made, posts, _, accept, refuse = rig(tmp_path)
+
+    def compose(row, now):                                                  # the summary's body is no item's
+        made.append(row["what"])
+        return Composed({"v": 1, "op": "notify", "tag": row["tag"], "level": row["level"] or "active", "buttons": []},
+                        (), item["id"] if row["what"] == "item" else None)
+
+    sender = Sender(ctx, compose, accept)
+    at = pumping(ctx, sender)
+    with txn(ctx.db):
+        sender.enqueue(item["tag"], "item", CTX_NOW, level="active")
+        sender.enqueue(SUMMARY_TAG, "summary", CTX_NOW)
+    ctx.db.execute("PRAGMA query_only = ON")                                # the store takes no write: full, or locked
+    try:
+        went = [at(dt) for dt in range(0, 15)]
+    finally:
+        ctx.db.execute("PRAGMA query_only = OFF")
+    assert went == [0] * 15 and len(posts) == 1 and made == ["item"]        # posted once, and nothing behind it
+    assert sender.sent_today(ctx.clock.now()) == 0
+    assert notification(ctx.db, item["tag"]) is None and len(sender.queued()) == 2
+    assert lines(caplog) == [{"event": "ha.record_failed", "tag": item["tag"], "what": "item",
+                              "error": "operationalerror"}] * 2             # at 0 and, 5 s on, at 5: the next is at 15
+    assert at(15) == 2                                                      # the record, then the row behind it
+    assert [p["tag"] for p in posts] == [item["tag"], SUMMARY_TAG] and sender.queued() == []
+    row = notification(ctx.db, item["tag"])
+    assert (row["count"], row["first_at"], row["last_at"]) == (1, CTX_NOW, CTX_NOW)   # when it was accepted
+    assert sender.sent_today(ctx.clock.now()) == 2
+    assert [(r["what"], r["result"], r["at"]) for r in records(ctx)] == [("item", "sent", ts(CTX_NOW)),
+                                                                         ("summary", "sent", ts(CTX_NOW + 15))]
+
+
+def test_a_refusal_the_store_cannot_keep_is_backed_off_all_the_same(tmp_path):
+    ctx, item, made, posts, compose, accept, refuse = rig(tmp_path)
+    sender = Sender(ctx, compose, refuse)
+    at = pumping(ctx, sender)
+    with txn(ctx.db):
+        sender.enqueue(item["tag"], "item", CTX_NOW, level="active")
+    ctx.db.execute("PRAGMA query_only = ON")
+    try:
+        tried = []
+        for dt in range(0, 20):
+            before = len(made)
+            at(dt)
+            if len(made) > before:
+                tried.append(dt)
+    finally:
+        ctx.db.execute("PRAGMA query_only = OFF")
+    assert tried == [0, 5, 15]                                              # not at every step: the waits, in memory
+    assert sender.queued()[0]["attempts"] == 0                              # the row is as the store last took it
+    at(35)
+    assert sender.queued()[0]["attempts"] == 1 and made == ["item"] * 4     # and the store, back, counts from there
+
+
+def test_an_outage_ends_when_nothing_is_left_queued_though_no_post_was_accepted(tmp_path):
+    ctx, item, made, posts, compose, accept, refuse = rig(tmp_path)
+    sender = Sender(ctx, compose, refuse)
+    at = pumping(ctx, sender)
+    with txn(ctx.db):
+        sender.enqueue(item["tag"], "item", CTX_NOW, level="time-sensitive")
+    for dt in (0, 5, 15, 35, 75, 120):
+        at(dt); sender.check_down(ctx.clock.now())
+    assert sender.outage() and get_item(ctx.db, "pipe:ha-down:1")["stream"] is not None
+    sender.compose = lambda row, now: None                                  # its item has left the stream meanwhile
+    at(135); sender.check_down(ctx.clock.now())
+    assert sender.queued() == [] and posts == []                            # dropped unposted: none is unaccepted now
+    assert not sender.outage() and sender.outage_ended_at() == CTX_NOW + 135
+    assert sender.down_since(ctx.clock.now()) is None
+    cleared = get_item(ctx.db, "pipe:ha-down:1")
+    assert (cleared["state"], cleared["reason"]["text"]) == ("cleared", "Running again 14:22")
+    again = Sender(ctx, compose, accept)                                    # and a start's outage ends the same way
+    with txn(ctx.db):
+        again.enqueue(item["tag"], "item", CTX_NOW + 200, level="active")
+    assert again.at_start(CTX_NOW + 200) == 1 and again.outage()
+    again.compose = lambda row, now: None
+    ctx.clock.t = CTX_NOW + 201
+    assert run(again.pump(CTX_NOW + 201)) == 0 and not again.outage() and again.outage_ended_at() == CTX_NOW + 201

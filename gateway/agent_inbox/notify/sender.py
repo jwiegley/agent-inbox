@@ -6,18 +6,24 @@ replacement, the summary or a clear), the level a card's place gave it, the code
 line, and when it was wanted. It holds no nonce and no text of an item: the caller's `compose` makes the body, and
 issues its nonces, at each attempt, so a restart loses nothing and nothing secret waits on disk. Posts go one at a
 time, in the order wanted; one that is not accepted keeps its place and is tried again after 5, 10, 20 and 40 s and
-then every 60 s, and nothing behind it goes meanwhile.
+then every 60 s, and nothing behind it goes meanwhile. An attempt that ends in any error of its own, its body's
+making among them, is an attempt not accepted, with the cause `error`: it is counted and backed off as any other, so
+that no error can have the head tried at every step or keep an outage from being said.
 
 Each body that Home Assistant accepts is written at once and in one transaction: its tag's `notifications` row and
 the item's `notified` (C7.5), the day's count (C7.8), and one `ha-notify` record; and each row dropped unposted is
 such a record too (C7.7). An attempt that failed is none: it is one log line, which names the tag, what the row was
-and the cause, and nothing of a body.
+and the cause, and nothing of a body. Where the store does not take the record of a body that was accepted, a store
+that is full or locked, the sender keeps it in memory and tries the record alone again, after the same waits, and
+posts nothing meanwhile: that body is on the phone, and it is never posted a second time for want of its record,
+short of a restart.
 
 The sender keeps what it knows of Home Assistant under three keys of `meta`, so that every instance of it agrees and
 a restart keeps them: the day's count; C7.8's outage, which opens when a post has gone unaccepted through 120 s or a
-start finds notifications unsent, and ends with the first post accepted; and `ha-down`'s time (C7.9), the failure or
-the failed-notify report that opened it. Which items notify, and what an outage does to those queued, is the
-policy's: it gives the sender its `compose` and its `on_outage`."""
+start finds notifications unsent, and ends with the first post accepted, or when the queue has emptied with none,
+since no post is unaccepted then; and `ha-down`'s time (C7.9), the failure or the failed-notify report that opened
+it. Which items notify, and what an outage does to those queued, is the policy's: it gives the sender its `compose`
+and its `on_outage`."""
 import json
 import sqlite3
 from collections.abc import Awaitable, Callable
@@ -117,6 +123,13 @@ class Sender:
         self.post = post
         self.on_outage = on_outage
         self.notices = Notices(ctx)
+        # What the store would not take, kept here until it does (F6 of the notifier's whole-branch review): the body
+        # that Home Assistant accepted and whose record failed, with its row and the moment it was accepted; how many
+        # writes of the sender's have failed in a row; and the moment before which a pump tries nothing, the next of
+        # C7.9's waits after each of them. A restart forgets all three.
+        self._owed: tuple[sqlite3.Row, Composed, float] | None = None
+        self._store_failures = 0
+        self._not_before = 0.0
 
     # The queue (C7.9).
 
@@ -156,33 +169,54 @@ class Sender:
     async def pump(self, now: float) -> int:
         """Post what is due, one body at a time in the order wanted, and return how many Home Assistant accepted.
 
-        The queue's oldest row is taken while its `next_at` has come. A replacement or a clear for a tag under which
-        nothing was ever accepted, and a row that `compose` gives no body for, is dropped unposted. An accepted
-        body is written (`_accepted`) and the next row tried. A refused one ends the round, since posts go in order:
-        its row keeps its place for its next attempt (`_refused`). Whatever the round did, an attempt due or not,
-        the head's run of failures is then looked at for the outage it may open (`_watch`).
+        The queue's oldest row is taken while its `next_at` has come by `now`, the step's time. A replacement or a
+        clear for a tag under which nothing was ever accepted, and a row that `compose` gives no body for, is dropped
+        unposted. An accepted body is written (`_accepted`) and the next row tried. A refused one ends the round,
+        since posts go in order: its row keeps its place for its next attempt (`_refused`). So does an attempt that
+        any error ends, in the making of the body or in the post, with the cause `error`: nothing but a cancellation
+        leaves an attempt uncounted. Whatever the round did, an attempt due or not, the head's run of failures is
+        then looked at for the outage it may open, and an outage with nothing left queued is ended (`_watch`).
+
+        What an attempt came to is stamped with the clock's time when it ended, not the step's: a post may take its
+        10 s, and several may go in one round, so the waits of C7.9 run from the refusal, and `last_at`, the record
+        and a nonce's issue from the moment each was (`_moment`).
 
         A body goes to `post` with no transaction of the sender's open: `compose` has written what it issued by
-        then, and what the post came to is written after it."""
+        then, and what the post came to is written after it. Where that write fails for an accepted body, the body
+        is kept and its record alone is tried again at later pumps, before anything else is posted (`_recorded`);
+        and while a write of the sender's has just failed, a pump before the next of C7.9's waits does nothing."""
         db = self.ctx.db
         accepted = 0
+        if now < self._not_before:
+            return accepted
+        if self._owed is not None:
+            if not self._recorded(*self._owed, now):
+                return accepted
+            accepted += 1
         while (row := self._head()) is not None and row["next_at"] <= now:
-            if row["what"] in ("replacement", "clear") and not self._card_stands(row["tag"]):
-                composed = None
-            else:
-                composed = self.compose(row, now)
+            try:
+                wanted = row["what"] not in ("replacement", "clear") or self._card_stands(row["tag"])
+                composed = self.compose(row, self._moment(now)) if wanted else None
+                body = None if composed is None else encode(composed.body)
+            except Exception as error:
+                self._refused(row, self._moment(now), "error", error)
+                break
             if composed is None:
                 with txn(db):
-                    _drop(db, row, now)
+                    _drop(db, row, self._moment(now))
                 continue
             try:
-                await self.post(encode(composed.body))
+                await self.post(body)
             except NotAccepted as refusal:
-                self._refused(row, now, refusal.cause)
+                self._refused(row, self._moment(now), refusal.cause)
                 break
-            self._accepted(row, composed, now)
+            except Exception as error:
+                self._refused(row, self._moment(now), "error", error)
+                break
+            if not self._recorded(row, composed, self._moment(now), now):
+                break
             accepted += 1
-        self._watch(now)
+        self._watch(self._moment(now))
         return accepted
 
     def at_start(self, now: float) -> int:
@@ -217,11 +251,12 @@ class Sender:
 
     def outage(self) -> bool:
         """Whether Home Assistant's outage, as C7.8 reads it, is open: from its opening, by 120 s of unaccepted posts
-        or by a start that found notifications unsent, until a post is accepted. A report opens none."""
+        or by a start that found notifications unsent, until a post is accepted or nothing is left queued. A report
+        opens none."""
         return self._outage()["open"]
 
     def outage_ended_at(self) -> float | None:
-        """When the last outage ended, by a post accepted; None while none has."""
+        """When the last outage ended, by a post accepted or by the queue's emptying; None while none has."""
         return self._outage()["ended_at"]
 
     def note_failed_report(self, now: float) -> None:
@@ -294,22 +329,67 @@ class Sender:
             self._end_outage(now)
         self.ctx.bus.notify()
 
-    def _refused(self, row: sqlite3.Row, now: float, cause: str) -> None:
-        """Home Assistant did not take `row`'s body at `now`: the row keeps its place, with one attempt more, the
-        first failure of its run kept, and its next attempt after the next of C7.9's waits. The log says the tag,
-        what the row was and the cause, and nothing else; the audit says nothing of an attempt that failed."""
+    def _moment(self, now: float) -> float:
+        """The time of what has just happened in a pump begun at `now`: the clock's, which a post that took its time
+        has moved on, and never earlier than the step's own."""
+        return max(now, self.ctx.clock.now())
+
+    def _recorded(self, row: sqlite3.Row, composed: Composed, at: float, now: float) -> bool:
+        """Write that Home Assistant took `row`'s body at `at` (`_accepted`), and say whether the store took it.
+        Where it did not, whatever the write raised, the body is kept with its row and its time, so that the next
+        pump tries this record again and posts nothing before it, the pumps are held off for the next of C7.9's
+        waits (`_hold`), and one log line says the tag, what the row was and the error's class. The record is the
+        same however late it is written: the time is the acceptance's."""
+        try:
+            self._accepted(row, composed, at)
+        except Exception as error:
+            self._owed = (row, composed, at)
+            self._hold(self._moment(now))
+            log_event("ha.record_failed", tag=row["tag"], what=row["what"], error=type(error).__name__.lower())
+            return False
+        self._owed, self._store_failures, self._not_before = None, 0, 0.0
+        return True
+
+    def _hold(self, now: float) -> None:
+        """A write of the sender's failed at `now`: no pump tries anything before the next of C7.9's waits, 5, 10, 20
+        and 40 s and then 60 s, by the failures in a row. It is kept in memory, the store being what failed."""
+        wait = RETRY_S[self._store_failures] if self._store_failures < len(RETRY_S) else RETRY_THEN_S
+        self._store_failures += 1
+        self._not_before = now + wait
+
+    def _refused(self, row: sqlite3.Row, now: float, cause: str, error: Exception | None = None) -> None:
+        """`row`'s body was not accepted at `now`, refused by Home Assistant or ended by `error`, an error of the
+        attempt's own (`cause` is then `error`): the row keeps its place, with one attempt more, the first failure
+        of its run kept, and its next attempt after the next of C7.9's waits. The log says the tag, what the row was
+        and the cause, with the error's class where there is one, and nothing else; the audit says nothing of an
+        attempt that failed. Where the store does not take the row's change, the wait is kept in memory instead
+        (`_hold`), so that the head is not tried again at the next step."""
         wait = RETRY_S[row["attempts"]] if row["attempts"] < len(RETRY_S) else RETRY_THEN_S
-        with txn(self.ctx.db):
-            self.ctx.db.execute("UPDATE ha_queue SET attempts = attempts + 1, next_at = ?, "
-                                "first_failed_at = COALESCE(first_failed_at, ?) WHERE id = ?",
-                                (now + wait, now, row["id"]))
-        log_event("ha.post_failed", tag=row["tag"], what=row["what"], cause=cause)
+        try:
+            with txn(self.ctx.db):
+                self.ctx.db.execute("UPDATE ha_queue SET attempts = attempts + 1, next_at = ?, "
+                                    "first_failed_at = COALESCE(first_failed_at, ?) WHERE id = ?",
+                                    (now + wait, now, row["id"]))
+        except Exception:
+            self._hold(now)
+        else:
+            self._store_failures = 0
+        failed = {} if error is None else {"error": type(error).__name__.lower()}
+        log_event("ha.post_failed", tag=row["tag"], what=row["what"], cause=cause, **failed)
 
     def _watch(self, now: float) -> None:
         """Open the outage, once, when the post whose turn it is has gone unaccepted through 120 s since the first
-        failure of its run (C7.9): that failure is then `ha-down`'s."""
+        failure of its run (C7.9): that failure is then `ha-down`'s. And end an open one when nothing is queued: the
+        rows that failed were dropped unposted, their items gone from the stream, so no post is unaccepted any more
+        and no later one need be accepted first (M3 of the whole-branch review). It ends as by an accepted post,
+        with its return's 180 s (C7.8), and the upkeep then clears `ha-down` unless a failed report holds it."""
         head = self._head()
-        if head is None or head["first_failed_at"] is None or now - head["first_failed_at"] < DOWN_AFTER_S:
+        if head is None:
+            if self._outage()["open"]:
+                with txn(self.ctx.db):
+                    self._end_outage(now)
+            return
+        if head["first_failed_at"] is None or now - head["first_failed_at"] < DOWN_AFTER_S:
             return
         if self._outage()["failed_at"] is None:
             with txn(self.ctx.db):
