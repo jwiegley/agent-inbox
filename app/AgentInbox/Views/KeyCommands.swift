@@ -1,6 +1,7 @@
 import AgentInboxCore
 import SwiftUI
 import UIKit
+import os
 
 /// A screen's commands (§11): for each `KeyAction`, the closure that does it there now, `nil` where it does nothing. The
 /// stream, an item's pager and a chat each keep one, which they give their commands as they are drawn, and a key or a command
@@ -115,6 +116,20 @@ extension FocusedValues {
 extension EnvironmentValues {
     /// The window's own commands, which a screen's keys reach for what is the window's to do.
     @Entry var windowKeys: WindowKeys?
+    /// Who holds the keys in the window (`SplitColumns.keys`; §11), as `RootView` says it of the iPad's columns to the
+    /// screens of the detail column: where the list beside them holds the keys, a session's detail, a steward's and a
+    /// topic leave them to it, so that one screen holds them. On the iPhone's stack and in a window of its own it is
+    /// a stack's, and the screen on top holds them.
+    @Entry var columnKeys = SplitColumns.Keys.stack
+}
+
+/// The detail column beside a list of the content column, the stream or the Fleet, as the list's keys take it (§11):
+/// who holds the keys in the columns (`SplitColumns.keys`), and the column's path, the window's, on which the list's C
+/// and P push the chat and the pane of the session or the steward whose detail is on top there
+/// (`FleetOpening.keyCommand`). The iPhone's lists and the Fleet in its own window have none.
+struct DetailBeside {
+    let keys: SplitColumns.Keys
+    let path: Binding<[Destination]>
 }
 
 extension InboxApp {
@@ -393,6 +408,201 @@ struct WindowReader: UIViewRepresentable {
         }
     }
 }
+
+// MARK: A window of its own (§11)
+
+/// Closes the window a view is in, a chat's of its own or the Fleet's (`rootOfWindow(_:)`). Outside such a window it
+/// does nothing.
+struct CloseWindowAction {
+    fileprivate var close: (@MainActor () -> Void)?
+
+    @MainActor
+    func callAsFunction() {
+        close?()
+    }
+}
+
+extension EnvironmentValues {
+    /// Closes the window of its own that the view is in (`CloseWindowAction`); nothing in the stream's window.
+    @Entry var closeWindow = CloseWindowAction()
+}
+
+/// Which of the app's windows a view is the root of: the stream's, or one of its own, a chat's or the Fleet's.
+enum WindowKind: String {
+    case stream, own
+}
+
+extension View {
+    /// Makes the view the root of a window of `kind`, set on what each of the app's window groups draws.
+    ///
+    /// A window of its own gets the action that closes it (`closeWindow`), which the views reach through the
+    /// environment, so that their files stay SwiftUI's alone. Closing does three things. The window draws nothing more,
+    /// at once, so that nothing of it is read or shown from then on. The system is asked to destroy the window's scene
+    /// session (`UIApplication.requestSceneSessionDestruction`), so that the window goes and is not restored at the
+    /// next launch. And SwiftUI is asked to dismiss the window. `dismissWindow` alone was seen to leave the window, in
+    /// the iOS 26.4.1 Simulator, in one order of the app's launches, and the window then came back at every launch;
+    /// and a scene whose destruction was asked stayed connected in the background, its views still there, for more
+    /// than a minute (the ruling on the dashboard's UI baseline, U1).
+    ///
+    /// A closed window that is still there draws its screens again (`WindowClosing`): when the system refuses the
+    /// destruction, and when its scene becomes active again, as for the same chat opened again while its scene
+    /// lingers. It would else stay blank for good, with no Done.
+    ///
+    /// In a Debug build launched under a fixture, the root also tells `OneWindowAtAFixturesLaunch` that its window has
+    /// come, and a window the system restored beside the launch's one draws nothing, whatever its scene then does, and
+    /// is closed.
+    func rootOfWindow(_ kind: WindowKind) -> some View {
+        modifier(WindowRoot(kind: kind))
+    }
+}
+
+/// `rootOfWindow(_:)`.
+private struct WindowRoot: ViewModifier {
+    let kind: WindowKind
+    /// The window the root is in, whose scene's session a close destroys.
+    @State private var place = WindowPlace()
+    /// Whether the window has been closed and draws nothing, as Core decides it.
+    @State private var closing = WindowClosing()
+    @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        Group {
+            if closing.drawsNothing {
+                Color.clear
+            } else {
+                content
+            }
+        }
+        .environment(\.closeWindow, kind == .own ? CloseWindowAction(close: { close() }) : CloseWindowAction())
+        .background(WindowJoin(kind: kind, place: place, restoredBesideTheLaunchs: { close(discarding: true) }))
+        .onChange(of: scenePhase) { _, phase in
+            closing.scene(became: WindowPhase(phase))
+        }
+    }
+
+    /// Closes the window: nothing more is drawn, and its scene's session is destroyed. `discarding`, the window is one
+    /// a fixture's launch does not keep, which stays blank whatever comes; any other draws again if the system refuses
+    /// the destruction, which its handler hears wherever the system calls it, and takes to the main actor.
+    private func close(discarding: Bool = false) {
+        if discarding {
+            closing.discard()
+        } else {
+            closing.close()
+        }
+        if let session = place.window?.windowScene?.session {
+            let closing = $closing
+            UIApplication.shared.requestSceneSessionDestruction(session, options: nil) { @Sendable _ in
+                Task { @MainActor in closing.wrappedValue.destructionRefused() }
+            }
+        }
+        dismissWindow()
+    }
+}
+
+/// An empty view that notes in `place` the window the root of a window of `kind` is in, as it joins and leaves one, and
+/// that calls `restoredBesideTheLaunchs` when the window is one the system restored beside the one a fixture's launch
+/// keeps (`OneWindowAtAFixturesLaunch`).
+private struct WindowJoin: UIViewRepresentable {
+    let kind: WindowKind
+    let place: WindowPlace
+    let restoredBesideTheLaunchs: @MainActor () -> Void
+
+    func makeUIView(context: Context) -> Joined {
+        let joined = Joined()
+        joined.isUserInteractionEnabled = false
+        return joined
+    }
+
+    func updateUIView(_ joined: Joined, context: Context) {
+        joined.kind = kind
+        joined.place = place
+        joined.restoredBesideTheLaunchs = restoredBesideTheLaunchs
+        joined.join()
+    }
+
+    final class Joined: UIView {
+        var kind = WindowKind.stream
+        var place: WindowPlace?
+        var restoredBesideTheLaunchs: (@MainActor () -> Void)?
+        /// The window last told of, so that each is told once.
+        private weak var told: UIWindow?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            join()
+        }
+
+        /// Notes the window, and tells the launch of a window it has not told of yet.
+        func join() {
+            guard let place else { return }
+            place.window = window
+            guard let window, window !== told, window.windowScene != nil else { return }
+            told = window
+            #if DEBUG
+            if let session = window.windowScene?.session, OneWindowAtAFixturesLaunch.joined(kind, session) {
+                restoredBesideTheLaunchs?()
+            }
+            #endif
+        }
+    }
+}
+
+#if DEBUG
+/// A launch under a fixture (`-AIFixture`) begins with one window, the stream's (the ruling on the dashboard's UI
+/// baseline, U1), so that a window of its own that one UI test left open, as when it failed before its Done, can never
+/// fail the tests after it.
+///
+/// iPadOS keeps an app's scene sessions across its launches, and in the iOS 26.4.1 Simulator a launch restored the one
+/// used last alone: after a test that left the Fleet's window open, every later launch began with that window, and
+/// with no stream. So, as the launch's first window is drawn: when it is the stream's, every other session is
+/// destroyed; when it is a window of its own, the system is asked for a new stream window first, the restored window
+/// draws nothing and is closed, and the other sessions are destroyed once the stream's window has come. A session the
+/// system no longer knows refuses its destruction, which changes nothing. Windows the app opens after that are left
+/// alone.
+@MainActor
+enum OneWindowAtAFixturesLaunch {
+    private enum Stage {
+        case launching, waitingForTheStream, settled
+    }
+
+    private static var stage = Stage.launching
+    /// The sessions found beside the stream's window at the launch, by their identifiers: a window of one of them that
+    /// still comes draws nothing.
+    private static var restored: Set<String> = []
+    /// Where each step is noted: kinds and counts, never what a window holds.
+    private static let log = Logger(subsystem: "com.newartisans.agentinbox", category: "windows")
+
+    /// The root of a window of `kind` joined the window of the scene whose session is `session`. Returns whether the
+    /// window is one the system restored beside the one the launch keeps, which then draws nothing and is closed.
+    static func joined(_ kind: WindowKind, _ session: UISceneSession) -> Bool {
+        guard UserDefaults.standard.string(forKey: "AIFixture") != nil else { return false }
+        let application = UIApplication.shared
+        switch (kind, stage) {
+        case (_, .settled):
+            return restored.contains(session.persistentIdentifier)
+        case (.stream, _):
+            stage = .settled
+            let others = application.openSessions.filter { $0 !== session }
+            restored = Set(others.map(\.persistentIdentifier))
+            log.notice("a fixture's launch keeps the stream's window and destroys \(others.count) other sessions")
+            for other in others {
+                application.requestSceneSessionDestruction(other, options: nil, errorHandler: nil)
+            }
+            return false
+        case (.own, .launching):
+            stage = .waitingForTheStream
+            log.notice("a fixture's launch restored a window of its own first, and asks for the stream's")
+            application.requestSceneSessionActivation(nil, userActivity: nil, options: nil) { error in
+                log.error("no stream window came: \(String(describing: error), privacy: .public)")
+            }
+            return true
+        case (.own, .waitingForTheStream):
+            return true
+        }
+    }
+}
+#endif
 
 /// The text field or text view being typed in, whose keys are its own (§11), as UIKit's notifications tell of each that
 /// begins and ends editing: UIKit does not make the first responder public, and an action sent to it goes, while UIKit's
@@ -689,7 +899,7 @@ struct KeyCommands: Commands {
         case .search: Lines.search
         case .showInbox: Lines.inboxTitle(unread: nil, unreachable: [:])
         case .showRead: Lines.read
-        case .showFleet: Lines.conductors
+        case .showFleet: Lines.fleet
         case .inspector: Lines.inspector
         case .escape: Lines.back
         case .keyMap: Lines.keyMap

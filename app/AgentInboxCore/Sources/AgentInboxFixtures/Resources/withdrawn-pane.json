@@ -1,0 +1,33 @@
+{
+  "id": "qna:6e7f8a9b0c1d", "seq": 1042, "rev": 1,
+  "kind": "poll", "source": "menu", "shape": "derived",
+  "positron": false, "withheld": false,
+  "asker": {"session_id": "0a1b2c3d-1794000000", "title": "ares-pipeline", "tool": "claude", "host": "hera",
+            "group": "my-sessions", "conductor": null, "steward": null, "topic": null},
+  "since": "2026-11-07T21:31:00.000Z",
+  "ask": "Rebase the ingest branch onto main first?",
+  "context": null,
+  "context_format": "pane",
+  "options": [
+    {"key": "1", "label": "Rebase first", "description": null,
+     "recommended": false, "enabled": true, "disabled_reason": null},
+    {"key": "2", "label": "Merge as it is", "description": null,
+     "recommended": false, "enabled": true, "disabled_reason": null}
+  ],
+  "escapes": {"reply": null, "chat": {"enabled": true, "via": "conductor", "reason": null}, "more": null, "drop": null},
+  "blocking": {"value": true, "how": "modal", "blocks": null},
+  "time_sensitive": {"value": false, "how": null},
+  "deadline": null, "default": null,
+  "risk": {"level": "routine", "rule": null, "context_word": null},
+  "command": null,
+  "fingerprint": "165a0b2a3e4bdd843c38a56fe04deb9981f54ff779704822da279e0500a44167",
+  "display_digest": "3a9fdd7dc1eab0a0224e1e8be6fdb1fc8fd1d843fd2c7b13db35a8f667d40d4b",
+  "native": {"router_id": "6e7f8a9b0c1d", "router_status": "pending", "question_index": 0,
+             "tool_use_id": "toolu_01Wn4Vb6Cx8Zm2Lk5Jh7Gf9Ds", "steward": null, "q_id": null,
+             "discussion_ids": [], "request_id": null, "dedupe_key": null, "location": "local/ares-pipeline", "kind": null},
+  "form": null, "chat": null,
+  "state": "resolved_elsewhere", "stream": null,
+  "reason": {"code": "answered_in_pane", "text": "Answered in the pane", "at": "2026-11-07T21:40:12.000Z"}, "answer": null,
+  "marks": {"needs_pane": null, "still_open": false, "reread_at": null, "rereading": false, "returned": false},
+  "notice_action": null, "tag": "5fbc9d742e09398f", "notified": null
+}

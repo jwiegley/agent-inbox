@@ -16,6 +16,43 @@ extension XCUIApplication {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
+    /// Opens the Fleet from the stream (§10.1): by the stream's Fleet button on an iPhone; and on an iPad, whose sidebar is
+    /// the way, by its entry Needs you, which shows the Fleet at its top.
+    @MainActor
+    func openFleet() {
+        let way = showsColumns ? staticTexts.matching(identifier: "sidebar-needsYou").firstMatch : buttons["fleet"]
+        XCTAssertTrue(way.waitForExistence(timeout: 60))
+        way.tap()
+    }
+
+    /// Opens the read history from the stream (§5.4): on an iPhone by History, the first entry of the stream's ⋯ menu,
+    /// since the iPhone's bar holds the Fleet's button in the history's place; on an iPad by the stream's ⏲.
+    @MainActor
+    func openHistory() {
+        let way = showsColumns ? buttons["history"] : buttons["more-menu"]
+        XCTAssertTrue(way.waitForExistence(timeout: 60))
+        way.tap()
+        guard !showsColumns else { return }
+        XCTAssertTrue(buttons["History"].waitForExistence(timeout: 60))
+        buttons["History"].tap()
+    }
+
+    /// Types `key` with `modifiers`, a command that does the same however often it is given, until `shown` shows, at most
+    /// three times. In the iOS 26.4.1 Simulator XCTest now and then types a key without its modifier, the key reaching the
+    /// app bare, with no ⌘ or ⌥ pressed before it; the command is then typed again. The one helper of every class that
+    /// types a command (M40 of the dashboard's whole-branch review).
+    @MainActor
+    func command(
+        _ key: String, _ modifiers: XCUIElement.KeyModifierFlags, until shown: XCUIElement, file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for _ in 0..<3 {
+            typeKey(key, modifierFlags: modifiers)
+            if shown.waitForExistence(timeout: 3) { return }
+        }
+        XCTFail("\(key) with \(modifiers) showed nothing", file: file, line: line)
+    }
+
     /// Back from the screen shown on an iPhone's stack, with its navigation bar's Back, the button iOS 26 identifies
     /// `BackButton`, never by its place in the bar (M50); on an iPad, nothing, since the stream stays beside the screen it
     /// opened, and the screen beside it, in the detail column.
@@ -34,6 +71,18 @@ extension XCUIApplication {
         let high = coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
         let (from, to) = up ? (low, high) : (high, low)
         from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+    }
+
+    /// The static texts reading `label` on the screen a list opened, a session's detail among them: every one on an
+    /// iPhone, whose stack shows that screen alone; on an iPad those of the detail column, at or past the leading edge
+    /// of its navigation bar, the bar furthest right, since the stream or the Fleet stays beside the detail and draws
+    /// rows of its own, which may read the same.
+    @MainActor
+    func textsOfTheDetail(_ label: String) -> [XCUIElement] {
+        let texts = staticTexts.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+        guard showsColumns else { return texts }
+        let edge = navigationBars.allElementsBoundByIndex.map(\.frame.minX).max() ?? 0
+        return texts.filter { $0.frame.minX >= edge }
     }
 
     /// The navigation bar of the item the pager shows, the one with the Pane button, which spans the item's screen: the
@@ -113,7 +162,8 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(cover.waitForNonExistence(timeout: 60))
     }
     /// F3: a Positron item's screen is titled `Positron item` even once its whole copy, with its text, has come, since iPadOS
-    /// hands the navigation title to the system's window lists (C1.6); the asker shows in the screen's header instead.
+    /// hands the navigation title to the system's window lists (C1.6); the asker shows in the screen's header instead, which
+    /// is a button for an item a session asks (§10.7).
     func testAPositronItemsScreenIsTitledPositronItem() {
         let positron = app.row("qna:7d0e4b1c9a2f")
         XCTAssertTrue(positron.waitForExistence(timeout: 60))
@@ -123,7 +173,7 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(context.waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["Positron item"].exists)
         XCTAssertFalse(app.navigationBars["pos-train"].exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS ' · pos-train · '")).firstMatch.exists)
+        XCTAssertTrue(app.buttons["item-header"].label.contains(" · pos-train · "))
     }
     /// The cover lies over a sheet open on a Positron item too, not only over the window's own screens: here the item
     /// screen's context sheet, which from AX3 up holds the context (§6.2), the fixture's Positron context and options, and

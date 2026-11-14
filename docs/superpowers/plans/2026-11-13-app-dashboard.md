@@ -2104,6 +2104,7 @@ These extend the slice-1 and phase 2A appendices, which stay as they are. Each m
 | `{host} {n}` | `fleetHostCount(_:_:)` | C11.10, C10.2 |
 | `remotes {n}` | `fleetRemotes(_:)` | C11.10, C10.2 |
 | `mail paused on {host}` | `mailPaused(on:)` | C11.10, C10.2 |
+| `mail paused on {host} as of {time}`, while `sources.mail_doctor` is grey against the snapshot's `at` or the snapshot is old, `{time}` from the doctor's `as_of` | `mailPaused(on:asOf:)` | C3.7's grey for a Host's `mail_paused` (the fix wave's ruling on F15) |
 | `Topics unreadable: agent-mail channels failed`, `Mail pause unknown: agent-mail doctor failed`, `Last responses unreadable: agent-deck session output failed` | `fleetSourceFailed(_:)`, by `channels`, `mail_doctor`, `session_output` | C11.10, C10.2 |
 | `Needs you {n}` | `needsYou(_:)` | C11.10 |
 | `Stewards and conductors` (the section and the sidebar's entry) | `stewardsAndConductors` | C11.10 |
@@ -2126,6 +2127,7 @@ These extend the slice-1 and phase 2A appendices, which stay as they are. Each m
 | `last {HH:MM}Z`, `last post none` | `lastPost(_:)` | C11.10 |
 | `{n} members`, `1 member` | `members(_:)` | C11.10 |
 | `Topics cut at 8 KB` | `topicsCut` | C11.10 |
+| `Hidden while this Mac is idle`, in the Fleet's list while the Mac has idled in front | `hiddenWhileIdle` | the device's own (the fix wave's ruling on M20; §13.13, C1.6) |
 | `Purpose` (a topic's and a steward's), `Subscribers listed`, `Steward {name}`, `No steward` | `purpose`, `subscribersListed`, `stewardNamed(_:)`, `noSteward` | C11.10 |
 | `Last response {time}`, `Last response` | `lastResponse(at:)` | C11.10 |
 | `No last response`, `Last response cut at 64 KB`, `Doing`, `Open items` | `noLastResponse`, `lastResponseCut`, `doingHeading`, `openItems` | C11.10 |
@@ -2133,9 +2135,9 @@ These extend the slice-1 and phase 2A appendices, which stay as they are. Each m
 | `{name} · {host} · {harness}` | `member(name:host:harness:)` | C11.10 |
 | `{decision} {HH:MM}Z · {q_id} {letter} · by John`, `… · by steward default`, `… · by a worker`, `… · by {who}`; without a q-id, no ` · {q_id} {letter}`; without a letter, the q-id alone | `decision(_:at:qId:letter:by:who:)` | C11.10 (the last form is this plan's) |
 | `{HH:MM}Z`, a steward's and a topic's UTC time | `hmZ(_:)` | C11.0 |
-| `{word}, {title}, on {host}, {reason}, {role}, {age} ago`, each missing part left out, then `. {last line}` and `. as of {time}` | `fleetRowSpoken(word:title:host:reason:role:age:after:)` | §15, as slice 1's `rowSpoken` |
-| `{name}, +{topic}, {word}, {reason}. {line}` | `conductorRowSpoken(name:topic:word:reason:line:)` | §15 |
-| `+{channel}. {line}` | `topicRowSpoken(name:line:)` | §15 |
+| `{word}, {title}, on {host}, {reason}, {role}, {age} ago`, each missing part left out, then `. {last line}`, `. as of {time}` for a last line that its own read greys (once, when the row's reads the same), and `. as of {time}` for the row | `fleetRowSpoken(word:title:host:reason:role:age:after:)` | §15, as slice 1's `rowSpoken` |
+| `{name}, +{topic}, {word}, {reason}. {line}`, each missing part left out, then `. as of {time}` while the row is grey | `conductorRowSpoken(name:topic:word:reason:line:asOf:)`, `asOf` `nil` when left out | §15 |
+| `+{channel}. {line}`, then `. as of {time}` while the row is grey | `topicRowSpoken(name:line:asOf:)`, `asOf` `nil` when left out | §15 |
 | `Sessions`, the palette's section | `sessions` | §11's ⌘K row, "any session" (this plan's) |
 
 Lines this plan shows that already exist: `Fleet` (`Lines.fleet`: the title, the sidebar's group, ⌘3's command and the stream's button), `as of {time}` (`Lines.asOf(_:)`, given `hm`), `{host} unreachable {age}` (`Lines.hostUnreachable(_:age:)`), `Scanner silent {n} min: the stream may be incomplete`, the freshness line's first segment, `Positron item`, `Pane`, `Digest` (`Lines.stewardDigest`), `{role} · {host} · running` (`Lines.conductor(role:host:running:)`, against an older gateway), `Chat with this session in the pane for now.`, `Search`, `Conductors` (the palette's section), `Open in New Window`, `Inspector`, `Hosts` (`Lines.hosts`, the health view's heading, here the sidebar's entry too: C11.10), `Chat` (`Lines.chatAction`, on a session's and a steward's detail: C11.10), `Done` (`Lines.done`, the Fleet's own window's), `History` (`Lines.history`, in the ⋯ menu only if Task 11a builds its other bar). None of these is declared again: a second `Lines.hosts` would not compile. Every other text on these screens is the gateway's, shown as it stands: a title, a `reason.text`, a `doing`, a said line, a last response, a purpose, a member's cells, a decision's option and `who`, DIGEST.md, and a refusal's line.

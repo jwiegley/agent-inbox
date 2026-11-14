@@ -812,7 +812,7 @@ import AgentInboxFixtures
                       chatId: "chat:5e6f7a8b-1794003600"),
         ])
         // M25: hera gives `chat:<session>` for a conductor with a session, and `text_ok` beside `text_version`.
-        let fleetFile = try JSONSerialization.jsonObject(with: Fixtures.data("fleet")) as? [String: Any]
+        let fleetFile = try JSONSerialization.jsonObject(with: Fixtures.data("fleet-slice1")) as? [String: Any]
         let listed = fleetFile?["conductors"] as? [[String: Any]] ?? []
         #expect(listed.count == 2 && listed.allSatisfy { $0.keys.contains("text_ok") })
         let router = try await c.call(.router())

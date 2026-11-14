@@ -25,7 +25,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Marked read · director"].waitForExistence(timeout: 60))
     }
     func testHistoryShowsTodayAndTheFooter() {
-        app.buttons["history"].tap()
+        app.openHistory()
         XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["Answered 2 · 9 s"].exists)
         XCTAssertTrue(app.staticTexts["Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1"].exists)
@@ -230,8 +230,7 @@ final class HistoryUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-AIFixture", "history-actions", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
         app.launch()
-        XCTAssertTrue(app.buttons["history"].waitForExistence(timeout: 60))
-        app.buttons["history"].tap()
+        app.openHistory()
         XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 60))
     }
 

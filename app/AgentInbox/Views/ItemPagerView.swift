@@ -26,6 +26,8 @@ import UIKit
 /// again (§6.6).
 ///
 /// A notice is drawn by `NoticeView` (§8.3), whose Next marks it read and goes on, and every other item by `ItemScreenView`.
+/// The header line of either, for an item that a session or a steward asks, opens that session's detail, or that steward's
+/// (§10.7; `FleetOpening`), over the pager, on the iPhone's stack and in the iPad's detail column alike.
 ///
 /// Each item it draws is loaded whole through `InboxApp.whole`, again after its `rev` changes, since only that fetch brings
 /// the context and a Positron item's text, and the copies stay in memory only. When the app leaves the front they go, with
@@ -44,6 +46,8 @@ struct ItemPagerView: View {
     /// Told each item the pager shows, as it comes, `nil` once the pass has ended: on the iPad, the list selects its row.
     let showing: @MainActor (_ id: String?) -> Void
 
+    /// Who holds the keys in the window (`SplitColumns.keys`; §11).
+    @Environment(\.columnKeys) private var keys
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -105,7 +109,7 @@ struct ItemPagerView: View {
             }
             .takesKeys(
                 in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: armedKey != nil),
-                front: path.last == .item(first), active: path.last == .item(first),
+                front: holdsKeys, active: holdsKeys,
                 screen: KeyResponder(commands) { keyCommand($0, on: screen, armedKey: armedKey, in: walk) })
             // A shake of the window while the pager is in front is its Undo, which goes back to the item (§6.6, F1).
             .background(ShakeTaker(active: path.last == .item(first)) { app.undoCommand(then: returnAfterUndo) })
@@ -219,14 +223,17 @@ struct ItemPagerView: View {
                 let version = isCurrent ? copies.version(of: id) : nil, panelLine = isCurrent ? line : nil
                 let turn = pageTurns[id] ?? PageTurn()
                 // A notice has its own layout (§8.3): its text scrolls with the header, and only Next and Chat are pinned.
+                // Either screen's header line opens the detail of the session that asks its item (§10.7): the screen drawn
+                // ahead has it too, out of reach of taps, so that its text lies as it will when it comes in.
                 if item.kind == .notice {
                     NoticeView(
                         app: app, item: item, version: version, active: isCurrent, notice: panelLine, actions: actions(for: item),
-                        swiped: swiped, pageTurn: turn)
+                        swiped: swiped, pageTurn: turn, openSession: openSession(of: item))
                 } else {
                     ItemScreenView(
                         app: app, item: item, version: version, active: isCurrent, notice: panelLine, actions: actions(for: item),
-                        swiped: swiped, armedKey: isCurrent ? armedKey : nil, pageTurn: turn)
+                        swiped: swiped, armedKey: isCurrent ? armedKey : nil, pageTurn: turn,
+                        openSession: openSession(of: item))
                 }
             }
         }
@@ -505,6 +512,20 @@ struct ItemPagerView: View {
         }
     }
 
+    /// What the header line of `item`'s screen opens (§10.7): the detail of the session, or the steward, that asks it, over
+    /// the pager, while the pager is the screen shown (`FleetOpening`); a read that failed shows its line in the panel for
+    /// 2 s, as a chat's refusal does. `nil`, which leaves the header a text, for an item neither asks, as the gateway's own
+    /// notices.
+    private func openSession(of item: Item) -> (@MainActor () -> Void)? {
+        guard item.asker.sessionId != nil || item.asker.steward != nil else { return nil }
+        return {
+            guard path.last == .item(first) else { return }
+            Task {
+                await FleetOpening.detail(of: item, app: app, path: $path, line: notice)
+            }
+        }
+    }
+
     // MARK: Moving
 
     /// Shows `id`, `nil` for the end of the pass, sliding it in from the trailing edge when the pass goes on and from the
@@ -575,6 +596,12 @@ struct ItemPagerView: View {
     }
 
     // MARK: The keys (§11)
+
+    /// Whether the keys act on the pager: while it is the screen on top, where the columns' one decision leaves them
+    /// to it (`SplitColumns.keys`), as it does whenever an item is on top.
+    private var holdsKeys: Bool {
+        path.last == .item(first) && !keys.listHolds
+    }
 
     /// The screen of the item shown, `item`, as its view lays it out (`ShownScreen`), which the keys answer from.
     private func shownScreen(of item: Item?) -> ShownScreen? {

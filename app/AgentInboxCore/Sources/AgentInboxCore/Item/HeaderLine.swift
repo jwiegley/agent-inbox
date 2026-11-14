@@ -29,10 +29,11 @@ public enum HeaderLines {
     ///
     /// `status` is by `source`, its segments joined by ` · `. At a dialog of the session's, a `menu`, `review`, `goal-draft`,
     /// `prose-yesno` or `permission` item reads `Waiting at a {menu | review | goal draft | prompt | permission dialog} for
-    /// {age}`, then the tool (`Claude`, `Codex` or `Pi`) and the group, each when the asker has one. A `steward` item reads
-    /// `Q {q-id}`, then `blocks {n} items` when it blocks any. A `discussion` or `conductor` item, and a `page` that is a
-    /// chat, reads `Waiting for you for {age}`; a `page` that is a notice, and a `pipeline` item, `since {HH:mm}`. Every
-    /// other source has no status line.
+    /// {age}`, and a `declared` item, a poll its session asked in prose, reads as a `prose-yesno` one does, `Waiting at a
+    /// prompt for {age}` (C8.12); then come the tool (`Claude`, `Codex` or `Pi`) and the group, each when the asker has one.
+    /// A `steward` item reads `Q {q-id}`, then `blocks {n} items` when it blocks any. A `discussion` or `conductor` item,
+    /// and a `page` that is a chat, reads `Waiting for you for {age}`; a `page` that is a notice, and a `pipeline` item,
+    /// `since {HH:mm}`. Every other source has no status line.
     public static func make(item: Item, now: Date, timeZone: TimeZone) -> HeaderLine {
         let row = RowPresentation.make(item: item, local: noMarks, now: now, timeZone: timeZone)
         let first = Lines.headerFirstLine(
@@ -63,6 +64,7 @@ public enum HeaderLines {
         case .review: return atDialog("review")
         case .goalDraft: return atDialog("goal draft")
         case .proseYesno: return atDialog("prompt")
+        case .declared: return atDialog("prompt")
         case .permission: return atDialog("permission dialog")
         case .steward:
             // The q-id is in the id too (`stq:<steward>:<q-id>`), for an item whose `native` lacks it.

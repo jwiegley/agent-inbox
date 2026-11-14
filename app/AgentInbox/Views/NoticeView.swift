@@ -4,7 +4,9 @@ import SwiftUI
 /// A notice's screen (§8.3, mockup B's layout for a notice): what scrolls, the header, the notice's text and its context as its
 /// `context_format` says, opening at the top as a mail message does; and, pinned under it, only what John does with it: Next,
 /// which marks it read and goes on, and Chat where the session can take one. Pane and ⋯ are the pager's, in its navigation bar.
-/// A notice asks nothing, so there is no question to pin and no default to report; its text scrolls with the rest.
+/// A notice asks nothing, so there is no question to pin and no default to report; its text scrolls with the rest. The header
+/// line of a notice that a session asks is the item screen's button (`ItemHeaderLine`), so that a stall notice, the item of a
+/// Stale session, leads to that session's detail (§10.7).
 ///
 /// Neither scrolling a notice nor its appearing on screen marks it read (§8.3): the screen only notes it opened, as the item
 /// screen does (`reportsReading`), and Next, or Mark read on its row or in a selection, is what takes it out of the stream.
@@ -27,6 +29,9 @@ struct NoticeView: View {
     let swiped: @MainActor (PanelSwipe) -> Void
     /// The pages Space and ⇧Space have turned on this notice, which page its text (§11).
     var pageTurn = PageTurn()
+    /// What the header line opens, the detail of the session that asks the notice (§10.7); `nil` for a notice no session
+    /// asks, as the gateway's own, whose header stays a text.
+    var openSession: (@MainActor () -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -35,7 +40,7 @@ struct NoticeView: View {
             let shown = ShownScreen.make(
                 item: item, version: version, now: app.now(), timeZone: app.timeZone, size: TypeSize(typeSize), local: app.local)
             ScrollView {
-                NoticeText(screen: shown.content)
+                NoticeText(screen: shown.content, openSession: openSession)
             }
             .reportsReading(of: item, in: app, active: active)
             .pagedByKeys(pageTurn)
@@ -51,16 +56,16 @@ struct NoticeView: View {
 }
 
 /// What scrolls (§8.3): the header line; the status line, `since 11:20`; the notice's text, which is the item's `ask`; and its
-/// context by its `context_format`, in SF Mono for a pane's (`FormattedText`).
+/// context by its `context_format`, in SF Mono for a pane's (`FormattedText`). The header line opens the session's detail
+/// where `openSession` is given.
 private struct NoticeText: View {
     let screen: ItemScreen
+    let openSession: (@MainActor () -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: screen.header.first)
-                    .font(Theme.meta)
-                    .foregroundStyle(Theme.secondary)
+                ItemHeaderLine(text: screen.header.first, open: openSession)
                 if !screen.header.status.isEmpty {
                     Text(verbatim: screen.header.status)
                         .font(Theme.meta)

@@ -6,10 +6,18 @@
 // writes that a repeat leaves as they were, the answer, the message and the resend, which hera replays by their ids (CC-18),
 // the presence report, the undo of a hold, and opening a chat. The other writes go once.
 
+/// How long the first attempt of a read that hera may hold waits on the LAN (`Endpoint.firstLANWait`): the on-screen read
+/// and a session's detail are answered only once hera has waited, at most 5 s, for the reads of the sessions they name
+/// (C3.7 "Its pace"), so their wait stays above that.
+private let heldReadLANWait: Duration = .seconds(8)
+
 extension Endpoint {
-    /// `GET path` with `query`, signed with `sig`; a read can always go again.
-    static func get(_ path: String, _ query: [QueryItem] = []) -> Self {
-        Self(method: "GET", path: path, query: query, body: nil, signWith: .sig, idempotent: true, journal: nil)
+    /// `GET path` with `query`, signed with `sig`; a read can always go again. `firstLANWait` is the endpoint's, 3 s unless
+    /// hera may hold the read.
+    static func get(_ path: String, _ query: [QueryItem] = [], firstLANWait: Duration = .seconds(3)) -> Self {
+        Self(
+            method: "GET", path: path, query: query, body: nil, signWith: .sig, idempotent: true, journal: nil,
+            firstLANWait: firstLANWait)
     }
 
     /// `POST path` with `body`.
@@ -201,6 +209,29 @@ extension Endpoint where Response == FleetResponse {
     /// `GET /v1/fleet` (CC-22).
     public static func fleet() -> Self {
         get("/v1/fleet")
+    }
+}
+
+extension Endpoint where Response == SessionsRead {
+    /// `GET /v1/sessions?ids=`, the on-screen read, the ids joined by commas; the caller sends at most 50 (CC-53). hera may
+    /// hold it 5 s, so its first attempt waits 8 s on the LAN.
+    public static func sessions(ids: [String]) -> Self {
+        get("/v1/sessions", [QueryItem("ids", ids.joined(separator: ","))], firstLANWait: heldReadLANWait)
+    }
+}
+
+extension Endpoint where Response == SessionDetail {
+    /// `GET /v1/sessions/{session_id}`, a session's detail (CC-54). hera may hold it 5 s, so its first attempt waits 8 s on
+    /// the LAN.
+    public static func session(id: String) -> Self {
+        get("/v1/sessions/\(id)", firstLANWait: heldReadLANWait)
+    }
+}
+
+extension Endpoint where Response == StewardDetail {
+    /// `GET /v1/stewards/{name}`, a steward's detail (CC-55), with `digest=1` only when DIGEST.md's text is asked for.
+    public static func steward(name: String, digest: Bool = false) -> Self {
+        get("/v1/stewards/\(name)", digest ? [QueryItem("digest", "1")] : [])
     }
 }
 

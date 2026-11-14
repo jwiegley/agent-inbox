@@ -139,55 +139,6 @@ public struct PaneResponse: Codable, Hashable, Sendable {
     }
 }
 
-/// `GET /v1/fleet` (C3.2): in slice 1 only the conductors the app chats with (§7.8).
-public struct FleetResponse: Codable, Hashable, Sendable {
-    public var fleetRev: Int?
-    public var at: WireTime
-    public var conductors: [Conductor]
-
-    public init(fleetRev: Int?, at: WireTime, conductors: [Conductor]) {
-        self.fleetRev = fleetRev
-        self.at = at
-        self.conductors = conductors
-    }
-}
-
-/// The director or a steward (C3.2 `conductors[]`).
-public struct Conductor: Codable, Hashable, Sendable {
-    /// `director`, or `<topic>-steward`.
-    public var name: String
-    /// `director` or `steward`.
-    public var role: String
-    /// agent-deck's id.
-    public var sessionId: String?
-    public var title: String?
-    public var host: String?
-    /// A steward's channel without its `+`.
-    public var topic: String?
-    /// The number on the steward's `Text version:` line (C8.5); `nil` when it has recorded none.
-    public var textVersion: Int?
-    public var answersEnabled: Bool
-    public var running: Bool
-    /// The chat that exists for it, `nil` when none. Opening one goes through `POST /v1/chats` (C3.4).
-    public var chatId: String?
-
-    public init(
-        name: String, role: String, sessionId: String?, title: String?, host: String?, topic: String?, textVersion: Int?,
-        answersEnabled: Bool, running: Bool, chatId: String?
-    ) {
-        self.name = name
-        self.role = role
-        self.sessionId = sessionId
-        self.title = title
-        self.host = host
-        self.topic = topic
-        self.textVersion = textVersion
-        self.answersEnabled = answersEnabled
-        self.running = running
-        self.chatId = chatId
-    }
-}
-
 /// `GET /v1/router` (C3.2): the approved copy, the conductor repository's `head`, the commits since the approved one that
 /// change the six vendored files, and those files with their diffs. The phone approves only `head`, which a commit outside
 /// those files can make no listed commit, and only while no file's diff is altered (C3.5; F5, F6, F15, F20). `drift` is not

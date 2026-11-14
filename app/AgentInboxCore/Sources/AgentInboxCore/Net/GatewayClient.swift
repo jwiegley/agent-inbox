@@ -130,7 +130,10 @@ public actor GatewayClient {
     ///
     /// The journal records the endpoint's id before anything is signed. The listeners are tried in the policy's order, and
     /// every attempt is signed afresh, with the clock's `created` and a new nonce (C4.3). The first attempt of a GET, when it
-    /// goes to the LAN, waits 3 s, so that away from home a read soon moves on to WireGuard; every other attempt waits 15 s.
+    /// goes to the LAN, waits the endpoint's `firstLANWait`: 3 s, so that away from home a read soon moves on to WireGuard,
+    /// and 8 s for the two reads hera may hold 5 s before it answers, the on-screen read and a session's detail (C3.7),
+    /// which at home would else be given up, sent again over WireGuard and turn the order there. Every other attempt
+    /// waits 15 s.
     /// After `notConnected` or `pinMismatch` the next listener is tried, and after `lost` only when the endpoint is
     /// idempotent, since the request may have reached hera. An answer of any status is the listener's success.
     ///
@@ -212,7 +215,8 @@ public actor GatewayClient {
             try stillPaired()
             let request = try await sign(endpoint.method, endpoint.path, query, body, with: signer)
             try stillPaired()
-            let timeout: Duration = index == 0 && listener == .lan && endpoint.method == "GET" ? .seconds(3) : .seconds(15)
+            let timeout: Duration =
+                index == 0 && listener == .lan && endpoint.method == "GET" ? endpoint.firstLANWait : .seconds(15)
             do {
                 let answer = try await attempt(request, listener, timeout)
                 try stillPaired()

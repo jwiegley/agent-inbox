@@ -4,12 +4,15 @@ import UIKit
 
 /// The smallest a Mac window may be made, set on its scene's size restrictions (`UIWindowScene.sizeRestrictions`) as the
 /// view joins the window (§11). The stream's window may go as narrow as a phone, so that it stands beside a terminal; a
-/// chat's window as narrow, and shorter, since it shows the chat alone.
+/// chat's window as narrow, and shorter, since it shows the chat alone; and the Fleet's as the stream's, whose list it is
+/// like.
 struct WindowSizeLimits: UIViewRepresentable {
     /// The stream's window: a phone's width.
     static let stream = CGSize(width: 375, height: 500)
     /// A chat's window.
     static let chat = CGSize(width: 375, height: 400)
+    /// The Fleet's window.
+    static let fleet = CGSize(width: 375, height: 500)
 
     let minimum: CGSize
 

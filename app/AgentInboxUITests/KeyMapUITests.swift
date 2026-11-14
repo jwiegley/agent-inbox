@@ -58,21 +58,10 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertEqual(result, .completed, "\(element) selected: \(selected)", file: file, line: line)
     }
 
-    /// Types `key` with `modifiers`, a command that does the same however often it is given, until `shown` shows, at most
-    /// three times. In the iOS 26.4.1 Simulator XCTest now and then types a key without its modifier, the key reaching the
-    /// app bare, with no ⌘ or ⌥ pressed before it; the command is then typed again.
-    private func command(_ key: String, _ modifiers: XCUIElement.KeyModifierFlags, until shown: XCUIElement) {
-        for _ in 0..<3 {
-            app.typeKey(key, modifierFlags: modifiers)
-            if shown.waitForExistence(timeout: 3) { return }
-        }
-        XCTFail("\(key) with \(modifiers) showed nothing")
-    }
-
     /// ⌘K opens the palette over where the keys are, and finds `text` in its field.
     private func palette(finding text: String) {
         let field = app.textFields["palette-field"]
-        command("k", .command, until: field)
+        app.command("k", .command, until: field)
         field.typeText(text)
     }
 
@@ -142,7 +131,7 @@ final class KeyMapUITests: XCTestCase {
         app.launch()
         // The text's last line is the Options block's last description, `Stop and report back`, which the panel's button shows
         // as well.
-        let poll = app.row("qna:2b3b5c56de32"), header = app.staticTexts["item-header"], end = app.staticTexts["options-detail-3"]
+        let poll = app.row("qna:2b3b5c56de32"), header = app.buttons["item-header"], end = app.staticTexts["options-detail-3"]
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
         poll.tap()
         XCTAssertTrue(header.waitForExistence(timeout: 60))
@@ -174,7 +163,7 @@ final class KeyMapUITests: XCTestCase {
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
-        let poll = app.row("qna:2b3b5c56de32"), header = app.staticTexts["item-header"]
+        let poll = app.row("qna:2b3b5c56de32"), header = app.buttons["item-header"]
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
         poll.tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
@@ -193,7 +182,7 @@ final class KeyMapUITests: XCTestCase {
     /// Space, or ⇧Space for `up`, then the page settled (`settled(_:)`).
     private func space(up: Bool = false) {
         app.typeKey(XCUIKeyboardKey.space.rawValue, modifierFlags: up ? .shift : [])
-        settled(app.staticTexts["item-header"])
+        settled(app.buttons["item-header"])
     }
 
     /// Waits until `element`'s top edge holds still across two reads, one of XCTest's polls apart, as a page's scroll ends,
@@ -261,6 +250,53 @@ final class KeyMapUITests: XCTestCase {
         detailShows("no backlog, 2 workers idle: seed a backlog or wait?")
     }
 
+    /// §11's ⌘K, "any session": the palette finds a session of the fleet by its title and opens its detail beside the stream.
+    func testThePaletteFindsASessionOfTheFleet() {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        palette(finding: "ledger")
+        XCTAssertTrue(app.buttons["palette-session-7f6e5d4c-1794002400"].waitForExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["palette-session-0a1b2c3d-1794000000"].exists)
+        app.buttons["palette-session-7f6e5d4c-1794002400"].tap()
+        XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
+        XCTAssertEqual(app.staticTexts["session-title"].label, "ledger-semantics")
+        // F7 of the dashboard's whole-branch review: the palette leaves the session's detail beside the Inbox, and one
+        // screen holds the keys there, the stream. The detail is drawn again, last, by Back from its pane; C is then
+        // its session's chat, over it, and J, once Back has shown the detail again, opens the stream's first row.
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        app.buttons["session-pane"].tap()
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
+        back.tap()
+        XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
+        app.typeKey("c", modifierFlags: [])
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        back.tap()
+        XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
+        app.typeKey("j", modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
+        waitUntil(app.row("qna:2b3b5c56de32"), selected: true)
+    }
+
+    /// §11's ⌘K, "any conductor", against a dashboard gateway (M42 of the dashboard's whole-branch review): the palette
+    /// finds a conductor of the fleet's snapshot by its name, under Conductors, apart from the session of the same
+    /// steward under Sessions, and opens its chat once hera holds it.
+    func testThePaletteFindsAConductorOfTheFleetAndOpensItsChat() {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        palette(finding: "nix-st")
+        XCTAssertTrue(app.buttons["palette-conductor-nix-steward"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["palette-session-5e6f7a8b-1794003600"].exists)
+        XCTAssertFalse(app.buttons["palette-conductor-director"].exists)
+        app.buttons["palette-conductor-nix-steward"].tap()
+        XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+    }
+
     /// The key map shows §11's table, and its Done closes it; here the palette's Key map opens it, as `?` does in the brief's
     /// test, since a `?` whose ⇧ XCTest leaves off is `/`, which opens the history's search.
     func testTheKeyMapShowsTheTable() {
@@ -309,9 +345,9 @@ final class KeyMapUITests: XCTestCase {
     /// ⌘2, ⌘3 and ⌘1 show the read history, the conductors and the stream, as the sidebar's entries do.
     func testCommandDigitsShowTheSidebarsEntries() {
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
-        command("2", .command, until: app.staticTexts["Today"])
-        command("3", .command, until: app.staticTexts["director"])
-        command("1", .command, until: app.staticTexts["BLOCKING 7"])
+        app.command("2", .command, until: app.staticTexts["Today"])
+        app.command("3", .command, until: app.staticTexts["director"])
+        app.command("1", .command, until: app.staticTexts["BLOCKING 7"])
     }
 
     /// ⌥⌘I shows the inspector beside the item, and hides it again.
@@ -320,7 +356,7 @@ final class KeyMapUITests: XCTestCase {
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         let status = app.staticTexts["inspector-status"]
-        command("i", [.command, .option], until: status)
+        app.command("i", [.command, .option], until: status)
         // One ⌥⌘I hides it: a second press is never typed, so that an inspector that hid only on a second would fail (M48).
         app.typeKey("i", modifierFlags: [.command, .option])
         XCTAssertTrue(status.waitForNonExistence(timeout: 60))
