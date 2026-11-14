@@ -22,6 +22,12 @@ or the keychain.
   posts C7.4's body as the package would (`hapackage.report_payload`). Both carry the header secret and go to the
   gateway's LAN listener, its certificate verified against the development `ca.pem` as `rest_command` verifies it
   (CC-2), or through the `post` a test gives.
+- **What is written here by hand**, from C7.3, and not rendered from the package: which taps the automation keeps
+  (`tap`: every button's but Later's and Open's, where the automation asks its condition), its reading of the
+  response (`_fallback`) and the tag of its line (`standing`). `tests/test_fakeha.py` holds these to C7.3, and the
+  package's own tests hold the package's condition and its `status`, `notified` and `fallback` step to the same
+  table (`homeassistant/tests/test_ha_package.py`), so the two agree by that table and not by a render (the
+  coordinator's ruling on S1 of the second stream's review).
 
 It is development's alone: every entry refuses a production configuration (`fleet._development`), and it is reached
 only from `dev-fleet ha`, `dev-fleet tap` and the tests. jinja2 and PyYAML are `hapackage`'s, imported there and only
