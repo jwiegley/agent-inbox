@@ -227,6 +227,10 @@ public struct ConductorRow: Equatable, Sendable, Identifiable {
     /// listing of the session's host more than three of that host's periods old, or the snapshot is one the device read
     /// more than 90 s ago.
     public let grey: Bool
+    /// The row's own source alone is grey, `sources.stewards` for a steward and `sources.conductors` for the
+    /// director, or the snapshot is old; never by its session's host's listing. What is as of that source and of
+    /// nothing else greys by this: a steward's Purpose, which is TOPIC.md's (G2 of the fix wave's re-review).
+    public let sourceGrey: Bool
     /// The conductor's session, which a tap opens; `nil` for a conductor that has none.
     public let sessionId: String?
     public let isSteward: Bool
@@ -274,14 +278,15 @@ public struct ConductorRow: Equatable, Sendable, Identifiable {
         }
 
         let source = isSteward ? sources?.stewards : sources?.conductors
-        var read = older
+        let own = older
             ? FleetGrey.Reading(grey: false, asOf: nil) : FleetGrey.reading(source, clock: clock, timeZone: timeZone)
+        var read = own
         if let session {
             read = read.with(FleetGrey.reading(of: session, host: host, clock: clock, timeZone: timeZone))
         }
         return ConductorRow(
             id: conductor.name, name: conductor.name, topic: topic, word: word, reason: reason, line: line, asOf: read.asOf,
-            grey: read.grey, sessionId: conductor.sessionId, isSteward: isSteward,
+            grey: read.grey, sourceGrey: own.grey, sessionId: conductor.sessionId, isSteward: isSteward,
             accessibilityLabel: Lines.conductorRowSpoken(
                 name: conductor.name, topic: topic, word: word, reason: reason, line: line, asOf: read.asOf))
     }

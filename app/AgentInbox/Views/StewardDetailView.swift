@@ -70,9 +70,10 @@ struct StewardDetailView: View {
                 }
                 if let fleet, let conductor, let purpose = conductor.steward?.purpose {
                     AtEachTick(fleet: fleet) {
-                        // TOPIC.md's purpose is one of the steward's own fields, grey as its row is, whose `as of` is
-                        // under Status.
-                        let grey = row(of: conductor, session: session, in: fleet)?.grey == true
+                        // TOPIC.md's purpose is one of the steward's own fields, as of the read of the stewards'
+                        // files alone: grey by that source, never by its session's host's listing, which greys the
+                        // word and the reason under Status, where the row's `as of` is.
+                        let grey = row(of: conductor, session: session, in: fleet)?.sourceGrey == true
                         DetailSection(Lines.purpose) {
                             Text(verbatim: purpose)
                                 .font(.body)

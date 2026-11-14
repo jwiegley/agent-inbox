@@ -402,6 +402,9 @@ import AgentInboxFixtures
             let stale = make(index, asOf: "2026-11-07T22:19:34.000Z", host: hera)
             #expect(stale.grey && stale.asOf == "as of 14:19" && stale.accessibilityLabel.hasSuffix(". as of 14:19"), "\(index)")
             #expect(stale.word != nil && stale.reason != nil)
+            // G2 of the fix wave's re-review, ruled as R2: the row carries its own source's grey beside the joined one,
+            // and the listing's age is none of it. A steward's Purpose, which is TOPIC.md's, greys by that alone.
+            #expect(!stale.sourceGrey, "\(index)")
             // A host the snapshot does not list is judged by a remote's period, 60 s.
             #expect(!make(index, asOf: "2026-11-07T22:17:05.000Z", host: nil).grey && make(index, asOf: "2026-11-07T22:17:04.000Z", host: nil).grey)
             // A session never listed is grey with no time to give.
@@ -419,9 +422,15 @@ import AgentInboxFixtures
         #expect(make(1, asOf: "2026-11-07T22:18:00.000Z", host: hera, sources: stewards("2026-11-07T22:19:00.000Z")).asOf == "as of 14:18")
         #expect(make(1, asOf: "2026-11-07T22:19:00.000Z", host: hera, sources: stewards("2026-11-07T22:17:00.000Z")).asOf == "as of 14:17")
         #expect(make(1, asOf: "2026-11-07T22:20:01.000Z", host: hera, sources: stewards("2026-11-07T22:17:00.000Z")).asOf == "as of 14:17")
+        // Its own source old under a fresh listing: grey both ways; and with no session to show, by its source alone.
+        let own = make(1, asOf: "2026-11-07T22:20:01.000Z", host: hera, sources: stewards("2026-11-07T22:17:00.000Z"))
+        #expect(own.grey && own.sourceGrey)
+        let alone = make(1, asOf: nil, host: hera, sources: stewards("2026-11-07T22:17:00.000Z"), without: true)
+        #expect(alone.grey && alone.sourceGrey && !make(1, asOf: nil, host: hera, without: true).sourceGrey)
+        #expect(!make(1, asOf: nil, host: hera, sources: stewards("2026-11-07T22:17:00.000Z"), older: true).sourceGrey)
         // An old snapshot greys both: the earlier again, here the listing's.
         let old = make(1, asOf: "2026-11-07T22:19:59.000Z", host: hera, clock: clock(ran: 91))
-        #expect(old.grey && old.asOf == "as of 14:19")
+        #expect(old.grey && old.sourceGrey && old.asOf == "as of 14:19")
     }
 
     /// A conductor whose session the snapshot does not hold keeps its line and has no word; the director that does not run
