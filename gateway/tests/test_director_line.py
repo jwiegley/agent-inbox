@@ -5,6 +5,7 @@ rows and a store written as the line writes them. The words below are the line's
 `director/discord_qna.py` and `director/direct_threads.py` at 10abc17, and the last test, on hera, holds them to the
 commit that AGENT_INBOX_DIALOG_COMMIT names."""
 import ast
+import json
 import logging
 import os
 import sqlite3
@@ -15,13 +16,17 @@ from pathlib import Path
 import pytest
 
 from agent_inbox.clock import ts
+from agent_inbox.engine import Engine
+from agent_inbox.executors.discussion import stored_message
 from agent_inbox.executors.router import OUTCOMES, send_router_answer, send_router_op
 from agent_inbox.readers.discussions import read_discussions
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import shape_discussion_chat
-from agent_inbox.store import get_item
+from agent_inbox.store import get_item, get_messages
 from agent_inbox.vocab import DELIVERY, RECEIPTS
-from tests.helpers import DIALOG_COMMIT_ENV, make_ctx, run
+from tests import test_session_chats as chats
+from tests.fakes import FakeSources
+from tests.helpers import DIALOG_COMMIT_ENV, discussion_store_of, make_ctx, run
 from tests.test_router_executor import ANSWER, ITEM, T0, answered, events, op_ctx, r1, recording, write
 
 # director/discord_qna.py at 10abc17: what `answer_app` refuses `box_open` with, after `Q:<id>: `.
@@ -163,13 +168,13 @@ def app_event(n):
     return f"app:{DEVICE}:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c{n:02x}"
 
 
-def line_store(tmp_path, turns, *, thread="1435990000000000001", shown=()):
+def line_store(tmp_path, turns, *, thread="1435990000000000001", shown=(), path=None):
     """A discussion store made with the line's own tables, holding one active discussion of SESSION, opened an hour
     before NOW, an answered app turn (with its `turn_answers` row, as `answered()` writes one), and `turns`, each
     `(event, created, state, hold, result)` as `hold_app_turn` leaves a held one: `wait` NULL, nothing sent. With a
     thread, each held turn has its queued "show the current message" (`holds_to_show`), and `shown` are the messages
-    posted after a hold (`shown_messages`)."""
-    path = tmp_path / "direct-threads.sqlite3"
+    posted after a hold (`shown_messages`). The store is `path`, else one of its own under `tmp_path`."""
+    path = tmp_path / "direct-threads.sqlite3" if path is None else path
     with closing(sqlite3.connect(path)) as db, db:
         db.executescript(LINE_STORE)
         identity = '{"session": "%s", "tool": "claude", "remote": "local"}' % SESSION
@@ -269,6 +274,134 @@ def test_the_lines_tables_and_a_held_turns_words_change_nothing_else_that_is_rea
         (f"turn:{app_event(2)}", "held_unsent", True)]
     assert MASKED_TOKEN not in repr(item) + repr(messages)
     assert (discussions[0].thread, item["chat"]["binding"]) == (None, DISCUSSION)
+
+
+# Send again after a hold before any send (C3.4; John's decision of 2026-11-14): a new turn of the same discussion,
+# by R2, which the line takes or holds as any turn of the inbox's; nothing of it goes by the direct route. The store
+# is written as the line writes it at each step: `submit` inserts the turn, and the worker takes it or holds it.
+
+RESEND = "7d1e2f3a-4b5c-4d6e-8f7a-9b0c1d2e3f4a"
+RESEND_2 = "8e2f3a4b-5c6d-4e7f-9a8b-0c1d2e3f4a5b"
+HELD = app_event(1).split(":")[2]  # the message id of the turn that the fixture store holds held
+
+
+def inbox(tmp_path, reason):
+    """`tests.test_session_chats`' context, whose catalog lists SESSION, over a discussion store written as the line
+    writes one (`line_store`) in which an agent inbox turn of DEVICE's is held before any send for `reason`; its
+    launcher answers `discussion-submit` alone, as the line's `submit` does on that store (R2, C8.4: the turn
+    inserted `received`, at the context's clock), and every other program is the test's failure, the direct route's
+    identity, transcript and send among them. The context, the tapping device, the store, and an engine that has
+    read it once, so that the chat and its held message stand."""
+    ctx, d = chats.setup(tmp_path)
+    store = discussion_store_of(ctx.cfg, tmp_path)
+    store.unlink()
+    line_store(tmp_path, [(app_event(1), NOW - 12, "held", "not-sent", held_result(NEVER_SENT, reason, INBOX_AFTER_HOLD))],
+               path=store)
+
+    async def r2(argv, *, stdin=None, timeout, env=None):
+        ctx.calls.append((list(argv), stdin))
+        if argv[-1] != "discussion-submit":
+            raise KeyError(tuple(argv))
+        asked = json.loads(stdin)
+        with closing(sqlite3.connect(store)) as db, db:
+            db.execute("INSERT INTO turns (event, discussion, body, prompt, state, baseline, send, created, result) "
+                       "VALUES (?,?,?,NULL,'received',NULL,NULL,?,NULL)",
+                       (asked["event_id"], asked["discussion_id"], asked["body"], ctx.clock.now()))
+        return chats.result({"status": "saved", "reason": None, "event_id": asked["event_id"],
+                             "discussion_id": asked["discussion_id"], "state": "received"})
+    ctx.run = r2
+    engine = Engine(ctx, None)
+    read(ctx, engine, store, NOW)
+    return ctx, d, store, engine
+
+
+def read(ctx, engine, store, now):
+    """One tick of `engine` at `now`, the context's clock there, over the discussion store as it then stands."""
+    ctx.clock.t = now
+    engine.sources = FakeSources(now=now, router_rows=[], discussions=read_discussions(store), stewards={},
+                                 sessions=ctx.catalog.sessions(), hosts=ctx.catalog.hosts())
+    run(engine.tick())
+
+
+def line_takes(store, event, at, reply):
+    """The turn `event` as the line's worker leaves one that it bound to the standing question, typed at `at` and
+    read the reply of: `ready` with its result, its request, its binding, and when its row first held its answer."""
+    with closing(sqlite3.connect(store)) as db, db:
+        db.execute("UPDATE turns SET state='ready', prompt='prompt', baseline='{}', send='{}', sent_at=?, result=? "
+                   "WHERE event=?", (at, reply, event))
+        db.execute("INSERT INTO turn_requests VALUES (?,?)", (event, "conv:req-4"))
+        db.execute("INSERT INTO turn_bindings VALUES (?,?,?)", (event, "conv:req-2", ANSWERED))
+        db.execute("INSERT INTO turn_answers VALUES (?,?)", (event, at + 6))
+
+
+def line_holds(store, event, at, reason):
+    """The turn `event` as the line's `hold_app_turn` leaves one that it refuses before any send: `held`,
+    `not-sent`, its result AR1's sentence for `reason`, and its queued "show the current message"."""
+    with closing(sqlite3.connect(store)) as db, db:
+        db.execute("UPDATE turns SET state='held', hold='not-sent', wait=NULL, result=? WHERE event=?",
+                   (held_result(NEVER_SENT, reason, INBOX_AFTER_HOLD), event))
+        db.execute("INSERT INTO holds_to_show VALUES (?,?,?,0)", (event, DISCUSSION, at))
+
+
+def turns_of(store):
+    with closing(sqlite3.connect(store)) as db:
+        return [tuple(row) for row in db.execute("SELECT event, discussion, body, state, hold FROM turns ORDER BY created")]
+
+
+def nothing_by_the_direct_route(ctx):
+    """Every program run was R2's submit, and the direct route made no send and no record of one."""
+    assert [argv[-1] for argv, _ in ctx.calls] == ["discussion-submit"] * len(ctx.calls)
+    assert ctx.db.execute("SELECT COUNT(*) FROM conductor_sends").fetchone()[0] == 0
+    assert chats.records(ctx, "conductor-send") == []
+
+
+def test_a_reply_held_as_too_early_and_sent_again_20_s_later_is_a_new_turn_that_the_line_takes(tmp_path):
+    ctx, d, store, engine = inbox(tmp_path, TOO_EARLY)
+    chat_id, again = f"chat:{SESSION}", f"app:{d}:{RESEND}"
+    held = chats.message(ctx, HELD)
+    assert (held["delivery"]["state"], held["delivery"]["line"], held["delivery"]["resend"], held["binding"]) == (
+        "held_unsent", "Held: nothing sent", True, DISCUSSION)
+    ctx.clock.t = NOW + 17                                        # the tap, and its hold of 3 s: handed over 20 s later
+    ((status, _),) = chats.calls(ctx, d, (chats.resend_path(chat_id, HELD), {"resend_id": RESEND, "hold_ms": 3000}))
+    assert status == 202 and len(turns_of(store)) == 2            # held by the gateway first: no turn yet
+    ctx.clock.advance(3.5)                                        # the hold's time is the monotonic clock's
+    chats.calls(ctx, d, tick=ctx.clock.now())
+    assert [json.loads(stdin) for _, stdin in ctx.calls] == [
+        {"discussion_id": DISCUSSION, "body": "Rebuild it now.", "event_id": again}]
+    assert turns_of(store)[-1] == (again, DISCUSSION, "Rebuild it now.", "received", None)   # a turn of its own
+    read(ctx, engine, store, NOW + 21)
+    assert chats.message(ctx, RESEND)["delivery"]["state"] == "saved"
+    line_takes(store, again, NOW + 22, "Rebuilding the index now.")   # the answer has stood 20 s: bound to it, and typed
+    read(ctx, engine, store, NOW + 30)
+    sent = chats.message(ctx, RESEND)
+    assert (sent["delivery"]["state"], sent["delivery"]["resend"], sent["binding"], sent["text"]) == (
+        "replied", False, DISCUSSION, "Rebuild it now.")
+    reply = stored_message(ctx.db, f"reply:{again}")              # delivered as any discussion turn is
+    assert (reply["from"], reply["text"]) == ("agent", "Rebuilding the index now.")
+    original = chats.message(ctx, HELD)["delivery"]
+    assert (original["state"], original["resend"]) == ("held_unsent", False)   # sent again once, and offered no more
+    nothing_by_the_direct_route(ctx)
+
+
+def test_a_reply_held_as_not_in_the_inbox_and_sent_again_is_held_again_and_nothing_is_typed(tmp_path):
+    ctx, d, store, engine = inbox(tmp_path, NOT_IN_INBOX)
+    chat_id, again = f"chat:{SESSION}", f"app:{d}:{RESEND}"
+    ((status, _),) = chats.calls(ctx, d, (chats.resend_path(chat_id, HELD), {"resend_id": RESEND, "hold_ms": 0}),
+                                 tick=NOW + 1)
+    assert status == 202 and turns_of(store)[-1] == (again, DISCUSSION, "Rebuild it now.", "received", None)
+    line_holds(store, again, NOW + 2, NOT_IN_INBOX)               # the discussion still stands on Discord's message
+    read(ctx, engine, store, NOW + 6)
+    held = chats.message(ctx, RESEND)["delivery"]
+    assert (held["state"], held["line"], held["resend"], held["sent_at"]) == (
+        "held_unsent", "Held: nothing sent", True, None)          # held again, with Send again
+    assert chats.message(ctx, HELD)["delivery"]["resend"] is False
+    assert [m["text"] for m in get_messages(ctx.db, chat_id, None, 20)[0] if m["from"] == "agent"][0] == ANSWERED   # the newest: no reply came
+    nothing_by_the_direct_route(ctx)
+    ((status, _),) = chats.calls(ctx, d, (chats.resend_path(chat_id, RESEND), {"resend_id": RESEND_2, "hold_ms": 0}),
+                                 tick=NOW + 8)
+    assert status == 202 and turns_of(store)[-1][:4] == (f"app:{d}:{RESEND_2}", DISCUSSION, "Rebuild it now.", "received")
+    assert turns_of(store)[2][3:] == ("held", "not-sent")         # that turn too goes to the discussion, a third of its own
+    nothing_by_the_direct_route(ctx)
 
 
 # The words above are the line's.

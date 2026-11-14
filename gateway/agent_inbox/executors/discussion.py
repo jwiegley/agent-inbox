@@ -316,12 +316,13 @@ async def settle_left(ctx: Context) -> int:
 
 
 def _left_sending(db: sqlite3.Connection) -> list[tuple[str, dict]]:
-    """Each message of John's still `sending` that the discussion route carries, as its row of `answers` names the
-    route, in the order of their last change: its chat and the message. The row is the one that the store keeps under
+    """Each message of John's still `sending` that the discussion route carries, a first send's or a Send again's
+    (C3.4), as its row of `answers` names the route, in the order of their last change: its chat and the message.
+    The row is the one that the store keeps under
     the message's writer (`receipts.writer_sql`), the pseudo device for a reply from a notification. A row that is no
     JSON names nothing, and is passed over."""
     rows = db.execute(
-        "SELECT m.chat_id, m.data FROM messages AS m JOIN answers AS a ON a.op = 'message' "
+        "SELECT m.chat_id, m.data FROM messages AS m JOIN answers AS a ON a.op IN ('message', 'resend') "
         "AND a.answer_id = m.message_id "
         f"AND a.device_id = CASE WHEN json_valid(m.data) THEN {writer_sql('m.data')} END "
         "WHERE CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.delivery.state') END = 'sending' "

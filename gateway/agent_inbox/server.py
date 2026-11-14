@@ -438,8 +438,8 @@ def _settle_unsent(ctx: Context, now: float) -> None:
 def _sending_messages(ctx: Context) -> list[sqlite3.Row]:
     """The row of each message of John's still `sending`, in the order of their last change: its chat, its id, its
     data, and the op and the payload of its row of `answers`, a message's or a Send again's, which names its route (a
-    Send again's always `conductor`, C3.4), or the held Chat's whose No, then chat wrote it, which names none, each None
-    when it has none; a row whose data is not JSON passed over (`_json_at`). The row of `answers` is the one that the
+    Send again's the route that held its original, C3.4), or the held Chat's whose No, then chat wrote it, which
+    names none, each None when it has none; a row whose data is not JSON passed over (`_json_at`). The row of `answers` is the one that the
     store keeps under the message's writer, the pseudo device for a reply from a notification, which serves no device
     (`receipts.writer_sql`, C7.7)."""
     return ctx.db.execute(

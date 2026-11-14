@@ -617,11 +617,13 @@ async def send_message(ctx: Context, chat: dict, message: dict, *, own_write: bo
 
 
 async def send_again(ctx: Context, chat: dict, message: dict) -> dict | None:
-    """Send again (C3.4, CC-20, §7.7): John's new `message`, stored under its `resend_id` with the text of the message
-    that it sends again and `sending` as its applier left it, sent by the direct route whatever `chat`'s route, a
-    discussion's included, to the session's current conversation, with a fresh identity and a fresh baseline, as any
-    send takes them (`send`), its row and its record op `resend`; and the message's delivery as the send left it, the
-    direct route's (C2.2), None for a message no longer stored."""
+    """Send again of a message that the direct route held (C3.4, CC-20, §7.7): John's new `message`, stored under
+    its `resend_id` with the text of the message that it sends again and `sending` as its applier left it, sent by
+    the direct route to the session's current conversation, with a fresh identity and a fresh baseline, as any send
+    takes them (`send`), its row and its record op `resend`; and the message's delivery as the send left it, the
+    direct route's (C2.2), None for a message no longer stored. A discussion's turn held before its send never comes
+    here: it is sent again as a turn of its discussion, by R2 (`api.chats._sender`; John's decision of
+    2026-11-14)."""
     return await _send_johns(ctx, chat, message, "resend")
 
 
