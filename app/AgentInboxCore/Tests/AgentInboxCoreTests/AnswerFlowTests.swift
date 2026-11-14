@@ -117,6 +117,19 @@ import AgentInboxFixtures
     @Test func flushKeepsTheEntryWhenRateLimited() async throws {
         #expect(try await queuedThenFlushed(status: 429, json: #"{"error": {"code": "rate_limited", "reason": "Too many requests: wait 5 s.", "args": {}, "retry_after_s": 5}}"#) == 1)
     }
+    /// Writes a message to `chat` straight into the outbox's table, as `Outbox.enqueueMessage` wrote one before it
+    /// refused a chat the store's own row holds as Positron (FR7): the row a build before that left there, from a model
+    /// that had not yet heard of the chat's turn.
+    func leave(_ id: String, _ text: String, to chat: Item, givenAt: WireTime, in outbox: Outbox) throws {
+        let entry = OutboxEntry(
+            id: id, kind: .message, target: chat.id, key: nil, condition: nil, path: nil, displayDigest: nil, text: text,
+            title: chat.asker.title ?? chat.id, run: chat.stream, givenAt: givenAt, holdMs: 3000)
+        let json = try StoredJSON.text(entry).replacingOccurrences(of: "'", with: "''")
+        try outbox.store.dbWriter.write {
+            try $0.execute(sql: "INSERT INTO outbox (id, kind, givenAt, state, json) VALUES ('\(id)', 'message', \(givenAt.millis), 'queued', '\(json)')")
+        }
+    }
+
     /// Round FR, FR1: a message the outbox kept past its 600 s, whose chat the store holds as Positron, goes back in memory
     /// only, for the chat's composer, never into the chat's stored draft (C1.6); a personal chat's goes there as before.
     /// A message the store's own write took out as its chat turned is handed on by that write alone, once.
@@ -125,8 +138,11 @@ import AgentInboxFixtures
         let chat = item("chat:48d63b54-1793914207"), old = WireTime(date: clock.now - 700)
         var positron = chat; positron.positron = true
         try store.upsert(items: [positron])
-        // Kept by a model that had not yet heard of the turn: the snapshot it held said personal.
-        try outbox.enqueueMessage(chat: chat, messageId: "m-1", text: "Migrate it.", givenAt: old, holdMs: 3000)
+        // The outbox takes none from a snapshot that says personal still (FR7): this one a build before that left.
+        #expect(throws: OutboxRefusal.positron) {
+            try outbox.enqueueMessage(chat: chat, messageId: "m-1", text: "Migrate it.", givenAt: old, holdMs: 3000)
+        }
+        try leave("m-1", "Migrate it.", to: chat, givenAt: old, in: outbox)
         let entry = try #require(try outbox.expiredMessages(now: WireTime(date: clock.now)).first)
         #expect(f.moveBack(entry, text: "Migrate it.", line: Lines.notSentSend))
         #expect(try outbox.all().isEmpty && store.draft(chatId: chat.id) == nil)
@@ -150,6 +166,34 @@ import AgentInboxFixtures
         #expect(!f.moveBack(taken, text: "Size least.", line: Lines.notSentSend) && f.takeTextsBack(for: chat.id).isEmpty)
         f.holdsChanged([])
         #expect(try f.takeTextsBack(for: chat.id) == ["Size least."] && store.draft(chatId: chat.id) == nil)
+    }
+
+    /// Round FR, FR1: an outbox message whose chat the store holds as Positron is never sent (C3.4), however it came to
+    /// be there, as one a build left before the outbox refused it (FR7): the flush takes it out and gives its text back
+    /// in memory, with `Not sent · Send` on the strip, and sends another chat's.
+    @Test func aMessageLeftInTheOutboxForAChatTheStoreHoldsAsPositronIsNeverSent() async throws {
+        let chat = item("chat:48d63b54-1793914207"), given = WireTime(date: clock.now)
+        var positron = chat; positron.positron = true
+        var other = chat; other.id = "chat:0a1b2c3d-1794000000"
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/chats/\(other.id)/messages", status: 202, json: #"{"hold_id": "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", "due_at": "2026-11-07T22:20:08.123Z", "op": "message", "target": "chat:0a1b2c3d-1794000000", "answer_id": null, "message_id": null, "replayed": false}"#)
+        let (f, outbox) = try flow(t), store = outbox.store
+        try store.upsert(items: [positron, other])
+        try leave("m-1", "Migrate it.", to: chat, givenAt: given, in: outbox)
+        try outbox.enqueueMessage(chat: other, messageId: "m-2", text: "Skip the slow ones.", givenAt: given, holdMs: 3000)
+        #expect(try outbox.all().map(\.id) == ["m-1", "m-2"])
+        await f.flush()
+        #expect(t.sent.map(\.request.path) == ["/v1/chats/\(other.id)/messages"] && body(t.sent[0].request)["message_id"] as? String == "m-2")
+        #expect(try outbox.all().isEmpty && store.draft(chatId: chat.id) == nil)
+        #expect(f.takeTextsBack(for: chat.id) == ["Migrate it."] && f.takeTextsBack(for: chat.id).isEmpty)
+
+        // Alone in the outbox: the strip says it was not sent.
+        let (g, alone) = try flow(ScriptedTransport())
+        try alone.store.upsert(items: [positron])
+        try leave("m-3", "Size least.", to: chat, givenAt: given, in: alone)
+        await g.flush()
+        #expect(try alone.all().isEmpty && g.takeTextsBack(for: chat.id) == ["Size least."])
+        #expect(g.strip?.text == "Not sent · Send" && g.strip?.undoable == false && g.strip?.target == chat.id)
     }
 
     /// Round FR, FR1: the flow takes what the store removed from the outbox at a chat's turn whenever it hears of a

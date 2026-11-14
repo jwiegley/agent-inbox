@@ -925,9 +925,14 @@ import AgentInboxFixtures
         try store.apply(page(items: [positron]))
         #expect(try outbox.all().map(\.id) == ["m-2", "a-1"])
         #expect(try Self.sql(path, "SELECT id FROM outbox ORDER BY givenAt").map { $0[0] } == ["m-2", "a-1"])
-        // A chat the store holds as Positron already, and a personal chat, lose nothing at their next snapshot.
+        // A chat the store holds as Positron already, and a personal chat, lose nothing at their next snapshot. The
+        // outbox takes no message for the first, even from a snapshot that has not heard of the turn (FR7): the row is
+        // one a build before that left, queued here for the other chat and made this chat's in the table itself.
         try queue("m-4", "And append speed.", to: other, ago: 500)
-        try queue("m-5", "Kept by a model that had not heard.", to: chat, ago: 400)
+        #expect(throws: OutboxRefusal.positron) { try queue("m-5", "Kept by a model that had not heard.", to: chat, ago: 400) }
+        try queue("m-5", "Kept by a model that had not heard.", to: other, ago: 400)
+        _ = try Self.sql(path, "UPDATE outbox SET json = replace(json, '\(other.id)', '\(chat.id)') WHERE id = 'm-5'")
+        #expect(try outbox.all().last?.target == chat.id)
         positron.rev += 1
         var next = other
         next.rev += 1
