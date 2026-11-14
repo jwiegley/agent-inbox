@@ -274,13 +274,13 @@ Who holds the keys in the iPad's columns is one decision of Core's (`SplitColumn
 
 ## Declared questions, withdrawals and holds
 
-A declared poll, a card that a declaration decorates, a chat that one makes blocking, a held page and a card the gateway withdrew (C8.12, C8.10, C1.8) are proven in fixture mode on one manifest, with nothing live:
+A declared poll, a card that a declaration decorates, a chat that one makes blocking and a held page (C8.12, C8.10) are proven in fixture mode on one manifest, with nothing live. The manifest also holds, in its history, a card that the gateway withdrew (C1.8): no UI test reads it, and what it shows is proven by Core alone (below).
 
 | Fixture | What it serves | What it proves |
 | --- | --- | --- |
 | `declared-basic` | C8.12's example poll, protected and blocking, moved five days and twelve minutes back, so that under `-AIFixtureNow 2026-11-07T22:20:05.000Z` it is 11 minutes old and its deadline 1 h 48 min ahead; a routine declared poll; a menu's card that a declaration decorates; a chat that a declaration makes blocking; a held page; and, in the history, a card closed by rule 7 | A declared poll's row, its header's status line, its default line and its options with no Reply, and its answer held with its Undo, which goes back to it (`DeclaredUITests.testADeclaredPollIsAnsweredOnItsScreen`); the same poll pinned above the composer of its session's chat and answered there (`testADeclaredPollIsPinnedInItsSessionsChatAndAnsweredThere`); the decorated card's row with `time-sensitive`, its menu's status line, its deadline with its default, its recommended option and its own Reply (`testADecoratedCardShowsWhatItsDeclarationAdds`); and the blocking chat's row and the held page's, whose line is the gateway's (`testAHeldPageAndABlockingChatReadAsTheirRows`) |
 
-Fixture mode's clock stands still, so no hold falls due there and a UI test sees the strip and its Undo alone: receipts, withdrawals and the close that a message of John's brings to his session's declared polls are Core tests', `DeclaredFakeGatewayTests`, `DeclaredPollContractTests` and `DeclaredShapesContractTests`.
+Fixture mode's clock stands still, so no hold falls due there and a UI test sees the strip and its Undo alone. Everything else is Core tests', `DeclaredFakeGatewayTests`, `DeclaredPollContractTests` and `DeclaredShapesContractTests`: receipts; withdrawals, with the hold each drops, the Undo that then finds nothing, and the batch of notices whose hold stays; the close that a message of John's brings to his session's declared polls; the four endings of a chat's declaration; and the withdrawn card, one withdrawn under a tap still in its hold and the manifest's own in the history, with its bar `Answered in the pane` and no action (`DeclaredShapesContractTests.aCardAnsweredInThePaneDuringTheHoldDropsTheAnswer`).
 
 No view and no vocabulary line was added for any of this: the app draws an item from its fields, and the views drew these as they stood.
 
