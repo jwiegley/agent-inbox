@@ -86,8 +86,9 @@ item or on a chat. While hera's last listing failed nothing of it is judged, and
   with that winner's line. An item `refused` or marked read is left to the session's own evidence. Made after the
   acceptance, it ends what was declared on the chat, which stays where it is, `derived` again.
 - **A chat's decoration ends** too when the agent's next message has joined it, its newest being no longer the
-  declared one, nor the page that came first, nor one that the chat held already (`_said_more`), and when the chat
-  has left the stream: its fields are put back (`_undecorated`).
+  declared one, nor the page that came first, nor one that the chat held already, nor the declared response itself
+  reaching the chat again as the reply to a send in flight or as a discussion's turn (`_said_more`, `_come_again`),
+  and when the chat has left the stream: its fields are put back (`_undecorated`).
 - **The session ended**: hera's listing no longer holds it, or holds it `stopped`: `resolved_elsewhere`,
   `session_ended`, a declared chat undecorated.
 - **The session moved on** (`stands`): `session output` is read at each tick by the version that the row keeps, and
@@ -121,7 +122,8 @@ from dataclasses import dataclass
 
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import _with_reply, empty, following, made_chat
+from agent_inbox.executors.conductor import (DECLARED_KEY, REPLY_KEY, _with_reply, empty, following, made_chat,
+                                             reply_request, same_response)
 from agent_inbox.executors.discussion import stored_message
 from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -145,7 +147,7 @@ WAIT_S = 600.0  # a record waits this long from its `at` for its session to ask,
 WAITING_MOST = 4  # the records of one session that wait at once
 QUESTION_PACE_S = 10.0  # one `question` read of a session in this long, for its declarations
 _PROSE_KEY = "prose:"  # the source key of a prose question's page in its chat, before the page's key (`prose_message`)
-_DECLARED_KEY = "declared:"  # the source key of the response that a declaration made its chat's message, before its id
+_DECLARED_KEY = DECLARED_KEY  # the source key of the response that a declaration made its chat's message, before its id
 _MENU, _PROSE_YESNO = "menu", "prose-yesno"  # the card sources (C1.3): what decides a record, what one wait supersedes
 _SUPERSEDED = ("open", "held")  # the states a prose yes/no card is closed from, with `refused` in its run, as rule 7's
 _ANSWERS = ("sending", "awaiting_confirmation")  # the states of an item that is its answer's: never closed here
@@ -501,7 +503,8 @@ def _hold_pending(db: sqlite3.Connection, item_id: str) -> bool:
 def _said_more(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
     """Whether the agent's next message has joined the chat of `row`, a declaration that stands on that chat, since
     its acceptance (C8.12: what was declared ends "when the agent's next message joins it"): the chat's newest agent
-    message is neither the declared one nor one that the chat held already when the declared one joined.
+    message is neither the declared one, nor the declared response itself come again by another route
+    (`_come_again`), nor one that the chat held already when the declared one joined.
 
     The declared message is the response that the acceptance stored under `declared:<the record's id>`. It may have
     joined behind a newer message, one that the gateway stamped when it read it (`_with_response`), which is no
@@ -519,10 +522,31 @@ def _said_more(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
     if declared is None:
         return not (_page_came_first(newest, json.loads(row["response"])["timestamp"])
                     and parse_ts(message["at"]) <= row["judged_at"])
-    if source_key == f"{_DECLARED_KEY}{row['id']}":
+    if source_key == f"{_DECLARED_KEY}{row['id']}" or _come_again(db, row, declared, source_key, message):
         return False
     joined, since = _first_seq(message), _first_seq(declared)
     return joined is not None and since is not None and joined > since
+
+
+def _come_again(db: sqlite3.Connection, row: sqlite3.Row, declared: dict, source_key: str, message: dict) -> bool:
+    """Whether `message`, an agent's message of the chat stored under `source_key`, is the response that the
+    declaration `row` made the chat's message, `declared`, reaching the chat again by one of its ordinary routes
+    (the coordinator's ruling on Task 9's parked finding): the reply that the direct route matched to a send in
+    flight, John's message or a poll's answer that the session answered with the declared question, or a bound
+    chat's discussion turn of it. Such a message holds the declared response's own words and is not the agent's
+    next message.
+
+    A prose question's page, in the pane's format, is never one: the scanner's sight of the declared question is
+    `_takes_page`'s, and a page that is folded is another asking. A message at the declared message's own time,
+    the response's timestamp, is that response. Else `executors.conductor.same_response` decides: for the reply to
+    a send whose poll named its request, by that request against the one that the row keeps, so that the same words
+    said again in answer to a later request are a next message; for any other, by its words."""
+    if message["format"] == "pane":
+        return False
+    if message["at"] == declared["at"]:
+        return True
+    request = reply_request(db, source_key[len(REPLY_KEY):]) if source_key.startswith(REPLY_KEY) else None
+    return same_response(json.loads(row["response"])["request_id"], request, declared["text"], message["text"])
 
 
 def _first_seq(message: dict) -> int | None:

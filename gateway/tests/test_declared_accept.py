@@ -38,16 +38,23 @@ BODY = "The fix passes the ingest suite, and main has not moved since I rebased.
 SESSIONS = {s.id: s for s in (parse_session(r, "hera", None) for r in json.loads((FIXTURES / "catalog_list.json").read_text()))}
 TRON = "9b8a7c6d-1794005000"                   # the fixture's other session of hera's own, in the group Positron
 HERA_UP = {"hera": HostState(True, 0.0, CTX_NOW)}
-FAILS = "test_a_judging_that_fails_is_logged_and_the_tick_goes_on"       # the one test whose judging is made to fail
+FAILED = {"test_a_judging_that_fails_is_logged_and_the_tick_goes_on": ["engine.declarations_failed"]}     # its judging is made to fail
+
+def failures(caplog):
+    """The names of the events of the test's own log that end `failed`, each a guard's word that something raised or
+    could not be read, in the log's order: the engine's, the reply matcher's, withdrawal's and every other's."""
+    logged = [json.loads(r.getMessage()) for r in caplog.get_records("call") if r.name == "agent_inbox"]    # the test's own
+    return [e["event"] for e in logged if e["event"].endswith("failed")]
 
 @pytest.fixture(autouse=True)
 def no_judging_failed(request, caplog):
-    """The engine's guard would hide a judging that raised, and the record would only seem to wait: every test of this
-    file but FAILS ends with no `engine.declarations_failed` in its log."""
+    """The engine's guard would hide a judging that raised, and the record would only seem to wait; and so would
+    every other guard of the tick hide its own failure (M16 of the review). So every test of this file, and of each
+    file that takes this guard as its own (`noqa: F401`), ends with no event in its log whose name ends `failed`,
+    but those that its module's FAILED names, each with the events that it makes."""
     caplog.set_level(logging.INFO, logger="agent_inbox")
     yield
-    logged = [json.loads(r.getMessage()) for r in caplog.get_records("call") if r.name == "agent_inbox"]    # the test's own
-    assert request.node.name == FAILS or [e for e in logged if e["event"] == "engine.declarations_failed"] == []
+    assert failures(caplog) == getattr(request.module, "FAILED", {}).get(request.node.name, [])
 
 def scene(tmp_path, *, sessions=SESSIONS, hosts=HERA_UP, fleet=False):
     """A context, an engine over a FakeSources at CTX_NOW with hera listed and a spool under `tmp_path`, those

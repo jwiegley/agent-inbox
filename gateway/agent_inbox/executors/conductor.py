@@ -81,7 +81,9 @@ prompt (`poll`, as the discussion worker reads one, §7.5), at most two polls at
 and then writes what they found in the order of the sends; its new state is kept as the row's baseline while the turn
 is still pending, as the worker keeps it, and with it the request that the copy took the prompt as (`request_id`), once
 a poll gives it. A completed turn is the agent's message in the session's chat, its text sanitized first (§12.2 item 2,
-C0.4), under the source key `reply:send:<send_id>`, and the row turns `replied`. A reply to More or Digest begins the
+C0.4), under the source key `reply:send:<send_id>`, and the row turns `replied`; where a declaration that stands on
+the chat has already made that same response the chat's message, no second copy is stored, and the row's reply is
+that message (`_declared_message`; C8.12). A reply to More or Digest begins the
 steward's chat when it has none (§7.1); the reply to a declared poll's label, the row of an `ask:` item, is a message
 only where the store holds the session's chat, and makes none (C8.12); a reply to John's own asks, his message, Send
 again, More and Digest, and the
@@ -181,6 +183,9 @@ _BUSY_DELIVERIES = ("target_busy", "acceptance_refused")
 _NO_KEYS = "no keys typed"
 _NO_PROMPT = "input prompt unavailable; no keys typed"
 REPLY_KEY = "reply:send:"  # the source key's head of a reply to a send of the gateway's, `<it><send_id>`
+# The source key's head of the response that a declaration with no options made its chat's message (C8.12),
+# `<it><the record's id>`, which `declared` writes: the reply matcher stores no second copy of that response.
+DECLARED_KEY = "declared:"
 POLLS_AT_ONCE = 2  # the replies' polls in flight at once, each up to the launcher's 30 s (`match_replies`)
 NO_REPLY_S = 3600.0  # a send whose reply has not come this long after it ends `held` (§7.6: the worker's own hour)
 POLL_RETRY_S = 60.0  # a poll that the launcher failed is made again this long after the failure, not at every tick
@@ -1332,6 +1337,57 @@ def _own_write(row: sqlite3.Row) -> bool:
         return False
 
 
+def holds_words(words: str | None, text: str | None) -> bool:
+    """Whether `text` holds `words`, each run of white space made one space in both. Words of no text, or of white
+    space alone, are held by nothing, since every text would hold them."""
+    found = " ".join((words or "").split())
+    return bool(found) and found in " ".join((text or "").split())
+
+
+def same_response(kept_request: object, request: object, declared_text: str | None, text: str | None) -> bool:
+    """Whether a response that reaches a chat by one of its ordinary routes, the reply to a send or a discussion's
+    turn, is the response that a declaration made that chat's message (C8.12; the coordinator's ruling on Task 9's
+    parked finding): the same response reaching the chat a second time, and not the agent's next message.
+
+    It is known by the request that each answers, where both are known: `kept_request`, which the declaration's
+    confirming `question` read gave, and `request`, which the send's poll gave, are one reader's names for the
+    human request that a turn answers (C8.7), so that two that differ are two turns, whatever they say. Where
+    either is not known, a turn's message among them, it is known by its words: `text` holds `declared_text`
+    (`holds_words`), the reader giving a turn's text whole to a poll and to a `question` read alike."""
+    if isinstance(kept_request, str) and isinstance(request, str):
+        return kept_request == request
+    return holds_words(declared_text, text)
+
+
+def reply_request(db: sqlite3.Connection, send_id: str) -> str | None:
+    """The request that a poll gave for the send `send_id`, as its row's baseline keeps it (`_learned`); None for a
+    send that no poll named one for, one the store holds no row of, and a row that cannot be read."""
+    row = db.execute("SELECT baseline FROM conductor_sends WHERE send_id = ?", (send_id,)).fetchone()
+    try:
+        request = None if row is None else json.loads(row["baseline"]).get("request_id")
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return request if isinstance(request, str) else None
+
+
+def _declared_message(db: sqlite3.Connection, chat_id: str, text: str, request: object) -> dict | None:
+    """The message that a declaration standing on the chat `chat_id` made of the response that asked (C8.12, "Prose
+    with no options"), where `text`, the reply to a send whose poll named `request`, is that same response
+    (`same_response`): the chat holds it already, and the matcher stores no second copy of it. None where no
+    declaration stands on the chat, where its response joined as no message, the scanner's page having come first,
+    and where the reply is another response."""
+    rows = db.execute("SELECT declarations.response, messages.data FROM declarations JOIN messages "
+                      "ON messages.chat_id = declarations.item_id AND messages.source_key = ? || declarations.id "
+                      "WHERE declarations.item_id = ? AND declarations.verdict = 'chat' "
+                      "AND declarations.ended_at IS NULL ORDER BY declarations.judged_at DESC",
+                      (DECLARED_KEY, chat_id)).fetchall()
+    for found in rows:
+        message = json.loads(found["data"])
+        if same_response(json.loads(found["response"]).get("request_id"), request, message["text"], text):
+            return message
+    return None
+
+
 def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dict | None, baseline: dict,
              observed: str | None) -> int:
     """The reply, `text` sanitized already, written in one transaction: the agent's message in the chat, when it says
@@ -1342,7 +1398,12 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
     this one; and the row, `replied`, its baseline `baseline`, which keeps the request that the poll gave. The reply
     to a declared poll's label, the row of an `ask:` item (`executors.declared`), is the agent's message only where
     the store holds the row's chat, the session's, and no chat is made for it (C8.12); and the steward answer's
-    settle is run for no item but a steward's question."""
+    settle is run for no item but a steward's question.
+
+    A reply that is the response which a declaration standing on the chat has already made the chat's message
+    (`_declared_message`), the tick having judged the declaration before it matched the reply, is stored no second
+    time: the row's reply is that message, and the chat is left asking what it asks (C8.12; the coordinator's ruling
+    on Task 9's parked finding)."""
     db = ctx.db
     with txn(db):
         if not _awaiting(db, row["send_id"]):
@@ -1352,8 +1413,10 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
             chat = put_item(db, made, now, ctx.tag_key)
         positron = True if chat is None else chat["positron"]
         item_kind = (row["item_id"] or "").partition(":")[0]  # the kind of the item that the send concerns, if any
-        reply = None
+        reply = held = None
         if text.strip() and (chat is not None or item_kind != "ask"):
+            held = _declared_message(db, row["chat_id"], text, baseline.get("request_id"))
+        if text.strip() and (chat is not None or item_kind != "ask") and held is None:
             message = blank_message(row["chat_id"], None, "agent", ts(now))
             message.update(text=text, format="markdown", ask=prose_parts(text)[0],
                            after_other_input=_after_other_input(db, row, observed))
@@ -1362,7 +1425,7 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
         if row["op"] == "answer" and item_kind == "stq":  # S2's line settles a steward answer left uncertain
             settle_unapplied(ctx, row["item_id"], row["send_id"], text, now)
         db.execute("UPDATE conductor_sends SET state = 'replied', reply_message_id = ?, baseline = ? WHERE send_id = ?",
-                   (None if reply is None else reply["message_id"], json.dumps(baseline, ensure_ascii=False),
+                   ((reply or held or {}).get("message_id"), json.dumps(baseline, ensure_ascii=False),
                     row["send_id"]))
         if chat is not None and chat["chat"] is not None:
             put_item(db, _with_reply(chat, reply, _turn_of(db, row["chat_id"]), bring_back=_johns_ask(row)), now,

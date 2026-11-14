@@ -26,26 +26,30 @@ from agent_inbox.store import due_returns, get_item, newest_message, put_item, p
 from tests.helpers import CTX_NOW, enrol, run
 
 # Test helpers
-from tests.test_declared_accept import (ARES, ARGV, BODY, SESSIONS, accepted_ask, declare, events, message_count, moved,
-                                        page_pass, question_calls, said, scene, tick_at, verdict_of, waits)
+from tests.test_conductor_route import PENDING, answering    # that file's runner, and a poll still pending
+from tests.test_declared_accept import (ARES, ARGV, BODY, SESSIONS, accepted_ask, declare, events, failures, message_count,
+                                        moved, page_pass, question_calls, said, scene, tick_at, verdict_of, waits)
 from tests.test_declared_accept import no_judging_failed  # noqa: F401  (autouse here too: no judging of this file fails)
 from tests.test_declared_chat import AT_PROMPT, CANARY, CHAT, PLAIN, SAID, accepted_chat
 from tests.test_transcript_watch import answer_call, answer_receipt
 
 GONE = dict(outcome="pending")                         # a `question` read that shows the session at work on something new
+IDENTITY = {"session": ARES, "tool": "claude"}         # the launcher's identity of ARES, as a send's baseline keeps it
+SEND = "5d2c8e1f-6b10-4c1d-8b8e-0f8e5a529a77"          # the id of the send that `sent_row` makes
 NEEDS_PANE = {"enabled": False, "via": None, "reason": "Needs the pane for now"}       # C1.2: an escape present and disabled
 SESSIONS_CHAT = {"enabled": True, "via": "conductor", "reason": None}                  # the session's chat, by the direct route
 READS = ("output", "identity", "question")
-FAILS = "test_the_close_for_johns_message_and_the_drop_of_its_hold_are_one_transaction"    # the one test whose evidence is made to fail
+FAILED = {"test_the_close_for_johns_message_and_the_drop_of_its_hold_are_one_transaction": ["withdraw.failed"]}   # its evidence is made to fail
 
 @pytest.fixture(autouse=True)
 def no_evidence_failed(request, caplog):
     """Each declaration is judged in a guard of its own, which would hide an evidence that raised, and the item would
-    only seem to stay: every test of this file but FAILS ends with no `withdraw.failed` in its log."""
+    only seem to stay; and so does every other guard of the tick, the reply matcher's among them (M16 of the
+    review). So every test of this file, and of each file that takes this guard as its own, ends with no event in
+    its log whose name ends `failed`, but those that its module's FAILED names (`tests.test_declared_accept`)."""
     caplog.set_level(logging.INFO, logger="agent_inbox")
     yield
-    logged = [json.loads(r.getMessage()) for r in caplog.get_records("call") if r.name == "agent_inbox"]
-    assert request.node.name == FAILS or [e for e in logged if e["event"] == "withdraw.failed"] == []
+    assert failures(caplog) == getattr(request.module, "FAILED", {}).get(request.node.name, [])
 
 def ask_item(ctx, made):
     return get_item(ctx.db, "ask:" + made["id"])
@@ -79,11 +83,23 @@ def johns_message_that_names_no_winner(ctx, at, via, state):
                "delivery": None if state is None else {**delivery(state, None), "sent_at": ts(at + 1) if state == "sent" else None}}
     put_message(ctx.db, message, at, "john:" + message["message_id"], False)
 
-def in_flight(ctx, state):
-    """A send of the gateway's direct route to ARES in `state`, as a row of `conductor_sends`."""
+def sent_row(ctx, *, op="message", item_id=None, message_id=None, sent_at=CTX_NOW + 6, request=None):
+    """A send of the gateway's direct route to ARES, typed and awaiting its reply, as `executors.conductor` leaves its
+    row of `conductor_sends`: `sent` at `sent_at`, with the identity and the baseline that its polls read from, and,
+    with `request`, the request that a poll has learned for it. The send's id."""
+    baseline = {"identity": IDENTITY, "state": {"cursor": 0}, **({} if request is None else {"request_id": request})}
     with txn(ctx.db):
-        ctx.db.execute("INSERT OR REPLACE INTO conductor_sends (send_id, session_id, chat_id, op, prompt, state, created_at) "
-                       "VALUES ('5d2c8e1f-6b10-4c1d-8b8e-0f8e5a529a77', ?, ?, 'message', 'x', ?, ?)", (ARES, CHAT, state, CTX_NOW + 6))
+        ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, message_id, item_id, op, prompt, baseline, sent_at, "
+                       "state, reply_message_id, hold_id, device_id, created_at) VALUES (?, ?, ?, ?, ?, ?, 'x', ?, ?, 'sent', NULL, NULL, NULL, ?)",
+                       (SEND, ARES, CHAT, message_id, item_id, op, json.dumps(baseline), sent_at, sent_at - 1))
+    return SEND
+
+def polled(ctx, transcript):
+    """Each poll of a send's reply, the launcher's `transcript`, answers `transcript` from here on."""
+    ctx.run = answering([], identity=IDENTITY, transcript=transcript)
+
+def send_state(ctx):
+    return ctx.db.execute("SELECT state FROM conductor_sends WHERE send_id = ?", (SEND,)).fetchone()["state"]
 
 def held_answer(ctx, made, device, answer_id="0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"):
     """An answer of `device`'s placed on the `ask:` item, its hold of 10 s still waiting: the answer's id."""
@@ -184,10 +200,12 @@ def test_a_question_read_of_an_earlier_tick_serves_no_later_one(tmp_path):
 
 def test_no_leaving_while_a_send_of_the_gateways_to_the_session_is_in_flight(tmp_path):
     ctx, engine, sources, spool, made = accepted_ask(tmp_path)
-    in_flight(ctx, "sent"); moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 20)
-    assert ask_item(ctx, made)["state"] == "open"                # most likely the reply that the send awaits
-    in_flight(ctx, "replied"); tick_at(ctx, engine, sources, CTX_NOW + 30)
-    assert ask_item(ctx, made)["reason"]["code"] == "resolved_in_session"
+    sent_row(ctx); polled(ctx, PENDING)                          # a send as the route writes one, its reply still to come (M16)
+    moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 20)
+    assert (ask_item(ctx, made)["state"], send_state(ctx)) == ("open", "sent")       # most likely the reply that the send awaits
+    polled(ctx, {"outcome": "completed", "content": "Done."})    # the route matches its reply, and the send is in flight no more
+    tick_at(ctx, engine, sources, CTX_NOW + 30)
+    assert (ask_item(ctx, made)["reason"]["code"], send_state(ctx)) == ("resolved_in_session", "replied")
 
 def test_a_declared_chat_whose_session_moved_on_is_answered_in_the_pane_and_comes_back_derived(tmp_path):
     ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")
@@ -528,3 +546,36 @@ def test_an_open_ask_items_chat_follows_its_sessions_binding(tmp_path):
     engine._bound_sessions = frozenset()
     tick_at(ctx, engine, sources, CTX_NOW + 15)
     assert ask_item(ctx, made)["escapes"]["chat"]["via"] == "discussion"
+
+@pytest.mark.parametrize("op, polls", [("message", {"request_id": "r1"}), ("answer", {"request_id": "r1"}), ("message", {})])
+def test_the_declared_response_matched_as_a_sends_reply_is_stored_once_and_ends_nothing(tmp_path, op, polls):
+    ctx, engine, sources, spool = scene(tmp_path)                # the parked finding of Task 9: John messages the session, or
+    blocking = declare(spool.path, [*CANARY, "--blocking"], now=CTX_NOW + 3)     # answers a poll of it, and its reply is a declared question
+    sent_row(ctx, op=op, item_id="ask:" + "0" * 8 if op == "answer" else None, sent_at=CTX_NOW + 2)
+    polled(ctx, {"outcome": "completed", "content": SAID, **polls})          # the turn that answers the send: the response itself
+    said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)      # judged first, then the reply is matched
+    chat, row = get_item(ctx.db, CHAT), verdict_of(ctx, blocking["id"])
+    assert message_count(ctx, CHAT, "agent") == 1 and newest_message(ctx.db, CHAT, "agent")[0] == "declared:" + blocking["id"]
+    assert (chat["shape"], chat["blocking"]["value"], chat["stream"], row["ended_at"]) == ("declared", True, "blocking", None)
+    sent = ctx.db.execute("SELECT state, reply_message_id FROM conductor_sends").fetchone()
+    assert tuple(sent) == ("replied", newest_message(ctx.db, CHAT, "agent")[1]["message_id"])     # its reply is that message
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, blocking["id"])["ended_at"]) == ("declared", None)
+
+def test_a_reply_to_another_request_that_says_the_same_words_is_the_agents_next_message(tmp_path):
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")    # its response answers the request r1
+    sent_row(ctx, sent_at=CTX_NOW + 6)
+    polled(ctx, {"outcome": "completed", "content": SAID, "request_id": "r2"})   # asked again, word for word, in answer to a later one
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert message_count(ctx, CHAT, "agent") == 2 and newest_message(ctx.db, CHAT, "agent")[0] == "reply:send:" + SEND
+    assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, made["id"])["ended_at"]) == ("derived", CTX_NOW + 10)
+
+@pytest.mark.parametrize("key, text, ends", [
+    ("turn:d1:t9", "Checking the two.\n\n" + SAID, False),       # a bound chat's discussion turn of the same response: its words
+    ("reply:send:" + SEND, SAID.replace("\n\n", "\n"), False),    # a reply stored before, its send's request never learned
+    ("turn:d1:t9", "Two are free. Which rack?", True)])           # other words: the agent's next message
+def test_a_message_that_holds_the_declared_responses_words_is_not_the_agents_next(tmp_path, key, text, ends):
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")
+    put_message(ctx.db, {**blank_message(CHAT, None, "agent", ts(CTX_NOW + 8)), "text": text, "format": "markdown"}, CTX_NOW + 8, key, False)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, made["id"])["ended_at"]) == (("derived", CTX_NOW + 10) if ends else ("declared", None))
