@@ -8,6 +8,7 @@ in `posts`, and time is the context's clock, moved by `step`."""
 import asyncio
 import json
 import logging
+import time
 from dataclasses import replace
 from functools import partial
 
@@ -16,6 +17,7 @@ import pytest
 from agent_inbox.clock import ts
 from agent_inbox.health import NOTIFIER_OFF, Notices
 from agent_inbox.lifecycle import close
+from agent_inbox.notify import policy
 from agent_inbox.notify.notifier import Notifier
 from agent_inbox.notify.policy import (DEBOUNCE_S, HEALTH_ONLY_GAP_S, PLACES, PRESENCE_S, RETURN_S, SUMMARY_GAP_S,
                                        WINDOW_S, concerned, level_of, present, take_place)
@@ -572,10 +574,11 @@ def test_the_loop_steps_at_each_word_on_the_bus_and_goes_on_after_a_step_that_fa
     ctx, posts = ha_ctx(tmp_path)
     notifier = ctx.notifier
     notifier.STEP_S = 3600.0                                                # so that only a word, or the stop, ends a wait
+    notifier.FAILED_S = (0.5,)                                              # and a failed step's wait is the test's own
     steps, whole_step = [], notifier.step
 
     async def step(now=None):
-        steps.append(ctx.clock.now())
+        steps.append(time.monotonic())
         if len(steps) == 2:
             raise RuntimeError("the text of an error is never logged")
         await whole_step(now)
@@ -600,6 +603,39 @@ def test_the_loop_steps_at_each_word_on_the_bus_and_goes_on_after_a_step_that_fa
     lines = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
     failed = [{k: v for k, v in line.items() if k != "at"} for line in lines if line["event"] == "notifier.step_failed"]
     assert failed == [{"event": "notifier.step_failed", "error": "runtimeerror"}]
+    # the words went on being said, and none of them cut the failed step's wait short (F6 of the whole-branch review)
+    assert steps[2] - steps[1] >= 0.5
+
+
+def test_a_failed_steps_wait_grows_as_c7_9s_waits_do():
+    assert Notifier.FAILED_S == (5.0, 10.0, 20.0, 40.0, 60.0)
+
+
+def test_the_upkeep_runs_though_the_step_fails_and_the_steps_own_error_is_the_one_raised(tmp_path, monkeypatch):
+    ctx, posts = ha_ctx(tmp_path)
+
+    def fails(*args):
+        raise RuntimeError("the step's own")
+
+    monkeypatch.setattr(policy, "fall_due", fails)
+    ctx.notifier.sender.note_failed_report(ctx.clock.now())
+    with pytest.raises(RuntimeError, match="the step's own"):
+        ha_step(ctx)
+    assert get_item(ctx.db, "pipe:ha-down:1")["stream"] is not None         # the upkeep ran: the report's `ha-down`
+    whole_upkeep, ran = ctx.notifier._upkeep, []
+
+    def upkeep_fails(now):
+        ran.append(now)
+        whole_upkeep(now)
+        raise KeyError("the upkeep's")
+
+    ctx.notifier._upkeep = upkeep_fails
+    with pytest.raises(RuntimeError, match="the step's own"):
+        ha_step(ctx, 600)
+    assert ran == [ctx.clock.now()] and get_item(ctx.db, "pipe:ha-down:1")["state"] == "cleared"
+    monkeypatch.undo()
+    with pytest.raises(KeyError):                                           # by itself, the upkeep's error is the step's
+        ha_step(ctx)
 
 
 def test_the_stop_ends_the_loops_wait_at_once(tmp_path):

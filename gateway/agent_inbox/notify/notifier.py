@@ -27,6 +27,7 @@ And the sender's `on_outage` is the policy's: when an outage of Home Assistant's
 first notification is still queued join the summary (C7.9).
 """
 import asyncio
+import contextlib
 import json
 import sqlite3
 from collections.abc import Awaitable, Callable
@@ -40,7 +41,7 @@ from agent_inbox.model import summary_tag
 from agent_inbox.notify import nonces, policy, webhook
 from agent_inbox.notify.compose import (compose_clear, compose_item, compose_replacement, line_or_not_sent,
                                         replacement_text)
-from agent_inbox.notify.sender import LIMIT, OUTAGE_KEY, Composed, Sender, _utc_day
+from agent_inbox.notify.sender import LIMIT, OUTAGE_KEY, RETRY_S, RETRY_THEN_S, Composed, Sender, _utc_day
 from agent_inbox.pairing import roster
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import meta_get, meta_set, txn
@@ -71,6 +72,10 @@ class Notifier:
     (`policy.join_queued`)."""
 
     STEP_S = 1.0  # a step this often, and at each word on the bus
+    # After a step that failed, the wait before the next, by the failures in a row, the last of them going on: C7.9's
+    # waits. No word on the bus cuts one short, so that a step that fails each time is not run, and logged, at every
+    # word.
+    FAILED_S = (*RETRY_S, RETRY_THEN_S)
 
     def __init__(self, ctx: Context, hook: Webhook,
                  post: Callable[[bytes], Awaitable[None]] | None = None) -> None:
@@ -95,7 +100,11 @@ class Notifier:
         episodes runs in every step, on or off, and last: `ha-down`'s, so that a failed-notify report opens it and
         its 600 s end it while the iPhone is not active too, and `ha-refused`'s and `ha-limit`'s, whose day runs
         out likewise (C7.4). A step that is off first ends Home Assistant's outage (`_forget_outage`), so that the
-        upkeep clears an `ha-down` that only unaccepted posts held open (C7.7)."""
+        upkeep clears an `ha-down` that only unaccepted posts held open (C7.7).
+
+        The upkeep runs though the step before it failed (F6 of the whole-branch review), so that no error of the
+        policy's or the pump's keeps an outage from being said or an episode from ending; the step's own error is
+        then the one raised, whatever the upkeep came to after it."""
         now = self.ctx.clock.now() if now is None else now
         db = self.ctx.db
         if not self.on():
@@ -103,31 +112,45 @@ class Notifier:
             self._forget_outage()
             self._upkeep(now)
             return
-        policy.turn_on(db, now)
-        policy.note_hosts_down(self.ctx, now)
-        policy.note_arrivals(db, now)
-        policy.fall_due(self.ctx, self.sender, now)
-        policy.queue_owed_summary(self.ctx, self.sender, now)
-        policy.clear_summary(self.ctx, self.sender, now)
-        policy.repage(self.ctx, self.sender, now)
-        policy.refresh_changed(self.ctx, self.sender, now)
-        policy.note_returns(db)
-        policy.withdraw(self.ctx, now)
-        policy.say_outcomes(self.ctx, now)
-        await self.sender.pump(now)
+        try:
+            policy.turn_on(db, now)
+            policy.note_hosts_down(self.ctx, now)
+            policy.note_arrivals(db, now)
+            policy.fall_due(self.ctx, self.sender, now)
+            policy.queue_owed_summary(self.ctx, self.sender, now)
+            policy.clear_summary(self.ctx, self.sender, now)
+            policy.repage(self.ctx, self.sender, now)
+            policy.refresh_changed(self.ctx, self.sender, now)
+            policy.note_returns(db)
+            policy.withdraw(self.ctx, now)
+            policy.say_outcomes(self.ctx, now)
+            await self.sender.pump(now)
+        except Exception:
+            with contextlib.suppress(Exception):  # the step's error is the one that is raised, and logged
+                self._upkeep(now)
+            raise
         self._upkeep(now)
 
     async def run(self, stop: asyncio.Event) -> None:
         """A step every STEP_S, and at each word on the bus, until `stop` is set, which ends the wait at once. A step
-        that fails is logged by its error's class, and the next one runs."""
+        that fails is logged by its error's class, in one line, and the next one runs after the next of FAILED_S, by
+        the failures in a row, whatever is said on the bus meanwhile; the first step that does not fail brings the
+        loop back to its second and the bus's words."""
         stopped = asyncio.ensure_future(stop.wait())
+        failures = 0
         try:
             while not stop.is_set():
                 try:
                     await self.step()
+                    failures = 0
                 except Exception as error:
                     log_event("notifier.step_failed", error=type(error).__name__.lower())
-                word = asyncio.ensure_future(self.ctx.bus.wait(self.STEP_S))
+                    failures += 1
+                if failures:
+                    wait = asyncio.sleep(self.FAILED_S[min(failures, len(self.FAILED_S)) - 1])
+                else:
+                    wait = self.ctx.bus.wait(self.STEP_S)
+                word = asyncio.ensure_future(wait)
                 try:
                     await asyncio.wait({word, stopped}, return_when=asyncio.FIRST_COMPLETED)
                 finally:
