@@ -22,7 +22,7 @@ from agent_inbox.readers.scanstate import StateView
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import get_item, put_item
 from tests.fakes import FIXTURES, FakeSources
-from tests.helpers import (ARES, CHANNELS_TEXT, CTX_NOW, DIRECTOR, LEDGER, NIX, PI, POSITRON, client_for,
+from tests.helpers import (ARES, CHANNELS_TEXT, CONTRACTS, CTX_NOW, DIRECTOR, LEDGER, NIX, PI, POSITRON, client_for,
                            contract_blocks, enrol, example_fleet, fake_runner, fake_text_runner, feed, make_ctx,
                            open_ids, run, session_item, signed, until)
 from tests.test_reads import ANDORIA, NIX_ROW, director_row, listed_catalog
@@ -467,6 +467,24 @@ def test_a_conductor_names_no_session_that_the_snapshot_leaves_out(tmp_path):   
     # A stopped one, archived or not, is passed over by that rule for the live one.
     assert read({**archived, "status": "stopped"}, director_row(session_id=second)) == (
         (second, "conductor-director", True, "chat:" + second), {second: "director"})
+
+def test_a_conductors_chat_id_is_the_id_its_chat_has_or_would_have_and_its_sessions_a_chat_the_store_holds(tmp_path):
+    # M24 of the review: the two rows of one session can differ, and C3.2 says what each means
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); director = "0d1e2c3f-1793990000"; chat = "chat:" + director
+    ctx.catalog = listed_catalog(ctx, [{"name": "director"}], director_row())
+    def ids():
+        body = body_of(ctx)
+        return body["conductors"][0]["chat_id"], session_of(body, director)["chat_id"]
+    assert ids() == (chat, None)                                                # nobody has opened it: the store holds none
+    session_item(ctx, chat, "chat", "conductor", director, "2026-11-07T21:00:00.000Z")
+    assert ids() == (chat, chat)
+    ctx.catalog = listed_catalog(ctx, [{"name": "director"}], director_row(), enabled=False)
+    assert ids() == (None, chat)                                                # not enabled: no Conductor names a session
+    (cc22,) = [line for line in CONTRACTS.read_text(encoding="utf-8").split("\n") if line.startswith("- **`GET /v1/fleet`** (CC-22)")]
+    assert "A Conductor's `chat_id` is `chat:<session_id>` whether or not the store holds that chat" in cc22
+    assert "its Session's `chat_id` (C3.7) is that id only once the store holds the chat" in cc22
+    (row,) = [line for line in CONTRACTS.read_text(encoding="utf-8").split("\n") if line.startswith("| `chat_id` | string | yes |")]
+    assert "`chat:<session>` when the store holds that chat, else `null`" in row and "C3.2" in row
 
 def test_a_row_is_the_snapshots_and_none_for_one_not_listed(tmp_path):
     ex = example_fleet(tmp_path); ctx = ex.ctx; now = ctx.clock.now(); body = body_of(ctx)
