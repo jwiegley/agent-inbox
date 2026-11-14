@@ -113,6 +113,27 @@ def test_with_no_configuration_or_through_wireguard_it_is_404_before_the_body_is
     assert run(go(ctx, 400))["error"]["code"] == "malformed"
 
 
+def test_through_wireguard_a_body_past_its_cap_that_states_no_length_is_404_and_never_413(tmp_path):
+    # CC-1's 404 is given before the body is read: a body sent in chunks states no length, so only its reading could
+    # find it too large, and through a listener that is not the LAN's nothing of it is read.
+    ctx, _ = ha_ctx(tmp_path)
+    served = ctx.cfg
+
+    async def go(path):
+        async def chunked():
+            yield b"x" * (64 * 1024)
+            yield b"x"
+        async with client_for(build_app(ctx)) as c:
+            reply = await c.post(path, data=chunked(), headers={SECRET_HEADER: HA_SECRET})
+            return reply.status, (await reply.json())["error"]["code"]
+    for path in ("/v1/ha/answer", "/v1/ha/report"):
+        for lan, wg in (("192.0.2.1", "127.0.0.1"), ("192.0.2.1", "10.6.0.1")):
+            ctx.cfg = replace(served, lan=lan, wg=wg)
+            assert run(go(path)) == (404, "not_found"), (path, wg)
+        ctx.cfg = served
+        assert run(go(path)) == (413, "too_large")                          # through the LAN's, the body is read
+
+
 def test_h1_the_secret(tmp_path):
     ctx, posts, item, button = intake(tmp_path)
     async def go():
@@ -141,6 +162,21 @@ def test_a_wrong_secret_is_logged_by_its_code_and_its_listener_alone(tmp_path, c
     lines = [json.loads(record.getMessage()) for record in caplog.records if '"ha.refused"' in record.getMessage()]
     assert [{key: line[key] for key in line if key != "at"} for line in lines] == [
         {"event": "ha.refused", "code": "ha_secret", "listener": "lan"}]
+
+
+def test_a_wrong_secret_from_a_wrong_host_is_the_secrets_refusal_and_is_not_audited(tmp_path):
+    # C7.3's order: H1 before H2. A call wrong in both is the secret's, 401, which no record keeps (C7.7).
+    ctx, posts, item, button = intake(tmp_path)
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, host="192.168.1.20"))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, button, headers={SECRET_HEADER: "wrong"})) == (401, "ha_secret", False)
+            assert ha_answers(ctx) == []                                    # no record: the source was not judged
+            assert get_item(ctx.db, "pipe:ha-refused:1")["ask"] == "Notification answer refused: secret"
+            assert json.loads(meta_get(ctx.db, "ha_refused"))["word"] == "secret"
+            assert await code_of(raw(c, b"\xff not json")) == (403, "ha_source", False)   # the right secret: H2's
+    run(go())
+    assert [r["verdict"] for r in ha_answers(ctx)] == ["ha_source"]         # and that one is audited
 
 
 def test_h2_the_source_and_the_body_and_h3_the_user_in_that_order(tmp_path):
@@ -228,6 +264,9 @@ def test_h4_the_action_and_its_tag(tmp_path):
             assert await code_of(tap(c, button, action_data={"tag": "0" * 16})) == (400, "ha_action", False)
             assert await code_of(tap(c, button, action_data={"tag": 7})) == (400, "ha_action", False)
             assert await code_of(tap(c, f"AINBOX:{'0' * 16}:read:" + "A" * 22)) == (404, "unknown_tag", False)
+            # the tag of `action_data` is judged before the tag is looked for: an unknown tag beside a foreign one
+            assert await code_of(tap(c, f"AINBOX:{'0' * 16}:read:" + "A" * 22, action_data={"tag": tag})) == (
+                400, "ha_action", False)
             assert await code_of(tap(c, f"AINBOX:52594a91128aeb51:read:" + "A" * 22)) == (404, "unknown_tag", False)
             await ctx.notifier.step()
     run(go())
@@ -236,6 +275,7 @@ def test_h4_the_action_and_its_tag(tmp_path):
     records = ha_answers(ctx)
     assert {(r["verdict"], r["tag"], r["choice"], r["nonce_sha256"], r["via"]) for r in records[:7]} == {
         ("ha_action", None, None, None, None)}                              # an action that did not parse was not read
+    assert [r["verdict"] for r in records[7:]] == ["ha_action", "ha_action", "unknown_tag", "ha_action", "unknown_tag"]
     assert (records[-1]["verdict"], records[-1]["tag"], records[-1]["choice"], records[-1]["nonce_sha256"],
             records[-1]["via"], records[-1]["ha_user_id"]) == (
         "unknown_tag", "52594a91128aeb51", "read", nonces.hash_of("A" * 22), "iphone", "devuser")
@@ -407,6 +447,25 @@ def test_writes_paused_is_503_with_its_line(tmp_path):
             assert posts[-1]["body"] == "Not sent: answers paused on hera"
     run(go())
     assert get_item(ctx.db, item["id"])["state"] == "open"
+
+
+def test_done_for_now_under_the_kill_switch_is_503_with_its_line_and_closes_nothing(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    done = button_of(posts[-1], "done")
+    ctx.cfg.kill_switch_path.write_text("")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, done)) == (503, "writes_disabled", True)
+            await ctx.notifier.step()
+    run(go())
+    assert (posts[-1]["tag"], posts[-1]["body"], posts[-1]["buttons"]) == (
+        chat["tag"], "Not sent: answers paused on hera", [])
+    left = get_item(ctx.db, chat["id"])
+    assert (left["state"], left["stream"]) == ("open", "blocking")          # John's switch holds: nothing was closed
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
+    assert [r["verdict"] for r in ha_answers(ctx)] == ["writes_disabled"]
 
 
 def test_the_line_of_each_refusal_from_h5_on_is_c7_3s():
