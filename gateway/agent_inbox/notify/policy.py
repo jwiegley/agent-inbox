@@ -26,8 +26,10 @@ absent while it is off: whatever was in the stream at that moment, with a row or
 never falls due, and whatever the time off left to be acted on is settled with it (`turn_on`). The iPhone it was
 last on with is `ha_on_device`, kept while it is off, by which a turning on tells the phone that has the cards
 already sent from one that never had them. The windows still open are `ha_windows`. `ha_summary_owed` is there
-while the mode `health_only` has held a summary back. And `ha_hosts_down` names the hosts the notifier has seen
-unreachable, which the catalog alone cannot tell from the hosts it has only just tried for the first time.
+while the mode `health_only` has held a summary back. `ha_hosts_down` names the hosts the notifier has seen
+unreachable, which the catalog alone cannot tell from the hosts it has only just tried for the first time. And
+`ha_cards_owed` names the tags of the standing cards that a drop of the queue left with no button that works, until
+the next turning on has dealt with them.
 
 An item that joins the summary is told from the others by its `notifications` row, whose `result` is `summarized`:
 the summary counts those of them that are still in the unread stream, each time its body is made. The summary's own
@@ -74,6 +76,10 @@ OWED_KEY = "ha_summary_owed"
 # reachable host's `since` is when it returned only for a host of this list: for any other it is when the host was
 # first tried, which is no return.
 HOSTS_DOWN_KEY = "ha_hosts_down"
+# meta: the tags of the cards that stand and were owed a card again when the queue was dropped (`drop_unposted`), a
+# sorted JSON list, absent while there is none: the next turning on queues each on the iPhone that has it, or ends
+# it on another, and forgets the list (`_queue_owed_cards`). A start without the keys leaves it for that turning on.
+CARDS_OWED_KEY = "ha_cards_owed"
 
 _BLOCKING_KINDS = ("poll", "yesno", "chat")  # C7.8: the kinds that notify for being blocking
 _HA_DOWN = "pipe:ha-down:"  # the one health notice that is never sent: Home Assistant cannot carry word of its failure
@@ -190,7 +196,7 @@ def turn_on(ctx: Context, now: float) -> None:
     - every row still `waiting` is `settled`, and every item now in the unread stream that has no row takes one
       that is `settled`: none of them falls due;
     - what the queue holds is dropped unposted, each row a `dropped` record (`drop_unposted`): nothing wanted before
-      the turning on is posted after it;
+      the turning on is posted after it, but what a card that stands is owed, below;
     - each row's `still_open` is brought up to its item's mark, so that a mark that turned meanwhile is no re-page;
     - a summary that was owed, and the windows, are forgotten;
     - each answer and each reply from a card whose outcome has not been dealt with is marked as sending no line
@@ -205,7 +211,14 @@ def turn_on(ctx: Context, now: float) -> None:
     them, every one of those rows is ended with no body sent, before the closes are stamped: its `result` is
     `cleared` and its `cleared_at` this moment, its item's `notified` with it, and every unused nonce is voided, so
     that nothing is withdrawn from, refreshed on or cleared from a phone that shows none of it. A store that has
-    never had the notifier on names no last iPhone, and no card stands in it."""
+    never had the notifier on names no last iPhone, and no card stands in it.
+
+    So the drop of the queue takes nothing from a card on the same iPhone that its item is still owed (round R of
+    the fix wave, R1; `drop_unposted`). A withdrawal that the queue held, of an item that closed before the time
+    off, is made again at the first step: the drop itself gives the close back to be taken, here or at a start
+    without the keys before this. And a card that the drop left with no button that works, for an item still in the
+    stream, is queued again (`_queue_owed_cards`): the one behind a re-page's row that had an attempt, or behind a
+    line that the queue held with the card that was to follow it."""
     db, iphone = ctx.db, ctx.cfg.ha.iphone
     if on_with(db, iphone):
         return
@@ -228,6 +241,7 @@ def turn_on(ctx: Context, now: float) -> None:
             for row in db.execute("SELECT tag FROM notifications WHERE result IN (?, ?)", _CARD_MAY_STAND).fetchall():
                 set_notified(db, row["tag"], None, now, ctx.tag_key, result="cleared", cleared_at=now)
             nonces.void_all(db)
+        _queue_owed_cards(ctx, now)  # after the rows of another iPhone are ended: none of them is `sent` by now
         unstamped = db.execute(
             "SELECT items.data FROM ha_arrivals JOIN items ON items.id = ha_arrivals.item_id "
             "WHERE items.stream IS NULL AND ha_arrivals.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM notifications "
@@ -243,11 +257,36 @@ def drop_unposted(db: sqlite3.Connection, now: float) -> None:
     the result `dropped` (`sender.drop_queue`; C7.7), and void the unused nonces under the tag of each first
     notification among them, an `item` row under whose tag no body was ever accepted: an attempt of it that was
     posted and never recorded as accepted may be on the phone, and no `notifications` row would lead a close to its
-    nonces (C7.5). The nonces of a card that stands are left to that card."""
+    nonces (C7.5).
+
+    Under a tag whose card stands, the drop keeps what the card is owed (round R of the fix wave, R1, the
+    coordinator's ruling), for the turning on to act on by the iPhone (`turn_on`).
+
+    A `replacement` or a `clear` dropped for an item that has closed, while its `notifications` row is still `sent`
+    or `replaced`, is a withdrawal that was never made, or never ended: the item's `closed_at` is set null again, so
+    that the first step of the notifier on that iPhone takes the close as it took it before, with its line and its
+    clear (`withdraw`). On another iPhone the turning on ends the row first and stamps the close itself. An item
+    that has not closed holds no `closed_at` to lose.
+
+    An `item` row dropped under a `sent` card whose buttons carry a nonce (`carries_nonce`) leaves that card with no
+    button that works where the row has had an attempt, a re-page's or a fresh card's, whose composed body voided
+    the standing card's nonces, or where no unused nonce is kept under the tag, a line's or a change's having voided
+    them (`Notifier.line_then_card`, `refresh_changed`). Its tag is kept in `meta.ha_cards_owed`. A row that has had
+    no attempt, over a card whose nonces are unused, is dropped as any other: that card works."""
+    owed = []
     for row in drop_queue(db, now):
         stands = notification(db, row["tag"])
-        if row["what"] == "item" and (stands is None or stands["count"] == 0):
-            nonces.void_tag(db, row["tag"])
+        if stands is None or stands["count"] == 0:
+            if row["what"] == "item":
+                nonces.void_tag(db, row["tag"])
+        elif row["what"] == "item":
+            if (stands["result"] == "sent" and carries_nonce(json.loads(stands["buttons"]))
+                    and (row["attempts"] or not _unused_under(db, row["tag"]))):
+                owed.append(row["tag"])
+        elif stands["result"] in _CARD_MAY_STAND:  # a replacement or a clear; the summary's row has no item
+            db.execute("UPDATE ha_arrivals SET closed_at = NULL WHERE item_id = ?", (stands["item_id"],))
+    if owed:
+        meta_set(db, CARDS_OWED_KEY, json.dumps(sorted({*_cards_owed(db), *owed})))
 
 
 def note_hosts_down(ctx: Context, now: float) -> None:
@@ -688,6 +727,35 @@ def _place(ctx: Context, item: dict, now: float, mode: str) -> str | None:
     if mode == "health_only" or concerned(ctx, item, now):
         return None
     return take_place(ctx.db, group_of(item["asker"]["session_id"], ctx.tag_key), now, mode=mode)
+
+
+def _queue_owed_cards(ctx: Context, now: float) -> None:
+    """In the turning on's transaction, after the queue is dropped (round R of the fix wave, R1): each card that
+    the drop, this one or a start's without the keys, left with no button that works (`meta.ha_cards_owed`,
+    `drop_unposted`) is queued again under its tag while its `notifications` row is `sent` and its item is in the
+    unread stream: `passive`, taking no place and opening no window, as a changed item's fresh notification is
+    (`refresh_changed`). The list is forgotten with it. On another iPhone every such row has been ended by now, and
+    none is queued."""
+    db, owed = ctx.db, _cards_owed(ctx.db)
+    if not owed:
+        return
+    db.execute("DELETE FROM meta WHERE key = ?", (CARDS_OWED_KEY,))
+    for tag in owed:
+        if db.execute("SELECT 1 FROM notifications JOIN items ON items.id = notifications.item_id "
+                      "WHERE notifications.tag = ? AND notifications.result = 'sent' "
+                      "AND items.stream IS NOT NULL", (tag,)).fetchone() is not None:
+            ctx.notifier.sender.enqueue(tag, "item", now, level="passive")
+
+
+def _cards_owed(db: sqlite3.Connection) -> list[str]:
+    """`meta.ha_cards_owed`: the tags of the standing cards owed a card again, sorted; none while it is absent."""
+    kept = meta_get(db, CARDS_OWED_KEY)
+    return [] if kept is None else json.loads(kept)
+
+
+def _unused_under(db: sqlite3.Connection, tag: str) -> bool:
+    """Whether an unused nonce is kept under `tag`."""
+    return db.execute("SELECT 1 FROM ha_nonces WHERE tag = ? AND state = 'unused'", (tag,)).fetchone() is not None
 
 
 def _hosts_down(db: sqlite3.Connection) -> list[str]:

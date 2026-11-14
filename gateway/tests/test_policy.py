@@ -18,7 +18,7 @@ from agent_inbox.clock import ts
 from agent_inbox.health import NOTIFIER_OFF, Notices
 from agent_inbox.lifecycle import close
 from agent_inbox.notify import policy
-from agent_inbox.notify.notifier import Notifier
+from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.notify.policy import (DEBOUNCE_S, HEALTH_ONLY_GAP_S, PLACES, PRESENCE_S, RETURN_S, SUMMARY_GAP_S,
                                        WINDOW_S, concerned, level_of, present, take_place)
 from agent_inbox.notify.webhook import NotAccepted
@@ -1458,6 +1458,104 @@ def test_on_the_same_iphone_the_standing_cards_stand_and_are_withdrawn_and_refre
     ha_step(ctx, 60)
     leave(ctx, stays["id"]); ha_step(ctx)                                   # and its later close is withdrawn as any is
     assert [(p["op"], p["tag"]) for p in posts[n + 3:]] == [("notify", stays["tag"]), ("clear", stays["tag"])]
+
+
+# Round R of the fix wave, R1: what the time off's drop of the queue took from a card that stands is made again on
+# the iPhone that has the card: the withdrawal of an item that closed before the time off, and the card of an item
+# still waiting whose buttons can no longer work. `keys_out` is the time off as the keys' leaving makes it, a start
+# with no configuration between the two (`settle_unconfigured`), where the other is the iPhone's own time off.
+
+def time_off(ctx, posts, keys_out, dt, owed=()):
+    """The notifier off as the last run ends; with `keys_out`, a start without the keys, which drops the queue
+    itself and keeps the tags `owed` a card; then `dt` seconds on, the gateway started again with posts accepted
+    (`restart`), and no step yet."""
+    policy.turn_off(ctx.db)
+    if keys_out:
+        settle_unconfigured(ctx, ctx.clock.now())
+        assert queue(ctx) == [] and json.loads(meta_get(ctx.db, "ha_cards_owed") or "[]") == sorted(owed)
+    ctx.clock.t += dt
+    restart(ctx, posts)
+
+
+@pytest.mark.parametrize("line_went", [False, True])
+@pytest.mark.parametrize("keys_out", [False, True])
+def test_on_the_same_iphone_a_withdrawal_that_the_time_off_dropped_is_made_again(tmp_path, keys_out, line_went):
+    ctx, posts = ha_ctx(tmp_path)
+    closes, stays = ha_burst(ctx, 2); ha_due(ctx)
+    accept = ctx.notifier.sender.post
+
+    async def refuse_the_clear(body):                                       # Home Assistant fails after the line
+        if json.loads(body)["op"] == "clear":
+            raise NotAccepted("connect")
+        await accept(body)
+
+    ctx.notifier.sender.post = refuse_the_clear if line_went else refuse
+    leave(ctx, closes["id"]); ha_step(ctx)                                  # answered in its pane: the line, the clear
+    n, stamped = len(posts), ctx.clock.now()
+    assert [row[:2] for row in queue(ctx)] == [("replacement", closes["tag"]), ("clear", closes["tag"])][line_went:]
+    assert closed_at(ctx, closes) == stamped                                # the close is dealt with, as far as it knows
+    assert notification(ctx.db, closes["tag"])["result"] == ("replaced" if line_went else "sent")
+    time_off(ctx, posts, keys_out, WEEK)
+    ha_step(ctx)                                                            # the first step withdraws it again
+    assert [(p["op"], p["tag"]) for p in posts[n:]] == [("notify", closes["tag"]), ("clear", closes["tag"])]
+    assert posts[n]["body"].startswith("Answered in the pane") and posts[n]["buttons"] == []
+    assert notification(ctx.db, closes["tag"])["result"] == "cleared" and closed_at(ctx, closes) == ctx.clock.now()
+    assert nonce_states(ctx, stays["tag"]) == {"unused": 3}                 # the other card stands as it was
+    ha_step(ctx, 30); ha_step(ctx, 3600)
+    assert len(posts) == n + 2 and queue(ctx) == []                         # once
+
+
+def test_on_another_iphone_what_the_time_off_dropped_is_not_made_again(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    closes, lined = ha_burst(ctx, 2); ha_due(ctx)
+    ctx.notifier.sender.post = refuse
+    leave(ctx, closes["id"]); ha_step(ctx)
+    with txn(ctx.db):
+        assert ctx.notifier.line_then_card(lined["tag"], "not_sent", ctx.clock.now()) is True
+    assert [row[0] for row in queue(ctx)] == ["replacement", "clear", "replacement", "item"]
+    new = enrol(ctx, 3, 4)                                                  # gateway.toml names another, with no word:
+    with txn(ctx.db):                                                       # the turning on's own drop of the queue
+        ctx.db.execute("UPDATE devices SET platform = 'ios' WHERE device_id = ?", (new,))
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=new))
+    ctx.clock.t += WEEK
+    restart(ctx, posts)
+    ha_step(ctx)
+    on = ctx.clock.now()
+    ha_step(ctx, 30); ha_step(ctx, 3600)
+    assert len(posts) == 2 and queue(ctx) == []                             # a phone that never had the cards
+    assert notification(ctx.db, lined["tag"])["result"] == "cleared" and meta_get(ctx.db, "ha_cards_owed") is None
+    row = notification(ctx.db, closes["tag"])
+    assert (row["result"], row["cleared_at"]) == ("cleared", on) and closed_at(ctx, closes) is not None   # nothing owed
+
+
+@pytest.mark.parametrize("keys_out", [False, True])
+def test_on_the_same_iphone_a_card_that_the_dropped_queue_left_with_no_button_that_works_is_posted_again(tmp_path,
+                                                                                                         keys_out):
+    ctx, posts = ha_ctx(tmp_path)
+    tried, untried, lined = ha_burst(ctx, 3); ha_due(ctx)
+    ha_step(ctx, 14400)
+    n = len(posts)
+    ctx.notifier.sender.post = refuse
+    mark_still_open(ctx, tried["id"]); ha_step(ctx)                         # a re-page, its one attempt refused: the
+    assert nonce_states(ctx, tried["tag"]) == {"void": 3, "unused": 3}      # standing card's nonces are void already
+    mark_still_open(ctx, untried["id"]); ha_step(ctx, 1)                    # one that waits behind it, never tried
+    assert nonce_states(ctx, untried["tag"]) == {"unused": 3}
+    with txn(ctx.db):                                                       # and a stale tap's line, its card behind it
+        assert ctx.notifier.line_then_card(lined["tag"], "not_sent", ctx.clock.now()) is True
+    assert queue(ctx) == [("item", tried["tag"], "active"), ("item", untried["tag"], "passive"),
+                          ("replacement", lined["tag"], None), ("item", lined["tag"], "passive")]
+    time_off(ctx, posts, keys_out, 3600, owed=[tried["tag"], lined["tag"]])
+    ha_step(ctx)
+    assert meta_get(ctx.db, "ha_cards_owed") is None                        # dealt with, and forgotten
+    again = posts[n:]
+    assert sorted(cards(again)) == sorted([(tried["tag"], "passive"), (lined["tag"], "passive")])
+    assert all(len(p["buttons"]) == 4 for p in again)                       # each the item's own card, not the line
+    assert nonce_states(ctx, tried["tag"]) == {"void": 6, "unused": 3}      # the attempt's are void, the new card's work
+    assert nonce_states(ctx, lined["tag"]) == {"void": 3, "unused": 3}
+    assert nonce_states(ctx, untried["tag"]) == {"unused": 3}               # its card's buttons work: nothing is sent
+    assert [notification(ctx.db, item["tag"])["result"] for item in (tried, untried, lined)] == ["sent"] * 3
+    ha_step(ctx, 30); ha_step(ctx, 3600)
+    assert len(posts) == n + 2 and queue(ctx) == []                         # once, and no re-page for the marks
 
 
 @pytest.mark.parametrize("revoked", [True, False])

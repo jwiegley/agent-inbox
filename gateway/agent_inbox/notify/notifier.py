@@ -416,7 +416,9 @@ def settle_unconfigured(ctx: Context, now: float) -> None:
     - an open `ha-refused` and an open `ha-limit` episode are settled, each notice left in the stream for John to
       read with the word or the number it had (`Notices.settle`), and their keys forgotten;
     - and what the queue holds is dropped unposted, each row a `dropped` record, the nonces of a first card among
-      them voided (`policy.drop_unposted`): nothing wanted before the keys went is posted when they return.
+      them voided (`policy.drop_unposted`): nothing wanted before the keys went is posted when they return, but
+      what a card that stands is owed, the withdrawal of an item that closed and working buttons for one that still
+      waits, which that drop leaves for the turning on to find on the iPhone that has the card (`policy.turn_on`).
 
     `ha-unsent` is left as it is: John reads it. Nothing is written where nothing of this is kept, as at every later
     such start."""
