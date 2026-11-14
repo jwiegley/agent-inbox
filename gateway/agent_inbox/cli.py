@@ -298,10 +298,12 @@ def _wait_for_device(db: sqlite3.Connection, ticket: PairTicket) -> tuple[str, s
          (("device",), {"metavar": "DEVICE", "help": "the device's id"}))
 def revoke(args: argparse.Namespace, cfg: Config) -> int:
     """Revoke DEVICE as the terminal (C3.6, design §13.8): print `revoked <id>` and return 0, or say that there is no
-    such device and return 1."""
+    such device and return 1. Where gateway.toml holds the notifier's configuration, the revocation is told which
+    device is its iPhone, whose nonces and queue go with it (C7.7)."""
     db = open_store(cfg.store_path, cfg.env)
     try:
-        device = revoke_device(db, args.device, "terminal", time.time())
+        device = revoke_device(db, args.device, "terminal", time.time(),
+                               ha_iphone=None if cfg.ha is None else cfg.ha.iphone)
     except GatewayError as err:
         if err.code != "not_found":  # the terminal revokes any device, so nothing else can refuse it
             raise

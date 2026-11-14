@@ -1,5 +1,6 @@
-"""Home Assistant's calls (design §12.7 H0 to H6, §12.9, §14.2; contracts C7.3, C7.5, C7.7): the answer intake,
-`POST /v1/ha/answer`, by which a tap of a notification's button reaches hera.
+"""Home Assistant's calls (design §12.7 H0 to H6, §12.9, §14.1, §14.2; contracts C7.3, C7.4, C7.5, C7.7): the answer
+intake, `POST /v1/ha/answer`, by which a tap of a notification's button reaches hera, and `POST /v1/ha/report`, by
+which the package's script says that a notification did not go (`_report`, at the module's end).
 
 Home Assistant holds no key of the app's, so the intake is authenticated by what its call carries and where it
 comes from, and its checks run in C7.3's order, the first failure its refusal:
@@ -20,10 +21,10 @@ comes from, and its checks run in C7.3's order, the first failure its refusal:
 - then the checks of the nonce's kind and its acceptance (`KINDS`): `answer`, an option of a poll or a yes/no;
   `reply`, John's text for the item's chat; `read`, Mark read; and `done`, Done for now.
 
-Every refusal carries `notified` beside its error: false before H5, where nothing was consumed and nothing is sent;
-true from H5 on, where the nonce is spent whatever follows and the gateway itself queues the refusal's line under
-the tag (`refusal_line`, `Notifier.send_line`), so that the answer automation adds none. A second delivery of a tap,
-`nonce_used`, is refused in silence: its first use said what there was to say.
+Every refusal of the intake carries `notified` beside its error: false before H5, where nothing was consumed and
+nothing is sent; true from H5 on, where the nonce is spent whatever follows and the gateway itself queues the
+refusal's line under the tag (`refusal_line`, `Notifier.send_line`), so that the answer automation adds none. A
+second delivery of a tap, `nonce_used`, is refused in silence: its first use said what there was to say.
 
 A refusal for the secret, the host or the user raises `ha-refused` (`Notifier.refused`, C7.4), and one for the
 secret or the host counts toward the breaker (`Switches.note_ha_refusal`, C7.7). A call with a wrong secret is
@@ -46,6 +47,12 @@ which a notification can give neither, and the iPhone's rate last. Accepted, it 
 `ha` with no device, its `message_id` the `answer_id`, `sending` at once, and a task of this module's (`_carry`)
 hands it to the chat's route, R2's submit or the direct route, as the applier of an app's message does once its hold
 has fallen due (`chats._apply_message`). A reply closes nothing either, and voids no nonce.
+
+A report (`_report`, C7.4) takes the intake's first checks, H0 to H2, and then its own body's shape; its refusals
+carry no `notified` and count nothing toward the breaker. It is read by its kind, the relay's limit, a failed notify
+or a call the script refused, raises `ha-limit` or `ha-down` or turns a notification `failed`, and is one `ha-report`
+record. Its detail is Home Assistant's text: it is logged and kept by nothing but its length and SHA-256, save the
+names of the script's own fields.
 """
 import asyncio
 import copy
@@ -64,14 +71,14 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.executors.discussion import SENDING_LINE, delivery, ha_event, turn_key
-from agent_inbox.ids import new_uuid
+from agent_inbox.ids import TAG, new_uuid
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.notify import nonces
 from agent_inbox.notify.policy import NO_LINE
 from agent_inbox.receipts import HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
-from agent_inbox.store import get_item, put_item, put_message, txn
+from agent_inbox.store import get_item, notification, put_item, put_message, set_notified, txn
 from agent_inbox.vocab import GatewayError
 
 SECRET_HEADER = "X-Agent-Inbox-Secret"  # C7.3: the header that carries Home Assistant's secret
@@ -84,6 +91,14 @@ _USER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")  # C7.6's form of a Home Assistant
 _KEYS = ("v", "action", "reply_text", "action_data", "user_id", "source_device_id", "source_device_name")
 _TEXT_OR_NULL = ("reply_text", "user_id", "source_device_id", "source_device_name")
 _PAUSED = ("writes_disabled", "breaker_tripped", "router_drift")  # C7.3: writes paused, each a 503
+
+REPORT_KINDS = ("rate_limited", "notify_failed", "invalid_call")  # C7.4: what the package's script reports
+DETAIL_MAX = 300  # C7.4: the characters a report's `detail` holds at most
+_RATE_LIMIT = "rate limit"  # C7.4: what a `rate_limited` report's detail holds, in any case, when it names the limit
+_REFUSED = "refused: "  # C7.4: what the detail of an `invalid_call` report begins with, before its names
+# C7.4: the names of the fields that the script refuses a call for, as its detail spells them, joined by `, `.
+_FIELDS = frozenset({"call", "v", "tag", "keys", "op", "title", "body", "level", "group", "url", "action_data",
+                     "buttons", "button 1", "button 2", "button 3", "button 4"})
 
 # By a nonce's kind (C7.5), the checks of a tap of its button and the tap's acceptance (C7.3), once H6 has passed:
 # given the context, the item as H6 read it, the consumed nonce's row and `{"via", "reply_text", "user_id"}`, the
@@ -114,7 +129,10 @@ def routes(ctx: Context) -> list[web.RouteDef]:
     async def answer(request: web.Request) -> web.Response:
         return await _answer(ctx, request)
 
-    return [web.post("/v1/ha/answer", answer)]
+    async def report(request: web.Request) -> web.Response:
+        return await _report(ctx, request)
+
+    return [web.post("/v1/ha/answer", answer), web.post("/v1/ha/report", report)]
 
 
 def refusal_line(err: GatewayError) -> tuple[str, dict] | None:
@@ -518,3 +536,80 @@ KINDS["answer"] = _answer_option
 KINDS["reply"] = _reply
 KINDS["read"] = _read
 KINDS["done"] = _done
+
+
+# A report (C7.4).
+
+async def _report(ctx: Context, request: web.Request) -> web.Response:
+    """`POST /v1/ha/report`: the script's word that a notification did not go, and the 200 `{"ok": true}` of one
+    taken. Its checks are the intake's first ones, in its order (C7.3): H0, the middleware's; H1, the secret; H2, the
+    source; then the body's shape (`_report_body`). A refusal carries no `notified`, a report having no tap that a
+    line could answer; one for the secret or the source raises `ha-refused` as the intake's does, and counts nothing
+    toward the breaker (C7.7). The iPhone is not looked at: a report is taken while it is not active too.
+
+    How each kind is read (CC-60), in one transaction with the report's record: `rate_limited` whose detail names
+    the rate limit, holding `rate limit` in any case, is `ha-limit` (`Notifier.limited`); any other `rate_limited`,
+    under which the package reports every warning of the companion app's notify module, and `notify_failed` are a
+    failed notify, `ha-down` for the 600 s from it (`Sender.note_failed_report`); and `invalid_call` raises nothing:
+    the notification of its tag, where the tag is one's, turns `failed` (C7.5). A tag is a notification's once a
+    body was accepted under it: the row of an item that only joined the summary, under whose tag nothing was sent,
+    stays `summarized`, or the summary would lose count of it. Each report taken is one `ha-report` record, with its
+    kind and its tag and no word of its detail, and one or more log lines (`_log_report`). The event streams are
+    told, since a notice or an item may have changed."""
+    now = ctx.clock.now()
+    check_secret(ctx, request, now, strikes=False)
+    check_source(ctx, request, now, strikes=False)
+    kind, detail, tag = _report_body(request)
+    _log_report(kind, detail, tag)
+    db = ctx.db
+    with txn(db):
+        if kind == "invalid_call":
+            stands = None if tag is None else notification(db, tag)
+            if stands is not None and stands["count"] > 0:
+                set_notified(db, tag, stands["item_id"], now, ctx.tag_key, result="failed")
+        elif kind == "rate_limited" and _RATE_LIMIT in detail.casefold():
+            ctx.notifier.limited(now)
+        else:
+            ctx.notifier.sender.note_failed_report(now)
+        append_audit(db, audit_body("ha-report", now, device_id=None, kind=kind, tag=tag), now)
+    ctx.bus.notify()
+    return json_response({"ok": True})
+
+
+def _report_body(request: web.Request) -> tuple[str, str, str | None]:
+    """C7.4's body, as its kind, its detail and its tag: a JSON object whose `v` is the integer 1, whose `kind` is
+    one of the three, whose `detail` is text of at most 300 characters and whose `tag` is a tag or null; anything
+    else is `malformed`. A missing `tag` reads as null and a key it does not know is ignored (C0.2)."""
+    body = json_body(request)
+    v, kind, detail, tag = body.get("v"), body.get("kind"), body.get("detail"), body.get("tag")
+    if not (type(v) is int and v == 1  # `true` is no 1
+            and isinstance(kind, str) and kind in REPORT_KINDS
+            and isinstance(detail, str) and len(detail) <= DETAIL_MAX
+            and (tag is None or (isinstance(tag, str) and TAG.fullmatch(tag) is not None))):
+        raise GatewayError("malformed")
+    return kind, detail, tag
+
+
+def _log_report(kind: str, detail: str, tag: str | None) -> None:
+    """What the log keeps of a report taken (C7.4, §12.9). An `invalid_call` whose detail is `refused: ` followed by
+    names of the script's own fields (`_FIELDS`) joined by `, ` is one `ha.invalid_call` line for each name, with the
+    report's tag and `field` the name, its space made `_` (`title`, `button_2`). A detail in any other form, one
+    with a name that is not the script's among them, is one such line with the detail by its length and SHA-256
+    alone; and a report of another kind is one `ha.report` line with its kind, its tag and its detail so. The detail
+    is given to the log as bytes, which it never prints: a word with a code's form, `timeout`, would go as it stands
+    (`logrule.safe_value`)."""
+    if kind != "invalid_call":
+        log_event("ha.report", kind=kind, tag=tag, detail=_unread(detail))
+        return
+    names = detail.removeprefix(_REFUSED).split(", ") if detail.startswith(_REFUSED) else []
+    if names and all(name in _FIELDS for name in names):
+        for name in names:
+            log_event("ha.invalid_call", tag=tag, field=name.replace(" ", "_"))
+    else:
+        log_event("ha.invalid_call", tag=tag, detail=_unread(detail))
+
+
+def _unread(detail: str) -> bytes:
+    """`detail` as the log takes a text it must not print: its UTF-8 bytes, a lone surrogate, which JSON's escapes
+    can carry, kept as it came."""
+    return detail.encode("utf-8", "surrogatepass")

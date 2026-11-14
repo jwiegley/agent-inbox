@@ -59,6 +59,7 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.routerstore import winner_of
 from agent_inbox.readers.scanstate import Receipt, StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
+from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.routercopy import NO_COPY
 from agent_inbox.shape import escapes
 from agent_inbox.shape.pages import shape_pipe
@@ -670,7 +671,8 @@ class Health:
     def _unsigned_answers(self, snap: Snapshot, now: float) -> None:
         """An `answer-unsigned` notice for each router row whose reply names the app (§12.9, SEC-8) and that no answer
         of the app's accounts for: `app:<device>:<path>:<answer_id>` that no answer of that device and id signs for
-        that row (`_judged`); any `app:ha:` reply, since slice 1 consumes no nonce of Home Assistant's; and an `app:`
+        that row (`_judged`); `app:ha:<via>:<answer_id>`, an answer from a notification, where the store holds no
+        answer of the pseudo device `ha` and that id to that row's question (C7.7; `_from_cards`); and an `app:`
         reply of neither form. Each row is checked once for each reply, the rows the engine has read at this tick, and
         the pairs checked are kept in `meta.unsigned_checked` (CHECKED_KEY), each with the notice it raised in one
         transaction, so that a restart raises nothing twice (the coordinator's ruling on Task 36, in 40c); a pair is
@@ -739,7 +741,8 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
             now: float) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
     """Of `keys`, the router rows' `(row, reply)` pairs, each with the option the router keyed for its row
     (`RouterRow.choice`, from `submissions`) or None, those whose `app:<device>:<path>:<answer_id>` reply an answer of
-    the app's signs, and those that are judged again later; every other is unsigned.
+    the app's signs, with those whose `app:ha:<via>:<answer_id>` reply is an answer from a notification that the
+    store holds (`_from_cards`, C7.7), and those that are judged again later; every other is unsigned.
 
     An answer signs (the coordinator's ruling on Task 36, in 40c, and the residual round's on F6's extras): an `answer`
     record of that device and id, or for a reply by the path `text` the Reply's `reply` record and by the path `chat`
@@ -765,10 +768,16 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     A pair that none of these refuses is judged again later, and not signed yet, while its row has keyed no option, as
     while R1 is at work, or once it failed before it keyed one, or while its answer's newest call of R1 has no outcome
     recorded, or no call was made: what keys the row, and the call's `replayed`, may yet refuse it."""
-    named = {key: who for key in keys if (who := winner_of(key[1]))["by"] == "app"}
+    whose = {key: winner_of(key[1]) for key in keys}
+    named = {key: who for key, who in whose.items() if who["by"] == "app"}
+    cards = {key: who["answer_id"] for key, who in whose.items() if who["by"] == "ha"}
+    if not named and not cards:
+        return set(), set()
+    steps = _qna_ids(db, now - ROUTER_WINDOW_S)
+    signed, unjudged = _from_cards(db, cards, steps), set()
     answers = {key: (who["device_id"], who["answer_id"]) for key, who in named.items()}
     if not answers:
-        return set(), set()
+        return signed, unjudged
     ids = json.dumps(sorted({answer_id for _, answer_id in answers.values()}))
     accepted: dict[tuple[str, str, str], list[tuple[int, object]]] = {}  # by device, id and the record's op
     for row in db.execute("SELECT seq, op, device_id, COALESCE(answer_id, message_id) AS answer_id, body FROM audit "
@@ -801,8 +810,6 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     chosen = {(row["device_id"], row["answer_id"], row["op"]): row["choice"] for row in db.execute(
         "SELECT device_id, answer_id, op, json_extract(payload, '$.choice') AS choice FROM answers "
         "WHERE op IN ('answer', 'reply', 'chat') AND answer_id IN (SELECT value FROM json_each(?))", (ids,))}
-    steps = _qna_ids(db, now - ROUTER_WINDOW_S)
-    signed, unjudged = set(), set()
     for key, answer in answers.items():
         targets = {"qna:" + key[0], steps.get(key[0])}
         op = _SIGNED_BY[named[key]["path"]]
@@ -817,6 +824,25 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
         else:
             signed.add(key)
     return signed, unjudged
+
+
+def _from_cards(db: sqlite3.Connection, cards: dict[tuple[str, str], str],
+                steps: dict[str, str]) -> set[tuple[str, str]]:
+    """Of `cards`, the router rows' `(row, reply)` pairs whose reply is `app:ha:<via>:<answer_id>`, each with that
+    `answer_id`, those that are the gateway's own (C7.7): the store holds the answer (`ha`, `<answer_id>`), op
+    `answer`, which the intake keeps for each tap of an answer button that it accepted and for nothing else
+    (`api.ha`), and that answer's target is the row's item, `qna:<row>`, or the form's item that showed the row as
+    its current step (`steps`, `_qna_ids`), as an app's answer is judged, so that a reply copied onto another row is
+    signed by nothing. An answer from a notification has no hold and no device's signature, so nothing of the audit
+    is read for it, and none waits to be judged again: the gateway makes the `answer_id` and binds it in `answers`
+    before it calls R1, which alone writes the reply."""
+    if not cards:
+        return set()
+    held = {row["answer_id"]: row["target"] for row in db.execute(
+        "SELECT answer_id, target FROM answers WHERE device_id = ? AND op = 'answer' "
+        "AND answer_id IN (SELECT value FROM json_each(?))", (HA_DEVICE, json.dumps(sorted(set(cards.values())))))}
+    return {key for key, answer_id in cards.items()
+            if answer_id in held and held[answer_id] in ("qna:" + key[0], steps.get(key[0]))}
 
 
 # The measurements (§16.1, "Measurement from the first day").

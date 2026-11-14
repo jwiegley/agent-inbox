@@ -12,9 +12,12 @@ not end well is queued as its line (`policy`); the queue is pumped (`sender`); a
 brought up to date. While it is off a step forgets that it was on, does that upkeep, and nothing else: nothing is
 noted, composed, queued or posted, and no nonce is issued.
 
-The episodes are `ha-down`'s, the sender's (C7.9), and `ha-refused`'s (C7.4), which is the notifier's own: the
-intake tells it of each call refused for the secret, the host or the user (`refused`), and the upkeep ends the
-episode once a day has passed without one.
+The episodes are `ha-down`'s, the sender's (C7.9), and two of the notifier's own (C7.4). `ha-refused`'s: the intake
+tells it of each call refused for the secret, the host or the user (`refused`), and the upkeep ends the episode once
+a day has passed without one. And `ha-limit`'s: a report that names the relay's rate limit opens it (`limited`), one
+episode a UTC day, and the upkeep ends it at midnight UTC. While the notifier is off the upkeep also ends Home
+Assistant's outage, so that unaccepted posts hold `ha-down` open no longer (C7.7): nothing is down while nothing is
+sent.
 
 The sender's `compose` is the notifier's: a row of the queue becomes a body, and its buttons take their nonces, at
 each attempt and never before (C7.5, C7.9), each new body voiding the nonces of the one before it under its tag.
@@ -37,7 +40,7 @@ from agent_inbox.model import summary_tag
 from agent_inbox.notify import nonces, policy, webhook
 from agent_inbox.notify.compose import (_goes_as_it_stands, compose_clear, compose_item, compose_replacement,
                                         replacement_text)
-from agent_inbox.notify.sender import LIMIT, Composed, Sender
+from agent_inbox.notify.sender import LIMIT, OUTAGE_KEY, Composed, Sender, _utc_day
 from agent_inbox.pairing import roster
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import meta_get, meta_set, txn
@@ -55,6 +58,10 @@ _REFUSED = "ha-refused"  # C11.8: the check whose episode is a run of calls refu
 # its refusals failed, a word of `vocab.HA_REFUSED_WORDS`>}`; absent while none is open.
 REFUSED_KEY = "ha_refused"
 REFUSED_ENDS_S = 86400.0  # C7.4: the episode ends once this long has passed without such a refusal
+_LIMIT = "ha-limit"  # C11.8: the check whose episode is a UTC day in which a report named the relay's rate limit
+# meta: the `ha-limit` episode of a UTC day (C7.4), `{"day": "<the UTC date>", "n": <the day's count when its first
+# such report came>}`, kept from that report until the day has ended; absent otherwise.
+LIMITED_KEY = "ha_limited"
 
 
 class Notifier:
@@ -86,12 +93,14 @@ class Notifier:
     async def step(self, now: float | None = None) -> None:
         """One step at `now`, the clock's time unless given (see the module's docstring). The upkeep of the notices'
         episodes runs in every step, on or off, and last: `ha-down`'s, so that a failed-notify report opens it and
-        its 600 s end it while the iPhone is not active too, and `ha-refused`'s, whose day runs out likewise
-        (C7.4)."""
+        its 600 s end it while the iPhone is not active too, and `ha-refused`'s and `ha-limit`'s, whose day runs
+        out likewise (C7.4). A step that is off first ends Home Assistant's outage (`_forget_outage`), so that the
+        upkeep clears an `ha-down` that only unaccepted posts held open (C7.7)."""
         now = self.ctx.clock.now() if now is None else now
         db = self.ctx.db
         if not self.on():
             policy.turn_off(db)
+            self._forget_outage()
             self._upkeep(now)
             return
         policy.turn_on(db, now)
@@ -166,6 +175,23 @@ class Notifier:
             meta_set(db, REFUSED_KEY, json.dumps({"at": now, "word": word}))
             Notices(self.ctx).open(_REFUSED, now, what=word)
 
+    def limited(self, now: float) -> None:
+        """A report that names the relay's rate limit came at `now` (C7.4's `ha-limit`). The first of a UTC day
+        opens the day's episode, `pipe:ha-limit:<n>`, its ask's `{n}` the bodies accepted that day until then
+        (`Sender.sent_today`), and the day and that number are kept (`meta.ha_limited`); an episode still open from
+        a day before, where no step has run since its midnight, is ended first (`_end_limit`). A later one that day
+        changes nothing: the number stays the one John first read, and a notice he has read is not raised again. It
+        changes nothing in what is sent either, since the mode follows the gateway's own count (C7.8). It is called
+        whether the notifier is on or not, a report being taken while the iPhone is revoked too."""
+        db, day = self.ctx.db, _utc_day(now)
+        with txn(db):
+            self._end_limit(now)
+            if meta_get(db, LIMITED_KEY) is not None:
+                return
+            n = self.sender.sent_today(now)
+            meta_set(db, LIMITED_KEY, json.dumps({"day": day, "n": n}))
+            Notices(self.ctx).open(_LIMIT, now, n=n)
+
     def at_start(self, now: float) -> None:
         """What a start does with the queue it finds: the sender's (`Sender.at_start`, C7.9)."""
         self.sender.at_start(now)
@@ -181,10 +207,38 @@ class Notifier:
                 "sent_today": self.sender.sent_today(now), "limit": LIMIT, "mode": self.sender.mode(now)}
 
     def _upkeep(self, now: float) -> None:
-        """The episodes of the notifier's notices brought up to `now`: `ha-down`'s (`Sender.check_down`) and
-        `ha-refused`'s (`_end_refused`)."""
+        """The episodes of the notifier's notices brought up to `now`: `ha-down`'s (`Sender.check_down`),
+        `ha-refused`'s (`_end_refused`) and `ha-limit`'s (`_end_limit`)."""
         self.sender.check_down(now)
         self._end_refused(now)
+        self._end_limit(now)
+
+    def _forget_outage(self) -> None:
+        """The notifier is off (C7.7; rulings-2c.md, 13): what the sender keeps of Home Assistant's outage
+        (`meta.ha_outage`) is forgotten, whatever went unaccepted before, since nothing is down while nothing is
+        sent. `Sender.outage` is false from then and `ha-down` is held open by nothing but a failed-notify report
+        inside its 600 s, so that the upkeep clears its notice at this step, or at the report's end; and a later
+        turning on starts clean, with no outage open and none just ended. Nothing is written while nothing is kept,
+        and `ha-unsent` is left as it is: John reads it."""
+        db = self.ctx.db
+        if meta_get(db, OUTAGE_KEY) is not None:
+            with txn(db):
+                db.execute("DELETE FROM meta WHERE key = ?", (OUTAGE_KEY,))
+
+    def _end_limit(self, now: float) -> None:
+        """The `ha-limit` episode ends at midnight UTC, when the relay's count begins again (C7.4): in the first
+        step at or past it, on or off, its notice is settled, not cleared (`Notices.settle`), with the number it was
+        raised with, so that it stays in the stream until John reads it, and the day is forgotten, so that the next
+        such report opens a new episode. Nothing is written while no day is kept or the kept day is still on."""
+        db = self.ctx.db
+        kept = meta_get(db, LIMITED_KEY)
+        if kept is None or json.loads(kept)["day"] == _utc_day(now):
+            return
+        notices = Notices(self.ctx)
+        with txn(db):
+            if _LIMIT in notices.open_checks():
+                notices.settle(_LIMIT, now, n=json.loads(kept)["n"])
+            db.execute("DELETE FROM meta WHERE key = ?", (LIMITED_KEY,))
 
     def _end_refused(self, now: float) -> None:
         """The `ha-refused` episode ends once 86,400 s have passed since its latest refusal (C7.4): its notice is
