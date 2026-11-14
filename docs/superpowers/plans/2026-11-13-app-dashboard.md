@@ -2133,7 +2133,7 @@ These extend the slice-1 and phase 2A appendices, which stay as they are. Each m
 | `{name} · {host} · {harness}` | `member(name:host:harness:)` | C11.10 |
 | `{decision} {HH:MM}Z · {q_id} {letter} · by John`, `… · by steward default`, `… · by a worker`, `… · by {who}`; without a q-id, no ` · {q_id} {letter}`; without a letter, the q-id alone | `decision(_:at:qId:letter:by:who:)` | C11.10 (the last form is this plan's) |
 | `{HH:MM}Z`, a steward's and a topic's UTC time | `hmZ(_:)` | C11.0 |
-| `{word}, {title}, on {host}, {reason}, {role}, {age} ago`, each missing part left out, then `. {last line}` and `. as of {time}` | `fleetRowSpoken(word:title:host:reason:role:age:after:)` | §15, as slice 1's `rowSpoken` |
+| `{word}, {title}, on {host}, {reason}, {role}, {age} ago`, each missing part left out, then `. {last line}`, `. as of {time}` for a last line that its own read greys (once, when the row's reads the same), and `. as of {time}` for the row | `fleetRowSpoken(word:title:host:reason:role:age:after:)` | §15, as slice 1's `rowSpoken` |
 | `{name}, +{topic}, {word}, {reason}. {line}`, each missing part left out, then `. as of {time}` while the row is grey | `conductorRowSpoken(name:topic:word:reason:line:asOf:)`, `asOf` `nil` when left out | §15 |
 | `+{channel}. {line}`, then `. as of {time}` while the row is grey | `topicRowSpoken(name:line:asOf:)`, `asOf` `nil` when left out | §15 |
 | `Sessions`, the palette's section | `sessions` | §11's ⌘K row, "any session" (this plan's) |

@@ -5,12 +5,14 @@ import SwiftUI
 // made it (`FleetRow`, `ConductorRow`, `TopicRow`) and decides nothing: every text is the gateway's as it stands or a
 // `Lines` member (C11.0). Each is one accessibility element that reads the presentation's label, at least 44 pt tall, and
 // a button wherever a tap opens something. What is grey is in the secondary colour and also reads `as of {time}`, so that
-// no colour says it alone.
+// no colour says it alone: a row's values under them all, and a session's last line, where it is grey by its own read,
+// directly under it.
 
 /// A session's row (`fleet-session-{id}`): its word, none for a status this build does not know, its title, its role's
 /// mark and its age at the trailing edge, on one line while they fit and one under the other at the text sizes where they
-/// do not; under them the gateway's reason, then what the session does or last said, then `as of {time}` while the row
-/// is grey. A tap opens the session's detail (`open`).
+/// do not; under them the gateway's reason, then what the session does or last said, with that line's own `as of {time}`
+/// under it while its read greys it (`FleetRow.lastAsOf`), then `as of {time}` while the row is grey. A tap opens the
+/// session's detail (`open`).
 struct FleetSessionRowView: View {
     let row: FleetRow
     /// Whether the host stands beside the title: under Needs you, whose sessions are of every host; a host's own section
@@ -38,6 +40,9 @@ struct FleetSessionRowView: View {
                 Text(verbatim: last)
                     .font(.footnote)
                     .foregroundStyle(row.lastGrey ? Theme.secondary : .primary)
+            }
+            if let asOf = row.lastAsOf {
+                FleetAsOf(asOf)
             }
             if let asOf = row.asOf {
                 FleetAsOf(asOf)

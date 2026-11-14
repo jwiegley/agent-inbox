@@ -1533,9 +1533,9 @@ public enum Lines {
     }
 
     /// A session's row as VoiceOver reads it (§15), as `rowSpoken` reads an item's: `{word}, {title}, on {host}, {reason},
-    /// {role}, {age}`, a part the row lacks left out, then each of `after`, the row's last line and its `as of {time}`, after
-    /// `. `, as in `Needs you, ares-pipeline, on hera, 1 waiting on you, 11 minutes ago. said 14:08 "…"`. `age` is
-    /// `Ages.spoken`.
+    /// {role}, {age}`, a part the row lacks left out, then each of `after`, the row's last line, that line's own
+    /// `as of {time}` while its read greys it, and the row's `as of {time}`, after `. `, as in `Needs you, ares-pipeline,
+    /// on hera, 1 waiting on you, 11 minutes ago. said 14:08 "…"`. `age` is `Ages.spoken`.
     public static func fleetRowSpoken(
         word: String?, title: String, host: String, reason: String, role: String?, age: String?, after: [String]
     ) -> String {

@@ -192,6 +192,45 @@ import AgentInboxFixtures
         #expect(!row(4, read: doing, readAt: nil).lastGrey && !row(0, read: said, readAt: nil).lastGrey)
     }
 
+    /// F13 part 1 and M19 of the whole-branch review: a last line that is grey says since when, in words and aloud, and
+    /// not by its colour alone (§15). A said line reads `as of {time}` from the read its `said` comes from, under the
+    /// line and before the row's own; once, when the row's reads the same.
+    @Test func aGreyLastLineReadsItsOwnAsOf() {
+        // The said line alone is grey, by its own read: the row is fresh and has no `as of`.
+        let said = SessionRead(id: FleetIDs.ares, said: "Done.", saidAt: nil, doing: nil, asOf: t("2026-11-07T22:17:04.000Z"))
+        let alone = row(0, read: said, readAt: fleet.at)
+        #expect(alone.lastGrey && !alone.grey && alone.asOf == nil && alone.lastAsOf == "as of 14:17")
+        #expect(alone.accessibilityLabel == #"Needs you, ares-pipeline, on hera, 1 waiting on you, 11 minutes ago. said "Done.". as of 14:17"#)
+        // A said line that is not grey reads none.
+        let fresh = row(0, read: said, readAt: t("2026-11-07T22:20:04.000Z"))
+        #expect(!fresh.lastGrey && fresh.lastAsOf == nil && fresh.accessibilityLabel.hasSuffix(#"said "Done.""#))
+        // The row grey too: both, the line's first; and once when they read the same, as clio's do in C3.7's example.
+        let far = SessionRead(id: FleetIDs.clio, said: "Translated chapter 3.", saidAt: nil, doing: nil, asOf: t("2026-11-07T20:10:00.000Z"))
+        let both = row(5, read: far, readAt: fleet.at)
+        #expect(both.lastAsOf == "as of 12:10" && both.asOf == "as of 12:13")
+        #expect(both.accessibilityLabel.hasSuffix(#"said "Translated chapter 3.". as of 12:10. as of 12:13"#))
+        let same = SessionRead(id: FleetIDs.clio, said: "Translated chapter 3.", saidAt: nil, doing: nil, asOf: t("2026-11-07T20:13:02.000Z"))
+        #expect(row(5, read: same, readAt: fleet.at).lastAsOf == nil && row(5, read: same, readAt: fleet.at).asOf == "as of 12:13")
+        #expect(row(5, read: same, readAt: fleet.at).accessibilityLabel.hasSuffix(#"said "Translated chapter 3.". as of 12:13"#))
+        // Grey with the old snapshot: the said line's own read, then the row's listing.
+        let old = row(0, read: said, readAt: t("2026-11-07T22:20:04.000Z"), clock: clock(ran: 91))
+        #expect(old.lastGrey && old.lastAsOf == "as of 14:17" && old.asOf == "as of 14:20")
+        // A line held 90 s behind the snapshot (F3): a said line still reads its own read's time, and one whose read gives
+        // none, like a doing line, the time of the on-screen read that served it.
+        let past = t("2026-11-07T22:18:34.000Z")
+        #expect(row(0, read: said, readAt: past).lastAsOf == "as of 14:17")
+        let undated = SessionRead(id: FleetIDs.ares, said: "Done.", saidAt: nil, doing: nil, asOf: nil)
+        #expect(row(0, read: undated, readAt: past).lastAsOf == "as of 14:18" && row(0, read: undated, readAt: fleet.at).lastAsOf == nil)
+        #expect(row(0, read: undated, readAt: fleet.at, clock: clock(ran: 91)).lastAsOf == nil)
+        let doing = SessionRead(id: FleetIDs.andoria, said: nil, saidAt: nil, doing: "watcher armed", asOf: nil)
+        let held = row(4, read: doing, readAt: past)
+        #expect(held.lastGrey && !held.grey && held.lastAsOf == "as of 14:18" && held.accessibilityLabel.hasSuffix("doing: watcher armed. as of 14:18"))
+        // A doing line grey only as its row is has the row's `as of` and none of its own.
+        let listed = row(5, read: doing, readAt: fleet.at)
+        #expect(listed.lastGrey && listed.lastAsOf == nil && listed.asOf == "as of 12:13")
+        #expect(row(4, read: doing, readAt: fleet.at).lastAsOf == nil && row(0).lastAsOf == nil)
+    }
+
     /// A session whose host the snapshot does not list is judged by a remote's period, 60 s.
     @Test func aSessionWithoutItsHostIsJudgedByARemotesPeriod() {
         func unlisted(asOf: String) -> FleetRow {

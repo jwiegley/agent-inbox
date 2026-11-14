@@ -122,6 +122,11 @@ public struct FleetRow: Equatable, Sendable, Identifiable {
     /// `last` is grey: a doing line as the row is, a said line by the read that served it, and either once that read is
     /// more than 90 s behind the snapshot.
     public let lastGrey: Bool
+    /// `as of {time}` for `last` while it is grey: a said line's from the read its `said` comes from, and a line whose
+    /// on-screen read is more than 90 s behind the snapshot from that read's `at` when it has no other. `nil` while
+    /// `last` is not grey, for a doing line that is grey only as its row is, when no time is known, and when the row's
+    /// own `asOf` reads the same, which then says it once.
+    public let lastAsOf: String?
     /// Since the session's last activity, `11m`; `nil` when the listing gives none.
     public let age: String?
     /// `as of {time}` while the row is grey; `nil` when its host has never been listed.
@@ -147,12 +152,15 @@ public struct FleetRow: Equatable, Sendable, Identifiable {
         let roleMark = session.role.flatMap(Lines.roleMark)
         let idle = session.lastActivityAt.map(clock.seconds(since:))
         let last = lastLine(read, readAt: readAt, rowGrey: listing.grey, clock: clock, timeZone: timeZone)
+        let ownAsOf = last.asOf.map { Lines.asOf(Lines.hm($0.date, timeZone)) }
+        let lastAsOf = ownAsOf == listing.asOf ? nil : ownAsOf
         return FleetRow(
             id: session.id, word: word, title: title, host: session.host, reason: session.reason.text, roleMark: roleMark,
-            last: last.text, lastGrey: last.grey, age: idle.map(Ages.short(seconds:)), asOf: listing.asOf, grey: listing.grey,
+            last: last.text, lastGrey: last.grey, lastAsOf: lastAsOf, age: idle.map(Ages.short(seconds:)), asOf: listing.asOf,
+            grey: listing.grey,
             accessibilityLabel: Lines.fleetRowSpoken(
                 word: word, title: title, host: session.host, reason: session.reason.text, role: roleMark,
-                age: idle.map(Ages.spoken(seconds:)), after: [last.text, listing.asOf].compactMap { $0 }))
+                age: idle.map(Ages.spoken(seconds:)), after: [last.text, lastAsOf, listing.asOf].compactMap { $0 }))
     }
 
     /// C3.7's rule for a row's last line: `doing: {doing}` while the read names what the session does, else its said line,
@@ -163,16 +171,25 @@ public struct FleetRow: Equatable, Sendable, Identifiable {
     /// it is more than 90 s behind the snapshot (`FleetGrey.heldIsGrey`): the model keeps a row's lines while the asks
     /// for them fail and after the row has left the rows asked for, and such a line is not what the session does or
     /// said now. When the read's `at` is not known, nothing is judged by it.
+    ///
+    /// `asOf` is what a grey line is as of, so that no colour says it alone (§15): a said line's is the read's own
+    /// `as_of`, when its `said` was read, and where the read gives none, the on-screen read's `at` while that is what
+    /// greys it; a doing line's is the on-screen read's `at` while that greys it, and none while it is grey only as its
+    /// row is, whose own `as of` then stands under it.
     private static func lastLine(
         _ read: SessionRead?, readAt: WireTime?, rowGrey: Bool, clock: FleetClock, timeZone: TimeZone
-    ) -> (text: String?, grey: Bool) {
+    ) -> (text: String?, grey: Bool, asOf: WireTime?) {
         let held = readAt.map { FleetGrey.heldIsGrey(readAt: $0, at: clock.at) } ?? false
         if let doing = read?.doing {
-            return (Lines.doing(doing), rowGrey || held)
+            return (Lines.doing(doing), rowGrey || held, held ? readAt : nil)
         }
-        guard let read, let said = read.said else { return (nil, false) }
+        guard let read, let said = read.said else { return (nil, false, nil) }
         let readOld = readAt.map { FleetGrey.readIsGrey(asOf: read.asOf, at: $0) } ?? false
-        return (Lines.said(said, at: read.saidAt.map { Lines.hm($0.date, timeZone) }), clock.old || readOld || held)
+        let grey = clock.old || readOld || held
+        return (
+            Lines.said(said, at: read.saidAt.map { Lines.hm($0.date, timeZone) }), grey,
+            grey ? read.asOf ?? (held ? readAt : nil) : nil
+        )
     }
 }
 
