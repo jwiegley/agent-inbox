@@ -6,25 +6,32 @@ LEDGER.md, whose Items and Questions tables are read (section 11); DECISIONS.md,
 topic to topic (section 11); steward-state.json, of whose keys the gateway reads `text_version`, `closed`,
 `topic_since` and `paused`, the stamp of a pause (section 11, C8.5 and its S4); TOPIC.md, whose heading names the
 channel, with the text under its `## Purpose` and the rows of its `## Members` table (section 3); the question line a
-turn ends with (section 9); and the receipt a steward prints once it has applied an answer, or S2's line for an answer
-to a question already closed (section 10, C8.5). DIGEST.md is read by no scan: `read_digest` reads it, bounded, when
-it is asked for (C3.7, C8.5).
+turn ends with (section 9); the receipt a steward prints once it has applied an answer, or S2's line for an answer
+to a question already closed (section 10, C8.5); and the question records under `questions/`, one `<q-id>.json` for
+each question a steward that has read S1 carries to John (section 9, C8.11), which `readers.questionrecords` validates
+and parses. DIGEST.md is read by no scan: `read_digest` reads it, bounded, when it is asked for (C3.7, C8.5).
 
 What a steward wrote is kept as written; whoever serves it sanitizes it first (§12.2 item 2). Reading never withdraws
 anything (§4.8): a LEDGER.md that is missing, cannot be read or is out of its template's form (`parse_ledger`) is no
-ledger, never an empty one, and every other file that is missing or cannot be read reads as empty."""
+ledger, never an empty one, and every other file that is missing or cannot be read reads as empty. A question record
+that is missing or malformed is no record, and no last good one stands in for it (C8.11)."""
 import codecs
 import json
 import os
 import re
 import stat
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from agent_inbox import ids
 from agent_inbox.clock import carried, zoned_seconds
+from agent_inbox.logrule import log_event
+
+if TYPE_CHECKING:  # the records' module reads this one, so it is imported here only for the annotations
+    from agent_inbox.readers.questionrecords import Record
 
 # A steward's stamp, `date -u +%Y%m%dT%H%M%SZ`, which the director's scanner also takes with six digits of fraction.
 _STAMP = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})(?:\.([0-9]{6}))?Z")
@@ -429,11 +436,15 @@ class StewardFiles:
     state: StewardState  # text_ok False when the steward's own text has no version line of 1 or more
     purpose: str | None = None  # TOPIC.md's purpose as written, kept while the topic is closed; None when it has none
     members: tuple[Member, ...] = ()  # TOPIC.md's Members rows as written, kept while the topic is closed
+    # the valid question records of the current topic, open and closed, by q-id in their files' name order (C8.11)
+    records: dict[str, Record] = field(default_factory=dict)
 
 
 _NO_TOPIC: tuple[None, None, tuple[Member, ...]] = (None, None, ())  # a TOPIC.md that is missing or cannot be read
 _UNREAD = object()  # what StewardReader._read gives for a file it could not read, decode or parse
 _Stamps = dict[Path, tuple[tuple[int, int], Any]]  # each file's stamp and the parse it gave
+_RECORD_SUFFIX = ".json"  # a question record's name is its q-id and this
+_NOT_REGULAR = -1  # in a stamp, the size of a record's path that holds no regular file: no file's own
 
 
 def _read_regular(path: Path, known: tuple[int, int] | None,
@@ -494,9 +505,10 @@ def read_digest(steward_dir: Path) -> Digest | None:
 class StewardReader:
     """The stewards under `conductor_dir`, each a directory named `*-steward`, read by `scan`. A file is read again only
     when its stamp, `(st_mtime_ns, st_size)`, moves; a file that could not be read, decoded or parsed records no stamp,
-    so the next scan reads it again. A scan reads, never waits, and keeps the stamps it finds in a dict of its own,
-    which becomes the cache once it ends, so that scans that overlap, as from an executor's threads, each leave a cache
-    of their own reads whole."""
+    so the next scan reads it again, but for a question record, whose failure is what its stamp keeps, so that a
+    malformed record is read and logged once for each stamp (`_record`). A scan reads, never waits, and keeps the
+    stamps it finds in a dict of its own, which becomes the cache once it ends, so that scans that overlap, as from an
+    executor's threads, each leave a cache of their own reads whole."""
 
     def __init__(self, conductor_dir: Path) -> None:
         self._dir = conductor_dir
@@ -552,7 +564,8 @@ class StewardReader:
         read through its link, has no `Text version:` line of 1 or more, since that steward reads a text without S2 and
         S3, while its `text_version` stays as steward-state.json gives it; a CLAUDE.md that cannot be read leaves the
         state to decide. DECISIONS.md is kept from topic to topic while q-ids start again at 1, so the lines stamped
-        before `topic_since` are another topic's and are left out."""
+        before `topic_since` are another topic's and are left out, as the question records opened before it are
+        (`_records`)."""
         status_mtime, status = self._read(path / "STATUS", parse_status, kept)
         _, topic = self._read(path / "TOPIC.md", parse_topic, kept)
         _, ledger = self._read(path / "LEDGER.md", parse_ledger, kept)
@@ -570,4 +583,61 @@ class StewardReader:
         channel, purpose, members = _NO_TOPIC if topic is _UNREAD else topic
         return StewardFiles(path.name, path, None if state.closed else channel,
                             None if status is _UNREAD else status, status_mtime,
-                            None if ledger is _UNREAD else ledger, decisions, state, purpose, members)
+                            None if ledger is _UNREAD else ledger, decisions, state, purpose, members,
+                            self._records(path, kept, state.topic_since))
+
+    def _records(self, path: Path, kept: _Stamps, topic_since: float | None) -> dict[str, Record]:
+        """The valid question records of the current topic of the steward at `path`, open and closed, by q-id (C8.11),
+        read into `kept`. Of `questions/` the names that are a q-id and `.json` are read, in name order and
+        MAX_FILES of them at most; every other name is passed over, the temporary ones among them, and a directory
+        that is missing or cannot be listed holds none. A record is the current topic's only while `topic_since` is a
+        time and its `opened` is at or after it, as a line of DECISIONS.md is (C8.5): q-ids start again at 1 with each
+        topic. A file that is malformed, or another topic's, is no record."""
+        from agent_inbox.readers.questionrecords import MAX_FILES, Record  # its module reads this one: it comes in here
+        try:
+            names = os.listdir(path / "questions")
+        except OSError:
+            return {}
+        names = sorted(name for name in names if name.endswith(_RECORD_SUFFIX)
+                       and ids.QID.fullmatch(name.removesuffix(_RECORD_SUFFIX)))
+        found = {}
+        for name in names[:MAX_FILES]:
+            q_id = name.removesuffix(_RECORD_SUFFIX)
+            record = self._record(path / "questions" / name, path.name, q_id, kept)
+            if isinstance(record, Record) and topic_since is not None and record.opened >= topic_since:
+                found[q_id] = record
+        return found
+
+    def _record(self, path: Path, steward: str, q_id: str, kept: _Stamps) -> Record | str | None:
+        """The question record at `path`, the file of question `q_id` in the directory of the steward `steward`: its
+        Record, or the name of its first failure (`questionrecords.failure`), or None for a file that is gone or that
+        could not be opened and read, which records no stamp and is read again by the next scan. Either of the first
+        two stands while the file's stamp has not moved, and is kept for that stamp in `kept`, this scan's. A file
+        whose stamp is new and that fails is logged once, `steward.record_malformed`, by the steward, the q-id that
+        its name gives and the failure's name, one of a fixed list: nothing the file says is logged (C8.11). A path
+        that holds no regular file, a directory or a FIFO, fails as `file`, as a file of more than MAX_BYTES bytes
+        does; its stamp is its mtime with _NOT_REGULAR for a size."""
+        from agent_inbox.readers.questionrecords import MAX_BYTES, failure, parse  # its module reads this one
+        known = self._cache.get(path)
+        try:
+            stamp, data = _read_regular(path, known[0] if known else None, most=MAX_BYTES)
+        except OSError:
+            try:
+                info = os.stat(path)
+            except OSError:
+                return None
+            if stat.S_ISREG(info.st_mode):  # a regular file that could not be opened or read, or one just put there
+                return None
+            stamp, data = (info.st_mtime_ns, _NOT_REGULAR), None
+            if known is None or known[0] != stamp:
+                known = (stamp, "file")
+                log_event("steward.record_malformed", steward=steward, q=q_id, field="file")
+        if data is None:
+            kept[path] = known
+            return known[1]
+        title = "conductor-" + steward  # the steward's session title, which its records name (C8.11)
+        failed = failure(data, q_id, title)
+        if failed is not None:
+            log_event("steward.record_malformed", steward=steward, q=q_id, field=failed)
+        kept[path] = (stamp, failed or parse(data, q_id, title, stamp[0] / 1_000_000_000))
+        return kept[path][1]

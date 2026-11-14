@@ -1100,3 +1100,13 @@ def example_fleet(tmp_path: Path) -> SimpleNamespace:
     run(ctx.fleet.mail.refresh_channels())
     at("22:20:05")
     return SimpleNamespace(ctx=ctx, deck=deck, mail=mail)
+
+
+def record_file(steward_dir: Path, record: dict, *, age_s: float = 0, now: float = CTX_NOW) -> Path:
+    """A steward's question record (C8.11) written as its steward would leave it: `questions/<q>.json` under
+    `steward_dir`, `json.dumps(record)`, its mtime set to `now - age_s` with `os.utime`, never waited for. The path."""
+    path = steward_dir / "questions" / f"{record['q']}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    os.utime(path, (now - age_s, now - age_s))
+    return path
