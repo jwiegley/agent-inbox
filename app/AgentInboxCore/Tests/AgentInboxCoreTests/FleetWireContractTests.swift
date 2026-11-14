@@ -36,6 +36,30 @@ import AgentInboxFixtures
         #expect(f.topics?[0].lastPostAt == time("2026-11-06T17:02:44.000Z"))     // no date of the fixture is after its `at`
     }
 
+    /// G-M22 (2) and M27 of the dashboard's reviews: the fleet of every word holds rows the gateway can serve. A Conductor
+    /// with no session has its name as `title` and the gateway's own name as `host` (the gateway's `_conductor`); a
+    /// steward's session reads Paused only with its Conductor's `paused_since` (C3.8 row 5), which names no session while
+    /// `conductor status` has conductors off; a Stale session has its stall notice among its open items (C3.8 row 6); and
+    /// no session was active after its host's last listing, in this fleet or in C3.7's example.
+    @Test func theFleetOfEveryWordIsOneTheGatewayServes() throws {
+        let w = try WireCoding.decoder.decode(FleetResponse.self, from: Fixtures.data("fleet-every-word"))
+        let quiet = try #require(w.conductors.first)
+        #expect(quiet.name == "quiet-steward" && quiet.sessionId == nil && quiet.chatId == nil && !quiet.running)
+        #expect(quiet.title == "quiet-steward" && quiet.host == "hera")
+        let paused = try #require(w.sessions?.first { $0.status == .paused })
+        #expect(paused.role == .steward && paused.conductor == quiet.name && paused.reason.text == "paused since 21:00Z")
+        #expect(quiet.steward?.pausedSince == time("2026-11-07T21:00:00.000Z") && quiet.steward?.status != nil && quiet.steward?.stale == false)
+        let stale = try #require(w.sessions?.first { $0.status == .stale })
+        #expect(stale.reason.code == "no_progress" && stale.openItems.count == 1 && stale.openItems[0].hasPrefix("page:"))
+        #expect(stale.openItems.allSatisfy { Ids.isItemId($0) })
+        for fleet in [w, try full] {
+            for session in fleet.sessions ?? [] {
+                let listed = try #require(session.asOf), active = try #require(session.lastActivityAt)
+                #expect(active.millis <= listed.millis, "\(session.title ?? session.id)")
+            }
+        }
+    }
+
     /// C3.7 "An older gateway": the four keys read nil, which differs from [].
     @Test func anOlderGatewaysFleetReadsNilNotEmpty() throws {
         let old = try decode(FleetResponse.self, #"{"fleet_rev": 4, "at": "2026-11-07T22:20:00.000Z", "conductors": [{"name": "director", "role": "director", "session_id": "0d1e2c3f-1793990000", "title": "director", "host": "hera", "topic": null, "text_version": null, "answers_enabled": false, "running": true, "chat_id": null}]}"#)

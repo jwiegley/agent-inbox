@@ -35,7 +35,7 @@
      "positron": false, "role": null, "conductor": null,
      "status": "stale", "reason": {"code": "no_progress", "text": "no pane progress since 13:40"},
      "as_of": "2026-11-07T22:20:01.000Z", "last_activity_at": "2026-11-07T22:14:00.000Z",
-     "open_items": [], "chat_id": null},
+     "open_items": ["page:e0000005e0000005e0000005e0000005"], "chat_id": null},
     {"id": "e0000006-1794100000", "host": "hera", "title": "w-working", "tool": "claude", "group": "my-sessions",
      "positron": false, "role": null, "conductor": null,
      "status": "working", "reason": {"code": "background_agent", "text": "background agent running"},
@@ -69,13 +69,15 @@
     {"id": "e000000c-1794100000", "host": "clio", "title": "w-far", "tool": "claude", "group": "my-sessions",
      "positron": false, "role": null, "conductor": null,
      "status": "unreachable", "reason": {"code": "host_unreachable", "text": "clio unreachable since 12:14"},
-     "as_of": "2026-11-07T20:13:02.000Z", "last_activity_at": "2026-11-07T22:07:00.000Z",
+     "as_of": "2026-11-07T20:13:02.000Z", "last_activity_at": "2026-11-07T20:07:00.000Z",
      "open_items": [], "chat_id": null}
   ],
   "conductors": [
-    {"name": "quiet-steward", "role": "steward", "session_id": null, "title": null, "host": null, "topic": "quiet",
-     "text_version": null, "text_ok": null, "answers_enabled": false, "running": false, "chat_id": null,
-     "steward": {"status": null, "stale": false, "paused_since": null, "open_questions": [], "purpose": null}}
+    {"name": "quiet-steward", "role": "steward", "session_id": null, "title": "quiet-steward", "host": "hera",
+     "topic": "quiet", "text_version": null, "text_ok": null, "answers_enabled": false, "running": false, "chat_id": null,
+     "steward": {"status": {"at": "2026-11-07T22:10:00.000Z", "tick": 15, "open": 0, "active": 0, "waiting_john": 0,
+                            "last_post_at": "2026-11-07T20:40:00.000Z", "doorbell": "ok"},
+                 "stale": false, "paused_since": "2026-11-07T21:00:00.000Z", "open_questions": [], "purpose": null}}
   ],
   "topics": []
 }
