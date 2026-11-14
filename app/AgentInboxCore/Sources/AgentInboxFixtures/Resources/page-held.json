@@ -7,7 +7,7 @@
   "since": "2026-11-07T22:19:05.000Z",
   "ask": "Continue withheld: the composer or a live menu holds input; answer or recover it in the session.",
   "context": null,
-  "context_format": "pane",
+  "context_format": null,
   "options": [],
   "escapes": {"reply": null, "chat": {"enabled": true, "via": "conductor", "reason": null}, "more": null, "drop": null},
   "blocking": {"value": false, "how": null, "blocks": null},

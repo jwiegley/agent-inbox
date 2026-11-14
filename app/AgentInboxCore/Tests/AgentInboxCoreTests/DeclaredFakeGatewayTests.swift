@@ -101,7 +101,10 @@ import AgentInboxFixtures
         #expect(menu.timeSensitive == TimeSensitive(value: true, how: "declared") && menu.risk.rule == "declared-risky")
         #expect(chat.kind == .chat && chat.shape == "declared" && chat.stream == .blocking)
         #expect(chat.blocking == Blocking(value: true, how: "declared", blocks: nil))
-        #expect(!declaredItem(DeclaredIDs.held).hasUnknownValues)   // `native.kind` `held` is read past
+        let held = declaredItem(DeclaredIDs.held)
+        #expect(!held.hasUnknownValues)   // `native.kind` `held` is read past
+        // A notice with no context has no format for one, as hera's `shape_page` serves it (M7).
+        #expect(held.context == nil && held.contextFormat == nil)
         let (_, c, _) = setup()
         let synced = try await sync(c)
         #expect(synced.counts.unread == 5 && synced.counts.blocking == 3 && synced.counts.rest == 2 && synced.counts.badge == 3)
