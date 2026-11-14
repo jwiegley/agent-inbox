@@ -309,6 +309,13 @@ def test_a_new_question_with_another_ask_keeps_its_own_since(tmp_path):
 
 # Rule 3: the question gone, in the gateway's own view.
 
+# Amended for phase 2A's Task 6 (CC-9): the fixture's prose question at andoria-08/glm-5.2, whose session the scanner
+# names, is now that session's chat, so the question pages of rule 3 and rule 8 are a permission dialog there, which
+# the router did not verify: a `page:` item still.
+DIALOG_RAW = {**RAW, "questions": [q if q["where"] != "andoria-08/glm-5.2" else
+                                   {**q, "question": "Bash command\n\n  ls build\n\nDo you want to proceed?"}
+                                   for q in RAW["questions"]]}
+
 @pytest.mark.parametrize("timestamp,errors,state", [
     ("2026-11-07T14:21:00", [], "resolved_elsewhere"),
     ("2026-11-07T14:21:00", [{"where": "andoria-08/list", "error": "ssh: timed out"}], "open"),  # the host not clean
@@ -316,9 +323,10 @@ def test_a_new_question_with_another_ask_keeps_its_own_since(tmp_path):
 ])
 def test_a_question_page_is_gone_only_from_a_clean_pass_begun_after_it(tmp_path, timestamp, errors, state):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([], changed=True))
+    engine = Engine(ctx, snap([], raw=DIALOG_RAW, changed=True))
     run(engine.tick())
     (page,) = [i for i in open_items(ctx.db) if i["native"]["location"] == "andoria-08/glm-5.2"]
+    assert page["id"].startswith("page:")
     later = {**RAW, "timestamp": timestamp, "completed_at": "2026-11-07T14:21:30", "errors": RAW["errors"] + errors,
              "questions": [q for q in RAW["questions"] if q["where"] != "andoria-08/glm-5.2"]}
     engine.sources = snap([], raw=later, now=T0 + 90)
@@ -945,9 +953,9 @@ def test_a_card_being_sent_is_not_gone_from_a_clean_pass(tmp_path):
     run(engine.tick())
     assert get_item(ctx.db, "qna:2b3b5c56de32")["state"] == "sending"
 
-def read_then_due(ctx, item_id, at):
-    """The stored item marked read at `at`, its return due at once."""
-    read, _ = mark_read(get_item(ctx.db, item_id), at, TZ, noise=False)
+def read_then_due(ctx, item_id, at, reach=None):
+    """The stored item marked read at `at` with `reach` (`lifecycle.close`'s), its return due at once."""
+    read, _ = mark_read(get_item(ctx.db, item_id), at, TZ, noise=False, reach=reach)
     put_item(ctx.db, read, at, ctx.tag_key)
     set_return_at(ctx.db, item_id, at)
 
@@ -969,12 +977,13 @@ def test_a_marked_read_steward_question_comes_back_only_while_its_files_hold_it_
                                               (None, "marked_read", True)])
 def test_a_marked_read_page_comes_back_only_while_the_latest_pass_lists_it(tmp_path, listed, state, due):
     ctx = make_ctx(tmp_path)
-    engine = Engine(ctx, snap([], changed=True))
+    engine = Engine(ctx, snap([], raw=DIALOG_RAW, changed=True))  # amended for Task 6: a page of a dialog
     run(engine.tick())
     (page,) = [i for i in open_items(ctx.db) if i["native"]["location"] == "andoria-08/glm-5.2"]
+    assert page["id"].startswith("page:")
     read_then_due(ctx, page["id"], T0 + 5)
     later = {**RAW, **LATER, "questions": [q for q in RAW["questions"] if q["where"] != "andoria-08/glm-5.2"]}
-    engine.sources = snap([], raw=RAW if listed else later, changed=False, now=T0 + 10)
+    engine.sources = snap([], raw=DIALOG_RAW if listed else later, changed=False, now=T0 + 10)
     if listed is None:
         engine.sources.state = None  # no pass read yet: nothing is known of it
     run(engine.tick())
@@ -996,6 +1005,42 @@ def test_a_marked_read_missed_menu_comes_back_only_while_its_session_waits_in_it
     run(engine.tick())
     assert (get_item(ctx.db, f"menu:{ARES}")["state"], due_returns(ctx.db, T0 + 200)) == (
         state, [f"menu:{ARES}"] if due else [])
+
+# The review of Task 3, I1: Mark read gives an item a closed item's escapes, its session's chat unheld; back by the
+# return, a missed menu, which no tick re-shapes, has its own again, and a card never offers that chat while open.
+
+LISTED = {"listed": True, "bound": False}
+
+def test_a_missed_menu_back_by_its_return_has_reply_and_chat_present_and_disabled(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, menu_sources(T0))
+    for now in (T0, T0 + 180):
+        engine.sources = menu_sources(now)
+        run(engine.tick())
+    shaped = get_item(ctx.db, f"menu:{ARES}")["escapes"]
+    off = {"enabled": False, "via": None, "reason": "Needs the pane for now"}
+    assert (shaped["reply"], shaped["chat"]) == (off, off)
+    read_then_due(ctx, f"menu:{ARES}", T0 + 190, reach=LISTED)
+    assert get_item(ctx.db, f"menu:{ARES}")["escapes"]["chat"]["via"] == "conductor"
+    for now in (T0 + 200, T0 + 205):
+        engine.sources = menu_sources(now)
+        run(engine.tick())
+        menu = get_item(ctx.db, f"menu:{ARES}")
+        assert (menu["state"], menu["marks"]["returned"], menu["escapes"]) == ("open", True, shaped)
+
+def test_a_card_back_by_its_return_never_offers_its_sessions_chat_and_is_shaped_again(tmp_path):
+    ctx, engine = settle(tmp_path)
+    shaped = get_item(ctx.db, "qna:2b3b5c56de32")["escapes"]
+    read_then_due(ctx, "qna:2b3b5c56de32", T0 + 5, reach=LISTED)
+    assert get_item(ctx.db, "qna:2b3b5c56de32")["escapes"]["chat"]["via"] == "conductor"
+    seen = []
+    for now in (T0 + 10, T0 + 15):
+        engine.sources = snap([ROW], changed=False, now=now)
+        run(engine.tick())
+        card = get_item(ctx.db, "qna:2b3b5c56de32")
+        assert card["state"] == "open" and card["escapes"]["chat"]["via"] != "conductor"
+        seen.append(card["escapes"])
+    assert seen[-1] == shaped
 
 # The review of Task 30c: a page stored before `native.kind` takes, as the store opens at version 3, the kind that
 # version 2 read it as, so no tick stops on one; and an open item whose kind cannot be read all the same is passed over
@@ -1107,3 +1152,274 @@ def test_a_request_from_the_pane_while_johns_turn_still_waits_unsent_closes_the_
 
 def test_a_re_read_of_the_discussion_store_that_fails_closes_nothing(tmp_path):
     assert raced(tmp_path, [], None, "native:r9") == ("open", ["question", "discussions"])
+
+
+# Rule 3 for a prose question's chat (phase 2A, Task 6; CC-9): the chat leaves as `Answered in the pane` when a clean
+# pass begun after its question finds no question at its location and no send of the gateway's to its session is in
+# flight.
+
+from unittest.mock import ANY
+from agent_inbox.executors import conductor
+from agent_inbox.store import txn
+
+PROSE_SESSION = "de0e0002-1794100000"  # the fixture fleet's dev-prose
+PROSE_CHAT = f"chat:{PROSE_SESSION}"
+DEV_PROSE = parse_session({**json.loads((FIX / "catalog_list.json").read_text())[0], "id": PROSE_SESSION,
+                           "title": "dev-prose", "substate": "idle-at-empty-prompt"}, "hera", None)
+PROSE_PAGE = {"where": "local/dev-prose", "status": "waiting",
+              "question": "How would you weigh append speed against durability here, and why?"}
+
+def prose_snap(questions, timestamp, now, errors=()):
+    raw = {**RAW, "timestamp": timestamp, "completed_at": timestamp[:-2] + "50", "questions": questions,
+           "stalled_sessions": [], "steward_alerts": [], "errors": list(errors), "actions": [],
+           "session_ids": {"local/dev-prose": PROSE_SESSION}}
+    return FakeSources(now=now, router_rows=[], stewards={}, sessions={PROSE_SESSION: DEV_PROSE},
+                       hosts={"hera": HostState(True, 0.0, now)},
+                       state=StateView(int(now), parse_pass(raw, TZ), {}, {}), state_changed=True)
+
+def prose_chat_then(tmp_path, later, send=None, monkeypatch=None):
+    """A prose question's chat registered from a pass at T0, then a tick of `later`; with `send`, a send of the
+    gateway's to the session in that state first, one that this process still awaits while it is `sending`, so that no
+    cut-off settle takes it. The chat as it then stands."""
+    ctx = make_ctx(tmp_path)
+    if send == "sending":
+        attempt = conductor._Send(PROSE_SESSION, PROSE_CHAT, "message", None, None, None, None)
+        monkeypatch.setitem(conductor._FLIGHTS, "s-1", conductor._Flight(attempt))
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    assert get_item(ctx.db, PROSE_CHAT)["state"] == "open"
+    if send is not None:
+        with txn(ctx.db):
+            ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, state, created_at) "
+                           "VALUES ('s-1', ?, ?, 'message', 'Append speed most.', ?, ?)",
+                           (PROSE_SESSION, PROSE_CHAT, send, T0 + 1))
+    engine.sources = later
+    run(engine.tick())
+    return get_item(ctx.db, PROSE_CHAT)
+
+def test_a_prose_chat_leaves_as_answered_in_the_pane_on_a_clean_pass(tmp_path):
+    # pass 2 reads local/dev-prose cleanly with no question, no send in flight
+    chat = prose_chat_then(tmp_path, prose_snap([], "2026-11-07T14:21:00", T0 + 90))
+    assert (chat["state"], chat["stream"]) == ("resolved_elsewhere", None)
+    assert chat["reason"] == {"code": "answered_in_pane", "text": "Answered in the pane", "at": ANY}
+    assert chat["escapes"]["chat"] == {"enabled": True, "via": "conductor", "reason": None}
+
+@pytest.mark.parametrize("send", ["sending", "sent"])
+def test_a_prose_chat_stays_while_a_send_to_its_session_is_sent(tmp_path, monkeypatch, send):
+    chat = prose_chat_then(tmp_path, prose_snap([], "2026-11-07T14:21:00", T0 + 90), send, monkeypatch)
+    assert (chat["state"], chat["stream"]) == ("open", "rest")
+
+def test_a_send_replied_before_the_question_holds_no_prose_chat(tmp_path):
+    # A send's row that reads `replied` holds nothing by itself: only `sending` and `sent` do (CC-9). What keeps the
+    # chat once the session has replied to John is the reply's own write into the chat, which ends rule 3's hold (the
+    # test below). Renamed in fix round 1 of Task 6's review, which found that this test, as
+    # test_a_prose_chat_leaves_once_its_sessions_send_is_replied, read as asserting the chat's close after the reply.
+    chat = prose_chat_then(tmp_path, prose_snap([], "2026-11-07T14:21:00", T0 + 90), "replied")
+    assert chat["reason"]["code"] == "answered_in_pane"
+
+
+def johns_answer_replied(ctx, engine, reply, now, op="message"):
+    """John's answer to the prose question, sent by the direct route as `op`, and its `reply` matched by a tick at
+    `now` that reads no new pass."""
+    from tests.helpers import fake_runner
+    ctx.run = fake_runner({"transcript": {"outcome": "completed", "content": reply}}, [])
+    baseline = {"identity": {"session": PROSE_SESSION, "tool": "claude"}, "state": {"cursor": 1}}
+    with txn(ctx.db):
+        ctx.db.execute("INSERT INTO conductor_sends (send_id, session_id, chat_id, op, prompt, baseline, sent_at, "
+                       "state, created_at) VALUES ('s-1', ?, ?, ?, 'Durability first.', ?, ?, 'sent', ?)",
+                       (PROSE_SESSION, PROSE_CHAT, op, json.dumps(baseline), now - 20, now - 20))
+    engine.sources = prose_snap([], "2026-11-07T14:19:40", now)
+    engine.sources.state_changed = False
+    run(engine.tick())
+
+
+def test_a_prose_chat_stays_once_its_session_replies_to_johns_answer(tmp_path):
+    # Rule 3 holds while the question is the chat's newest agent message: after the session's reply to John's answer
+    # a clean pass that finds no question at its location is no evidence that the question was answered in the pane.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    johns_answer_replied(ctx, engine, "Durability first, then: the synchronous path stays.", T0 + 30)
+    replied = get_item(ctx.db, PROSE_CHAT)
+    assert (replied["since"], replied["native"]["kind"]) == (ts(T0 + 30), None)
+    engine.sources = prose_snap([], "2026-11-07T14:21:00", T0 + 90)  # begun after the reply, clean, no question
+    run(engine.tick())
+    chat = get_item(ctx.db, PROSE_CHAT)
+    assert (chat["state"], chat["stream"], chat["reason"]) == ("open", "rest", None)
+
+
+def test_a_reply_that_asks_again_leaves_as_answered_in_the_pane_once_its_question_is_gone(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    johns_answer_replied(ctx, engine, "Durability first, then. Shall I make the synchronous path the default?", T0 + 30)
+    asked = {**PROSE_PAGE, "question": "Durability first, then. Shall I make the synchronous path the\ndefault?"}
+    engine.sources = prose_snap([asked], "2026-11-07T14:21:00", T0 + 90)  # the scanner pages the reply's question
+    run(engine.tick())
+    chat = get_item(ctx.db, PROSE_CHAT)
+    assert (chat["state"], chat["native"]["kind"], chat["since"]) == ("open", "question", ts(T0 + 30))
+    engine.sources = prose_snap([], "2026-11-07T14:22:00", T0 + 150)  # answered in the pane
+    run(engine.tick())
+    assert get_item(ctx.db, PROSE_CHAT)["reason"] == {"code": "answered_in_pane", "text": "Answered in the pane",
+                                                      "at": ANY}
+
+
+@pytest.mark.parametrize("pane_answer", [True, False])
+def test_a_new_question_that_repeats_an_answered_ask_is_a_new_message(tmp_path, pane_answer):
+    # N1 of Task 6's re-review: a session that asks a short question again, "Shall I proceed?" after each step, asks
+    # anew. Only the reply the direct route has just matched, not yet paged, is the page that asks again; an older ask,
+    # answered in the pane (the chat closed) or still the chat's question (the chat open), is not that page.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    johns_answer_replied(ctx, engine, "The first step is done. Shall I proceed?", T0 + 30)
+    asked = {**PROSE_PAGE, "question": "The first step is done. Shall I proceed?"}
+    engine.sources = prose_snap([asked], "2026-11-07T14:21:00", T0 + 90)  # the reply, paged: still one message
+    run(engine.tick())
+    if pane_answer:
+        engine.sources = prose_snap([], "2026-11-07T14:22:00", T0 + 150)  # John answers in the pane
+        run(engine.tick())
+        assert get_item(ctx.db, PROSE_CHAT)["reason"]["code"] == "answered_in_pane"
+    new = {**PROSE_PAGE, "question": "The second step is done as well, and its tests pass.\n\nShall I proceed?"}
+    for at in ("2026-11-07T14:24:00", "2026-11-07T14:25:00"):  # paged twice: one message
+        engine.sources = prose_snap([new], at, T0 + 270 if at.endswith("24:00") else T0 + 330)
+        run(engine.tick())
+    chat = get_item(ctx.db, PROSE_CHAT)
+    assert (chat["state"], chat["stream"], chat["reason"], chat["chat"]["turn"], chat["native"]["kind"]) == (
+        "open", "rest", None, "john", "question")
+    texts = [json.loads(row["data"])["text"] for row in ctx.db.execute(
+        "SELECT data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' ORDER BY at, seq",
+        (PROSE_CHAT,))]
+    assert texts == [PROSE_PAGE["question"], "The first step is done. Shall I proceed?", new["question"]]
+    assert chat["since"] == ts(T0 + 270)
+
+def agent_texts(ctx):
+    return [json.loads(row["data"])["text"] for row in ctx.db.execute(
+        "SELECT data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'agent' ORDER BY at, seq",
+        (PROSE_CHAT,))]
+
+@pytest.mark.parametrize("clean_pass", [True, False])
+def test_a_new_question_after_an_unpaged_reply_that_repeats_its_ask_is_a_new_message(tmp_path, clean_pass):
+    # N1 of Task 6's second re-review: the reply ends in "Shall I proceed?" and John answers it in the pane before any
+    # pass pages it, so that no page gives the chat its kind; the session's next step asks "Shall I proceed?" again.
+    # A clean pass at the location begun after the reply ends the reply's window, and without one the page, which is
+    # no part of the reply, is not the reply either.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    johns_answer_replied(ctx, engine, "The first step is done. Shall I proceed?", T0 + 30)
+    if clean_pass:
+        engine.sources = prose_snap([], "2026-11-07T14:21:00", T0 + 90)  # the reply's question gone from the pane
+        run(engine.tick())
+    new = {**PROSE_PAGE, "question": "The second step is done as well, and its tests pass.\n\nShall I proceed?"}
+    for at, now in (("2026-11-07T14:24:00", T0 + 270), ("2026-11-07T14:25:00", T0 + 330)):  # paged twice: one message
+        engine.sources = prose_snap([new], at, now)
+        run(engine.tick())
+    chat = get_item(ctx.db, PROSE_CHAT)
+    assert agent_texts(ctx) == [PROSE_PAGE["question"], "The first step is done. Shall I proceed?", new["question"]]
+    assert (chat["state"], chat["stream"], chat["chat"]["turn"], chat["native"]["kind"], chat["since"]) == (
+        "open", "rest", "john", "question", ts(T0 + 270))
+
+@pytest.mark.parametrize("clean_pass", [True, False])
+def test_a_page_of_part_of_a_reply_is_the_reply_only_until_a_clean_pass_after_it(tmp_path, clean_pass):
+    # The scanner pages a question's paragraph alone. "Shall I proceed?" by itself is a part of the reply, and the
+    # first pass after the reply that pages it pages the reply; once a pass begun after the reply has read the
+    # location cleanly and found no question there, the reply's question has left the pane, and a page that repeats
+    # it is the session's next question.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    reply = "The first step is done, and its tests pass.\n\nShall I proceed?"
+    johns_answer_replied(ctx, engine, reply, T0 + 30)
+    if clean_pass:
+        engine.sources = prose_snap([], "2026-11-07T14:21:00", T0 + 90)
+        run(engine.tick())
+    asked = {**PROSE_PAGE, "question": "Shall I proceed?"}
+    engine.sources = prose_snap([asked], "2026-11-07T14:24:00", T0 + 270)
+    run(engine.tick())
+    chat = get_item(ctx.db, PROSE_CHAT)
+    assert agent_texts(ctx) == [PROSE_PAGE["question"], reply] + (["Shall I proceed?"] if clean_pass else [])
+    assert (chat["state"], chat["native"]["kind"], chat["since"]) == (
+        "open", "question", ts(T0 + 270) if clean_pass else ts(T0 + 30))
+
+def test_a_clean_pass_begun_before_the_reply_leaves_its_window_open(tmp_path):
+    # A pass that began before the reply was matched read the pane before the session's reply: it ends nothing.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    johns_answer_replied(ctx, engine, "Durability first. Shall I proceed?", T0 + 30)
+    engine.sources = prose_snap([], "2026-11-07T14:20:30", T0 + 60)  # begun at T0 + 20, before the reply
+    run(engine.tick())
+    engine.sources = prose_snap([{**PROSE_PAGE, "question": "Durability first. Shall I proceed?"}],
+                                "2026-11-07T14:21:30", T0 + 120)
+    run(engine.tick())
+    assert agent_texts(ctx) == [PROSE_PAGE["question"], "Durability first. Shall I proceed?"]
+    assert get_item(ctx.db, PROSE_CHAT)["native"]["kind"] == "question"
+
+@pytest.mark.parametrize("state,code", [("done_for_now", "done_for_now"), ("resolved_elsewhere", "answered_in_pane")])
+def test_a_parked_chats_reply_to_another_op_paged_is_one_message_and_brings_it_back(tmp_path, state, code):
+    # Minor 1 of Task 6's second re-review: a reply to an op not John's own joins a parked chat without bringing it
+    # back (`bring_back`); the scanner then pages its question, which is that reply, so no second copy is stored, and
+    # the chat comes back, since the session asks John something.
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, prose_snap([PROSE_PAGE], "2026-11-07T14:19:40", T0))
+    run(engine.tick())
+    put_item(ctx.db, close(get_item(ctx.db, PROSE_CHAT), state, code, T0 + 1, TZ), T0 + 1, ctx.tag_key)
+    reply = "Dropped. Shall I start on the next task?"
+    johns_answer_replied(ctx, engine, reply, T0 + 30, op="drop")
+    assert get_item(ctx.db, PROSE_CHAT)["state"] == state
+    engine.sources = prose_snap([{**PROSE_PAGE, "question": reply}], "2026-11-07T14:21:00", T0 + 90)
+    run(engine.tick())
+    chat = get_item(ctx.db, PROSE_CHAT)
+    assert agent_texts(ctx) == [PROSE_PAGE["question"], reply]
+    assert (chat["state"], chat["stream"], chat["reason"], chat["native"]["kind"], chat["since"]) == (
+        "open", "rest", None, "question", ts(T0 + 30))
+
+@pytest.mark.parametrize("later", [
+    prose_snap([PROSE_PAGE], "2026-11-07T14:21:00", T0 + 90),  # the question still there
+    prose_snap([], "2026-11-07T14:19:00", T0 + 90),  # a pass begun before the question was first read
+    prose_snap([], "2026-11-07T14:21:00", T0 + 90, errors=[{"where": "local/dev-prose", "error": "capture failed"}]),
+])
+def test_a_prose_chat_stays_without_a_clean_pass_begun_after_it_that_finds_no_question(tmp_path, later):
+    assert prose_chat_then(tmp_path, later)["state"] == "open"
+
+
+# Task 8 of the dialog plan: rule 1 closes a Reply and a held Chat that the router recorded by their answer's path,
+# never with `answered` and the escape row's number (C8.8: a Reply or a held Chat settled from the row).
+
+MID = "8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"
+
+def sending_write(ctx, item_id, at, path, choice, text):
+    """The stored item in `sending` with a Reply (`path` text) or a held Chat (`path` chat), its text `text`, as the
+    Reply's and the held Chat's appliers leave it."""
+    item = get_item(ctx.db, item_id)
+    answer = {"answer_id": MID, "by": "app", "device_id": "7c1e2b9a40d3", "via": None, "path": path, "choice": choice,
+              "condition": None, "text": text, "given_at": ts(at), "hold_id": None, "due_at": None,
+              "receipt": {"state": "sending", "code": None, "text": "Sending", "at": ts(at + 1)}, "decision": None}
+    return put_item(ctx.db, {**item, "state": "sending", "stream": None, "answer": answer}, at + 1, ctx.tag_key)
+
+@pytest.mark.parametrize("path,choice,text,reason", [
+    ("text", "3", "Rename the columns only.", ("answered_text", "Answered (text)")),
+    ("chat", "3", "Run only the fast tests.", ("answered_chat", "Answered 3, then chat")),  # a No, then chat
+    ("chat", "4", None, ("answered_chat", "Continued in the chat")),  # Chat on a menu
+])
+def test_rule_1_closes_a_reply_and_a_held_chat_by_their_paths(tmp_path, path, choice, text, reason):
+    ctx, engine = settle(tmp_path)
+    sending_write(ctx, "qna:2b3b5c56de32", T0 + 1, path, choice, text)
+    reply = f"app:7c1e2b9a40d3:{path}:{MID}"
+    engine.sources = snap([{**ROW, "status": "recorded", "reply": reply, "choice": int(choice)}], changed=False,
+                          now=T0 + 9)
+    heard = listening(engine)
+    run(engine.tick())
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["stream"], (item["reason"]["code"], item["reason"]["text"])) == ("answered", None, reason)
+    assert item["answer"]["receipt"]["state"] == "recorded"
+    assert heard[0][1]["by"] == "app" and heard[0][1]["path"] == path  # the reply read as the app's, by its path
+
+def test_rule_1_closes_another_devices_chat_by_its_path(tmp_path):
+    # a held Chat that the item does not hold, from another device: its path still names the reason
+    ctx, _ = settle(tmp_path, snap([{**ROW, "status": "recorded", "choice": 4,
+                                     "reply": f"app:aaaaaaaaaaaa:chat:{MID}"}], changed=False, now=T0 + 9))
+    item = get_item(ctx.db, "qna:2b3b5c56de32")
+    assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == ("answered", "answered_chat",
+                                                                               "Continued in the chat")

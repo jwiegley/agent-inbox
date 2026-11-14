@@ -443,12 +443,13 @@ import AgentInboxFixtures
     /// as `draft_mismatch` does.
     @Test func aChangedReceiptPutsTheTextBack() async throws {
         let fake = fake(), (f, _, _) = try make(fake)
-        fake.nextTextOutcome(.refused(code: "changed", line: "Not sent: the menu changed"))
+        fake.nextTextOutcome(.refused(.noTextPath))
         #expect(heldId(await f.reply(item(poll), text: "Both, one migration.")) != nil)
         clock.advance(3); fake.advance(to: clock.now)
         f.itemsChanged(try await syncedItems(fake))
         let back = try #require(f.sheetDrafts[poll])
-        #expect(back.text == "Both, one migration." && back.line == "Not sent: the menu changed" && f.sending.isEmpty)
+        #expect(back.text == "Both, one migration." && f.sending.isEmpty)
+        #expect(back.line == "That question changed or was answered locally. No input sent.")
     }
 
     /// M28: a receipt `uncertain` does not put the text back, since it may have been entered (C3.3), through a sync after a

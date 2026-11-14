@@ -186,7 +186,9 @@ import AgentInboxFixtures
         #expect(EscapeAction.chat(for: answered) == .openChat)
     }
 
-    /// S1: Mark read closes the item's escapes, and Mark unread gives back those it had (the amended fix).
+    /// S1: Mark read closes the item's escapes, and Mark unread brings the item back with its Reply and its Chat disabled
+    /// until the engine's next tick gives back those it had (C1.2 as the gateway's fix wave amended it; slice F, line 41
+    /// of fake-vs-hera.md).
     @Test func markUnreadGivesBackTheEscapesTheItemHad() async throws {
         let (fake, c, clock) = setup()
         let before = try #require(try await latest(c, poll)).escapes
@@ -197,7 +199,9 @@ import AgentInboxFixtures
         _ = try await c.call(.read(itemId: poll, body: ReadBody(read: false, reason: nil, holdMs: 3000)))
         advance(fake, clock, 3)
         let unread = try #require(try await latest(c, poll))
-        #expect(unread.state == .open && unread.escapes == before)
+        #expect(unread.state == .open && unread.escapes.reply?.enabled == false && unread.escapes.chat?.enabled == false)
+        advance(fake, clock, 1)
+        #expect(try await latest(c, poll)?.escapes == before)
     }
 
     /// S1: an item whose session the catalog cannot name leaves a closed item's Chat present and disabled.
@@ -238,16 +242,18 @@ import AgentInboxFixtures
     }
 
     /// M26: the router's refusals other than a draft that did not verify, `changed` (no text path) and `not_sent` (an
-    /// always-allow row), leave the item `refused` in its run with the receipt's code and line.
+    /// always-allow row), leave the item `refused` in its run with the receipt's code and line, and, as hera leaves it,
+    /// the reason `refused` (slice F, line 19 of fake-vs-hera.md).
     @Test func aRefusedTextOutcomeLeavesTheItemRefused() async throws {
         let (fake, c, clock) = setup()
-        fake.nextTextOutcome(.refused(code: "changed", line: "Not sent: the menu changed"))
+        fake.nextTextOutcome(.refused(.noTextPath))
         _ = try await c.call(.reply(itemId: poll, body: reply("Both.")))
         advance(fake, clock, 3)
         let after = try #require(try await latest(c, poll))
-        #expect(after.state == .refused && after.stream == .blocking && after.reason == nil)
-        #expect(after.answer?.receipt == Receipt(state: .refused, code: "changed", text: "Not sent: the menu changed",
-                                                 at: WireTime(date: clock.now)))
+        #expect(after.state == .refused && after.stream == .blocking && after.reason?.code == "refused")
+        #expect(after.answer?.receipt == Receipt(
+            state: .refused, code: "changed", text: "That question changed or was answered locally. No input sent.",
+            at: WireTime(date: clock.now)))
     }
 
     /// M27: every receipt the fake writes is stamped, a held one with the time of the tap, as hera's `new_receipt` does.

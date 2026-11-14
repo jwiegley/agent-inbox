@@ -21,14 +21,25 @@ class RunResult:
     timed_out: bool
 
 
+def _close_pipes(process: asyncio.subprocess.Process) -> None:
+    """Close the pipes of a child that was killed before it ended its output. The kill reaches the child alone: a
+    process that it started may hold the other end of its stdout open long after, so that the pipe never reads its
+    end, and the child's transport would stay open until the collector found it, a ResourceWarning then, in whatever
+    happens to be running, and a descriptor held meanwhile. asyncio gives a Process no close of its own, so the
+    transport it keeps is closed here, where there is one."""
+    transport = getattr(process, "_transport", None)
+    if transport is not None:
+        transport.close()
+
+
 async def run_json(argv: list[str], *, stdin: str | None = None, timeout: float,
                    env: dict[str, str] | None = None, stderr: list[str] | None = None) -> RunResult:
-    """Run `argv` and wait at most `timeout` seconds for it to exit, feeding it `stdin` (an empty one when None).
-    `env` is added to the environment the gateway has. The child is killed when the wait ends before it does, whether
-    by the timeout or by the caller's cancellation. A program that cannot be started or that times out is a result with
-    no exit code; one that prints something that is not JSON is a result with no `data`. One that exits other than 0
-    keeps the JSON it printed, as agent-deck prints its refusal of a send (the coordinator's ruling on Task 40, in 40d),
-    so that each caller reads the exit code before the data.
+    """Run `argv` and wait at most `timeout` seconds for it to exit, feeding it `stdin` (an empty one when None). `env`
+    is added to the environment the gateway has. The child is killed when the wait ends before it does, whether by the
+    timeout or by the caller's cancellation, and its pipes are closed with it (`_close_pipes`). A program that cannot be
+    started or that times out is a result with no exit code; one that prints something that is not JSON is a result with
+    no `data`. One that exits other than 0 keeps the JSON it printed, as agent-deck prints its refusal of a send (the
+    coordinator's ruling on Task 40, in 40d), so that each caller reads the exit code before the data.
 
     The program's stderr is dropped, but for a caller that gives `stderr`, a list to which it is appended, decoded,
     once the program has exited, or why the program could not be started: a call made at the terminal, which is told
@@ -58,6 +69,7 @@ async def run_json(argv: list[str], *, stdin: str | None = None, timeout: float,
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
             await process.wait()
+            _close_pipes(process)
     log_event("run.done", argv0=argv[0], code=process.returncode, stdout=stdout)  # the raw bytes: hashed once
     if stderr is not None:
         stderr.append((said or b"").decode("utf-8", "replace"))

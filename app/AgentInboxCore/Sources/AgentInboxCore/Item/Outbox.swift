@@ -75,7 +75,11 @@ public enum OutboxRefusal: Error, Equatable, Sendable {
 /// message goes back to its composer with `Not sent · Send` (`expiredMessages`). An entry dated more than 600 s ahead was
 /// given by a clock set back since, and the device cannot tell how long ago the tap was, so it never goes by itself (ruling
 /// on Task 22's `due` and the clock, Task 25b; §9.5). The outbox sends nothing itself: whoever sends an entry, or moves it
-/// back, removes it. Revocation empties it. Each call reads or writes in one transaction.
+/// back, removes it. Revocation empties it. A chat that turns Positron takes its messages with it: the store's write of the
+/// chat's first Positron snapshot removes them here in its own transaction (`InboxStore`), and the answer flow gives their
+/// texts back to the chat's composer, in memory, and never sends an entry whose chat the store holds as Positron (C1.6,
+/// C3.4); and it takes no message for a chat the store holds as Positron (`enqueueMessage`). Each call reads or writes in
+/// one transaction.
 public final class Outbox: Sendable {
     /// How far from now an entry's `givenAt` may be, either way, for it to go by itself: 600 s, in milliseconds.
     private static let window: Int64 = 600_000
@@ -121,14 +125,22 @@ public final class Outbox: Sendable {
     }
 
     /// Keeps John's message `text` to `chat`, given at `givenAt`. A Positron chat, its fetched copy too, is refused
-    /// `.positron` (C1.6). A chat takes any number of messages, each under its own id; a `messageId` already in the outbox
-    /// throws the database's error and leaves that entry as it was.
+    /// `.positron` (C1.6), and so is a chat the store's own row holds as Positron, whatever `chat` says, as the snapshot
+    /// of a model that has not heard of the chat's turn: the row is read in the write's own transaction, so that the
+    /// store's write of the turn, which empties the outbox of the chat's messages, and this one are ordered by the one
+    /// writer, and no message of a Positron chat's is left here after it. A chat takes any number of messages, each
+    /// under its own id; a `messageId` already in the outbox throws the database's error and leaves that entry as it was.
     public func enqueueMessage(chat: Item, messageId: String, text: String, givenAt: WireTime, holdMs: Int) throws {
         if chat.positron { throw OutboxRefusal.positron }
         let entry = OutboxEntry(
             id: messageId, kind: .message, target: chat.id, key: nil, condition: nil, path: nil, displayDigest: nil, text: text,
             title: Self.title(of: chat), run: chat.stream, givenAt: givenAt, holdMs: holdMs)
-        try store.dbWriter.write { db in try Self.insert(entry, in: db) }
+        try store.dbWriter.write { db in
+            if try Bool.fetchOne(db, sql: "SELECT positron FROM item WHERE id = ?", arguments: [chat.id]) == true {
+                throw OutboxRefusal.positron
+            }
+            try Self.insert(entry, in: db)
+        }
     }
 
     // MARK: Reading, at `now`
@@ -171,11 +183,21 @@ public final class Outbox: Sendable {
         try store.dbWriter.write { db in try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [id]) }
     }
 
+    /// Removes the entry `id`, and says whether the outbox held it: `false` when another write removed it first, as the
+    /// store's does when the entry's chat turns Positron, so that a text taken out of the outbox is handed on by the one
+    /// write that removed it.
+    func take(id: String) throws -> Bool {
+        try store.dbWriter.write { db in
+            try db.execute(sql: "DELETE FROM outbox WHERE id = ?", arguments: [id])
+            return db.changesCount > 0
+        }
+    }
+
     /// Moves the outbox's message `id` back to its chat while no model of the chat is open (M35): in one write, the entry
     /// leaves the outbox and its text joins the chat's stored draft, before what the draft keeps, on a line of its own
     /// (`ChatModel.putBack(_:inStoredDraftOf:store:)`'s rule), so that the text is never in neither. Returns `false`, and
-    /// changes nothing, when no message is kept under `id` or it has no text. The caller never passes a Positron chat's
-    /// message, which the outbox never holds (C1.6).
+    /// changes nothing, when no message is kept under `id` or it has no text. The caller never passes a message whose chat
+    /// the store holds as Positron (`AnswerFlow.moveBack`; C1.6).
     public func moveMessageToDraft(id: String) throws -> Bool {
         try store.dbWriter.write { db in
             let sql = "SELECT json FROM outbox WHERE id = ? AND kind = ?"

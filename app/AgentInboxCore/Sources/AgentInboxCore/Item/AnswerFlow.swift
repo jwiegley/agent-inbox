@@ -95,6 +95,11 @@ public enum WriteOp: Equatable, Sendable {
 /// dropped hold or a refused receipt, so that it is never lost; a Positron item's draft is in memory only and goes when the
 /// app leaves the front (C1.6).
 ///
+/// A chat message waits in the outbox only while its chat is personal (C1.6, C3.4): the store takes a chat's messages
+/// out of the outbox as it writes the chat's first Positron snapshot, the flow gives their texts back to the chat's
+/// composer, in memory only, with `Not sent · Send` there and on the strip, and no entry whose chat the store holds as
+/// Positron is ever sent or moved into a stored draft.
+///
 /// The flow belongs to one pairing. Once `InboxApp` closes it, as a revocation begins (`close()`), it refuses every write with
 /// C11.1's `device_revoked` line before anything is signed, sends and keeps nothing, and drops every reply that comes back for
 /// a call made before (ruling on Task 30's revocation, Task 30b).
@@ -121,8 +126,15 @@ public final class AnswerFlow {
     /// `Not sent · Send`, or whose Undo hera settles. When it is not set, or no chat takes the text, the flow writes the text
     /// into the chat's stored draft itself, before what the draft keeps; a Positron chat's text is never stored (C1.6).
     /// `InboxApp` keeps a chat's `ChatModel` once its screen has closed while any hold of its is pending (`holdsPending(on:)`),
-    /// so that its own Undo reaches it.
+    /// so that its own Undo reaches it. A message that waited in the outbox for a chat that then turned Positron comes
+    /// this way too, with `Not sent · Send`; while no chat takes it, the flow keeps it in memory for the chat's composer
+    /// (`giveBack`).
     @ObservationIgnored public var putBack: (@MainActor (_ chatId: String, _ text: String, _ line: String?) -> Bool)?
+    /// Reads the item `itemId` again from hera, whole, `nil` when it cannot be had. `InboxApp` sets it to its `whole(_:)`,
+    /// which keeps what it reads as it keeps any whole copy. The flow calls it when hera refuses a Reply or a held Chat with
+    /// 409 `item_changed` (C3.3): the item's digest is no longer the one the write carried, or the router's row could not
+    /// be read, and either way the app reads the item again (`sheetItem(for:)`).
+    @ObservationIgnored public var readAgain: (@MainActor (_ itemId: String) async -> Item?)?
 
     /// How long an outcome or a refusal stays on the strip (§6.5).
     private static let outcomeSeconds: TimeInterval = 2
@@ -169,6 +181,10 @@ public final class AnswerFlow {
     /// The answers John undid, by id, kept for the pairing's life: an outbox entry under one of them never goes, however the
     /// store kept it (ruling on Task 25b's M-1, Task 30b).
     private var undone: Set<String> = []
+    /// The holds of chat messages and Send agains the flow tracked that hera applied, by id: hera may drop one of them
+    /// yet, when its applier finds that the message may not go, as while a held Chat on the session is under way (C3.3),
+    /// and the strip then says the drop's reason (`holdsChanged`; design §9.5). An id leaves when its drop is told.
+    private var appliedMessageHolds: Set<String> = []
     /// The `message_id`s of Replies and held Chats hera has bound, as a 202 or an item's answer showed: a draft under one of
     /// them goes again under a new id (C3.1).
     private var boundMessageIds: Set<String> = []
@@ -188,6 +204,27 @@ public final class AnswerFlow {
     /// text cannot be read back from its answer, and goes when hera records it, and at background either way (C1.6).
     private var takenDrafts: [String: SheetDraft] = [:]
 
+    /// The texts of the messages that waited in the outbox for a chat that then turned Positron, by chat id, oldest
+    /// first, each kept while no model of the chat is open to take it (`giveBack`): in memory only, until the chat's
+    /// composer takes them as it loads (`takeTextsBack(for:)`) or the app's next purge of Positron text
+    /// (`forgetPositronDrafts()`; C1.6, C3.4).
+    private var textsBack: [String: [String]] = [:]
+    /// The ids of the outbox's messages whose POST is out (`sendMessage`): one the store removes from the outbox
+    /// meanwhile, as its chat turns Positron, is set aside until the call returns (`turnedWhileOut`), since only
+    /// hera's answer says whether the message was sent (C3.4).
+    private var messagesOut: Set<String> = []
+    /// The ids of the messages set aside: on their way when the store took them out of the outbox, and so neither given
+    /// back nor dropped until their call returns. The text of one hera did not take, a refusal or no answer, goes back
+    /// then (`giveBackIfTurned`); one hera took is dropped.
+    private var turnedWhileOut: Set<String> = []
+    /// The ids of the outbox's messages hera took, a 202 or a 2xx the device could not read, that were no longer in the
+    /// outbox then, and that the flow had not been handed as removed (`tookFromOutbox`): each is dropped from what the
+    /// store hands over next, never given back as not sent.
+    private var heraTook: Set<String> = []
+
+    /// Each item as the flow read it again after hera's 409 `item_changed` on a Reply or a held Chat, by item id, in memory
+    /// only (`sheetItem(for:)`): it goes when hera takes a write on the item, and a Positron item's at the purge (C1.6).
+    private var rereadItems: [String: Item] = [:]
     /// The answer ids whose text the flow has put back into a sheet in this launch, so that a text John cleared after it came
     /// back does not come back again (`sheetDraft(for:form:)`).
     private var restoredAnswerIds: Set<String> = []
@@ -410,7 +447,10 @@ public final class AnswerFlow {
     /// Sends `write`, a Reply or a held Chat under its `message_id` (`write.answerId`), to `endpoint`, and settles what comes
     /// back, as both are settled (`reply(_:text:)`, `heldChat(on:text:asCommand:)`): hera's 202 binds the id, drops `draft`,
     /// the text the write carries, `nil` for Chat about this, and the unsent id kept for the item (`unsentChatIds`), and
-    /// starts the hold; hera's refusal ends the write and keeps the text under the same id with its `error.reason`; a 2xx that
+    /// starts the hold; hera's refusal ends the write and keeps the text under the same id with its `error.reason`, as it
+    /// stands, whatever its code, `placeholder_text`, `use_answer_bar` and `confirm_control` among them, the last asking
+    /// nothing, since neither call can confirm a control (C3.3), and 409 `item_changed` has the item read again
+    /// (`readItemAgain`); a 2xx that
     /// cannot be read drops the text and the kept id and settles `.uncertain`, after which the sheet closes, since the text
     /// may have been typed (M16); a call that comes back with no status keeps the text and the id with `Not sent · Send` and
     /// ends, or, when John asked to undo it meanwhile, waits for a sync. A refusal's line and `Not sent · Send` show on the
@@ -423,6 +463,7 @@ public final class AnswerFlow {
         func release() {
             if draft != nil { dropDraft(itemId, messageId: messageId) }
             if unsentChatIds[itemId]?.messageId == messageId { unsentChatIds[itemId] = nil }
+            if rereadItems[itemId] != nil { rereadItems[itemId] = nil }
         }
         switch await call(endpoint) {
         case .accepted(let accepted):
@@ -454,6 +495,8 @@ public final class AnswerFlow {
             // sheet is closed, says only that nothing was sent (R6).
             let asksCommand = refusal.error.code == "confirm_command"
             showUnsent(write, line: asksCommand ? Lines.notSentSend : refusal.error.reason)
+            // hera's `item_changed`: the item is read again, so that the next Send goes against it as it stands (C3.3).
+            if refusal.error.code == "item_changed" { await readItemAgain(itemId) }
             return DialogOutcome(result: .refused(line: refusal.error.reason), code: refusal.error.code)
         case .unreadable:
             release()
@@ -470,6 +513,25 @@ public final class AnswerFlow {
         case .dropped:
             return DialogOutcome(result: .refused(line: Lines.deviceRevoked))
         }
+    }
+
+    /// Reads the item `itemId` again after hera's 409 `item_changed` on a Reply or a held Chat (C3.3), through `readAgain`,
+    /// and keeps the copy for the sheet (`sheetItem(for:)`): a copy with its text, since a withheld one could not be
+    /// answered, and a Positron item's as a Positron draft is kept, in memory until the purge. A read that brings nothing
+    /// leaves what the flow held; a pairing that ended meanwhile keeps nothing.
+    private func readItemAgain(_ itemId: String) async {
+        guard let readAgain, let item = await readAgain(itemId), !closed, item.id == itemId, !item.withheld else { return }
+        rereadItems[itemId] = item
+        if item.positron { turnPositron(itemId) }
+    }
+
+    /// The item a Reply's or a No, then chat's sheet opened on `item` shows and sends against: `item`, or the copy the flow
+    /// read again after hera's 409 `item_changed` (`readItemAgain`), when that is no older, so that the question John reads
+    /// before he sends again is the item as it now stands, and the write carries its digest. The text he typed stays in
+    /// the sheet's draft meanwhile.
+    public func sheetItem(for item: Item) -> Item {
+        guard let read = rereadItems[item.id], read.rev >= item.rev else { return item }
+        return read
     }
 
     /// Shows `line`, why `write` was not sent, on the strip for 2 s, where it carries a sheet's text and no newer write's Undo
@@ -646,15 +708,21 @@ public final class AnswerFlow {
         setDraft(draft, for: itemId)
     }
 
-    /// The app left the front (C1.6): every Positron item's draft goes, and the text a write on a Positron item carries, so
-    /// that an Undo or a refused receipt after it puts no Positron text back.
+    /// The app left the front (C1.6): every Positron item's draft goes, the copy of one read again (`sheetItem(for:)`), and
+    /// the text a write on a Positron item carries, so that an Undo or a refused receipt after it puts no Positron text
+    /// back; and the texts kept for the composer of a chat that turned Positron (`textsBack`), those the store has not
+    /// yet handed over among them. A message on its way is left to its call's return, as any message John sent is.
     public func forgetPositronDrafts() {
+        _ = messagesTurnedPositron()
+        textsBack = [:]
         for write in writes + onTheirWay where write.sheet?.positron == true {
             write.sheet = nil
         }
         let kept = sheetDrafts.filter { !$0.value.positron }
         if kept.count != sheetDrafts.count { sheetDrafts = kept }
         takenDrafts = [:]
+        let read = rereadItems.filter { !$0.value.positron }
+        if read.count != rereadItems.count { rereadItems = read }
     }
 
     /// The `{title}` of a dialog write's held line (C11.0, C11.2): the asker's title, `nil` for a withheld Positron item or
@@ -873,8 +941,9 @@ public final class AnswerFlow {
         }
     }
 
-    /// Shows the Undo strip `text` for a write another model placed, a chat message (§7.2), and undoes it as the flow's own:
-    /// `onCancel` runs once hera has dropped it.
+    /// Shows the Undo strip `text` for a write another model placed, a chat message or a Send again (§7.2), and undoes it
+    /// as the flow's own: `onCancel` runs once hera has dropped it on John's Undo. A drop of hera's own, before the hold
+    /// was applied or after, runs nothing: the strip says its reason, and the message stays in its chat (`holdsChanged`).
     /// A replay whose hold hera no longer keeps (`dueAt` `nil`, M1) is over: there is nothing to undo, and no strip shows.
     public func track(_ accepted: HoldAccepted, text: String, onCancel: @escaping @MainActor () -> Void) {
         track(accepted, text: text, takesStrip: true, onCancel: onCancel)
@@ -887,6 +956,7 @@ public final class AnswerFlow {
     ) {
         guard !closed, let dueAt = accepted.dueAt?.date else { return }
         let write = TrackedWrite(marks: [], answerId: nil, target: accepted.target, onCancel: onCancel)
+        write.isMessage = true
         write.holdId = accepted.holdId
         write.dueAt = dueAt
         ownHolds.insert(accepted.holdId)
@@ -1096,6 +1166,7 @@ public final class AnswerFlow {
     /// it goes, or, when the receipt puts the text back, comes back under a new id with the receipt's `text` (C3.3). The
     /// feed holds the stored items of the sheet drafts too (`InboxApp.refresh`), whose items have left `sending`.
     public func itemsChanged(_ items: [Item], serverTime: WireTime? = nil) {
+        takeMessagesTurnedPositron()
         for item in items {
             for write in writes where write.holdUnknown && write.answerId != nil && write.marks.contains(item.id) {
                 learn(write, from: item, serverTime: serverTime)
@@ -1140,7 +1211,13 @@ public final class AnswerFlow {
     /// call is out and taken, its DELETE going at once, once its Undo waits for a sync. A sync served at least 60 s after the
     /// request of such a write whose Undo waits, `serverTime` as `itemsChanged` takes it, that has brought no such hold drops
     /// it, since no answer on an item says its fate.
+    ///
+    /// A chat message's hold, or a Send again's, that hera drops after it applied it, the flow no longer tracking the
+    /// write, shows the drop's `reason.text` for 2 s all the same, once, unless a newer write's Undo strip is live, whether
+    /// or not the chat is on screen (design §9.5: no outcome is silent). Nothing goes back into the composer: the message
+    /// stays in its chat as hera marks it, with Send again where hera offers it (C2.2).
     public func holdsChanged(_ holds: [Hold], serverTime: WireTime? = nil) {
+        takeMessagesTurnedPositron()
         for hold in holds {
             if let write = writes.first(where: { $0.holdId == hold.holdId }) {
                 ended(write, hold)
@@ -1157,6 +1234,10 @@ public final class AnswerFlow {
                     for write in writes where write.heldBeforeReply?.holdId == hold.holdId {
                         write.heldBeforeReply = nil
                     }
+                }
+                if hold.state == .dropped, appliedMessageHolds.remove(hold.holdId) != nil, let text = hold.reason?.text,
+                   !undoStripIsLive {
+                    show(outcome: text, tone: .neutral, target: hold.target)
                 }
                 if writes.contains(where: \.awaitsAcceptance) { earlyEnds[hold.holdId] = hold }
             }
@@ -1268,11 +1349,13 @@ public final class AnswerFlow {
     }
 
     /// `write`'s hold took effect: it can no longer be undone, and the items of a write other than an answer leave `sending`;
-    /// an answer's leave when its receipt settles. A write that has settled already is left as it is.
+    /// an answer's leave when its receipt settles. A chat message's hold, or a Send again's, is remembered as applied, for
+    /// the drop hera may still tell of it (`appliedMessageHolds`). A write that has settled already is left as it is.
     private func settleApplied(_ write: TrackedWrite) {
         guard isTracked(write) else { return }
         forget(write)
         if write.answerId == nil { stopSending(write) }
+        if write.isMessage, let holdId = write.holdId { appliedMessageHolds.insert(holdId) }
     }
 
     /// The answer `answerId` to `itemId` settled with `receipt`: its writes leave `sending` and can no longer be undone, the
@@ -1350,6 +1433,14 @@ public final class AnswerFlow {
     /// 25b), and its 202 is tracked as a fresh send's is: `Message to {title} · Undo` until its hold's end, and an Undo hera
     /// settles puts its text back into its chat (`putBack`).
     ///
+    /// A message whose chat the store holds as Positron is never sent (C3.4): it leaves the outbox, and its text goes back
+    /// to the chat's composer in memory, with `Not sent · Send` (`withdraw`), as the messages do that the store removed
+    /// when the chat turned (`takeMessagesTurnedPositron()`), which every flush takes first. A message already on its
+    /// way when its chat turns is settled by hera's answer: nothing of it is given back while its call is out; on a 202,
+    /// or a 2xx the device cannot read, hera took it, and it is as any message sent, with its Undo; on a refusal or no
+    /// answer its text goes back to the composer then, once, with `Not sent · Send`, and the strip never says it is
+    /// queued, since it is no longer in the outbox.
+    ///
     /// An entry leaves the outbox on hera's 202, `replayed` or not, or on a refusal of the item or the message itself (400,
     /// 404, 409, 413, 422); a refused message's text goes back into its chat with `Not sent · Send`. A 503 that names a scope,
     /// `host_unreachable` its item's host, `target_paused` its item's session and `router_drift` its path, keeps it, and the
@@ -1365,6 +1456,7 @@ public final class AnswerFlow {
     /// runs at a time. Its strip and its outcomes never replace a newer write's live Undo strip (ruling on F10's strip guard).
     public func flush() async {
         guard !flushing, !closed else { return }
+        takeMessagesTurnedPositron()
         if let retryNotBefore, now() < retryNotBefore { return }
         flushing = true
         defer { flushing = false }
@@ -1527,20 +1619,33 @@ public final class AnswerFlow {
     /// Sends one outbox message (C3.4): `flush` says how.
     private func sendMessage(_ entry: OutboxEntry) async -> (result: FlowResult, goOn: Bool) {
         guard let text = entry.text else { return discard(entry, lacking: "its text") }
+        // The app never sends to a Positron chat from the outbox (C3.4): the message leaves it for the chat's composer.
+        if storeHoldsAsPositron(entry.target) {
+            withdraw(entry, text: text)
+            return (.refused(line: Lines.notSentSend), true)
+        }
         let body = MessageBody(messageId: entry.id, text: text, asCommand: false, confirm: nil, holdMs: entry.holdMs)
+        // From here to the return the message is on its way: one the store takes out of the outbox meanwhile, its chat
+        // Positron's now, is set aside, and what came back for it decides below whether its text goes back.
+        messagesOut.insert(entry.id)
+        defer {
+            messagesOut.remove(entry.id)
+            turnedWhileOut.remove(entry.id)
+        }
         switch await call(.postMessage(chatId: entry.target, body: body)) {
         case .accepted(let accepted):
-            removeFromOutbox(entry.id)
+            tookFromOutbox(entry)
             track(accepted, text: Lines.messageTo(entry.title), takesStrip: !undoStripIsLive) { [weak self] in
                 self?.putTextBack(text, chatId: entry.target, line: nil, storable: true)
             }
             return (.held(holdId: accepted.holdId), true)
         case .refused(let status, let refusal):
             let forGood = Self.itemLevelRefusals.contains(status), scope = scope(of: status, refusal, entry: entry)
+            let turned = giveBackIfTurned(entry, text: text)
             if forGood {
                 // hera refused the message itself, which binds nothing (C3.1). Its text goes back as it leaves the outbox,
                 // so that a message the store keeps goes back once, when it leaves at a later flush (M35).
-                moveBack(entry, text: text, line: Lines.notSentSend)
+                if !turned { moveBack(entry, text: text, line: Lines.notSentSend) }
             } else if let scope {
                 skip(scope)
             } else if let wait = refusal.error.retryAfterS {
@@ -1550,9 +1655,11 @@ public final class AnswerFlow {
             return (.refused(line: refusal.error.reason), forGood || scope != nil)
         case .unreadable:
             // hera took it, under a hold the device does not know: it has left the outbox, with no Undo to offer.
-            removeFromOutbox(entry.id)
+            tookFromOutbox(entry)
             return (showUncertain(Lines.uncertain, tone: .warning, target: entry.target, about: nil), true)
         case .lost:
+            // One whose chat turned Positron meanwhile waits in no outbox: its text is the composer's again.
+            if giveBackIfTurned(entry, text: text) { return (.refused(line: Lines.notSentSend), false) }
             showLate(Lines.queued, tone: .neutral, target: entry.target, about: nil)
             return (.queued, false)
         case .dropped:
@@ -1663,22 +1770,122 @@ public final class AnswerFlow {
 
     /// Puts `text` back into the chat `chatId`: into its open model's composer, with `line`, when `putBack` finds one, else
     /// into its stored draft, before what the draft keeps, on a line of its own, unless `storable` is false, as for a
-    /// Positron chat, whose text never reaches the store (C1.6).
+    /// Positron chat, whose text never reaches the store (C1.6), or the store holds the chat as Positron now, as one that
+    /// turned since the message went.
     func putTextBack(_ text: String, chatId: String, line: String?, storable: Bool) {
         if putBack?(chatId, text, line) == true { return }
-        guard storable else { return }
+        guard storable, !storeHoldsAsPositron(chatId) else { return }
         ChatModel.putBack(text, inStoredDraftOf: chatId, store: outbox.store)
     }
 
     /// Moves the outbox's message `entry`, whose text is `text`, back to its chat, so that the text is never in neither the
     /// outbox nor the chat (M35): when a model of the chat is open, into its composer with `line` first, then out of the
     /// outbox; else out of the outbox and into the chat's stored draft in one write (`Outbox.moveMessageToDraft(id:)`).
+    /// A message whose chat the store holds as Positron goes back in memory only (`withdraw`; C1.6).
     /// Returns whether it left the outbox: one the store keeps goes back at a later flush.
     @discardableResult
     func moveBack(_ entry: OutboxEntry, text: String, line: String?) -> Bool {
+        if storeHoldsAsPositron(entry.target) { return withdraw(entry, text: text) }
         if putBack?(entry.target, text, line) == true { return removeFromOutbox(entry.id) }
         defer { refreshQueued() }
         return (try? outbox.moveMessageToDraft(id: entry.id)) ?? false
+    }
+
+    // MARK: The outbox and a chat that turns Positron (C1.6, C3.4)
+
+    /// Whether the store holds the chat `chatId` as a Positron chat: nothing of it is stored, and nothing goes to it from
+    /// the outbox.
+    private func storeHoldsAsPositron(_ chatId: String) -> Bool {
+        (try? outbox.store.item(id: chatId))?.positron == true
+    }
+
+    /// Takes the messages the store removed from the outbox as it wrote their chat's first Positron snapshot
+    /// (`InboxStore.takeMessagesTurnedPositron()`), and gives each chat's texts back to its composer (`giveBack`). The
+    /// flow takes them whenever it hears of a change (`itemsChanged`, `holdsChanged`) and before each flush; a flow whose
+    /// pairing has ended takes them and keeps none. A message on its way, or one hera took, is not among them
+    /// (`messagesTurnedPositron()`).
+    private func takeMessagesTurnedPositron() {
+        let entries = messagesTurnedPositron()
+        guard !closed, !entries.isEmpty else { return }
+        var chats: [String] = [], texts: [String: [String]] = [:]
+        for entry in entries {
+            guard let text = entry.text else { continue }
+            if texts[entry.target] == nil { chats.append(entry.target) }
+            texts[entry.target, default: []].append(text)
+        }
+        for chatId in chats {
+            giveBack(texts[chatId] ?? [], to: chatId)
+        }
+    }
+
+    /// The messages the store removed from the outbox as their chat turned Positron, each handed out once, less those
+    /// the flow may not give back as not sent: one hera took, which is dropped, and one whose POST is out, which is set
+    /// aside for its call's return (`turnedWhileOut`), since hera's answer settles it (C3.4).
+    private func messagesTurnedPositron() -> [OutboxEntry] {
+        var free: [OutboxEntry] = []
+        for entry in outbox.store.takeMessagesTurnedPositron() {
+            if heraTook.remove(entry.id) != nil { continue }
+            if messagesOut.contains(entry.id) {
+                turnedWhileOut.insert(entry.id)
+            } else {
+                free.append(entry)
+            }
+        }
+        return free
+    }
+
+    /// hera took the outbox's message `entry`, on a 202 or a 2xx the device could not read: it leaves the outbox. One
+    /// the outbox no longer held, and that was not set aside, was taken out by the store's write as its chat turned
+    /// Positron, which the flow has not heard of yet: its id is kept (`heraTook`), so that it is dropped when the store
+    /// hands it over, and never given back as not sent.
+    private func tookFromOutbox(_ entry: OutboxEntry) {
+        defer { refreshQueued() }
+        guard !turnedWhileOut.contains(entry.id), (try? outbox.take(id: entry.id)) != true else { return }
+        heraTook.insert(entry.id)
+    }
+
+    /// The call of the outbox's message `entry` came back, and hera did not take it: a refusal, or no answer. Returns
+    /// whether its chat turned Positron while it was on its way, the store's write having taken it out of the outbox:
+    /// its text `text` then goes back to the chat's composer now, once (`giveBack`). The flow first takes what the
+    /// store removed and it has not heard of, the message still on its way, so that this one is set aside.
+    private func giveBackIfTurned(_ entry: OutboxEntry, text: String) -> Bool {
+        takeMessagesTurnedPositron()
+        guard turnedWhileOut.contains(entry.id) else { return false }
+        giveBack([text], to: entry.target)
+        return true
+    }
+
+    /// Takes `entry`, a message whose chat the store holds as Positron, out of the outbox, and gives its text `text`
+    /// back to the chat's composer in memory (`giveBack`). Returns whether this call took it out: one the store cannot
+    /// remove stays, unsent, and leaves at a later flush, and one the store's own write removed meanwhile comes back
+    /// through `takeMessagesTurnedPositron()`, once.
+    @discardableResult
+    private func withdraw(_ entry: OutboxEntry, text: String) -> Bool {
+        guard (try? outbox.take(id: entry.id)) == true else { return false }
+        giveBack([text], to: entry.target)
+        return true
+    }
+
+    /// Gives `texts`, messages that waited in the outbox for the chat `chatId`, Positron's now, back to its composer,
+    /// oldest first, in memory only (C1.6, C3.4): into its open model's, with `Not sent · Send` under it (`putBack`), else
+    /// kept here until the chat's composer takes them as it loads (`takeTextsBack(for:)`) or the app's next purge of
+    /// Positron text. The strip reads `Not sent · Send` for 2 s, unless a newer write's Undo strip is live (design §9.5:
+    /// nothing about a write is silent). Nothing is sent again by itself: John sends the text by hand.
+    private func giveBack(_ texts: [String], to chatId: String) {
+        guard !texts.isEmpty else { return }
+        var kept: [String] = []
+        // A composer puts each text before what it holds, so the newest goes first and they read oldest first.
+        for text in texts.reversed() where putBack?(chatId, text, Lines.notSentSend) != true {
+            kept.insert(text, at: 0)
+        }
+        if !kept.isEmpty { textsBack[chatId, default: []] += kept }
+        showLate(Lines.notSentSend, tone: .neutral, target: chatId, about: nil)
+    }
+
+    /// The texts the flow keeps for the composer of the chat `chatId` (`textsBack`), oldest first, each handed out once:
+    /// the chat's model takes them as it loads, with `Not sent · Send` (`ChatModel.load()`).
+    func takeTextsBack(for chatId: String) -> [String] {
+        textsBack.removeValue(forKey: chatId) ?? []
     }
 
     // MARK: The write's life
@@ -1851,10 +2058,14 @@ public final class AnswerFlow {
         writes = []
         onTheirWay = []
         earlyEnds = [:]
+        appliedMessageHolds = []
+        textsBack = [:]
         if !sheetDrafts.isEmpty { sheetDrafts = [:] }
         takenDrafts = [:]
         unsentChatIds = [:]
+        rereadItems = [:]
         putBack = nil
+        readAgain = nil
         clearStrip()
         if !sending.isEmpty { sending = [] }
         if !queued.isEmpty { queued = [] }
@@ -2002,6 +2213,9 @@ private final class TrackedWrite {
     /// Why hera, which took it, does not hold it: its hold was cancelled or dropped, `Not sent · Send` or the drop's reason,
     /// so that a 202 that comes back after is not reported held (M17); `nil` while it may be.
     var notPlaced: String?
+    /// Whether it is a chat message or a Send again, which another model placed (`AnswerFlow.track`): hera may drop its
+    /// hold after it applied it, and the strip says so then.
+    var isMessage = false
 
     init(
         marks: [String], answerId: String?, target: String, key: String? = nil, op: HoldOp = .answer,

@@ -3,6 +3,7 @@ import argparse
 import asyncio
 import json
 import shlex
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -562,7 +563,8 @@ def _whole(text: str) -> int:
 
 def _copy_files(repo: Path, commit: str) -> dict[str, str | None]:
     """The router copy's six files at `commit`, each by its path, `director/<name>`, with its SHA-256, None for one the
-    commit lacks (`routercopy._hashes`), as the first approve-router shows them."""
+    commit lacks, and each optional file it holds, `command_judge.py` and `turn_reader.py` (`routercopy._hashes`), as
+    the first approve-router shows them."""
     return {f"director/{name}": digest for name, digest in _hashes(repo, commit).items()}
 
 
@@ -715,7 +717,7 @@ def _show_report(got: dict, days: int) -> None:
     for source, spread in got["resolve_times"].items():
         print(f"{spread['count']:>7} {source}: {_spread_line(spread)}")
     prose = got["prose_waits"]
-    print(f"Waits at idle prose questions: {prose['count']} left the stream ({_spread_line(prose)}), "
+    print(f"Waits at idle prose questions: {prose['count']} ended ({_spread_line(prose)}), "
           f"{prose['waiting']} still waiting")
     print(f"Not a question reports: {got['noise']['count']}")
     print(f"Menus the scanner missed: {got['missed_menus']}")
@@ -766,6 +768,82 @@ def dev_fleet_register(args: argparse.Namespace, cfg: Config) -> int:
             return 1
         return 0
     return _dev_fleet(register)
+
+
+@command("dev-fleet menu", "open a fresh menu or permission dialog on a fixture session that has answered its own",
+         (("title",), {"help": "the fixture session: dev-menu or dev-permission"}),
+         (("--esc",), {"action": "store_true", "help": "dev-permission's dialog with a No row that takes no text, its "
+                                                       "label ending (esc), where its own is an input row"}))
+def dev_fleet_menu(args: argparse.Namespace, cfg: Config) -> int:
+    """Open a fresh menu on the fixture session `title` (`devfleet.fleet.rearm_menu`): a new call in its transcript and
+    its pane started again, with `--esc` in the form whose No row takes no text. Print `<title>: a fresh menu is open`
+    and return 0, or say why not on stderr and return 1."""
+    def rearm() -> int:
+        fleet.rearm_menu(cfg, args.title, form="esc" if args.esc else None)
+        print(f"{args.title}: a fresh menu is open")
+        return 0
+    return _dev_fleet(rearm)
+
+
+@command("dev-fleet scan", "one pass of the scanner's stand-in: register what the fixture fleet asks through the "
+         "approved router copy, and page it")
+def dev_fleet_scan(args: argparse.Namespace, cfg: Config) -> int:
+    """One pass of the scanner's stand-in (`devfleet.fleet.scan`): each question the fixture fleet asks offered to the
+    router copy's own `discord_qna.register`, and the pass that pages them written. Print the router row the copy gave
+    for each question, null for none, as one line of JSON, a list, and return 0, or say why not on stderr and return
+    1."""
+    return _dev_fleet(lambda: _print_json(fleet.scan(cfg)))
+
+
+@command("dev-fleet worker", "one pass of the discussion worker's stand-in, through the approved router copy")
+def dev_fleet_worker(args: argparse.Namespace, cfg: Config) -> int:
+    """One pass of the discussion worker's stand-in (`devfleet.fleet.tick`), the router copy's own
+    `direct_threads.tick()`. Print nothing and return 0, or say why not on stderr and return 1."""
+    def worker() -> int:
+        fleet.tick(cfg)
+        return 0
+    return _dev_fleet(worker)
+
+
+@command("dev-fleet run", "run the fixture fleet's loop in the foreground until Ctrl-C: a scan every 60 s and a worker "
+         "pass every 5 s")
+def dev_fleet_run(args: argparse.Namespace, cfg: Config) -> int:
+    """The fixture fleet's loop (`devfleet.fleet.run`), in the foreground: a scan at once and every 60 s, a worker
+    pass every 5 s. Return 0 at Ctrl-C, or say on stderr why a pass failed, which ends the loop, and return 1."""
+    def loop() -> int:
+        try:
+            fleet.run(cfg)
+        except KeyboardInterrupt:
+            pass
+        return 0
+    return _dev_fleet(loop)
+
+
+@command("dev-fleet bind", "bind a fixture session a discussion through the approved router copy, active",
+         (("title",), {"help": "the fixture session, as dev-prose"}))
+def dev_fleet_bind(args: argparse.Namespace, cfg: Config) -> int:
+    """Bind the fixture session `title` an active discussion through the router copy's own `direct_threads.save`
+    (`devfleet.fleet.bind_discussion`). Print the discussion's id and return 0, or say why not on stderr and return
+    1."""
+    def bind() -> int:
+        print(fleet.bind_discussion(cfg, args.title))
+        return 0
+    return _dev_fleet(bind)
+
+
+@command("dev-fleet reset", "kill the fixture fleet's tmux server, remove its files and stores, and start it again")
+def dev_fleet_reset(args: argparse.Namespace, cfg: Config) -> int:
+    """Start the fixture fleet again as new: its tmux server killed (`devfleet.fleet.down`, which refuses production's
+    configuration before anything is done), the state directory's fleet/ removed, its files, its stores and its pass
+    with it, and the fleet started (`devfleet.fleet.up`). Print the fleet's status as one line of JSON and return 0,
+    or say why not on stderr and return 1."""
+    def reset() -> int:
+        fleet.down(cfg)
+        files = cfg.state_dir / "fleet"
+        if files.exists():
+            shutil.rmtree(files)
+        return _print_json(fleet.up(cfg))
+    return _dev_fleet(reset)
 
 
 @command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")

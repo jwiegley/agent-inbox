@@ -64,8 +64,9 @@ public enum ReplyText {
         scalar == "\u{2028}" || scalar == "\u{2029}" || scalar.properties.generalCategory == .control
     }
 
-    /// Whether a Claude composer would take `text` as a command, as hera's `looks_like_command` reads the text `outbound`
-    /// returned: its first character that is not white space, once hera's removed set is taken out, is `!` or `/` (§7.4).
+    /// Whether a session's composer would take `text` as a command, as hera's `looks_like_command` reads the text `outbound`
+    /// returned, for every tool alike, Claude's, Codex's, Pi's and one hera does not know by name (C3.4): its first
+    /// character that is not white space, once hera's removed set is taken out, is `!` or `/` (§7.4).
     public static func looksLikeCommand(_ text: String) -> Bool {
         let first = sanitized(text).unicodeScalars.first { !$0.properties.isWhitespace }
         return first == "!" || first == "/"

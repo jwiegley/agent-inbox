@@ -38,7 +38,8 @@ public enum ChatBottom: Equatable, Sendable {
 /// A confirmation hera asks for before it takes a message (§7.4, C3.4). The screen asks it in `Lines.sendAsCommand` or
 /// `Lines.confirmControl(_:)`.
 public enum ChatPrompt: Equatable, Sendable {
-    /// Text that starts with `!` or `/`, to a Claude session: C11.1's `confirm_command`.
+    /// Text whose first non-blank character is `!` or `/`, to any session, whatever its tool, since hera asks for every
+    /// composer (C3.4): C11.1's `confirm_command`. The device gates nothing by the tool itself: hera's refusal asks.
     case command
     /// A steward's control (C8.6): `name` is the control, and `effect` what it does, C11.6's `{effect}`, both as hera gave them
     /// in C11.1's `confirm_control`.
@@ -59,7 +60,9 @@ public enum ChatPrompt: Equatable, Sendable {
 /// text back in the composer, or, once the model is gone, where the flow puts text back: the chat's open model, else a
 /// personal chat's stored draft (§9.5). While hera cannot be reached, or when its answer is lost, a personal chat's message
 /// waits in the outbox under its id, and a Positron chat's stays in the composer with `Not sent · Send` (§9.5). Text the
-/// flow puts back from elsewhere, a message the outbox's flush could not send among it, comes in through `takeBack`.
+/// flow puts back from elsewhere, a message the outbox's flush could not send among it, comes in through `takeBack`; so
+/// does a message that waited in the outbox when its chat turned Positron, which leaves the outbox then and is never sent
+/// from it (C3.4): its text is the composer's again, in memory, for John to send by hand.
 @MainActor @Observable
 public final class ChatModel {
     /// The chat's messages, oldest first, as its screen lists them.
@@ -224,17 +227,22 @@ public final class ChatModel {
     /// withheld or older than the store's: the chat view calls this again when the app comes back to the foreground, after
     /// `forgetPositronText`. While the app may not show Positron text, as once it has idled, a Positron chat fetches nothing
     /// and holds no text, and keeps its withheld form until a load once it may (C1.6, §13.13). A fetch hera refuses shows its
-    /// `error.reason`, and one that gets no answer the offline line, until a send or a fetch that succeeds.
+    /// `error.reason`, and one that gets no answer the offline line, until a send or a fetch that succeeds. The chat is
+    /// first the kind its newest stored snapshot says, Positron's or personal (`takeStoredSnapshot()`). The composer
+    /// takes what the flow kept for it, the messages that waited in the outbox when the chat turned Positron, with `Not
+    /// sent · Send` (`takeTextsBack()`).
     public func load() async {
+        takeStoredSnapshot()
         if chat.positron {
+            takeTextsBack()
             if mayShowPositronText() {
                 holdsText = true
                 await fetchText().value
             }
         } else {
-            takeStoredSnapshot()
             if let messages = try? store.messages(chatId: chat.id) { stored = messages }
             if draft.isEmpty, let kept = try? store.draft(chatId: chat.id) { draft = kept }
+            takeTextsBack()
             firstUnreadID = firstUnread()
             rebuild()
             await refillIfNeeded().value
@@ -253,15 +261,16 @@ public final class ChatModel {
     /// Takes the chat's whole stored list, `store.messages(chatId:)`, after a sync change (§7.5). A personal chat lists it,
     /// and takes its newer stored snapshot. A Positron chat's stored list is withheld: when it, or the chat's stored snapshot,
     /// shows what the text in memory lacks, or its last fetch failed, the text is fetched again, unless it has been forgotten.
-    /// A sync heard hera, so the connection's line goes (`heardHera()`).
+    /// A chat whose newer stored snapshot says it is Positron's now, or no longer, becomes that kind of chat first
+    /// (`takeStoredSnapshot()`; CC-9). A sync heard hera, so the connection's line goes (`heardHera()`).
     public func messagesChanged(_ messages: [ChatMessage]) {
         clearConnectionLine()
         stored = messages
+        takeStoredSnapshot()
         if chat.positron {
             if holdsText && (storeIsAhead || fetchFailed) { fetchText() }
             return
         }
-        takeStoredSnapshot()
         rebuild()
         if (try? store.refillEpoch(chatId: chat.id)) != nil { refillIfNeeded() }
     }
@@ -531,10 +540,23 @@ public final class ChatModel {
     /// about the last send, `nil` clearing it (ruling on text put back into a chat, Task 25b). The flow's `putBack` routes
     /// here the text it puts back into this chat while it is open: an Undo hera settled after the model that sent the
     /// message had gone, `nil`; a message the outbox's flush could not send, or one moved back from the outbox, `Not sent ·
-    /// Send`. A personal chat's stored draft follows, as it does a keystroke; a Positron chat's stays in the model (C1.6).
+    /// Send`, as one that waited there for a chat that then turned Positron. A personal chat's stored draft follows, as it
+    /// does a keystroke; a Positron chat's stays in the model (C1.6), so the chat is first the kind its newest stored
+    /// snapshot says (`takeStoredSnapshot()`): text that comes back as the chat turns Positron, before the model is
+    /// handed the change, is not stored.
     public func takeBack(text: String, line: String?) {
+        takeStoredSnapshot()
         draft = Self.composer(putting: text, before: draft)
         setSendLine(line)
+    }
+
+    /// Takes the texts the flow kept for this chat's composer while no model of it was open
+    /// (`AnswerFlow.takeTextsBack(for:)`): the messages that waited in the outbox for the chat when it turned Positron,
+    /// oldest first, before what the composer holds, with `Not sent · Send` (C1.6, C3.4).
+    private func takeTextsBack() {
+        for text in flow.takeTextsBack(for: chat.id).reversed() {
+            takeBack(text: text, line: Lines.notSentSend)
+        }
     }
 
     /// hera dropped `message`'s hold on John's Undo: its text goes back in the composer, before anything typed since.
@@ -594,8 +616,12 @@ public final class ChatModel {
     /// Keeps a message hera did not take. A personal chat's waits in the outbox under its id, and goes by itself once hera
     /// answers (§9.5): `Queued: sends when hera answers` shows until the store lists it or the outbox no longer holds it. A
     /// Positron chat's (C1.6), a confirmed one, whose confirmation the outbox does not keep, and one the outbox cannot take
-    /// stay in the composer with `Not sent · Send`, and the same text goes again under the same id.
+    /// stay in the composer with `Not sent · Send`, and the same text goes again under the same id. The chat is first the
+    /// kind its newest stored snapshot says (`takeStoredSnapshot()`), as in `takeBack`: a chat that turned Positron
+    /// before the model was handed the change keeps its message in the composer, and no draft of it is stored; the
+    /// outbox refuses such a chat by the store's row too (`Outbox.enqueueMessage`).
     private func keep(_ message: OutgoingMessage) {
+        takeStoredSnapshot()
         if !chat.positron && !message.isConfirmed && enqueue(message) {
             unsent = nil
             if message.fromComposer { draft = Self.composer(afterSending: message.text, from: draft) }
@@ -678,11 +704,40 @@ public final class ChatModel {
         try? store.setDraft(draft.isEmpty ? nil : draft, chatId: chat.id)
     }
 
-    /// Takes the store's snapshot of a personal chat when it is newer than the one held, so that whose turn it is, the live
-    /// line, the chips and the marks follow hera (§7.2). A Positron chat's stored snapshot is withheld: its text is fetched.
+    /// Takes the store's snapshot of the chat when it is newer than the one held, so that whose turn it is, the live line,
+    /// the chips, the marks, the route, the asker and the escapes follow hera's item events, never the snapshot the model
+    /// was made with (§7.2, CC-9). A Positron chat's stored snapshot is withheld, and its text is fetched, so a model that
+    /// holds the chat with its text leaves it to the fetch; one that holds it withheld, as while the app may show no
+    /// Positron text and nothing is fetched, has no text to lose and takes the snapshot, and fetches the text again
+    /// where it may hold it. The snapshot that says the chat is Positron's no longer is taken either way: the model is
+    /// then a personal chat's, listed from the store, and holds no fetched text. A personal chat whose snapshot says it
+    /// is Positron's now drops its text as an item's does (C1.6): the model keeps the withheld form, lists nothing from
+    /// the store, whose messages of the chat are withheld from then on, and holds the chat's text in memory only, fetched
+    /// from hera while the app may show Positron text, until `forgetPositronText()`; the composer's text stays, in
+    /// memory, and the store keeps no draft of it.
     private func takeStoredSnapshot() {
-        guard !chat.positron, let snapshot = try? store.item(id: chat.id), snapshot.rev > chat.rev else { return }
-        chat = snapshot
+        guard let snapshot = try? store.item(id: chat.id), snapshot.rev > chat.rev else { return }
+        if chat.positron {
+            guard !snapshot.positron else {
+                guard chat.withheld else { return }
+                chat = snapshot
+                if holdsText { fetchText() }
+                return
+            }
+            chat = snapshot
+            holdsText = false
+            fetchAgain = false
+            fetchFailed = false
+            fetched = []
+            keepDraft()
+        } else {
+            chat = snapshot
+            guard snapshot.positron else { return }
+            fetched = []
+            rebuild()
+            holdsText = mayShowPositronText()
+            if holdsText { fetchText() }
+        }
     }
 
     /// The `rev` of the chat's snapshot in the store, 0 when none is stored.
@@ -798,6 +853,13 @@ public final class ChatModel {
             let folded = message.from == .agent && message.messageId != newestAgent && lineCount(message.text) > unfoldedLines
             return .message(message, folded: folded)
         }
+    }
+
+    /// The items pinned above the chat's composer among `items` (`pinnedItems(for:in:)`), for the chat as it stands now: its
+    /// asker is the newest item event's, so that a steward's chat that lacked its steward's name when the screen opened
+    /// pins the steward's questions once hera names it (CC-9). The screen asks the model, and keeps no snapshot to ask by.
+    public func pinnedItems(in items: [Item]) -> [Item] {
+        Self.pinnedItems(for: chat, in: items)
     }
 
     /// The items pinned above the composer as answer bars (§7.1, §7.8): for a steward's chat, its `stq:` questions; for any

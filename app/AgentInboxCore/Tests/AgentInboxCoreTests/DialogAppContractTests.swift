@@ -70,6 +70,22 @@ private let t0 = Date(timeIntervalSince1970: 1_794_090_005)
         #expect(flow.sheetDrafts[poll] == nil)
     }
 
+    /// Slice F, F2(b), in the app: hera's 409 `item_changed` on a Reply has the app read the item again, whole, through
+    /// the flow's `readAgain`, which is the app's `whole(_:)`: the read reaches hera, the copy's context is kept as any
+    /// whole copy's, and the text stays in the sheet's draft.
+    @Test func itemChangedHasTheAppReadTheItemAgain() async throws {
+        let f = fake()
+        let a = try await launched(platform(f))
+        await a.networkChanged()
+        let flow = try #require(a.flow), stored = try #require(try a.store.item(id: poll))
+        f.routerRow(of: poll, .unreadable)
+        #expect(try a.store.context(for: poll) == nil)
+        #expect(await flow.reply(stored, text: "Both, one migration.") == .refused(line: "Item changed: look again."))
+        #expect(f.requests.contains { $0.method == "GET" && $0.path == "/v1/items/\(poll)" })
+        #expect(try a.store.context(for: poll) != nil)
+        #expect(flow.sheetDrafts[poll]?.text == "Both, one migration." && flow.sheetItem(for: stored).id == poll)
+    }
+
     /// S6, the app's part: a Chat about this whose call was lost keeps no draft and leaves `sending`, yet its item is fed
     /// to the flow at each sync (`AnswerFlow.itemsToWatch`), so that the sync showing hera took it binds its id, and the
     /// next tap goes under a new one.

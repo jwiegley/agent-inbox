@@ -1,5 +1,5 @@
 # gateway/tests/test_e2e.py
-import json, subprocess
+import asyncio, json, subprocess
 from contextlib import closing
 from pathlib import Path
 import pytest
@@ -12,7 +12,8 @@ from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.launch import data_dir
 from agent_inbox.clock import ts
-from tests.helpers import run, client_for, signed, enrol, dev_config, settled
+from agent_inbox.devfleet.talkback import scripted_reply
+from tests.helpers import run, client_for, signed, enrol, dev_config, nothing_posted, settled
 # The live checks' own, below the brief's three tests
 import os, shutil
 from agent_inbox.clock import Clock
@@ -46,6 +47,31 @@ async def begun(ctx):
     await ctx.catalog.refresh_conductors()
     await startup(ctx)
     await ctx.engine.tick()
+
+WORKED_WITHIN_S = 60.0  # the worker's passes until a turn is done, each a launcher's run
+TURN_ENDED = ("ready", "done", "notice", "held")  # the copy's states of a turn that the worker has finished with
+
+
+async def worked(cfg, ctx, turn_key, chat_id):
+    """The discussion worker's stand-in run (`fleet.tick`, the copy's own `direct_threads.tick()`) until the turn
+    `turn_key` is ended, which must be with its reply, then the catalog read and the engine ticked until the chat's
+    last message of John's is `replied`: what the fleet's loop and the serving gateway's do between them for a chat
+    bound to a discussion (C8.7's dev-tick)."""
+    store = data_dir(cfg) / "direct-threads.sqlite3"
+    async with asyncio.timeout(WORKED_WITHIN_S):
+        while find_turn(store, turn_key).state not in TURN_ENDED:
+            await asyncio.to_thread(fleet.tick, cfg)
+            await asyncio.sleep(0.2)
+    assert find_turn(store, turn_key).state in ("ready", "done"), find_turn(store, turn_key)
+    async with asyncio.timeout(30):
+        while True:
+            await ctx.catalog.refresh_local()
+            await ctx.engine.tick()
+            johns = [m for m in get_messages(ctx.db, chat_id, None, 20)[0] if m["from"] == "john"]
+            if johns[0]["delivery"]["state"] == "replied":
+                return
+            await asyncio.sleep(0.2)
+
 
 def skip_unless_r1r2(cfg):
     with closing(open_store(cfg.store_path)) as db:  # a store left to the collector fails the run under -W error
@@ -104,10 +130,12 @@ def test_answer_through_the_copy_types_into_the_fixture_pane(tmp_path):
                 assert receipt["state"] == "recorded", (
                     f"R1 must answer `recorded` for the fixture menu within its own call, not {receipt['state']}")
         run(go())
-        assert "RECORDED 2" in fleet.capture(cfg, "dev-menu")
+        # amended for Task 12 of the dialog plan: the menu answered on its second row becomes a composer
+        assert "Using Permissive for the evaluation." in fleet.capture(cfg, "dev-menu")
         row = read_row(data_dir(cfg) / "discord-qna.sqlite3", row_id)
         assert (row.status, row.reply) == ("recorded", f"app:{device}:screen:{ANSWER_ID}")
         assert get_item(ctx.db, f"qna:{row_id}")["answer"]["receipt"]["state"] == "recorded"
+        nothing_posted(cfg)
     finally:
         fleet.down(cfg)
         if ctx is not None:
@@ -136,6 +164,12 @@ def test_chat_turn_through_r2_submit(tmp_path):
         assert (turn.state, turn.body) == ("received", "Append speed most.")
         john = [m for m in get_messages(ctx.db, chat_id, None, 20)[0] if m["from"] == "john"]
         assert john[0]["delivery"]["state"] == "saved"
+        # the worker's stand-in then delivers the turn, and the gateway's tick takes its reply for the chat
+        run(worked(cfg, ctx, f"app:{device}:{MESSAGE_ID}", chat_id))
+        chat = get_messages(ctx.db, chat_id, None, 20)[0]
+        assert [m["delivery"]["state"] for m in chat if m["from"] == "john"] == ["replied"]
+        assert [m["text"] for m in chat if m["from"] == "agent"][0] == scripted_reply("dev-prose", 0)
+        nothing_posted(cfg)
     finally:
         fleet.down(cfg)
         if ctx is not None:

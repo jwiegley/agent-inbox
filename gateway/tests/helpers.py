@@ -30,9 +30,11 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
+from agent_inbox import copycaps
 from agent_inbox.clock import Clock, FakeClock, ts
 from agent_inbox.config import Config, load_config
 from agent_inbox.context import Context
+from agent_inbox.devfleet import fleet
 from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token
 from agent_inbox.launch import LAUNCHER, data_dir
@@ -45,9 +47,10 @@ from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.readers.transcripts import Transcripts
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
+from agent_inbox.server import build_context
 from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.sources import LiveSources
-from agent_inbox.store import SCHEMA, meta_set, open_items, open_ro, open_store, put_item, txn
+from agent_inbox.store import SCHEMA, meta_get, meta_set, open_items, open_ro, open_store, put_item, txn
 from tests.fakes import FIXTURES
 
 
@@ -256,8 +259,9 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
     program that exits 0 and prints its reply as JSON, `data` a fresh copy each time. A call to the launcher is
     answered by `replies[<its subcommand>]`, the last word of its command line; any other, to agent-deck, by the
     longest key of `replies` that is a prefix of the tuple of its words after the program that do not begin with `-`,
-    so `("session", "output")` answers any session. A call that no key answers is a KeyError: the test's mistake,
-    never a program's failure."""
+    so `("session", "output")` answers any session. A reply given as a RunResult is given back as it is: an exit other
+    than 0, a timeout or a program never started. A call that no key answers is a KeyError: the test's mistake, never
+    a program's failure."""
     async def fake(argv: list[str], *, stdin: str | None = None, timeout: float,
                    env: dict[str, str] | None = None) -> RunResult:
         calls.append((list(argv), stdin))
@@ -269,6 +273,8 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
             if not prefixes:
                 raise KeyError(words)
             key = max(prefixes, key=len)
+        if isinstance(replies[key], RunResult):
+            return replies[key]
         stdout = json.dumps(replies[key]).encode("utf-8")
         return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
     return fake
@@ -296,19 +302,31 @@ class ApprovedCopy:
         return []
 
     def status(self) -> dict:
-        """C10.1's `router_copy`: the approved commit, nothing committed since, no drift."""
+        """C10.1's `router_copy`: the approved commit, nothing committed since, no drift, and the slice-1 copy's
+        capabilities, R1 and R2."""
         return {"commit": APPROVED_COPY, "approved_at": ts(CTX_NOW), "commits_since": 0, "files_changed": 0,
-                "drift": False}
+                "drift": False, "capabilities": copycaps.NONE.as_json() | {"r1": True, "r2": True}}
 
 
 def approve_copy(ctx: Context) -> None:
     """Record APPROVED_COPY in `meta.router_copy` in `routercopy`'s own format, so that `routercopy.current` returns it,
-    its directory under the state directory's `router/`. No audit record is written, as `approve` would write one, so
-    that the store's audit stays the test's own: its `audit_seq` is 0, before any record."""
+    its directory under the state directory's `router/`, with the slice-1 copy's markers, R1 and R2 (C8.9), so that
+    a context serves slice 1's cards as before; a test that needs R6 or R8 sets them (`set_capabilities`). No audit
+    record is written, as `approve` would write one, so that the store's audit stays the test's own: its `audit_seq`
+    is 0, before any record."""
     record = {"commit": APPROVED_COPY, "sha256": {name: hashlib.sha256(b"").hexdigest() for name in COPY_FILES},
-              "approved_at": ts(CTX_NOW), "approved_by": "terminal", "audit_seq": 0}
+              "approved_at": ts(CTX_NOW), "approved_by": "terminal", "audit_seq": 0,
+              "capabilities": copycaps.NONE.as_json() | {"r1": True, "r2": True}}
     with txn(ctx.db):
         meta_set(ctx.db, COPY_KEY, json.dumps(record, separators=(",", ":")))
+
+
+def set_capabilities(ctx: Context, caps: copycaps.Capabilities) -> None:
+    """Rewrite the capabilities that `meta.router_copy` keeps for the approved copy (C8.9), as a test that needs R6
+    or R8 does; the rest of the record stays as it is."""
+    record = json.loads(meta_get(ctx.db, COPY_KEY))
+    with txn(ctx.db):
+        meta_set(ctx.db, COPY_KEY, json.dumps({**record, "capabilities": caps.as_json()}, separators=(",", ":")))
 
 
 # The stores of contexts that the collector freed in a thread other than the one that opened them, each with that
@@ -641,6 +659,52 @@ def dev_config(tmp_path: Path, commit: str | None = None) -> Config:
     with closing(open_store(cfg.store_path)) as db:
         approve(db, cfg, commit, "terminal", time.time(), listed_only=False)
     return cfg
+
+
+# The director's commit that the dialog's end-to-end tests run on (Task 14 of the dialog plan): R1 and R2's, or the
+# director plan's R6 and R8 commit, by its full id.
+DIALOG_COMMIT_ENV = "AGENT_INBOX_DIALOG_COMMIT"
+
+
+def dialog_config(tmp_path: Path) -> tuple[Config, copycaps.Capabilities]:
+    """A development configuration over `tmp_path` whose store approves the director's commit that
+    AGENT_INBOX_DIALOG_COMMIT names (`dev_config`), with the fixture fleet up (`fleet.up`), and the capabilities of that
+    copy (C8.9) as the store keeps them once they are read again with the fleet up (`copycaps.refresh`, `copycaps.of`):
+    `dev_config`'s approval ran the launcher before `<state>/tmux` was there, which in development runs nothing and
+    records NONE (Task 2). The test is skipped while the variable is unset. The fleet is brought down again when
+    anything here fails; once this returns, the caller brings it down (`fleet.down`) in its own `finally`."""
+    commit = os.environ.get(DIALOG_COMMIT_ENV)
+    if not commit:
+        pytest.skip(f"{DIALOG_COMMIT_ENV} names no director commit for the dialog paths")
+    cfg = dev_config(tmp_path, commit=commit)
+    try:
+        fleet.up(cfg)
+        ctx = build_context(cfg)
+        try:
+            run(copycaps.refresh(ctx))
+            caps = copycaps.of(ctx.db)
+        finally:
+            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+    except BaseException:
+        fleet.down(cfg)
+        raise
+    return cfg, caps
+
+
+def nothing_posted(cfg: Config) -> None:
+    """Assert that the fixture fleet's director stores hold nothing bound for Discord: no row of the router store's
+    `messages`, which the copy writes for each question it publishes there; no row of the discussion store's `posts`,
+    its queue of what it posts; and no discussion with a thread. The development gateway's launcher leaves the copy's
+    Discord configuration where it is, the live bot's, so that the fleet stays off Discord by the approved copy's own
+    rules alone, which this is the tripwire for: a copy that began to post from `dev-scan` or `dev-tick` would leave
+    one of these."""
+    director = data_dir(cfg)
+    with closing(open_ro(director / "discord-qna.sqlite3")) as db:
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0, "the copy published a question"
+    with closing(open_ro(director / "direct-threads.sqlite3")) as db:
+        assert db.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 0, "the copy queued a post"
+        assert db.execute("SELECT COUNT(*) FROM discussions WHERE thread IS NOT NULL").fetchone()[0] == 0, (
+            "a discussion has a thread")
 
 
 # The receipts of a write still on its way: an answer's `held` and `sending`, a chat message's `in_hold` and `sending`.

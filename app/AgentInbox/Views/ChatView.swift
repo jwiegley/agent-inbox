@@ -598,12 +598,13 @@ struct ChatView: View {
 
     // MARK: Values
 
-    /// Reads the questions pinned above the composer again (§6.8, §7.1, §7.8), at each update of the stream: those
-    /// `ChatModel.pinnedItems` pins among the unread stream's items, as the store holds them, with each one drawn that has
+    /// Reads the questions pinned above the composer again (§6.8, §7.1, §7.8), at each update of the stream: those the
+    /// model pins among the unread stream's items, by the chat's asker as it stands now (`ChatModel.pinnedItems(in:)`), not
+    /// by the snapshot the screen opened with, as the store holds them, with each one drawn that has
     /// resolved since, which keeps its place with Next until the screen closes (`ChatModel.pinned(open:drawn:stored:)`).
     private func refreshPinned() {
-        guard let chat else { return }
-        let open = ChatModel.pinnedItems(for: chat, in: (try? app.store.unreadItems()) ?? [])
+        guard let model else { return }
+        let open = model.pinnedItems(in: (try? app.store.unreadItems()) ?? [])
         let openIds = Set(open.map(\.id))
         let left = pinned.map(\.id).filter { !openIds.contains($0) }
         pinned = ChatModel.pinned(open: open, drawn: pinned, stored: app.items(ids: left))

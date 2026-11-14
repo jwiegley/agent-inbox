@@ -22,27 +22,30 @@ import re
 from dataclasses import dataclass
 
 from agent_inbox.clock import ts
+from agent_inbox.copycaps import NONE, Capabilities
 from agent_inbox.model import blank_item, option
 from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import host_of
 from agent_inbox.sanitize import sanitize, strip_ansi
-from agent_inbox.shape.common import asker_block, needs_pane_escape
+from agent_inbox.shape.common import asker_block
+from agent_inbox.shape.escapes import card_escapes, permission_options
 # The menu's escapes and C8.2's normalization are shape.risk's, imported and never copied, so that the cards and the
 # risk report drop the same options (ruling s1120-8).
 from agent_inbox.shape.risk import ESCAPES, assess, is_escape, norm_label
-from agent_inbox.vocab import ANSWER_IN_PANE, RECEIPTS, REFUSALS
+from agent_inbox.vocab import ANSWER_IN_PANE, NEEDS_PANE_FOR_NOW, RECEIPTS, REFUSALS
 
 # The router's pattern for an option it will not type, since choosing one opens a text field (discord_qna.py:21-22,
 # copied). R1 refuses such a choice (C8.2 step 7).
 CUSTOM_CHOICE = re.compile(
     r"type something|chat about|\bother\b|\bcustom\b|write your own answer|none of the above", re.I)
 
-# The lines a card shows (C1.2, C11): each escape's reason (C1.7; `needs_pane_escape`); the mark, and each
+# The lines a card shows (C1.2, C11): each escape's reason (C1.7; `escapes.card_escapes`); the mark, and each
 # option's reason, of a card whose join failed (§4.9; the line C8.2's label_mismatch refusal shows too), which is also
 # the reason of a Pi or Codex option whose label the sanitizer changed; C11.1's needs_pane line (vocab's
-# ANSWER_IN_PANE), the mark of a permission dialog until R8 (§4.3 rows 7 and 8) and the mark, and each option's
-# reason, of a multi-select menu (row 13); and C11.1's line for an option the router cannot type.
+# ANSWER_IN_PANE), the mark of a permission dialog that R8 cannot answer (§4.3 rows 7 and 8) and the mark, and each
+# option's reason, of a multi-select menu (row 13); and C11.1's line for an option the router cannot type.
+# NEEDS_PANE_FOR_NOW is the mark, and each option's reason, of every card while the approved copy lacks R1 (C8.9).
 _LABELS_DIFFER = RECEIPTS[("refused", "label_mismatch")]
 _CHOICE_NEEDS_PANE = REFUSALS["choice_needs_pane"][1]
 
@@ -259,7 +262,8 @@ def permission_command(body: str) -> str:
 
 
 def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | None, positron_hosts: tuple[str, ...],
-               first_id: str | None = None, first_created: float | None = None, capture: str | None = None) -> dict:
+               first_id: str | None = None, first_created: float | None = None, capture: str | None = None,
+               caps: Capabilities = NONE, bound: bool = False) -> dict:
     """The `qna:` item of a router row: all of it but `seq`, `rev`, `display_digest` and `tag`, which the store fills.
 
     `join` is `join_claude`'s result for a Claude menu or review step, made with `review` for a review, and None where
@@ -272,10 +276,19 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
     step names its first tab: `first_id` gives the item its id and `first_created` its `since` (§4.3 row 12, §6.11).
     `capture` is the session's pane as the engine captured it for the row's fingerprint, None for none: a Claude
     menu's or review's context is the agent's message above its block in it (`pane_context`; the whole-branch
-    review's F9), as pane text, and every other card's, or one whose capture gives none, is the router's body."""
+    review's F9), as pane text, and every other card's, or one whose capture gives none, is the router's body.
+
+    `caps` are the approved copy's capabilities (C8.9), NONE by default, which fails closed: without R1 every option is
+    disabled and the card needs the pane for now. `bound` says that the card's session's chat holds an active
+    discussion binding. The escapes are C1.2's (`escapes.card_escapes`). A permission dialog never serves an
+    always-allow row; with R8 and its one-time marks it serves only its one-time Yes and its No and is answerable,
+    and otherwise it needs the pane (`escapes.permission_options`)."""
     snapshot = row.snapshot
     source, kind = classify(snapshot)
     real = _real_options(snapshot)
+    in_pane = False  # a permission dialog that only the pane can answer
+    if source == "permission":
+        real, in_pane = permission_options(row.id, snapshot, real, caps)
     parsed_only = snapshot.get("tool") in _UNJOINED_TOOLS  # a Pi or Codex card: its labels are the pane's, sanitized
     needs_join = source in ("menu", "review") and not parsed_only
     joined = join if needs_join and join is not None and join.ok else None
@@ -306,7 +319,9 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
         # compares the label as served with the pane's as stored (step 8), so a label that the sanitizer changes is
         # disabled beforehand on every card, as a Claude label that would fail its join is (the coordinator's rulings
         # on Task 20, M4, and on Task 20c).
-        if failed:
+        if not caps.r1:
+            reason = NEEDS_PANE_FOR_NOW
+        elif failed:
             reason = unjoined
         elif CUSTOM_CHOICE.search(pane):
             reason = _CHOICE_NEEDS_PANE
@@ -324,7 +339,9 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
                 context_format="pane", options=options, command=command, fingerprint=row.fingerprint,
                 risk=assess(ask=ask, options=options, command=None if command is None else command["text"],
                             context=context, floor=floor, floor_rule=floor_rule))
-    item["escapes"].update(reply=needs_pane_escape(None), chat=needs_pane_escape(None))  # until R6 and R8 (C1.2)
+    item["escapes"] = card_escapes(source, snapshot, joined=joined is not None, multi_select=multi_select,
+                                   tool=snapshot.get("tool"), listed=session is not None, bound=bound, caps=caps,
+                                   row_pending=row.status == "pending")
     if source != "prose-yesno":  # a native modal holds its session; a prose yes/no only if declared (§4.5)
         item["blocking"] = {"value": True, "how": "modal", "blocks": None}
     item["native"].update(router_id=row.id, router_status=row.status,
@@ -332,6 +349,7 @@ def shape_card(row: RouterRow, *, join: JoinResult | None, session: Session | No
                           tool_use_id=None if step is None else step.tool_use_id, location=location)
     if step is not None and step.steps is not None:  # a review step's index is the questions' number: the last step
         item["form"] = {"step": step.question_index + 1, "steps": step.steps, "review": source == "review"}
-    # A permission dialog's answer is refused until R8 (§4.3 rows 7 and 8): the answer call's needs_pane check.
-    item["marks"]["needs_pane"] = ANSWER_IN_PANE if source == "permission" else unjoined if failed else None
+    # A permission dialog that R8 cannot answer is refused by the answer call's needs_pane check (§4.3 rows 7 and 8).
+    item["marks"]["needs_pane"] = (NEEDS_PANE_FOR_NOW if not caps.r1 else ANSWER_IN_PANE if in_pane
+                                   else unjoined if failed else None)
     return item
