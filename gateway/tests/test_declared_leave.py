@@ -26,7 +26,7 @@ from tests.helpers import CTX_NOW, enrol
 
 # Test helpers
 from tests.test_declared_accept import (ARES, ARGV, BODY, SESSIONS, accepted_ask, declare, events, message_count, moved,
-                                        page_pass, question_calls, said, scene, tick_at, verdict_of)
+                                        page_pass, question_calls, said, scene, tick_at, verdict_of, waits)
 from tests.test_declared_accept import no_judging_failed  # noqa: F401  (autouse here too: no judging of this file fails)
 from tests.test_declared_chat import AT_PROMPT, CANARY, CHAT, PLAIN, SAID, accepted_chat
 from tests.test_transcript_watch import answer_call, answer_receipt
@@ -141,6 +141,43 @@ def test_the_question_read_is_paced_at_10_s_and_made_for_a_versionless_read_only
         tick_at(ctx, engine, sources, CTX_NOW + t)
         assert question_calls(sources) == reads, t
     assert ask_item(ctx, made)["state"] == "open"
+
+def test_a_versionless_read_that_stands_is_kept_by_its_own_time_and_read_no_more(tmp_path):
+    ctx, engine, sources, spool = scene(tmp_path)
+    made = declare(spool.path, ARGV, now=CTX_NOW)
+    said(sources, BODY, at=CTX_NOW + 4, version=None); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    said(sources, BODY, at=CTX_NOW + 4.5, version=None)          # the same response, another time from agent-deck (M3)
+    sources.calls.clear()
+    for t in (20, 30, 40, 50):
+        tick_at(ctx, engine, sources, CTX_NOW + t)
+    assert question_calls(sources) == 1 and ask_item(ctx, made)["state"] == "open"       # confirmed once, then kept by that read's time
+    kept = json.loads(verdict_of(ctx, made["id"])["response"])
+    assert (kept["timestamp"], kept["read_timestamp"]) == (CTX_NOW + 4, CTX_NOW + 4.5)   # the question's `since` has not moved
+    assert ask_item(ctx, made)["since"] == ts(CTX_NOW + 4)
+    said(sources, BODY, at=CTX_NOW + 4, version="v7"); tick_at(ctx, engine, sources, CTX_NOW + 60)   # a read with a version: its version kept
+    assert json.loads(verdict_of(ctx, made["id"])["response"]) == {
+        "timestamp": CTX_NOW + 4, "request_id": "r1", "message_id": "m1", "content_version": "v7", "content_sha256": None}
+
+def test_a_waiting_records_question_read_is_the_evidence_for_the_sessions_older_item_too(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    later = declare(spool.path, ["--ask", "Second?", "--option", "A|Now", "--option", "B|Later"], now=CTX_NOW + 8)
+    moved(sources, GONE); sources.calls.clear()                  # the session at work on something new: the read is `pending`
+    tick_at(ctx, engine, sources, CTX_NOW + 31)                  # the judging of the record that waits takes the 10 s pace's one read
+    assert question_calls(sources) == 1 and waits(spool, later)  # which decides nothing of that record
+    item = ask_item(ctx, made)                                   # and is the same evidence for the older question (M2)
+    assert (item["state"], item["reason"]["code"]) == ("resolved_elsewhere", "resolved_in_session")
+
+def test_a_question_read_of_an_earlier_tick_serves_no_later_one(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    declare(spool.path, ["--ask", "Second?", "--option", "A|Now", "--option", "B|Later"], now=CTX_NOW + 8)
+    sources.outputs[ARES] = Output("read", "Something later.", "v9", CTX_NOW + 30)
+    sources.transcripts[ARES] = {"outcome": "completed", "request_id": "r1", "message_id": "m1", "body": "x"}     # a body that confirms no response
+    tick_at(ctx, engine, sources, CTX_NOW + 31)                  # the judging's read: for the item, its response stands by it
+    assert ask_item(ctx, made)["state"] == "open"
+    engine._question_read[ARES] = (CTX_NOW + 31, declared.Reading("pending"))        # were that read `pending`, kept from that tick,
+    sources.outputs[ARES] = Output("read", "Something later still.", "v10", CTX_NOW + 32)
+    tick_at(ctx, engine, sources, CTX_NOW + 36)                  # the pace holds this tick's own read back, and the old one proves nothing
+    assert ask_item(ctx, made)["state"] == "open" and question_calls(sources) == 2       # the accepting read and one since
 
 def test_no_leaving_while_a_send_of_the_gateways_to_the_session_is_in_flight(tmp_path):
     ctx, engine, sources, spool, made = accepted_ask(tmp_path)

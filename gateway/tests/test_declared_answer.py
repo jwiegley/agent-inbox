@@ -39,27 +39,28 @@ IDENTITY = {"session": ARES, "tool": "claude"}
 SENT = {"success": True, "tagged": False, "submitted": True}
 SEND_ARGV = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait", "--require-input-prompt", "--", ARES]
 
-def accept_poll(ctx, tmp_path, *, sent=SENT):
+def accept_poll(ctx, tmp_path, *, sent=SENT, version="v1"):
     """C8.12's example accepted on `ctx`, its response standing: `(made, item)`. The context's sources are made the
     engine's FakeSources, so that the executor's check reads what the test sets; its runner answers the launcher's
     `identity` and `transcript` and agent-deck's send with `sent`, each call recorded in `ctx.calls`; `ctx.engine` is
     the engine, the hold manager attached to it. The record is declared 6 s before the context's clock and said 2 s
-    before it, and accepted by a tick where that clock stands."""
+    before it, and accepted by a tick where that clock stands; `version` is the response's, None for a session whose
+    `session output` carries none, a Pi session's."""
     now = ctx.clock.now()
     ctx.sources = sources = FakeSources(now=now, sessions=dict(SESSIONS), hosts=dict(HERA_UP), stewards={}, spool=tmp_path / "spool")
     ctx.engine = Engine(ctx, sources)
     ctx.holds.attach(ctx.engine)
     made = declare(sources.spool().path, ARGV, now=now - 6)
-    said(sources, BODY, at=now - 2); run(ctx.engine.tick())
+    said(sources, BODY, at=now - 2, version=version); run(ctx.engine.tick())
     ctx.calls = []
     ctx.run = answering(ctx.calls, identity=IDENTITY, sent=sent)
     return made, get_item(ctx.db, "ask:" + made["id"])
 
-def declared_poll(tmp_path, *, sent=SENT):
+def declared_poll(tmp_path, *, sent=SENT, version="v1"):
     """C8.12's example accepted on a context made with the fixture fleet, its response standing (`accept_poll`):
     `(ctx, made, item)`, accepted at CTX_NOW, where the context's clock stands; `ctx.device` is an enrolled device."""
     ctx = make_ctx(tmp_path / "state", with_fixture_fleet=True)
-    made, item = accept_poll(ctx, tmp_path, sent=sent)
+    made, item = accept_poll(ctx, tmp_path, sent=sent, version=version)
     ctx.device = enrol(ctx)
     return ctx, made, item
 
@@ -202,6 +203,24 @@ def test_the_response_is_read_under_the_lock_whatever_the_10_s_pace(tmp_path):
     stood(quiet.sources); quiet.sources.calls.clear()
     answer(quiet, item2, "A")
     assert [call[0] for call in quiet.sources.calls if call[0] in READS] == ["output"] and len(sends(quiet)) == 1   # `unchanged`: it stands
+
+def test_a_session_whose_output_carries_no_version_gets_the_question_read_at_the_answer(tmp_path):
+    ctx, made, item = declared_poll(tmp_path / "at_work", version=None)      # a Pi session's read: no version (F1 of the review)
+    ctx.sources.transcripts[ARES] = dict(GONE)                   # its last response the same, by time and content; the session at work
+    ctx.sources.calls.clear()
+    answer(ctx, item, "A")
+    assert [call[0] for call in ctx.sources.calls if call[0] in READS] == ["output", "identity", "question"]    # the tick's shortcut is not the answer's
+    assert sends(ctx) == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("refused", "changed")
+    assert (now_item(ctx, item)["state"], now_item(ctx, item)["stream"]) == ("refused", None)
+    quiet, _, item2 = declared_poll(tmp_path / "stands", version=None)
+    quiet.sources.calls.clear()
+    answer(quiet, item2, "A")                                    # and where that read says the response stands, the label goes
+    assert [call[0] for call in quiet.sources.calls if call[0] in READS] == ["output", "identity", "question"]
+    assert sends(quiet) == [(SEND_ARGV, "Push now")] and now_item(quiet, item2)["state"] == "answered"
+    held, _, item3 = declared_poll(tmp_path / "held", version=None)
+    held.sources.transcripts[ARES] = {"outcome": "held", "reason": "x"}
+    answer(held, item3, "A")                                     # a read that proves nothing sends nothing
+    assert sends(held) == [] and (receipt(held)["code"], now_item(held, item3)["state"]) == ("not_sent", "open")
 
 UNPROVED = {"question_held": lambda s: s.transcripts.update({ARES: {"outcome": "held", "reason": "x"}}),
             "launcher_failed": lambda s: s.transcripts.update({ARES: dict(LAUNCHER_FAILED)}),

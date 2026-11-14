@@ -89,7 +89,10 @@ item or on a chat. While hera's last listing failed nothing of it is judged, and
 - **The session moved on** (`stands`): `session output` is read at each tick by the version that the row keeps, and
   `unchanged` says that the response stands. Any other answer proves nothing by itself: one `question` read, at most
   once in QUESTION_PACE_S for a session, then says whether the response that asked is still the session's last,
-  and a versionless read prompts it only when its time or its content differs from those kept. Once the session
+  and a versionless read prompts it only when its time or its content differs from those kept. That one read
+  serves every declared question of its session in its tick: the judging's read for a record that waits is the
+  evidence for the session's older question too, which the pace would else keep unread for as long as the record
+  waits (`_question_read`). Once the session
   has moved on, and while no send of the gateway's to it is in flight, an `ask:` item leaves `resolved_elsewhere`,
   `resolved_in_session`, and a declared chat `resolved_elsewhere`, `answered_in_pane`, undecorated.
 - **The session asked again**: at an acceptance, as an `ask:` item or on the chat, every other `ask:` item of the
@@ -143,6 +146,9 @@ _ANSWERS = ("sending", "awaiting_confirmation")  # the states of an item that is
 # C2.2's delivery states of a message of John's that was sent, each with its `sent_at`: on its way to a reply, replied
 # to, and sent with no reply matched. One held uncertain may not have landed, and proves nothing.
 _SENT = ("sent", "replied", "held_no_reply")
+# In a row's `response`: the timestamp of the last versionless `session output` read that found the response standing,
+# kept only where it is not the response's own `timestamp`, which is the question's `since` and never moves (`stands`).
+_READ_TIMESTAMP = "read_timestamp"
 _GATEWAY_MESSAGE = re.compile(r"m-([0-9]+)")  # C2.2: the id of a message the gateway made, with its first event's seq
 DROP_REASONS = ("malformed", "expired", "unbound", "conductor", "too_many", "not_asked")  # C8.12's, in its order
 
@@ -392,7 +398,8 @@ def johns_words(db: sqlite3.Connection, row: sqlite3.Row) -> dict | None:
 
 
 async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Session, *, now: float,
-                 read_at: dict[str, float] | None) -> bool | None:
+                 read_at: dict[str, float] | None, shortcut: bool = True,
+                 readings: dict[str, tuple[float, Reading]] | None = None) -> bool | None:
     """Whether the response that asked the declared question of `row`, an accepted declaration's row, is still the
     last of `session` (C8.12, "The session moved on"): True, it stands; False, the session has moved on; None,
     nothing proved. It reads no clock: `now` is the caller's time for the pace, and `read_at` the pace itself, each
@@ -400,15 +407,27 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
 
     `session output` is read by the `content_version` that the row keeps (`Sources.output`). `unchanged` says that
     the response stands. A read that `failed`, or that is `unconfirmed`, proves nothing. Any other answer proves
-    nothing by itself, since the version moves with any record appended to the transcript: where the read carries
-    no version, as a Pi session's, the response stands while its timestamp and the SHA-256 of its content are those
-    that the row keeps; otherwise the session's identity and one `question` read are taken, with a `read_at` at most
-    once in QUESTION_PACE_S for the session, an identity that could not be had counting as the read made, and None
-    is the answer of a call that the pace holds back. By that read (`reading`): `completed` with the row's
-    `request_id` and `message_id`, the response stands, and the `session output` read that prompted it is then the
-    one kept, the row's `response` taking its `content_version`, or the hash of its content where it has none, so
-    that the next read is `unchanged` again; `pending`, or `completed` with another request or another message, the
-    session has moved on; anything else proves nothing."""
+    nothing by itself, since the version moves with any record appended to the transcript. Where the read carries
+    no version, as a Pi session's, the tick takes the response as standing while its timestamp and the SHA-256 of
+    its content are those that the row keeps of the last read that found it standing; that shortcut is the tick's
+    alone, and a caller that gives `shortcut` false, the answer's check under the session's lock, has none: there
+    only `unchanged` stands without a `question` read (C8.12, "The answer", step 2). Otherwise the session's
+    identity and one `question` read are taken, with a `read_at` at most once in QUESTION_PACE_S for the session, an
+    identity that could not be had counting as the read made.
+
+    `readings`, where the caller keeps it, is each session's last `question` read for a declaration with the time
+    it was made at, the judging's of a record that waits (`Declared._judge_session`) or an earlier call's of this
+    function: a call that the pace holds back takes the one made at this same `now`, in the same tick, since one
+    read is the same evidence for every declared question of its session, and so the judging's reads, which come
+    first in each tick, starve no declaration that stands. With none made at `now`, None is the answer of a call
+    that the pace holds back.
+
+    By that read (`reading`): `completed` with the row's `request_id` and `message_id`, the response stands, and
+    the `session output` read that prompted it is then the one kept, the row's `response` taking its
+    `content_version`, or where it has none the hash of its content and, where it differs from the response's own,
+    its timestamp (`read_timestamp`; the row's `timestamp` is the question's `since` and never moves), so that the
+    next read is `unchanged`, or the tick's shortcut holds, again; `pending`, or `completed` with another request or
+    another message, the session has moved on; anything else proves nothing."""
     kept = json.loads(row["response"])
     out = await sources.output(session, kept["content_version"])
     if out.outcome == "unchanged":
@@ -416,17 +435,24 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
     if out.outcome != "read":
         return None
     content_sha256 = _sha256(out.content or "") if out.version is None else None
-    if out.version is None and (out.timestamp, content_sha256) == (kept["timestamp"], kept["content_sha256"]):
+    if shortcut and out.version is None and (out.timestamp, content_sha256) == (
+            kept.get(_READ_TIMESTAMP, kept["timestamp"]), kept["content_sha256"]):
         return True
-    if read_at is not None:
-        last = read_at.get(session.id)
-        if last is not None and now - last < QUESTION_PACE_S:
+    read = None
+    last = None if read_at is None else read_at.get(session.id)
+    if last is not None and now - last < QUESTION_PACE_S:
+        made_at, read = (readings or {}).get(session.id, (None, None))
+        if made_at != now:
             return None
-        read_at[session.id] = now
-    identity = await sources.identity(session)
-    if identity is None:
-        return None
-    read = reading(await sources.question(identity, session.tool))
+    else:
+        if read_at is not None:
+            read_at[session.id] = now
+        identity = await sources.identity(session)
+        if identity is None:
+            return None
+        read = reading(await sources.question(identity, session.tool))
+        if readings is not None:
+            readings[session.id] = (now, read)
     if read.kind == "pending":
         return False
     if read.kind != "completed":
@@ -434,6 +460,9 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
     if (read.request_id, read.message_id) != (kept["request_id"], kept["message_id"]):
         return False
     known = {**kept, "content_version": out.version, "content_sha256": content_sha256}
+    known.pop(_READ_TIMESTAMP, None)
+    if out.version is None and out.timestamp != kept["timestamp"]:
+        known[_READ_TIMESTAMP] = out.timestamp
     if known != kept:
         with txn(ctx.db):
             ctx.db.execute("UPDATE declarations SET response = ? WHERE id = ?",
@@ -503,10 +532,13 @@ class Declared:
 
     def _declared_begin(self) -> None:
         """What is kept between ticks, made empty: each session's last response as a `read` gave it, by which the next
-        read asks (`--if-version`), when each session's last `question` read for a declaration was made, and when
-        each router row of the last read of the router's store was created."""
+        read asks (`--if-version`), when each session's last `question` read for a declaration was made and what
+        it said, and when each router row of the last read of the router's store was created."""
         self._outputs: dict[str, Output] = {}  # by session id: its last `read` Output
         self._question_at: dict[str, float] = {}  # by session id: the time of its last `question` read
+        # By session id: that last `question` read with the time it was made at, the judging's or `stands`'s own,
+        # which serves every declared question of the session judged at that same time (`stands`).
+        self._question_read: dict[str, tuple[float, Reading]] = {}
         # By router row id: when the row was created, as the last read of the router's store gave it, by which an
         # acceptance knows the prose yes/no cards that came after its question (`_supersede_prose_cards`).
         self._row_created: dict[str, float] = {}
@@ -639,7 +671,9 @@ class Declared:
         """Judge `records`, those of `session` that no card decided, by its last response (C8.12's step 5, "A completed
         response"). The response decides the records whose `at` its timestamp is at or after; with none, or with no
         timestamp, no further read is made. For them the session's identity and one `question` read are taken, at
-        most once in QUESTION_PACE_S for the session, an identity that could not be had counting as the read made.
+        most once in QUESTION_PACE_S for the session, an identity that could not be had counting as the read made;
+        the read is kept with its time (`_question_read`) for the declared questions of the session that stand,
+        which the tick's withdrawal judges after this and whose own read the pace would hold back (`stands`).
         Only a read that is `completed` (`reading`) with a body that holds the response (`_holds_response`) decides:
         of those records, the ones whose ask the body holds word for word (`holds_ask`) are candidates, the one with
         the latest `at`, ties the greater id, is accepted (`_accept`), and each of the others is dropped `not_asked`,
@@ -658,6 +692,7 @@ class Declared:
         if identity is None:
             return
         read = reading(await self.sources.question(identity, session.tool))
+        self._question_read[session.id] = (now, read)
         if read.kind != "completed" or not _holds_response(out.content, read.body):
             return
         asked = [declaration for declaration in decided if holds_ask(declaration.ask, read.body)]
@@ -867,7 +902,8 @@ class Declared:
         session = snap.sessions.get(row["session_id"])
         if session is None or session.status == "stopped":
             return self._ask_leaves(row, item, "session_ended", now)
-        still = await stands(self.ctx, self.sources, row, session, now=now, read_at=self._question_at)
+        still = await stands(self.ctx, self.sources, row, session, now=now, read_at=self._question_at,
+                             readings=self._question_read)
         if still is not False or send_in_flight(db, row["session_id"]):
             return None
         item, stood = get_item(db, row["item_id"]), standing(db, row["item_id"])
@@ -915,7 +951,8 @@ class Declared:
         session = snap.sessions.get(row["session_id"])
         if session is None or session.status == "stopped":
             return self._chat_leaves(row, chat, "session_ended", now)
-        still = await stands(self.ctx, self.sources, row, session, now=now, read_at=self._question_at)
+        still = await stands(self.ctx, self.sources, row, session, now=now, read_at=self._question_at,
+                             readings=self._question_read)
         if still is not False or send_in_flight(db, row["session_id"]):
             return None
         chat, stood = get_item(db, row["item_id"]), standing(db, row["item_id"])

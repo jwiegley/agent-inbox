@@ -18,7 +18,8 @@ taken, the question is read again (`send`'s `before`), the first of these decidi
   `answered_text`, at the send of his message, which is its winner; its declaration ended with that winner.
 - **The response that asked** is read by the tick's own reading (`declared.stands`), whatever the 10 s pace, so that
   there is one reading of "the response stands": `session output` by the version kept, and unless that is
-  `unchanged` one `question` read. It stands: the send goes on. The session has moved on: `changed`. A read that
+  `unchanged` one `question` read, also for a session whose output carries no version, a Pi session's, which the
+  tick alone may take as standing by its time and its content (`shortcut` false; C8.12's step 2). It stands: the send goes on. The session has moved on: `changed`. A read that
   proves nothing, a `held` or a failed one among them, or a context with no sources: `not_sent` (C1.8: positive
   evidence only).
 
@@ -97,7 +98,7 @@ async def send_declared_answer(ctx: Context, item: dict, answer: dict) -> dict:
             return "not_sent"
         if ctx.sources is None:
             return "not_sent"
-        still = await stands(ctx, ctx.sources, row, current, now=ctx.clock.now(), read_at=None)
+        still = await stands(ctx, ctx.sources, row, current, now=ctx.clock.now(), read_at=None, shortcut=False)
         return None if still else "not_sent" if still is None else "changed"
 
     sent = await send(ctx, session, label, chat_id=f"chat:{session.id}", op="answer", item_id=item["id"],
