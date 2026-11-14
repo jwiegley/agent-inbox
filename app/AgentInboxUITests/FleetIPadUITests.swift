@@ -142,6 +142,24 @@ final class FleetIPadUITests: XCTestCase {
         XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
     }
 
+    /// G7 of the fix wave's re-review, ruled as R6: the list's own C. Beside the Fleet with no session's or steward's
+    /// detail on top of the detail column, here a pane, C is the chat of the selected session's row
+    /// (`FleetKeyRows.chatAndPane`), asked of hera from the list, and it takes the column in the pane's place: the
+    /// chat stands alone there, with nothing under it to go back to.
+    func testCFromTheListIsTheSelectedRowsChatWhichTakesTheColumn() {
+        app.command("3", .command, until: element("fleet-header"))
+        app.typeKey("j", modifierFlags: [])
+        selected(element("fleet-session-0a1b2c3d-1794000000"))
+        app.typeKey("p", modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
+        app.typeKey("c", modifierFlags: [])
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForNonExistence(timeout: 60))
+        XCTAssertFalse(back.exists, "the chat lies over another screen")
+        XCTAssertFalse(app.staticTexts["session-title"].exists)
+        XCTAssertTrue(element("fleet-session-0a1b2c3d-1794000000").isSelected)
+    }
+
     /// F7 of the dashboard's whole-branch review: with the Inbox beside a session's detail, reached by a Fleet row and
     /// then the sidebar's Inbox, one screen holds the keys, the stream. C and P go to the session the detail shows, a
     /// chat pushed over the detail holds them in its turn, and J opens the stream's first row. Before each key the
