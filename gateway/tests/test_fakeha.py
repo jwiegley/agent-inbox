@@ -33,14 +33,15 @@ from aiohttp.test_utils import TestServer
 from agent_inbox.api.app import build_app
 from agent_inbox.cli import main
 from agent_inbox.clock import is_timestamp
-from agent_inbox.config import load_config, load_webhook
+from agent_inbox.config import load_config, load_webhook, parse_webhook
 from agent_inbox.devfleet import fakeha, hapackage
 from agent_inbox.devfleet.fleet import FleetError
 from agent_inbox.health import Notices
+from agent_inbox.notify import webhook
 from agent_inbox.notify.compose import encode
 from agent_inbox.store import get_item, notification
 from agent_inbox.tlsid import ensure_tls, server_context
-from tests.helpers import CTX_NOW, client_for, contract_blocks, ha_ctx, ha_due, make_ctx, run
+from tests.helpers import CTX_NOW, client_for, contract_blocks, ha_ctx, ha_due, make_ctx, run, until
 
 # C12's test secret, H1's, whose SHA-256 is `helpers.HA_SECRET_SHA256`: never used for anything but tests.
 HA_SECRET = "dGVzdC1zZWNyZXQtbm90LWZvci1hbnktcmVhbC11c2U"
@@ -201,7 +202,7 @@ def test_the_webhook_takes_what_the_script_takes_records_it_and_reports_the_rest
     assert stat.S_IMODE((cfg.state_dir / "fleet" / "ha").stat().st_mode) == 0o700
 
 
-def test_the_webhooks_report_may_be_a_coroutine_as_the_served_fakes_is(tmp_path):
+def test_the_webhooks_report_may_be_a_coroutine_whose_work_is_done_before_the_answer(tmp_path):
     cfg = dev(tmp_path)
     path = urlsplit(fakeha.prepare(cfg)[1]).path
     awaited = []
@@ -213,8 +214,8 @@ def test_the_webhooks_report_may_be_a_coroutine_as_the_served_fakes_is(tmp_path)
     async def go():
         async with client_for(fakeha.app(cfg, report=report)) as c:
             assert (await c.post(path, data=encode({**EXAMPLE, "extra": 1}))).status == 200
+            assert awaited == [{"v": 1, "kind": "invalid_call", "detail": "refused: keys", "tag": TAG}]
     run(go())
-    assert awaited == [{"v": 1, "kind": "invalid_call", "detail": "refused: keys", "tag": TAG}]
 
 
 def test_the_phone_is_read_from_the_record(tmp_path):
@@ -626,6 +627,103 @@ def test_serving_answers_on_the_fakes_port_and_reports_to_the_gateway_once_it_ha
     assert gateway.answers() == [{"v": 1, "kind": "invalid_call", "detail": "refused: group", "tag": TAG}]
     with socket.socket() as again:                                          # and its port is free once it has stopped
         again.bind(("127.0.0.1", fakeha.PORT))
+
+
+async def listening(serving, session, address):
+    """Wait until the fake that the task `serving` runs answers at `address`, its webhook's: a POST to another id
+    than its own, which it answers 200 and neither records nor reports. A positive wait."""
+    other = address.rsplit("/", 1)[0] + "/" + "x" * 43
+    for _ in range(6000):
+        assert not serving.done(), serving.exception()
+        with suppress(aiohttp.ClientConnectionError):
+            async with session.post(other, data=b"{}") as reply:
+                assert reply.status == 200
+                return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the fake never listened")
+
+
+def test_the_served_fake_answers_before_its_report_goes_and_a_stop_waits_for_the_report(tmp_path, monkeypatch):
+    # Home Assistant's webhook answers at once and the script reports from there. The report's post is held here on
+    # an event of the test's: the webhook's 200 comes while the report is still unsent, and the fake, stopped
+    # meanwhile, sends it before it ends.
+    cfg = dev(tmp_path)
+    monkeypatch.setattr(fakeha, "PORT", free_port())                        # not 7445, which a running fleet may hold
+    secret, address = fakeha.prepare(cfg)
+    sent = []
+
+    async def go():
+        release = asyncio.Event()
+
+        async def held(cfg, path, payload, secret, post):
+            await release.wait()
+            sent.append((path, json.loads(payload), secret, post))
+            return 200, {"ok": True}
+
+        monkeypatch.setattr(fakeha, "_post", held)
+        serving = asyncio.create_task(fakeha.serve(cfg))
+        try:
+            async with aiohttp.ClientSession() as session:
+                await listening(serving, session, address)
+                async with asyncio.timeout(60):                             # a positive wait: the answer is not held
+                    async with session.post(address, data=encode({**EXAMPLE, "group": "Health"})) as reply:
+                        assert reply.status == 200
+                assert sent == [] and [entry["problems"] for entry in fakeha.calls(cfg)] == [["group"]]
+        finally:
+            serving.cancel()                                                # Ctrl-C, with the report on its way
+            release.set()
+            with suppress(asyncio.CancelledError):
+                await serving
+    run(go())
+    assert sent == [("/v1/ha/report", {"v": 1, "kind": "invalid_call", "detail": "refused: group", "tag": TAG},
+                     secret, None)]
+
+
+def test_a_body_of_the_notifiers_own_that_the_served_fake_refuses_ends_failed(tmp_path, monkeypatch):
+    # C7.5, as production orders it: the gateway's own notifier posts through its sender, and the webhook's own
+    # transport, to the served fake a body that the script refuses; the fake answers, the sender records the body as
+    # accepted, and the fake's report, taken by the gateway's own intake through its certificate, then turns the
+    # notification `failed`. A report that came before the answer would find nothing accepted and leave it `sent`.
+    ctx, _ = ha_ctx(tmp_path)
+    (ctx.cfg.state_dir / "ha-secret").write_text(HA_SECRET)                 # the secret whose hash `ha_ctx` configured
+    monkeypatch.setattr(fakeha, "PORT", free_port())
+    address = fakeha.prepare(ctx.cfg)[1]
+    hook = parse_webhook(address)
+    item = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    tag = item["tag"]
+
+    async def drifted(body):                                                # the notifier's body, one key out of form
+        await webhook.post(hook, ctx.cfg.ha, encode({**json.loads(body), "level": "loud"}))
+
+    def reports():
+        return [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = 'ha-report' "
+                                                                  "ORDER BY seq")]
+
+    async def go():
+        server = TestServer(build_app(ctx), host="127.0.0.1")               # the gateway, on a port of the test's own
+        await server.start_server(ssl=server_context(ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), CTX_NOW)))
+        served = replace(ctx.cfg, port=server.port)
+        serving = asyncio.create_task(fakeha.serve(served))
+        try:
+            async with aiohttp.ClientSession() as session:
+                await listening(serving, session, address)
+            ctx.notifier.sender.post = drifted
+            await ctx.notifier.step()
+            ctx.clock.t += 20
+            await ctx.notifier.step()                                       # the item falls due, and its body goes
+            assert notification(ctx.db, tag)["count"] == 1                  # accepted: the webhook answered 200
+            await until(reports, timeout=60)                                # the report, once the gateway has taken it
+        finally:
+            serving.cancel()
+            with suppress(asyncio.CancelledError):
+                await serving
+            await server.close()
+        return served
+    served = run(go())
+    row = notification(ctx.db, tag)
+    assert (row["count"], row["result"]) == (1, "failed")
+    assert [(report["kind"], report["tag"]) for report in reports()] == [("invalid_call", tag)]
+    assert [entry["problems"] for entry in fakeha.calls(served)] == [["level"]] and fakeha.standing(served) == {}
 
 
 def test_without_the_package_a_tap_and_a_report_say_so_and_post_nothing(tmp_path, monkeypatch):

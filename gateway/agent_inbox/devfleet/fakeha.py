@@ -9,7 +9,8 @@ or the keychain.
 - **Its webhook** (`app`, `serve`), `http://127.0.0.1:7445/api/webhook/<id>`, POST only, takes a body as the
   package's script takes it (`hapackage.problems`), answers 200 whatever the result, as Home Assistant's webhook
   does, and for a body with problems posts the script's own `invalid_call` report (`hapackage.refusal_payload`) and
-  shows nothing.
+  shows nothing. The served fake answers first and reports afterwards, as the webhook answers at once and the script
+  runs from there (`serve`).
 - **Its record**, `<state>/fleet/ha/calls.jsonl` (`record`, `calls`), one line for each call
   (`{"at", "call", "problems"}`), each tap (`{"at", "tap": {"tag", "button", "action", "watch"}, "status", "response",
   "fallback"}`) and each report (`{"at", "report": {"kind", "detail"}, "status", "response"}`). It holds nonces, as
@@ -315,7 +316,8 @@ def app(cfg: Config, report: Report) -> web.Application:
     reported, `report` given the script's own `invalid_call` body, and shows nothing. A body that is not a JSON
     object is recorded with `call` null and the problem `call`, and reported as any other. A POST to any other id is
     answered 200 and not recorded, as Home Assistant answers one. `report` may be a coroutine function or a plain
-    one."""
+    one, and has returned, a coroutine's work done, before the 200 goes: a `report` whose work is to follow the
+    answer, as the script's follows the webhook's, starts it and returns (`serve`)."""
     fleet._development(cfg)
     _, address = prepare(cfg)
     try:
@@ -344,16 +346,31 @@ def app(cfg: Config, report: Report) -> web.Application:
 
 
 async def serve(cfg: Config) -> None:
-    """Serve the fake's webhook on 127.0.0.1's `PORT` until cancelled, as `dev-fleet ha` does until Ctrl-C: its
+    """Serve the fake's webhook on 127.0.0.1's `PORT` until cancelled, as `dev-fleet ha` does until Ctrl-C. Its
     reports go to the gateway's `/v1/ha/report` as the package's do (`_post`), and one that gets no answer, or that
     finds no certificate because no gateway has started yet, is let go, as the script lets it (`continue_on_error`).
-    A FleetError where the package cannot be rendered (`ready`)."""
+
+    A report goes after the webhook has answered the call it is about, as Home Assistant's webhook answers at once
+    and the script runs from there: the handler starts the report as a task of its own and answers without waiting
+    for it. The order is what the gateway reads: an `invalid_call` report turns a notification `failed` only once a
+    body was accepted under its tag (C7.5), and the sender records that when the 200 comes, so that a report sent
+    ahead of the answer would find nothing accepted and leave the notification `sent`.
+
+    At the end the webhook is closed first, and the reports still on their way are then waited for, each of them
+    20 s at most (`TIMEOUT_S`): what the fake took before it was stopped is reported. A FleetError where the package
+    cannot be rendered (`ready`)."""
     ready(cfg)
     secret, _ = prepare(cfg)
+    sending: set[asyncio.Task] = set()  # the reports on their way: a task that nothing held could be collected
 
-    async def to_gateway(body: dict) -> None:
+    async def send(body: dict) -> None:
         with suppress(FleetError):
             await _post(cfg, REPORT_PATH, json.dumps(body, ensure_ascii=False, separators=(",", ":")), secret, None)
+
+    def to_gateway(body: dict) -> None:
+        task = asyncio.get_running_loop().create_task(send(body))
+        sending.add(task)
+        task.add_done_callback(sending.discard)
 
     runner = web.AppRunner(app(cfg, to_gateway))
     await runner.setup()
@@ -361,4 +378,8 @@ async def serve(cfg: Config) -> None:
         await web.TCPSite(runner, "127.0.0.1", PORT).start()
         await asyncio.Event().wait()
     finally:
-        await runner.cleanup()
+        try:
+            await runner.cleanup()  # no call is taken from here on, so no report is started
+        finally:
+            if sending:
+                await asyncio.wait(sending)
