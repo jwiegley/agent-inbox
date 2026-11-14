@@ -2426,3 +2426,75 @@ def test_down_touches_no_file_and_the_next_up_writes_the_fleet_again_and_keeps_t
         assert json.loads(state.read_text())["kept"] == 1
     finally:
         fleet.down(cfg)
+
+
+# The notifier's Task 13b: a menu answered from its card, through the approved copy (rulings-2c.md, 8). The card is
+# the gateway's own, posted to the fake Home Assistant; the tap is the fake's, as the package's answer automation
+# posts one; and R1 is the director's, run by the launcher from the approved copy against the fixture fleet's pane.
+
+from agent_inbox.config import HaConfig, parse_webhook
+from agent_inbox.devfleet import fakeha
+from agent_inbox.notify.notifier import Notifier
+from agent_inbox.notify.policy import DEBOUNCE_S
+from agent_inbox.store import get_item, notification
+from tests.helpers import HA_SECRET_SHA256, dialog_config, enrol, nothing_posted
+from tests.test_e2e_dialog import Ahead, ticked
+from tests.test_e2e_ha import accepted, bodies, joined, names
+
+R1_WITHIN_S = 120.0  # R1's own call, a launcher's run that keys the pane and confirms it, on a loaded hera
+
+
+@pytest.mark.hera
+@pytest.mark.needs_r1r2
+def test_a_menu_is_answered_from_its_card_through_the_approved_copy(tmp_path):
+    cfg, _ = dialog_config(tmp_path)                # skipped while AGENT_INBOX_DIALOG_COMMIT is unset; the fleet is up
+    ctx = None
+    try:
+        (row_id,) = fleet.register(cfg)             # the fixture menu registered, as the scanner registers one
+        item_id = f"qna:{row_id}"
+        ctx = build_context(cfg)
+        # The notifier, as `ha_ctx` gives a context one: `dialog_config`'s gateway.toml holds no `ha_` key. An enrolled
+        # iPhone, the configuration that names it with the test secret's hash, and the store's word that the notifier
+        # was on, with that iPhone, before anything is stored.
+        iphone = enrol(ctx)
+        ctx.cfg = dataclasses.replace(ctx.cfg, ha=HaConfig(
+            host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id=fakeha.USER, watch_id=fakeha.WATCH,
+            iphone=iphone, webhook_pin=None, webhook_http=True))
+        with txn(ctx.db):
+            meta_set(ctx.db, "ha_on_since", repr(ctx.clock.now() - 1))
+            meta_set(ctx.db, "ha_on_device", iphone)
+
+        async def go():
+            async with joined(ctx) as j:            # `ha-secret` written, and the fake's two files made
+                ctx.notifier = Notifier(ctx, parse_webhook(fakeha.prepare(ctx.cfg)[1]), post=j.to_fake)
+                await begun(ctx)
+                await ticked(ctx, lambda: get_item(ctx.db, item_id) is not None)   # until its poll is stored
+                tag = get_item(ctx.db, item_id)["tag"]
+                await ctx.notifier.step()           # the poll is seen arriving,
+                ctx.clock = Ahead(DEBOUNCE_S)       # and with the wall clock moved on, as the dialog's tests move it,
+                await ctx.notifier.step()           # the next step is past the debounce: its card is posted
+                # The clock stays ahead from here: the answer is the card's own only where it is made at or after
+                # the moment the card was accepted (C7.9), as every answer of a running gateway is.
+                card = fakeha.standing(ctx.cfg)[tag]
+                assert names(card)[0] == "1" and card["buttons"][0]["auth"] is False
+                answer_id = await accepted(ctx, await fakeha.tap(ctx.cfg, tag, "1", post=j.post), R1_WITHIN_S)
+                await ctx.notifier.step()
+                assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
+                return tag, card, answer_id
+        tag, card, answer_id = run(go())
+        row = read_row(data_dir(cfg) / "discord-qna.sqlite3", row_id)   # the approved copy's own row
+        assert (row.status, row.reply) == ("recorded", f"app:ha:iphone:{answer_id}")
+        done = get_item(ctx.db, item_id)
+        assert (done["state"], done["reason"]["text"], done["answer"]["receipt"]["state"]) == (
+            "answered", "Answered 1 from the iPhone", "recorded")
+        until_sync(lambda: "Using Strict (Recommended) for the evaluation." in fleet.capture(cfg, "dev-menu"))   # keyed
+        # the fake's record holds the one card of the menu, and nothing after the tap of it
+        assert [body for body in bodies(ctx.cfg) if body["tag"] == tag] == [card]
+        last = fakeha.calls(ctx.cfg)[-1]
+        assert (last["tap"]["tag"], last["tap"]["button"], last["status"], last["fallback"]) == (tag, "1", 202, None)
+        assert fakeha.standing(ctx.cfg).get(tag) is None and notification(ctx.db, tag)["result"] == "sent"
+        nothing_posted(cfg)
+    finally:
+        fleet.down(cfg)
+        if ctx is not None:
+            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
