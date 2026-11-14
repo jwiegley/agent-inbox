@@ -40,22 +40,25 @@ public enum MarkdownBlocks {
     ///   after them, is text.
     /// - Three or more `-`, or three or more `*`, and nothing else but trailing spaces: a rule.
     /// - `- ` or `* ` (the marker and the spaces after it dropped), or digits, `.` and a space (the whole line kept): a bullet.
-    /// - Only `|`, `-`, `:` and spaces, a `-` among them, while the line directly above began with `|` and was read as text:
-    ///   the rule of a table, whose header is that line above. The header leaves the paragraph, bullet or quote it had
-    ///   joined: what stood above it in that block stays that block, and a block left with no line is no block. Each line
-    ///   after the rule that begins with `|` is a row, and any other line ends the table and is read by these rules. A
-    ///   line's cells are the texts between its `|`s, each trimmed of spaces and tabs: what stands before the first `|` is
-    ///   no cell, and nor is what stands after the last when it is blank. A row is padded with empty cells, or cut, to the
-    ///   header's count. A `|` line with no such rule under it is text, and a `\|` is not read: it divides cells as any
-    ///   `|` does.
+    /// - Only `|`, `-`, `:` and spaces, a `-` among them, while the line directly above began with `|`, was read as text
+    ///   and has a cell: the rule of a table, whose header is that line above. The header leaves the paragraph, bullet or
+    ///   quote it had joined: what stood above it in that block stays that block, and a block left with no line is no
+    ///   block. Each line after the rule that begins with `|` is a row, and any other line ends the table and is read by
+    ///   these rules. A line's cells are the texts between its `|`s, each trimmed of spaces and tabs: what stands before
+    ///   the first `|` is no cell, and nor is what stands after the last when it is blank. A `\|` divides nothing and
+    ///   reads as a `|` inside its cell, as GFM has it, in a code span too; a backslash before any other character
+    ///   escapes that one, so the `|` after `\\` divides. A row with fewer cells than the header is padded with empty
+    ///   ones. One with more keeps them: its last cell is the line as written from where that cell begins, the `|`s
+    ///   and every `\|` in it as they stand, so that no word of a row is dropped. A `|` line with no such rule under
+    ///   it is text; so is the line under a header that has no cell, a `|` alone, which opens no table.
     /// - `>`, and one space after it if there is one: a quote. Consecutive quote lines are one quote, joined with LF.
     /// - Any other line is text: it joins the paragraph, bullet or quote that is open, as a line after a bullet's first
     ///   does, and else starts a paragraph. The lines of a block are joined with LF.
     ///
     /// A heading, a rule, a fence, a bullet and a table end the block that is open without a blank line, and so does a
     /// quote unless the open block is a quote. No character of the text is dropped other than the marks above, blank lines,
-    /// the info string of a fence and, of a table, the line of its rule, the spaces and tabs about a cell and the cells a
-    /// row has beyond its header's; and none is changed.
+    /// the info string of a fence and, of a table, the line of its rule, the `|`s that divide its cells, the spaces and
+    /// tabs about a cell and the backslash of a `\|`; and none is changed.
     public static func parse(_ text: String) -> [MarkdownBlock] {
         var lines = text.unicodeScalars.split(separator: "\n", omittingEmptySubsequences: false)
         // What follows the last LF is no line: the split gives an empty one there, and for no text at all.
@@ -182,12 +185,12 @@ private struct Parser {
         } else if let text = Mark.bullet(line) {
             closeRun()
             run = (.bullet, [text])
-        } else if let header, Mark.isTableRule(line) {
+        } else if let header, Mark.isTableRule(line), let cells = Mark.header(header) {
             // The header is the run's last line: it leaves the run, and what is left of the run, if anything, is a block.
             run?.lines.removeLast()
             if run?.lines.isEmpty == true { run = nil }
             closeRun()
-            table = (Mark.cells(header), [])
+            table = (cells, [])
         } else if let text = Mark.quote(line) {
             if run?.kind == .quote {
                 run?.lines.append(text)
@@ -292,22 +295,64 @@ private enum Mark {
         line.contains("-") && line.allSatisfy { $0 == "|" || $0 == "-" || $0 == ":" || $0 == " " }
     }
 
-    /// The cells of a table's line: the texts between its `|`s, each trimmed of spaces and tabs. What stands before the
-    /// first `|` is no cell, and nor is what stands after the last when it is blank.
+    /// The cells of a table's line: the texts between the `|`s that divide it, each trimmed of spaces and tabs, a `\|` in
+    /// it read as a `|`. What stands before the first `|` is no cell, and nor is what stands after the last when it is
+    /// blank.
     static func cells(_ line: Line) -> [String] {
-        var cells = line.split(separator: "|", omittingEmptySubsequences: false).dropFirst().map { text in
-            var cell = text.drop(while: isSpace)
-            while let last = cell.last, isSpace(last) { cell.removeLast() }
-            return String(cell)
-        }
-        if cells.last?.isEmpty == true { cells.removeLast() }
-        return cells
+        parts(line).map(cell)
     }
 
-    /// The cells of a row's line under a header of `count` cells: padded with empty ones, or cut, to that count.
+    /// The cells of a header's line, or `nil` when it has none, as a `|` alone: such a line heads no table.
+    static func header(_ line: Line) -> [String]? {
+        let cells = cells(line)
+        return cells.isEmpty ? nil : cells
+    }
+
+    /// The cells of a row's line under a header of `count` cells, as many as the header's: a row with fewer is padded with
+    /// empty ones, and one with more keeps them in its last cell, which is then the line as written from where that cell
+    /// begins to the end of the row's last cell, trimmed of the spaces and tabs about it and nothing else.
     static func cells(_ line: Line, count: Int) -> [String] {
-        let row = cells(line)
-        return Array((row + Array(repeating: "", count: max(0, count - row.count))).prefix(count))
+        let parts = parts(line)
+        guard parts.count > count, count > 0, let last = parts.last else {
+            return parts.map(cell) + Array(repeating: "", count: max(0, count - parts.count))
+        }
+        return parts.prefix(count - 1).map(cell) + [String(trimmed(line[parts[count - 1].startIndex..<last.endIndex]))]
+    }
+
+    /// The texts between the `|`s that divide a table's line, as written: after each dividing `|`, up to the next one or
+    /// the line's end, but for what stands after the last when it is blank.
+    ///
+    /// A `|` divides unless a backslash escapes it. A backslash escapes the character after it, whatever it is, so of
+    /// `\\|` the `|` divides.
+    private static func parts(_ line: Line) -> [Line.SubSequence] {
+        var bars: [Line.Index] = [], index = line.startIndex
+        while index < line.endIndex {
+            let scalar = line[index]
+            index = line.index(after: index)
+            if scalar == "|" {
+                bars.append(line.index(before: index))
+            } else if scalar == "\\", index < line.endIndex {
+                index = line.index(after: index)
+            }
+        }
+        var parts = bars.indices.map { place in
+            line[line.index(after: bars[place])..<(place + 1 < bars.count ? bars[place + 1] : line.endIndex)]
+        }
+        if parts.last?.allSatisfy(isSpace) == true { parts.removeLast() }
+        return parts
+    }
+
+    /// `text` without the spaces and tabs about it.
+    private static func trimmed(_ text: Line.SubSequence) -> Line.SubSequence {
+        var text = text.drop(while: isSpace)
+        while let last = text.last, isSpace(last) { text.removeLast() }
+        return text
+    }
+
+    /// A cell's text: `part` trimmed, each `\|` in it read as `|`. Every `|` within a part is an escaped one, so each
+    /// stands directly after its backslash.
+    private static func cell(_ part: Line.SubSequence) -> String {
+        String(trimmed(part)).replacingOccurrences(of: "\\|", with: "|")
     }
 
     /// The fence a line opens: three or more backticks or tildes, indented or not, and for backticks an info string without

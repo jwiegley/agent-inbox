@@ -18,9 +18,9 @@ import AgentInboxCore
         #expect(MarkdownBlocks.parse("```\n| a |\n|---|\n```") == [.code("| a |\n|---|")])
     }
 
-    @Test func aTableLeavesTheBlockAboveItAndARowIsPaddedOrCut() {
+    @Test func aTableLeavesTheBlockAboveItAndARowIsPaddedOrKeepsItsExcessInItsLastCell() {
         #expect(MarkdownBlocks.parse("text\n| a | b |\n| :-- | --: |\n| 1 |\n| 1 | 2 | 3 |\nafter")
-            == [.paragraph("text"), .table(header: ["a", "b"], rows: [["1", ""], ["1", "2"]]), .paragraph("after")])
+            == [.paragraph("text"), .table(header: ["a", "b"], rows: [["1", ""], ["1", "2 | 3"]]), .paragraph("after")])
         #expect(MarkdownBlocks.parse("- item\n| a |\n|---|") == [.bullet("item"), .table(header: ["a"], rows: [])])
         #expect(MarkdownBlocks.parse("| a | b\n|---|---|\n| 1 | 2") == [.table(header: ["a", "b"], rows: [["1", "2"]])])
     }
@@ -62,8 +62,66 @@ import AgentInboxCore
 
     @Test func aCellIsTheTextBetweenTwoPipesTrimmedOfSpacesAndTabs() {
         #expect(MarkdownBlocks.parse("|\t**a** \t|| b\\|c |  \n|-|-|-|-|\n|1|\t|") == [
-            .table(header: ["**a**", "", "b\\", "c"], rows: [["1", "", "", ""]]),
+            .table(header: ["**a**", "", "b|c"], rows: [["1", "", ""]]),
         ])
+    }
+
+    /// The ruling on Task 8b's parked finding (T2, T22): `\|` reads as a pipe inside its cell, as GFM has it, and divides
+    /// nothing, in a header, in a row and in a code span.
+    @Test func anEscapedPipeIsAPipeInsideItsCell() {
+        #expect(MarkdownBlocks.parse(#"""
+            | a \| b | c |
+            |---|---|
+            | `x\|y` | z |
+            | \| | \|\| |
+            """#) == [.table(header: ["a | b", "c"], rows: [["`x|y`", "z"], ["|", "||"]])])
+        // A backslash escapes the character after it, whatever it is: of `\\|` the pipe divides, and `\\\|` is a backslash
+        // and an escaped pipe. Any other escape stays as written, for the inline Markdown to read.
+        #expect(MarkdownBlocks.parse(#"""
+            | a | b |
+            |---|---|
+            | 1\\| 2 |
+            | 1\\\| 2 |
+            | \*x\* | y\
+            """#) == [.table(header: ["a", "b"], rows: [[#"1\\"#, "2"], [#"1\\| 2"#, ""], [#"\*x\*"#, #"y\"#]])])
+        // The rule's own line is read as before: an escaped pipe is none of its four characters.
+        #expect(MarkdownBlocks.parse(#"""
+            | a |
+            |-\|-|
+            """#) == [.paragraph("| a |\n|-\\|-|")])
+        #expect(String(MarkdownBlocks.folded("| a \\| b |\n|---|\n| 1 |").characters) == "a | b\n1")
+    }
+
+    /// The same ruling: a row's cells past the header's count are kept in its last cell as written, never dropped, so no
+    /// word of a last response is lost with no sign: a pipe in a code span that divided its cell, a column too many.
+    @Test func aRowsExcessCellsAreKeptInItsLastCellAsWritten() {
+        #expect(MarkdownBlocks.parse("| code | note |\n|---|---|\n| `x|y` | z |") == [.table(header: ["code", "note"], rows: [["`x", "y` | z"]])])
+        #expect(MarkdownBlocks.parse("| a |\n|---|\n| 1 |  2\t|3\n|1|2|3| \t") == [.table(header: ["a"], rows: [["1 |  2\t|3"], ["1|2|3"]])])
+        // As written: an escaped pipe in the excess keeps its backslash, and an empty cell among it its pipes.
+        #expect(MarkdownBlocks.parse(#"""
+            | a | b |
+            |---|---|
+            | 1 | 2 \| 3 | 4 |
+            | 1 | | | 4 |
+            | 1 | 2 |
+            """#) == [.table(header: ["a", "b"], rows: [["1", #"2 \| 3 | 4"#], ["1", "| | 4"], ["1", "2"]])])
+        // Every row still has as many cells as the header.
+        guard case .table(let header, let rows)? = MarkdownBlocks.parse("| a | b | c |\n|-|-|-|\n| 1 |\n| 1 | 2 | 3 | 4 | 5 |").first else {
+            Issue.record("no table"); return
+        }
+        #expect(rows == [["1", "", ""], ["1", "2", "3 | 4 | 5"]] && rows.allSatisfy { $0.count == header.count })
+    }
+
+    /// T3 and T9, ruled: a header line with no cell, a `|` alone, opens no table, in which every row would vanish; its
+    /// lines read as a paragraph.
+    @Test func aHeaderWithNoCellOpensNoTable() {
+        #expect(MarkdownBlocks.parse("|\n|-|") == [.paragraph("|\n|-|")])
+        #expect(MarkdownBlocks.parse("| \t \n|---|\n| 1 | 2 |\nafter") == [.paragraph("| \t \n|---|\n| 1 | 2 |\nafter")])
+        #expect(MarkdownBlocks.parse("text\n|\n|---|---|") == [.paragraph("text\n|\n|---|---|")])
+        // An empty cell is a cell: `||` heads a table of one column.
+        #expect(MarkdownBlocks.parse("||\n|-|\n| 1 |") == [.table(header: [""], rows: [["1"]])])
+        // The rule's line, read as text under a header with no cell, can head a table itself, as any pipe line can.
+        #expect(MarkdownBlocks.parse("|\n|-|\n|-|\n| 1 |") == [.paragraph("|"), .table(header: ["-"], rows: [["1"]])])
     }
 
     @Test func aFoldedTableIsOneLineForEachRow() {
