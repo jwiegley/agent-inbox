@@ -47,8 +47,29 @@ def test_the_stand_in_answers_from_the_fleets_mail_and_the_mail_reader_reads_it(
 # gateway's own reader runs.
 
 GATEWAY = Path(__file__).resolve().parents[1]
-needs_venv = pytest.mark.skipif(not (GATEWAY / ".venv/bin/python").exists(),
-                                reason="the stand-in's wrapper runs the venv's interpreter")
+
+def wrapper_python(gateway=GATEWAY):
+    """The interpreter that the stand-in's wrapper runs, `<gateway>/.venv/bin/python`. Each test that runs
+    devbin/agent-mail asks for it first, and in a tree that has none, as a `git archive` copy, the test fails, saying
+    so, and is not skipped (M38 of the dashboard's whole-branch review): these are the only tests that run the
+    wrapper, which the Global Constraints hold to running nothing without TMUX_TMPDIR, and a count of `passed` from
+    such a tree would hide that it was never run."""
+    python = gateway / ".venv/bin/python"
+    if not python.exists():
+        pytest.fail(f"{python} is not there, and devbin/agent-mail runs it: make the venv, or link it (README, 'Set up "
+                    "and test'), before this file's count is read", pytrace=False)
+    return python
+
+def test_a_tree_without_the_venv_fails_the_tests_that_run_the_wrapper_and_skips_none(tmp_path):
+    with pytest.raises(pytest.fail.Exception, match="devbin/agent-mail runs it: make the venv"):
+        wrapper_python(tmp_path)
+    assert wrapper_python() == GATEWAY / ".venv/bin/python"
+    wrapper = DEV_AGENT_MAIL.read_text()
+    assert 'exec "$here/.venv/bin/python" -P -m agent_inbox.devfleet.fake_mail "$@"' in wrapper   # what it runs
+    for test in (test_the_wrapper_finds_the_state_from_tmux_tmpdir_and_runs_nothing_without_it,
+                 test_the_gateways_mail_reader_reads_the_topics_and_the_pause_through_the_wrapper):
+        assert not hasattr(test, "pytestmark")                                   # no skip, and no other mark
+        assert "wrapper_python" in test.__code__.co_names                         # and each asks for the interpreter
 
 def fleet_doc(cfg):
     return json.loads((cfg.state_dir / "fleet" / "fleet.json").read_text())
@@ -126,9 +147,8 @@ def test_the_stand_in_imports_the_standard_library_alone_and_names_the_fleets_fi
     assert (fake_mail.STATE_ENV, fake_mail.FLEET_FILE, fake_mail.TMUX_DIR, fake_mail.REFUSED) == (
         fake_cli.STATE_ENV, fake_cli.FLEET_FILE, fake_cli.TMUX_DIR, fake_cli.REFUSED)
 
-@needs_venv
 def test_the_wrapper_finds_the_state_from_tmux_tmpdir_and_runs_nothing_without_it(tmp_path):
-    cfg = dev_state(tmp_path); caller = tmp_path / "caller"; caller.mkdir()
+    wrapper_python(); cfg = dev_state(tmp_path); caller = tmp_path / "caller"; caller.mkdir()
     (caller / "json.py").write_text("raise SystemExit('the caller\\'s json.py was imported')\n")  # `python -P`
     bare = {k: v for k, v in os.environ.items() if k not in ("AGENT_INBOX_STATE", "TMUX_TMPDIR")}
     env = {**bare, "TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": ""}
@@ -146,9 +166,8 @@ def test_the_wrapper_finds_the_state_from_tmux_tmpdir_and_runs_nothing_without_i
         nothing = ask({**bare, "AGENT_INBOX_STATE": str(tmp_path)}, call)
         assert (nothing.returncode, nothing.stdout) == (2, "") and "TMUX_TMPDIR is unset" in nothing.stderr
 
-@needs_venv
 def test_the_gateways_mail_reader_reads_the_topics_and_the_pause_through_the_wrapper(tmp_path):
-    ctx = make_ctx(tmp_path, "dev"); fleet.write_fleet(ctx.cfg); mail = MailReader(ctx); calls = []
+    wrapper_python(); ctx = make_ctx(tmp_path, "dev"); fleet.write_fleet(ctx.cfg); mail = MailReader(ctx); calls = []
     async def run_the_wrapper(argv, *, timeout, env=None):  # the reader's own call, given a loaded hera's time to start
         calls.append((argv, timeout, env))
         return await run_text(argv, timeout=60, env=env)
