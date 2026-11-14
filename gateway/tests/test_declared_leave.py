@@ -51,14 +51,15 @@ def stood(sources, version="v1"):
     """`session output` answers `unchanged` for the version kept: the response stands, and no other read is made."""
     sources.outputs[ARES] = Output("unchanged", version=version)
 
-def johns_message_sent(ctx, session_id, at, *, device="7c1e2b9a40d3", via=None):
-    """A message of John's in the session's chat, made at `at` and sent a second later, as the chats' call and a route
-    leave one: `from` john, `via` `app` with its `device_id` `device`, its delivery `sent` with its `sent_at`; or,
-    with a `via`, a reply from a notification as the intake leaves one (C7.7), `via` `ha` with no device, and its row
-    of `answers` under the pseudo device, which keeps `via`, `iphone` or `watch`, in its payload. The device."""
+def johns_message_sent(ctx, session_id, at, *, device="7c1e2b9a40d3", via=None, sent=None):
+    """A message of John's in the session's chat, made at `at` and sent a second later, or at `sent` where one is
+    given, as the chats' call and a route leave one: `from` john, `via` `app` with its `device_id` `device`, its
+    delivery `sent` with its `sent_at`; or, with a `via`, a reply from a notification as the intake leaves one
+    (C7.7), `via` `ha` with no device, and its row of `answers` under the pseudo device, which keeps `via`, `iphone`
+    or `watch`, in its payload. The device."""
     chat_id, message_id = f"chat:{session_id}", str(uuid.uuid4())
-    message = {**blank_message(chat_id, message_id, "john", ts(at)), "text": "Hold it until Monday.",
-               "via": "app" if via is None else "ha", "device_id": device, "delivery": {**delivery("sent", None), "sent_at": ts(at + 1)}}
+    message = {**blank_message(chat_id, message_id, "john", ts(at)), "text": "Hold it until Monday.", "via": "app" if via is None else "ha",
+               "device_id": device, "delivery": {**delivery("sent", None), "sent_at": ts(at + 1 if sent is None else sent)}}
     with txn(ctx.db):
         put_message(ctx.db, message, at + 1, "john:" + message_id, False)
         if via is not None:
@@ -66,6 +67,14 @@ def johns_message_sent(ctx, session_id, at, *, device="7c1e2b9a40d3", via=None):
                            "signature, created_at) VALUES (?, ?, 'message', ?, ?, NULL, 'sent', '{}', ?, NULL, ?)",
                            (HA_DEVICE, message_id, chat_id, "0" * 64, json.dumps({"route": "conductor", "via": via}), at))
     return device
+
+def johns_message_that_names_no_winner(ctx, at, via, state):
+    """A message of John's in ARES's chat, made at `at`, that names no winner: by the app, its delivery `state`, never
+    sent; typed in the pane, with no delivery; or sent by Discord, a second later."""
+    message = {**blank_message(CHAT, str(uuid.uuid4()), "john", ts(at)), "text": "One more thing.", "via": via,
+               "device_id": "7c1e2b9a40d3" if via == "app" else None,
+               "delivery": None if state is None else {**delivery(state, None), "sent_at": ts(at + 1) if state == "sent" else None}}
+    put_message(ctx.db, message, at, "john:" + message["message_id"], False)
 
 def in_flight(ctx, state):
     """A send of the gateway's direct route to ARES in `state`, as a row of `conductor_sends`."""
@@ -293,6 +302,55 @@ def test_a_message_not_yet_sent_or_not_from_the_app_or_a_notification_closes_not
     put_message(ctx.db, message, CTX_NOW + 7, "john:test", False)
     stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)  # in its hold, on its way, perhaps not landed; or by Discord,
     assert ask_item(ctx, made)["state"] == "open" and verdict_of(ctx, made["id"])["ended_at"] is None    # which names no winner
+
+LATER = [("app", "in_hold"), ("app", "cancelled"), ("app", "held_unsent"), ("pane", None), ("discord", "sent")]
+
+@pytest.mark.parametrize("via, state", LATER)
+def test_a_newer_message_of_his_that_names_no_winner_hides_no_sent_one(tmp_path, via, state):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)
+    device = enrol(ctx)
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 7, device=device)             # his answer in words, sent at + 8
+    johns_message_that_names_no_winner(ctx, CTX_NOW + 9, via, state)         # his newest: in its hold, cancelled, held, in the pane, by Discord
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    item = ask_item(ctx, made)
+    assert (item["state"], item["reason"]["code"], item["reason"]["at"]) == ("answered", "answered_text", ts(CTX_NOW + 8))
+    assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 10
+    assert json.loads(verdict_of(ctx, made["id"])["winner"]) == {"by": "app", "device_id": device, "via": None, "choice": None, "at": ts(CTX_NOW + 8)}
+
+def test_a_sent_message_under_a_newer_unsent_one_drops_a_pending_hold_as_already_answered(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)
+    ctx.holds.attach(engine); device = enrol(ctx)
+    answer_id = held_answer(ctx, made, device)
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 7, device=device)
+    johns_message_that_names_no_winner(ctx, CTX_NOW + 9, "app", "cancelled")
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert (ask_item(ctx, made)["state"], ask_item(ctx, made)["reason"]["code"], hold_state(ctx, answer_id)) == ("answered", "answered_text", "dropped")
+    assert answer_receipt(ctx, answer_id)["text"] == "Not sent: already answered on iPhone"          # never the line alone
+
+@pytest.mark.parametrize("via, state", LATER)
+def test_a_newer_message_of_his_that_names_no_winner_keeps_nothing_declared_on_the_chat(tmp_path, via, state):
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 8)                            # his next message in the chat, sent
+    johns_message_that_names_no_winner(ctx, CTX_NOW + 9, via, state)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 20)
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["shape"], chat["blocking"], verdict_of(ctx, made["id"])["ended_at"]) == ("derived", PLAIN, CTX_NOW + 20)
+
+def test_a_message_sent_after_the_question_wins_though_a_newer_one_was_sent_before_it(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)   # the question's `since` is CTX_NOW + 4
+    device = enrol(ctx)
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 1, sent=CTX_NOW + 8, device=device)       # made first, held, and sent after the question
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 2, sent=CTX_NOW + 3, device="5e0d4c3b2a19")   # his newest, sent before the session asked
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    item = ask_item(ctx, made)
+    assert (item["state"], item["reason"]["code"], item["reason"]["at"]) == ("answered", "answered_text", ts(CTX_NOW + 8))
+    assert json.loads(verdict_of(ctx, made["id"])["winner"])["device_id"] == device
+
+def test_only_messages_sent_before_the_question_close_nothing(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 1); johns_message_sent(ctx, ARES, at=CTX_NOW + 2)     # each sent before CTX_NOW + 4
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert ask_item(ctx, made)["state"] == "open" and verdict_of(ctx, made["id"])["ended_at"] is None
 
 def test_a_reply_from_a_notification_wins_as_ha_with_its_via(tmp_path):
     ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)

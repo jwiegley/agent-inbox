@@ -74,8 +74,9 @@ item or on a chat. While hera's last listing failed nothing of it is judged, and
   or other evidence closed; and one left `uncertain`, whose label may have been typed: nothing more is read of the
   session for it, and it stays until John marks it read. An item `sending` or `awaiting_confirmation` is its
   answer's: it is never closed here, and its declaration stands meanwhile.
-- **John's own words** (`johns_words`): his newest message in the session's chat, once its delivery says it was sent.
-  Sent after the question's `since`, it closes each `ask:` item of the session that is `open`, or `held` under a hold
+- **John's own words** (`johns_words`): the newest of his messages in the session's chat that were sent, by the app
+  or from a notification; a newer one of his that was not, or that came another way, hides none of them. Sent
+  after the question's `since`, it closes each `ask:` item of the session that is `open`, or `held` under a hold
   still pending, as `answered`, `answered_text`, at the send's time, with his message as C3.1's winner, which the
   row keeps (`end`, `winner_of`); the hold is dropped in the close's own transaction, by the engine's listeners,
   with that winner's line. An item `refused` or marked read is left to the session's own evidence. Made after the
@@ -340,40 +341,54 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def _sent_words(db: sqlite3.Connection, chat_id: str) -> sqlite3.Cursor:
+    """John's messages in the chat `chat_id` that were sent by the app or from a notification, the newest first, as
+    `store.newest_message` places them, by `at`, ties by `seq`; each row's `data` is the message whole. Such a
+    message is `from` john, `via` `app` or `ha`, its delivery one of `_SENT` with its `sent_at`. Every other
+    message of his is left out, so that none of them, however new, hides one that was sent: one still in its hold,
+    cancelled, held unsent, on its way or held uncertain, and one that came by Discord or was typed in the pane."""
+    return db.execute("SELECT data FROM messages WHERE chat_id = ? AND json_extract(data, '$.from') = 'john' "
+                      "AND json_extract(data, '$.via') IN ('app', 'ha') "
+                      "AND json_extract(data, '$.delivery.state') IN (SELECT value FROM json_each(?)) "
+                      "AND json_extract(data, '$.delivery.sent_at') IS NOT NULL ORDER BY at DESC, seq DESC",
+                      (chat_id, json.dumps(_SENT)))
+
+
 def johns_words(db: sqlite3.Connection, row: sqlite3.Row) -> dict | None:
     """C3.1's winner where John has answered the declared question of `row`, a declaration's row, in his own words
     (C8.12), and None where he has not: the one test for it, the tick's and the answer's.
 
-    His words are his newest message in the session's chat (`store.newest_message`), from the app or from a
-    notification, whichever route carries it, once its delivery has left `in_hold` and `sending` and says that it
-    was sent (`_SENT`, with its `sent_at`). For a declaration with an `ask:` item it counts when it was sent after
-    the question's `since`, the timestamp of the response that asked; for one on a chat, when it was made after the
-    acceptance, as John's next message in the chat. The winner is `by` `app` with the message's device, for a
-    message `via` `app`; or, for a reply from a notification, a message `via` `ha` (C7.7), `by` `ha` with no device
-    and the via, `iphone` or `watch`, that its write's row of `answers` keeps under the pseudo device, None where
-    the row keeps none; no choice; `at` the send, the message's `delivery.sent_at`. A message of his that came any
-    other way, by Discord or typed in the pane, names no winner that C8.12 gives, and is left to the session's own
-    evidence."""
-    newest = newest_message(db, f"chat:{row['session_id']}", "john")
-    if newest is None:
+    His words are the newest of his sent messages in the session's chat (`_sent_words`): from the app or from a
+    notification, whichever route carries it, its delivery past `in_hold` and `sending` and saying that it was sent
+    (`_SENT`, with its `sent_at`), and the newest of those that count for the question. For a declaration with an
+    `ask:` item one counts when it was sent after the question's `since`, the timestamp of the response that asked,
+    whenever it was made; for one on a chat, when it was made after the acceptance, as John's next message in the
+    chat. A newer message of his that was not sent, or that came any other way, by Discord or typed in the pane,
+    hides none of these; it names no winner that C8.12 gives, and is left to the session's own evidence. The
+    winner is `by` `app` with the message's device, for a message `via` `app`; or, for a reply from a notification,
+    a message `via` `ha` (C7.7), `by` `ha` with no device and the via, `iphone` or `watch`, that its write's row of
+    `answers` keeps under the pseudo device, None where the row keeps none; no choice; `at` the send, the message's
+    `delivery.sent_at`."""
+    on_chat = row["verdict"] == "chat"
+    since = row["judged_at"] if on_chat else json.loads(row["response"])["timestamp"]
+    message = None
+    for found in _sent_words(db, f"chat:{row['session_id']}"):
+        sent = json.loads(found["data"])
+        if parse_ts(sent["at"] if on_chat else sent["delivery"]["sent_at"]) > since:
+            message = sent
+        if message is not None or on_chat:  # on a chat the newest, by `at`, decides for every one made before it
+            break
+    if message is None:
         return None
-    message = newest[1]
-    sent = message["delivery"] or {}
-    if message["via"] not in ("app", "ha") or sent.get("state") not in _SENT or sent.get("sent_at") is None:
-        return None
-    if row["verdict"] == "chat":
-        if parse_ts(message["at"]) <= row["judged_at"]:
-            return None
-    elif parse_ts(sent["sent_at"]) <= json.loads(row["response"])["timestamp"]:
-        return None
+    sent_at = message["delivery"]["sent_at"]
     if message["via"] == "app":
-        return {"by": "app", "device_id": message["device_id"], "via": None, "choice": None, "at": sent["sent_at"]}
+        return {"by": "app", "device_id": message["device_id"], "via": None, "choice": None, "at": sent_at}
     write = db.execute("SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.via') END AS via "
                        "FROM answers WHERE device_id = ? AND answer_id = ?",
                        (HA_DEVICE, message["message_id"])).fetchone()
     via = None if write is None else write["via"]
     return {"by": "ha", "device_id": None, "via": via if isinstance(via, str) else None, "choice": None,
-            "at": sent["sent_at"]}
+            "at": sent_at}
 
 
 async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Session, *, now: float,
