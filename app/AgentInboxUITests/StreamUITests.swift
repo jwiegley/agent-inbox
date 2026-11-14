@@ -73,6 +73,18 @@ extension XCUIApplication {
         from.press(forDuration: 0.01, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
     }
 
+    /// The static texts reading `label` on the screen a list opened, a session's detail among them: every one on an
+    /// iPhone, whose stack shows that screen alone; on an iPad those of the detail column, at or past the leading edge
+    /// of its navigation bar, the bar furthest right, since the stream or the Fleet stays beside the detail and draws
+    /// rows of its own, which may read the same.
+    @MainActor
+    func textsOfTheDetail(_ label: String) -> [XCUIElement] {
+        let texts = staticTexts.matching(NSPredicate(format: "label == %@", label)).allElementsBoundByIndex
+        guard showsColumns else { return texts }
+        let edge = navigationBars.allElementsBoundByIndex.map(\.frame.minX).max() ?? 0
+        return texts.filter { $0.frame.minX >= edge }
+    }
+
     /// The navigation bar of the item the pager shows, the one with the Pane button, which spans the item's screen: the
     /// window on an iPhone, and on an iPad the detail column.
     @MainActor

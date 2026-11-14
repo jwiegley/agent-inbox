@@ -321,8 +321,9 @@ final class FleetUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["session-as-of"].label, "as of 12:13")
         XCTAssertTrue(app.staticTexts["Last response"].waitForExistence(timeout: 60))
         XCTAssertTrue(text("Translated chapter 3.").exists)
-        // Two lines say so: the head's, and the last response's own.
-        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "as of 12:13")).count, 2)
+        // Two lines of the detail say so: the head's, and the last response's own. On an iPad the session's row in the
+        // Fleet, which stays beside the detail, says it a third time.
+        XCTAssertEqual(app.textsOfTheDetail("as of 12:13").count, 2)
     }
 
     /// The ruling on F5: of a Stale session's open items, its stall notice and an unread chat here, the detail draws
@@ -343,7 +344,10 @@ final class FleetUITests: XCTestCase {
         let questions = app.staticTexts.matching(identifier: "item-question")
         XCTAssertEqual(questions.count, 1)
         XCTAssertEqual(questions.firstMatch.label, "w-stale: no meaningful pane progress for 30 min")
-        XCTAssertFalse(text("Shall I restart the reindex from shard 4?").exists)
+        // On an iPad the stream stays beside the detail, and the chat's row there reads its question: the detail's own
+        // texts are asked, which hold the notice's and not the chat's.
+        XCTAssertEqual(app.textsOfTheDetail("w-stale: no meaningful pane progress for 30 min").count, 1)
+        XCTAssertTrue(app.textsOfTheDetail("Shall I restart the reindex from shard 4?").isEmpty)
         XCTAssertTrue(app.buttons["session-chat"].isEnabled)
         let next = app.buttons["Next"]
         XCTAssertTrue(next.exists); next.tap()
