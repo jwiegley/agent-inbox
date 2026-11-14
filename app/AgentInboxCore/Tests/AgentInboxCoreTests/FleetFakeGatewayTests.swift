@@ -36,7 +36,9 @@ import AgentInboxFixtures
         let (_, c, clock) = setup()
         let read = try await c.call(.sessions(ids: [FleetIDs.andoria, "ffffffff-1790000000", FleetIDs.ares, FleetIDs.andoria, FleetIDs.clio]))
         #expect(read.sessions.map(\.id) == [FleetIDs.andoria, FleetIDs.ares, FleetIDs.clio] && read.at == WireTime(date: clock.now))
-        #expect(read.sessions[0].doing == "workflow: ledger-check · 3/5 · 6m12s" && read.sessions[0].asOf == WireTime(date: clock.now))
+        // andoria-08 is a remote: its row carries no `background_work`, so its doing line is its `substate_detail` as it
+        // stands (C3.7's on-screen example, C11.9), not the form hera's own row of a workflow gives.
+        #expect(read.sessions[0].doing == "workflow ledger-check 3/5 · 6m12s" && read.sessions[0].asOf == WireTime(date: clock.now))
         #expect(read.sessions[1].said?.hasPrefix("I compared the two migration files.") == true && read.sessions[1].doing == nil)
         // clio is unreachable: its line is served from the read made before it was, with that read's time.
         #expect(read.sessions[2].saidAt == nil && read.sessions[2].asOf == WireTime(string: "2026-11-07T20:13:00.000Z"))

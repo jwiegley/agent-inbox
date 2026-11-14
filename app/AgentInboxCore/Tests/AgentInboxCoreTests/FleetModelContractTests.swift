@@ -181,7 +181,7 @@ extension FleetModelContractTests {
         await m.show(.fleet)
         m.rowsShown([FleetIDs.ares, FleetIDs.andoria], by: fleetViewA); await m.tick(now: clock.now)
         #expect(asks(fake) == ["ids=\(FleetIDs.ares),\(FleetIDs.andoria)"])
-        #expect(m.reads[FleetIDs.andoria]?.doing == "workflow: ledger-check · 3/5 · 6m12s" && m.readsAt[FleetIDs.ares] == WireTime(date: clock.now))
+        #expect(m.reads[FleetIDs.andoria]?.doing == "workflow ledger-check 3/5 · 6m12s" && m.readsAt[FleetIDs.ares] == WireTime(date: clock.now))
         clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).count == 1)
         clock.advance(29); await m.tick(now: clock.now); #expect(asks(fake).count == 2)
         m.rowsShown([], by: fleetViewA); clock.advance(60); await m.tick(now: clock.now); #expect(asks(fake).count == 2)
@@ -330,7 +330,7 @@ extension FleetModelContractTests {
             return FleetRow.make(session: session, host: m.snapshot?.hosts?.first { $0.host == session.host }, read: m.reads[id],
                                  readAt: m.readsAt[id], clock: c, timeZone: losAngeles)
         }
-        #expect(try row(FleetIDs.andoria).last == "doing: workflow: ledger-check · 3/5 · 6m12s" && !row(FleetIDs.andoria).lastGrey)
+        #expect(try row(FleetIDs.andoria).last == "doing: workflow ledger-check 3/5 · 6m12s" && !row(FleetIDs.andoria).lastGrey)
         #expect(try row(FleetIDs.ares).last?.hasPrefix("said ") == true && !row(FleetIDs.ares).lastGrey)
         for step in 1...4 {
             fake.script("GET", "/v1/sessions", status: 503, json: #"{"error": {"code": "unavailable", "reason": "hera is restarting.", "args": {}, "retry_after_s": null}}"#)

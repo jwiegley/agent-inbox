@@ -80,9 +80,9 @@ import AgentInboxFixtures
     }
 
     @Test func theReadsDecodeC37sExamples() throws {
-        let read = try decode(SessionsRead.self, #"{"sessions": [{"id": "7f6e5d4c-1794002400", "said": "Pushed a59751f: the ledger check now reads both archive formats.", "said_at": "2026-11-07T21:39:12.000Z", "doing": "workflow: ledger-check · 3/5 · 6m12s", "as_of": "2026-11-07T22:19:40.000Z"}, 7], "at": "2026-11-07T22:20:05.000Z"}"#)
+        let read = try decode(SessionsRead.self, #"{"sessions": [{"id": "7f6e5d4c-1794002400", "said": "Pushed a59751f: the ledger check now reads both archive formats.", "said_at": "2026-11-07T21:39:12.000Z", "doing": "workflow ledger-check 3/5 · 6m12s", "as_of": "2026-11-07T22:19:40.000Z"}, 7], "at": "2026-11-07T22:20:05.000Z"}"#)
         #expect(read.sessions == [SessionRead(id: "7f6e5d4c-1794002400", said: "Pushed a59751f: the ledger check now reads both archive formats.",
-            saidAt: time("2026-11-07T21:39:12.000Z"), doing: "workflow: ledger-check · 3/5 · 6m12s", asOf: time("2026-11-07T22:19:40.000Z"))])
+            saidAt: time("2026-11-07T21:39:12.000Z"), doing: "workflow ledger-check 3/5 · 6m12s", asOf: time("2026-11-07T22:19:40.000Z"))])
         let detail = try decode(SessionDetail.self, #"{"session": {"id": "0a1b2c3d-1794000000", "host": "hera", "title": "ares-pipeline", "tool": "claude", "group": "my-sessions", "positron": false, "role": null, "conductor": null, "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"}, "as_of": "2026-11-07T22:20:11.000Z", "last_activity_at": "2026-11-07T22:08:10.000Z", "open_items": ["qna:2b3b5c56de32"], "chat_id": null}, "said": "I compared the two migration files.", "said_at": "2026-11-07T22:08:09.000Z", "doing": null, "last_response": {"text": "I compared the two migration files.\n\nWrite the migration for file (2) only, or both?", "format": "markdown", "at": null, "truncated": true}, "as_of": "2026-11-07T22:20:12.000Z", "at": "2026-11-07T22:20:12.000Z"}"#)
         #expect(detail.session.status == .needsYou && detail.lastResponse?.isMarkdown == true && detail.lastResponse?.at == nil)
         #expect(detail.lastResponse?.truncated == true && detail.at == time("2026-11-07T22:20:12.000Z") && detail.doing == nil)
