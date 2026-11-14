@@ -9,8 +9,9 @@ or the keychain.
 - **Its webhook** (`app`, `serve`), `http://127.0.0.1:7445/api/webhook/<id>`, POST only, takes a body as the
   package's script takes it (`hapackage.problems`), answers 200 whatever the result, as Home Assistant's webhook
   does, and for a body with problems posts the script's own `invalid_call` report (`hapackage.refusal_payload`) and
-  shows nothing. The served fake answers first and reports afterwards, as the webhook answers at once and the script
-  runs from there (`serve`).
+  shows nothing. A body is read as JSON only where the request's Content-Type holds `json`, as the webhook's
+  trigger gives the script `trigger.json` only then: under any other type it is no call (C7.2). The served fake
+  answers first and reports afterwards, as the webhook answers at once and the script runs from there (`serve`).
 - **Its record**, `<state>/fleet/ha/calls.jsonl` (`record`, `calls`), one line for each call
   (`{"at", "call", "problems"}`), each tap (`{"at", "tap": {"tag", "button", "action", "watch"}, "status", "response",
   "fallback"}`) and each report (`{"at", "report": {"kind", "detail"}, "status", "response"}`). It holds nonces, as
@@ -18,7 +19,8 @@ or the keychain.
   with the fleet's other files.
 - **The phone** (`standing`) is read from that record.
 - **A tap** (`tap`) posts to `/v1/ha/answer` what the package's answer automation would post
-  (`hapackage.answer_payload`), and applies the automation's rule to the response (C7.3); **a report** (`report`)
+  (`hapackage.answer_payload`), and applies the automation's rule to the response (C7.3), whose body it reads as
+  `rest_command` does, as JSON only where its content type is `application/json` (`_body`); **a report** (`report`)
   posts C7.4's body as the package would (`hapackage.report_payload`). Both carry the header secret and go to the
   gateway's LAN listener, its certificate verified against the development `ca.pem` as `rest_command` verifies it
   (CC-2), or through the `post` a test gives.
@@ -66,7 +68,8 @@ REPORT_KINDS = ("rate_limited", "notify_failed", "invalid_call")  # C7.4's three
 TIMEOUT_S = 20  # the package's rest_commands wait this long (C7.3)
 
 Report = Callable[[dict], Awaitable[None] | None]
-Reply = tuple[int | None, dict | None]  # a call's status and its body where that is a JSON object; no response: None
+# A call's status and its body, where that is a JSON object served as `application/json`; no response: None.
+Reply = tuple[int | None, dict | None]
 
 
 def prepare(cfg: Config) -> tuple[str, str]:
@@ -210,7 +213,7 @@ async def _post(cfg: Config, path: str, payload: str, secret: str, post) -> Repl
     """Post `payload`, a `rest_command`'s rendered payload, to the gateway's `path` as the package's `rest_command`
     does: as JSON, with the header secret, to the LAN listener, its certificate verified against the development
     `ca.pem`, 20 s at most; or through `post`, a test's client (`TestClient.post`). The status and the body, None
-    where it is no JSON object; `(None, None)` where no response came."""
+    where it is no JSON object served as JSON (`_body`); `(None, None)` where no response came."""
     data, headers = payload.encode("utf-8"), {SECRET_HEADER: secret, "Content-Type": "application/json"}
     if post is not None:
         try:
@@ -232,6 +235,11 @@ async def _post(cfg: Config, path: str, payload: str, secret: str, post) -> Repl
 
 
 async def _body(reply) -> dict | None:
+    """The mapping that `rest_command` hands the automation as a response's `content`, None where it hands none:
+    it reads a body as JSON only where the response's content type is `application/json`, and as text otherwise, in
+    which the automation finds no `notified` (C7.3). None too for a JSON body that is no object."""
+    if reply.content_type != "application/json":
+        return None
     try:
         body = json.loads(await reply.read())
     except ValueError:
@@ -320,10 +328,11 @@ def app(cfg: Config, report: Report) -> web.Application:
     """The fake's webhook, at the path of the address in `ha-webhook-url` (`prepare`), POST only. A body is read as
     the script reads it (`hapackage.problems`), recorded, and answered 200 whatever the result; one with problems is
     reported, `report` given the script's own `invalid_call` body, and shows nothing. A body that is not a JSON
-    object is recorded with `call` null and the problem `call`, and reported as any other. A POST to any other id is
-    answered 200 and not recorded, as Home Assistant answers one. `report` may be a coroutine function or a plain
-    one, and has returned, a coroutine's work done, before the 200 goes: a `report` whose work is to follow the
-    answer, as the script's follows the webhook's, starts it and returns (`serve`)."""
+    object, and any body of a request whose Content-Type does not hold `json`, which Home Assistant's webhook does
+    not read as JSON, is recorded with `call` null and the problem `call`, and reported as any other. A POST to any
+    other id is answered 200 and not recorded, as Home Assistant answers one. `report` may be a coroutine function
+    or a plain one, and has returned, a coroutine's work done, before the 200 goes: a `report` whose work is to
+    follow the answer, as the script's follows the webhook's, starts it and returns (`serve`)."""
     fleet._development(cfg)
     _, address = prepare(cfg)
     try:
@@ -334,10 +343,10 @@ def app(cfg: Config, report: Report) -> web.Application:
     async def webhook(request: web.Request) -> web.Response:
         if not secrets.compare_digest(request.path.encode(), path.encode()):
             return web.Response()
-        try:
-            call = json.loads(await request.read())
-        except (ValueError, RecursionError):
-            call = None
+        call = None  # as `trigger.json` is for a request whose Content-Type does not hold `json`
+        if "json" in request.headers.get("Content-Type", ""):
+            with suppress(ValueError, RecursionError):
+                call = json.loads(await request.read())
         problems = hapackage.problems(call)
         record(cfg, {"at": ts(time.time()), "call": call if isinstance(call, dict) else None, "problems": problems})
         if problems:

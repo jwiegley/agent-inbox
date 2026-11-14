@@ -53,6 +53,7 @@ AT = "2026-11-07T22:20:10.000Z"
 ACCEPTED = {"status": "accepted", "answer_id": "x", "notified": False}
 RATE_LIMIT = "Rate limit exceeded sending notification to Dev iPhone"  # the companion app's line (C7.4)
 HA_TESTS = Path(__file__).resolve().parents[2] / "homeassistant" / "tests" / "test_ha_package.py"
+JSON = {"Content-Type": "application/json"}  # the header of the gateway's own post (C7.2): no body is read without
 
 
 def dev(tmp_path):
@@ -171,7 +172,7 @@ def test_the_webhook_takes_what_the_script_takes_records_it_and_reports_the_rest
 
     async def go():
         async with client_for(fakeha.app(cfg, report=reports.append)) as c:
-            post = functools.partial(c.post, path, headers={"Content-Type": "application/json"})
+            post = functools.partial(c.post, path, headers=JSON)
             taken = await post(data=encode(EXAMPLE))
             assert (taken.status, await taken.read()) == (200, b"")
             assert fakeha.calls(cfg) == [{"at": fakeha.calls(cfg)[0]["at"], "call": EXAMPLE, "problems": []}]
@@ -197,6 +198,14 @@ def test_the_webhook_takes_what_the_script_takes_records_it_and_reports_the_rest
             assert last(cfg)["problems"] == ["tag", "level", "action_data", "button 1", "button 2", "button 3"]
             assert reports[-1] == {"v": 1, "kind": "invalid_call", "tag": None,   # a tag out of form is reported null
                                    "detail": "refused: tag, level, action_data, button 1, button 2, button 3"}
+            # Home Assistant's webhook hands the script `trigger.json` only for a request whose Content-Type holds
+            # `json`: C7.2's own example under any other type, or under none, is no call, as it would be there.
+            for headers in ({"Content-Type": "text/plain"}, {"Content-Type": "application/x-www-form-urlencoded"}, {}):
+                assert (await c.post(path, data=encode(EXAMPLE), headers=headers)).status == 200
+                assert last(cfg) == {"call": None, "problems": ["call"]} and reports[-1] == nothing, headers
+            assert fakeha.standing(cfg) == {} and len(fakeha.calls(cfg)) == 9
+            assert (await c.post(path, data=encode(EXAMPLE), headers={"Content-Type": "text/json"})).status == 200
+            assert fakeha.standing(cfg) == {TAG: EXAMPLE}                   # any type that holds `json` is read
     run(go())
     assert stat.S_IMODE((cfg.state_dir / "fleet" / "ha" / "calls.jsonl").stat().st_mode) == 0o600   # it holds nonces
     assert stat.S_IMODE((cfg.state_dir / "fleet" / "ha").stat().st_mode) == 0o700
@@ -213,7 +222,7 @@ def test_the_webhooks_report_may_be_a_coroutine_whose_work_is_done_before_the_an
 
     async def go():
         async with client_for(fakeha.app(cfg, report=report)) as c:
-            assert (await c.post(path, data=encode({**EXAMPLE, "extra": 1}))).status == 200
+            assert (await c.post(path, data=encode({**EXAMPLE, "extra": 1}), headers=JSON)).status == 200
             assert awaited == [{"v": 1, "kind": "invalid_call", "detail": "refused: keys", "tag": TAG}]
     run(go())
 
@@ -364,6 +373,9 @@ def test_the_tap_applies_the_automations_rule_to_the_response(tmp_path, status, 
     (400, "[1, 2]", "Not sent: hera refused the answer"),
     (503, {"notified": "true"}, "Not sent: hera did not answer"),           # and neither is one that is not `true`
     (429, {"notified": 1}, "Not sent: hera refused the answer"),
+    # `rest_command` gives a mapping only for a response whose content type is `application/json`: the gateway's own
+    # refusal served as text is no `notified`, whatever it says
+    (503, '{"error": {"code": "writes_disabled"}, "notified": true}', "Not sent: hera did not answer"),
     (200, {"ok": True}, None),
     (302, "moved", None)])
 def test_the_rule_reads_notified_as_the_automation_does(tmp_path, status, body, fallback):
@@ -429,9 +441,9 @@ def test_the_packages_answer_and_its_reports_are_taken_by_the_gateways_own_intak
                                            headers={"X-Agent-Inbox-Secret": HA_SECRET})
                 reported.append((reply.status, await reply.json()))
             async with client_for(fakeha.app(cfg, report=report)) as ha:
-                assert (await ha.post(path, data=encode(posts[-1]))).status == 200   # the card the gateway composed
+                assert (await ha.post(path, data=encode(posts[-1]), headers=JSON)).status == 200   # the gateway's card
                 assert fakeha.standing(cfg) == {tag: posts[-1]} and reported == []
-                assert (await ha.post(path, data=encode({**posts[-1], "level": "loud"}))).status == 200
+                assert (await ha.post(path, data=encode({**posts[-1], "level": "loud"}), headers=JSON)).status == 200
                 assert reported == [(200, {"ok": True})]                    # the script's own report of a refused call
                 assert notification(ctx.db, tag)["result"] == "failed"      # with the tag as the gateway reads it
                 status, response, fallback = await fakeha.tap(cfg, tag, "read", post=gateway.post)
@@ -605,7 +617,7 @@ def test_serving_answers_on_the_fakes_port_and_reports_to_the_gateway_once_it_ha
                 for _ in range(6000):                                       # until it listens: a positive wait
                     assert not serving.done(), serving.exception()
                     with suppress(aiohttp.ClientConnectionError):
-                        async with session.post(address, data=refused) as reply:
+                        async with session.post(address, data=refused, headers=JSON) as reply:
                             assert reply.status == 200                      # no certificate yet, so no gateway: the
                             break                                           # report is let go, as the script lets it
                     await asyncio.sleep(0.01)
@@ -613,7 +625,7 @@ def test_serving_answers_on_the_fakes_port_and_reports_to_the_gateway_once_it_ha
                 server = TestServer(gateway.app(), host="127.0.0.1", port=cfg.port)
                 await server.start_server(ssl=server_context(ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), CTX_NOW)))
                 for data in (encode(EXAMPLE), refused):
-                    async with session.post(address, data=data) as reply:
+                    async with session.post(address, data=data, headers=JSON) as reply:
                         assert reply.status == 200
         finally:
             serving.cancel()
@@ -666,7 +678,8 @@ def test_the_served_fake_answers_before_its_report_goes_and_a_stop_waits_for_the
             async with aiohttp.ClientSession() as session:
                 await listening(serving, session, address)
                 async with asyncio.timeout(60):                             # a positive wait: the answer is not held
-                    async with session.post(address, data=encode({**EXAMPLE, "group": "Health"})) as reply:
+                    async with session.post(address, data=encode({**EXAMPLE, "group": "Health"}),
+                                            headers=JSON) as reply:
                         assert reply.status == 200
                 assert sent == [] and [entry["problems"] for entry in fakeha.calls(cfg)] == [["group"]]
         finally:
