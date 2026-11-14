@@ -175,13 +175,14 @@ def test_the_pin_is_formed_as_the_apps_pin_of_hera_is(tmp_path):
     assert spki_sha256(der) != hashlib.sha256(der).hexdigest()
 
 
-def test_a_certificate_whose_key_cannot_be_read_is_not_the_pinned_one(tmp_path, monkeypatch):
+@pytest.mark.parametrize("error", [ValueError("error parsing asn1 value"), RuntimeError("boom")])
+def test_a_certificate_whose_key_cannot_be_read_is_not_the_pinned_one(tmp_path, monkeypatch, error):
     async def go():
         ctx, ca, der = tls(tmp_path)
         pin = spki_sha256(der)
 
         def unreadable(cert_der):
-            raise ValueError("error parsing asn1 value")
+            raise error
 
         monkeypatch.setattr(webhook, "spki_sha256", unreadable)
         async with serving(reply=b"HTTP/1.1 200 OK\r\n\r\n", ssl=ctx) as server:
@@ -258,6 +259,50 @@ def test_a_server_that_never_answers_ends_at_the_cap_and_a_closed_port_at_once(m
     run(go())
 
 
+@pytest.mark.parametrize("scheme", ["https", "http"])
+@pytest.mark.parametrize("host", ["h..h", "a" * 64 + ".lan"], ids=["an empty label", "a label of 64 characters"])
+def test_a_host_name_that_cannot_be_encoded_is_no_connection(scheme, host):
+    # F1 of the whole-branch review: the name is refused by Python's own codec before anything is looked up, so
+    # nothing leaves hera; it is a ValueError and no OSError, and was once no NotAccepted. The start refuses such an
+    # address (`config.parse_webhook`); the call holds all the same, for a Webhook made any other way.
+    async def go():
+        ha = replace(HA, webhook_http=scheme == "http")
+        for pin in (None, "ab" * 32):
+            with pytest.raises(NotAccepted) as refused:
+                await post(Webhook(scheme, host, 8123, "/api/webhook/" + "w" * 32), replace(ha, webhook_pin=pin), b"{}")
+            assert refused.value.cause == "connect" and str(refused.value) == "connect"
+            assert refused.value.__cause__ is None and refused.value.__suppress_context__      # no name in a traceback
+    run(go())
+
+
+@pytest.mark.parametrize("error", [RuntimeError("boom"), ValueError("boom"), LookupError("boom")])
+def test_whatever_the_connection_raises_the_attempt_is_not_accepted(monkeypatch, error):
+    # The ruling on F1 with M11: any failure of a post, whatever it raises, is a post not accepted, so that the
+    # sender counts it, backs off and says the outage. A cancellation alone passes through (the test after the next).
+    async def no_connection(*args, **kwargs):
+        raise error
+
+    async def go():
+        monkeypatch.setattr(asyncio, "open_connection", no_connection)
+        with pytest.raises(NotAccepted) as refused:
+            await post(hook(8123, "http"), replace(HA, webhook_http=True), b"{}")
+        assert refused.value.cause == "connect" and "boom" not in str(refused.value)
+    run(go())
+
+
+def test_whatever_the_exchange_raises_the_attempt_is_not_accepted(monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    async def go():
+        async with serving(reply=b"HTTP/1.1 200 OK\r\n\r\n") as server:
+            monkeypatch.setattr(asyncio.StreamWriter, "write", broken)   # the request cannot be written: no reply
+            with pytest.raises(NotAccepted) as refused:
+                await post(hook(server.port, "http"), replace(HA, webhook_http=True), b"{}")
+            assert refused.value.cause == "reply" and "boom" not in str(refused.value)
+    run(go())
+
+
 def test_the_cap_is_ten_seconds_for_the_whole_attempt_and_a_refusal_says_its_cause_alone():
     assert webhook.POST_TIMEOUT_S == 10.0
     refusal = NotAccepted("status")
@@ -273,6 +318,29 @@ def test_what_closing_the_connection_comes_to_changes_nothing_of_the_result(monk
         monkeypatch.setattr(asyncio.StreamWriter, "wait_closed", lost)
         async with serving(reply=b"HTTP/1.1 200 OK\r\n\r\n") as server:
             await post(hook(server.port, "http"), replace(HA, webhook_http=True), b"{}")   # taken, so never again
+        async with serving(reply=b"HTTP/1.1 500 Oops\r\n\r\n") as server:
+            with pytest.raises(NotAccepted) as refused:
+                await post(hook(server.port, "http"), replace(HA, webhook_http=True), b"{}")
+            assert refused.value.cause == "status"
+    run(go())
+
+
+def test_an_error_of_no_known_kind_at_the_closing_changes_nothing_either(monkeypatch):
+    opened = asyncio.open_connection
+
+    async def lost():
+        raise RuntimeError("boom")
+
+    async def connection(*args, **kwargs):
+        reader, writer = await opened(*args, **kwargs)
+        writer.wait_closed = lost           # the caller's writer alone: the test's server closes its own as it does
+        return reader, writer
+
+    async def go():
+        monkeypatch.setattr(asyncio, "open_connection", connection)
+        async with serving(reply=b"HTTP/1.1 200 OK\r\n\r\n") as server:
+            await post(hook(server.port, "http"), replace(HA, webhook_http=True), b"{}")   # taken, so never again
+            assert len(server.received) == 1
         async with serving(reply=b"HTTP/1.1 500 Oops\r\n\r\n") as server:
             with pytest.raises(NotAccepted) as refused:
                 await post(hook(server.port, "http"), replace(HA, webhook_http=True), b"{}")

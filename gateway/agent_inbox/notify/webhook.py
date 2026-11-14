@@ -16,7 +16,6 @@ import re
 import ssl
 
 from cryptography import x509
-from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_inbox.config import HaConfig, Webhook
@@ -30,9 +29,14 @@ _STATUS_LINE = re.compile(rb"HTTP/\d\.\d (\d{3})(?: [^\r\n]*)?\r?\n")
 class NotAccepted(Exception):
     """One attempt that the webhook did not accept. `cause` is why, and the exception's text is the cause alone:
     `timeout`, the cap passed first; `connect`, no connection was made, which is also what a server that hangs up
-    in the middle of the handshake comes to; `tls`, TLS refused the handshake, or the certificate did not verify;
-    `pin`, the server's key is not the pinned one; `status`, the reply's status is not a 2xx; `reply`, no status line
-    could be read."""
+    in the middle of the handshake comes to, and a host name that cannot be encoded; `tls`, TLS refused the
+    handshake, or the certificate did not verify; `pin`, the server's key is not the pinned one; `status`, the
+    reply's status is not a 2xx; `reply`, no status line could be read.
+
+    It is the one error a post raises (F1 of the notifier's whole-branch review, with its M11): whatever else an
+    attempt raises, of whatever class, is taken where it arises and becomes the cause of the step it stopped, so
+    that the sender counts the attempt, backs off, and says the outage (C7.9). A cancellation is no error and passes
+    through."""
 
     def __init__(self, cause: str) -> None:
         super().__init__(cause)
@@ -49,7 +53,8 @@ def spki_sha256(cert_der: bytes) -> str:
 
 async def post(hook: Webhook, ha: HaConfig, body: bytes, *, cafile: str | None = None) -> None:
     """Post `body`, compact JSON, to the webhook at `hook`, once: returns when the reply's status is any 2xx, and
-    raises `NotAccepted` otherwise. The whole attempt takes at most `POST_TIMEOUT_S`.
+    raises `NotAccepted` otherwise, and nothing else but a cancellation. The whole attempt takes at most
+    `POST_TIMEOUT_S`.
 
     With `ha.webhook_pin`, the server's certificate is read once the handshake is done, and the request is written
     only when its SubjectPublicKeyInfo is the pin; nothing else of the certificate is checked. Over `https` without a
@@ -67,7 +72,9 @@ async def post(hook: Webhook, ha: HaConfig, body: bytes, *, cafile: str | None =
             cause = await _exchange(reader, writer, hook, ha, body)
             writer.close()
             await writer.wait_closed()
-    except OSError:  # the cap, whose TimeoutError is one, or the connection's own error as it closed
+    except NotAccepted:  # no connection: `_connect` has said why
+        raise
+    except Exception:  # the cap's TimeoutError, or whatever closing the connection raised: the cause stands as it is
         pass
     finally:
         if writer is not None:
@@ -94,29 +101,34 @@ def _context(hook: Webhook, ha: HaConfig, cafile: str | None) -> ssl.SSLContext 
 async def _connect(hook: Webhook, ha: HaConfig,
                    cafile: str | None) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     """The connection to the webhook's host, its TLS handshake done where there is one. The host is the handshake's
-    `server_hostname`, which is asyncio's default."""
+    `server_hostname`, which is asyncio's default. Whatever keeps the connection from being made is `NotAccepted`:
+    `tls` for TLS's own refusal, and `connect` for anything else, an OSError or not. A host name with an empty label
+    or one of more than 63 characters is of the second kind: Python's codec refuses it before any lookup with a
+    UnicodeError, which is a ValueError and no OSError. The start refuses such an address (`config.parse_webhook`),
+    and the call holds whatever the start let through."""
     try:
         return await asyncio.open_connection(hook.host, hook.port, ssl=_context(hook, ha, cafile))
     except ssl.SSLError:  # an OSError too, so it is caught first
         raise NotAccepted("tls") from None
-    except OSError:
+    except Exception:  # never a cancellation, which is no Exception: the cap's passes through to `post`
         raise NotAccepted("connect") from None
 
 
 async def _exchange(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, hook: Webhook, ha: HaConfig,
                     body: bytes) -> str | None:
     """Check the pin where there is one, write the request, and read the reply's first line: None when its status is
-    a 2xx, else the cause for which the attempt is not accepted. With a pin that is not met, nothing is written."""
+    a 2xx, else the cause for which the attempt is not accepted. With a pin that is not met, nothing is written.
+    Whatever stops the request or the reading of the reply is `reply`, of whatever class it is."""
     if ha.webhook_pin is not None and not _pinned(writer, ha.webhook_pin):
         return "pin"
-    head = (f"POST {hook.path} HTTP/1.1\r\nHost: {hook.host}:{hook.port}\r\nContent-Type: application/json\r\n"
-            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n")
-    request = head.encode("ascii") + body  # an address of C7.6's form is ASCII, and holds no line break
     try:
+        head = (f"POST {hook.path} HTTP/1.1\r\nHost: {hook.host}:{hook.port}\r\nContent-Type: application/json\r\n"
+                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n")
+        request = head.encode("ascii") + body  # an address of C7.6's form is ASCII, and holds no line break
         writer.write(request)
         await writer.drain()
         line = await reader.readline()
-    except (OSError, ValueError):  # the connection lost, or a first line longer than the reader takes
+    except Exception:  # the connection lost, a first line longer than the reader takes, or anything else
         return "reply"
     status = _STATUS_LINE.fullmatch(line)
     if status is None:
@@ -126,12 +138,11 @@ async def _exchange(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, 
 
 def _pinned(writer: asyncio.StreamWriter, pin: str) -> bool:
     """Whether the server at the other end presented a certificate whose SubjectPublicKeyInfo has the SHA-256 `pin`.
-    A connection without TLS has no such certificate, and one whose key cannot be read is not the pinned one."""
-    tls = writer.get_extra_info("ssl_object")
-    cert = tls.getpeercert(binary_form=True) if tls is not None else None
-    if cert is None:
-        return False
+    A connection without TLS has no such certificate, and one whose certificate or key cannot be read, for whatever
+    reason, is not the pinned one."""
     try:
-        return hmac.compare_digest(spki_sha256(cert), pin)
-    except (ValueError, UnsupportedAlgorithm):
+        tls = writer.get_extra_info("ssl_object")
+        cert = tls.getpeercert(binary_form=True) if tls is not None else None
+        return cert is not None and hmac.compare_digest(spki_sha256(cert), pin)
+    except Exception:  # a ValueError or an UnsupportedAlgorithm of the parsing, or anything else
         return False
