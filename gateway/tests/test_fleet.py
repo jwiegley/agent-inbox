@@ -356,6 +356,12 @@ PLACES = {
                                       lambda body: session_of(body, ARES).update(last_activity_at=None)),
     "STATUS's stamp": (None, "2026-11-12T22:00:00.000Z", lambda ex, t: nix_fed(ex.ctx, stamp=t),
                        lambda body: _steward(body).update(status=None)),                   # out of its form (C3.7)
+    # the same stamp where the session's word prints it (row 6's `no STATUS since {hhmm}`): nothing asked of John,
+    # and a STATUS old enough to be stale, so that the word turns on the stamp (R5 of the residual round)
+    "STATUS's stamp, in its session's word": (
+        _answered, "2026-11-12T21:00:00.000Z", lambda ex, t: nix_fed(ex.ctx, stamp=t, waiting_john=0),
+        lambda body: (_steward(body).update(status=None, stale=False),
+                      session_of(body, NIX).update(status="idle", reason={"code": "at_prompt", "text": "at its prompt"}))),
     "STATUS's last-post": (None, "2026-11-12T22:00:00.000Z", lambda ex, t: nix_fed(ex.ctx, last_post=t),
                            lambda body: _steward(body)["status"].update(last_post_at=None)),
     "steward-state.json's paused": (
