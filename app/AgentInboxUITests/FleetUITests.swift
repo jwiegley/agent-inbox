@@ -46,16 +46,18 @@ final class FleetUITests: XCTestCase {
         }
     }
 
-    /// §15: a row is one element that reads its word, its reason and its last line; no colour says any of it. The said and
-    /// the doing lines are read on rows of the first screen, the two of Needs you: fixture mode's clock stands still, so
-    /// the on-screen read asks once, for the rows that had appeared (Conventions).
+    /// §15: a row is one element that reads its word, its reason and its last line; no colour says any of it. The said
+    /// lines are read on rows of the first screen, the two of Needs you: fixture mode's clock stands still, so the
+    /// on-screen read asks once, for the rows that had appeared (Conventions). The steward's session keeps only its
+    /// doorbell's watcher, which is no work of its own: its row reads what it said (the ruling on F12 of the dashboard's
+    /// whole-branch review), and its detail keeps both (`testASessionAtItsWatcherShowsWhatItSaidAndItsDetailKeepsBoth`).
     func testARowReadsItsWordReasonAndWhatItLastSaid() {
         launch()
         let row = element(Self.ares)
         XCTAssertTrue(row.waitForExistence(timeout: 60))
         let spoken = NSPredicate(format: "label == %@", #"Needs you, ares-pipeline, on hera, 1 waiting on you, 11 minutes ago. said 14:08 "I compared the two migration files. File (1) only renames columns; file (2) also rewrites the archive index.""#)
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: spoken, evaluatedWith: row)], timeout: 60), .completed)
-        XCTAssertEqual(element(Self.steward).label, "Needs you, conductor-nix-steward, on hera, 1 waiting on you, steward, 9 minutes ago. doing: watcher armed")
+        XCTAssertEqual(element(Self.steward).label, #"Needs you, conductor-nix-steward, on hera, 1 waiting on you, steward, 9 minutes ago. said 14:11 "Asked nix-4 on +nix-config; waiting for the answer.""#)
         // Each further row is reached, then read, in the list's order, so that a swipe never passes one not yet read.
         reach(element("conductor-director"))
         XCTAssertEqual(element("conductor-director").label, "director, Idle, at its prompt. running · last scan 40 s ago")
@@ -68,6 +70,21 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(element(Self.clio).label.hasSuffix("as of 12:13"))
     }
 
+    /// The ruling on F12: a session whose only background work is a watcher, a monitor or a shell shows what it said on
+    /// its row, and its detail keeps both, the watcher under Doing and its last response.
+    func testASessionAtItsWatcherShowsWhatItSaidAndItsDetailKeepsBoth() {
+        launch()
+        let row = element(Self.steward)
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        let said = NSPredicate(format: "label ENDSWITH %@", #"said 14:11 "Asked nix-4 on +nix-config; waiting for the answer.""#)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: said, evaluatedWith: row)], timeout: 60), .completed)
+        XCTAssertFalse(row.label.contains("doing:"))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["session-doing"].waitForExistence(timeout: 60))
+        XCTAssertEqual(app.staticTexts["session-doing"].label, "watcher armed")
+        XCTAssertTrue(app.staticTexts["Last response 14:11"].waitForExistence(timeout: 60))
+    }
+
     /// §10.7: three taps from the Inbox reach a chat with any session: Fleet, the session, Chat. The session's doing line,
     /// which its row below the first screen is never asked for here, shows on its detail.
     func testThreeTapsReachAChatWithASession() {
@@ -75,7 +92,7 @@ final class FleetUITests: XCTestCase {
         reach(element(Self.andoria)); element(Self.andoria).tap()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["session-doing"].waitForExistence(timeout: 60))
-        XCTAssertEqual(app.staticTexts["session-doing"].label, "workflow: ledger-check · 3/5 · 6m12s")
+        XCTAssertEqual(app.staticTexts["session-doing"].label, "workflow ledger-check 3/5 · 6m12s")
         app.buttons["session-chat"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["ledger-semantics"].exists)
