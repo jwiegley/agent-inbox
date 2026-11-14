@@ -401,8 +401,9 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     """§12.7 checks 5 to 8 of `given` on `item`, and the condition as it will be typed, sanitized (§7.4), or None.
 
     The item (5): `not_found`; held, being sent or decided, a card marked read whose router row has left `pending`, a
-    steward question marked read whose steward's files close it and a declared question's `ask:` item marked read
-    whose declaration has ended included (`_taken`), `already_answered` with the winner (`_already_answered`); a kind
+    steward question marked read whose steward's files close it and a declared question's `ask:` item marked read,
+    or refused with its question gone, whose declaration has ended included (`_taken`), `already_answered` with the
+    winner (`_already_answered`); a kind
     but poll and yes/no, `not_answerable`; a needs-pane mark, `labels_differ`
     when it is the labels' line, else `needs_pane`, but `invalid_choice` for a choice that is none of the item's
     options, so that a permission dialog's always-allow key, which the card never serves, is refused as no option
@@ -470,9 +471,17 @@ def _taken(item: dict, row: RouterRow | None, files: StewardFiles | None, now: f
     `publishing` (the ruling carried to Task 31), a steward's files that close the question (`steward_outcome`), or,
     for a declared question's `ask:` item, read in the store `db`, a declaration that stands on it no longer
     (`declared.standing`), its session having moved on, ended or asked again (C8.12). A source that was not read, the
-    store not given among them, says nothing, and the owner's own check decides after the hold (§12.7 check 9)."""
+    store not given among them, says nothing, and the owner's own check decides after the hold (§12.7 check 9).
+
+    An `ask:` item `refused` out of the stream on which no declaration stands is taken too: C8.12's `changed` row
+    closed it, its question gone, and nothing but Mark read would take it out of its run again were a later answer
+    held, undone or left unsent, which puts an item back `open` (F3 of phase 2D's whole-branch review). Its winner
+    is not known, so the 409 reads `Already answered in the pane.`"""
     state = item["state"]
     if state in _OWN_ANSWER or state in _DECIDED_ELSEWHERE:
+        return True
+    if (db is not None and item["id"].startswith("ask:") and state == "refused" and item["stream"] is None
+            and standing(db, item["id"]) is None):
         return True
     if state != "marked_read":
         return False

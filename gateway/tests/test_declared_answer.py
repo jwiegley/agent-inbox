@@ -186,6 +186,20 @@ def test_a_declaration_that_ended_meanwhile_is_the_response_changed(tmp_path):
     assert not [call for call in ctx.sources.calls if call[0] in READS]      # no read is spent on a question that is gone
     assert (now_item(ctx, item)["state"], now_item(ctx, item)["stream"]) == ("refused", None)
 
+def test_a_later_answer_to_an_item_whose_question_is_gone_is_already_answered(tmp_path):
+    ctx, made, item = declared_poll(tmp_path)                    # F3 of the review: C8.12's `changed` row closed it, `refused`
+    moved(ctx.sources, GONE)                                     # out of the stream, its declaration ended
+    answer(ctx, item, "A")
+    gone = now_item(ctx, item)
+    assert (gone["state"], gone["stream"], gone["display_digest"]) == ("refused", None, item["display_digest"])
+    holds = ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0]
+    first = ctx.answer_id
+    status, body = answer(ctx, gone, "B", hold_ms=3000, settle=False)        # another device's stale screen, or an outbox entry
+    assert (status, body["error"]["code"], body["error"]["reason"]) == (409, "already_answered", "Already answered in the pane.")
+    assert body["winner"] == {"by": "unknown", "device_id": None, "via": None, "choice": None, "at": gone["reason"]["at"]}
+    assert ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == holds and now_item(ctx, item) == gone      # nothing held, nothing moved
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers WHERE answer_id != ?", (first,)).fetchone()[0] == 0
+
 def test_a_moved_version_under_the_same_response_still_types_the_label(tmp_path):
     ctx, made, item = declared_poll(tmp_path)
     said(ctx.sources, BODY, at=CTX_NOW - 2, version="v2")        # a hook's record: another version under the same r1 and m1
