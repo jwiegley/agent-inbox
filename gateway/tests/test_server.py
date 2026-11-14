@@ -1004,9 +1004,9 @@ def test_the_wind_down_waits_for_the_tasks_that_carry_accepted_answers_and_cuts_
     setup_logging(tmp_path / "gateway.log")
     monkeypatch.setattr(server, "WIND_DOWN_S", 0.5)
     ended = []
-    async def in_time():
-        await asyncio.sleep(0.1)
-        ended.append("in time")
+    async def in_time():                                                    # at work when the wind-down begins, and
+        await asyncio.sleep(0)                                              # done a turn of the loop later: no clock's
+        ended.append("in time")                                             # time, so only the late one meets the bound
     async def late():
         try:
             await asyncio.sleep(60)
