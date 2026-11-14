@@ -286,7 +286,11 @@ def join_queued(ctx: Context, sender: Sender, now: float) -> None:
     And where the item changed, or the row has had an attempt, the nonces of the card that stands are void already
     (C7.5; `refresh_changed`, the notifier's compose), so that only the row's own post gives that card buttons that
     work again; a re-page's row that has had no attempt leaves the card's buttons working meanwhile. The bus is told
-    when an item joined, since its `notified` changed."""
+    when an item joined, since its `notified` changed.
+
+    A row dropped for an item that has left the stream joins nothing, and the nonces issued under its tag are
+    voided here: those of an attempt that was not accepted, which no `notifications` row would lead a close to
+    (C7.5). An item that joins keeps them until it closes, when the withdrawal voids them by its row."""
     db = ctx.db
     joined = False
     for row in sender.queued("item"):
@@ -298,6 +302,8 @@ def join_queued(ctx: Context, sender: Sender, now: float) -> None:
         if stored is not None:
             join_summary(ctx, json.loads(stored["data"]), now)
             joined = True
+        else:
+            nonces.void_tag(db, row["tag"])
     if joined:
         ctx.bus.notify()
 

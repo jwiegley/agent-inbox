@@ -536,7 +536,7 @@ def test_a_queued_notification_whose_item_has_left_the_stream_is_dropped_with_no
     item = poll(ctx)
     ctx.notifier.sender.post = refuse
     step(); step(20)                                                        # due, composed once, refused
-    assert records(ctx) == [] and ctx.db.execute("SELECT COUNT(*) FROM ha_nonces").fetchone()[0] == 3
+    assert records(ctx) == [] and nonce_states(ctx, item["tag"]) == {"unused": 3}
     with txn(ctx.db):
         put_item(ctx.db, close(item, "resolved_elsewhere", "answered_in_pane", ctx.clock.now(), ctx.cfg.tz),
                  ctx.clock.now(), ctx.tag_key)
@@ -544,6 +544,33 @@ def test_a_queued_notification_whose_item_has_left_the_stream_is_dropped_with_no
     assert ctx.notifier.sender.queued() == [] and records(ctx) == [(item["tag"], "dropped", 0)]
     assert ctx.db.execute("SELECT COUNT(*) FROM ha_nonces").fetchone()[0] == 3  # none for a body that was not made
     assert get_item(ctx.db, item["id"])["notified"] is None
+    # and those of the body that was posted and never recorded as accepted, which may be on the phone, are void: the
+    # item has no `notifications` row by which its close would void them (M4 and M10 of the whole-branch review)
+    assert nonce_states(ctx, item["tag"]) == {"void": 3}
+    with txn(ctx.db):                                                       # so that, the item back in the stream,
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "open", "stream": "blocking", "reason": None},
+                 ctx.clock.now(), ctx.tag_key)
+    step(); step(60)
+    assert nonce_states(ctx, item["tag"]) == {"void": 3} and posts == []    # no button of that card works again
+
+
+def test_an_outage_voids_the_nonces_of_a_first_card_it_drops_for_an_item_out_of_the_stream(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = poll(ctx)
+    ctx.notifier.sender.post = refuse
+    step(); step(20)
+    for dt in (5, 10, 20, 40):
+        step(dt)                                                            # five attempts; the next is 60 s away
+    assert nonce_states(ctx, item["tag"]) == {"void": 12, "unused": 3}
+    leave(ctx, item["id"])                                                  # answered in its pane, between attempts
+    step(45)                                                                # 120 s of unaccepted posts: the outage
+    assert queue(ctx) == [] and records(ctx) == [(item["tag"], "dropped", 0)]
+    assert get_item(ctx.db, item["id"])["notified"] is None                 # out of the stream: dropped, not joined
+    assert nonce_states(ctx, item["tag"]) == {"void": 15}
+    step(1)
+    assert not ctx.notifier.sender.outage()                                 # nothing is left unaccepted: it ends (M3)
+    assert get_item(ctx.db, "pipe:ha-down:1")["state"] == "cleared"
 
 
 def test_an_accepted_body_is_audited_with_the_hashes_of_the_nonces_it_carries(tmp_path):

@@ -284,7 +284,10 @@ class Notifier:
 
         An `item` row's is its item's own notification, the item read from the store by its tag as it now stands, at
         the row's level: in one transaction the nonces issued before under the tag are voided (C7.5) and the body's
-        own are issued, their hashes kept for the audit. None for an item that is gone or has left the stream.
+        own are issued, their hashes kept for the audit. None for an item that is gone or has left the stream, and
+        the nonces issued under the tag are voided then too: those of a body that was posted and never recorded as
+        accepted, which may be on the phone all the same, and which a close could not void, the item having no
+        `notifications` row to be found by (C7.5; M4 and M10 of the whole-branch review).
 
         A `summary` row's is the summary as it stands at `now` (`policy.summary`): None when no item that joined it
         is still in the stream. A `clear` row's is the clear of its tag; None for the summary's own while an item
@@ -303,6 +306,8 @@ class Notifier:
             return self._replacement(row)
         stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (row["tag"],)).fetchone()
         if stored is None:
+            with txn(db):
+                nonces.void_tag(db, row["tag"])
             return None
         item = json.loads(stored["data"])
         hashes: list[str] = []
