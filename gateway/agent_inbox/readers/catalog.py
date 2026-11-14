@@ -1,20 +1,26 @@
 """agent-deck's catalog (design §10.3 and §10.7; u2 F13): the sessions of hera and of each remote host, whether each
 host could be listed, and the conductors. A row is kept to the fields of KEEP and nothing else of it is read:
 `command`, which can hold a launch line with environment exports, and any environment are never stored, served or
-logged (SEC-11). The text is kept as agent-deck gave it; whoever serves it sanitizes it first (§12.2 item 2)."""
+logged (SEC-11). The text is kept as agent-deck gave it; whoever serves it sanitizes it first (§12.2 item 2).
+
+Of a row's `background_work` only the sub-keys of BACKGROUND_KEYS are read (`parse_background`): its kind, its count,
+its step of its steps, its elapsed time and its source, each kept only in its own form and within its bound, and its
+task for a workflow or an agent alone, sanitized here, made one line and cut at TASK_MOST. The task of a shell, a
+monitor or a watcher, which is its command line or its description, is never kept: only its kind is (SEC-11; ruling 13
+of phase 2B)."""
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
 
-from agent_inbox.clock import Clock
+from agent_inbox.clock import Clock, zoned_seconds
 from agent_inbox.config import Config
 from agent_inbox.ids import SESSION_ID
 from agent_inbox.launch import development_env
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.run import RunResult, run_json
 from agent_inbox.readers.scanstate import HERA
+from agent_inbox.sanitize import joined_line
 
 LOCAL_PERIOD_S = 10  # `agent-deck list --json`
 REMOTE_PERIOD_S = 60  # `agent-deck remote sessions <remote> --json --with-errors`, for each remote
@@ -26,10 +32,38 @@ PRESENT_WITHIN_S = 60  # §9.2: a viewer whose activity is under this old means 
 
 KEEP: tuple[str, ...] = ("id", "title", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
                          "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-                         "viewers", "parent_session_id")
-_TEXT = tuple(name for name in KEEP if name not in ("id", "last_activity_at", "viewers"))  # kept as text or None
+                         "viewers", "parent_session_id", "background_work", "archived", "exit_code")
+# The fields kept as text or None: the others each have a form of their own.
+_TEXT = tuple(name for name in KEEP if name not in ("id", "last_activity_at", "viewers", "background_work", "archived",
+                                                    "exit_code"))
+# The most characters kept of a row's `substate_detail`, cut as agent-deck gave it, before anything else is done to
+# it: a doing line is made of it at each serve, on the event loop, and the sanitizer's cost grows with its length (R2
+# of the dashboard's residual round). What is served of one is far shorter (`shape.fleet.DETAIL_MOST`).
+DETAIL_KEPT = 4_000
+# What is read of a row's `background_work` (SEC-11), the kinds agent-deck defines (`internal/tmux/background_work.go`),
+# the most characters kept of a task (CC-24), and the form of an elapsed time (`6m12s`, `1h 2m`).
+BACKGROUND_KEYS = ("kind", "count", "task", "step", "steps", "elapsed", "source")
+BACKGROUND_KINDS = ("workflow", "agent", "bash", "monitor", "watcher")
+TASK_MOST = 80
+ELAPSED = re.compile(r"[0-9]+[hms](?: ?[0-9]+[hms])*")
+ELAPSED_MOST = 16  # the most characters of an elapsed time that is kept: `999h 59m 59s` has 12
+COUNT_MOST = 999_999_999  # the largest count, step or steps that is kept: nine digits
+_TASK_KINDS = ("workflow", "agent")  # the kinds whose task is a name or a description John may read
+_SOURCES = ("pane", "transcript", "pane+transcript")  # where agent-deck says it read the work
 # A remote's name goes into a command line, so it must be neither a flag nor more than one word.
 _REMOTE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+@dataclass(frozen=True)
+class Background:
+    """A row's background work, kept to what the dashboard shows of it (C3.8, C11.9)."""
+    kind: str  # one of BACKGROUND_KINDS, or `unknown` for work of a kind agent-deck does not define
+    count: int | None  # how many of the kind are in flight
+    task: str | None  # a workflow's or an agent's, sanitized, one line of TASK_MOST characters at most; never a shell's
+    step: int | None  # a workflow's step
+    steps: int | None  # of this many
+    elapsed: str | None  # as agent-deck writes it (ELAPSED), of ELAPSED_MOST characters at most
+    source: str | None  # `pane`, `transcript` or `pane+transcript`
 
 
 @dataclass(frozen=True)
@@ -41,7 +75,7 @@ class Session:
     tool: str | None
     status: str | None
     substate: str | None
-    substate_detail: str | None
+    substate_detail: str | None  # its first DETAIL_KEPT characters, less a word cut in part
     group: str | None
     conductor_name: str | None
     claude_session_id: str | None
@@ -51,6 +85,9 @@ class Session:
     last_activity_at: float | None  # Unix seconds
     viewer_activity: tuple[float, ...]  # when each attached terminal was last active
     parent_session_id: str | None
+    background: Background | None = None  # the row's `background_work`; None for none, and for a remote's row
+    archived: bool = False
+    exit_code: int | None = None  # of a process that exited
 
 
 @dataclass(frozen=True)
@@ -63,19 +100,51 @@ class HostState:
 def parse_time(text: str | None) -> float | None:
     """Unix seconds for a time as `last_activity_at` and a viewer's `activity` give it, in any of the three forms of
     u2 F13: UTC with a `Z` (`2026-11-07T03:12:41Z`), a local offset with fractions (`2026-11-06T19:15:08.61824-08:00`)
-    and a local offset without (`2026-11-06T19:15:08-08:00`). None for what is no time, and for a time that names no
-    offset, which would be a guess at the zone."""
-    if not isinstance(text, str):
-        return None
-    try:
-        when = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    return when.timestamp() if when.tzinfo is not None else None
+    and a local offset without (`2026-11-06T19:15:08-08:00`). None for what is no time; for a time that names no
+    offset, which would be a guess at the zone; and for one that C0.3 cannot carry (`clock.zoned_seconds`, the one
+    reader of that form)."""
+    return zoned_seconds(text)
 
 
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) else None
+
+
+def _count(value: object) -> int | None:
+    """A JSON integer that counts something: an int that is no bool, not negative and no more than COUNT_MOST, else
+    None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= COUNT_MOST else None
+
+
+def _task(value: object) -> str | None:
+    """A workflow's or an agent's task as it is served (`sanitize.joined_line`): sanitized, each run of white space
+    made one space, its ends trimmed, sanitized again as the one line it now is, and cut at TASK_MOST; None for what
+    is no text and for a text of which nothing is left."""
+    if not isinstance(value, str):
+        return None
+    return joined_line(value, TASK_MOST) or None
+
+
+def parse_background(value: object) -> Background | None:
+    """A row's `background_work`, kept to its named sub-keys. None for no value and for an empty one, which is how a
+    row says that nothing is in flight; a value that is no object is work of an unknown kind, as R2's rule reads it
+    (`background_kind`, `director/direct_threads.py` at 38a1822), and so is an object whose kind agent-deck does not
+    define. A sub-key of another form than its own, or past its bound (COUNT_MOST, ELAPSED_MOST), reads as no value.
+    A task is kept for a workflow and an agent
+    alone (`_task`): a shell's, a monitor's or a watcher's is never read into anything (SEC-11)."""
+    if not value:
+        return None
+    if not isinstance(value, dict):
+        return Background("unknown", None, None, None, None, None, None)
+    kept = {name: value.get(name) for name in BACKGROUND_KEYS}  # the only reads of it
+    kind = kept["kind"] if isinstance(kept["kind"], str) and kept["kind"] in BACKGROUND_KINDS else "unknown"
+    elapsed, source = kept["elapsed"], kept["source"]
+    return Background(
+        kind=kind, count=_count(kept["count"]), task=_task(kept["task"]) if kind in _TASK_KINDS else None,
+        step=_count(kept["step"]), steps=_count(kept["steps"]),
+        elapsed=(elapsed if isinstance(elapsed, str) and len(elapsed) <= ELAPSED_MOST and ELAPSED.fullmatch(elapsed)
+                 else None),
+        source=source if isinstance(source, str) and source in _SOURCES else None)
 
 
 def _viewer_activity(viewers: object) -> tuple[float, ...]:
@@ -86,18 +155,38 @@ def _viewer_activity(viewers: object) -> tuple[float, ...]:
     return tuple(t for t in times if t is not None)
 
 
+def _detail(value: object) -> object:
+    """A row's `substate_detail` as it is kept: whole when it is no longer than DETAIL_KEPT characters, else its first
+    DETAIL_KEPT less the word that the cut fell in, so that no word is kept in part: a credential cut after a few
+    characters of its value is too short for the sanitizer to know, and what is kept is what the sanitizer reads. A
+    detail with no white space before the cut keeps its first DETAIL_KEPT characters; anything but text is as it was."""
+    if not isinstance(value, str) or len(value) <= DETAIL_KEPT:
+        return value
+    head = value[:DETAIL_KEPT]
+    if value[DETAIL_KEPT].isspace() or head[-1].isspace():
+        return head
+    cut = re.search(r"\s\S*\Z", head)
+    return head if cut is None else head[:cut.start()]
+
+
 def parse_session(row: dict, host: str, remote: str | None) -> Session:
     """One row of `list --json`, or of a remote's envelope, kept to the fields of KEEP. A field of another type than
-    the one it should be reads as no value. A row that is no object, or whose id is not C0.5's session id, is a
-    ValueError: it could not name an item."""
+    the one it should be reads as no value: `archived` is true only for JSON's `true`, and an `exit_code` is an
+    integer. Of a `substate_detail` its first DETAIL_KEPT characters are kept, less a word cut in part (`_detail`). A row that is no object,
+    or whose id is not C0.5's session id, is a ValueError: it could not name an item."""
     if not isinstance(row, dict):
         raise ValueError("a session row is a JSON object")
     kept = {name: row.get(name) for name in KEEP}  # the only reads of a row
     session_id = kept["id"]
     if not (isinstance(session_id, str) and SESSION_ID.fullmatch(session_id)):
         raise ValueError("a session row's id has the shape of C0.5's session id")
+    exit_code = kept["exit_code"]
+    kept["substate_detail"] = _detail(kept["substate_detail"])
     return Session(id=session_id, host=host, remote=remote, last_activity_at=parse_time(kept["last_activity_at"]),
-                   viewer_activity=_viewer_activity(kept["viewers"]), **{name: _text(kept[name]) for name in _TEXT})
+                   viewer_activity=_viewer_activity(kept["viewers"]),
+                   background=parse_background(kept["background_work"]), archived=kept["archived"] is True,
+                   exit_code=exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else None,
+                   **{name: _text(kept[name]) for name in _TEXT})
 
 
 def parse_envelope(data: dict) -> tuple[list[dict], str | None]:
@@ -218,6 +307,7 @@ class Catalog:
         self._hosts: dict[str, HostState] = {}
         self._conductors: list[str] = []  # the conductors' names, as `conductor status` last named them
         self._conductors_enabled = False  # whether it last said they are enabled; not before it has said
+        self._conductors_at: float | None = None  # when `conductor status` was last read; None before it has been
 
     async def _call(self, args: list[str], timeout: float) -> RunResult:
         """agent-deck with `args`; in development with `launch.development_env`, so that it lists the fixture fleet."""
@@ -244,10 +334,14 @@ class Catalog:
         """Read each remote's sessions, one `remote sessions <name> --json --with-errors` call a remote, since the rows
         of its envelope do not name it. The calls run together, so that a remote that is slow or dead holds up no
         other. A remote that is no longer named is forgotten. Where `remote list` itself fails nothing is learned,
-        and the remotes stay as they were."""
+        and the remotes stay as they were: none at all after a start, and else each as its last listing left it, its
+        `as_of` growing old. The contracts give that failure no place in the snapshot or in health (C3.7's Host is a
+        remote that was listed; C10.1's `sources.catalog` is hera's listing), so it is logged, by the call's exit
+        code and whether it timed out, at each round (M18 of the dashboard's whole-branch review)."""
         listed = await self._call(["remote", "list", "--json"], LIST_TIMEOUT_S)
         names = _remote_names(listed.data) if listed.code == 0 else None
         if names is None:
+            log_event("catalog.remote_list_failed", code=listed.code, timed_out=listed.timed_out)
             return
         async with asyncio.TaskGroup() as group:
             calls = [group.create_task(self._call(["remote", "sessions", name, "--json", "--with-errors"],
@@ -264,10 +358,11 @@ class Catalog:
 
     async def refresh_conductors(self) -> None:
         """Read `agent-deck conductor status --json`: whether conductors are enabled, and their names
-        (`_conductors_of`). A call that fails leaves both as they were."""
+        (`_conductors_of`). A call that fails leaves both as they were, and the time of the last read with them."""
         found = _conductors_of(await self._call(["conductor", "status", "--json"], LIST_TIMEOUT_S))
         if found is not None:
             self._conductors_enabled, self._conductors = found
+            self._conductors_at = self._clock.now()
 
     async def run(self, stop: asyncio.Event) -> None:
         """Refresh until `stop` is set, or this is cancelled: hera's sessions every 10 s, the remotes every 60 s and the
@@ -292,6 +387,22 @@ class Catalog:
 
     def session(self, session_id: str) -> Session | None:
         return self.sessions().get(session_id)
+
+    def by_host(self) -> list[tuple[str, list[Session]]]:
+        """Each host of `hosts()` with its sessions: hera first, then each remote in agent-deck's order, then any
+        other host; a host's sessions in its listing's order, the archived ones among them. Each session of
+        `sessions()` is under one host, the one it has there: a session that a remote lists is left out of hera's."""
+        mine = self.sessions()
+        rows: dict[str, list[Session]] = {host: [] for host in (HERA, *self._remote, *self._hosts)}
+        for listing in (self._local, *self._remote.values()):
+            for session in listing.values():
+                if mine[session.id] is session:
+                    rows[session.host].append(session)
+        return [(host, sessions) for host, sessions in rows.items() if host in self._hosts]
+
+    def conductors_at(self) -> float | None:
+        """The clock's time at the last `conductor status` read that was got; None before one."""
+        return self._conductors_at
 
     def hosts(self) -> dict[str, HostState]:
         """Each host tried so far: hera, and each remote agent-deck names."""

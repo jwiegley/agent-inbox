@@ -862,6 +862,23 @@ def dev_fleet_reset(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(reset)
 
 
+@command("dev-fleet set", "change the fixture fleet while the app watches: a session's row, the remote's reach, or "
+         "hera's mail pause",
+         (("words",), {"nargs": "*", "metavar": "WORD",
+                       "help": "a session's title, then its changes: status=<s>, substate=<s> (none for no substate), "
+                               "detail=<text> (empty for none), background=<kind>[:<task>] or background=none, "
+                               "archived=<true or false>; with --remote, reachable=<true or false> alone; with "
+                               "--mail, paused=<true or false> alone"}),
+         (("--remote",), {"metavar": "NAME", "help": "the fleet's remote, dev-remote, in place of a session"}),
+         (("--mail",), {"action": "store_true", "help": "hera's mail, in place of a session"}))
+def dev_fleet_set(args: argparse.Namespace, cfg: Config) -> int:
+    """Change the fixture fleet as the words say (`devfleet.fleet.set_words`; C4.6), fleet.json written whole: a
+    session's row, of hera's or the remote's; with `--remote`, whether that remote can be reached; with `--mail`,
+    whether hera's mail is paused. Print what was written as one line of JSON, the row, `{"name", "reachable"}` or
+    `{"paused"}`, and return 0, or say why not on stderr and return 1."""
+    return _dev_fleet(lambda: _print_json(fleet.set_words(cfg, args.words, remote=args.remote, mail=args.mail)))
+
+
 @command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")
 def dev_fleet_status(args: argparse.Namespace, cfg: Config) -> int:
     """Print the fixture fleet's status (`devfleet.fleet.status`) as one line of JSON and return 0, or say why not on

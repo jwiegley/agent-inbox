@@ -66,10 +66,11 @@ from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
 from agent_inbox.store import DAY, IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, txn
-from agent_inbox.vocab import NOTICE_ASKS, VIA_WORDS, line
+from agent_inbox.vocab import FLEET_SOURCES, NOTICE_ASKS, VIA_WORDS, line
 
 if TYPE_CHECKING:  # the context names this module's Health, so it is imported only for the annotations
     from agent_inbox.context import Context
+    from agent_inbox.fleet import FleetCollector
 
 SILENT_AFTER_S = 300  # §8.1: the scanner's notice, this long after its last pass completed
 UNREACHABLE_AFTER_S = 900  # §8.1: a host's notice, once it has been unreachable this long with open items
@@ -430,6 +431,17 @@ def _stewards_source(stewards: dict[str, StewardFiles]) -> str:
     return "unreadable" if any(files.ledger is None for files in stewards.values()) else "ok"
 
 
+def _fleet_sources(fleet: FleetCollector | None, now: float) -> dict[str, str]:
+    """C10.1's three sources of the fleet at `now`, in the vocabulary's order (`vocab.FLEET_SOURCES`): the topics and
+    hera's mail pause as the collector's mail reader last read them (`MailReader.channels_status`, `doctor_status`),
+    and the said reads (`SaidReader.status_of_source`). With no collector nothing of agent-mail was read, and no said
+    read failed: `unreadable`, `unreadable` and `ok`."""
+    states = {"channels": _NOT_READ if fleet is None else fleet.mail.channels_status(now),
+              "mail_doctor": _NOT_READ if fleet is None else fleet.mail.doctor_status(now),
+              "session_output": "ok" if fleet is None else fleet.said.status_of_source()}
+    return {name: states[name] for name in FLEET_SOURCES}
+
+
 def _executors(db: sqlite3.Connection) -> dict:
     """C10.1's `executors`, the writes each executor carries now: the router's, cards `sending`; the discussion's,
     John's messages `sending` that no conductor send carries; the conductor route's, its sends still `sending`."""
@@ -522,10 +534,11 @@ class Health:
 
     def snapshot(self, now: float) -> dict:
         """C10.1's health snapshot at `now`, every key present: the scanner and the sources as the last check read them,
-        `unreadable` before any; each host's state, the catalog's as it stands, and its rows of the stream; the write
-        switches; the router copy as its guard reports it (`CopyGuard.status`); the notifier as it reports itself
-        (`Notifier.health`), off where the context has none; the executors' writes in hand; each active device's
-        build; and the latest reconciliation, null before the first.
+        `unreadable` before any, the fleet's three as its collector's readers stand (`_fleet_sources`); each host's
+        state, the catalog's as it stands, and its rows of the stream; the write switches; the router copy as its
+        guard reports it (`CopyGuard.status`); the notifier as it reports itself (`Notifier.health`), off where the
+        context has none; the executors' writes in hand; each active device's build; and the latest reconciliation,
+        null before the first.
         It is read for every sync and every round of each stream, so what it reads of the store is index-backed, the
         builds' approvals by the audit's index on its op, or served from the engine's last tick: the hosts' rows and
         the executors' writes, the messages' scan among them, as the last check read them (`_read_for_snapshot`), and
@@ -544,7 +557,8 @@ class Health:
                         "discussion_store": read.get("discussion_store", _NOT_READ),
                         "state_json": read.get("state_json", _NOT_READ),
                         "catalog": _NOT_READ if catalog is None else catalog.status_of_source(),
-                        "stewards": read.get("stewards", _NOT_READ)},
+                        "stewards": read.get("stewards", _NOT_READ),
+                        **_fleet_sources(self.ctx.fleet, now)},
             "writes": {"enabled": not kill and not breaker["tripped"], "kill_switch": kill, "breaker": breaker,
                        "paused": switches.paused()},
             "router_copy": dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status(),

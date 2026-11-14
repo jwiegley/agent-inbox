@@ -43,14 +43,14 @@ reads with one read budget for each device, on each of hera's two addresses that
 again every LISTEN_RETRY_S, and failing at once, before the recovery, when neither can (`api.app.start_listeners`,
 `api.app.check_bindable`), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches the
 conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
-scheduler of each (ruling F-10); the catalog's three cadences; the holds; the notifier's step, where there is a
-notifier; the refresh results and the pending devices every minute; compaction and pruning every hour; and the
-listeners' retry. It stops on SIGTERM, or SIGINT at a terminal: it stops listening first, ending the event streams at
-once (`end_streams_at_shutdown`), and gives a request still at work `api.app.SHUTDOWN_TIMEOUT_S` before it is
-cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at work among them, the holds beginning no
-further hold, and cuts off what is left, which the next start settles. All of it fits the 60 s that the LaunchAgent
-gives a stop (`ExitTimeOut`) before launchd kills the gateway (the coordinator's ruling on Task 38, in 40c; M40 of the
-whole-branch review)."""
+scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
+holds; the notifier's step, where there is a notifier; the refresh results and the pending devices every minute;
+compaction and pruning every hour; and the listeners' retry. It stops on SIGTERM, or SIGINT at a terminal: it stops
+listening first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
+`api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at
+work among them, the holds beginning no further hold, and cuts off what is left, which the next start settles. All of
+it fits the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills the gateway (the coordinator's
+ruling on Task 38, in 40c; M40 of the whole-branch review)."""
 import asyncio
 import contextlib
 import fcntl
@@ -76,6 +76,7 @@ from agent_inbox.context import Context
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion, router, steward
 from agent_inbox.executors.discussion import delivery
+from agent_inbox.fleet import FleetCollector
 from agent_inbox.health import Health
 from agent_inbox.holds import Holds
 from agent_inbox.launch import data_dir
@@ -170,14 +171,15 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     (`tls_identity`); the switches and the address limiter; the router copy's guard; the catalog; the router's row and
     the discussion store's turn read from the live director directory (`launch.data_dir`); the transcripts, read
     through the approved copy (`_approved_copy_dir`); the engine's sources, which the context takes as its own too
-    (CC-22: the fleet reads the stewards' files through them); the engine; the holds, the engine's listener; the
-    health, with its notices (`Context.attach_health`); and the notifier, where gateway.toml holds its configuration
-    (C7.6): the webhook's address is read once (`config.load_webhook`), beside the tag key and before the store is
-    opened, so that an address that is refused stops the start with no connection open. With no configuration there is
-    no notifier, and the store forgets that one was ever on, so that a later start with the keys turns it on afresh
-    (C7.8). Nothing is run: the context's subprocesses begin with the loops (`serve`). `clock` is the wall clock unless
-    given. `tls` is the TLS identity of a caller that has made the state directory and the identity itself, as `serve`
-    does, once each a start (the coordinator's ruling on Task 38, in 40c): neither is made again here."""
+    (CC-22: the fleet reads the stewards' files through them); the fleet collector, which the engine feeds (C3.7);
+    the engine; the holds, the engine's listener; the health, with its notices (`Context.attach_health`); and the
+    notifier, where gateway.toml holds its configuration (C7.6): the webhook's address is read once
+    (`config.load_webhook`), beside the tag key and before the store is opened, so that an address that is refused
+    stops the start with no connection open. With no configuration there is no notifier, and the store forgets that
+    one was ever on, so that a later start with the keys turns it on afresh (C7.8). Nothing is run: the context's
+    subprocesses begin with the loops (`serve`). `clock` is the wall clock unless given. `tls` is the TLS identity of a
+    caller that has made the state directory and the identity itself, as `serve` does, once each a start (the
+    coordinator's ruling on Task 38, in 40c): neither is made again here."""
     clock = clock or Clock()
     if tls is None:
         ensure_state_dir(cfg)
@@ -195,6 +197,7 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     ctx.read_row = functools.partial(read_row, director / STORES["router"])
     ctx.find_turn = functools.partial(find_turn, director / STORES["discussion"])
     ctx.sources = LiveSources(cfg, ctx.catalog, Transcripts(cfg, functools.partial(_approved_copy_dir, ctx)))
+    ctx.fleet = FleetCollector(ctx)
     ctx.engine = Engine(ctx, ctx.sources)
     ctx.holds = Holds(ctx)
     ctx.holds.attach(ctx.engine)
@@ -579,10 +582,12 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
     """The loops, by name, each running until `stop` is set: the engine's tick every 5 s, which settles the discussion
     messages that a start left `sending` once R2's bound has passed (`executors.discussion.settle_left`); the
     catalog's three cadences, hera's sessions every 10 s, each remote's every 60 s and the conductors every 30 s
-    (§10.7); the holds, each applied at its due time; the notifier's step, where the context has a notifier
-    (`Notifier.run`); every minute the refresh script's results (C9.3) and the pending devices and rekeys past their
-    10 minutes (C6.3); every hour the log's compaction (C2.5) and the store's pruning (§12.9); and every
-    LISTEN_RETRY_S each of `listeners` whose address could not be bound, tried again (`_rebind`)."""
+    (§10.7); the fleet collector's, agent-mail's `channels` every 60 s and its `doctor` every 300 s, the said reads
+    still running closed at its end (C3.7; `fleet.FleetCollector.run`); the holds, each applied at its due time; the
+    notifier's step, where the context has a notifier (`Notifier.run`); every minute the refresh script's results
+    (C9.3) and the pending devices and rekeys past their 10 minutes (C6.3); every hour the log's compaction (C2.5) and
+    the store's pruning (§12.9); and every LISTEN_RETRY_S each of `listeners` whose address could not be bound, tried
+    again (`_rebind`)."""
     def results(now: float) -> None:
         read_results(ctx.db, ctx.cfg, ctx.health_checks.notices, now)
 
@@ -595,7 +600,8 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
     def pruned(now: float) -> None:
         prune(ctx.db, now)
 
-    loops = {"engine": ctx.engine.run(stop), "catalog": ctx.catalog.run(stop), "holds": ctx.holds.run(stop),
+    loops = {"engine": ctx.engine.run(stop), "catalog": ctx.catalog.run(stop), "fleet": ctx.fleet.run(stop),
+            "holds": ctx.holds.run(stop),
              "minute": _every(stop, RESULTS_S, ctx.clock, {"read_results": results, "expire_pending": expire}),
              "hour": _every(stop, MAINTENANCE_S, ctx.clock, {"compact": compacted, "prune": pruned}),
              "listeners": _rebind(stop, listeners)}

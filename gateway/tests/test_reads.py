@@ -86,7 +86,7 @@ from agent_inbox.readers.run import run_json
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.store import events_after, get_item, head_seq, history_page, put_message
 from tests.fakes import FIXTURES
-from tests.helpers import CTX_NOW, fixture_catalog, fixture_sources
+from tests.helpers import CTX_NOW, fixture_catalog, fixture_sources, session_item
 
 MALFORMED = {"code": "malformed", "reason": "Malformed request.", "args": {}, "retry_after_s": None}
 AT = "2026-11-07T22:19:00.000Z"  # when the closed items below left the stream, unless they say otherwise
@@ -497,22 +497,39 @@ def test_the_fleet_lists_the_director_and_the_stewards_each_with_every_key_and_i
         {"name": "ares-steward", "running": False, "session_id": None, "session_title": None},
         {"name": "ares-1", "running": True, "session_id": "3c4d5e6f-1794000003", "session_title": "ares-1"}],
         director_row("conductor-director\U0000200b ghp_" + "A1b2C3d4" * 5))
+    # Two stewards, each with an open question of its own (M35 of the dashboard's whole-branch review): each lists its
+    # own `stq:` items and not the other's.
+    session_item(ctx, "stq:nix-steward:nix-4", "poll", "steward", "5e6f7a8b-1794003600", "2026-11-07T22:10:40.000Z",
+                 stream="blocking")
+    session_item(ctx, "stq:ares-steward:ares-1", "poll", "steward", "0a1b2c3d-1794000000", "2026-11-07T22:09:00.000Z",
+                 stream="blocking")
     async def go():
         async with client_for(build_app(ctx)) as c:
             body = await (await get(c, d, "/v1/fleet")).json()
-            assert list(body) == ["fleet_rev", "at", "conductors"]
+            # Amended for the dashboard's Task 8: the snapshot's seven keys (C3.7), and each Conductor with `steward`.
+            assert list(body) == ["fleet_rev", "at", "sources", "hosts", "sessions", "conductors", "topics"]
             assert (body["fleet_rev"], body["at"]) == (1, "2026-11-07T22:20:10.000Z")
             assert body["conductors"] == [
                 {"name": "director", "role": "director", "session_id": "0d1e2c3f-1793990000",
                  "title": "conductor-director ghp_⟨masked 44⟩C3d4", "host": "hera", "topic": None,
                  "text_version": None, "text_ok": None, "answers_enabled": False, "running": True,
-                 "chat_id": "chat:0d1e2c3f-1793990000"},
+                 "chat_id": "chat:0d1e2c3f-1793990000", "steward": None},
                 {"name": "nix-steward", "role": "steward", "session_id": "5e6f7a8b-1794003600", "title": "nix-steward",
                  "host": "hera", "topic": "nix-config", "text_version": 1, "text_ok": True, "answers_enabled": True,
-                 "running": True, "chat_id": "chat:5e6f7a8b-1794003600"},
+                 "running": True, "chat_id": "chat:5e6f7a8b-1794003600",
+                 # the fixture's STATUS, stamped twenty minutes after the test clock, so not stale
+                 "steward": {"status": {"at": "2026-11-07T22:40:00.000Z", "tick": 15, "open": 2, "active": 1,
+                                        "waiting_john": 1, "last_post_at": "2026-11-07T22:00:00.000Z",
+                                        "doorbell": "ok"},
+                             "stale": False, "paused_since": None, "open_questions": ["stq:nix-steward:nix-4"],
+                             "purpose": "Keep every host's Nix configuration building and pinned (John, in this "
+                                        "pane, 20261107T213000Z)"}},
                 {"name": "ares-steward", "role": "steward", "session_id": None, "title": "ares-steward",
                  "host": "hera", "topic": None, "text_version": None, "text_ok": None, "answers_enabled": False,
-                 "running": False, "chat_id": None}]
+                 "running": False, "chat_id": None,
+                 # its files were not read
+                 "steward": {"status": None, "stale": False, "paused_since": None,
+                             "open_questions": ["stq:ares-steward:ares-1"], "purpose": None}}]
     run(go())
 
 def test_a_stewards_answers_follow_its_gate_and_its_text_version_is_steward_state_jsons(tmp_path):
@@ -631,8 +648,13 @@ def test_with_no_catalog_the_fleet_has_no_conductors(tmp_path):
     ctx = make_ctx(tmp_path); d = enrol(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
+            # Amended for the dashboard's Task 8: the snapshot whole (C3.7), each source unread and nothing listed.
             assert await (await get(c, d, "/v1/fleet")).json() == {
-                "fleet_rev": 1, "at": "2026-11-07T22:20:10.000Z", "conductors": []}
+                "fleet_rev": 1, "at": "2026-11-07T22:20:10.000Z",
+                "sources": {"conductors": {"period_s": 30, "as_of": None}, "stewards": {"period_s": 10, "as_of": None},
+                            "channels": {"period_s": 60, "as_of": None, "truncated": False},
+                            "mail_doctor": {"period_s": 300, "as_of": None}},
+                "hosts": [], "sessions": [], "conductors": [], "topics": []}
     run(go())
 
 
@@ -784,7 +806,8 @@ def test_the_fleet_reads_the_stewards_files_through_the_engines_sources_and_make
                                                                                                       monkeypatch):
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
     made = []
-    monkeypatch.setattr(reads, "StewardReader", lambda *args: made.append(args), raising=False)
+    # Amended for the dashboard's Task 8: the fleet is the collector's (`agent_inbox.fleet`), which makes none either.
+    monkeypatch.setattr("agent_inbox.fleet.StewardReader", lambda *args: made.append(args), raising=False)
     async def nix(c):
         (found,) = (await (await get(c, d, "/v1/fleet")).json())["conductors"]
         return found["topic"], found["text_version"], found["text_ok"], found["answers_enabled"]

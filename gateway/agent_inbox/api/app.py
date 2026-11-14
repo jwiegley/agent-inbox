@@ -45,6 +45,7 @@ from agent_inbox import pairing
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.config import Config
 from agent_inbox.context import Context
+from agent_inbox.fleet import FleetCollector
 from agent_inbox.logrule import log_event
 from agent_inbox.sigs import (ParsedSig, check_created, check_digest, nonce_fresh, parse_sig_headers, signature_base,
                               verify_raw)
@@ -92,9 +93,13 @@ _dumps = partial(json.dumps, ensure_ascii=False, allow_nan=False)
 
 
 def build_app(ctx: Context) -> web.Application:
-    """The gateway's app over `ctx`: the three middlewares and every group of calls (C3)."""
+    """The gateway's app over `ctx`: the three middlewares and every group of calls (C3). A context that has no
+    fleet collector is given one, since the fleet's calls serve its snapshot (C3.7); one that has keeps its own."""
     # Each group of calls imports this module's helpers, so it comes in here.
     from agent_inbox.api import builds, chats, ha, reads, roster, router, writes
+    from agent_inbox.api import fleet as fleet_api
+    if ctx.fleet is None:
+        ctx.fleet = FleetCollector(ctx)
     app = web.Application(middlewares=[_errors(ctx), _caps(ctx), _authenticate(ctx)],
                           handler_args={"keepalive_timeout": PRE_AUTH_READ_S})
     app[CTX] = ctx
@@ -103,6 +108,7 @@ def build_app(ctx: Context) -> web.Application:
     app.add_routes(router.routes(ctx))
     app.add_routes(builds.routes(ctx))
     app.add_routes(reads.routes(ctx))
+    app.add_routes(fleet_api.routes(ctx))
     app.add_routes(writes.routes(ctx))
     app.add_routes(chats.routes(ctx))
     app.add_routes(ha.routes(ctx))

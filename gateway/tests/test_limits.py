@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from agent_inbox import cli, limits
 from agent_inbox.audit import append_audit, verify_chain
 from agent_inbox.clock import ts
-from agent_inbox.limits import AddressLimiter, make_kill_switch
+from agent_inbox.limits import AddressLimiter, ReadPacer, make_kill_switch
 from agent_inbox.store import meta_get, meta_set
 from agent_inbox.vocab import error_body
 
@@ -133,6 +133,45 @@ def test_addresses_have_a_bucket_each_of_300_a_minute_bursts_of_60():
     assert all(a.take("192.168.1.30", T0) for _ in range(60)) and not a.take("192.168.1.30", T0)
     assert a.take("10.6.0.2", T0)
     assert not a.take("192.168.1.30", T0 + 0.199) and a.take("192.168.1.30", T0 + 0.2)
+
+
+# The paced reads (C3.2; the dashboard's Task 10): the on-screen read's budget, the fourth, and the details', the fifth
+
+def paced(take, *a):
+    """The refusal of a paced read: its code, its args and its `retry_after_s`."""
+    with pytest.raises(GatewayError) as e:
+        take(*a)
+    return e.value.code, e.value.args_, e.value.retry_after_s
+
+
+@pytest.mark.parametrize("name", ["take_onscreen_read", "take_detail_read"])
+def test_a_fleet_reads_budget_takes_30_at_once_and_refills_at_30_a_minute(name):
+    pacer = ReadPacer(); take = getattr(pacer, name)
+    for _ in range(30):
+        take("7c1e2b9a40d3", T0)
+    assert paced(take, "7c1e2b9a40d3", T0) == ("rate_limited", {"n": 2}, 2)        # whole seconds, in both
+    take("aaaaaaaaaaaa", T0)                                                       # each device its own
+    assert paced(take, "7c1e2b9a40d3", T0 + 0.5) == ("rate_limited", {"n": 2}, 2)
+    for _ in range(10):                                                            # a refusal spends nothing
+        assert paced(take, "7c1e2b9a40d3", T0 + 1.999) == ("rate_limited", {"n": 1}, 1)
+    take("7c1e2b9a40d3", T0 + 2)                                                   # one more every 2 s
+    assert paced(take, "7c1e2b9a40d3", T0 + 2)[0] == "rate_limited"
+    for _ in range(30):                                                            # a minute's worth after a minute,
+        take("7c1e2b9a40d3", T0 + 62)
+    assert paced(take, "7c1e2b9a40d3", T0 + 62) == ("rate_limited", {"n": 2}, 2)
+    for _ in range(30):                                                            # and no more than that after an idle hour
+        take("7c1e2b9a40d3", T0 + 3662)
+    assert paced(take, "7c1e2b9a40d3", T0 + 3662) == ("rate_limited", {"n": 2}, 2)
+
+
+def test_the_onscreen_read_the_details_and_the_item_reads_spend_nothing_of_one_another():
+    pacer = ReadPacer()
+    takes = (pacer.take_onscreen_read, pacer.take_detail_read, pacer.take_item_read)
+    for take in takes:                                                             # each its own 30, whatever the others took
+        for _ in range(30):
+            take("7c1e2b9a40d3", T0)
+    assert [paced(take, "7c1e2b9a40d3", T0)[0] for take in takes] == ["rate_limited"] * 3
+    pacer.take_history_page("7c1e2b9a40d3", T0); pacer.take_pane_read("7c1e2b9a40d3", T0)   # nor of the other two budgets
 
 
 # The device limits

@@ -20,6 +20,9 @@ STATE_DIRS = {"prod": "agent-inbox", "dev": "agent-inbox-dev"}  # under ~/.local
 FACTORS = ("localauth", "yubikey")  # what production accepts; development has none (C4.6)
 # The development gateway's agent-deck: the fixture fleet's stand-in (Task 39), in the gateway's own `devbin/`.
 DEV_AGENT_DECK = Path(__file__).resolve().parents[1] / "devbin" / "agent-deck"
+# The development gateway's agent-mail: the fixture fleet's stand-in beside it, which answers `channels` and `doctor`
+# (C3.7) and nothing else.
+DEV_AGENT_MAIL = Path(__file__).resolve().parents[1] / "devbin" / "agent-mail"
 KEYCHAIN_ARGV = ("/usr/bin/security", "find-generic-password", "-s", "agent-inbox-tag-key", "-w")
 KEYCHAIN_TIMEOUT_S = 30  # an access prompt on hera's screen would wait for no one under launchd
 # The webhook's address is no key of gateway.toml, since its id is a bearer secret (C7.6): the keychain's in production.
@@ -46,7 +49,7 @@ _LOOPBACK = ipaddress.IPv4Network("127.0.0.0/8")
 # misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
 # coordinator's ruling on the whole-branch review's triage).
 KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
-                  "app_repo", "agent_deck", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS})
+                  "app_repo", "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS})
 
 
 @dataclass(frozen=True)
@@ -163,6 +166,7 @@ class Config(StatePaths):
     factor: str  # "localauth", "yubikey" or "none"
     factor_helper_sha256: str | None  # bin/hera-factor's SHA-256 as `agent-inbox factor install` recorded it
     agent_deck: str  # gateway.toml's in production; in development always the fixture fleet's stand-in
+    agent_mail: str  # likewise: the agent-mail command, of which the gateway runs `channels` and `doctor` alone (C3.7)
     tmux_tmpdir: Path | None  # in development `<state>/tmux`, the fixture fleet's tmux server's; None in production
     remote_delivery_proven: bool  # false until the supervised deliveries to andoria-08 of §7.4 step 7 pass
     ha: HaConfig | None  # the notifier's configuration, whole; None with none of the seven keys: the notifier is off
@@ -247,13 +251,15 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         raise ValueError("gateway.toml: positron_hosts must be a list of strings")
     if env == "dev":
         factor = "none"  # C4.6, whatever gateway.toml says
-        # Every agent-deck and tmux call reaches the fixture fleet, the router copy's too, whatever gateway.toml says
-        agent_deck, tmux_tmpdir = str(DEV_AGENT_DECK), state_dir / "tmux"
+        # Every agent-deck, agent-mail and tmux call reaches the fixture fleet, the router copy's too, whatever
+        # gateway.toml says
+        agent_deck, agent_mail, tmux_tmpdir = str(DEV_AGENT_DECK), str(DEV_AGENT_MAIL), state_dir / "tmux"
     else:
         factor = _setting(raw, "factor", str, "localauth")
         if factor not in FACTORS:
             raise ValueError(f"gateway.toml: factor must be one of {', '.join(FACTORS)} in production, not {factor!r}")
         agent_deck, tmux_tmpdir = _setting(raw, "agent_deck", str, "agent-deck"), None
+        agent_mail = _setting(raw, "agent_mail", str, "agent-mail")
     helper_sha256 = _sha256_hex(raw, HELPER_SHA256_KEY) if HELPER_SHA256_KEY in raw else None
     conductor_dir = Path(_setting(raw, "conductor_dir", str, "~/.local/share/agent-deck/conductor")).expanduser()
     return Config(
@@ -271,6 +277,7 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         factor=factor,
         factor_helper_sha256=helper_sha256,
         agent_deck=agent_deck,
+        agent_mail=agent_mail,
         tmux_tmpdir=tmux_tmpdir,
         remote_delivery_proven=_setting(raw, "remote_delivery_proven", bool, False),
         ha=_ha_config(raw),

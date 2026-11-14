@@ -3,11 +3,13 @@ import dataclasses, json, os, shutil, threading
 from pathlib import Path
 import pytest
 from agent_inbox.readers.stewards import (parse_status, parse_ledger, parse_decisions, parse_state, ready, parse_q_line,
-                                          parse_default_by, parse_receipt, StewardReader,
-                                          Decision, Ledger, QuestionRow, StewardState, StewardStatus)
+                                          parse_default_by, parse_receipt, parse_topic, read_digest, stale,
+                                          StewardReader, Decision, Digest, Ledger, Member, QuestionRow, StewardState,
+                                          StewardStatus, DIGEST_READ_MOST)
 from agent_inbox.readers import stewards as stewards_module
 
-FIX = Path(__file__).parent / "fixtures/conductor/nix-steward"
+FIXTURES = Path(__file__).parent / "fixtures"
+FIX = FIXTURES / "conductor/nix-steward"
 T0 = 1794090000.0
 
 def test_status_and_ledger():
@@ -57,6 +59,78 @@ def test_reader_rereads_on_mtime(tmp_path):
     with open(tmp_path / "nix-steward/DECISIONS.md", "a") as f:
         f.write("D-4 20261107T231000Z nix-4 drop hold | by: John, in my session (pane or Discord, not distinguishable), 20261107T231000Z | post: - | mail: -\n")
     assert r.scan()["nix-steward"].decisions[-1].letter == "drop"
+
+
+# The dashboard's reads (C3.7, C8.5): TOPIC.md's purpose and members, S4's `paused`, staleness, DIGEST.md on request.
+
+TOPIC = """# +nix-config
+Steward: conductor-nix-steward on hera. Question prefix: nix.
+
+## Purpose
+
+Keep nix-config's pins and host rollouts agreed across the fleet (John, in this pane, 20261102T180000Z)
+second line
+
+## Purpose history
+- an older purpose
+
+## Members
+| name | host | harness |
+|---|---|---|
+| nix-1 | hera | claude |
+| ares-1 | andoria-08 | pi |
+"""
+
+def test_topic_gives_its_channel_its_purpose_and_its_members():
+    assert parse_topic(TOPIC) == (
+        "nix-config", "Keep nix-config's pins and host rollouts agreed across the fleet (John, in this pane, "
+        "20261102T180000Z)\nsecond line", (Member("nix-1", "hera", "claude"), Member("ares-1", "andoria-08", "pi")))
+    assert parse_topic("# +nix-config\n") == ("nix-config", None, ())
+    assert parse_topic("# +nix-config\n## Purpose\n\n## Members\nnone yet\n") == ("nix-config", None, ())
+    assert parse_topic("no heading\n## Members\n| name | host | harness |\n|---|---|---|\n| a | b |\n") == (None, None, ())
+
+@pytest.mark.parametrize("paused,since", [
+    ("20261112T210500Z", 1794517500.0), ("2026-11-12T13:05:00-08:00", 1794517500.0),
+    (True, None), ("yes", None), ("2026-11-12T13:05:00", None), (None, None)])
+def test_paused_is_s4s_stamp_or_nothing(paused, since):
+    state = parse_state(json.dumps({"text_version": 1, **({} if paused is None else {"paused": paused})}))
+    assert state.paused_since == since and state.text_version == 1
+
+def test_stale_is_a_status_older_than_two_ticks():
+    status = parse_status("20261112T221100Z tick=15 open=6 active=2 waiting-john=1 last-post=20261112T220012Z doorbell=ok")
+    assert [stale(status, status.stamp + s) for s in (0, 1800, 1800.5, 86400)] == [False, False, True, True]
+    assert stale(None, 1794522005.0) is False
+
+def test_digest_is_read_on_request_only_and_bounded(tmp_path, monkeypatch):    # Review Focus 5
+    d = tmp_path / "nix-steward"; d.mkdir()
+    assert read_digest(d) is None
+    (d / "DIGEST.md").write_text("# Digest\n\n- one\n"); os.utime(d / "DIGEST.md", (1794522000, 1794522000))
+    assert read_digest(d) == Digest("# Digest\n\n- one\n", 1794522000.0, True)
+    opened = []; real = os.open
+    monkeypatch.setattr(os, "open", lambda path, *a, **k: (opened.append(str(path)), real(path, *a, **k))[1])
+    StewardReader(tmp_path).scan()
+    assert not [path for path in opened if path.endswith("DIGEST.md")]          # a scan never opens it
+    (d / "DIGEST.md").write_bytes(b"x" * (DIGEST_READ_MOST + 5))
+    got = read_digest(d); assert (len(got.text), got.whole) == (DIGEST_READ_MOST, False)
+    (d / "DIGEST.md").write_bytes(b"x" + "é".encode() * (DIGEST_READ_MOST // 2))   # the bound falls inside the last é read
+    got = read_digest(d); assert (got.text, got.whole) == ("x" + "é" * (DIGEST_READ_MOST // 2 - 1), False)
+    (d / "DIGEST.md").write_bytes("é".encode() + b"\xc3"); assert read_digest(d) is None   # cut short within the bound
+    (d / "DIGEST.md").write_bytes(b"\xff\xfe not text"); assert read_digest(d) is None
+    (d / "DIGEST.md").unlink(); os.mkfifo(d / "pipe"); os.symlink(d / "pipe", d / "DIGEST.md")
+    assert read_digest(d) is None                                                # and never waits on a FIFO
+
+def test_a_stewards_files_out_of_form_read_as_none_of_them(tmp_path):            # Review Focus 5
+    d = tmp_path / "x-steward"; d.mkdir()
+    (d / "STATUS").write_text("20261112T2211")                                   # caught half written
+    (d / "TOPIC.md").write_bytes(b"\xff# +x\n")                                  # not UTF-8
+    (d / "steward-state.json").write_text('{"text_version": 1, "paused": true}')
+    files = StewardReader(tmp_path).scan()["x-steward"]
+    assert (files.status, files.channel, files.purpose, files.members, files.state.paused_since) == (None, None, None, (), None)
+
+def test_the_fixture_stewards_purpose_and_members_are_read_with_its_files():
+    files = StewardReader(FIXTURES / "conductor").scan()["nix-steward"]
+    assert files.purpose == "Keep every host's Nix configuration building and pinned (John, in this pane, 20261107T213000Z)"
+    assert files.members == (Member("nix-worker-1", "hera", "claude"), Member("nix", "hera", "claude"), Member("pi", "hera", "pi"))
 
 
 # What follows is not the brief's: what it leaves open, the stewards' carried rulings (both relay labels, the topic's
@@ -117,6 +191,35 @@ def test_status_last_post_that_is_no_stamp_and_a_stamp_with_a_fraction():
 ])
 def test_status_out_of_form_is_none(line):
     assert parse_status(line) is None
+
+# M3 of the dashboard's whole-branch review: a stamp that C0.3 cannot carry is no stamp, wherever a steward wrote it.
+UNCARRIED_STAMPS = ["99991231T235959.999999Z", "99991231T235959Z", "99990101T000000Z", "00010101T000000Z",
+                    "19691231T235959Z", "19691231T235959.999999Z"]
+UNCARRIED_ISO = ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00", "0001-01-01T00:00:00Z", "1969-12-31T23:59:59Z",
+                 "9999-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z"]
+
+@pytest.mark.parametrize("stamp", UNCARRIED_STAMPS)
+def test_a_stamp_c0_3_cannot_carry_is_no_stamp(stamp):
+    assert parse_status(STATUS_LINE.replace("20261107T224000Z", stamp)) is None          # STATUS out of its form
+    assert parse_status(STATUS_LINE.replace("last-post=20261107T220000Z", "last-post=" + stamp)).last_post is None
+    assert parse_decisions(f"D-9 {stamp} nix-4 A hold | by: steward default | post: - | mail: -\n") == []
+    state = parse_state(json.dumps({"text_version": 1, "paused": stamp, "topic_since": stamp}))
+    assert (state.paused_since, state.topic_since, ready(state)) == (None, None, True)
+    assert parse_default_by("A wait by " + stamp, T0) == ("A wait by " + stamp, None, None)
+
+@pytest.mark.parametrize("text", UNCARRIED_ISO)
+def test_an_iso_time_c0_3_cannot_carry_is_no_pause_and_no_topics_start(text):
+    state = parse_state(json.dumps({"text_version": 1, "paused": text, "topic_since": text}))
+    assert (state.paused_since, state.topic_since, ready(state)) == (None, None, True)
+
+def test_the_first_and_the_last_stamps_carried_are_kept_and_a_default_by_out_of_them_is_its_words():
+    assert parse_status(STATUS_LINE.replace("20261107T224000Z", "19700101T000000Z")).stamp == 0.0
+    assert parse_status(STATUS_LINE.replace("20261107T224000Z", "99981231T235959Z")).stamp == 253370764799.0
+    state = parse_state('{"paused": "9998-12-31T23:59:59Z", "topic_since": "1970-01-01T00:00:00Z"}')
+    assert (state.paused_since, state.topic_since) == (253370764799.0, 0.0)
+    assert parse_default_by("B wait by 9999-11-06T22:40Z", T0) == ("B wait by 9999-11-06T22:40Z", None, None)
+    assert parse_default_by("B wait by 0001-11-06T22:40Z", T0) == ("B wait by 0001-11-06T22:40Z", None, None)
+    assert parse_default_by("B wait by 9998-11-06T22:40Z", T0)[1:] == ("9998-11-06T22:40Z", 253366008000.0)
 
 
 # LEDGER.md, steward/CLAUDE.md section 11.
@@ -444,6 +547,170 @@ def test_a_closed_topic_has_no_channel_and_takes_no_answers(tmp_path):
     files = scan(tmp_path, {STATE: '{"text_version": 1, "closed": "20261108T000000Z"}'})
     assert files.channel is None and files.state.closed and not ready(files.state)
 
+def test_a_closed_topic_keeps_its_purpose_and_its_members(tmp_path):
+    open_topic = StewardReader(FIX.parent).scan()["nix-steward"]
+    files = scan(tmp_path, {STATE: '{"text_version": 1, "closed": "20261108T000000Z"}'})
+    assert files.purpose == open_topic.purpose and files.members == open_topic.members and len(files.members) == 3
+
+def test_a_topic_md_that_is_missing_or_rewritten_is_read_as_it_stands(tmp_path):
+    path = copy(tmp_path) / "TOPIC.md"
+    r = StewardReader(tmp_path)
+    assert len(r.scan()["nix-steward"].members) == 3
+    path.write_text("# +nix-config\n\n## Purpose\nA new purpose\n\n## Members\n| name | host | harness |\n"
+                    "|---|---|---|\n| nix | hera | claude |\n")
+    files = r.scan()["nix-steward"]
+    assert (files.channel, files.purpose, files.members) == ("nix-config", "A new purpose",
+                                                             (Member("nix", "hera", "claude"),))
+    path.unlink()
+    files = r.scan()["nix-steward"]
+    assert (files.channel, files.purpose, files.members) == (None, None, ())
+
+
+# TOPIC.md's purpose and members, steward/CLAUDE.md section 3 (C3.7, C8.5).
+
+MEMBERS = "## Members\n| name | host | harness |\n|---|---|---|\n| nix-1 | hera | claude |\n"
+
+
+def topic(purpose="## Purpose\nKeep the pins agreed\n", members=MEMBERS):
+    return f"# +nix-config\nSteward: conductor-nix-steward on hera.\n\n{purpose}\n## Purpose history\n\n{members}"
+
+
+@pytest.mark.parametrize("section,purpose", [
+    ("## Purpose\nKeep the pins agreed\n", "Keep the pins agreed"),
+    ("##  purpose \n\n \t\nKeep the pins agreed\n\n  \n", "Keep the pins agreed"),  # a heading as `_table` reads one
+    ("## Purpose\n  one \n\n- two\n", "  one \n\n- two"),  # its lines as written, a blank one between them kept
+    ("## Purpose\none\n### A note\ntwo\n", "one"),  # up to the next heading, whatever its level
+    ("## Purpose\none\n  # an indented heading\ntwo\n", "one"),  # which `_table` knows by its first mark
+    ("## Purpose\n", None),
+    ("## Purpose\n \n\t\n", None),
+    ("", None),
+    ("## Purpose: keep the pins agreed\n", None),  # the heading holds nothing else
+    ("## Purpose\none\n\n## Purpose\ntwo\n", None),  # given twice: neither is the purpose
+], ids=["plain", "any-case-and-blank-ends", "as-written", "next-heading", "indented-heading", "empty", "blank", "none",
+        "not-the-heading", "twice"])
+def test_the_purpose_is_the_text_under_its_one_heading(section, purpose):
+    assert parse_topic(topic(purpose=section)) == ("nix-config", purpose, (Member("nix-1", "hera", "claude"),))
+
+def test_the_purpose_runs_to_the_end_of_a_file_with_no_later_heading():
+    assert parse_topic("# +nix-config\n## Purpose\nKeep the pins agreed\n\n") == (
+        "nix-config", "Keep the pins agreed", ())
+
+@pytest.mark.parametrize("table,members", [
+    (MEMBERS, (Member("nix-1", "hera", "claude"),)),
+    ("## members\n| Harness | Joined | Name | Host |\n| :-- | --- | --- | --: |\n"
+     "|  pi  | 22:00Z | ares-1 | andoria-08 |\n",
+     (Member("ares-1", "andoria-08", "pi"),)),  # each column by its header, in any case and order, others beside them
+    (MEMBERS + "| ares-1 | andoria-08 |\n| pi | hera | pi | - |\n| nix | hera | codex |\n",
+     (Member("nix-1", "hera", "claude"), Member("nix", "hera", "codex"))),  # a row of another width is passed over
+    (MEMBERS + "|  | hera |  |\n", (Member("nix-1", "hera", "claude"), Member("", "hera", ""))),  # each cell as written
+    ("## Members\n| name | host | harness |\n|---|---|---|\n", ()),
+    ("## Members\nnone yet\n", ()),
+    ("", ()),
+    ("## Members\n| name | host |\n|---|---|\n| nix-1 | hera |\n", ()),  # no harness column
+    (MEMBERS + "\n| nix | hera | codex |\n", ()),  # a blank line inside the table, which the steward's helper refuses
+    (MEMBERS + MEMBERS, ()),  # the heading given twice
+], ids=["plain", "by-header", "odd-widths", "empty-cells", "no-rows", "no-table", "no-heading", "no-column", "broken",
+        "twice"])
+def test_the_members_are_the_rows_of_the_one_members_table(table, members):
+    assert parse_topic(topic(members=table)) == ("nix-config", "Keep the pins agreed", members)
+
+def test_a_topic_with_no_channel_still_gives_its_purpose_and_members():
+    assert parse_topic(topic().replace("# +nix-config", "# nix-config")) == (
+        None, "Keep the pins agreed", (Member("nix-1", "hera", "claude"),))
+    assert parse_topic("") == (None, None, ())
+
+
+# S4's `paused` (C8.5) and the two ticks of C3.7's `stale`.
+
+def test_a_pause_is_kept_through_a_state_caught_half_written_and_goes_with_its_key(tmp_path):
+    path = copy(tmp_path, {STATE: '{"text_version": 1, "paused": "20261112T210500Z"}'}) / STATE
+    r = StewardReader(tmp_path)
+    assert r.scan()["nix-steward"].state == StewardState(1, False, None, paused_since=1794517500.0)
+    path.write_text('{"text_version": 1, "paused": ')
+    assert r.scan()["nix-steward"].state.paused_since == 1794517500.0
+    path.write_text('{"text_version": 1}')  # `resume` removes the key
+    assert r.scan()["nix-steward"].state.paused_since is None
+
+@pytest.mark.parametrize("paused", ['""', "null", "1794517500", '"20261332T210500Z"', '["20261112T210500Z"]'])
+def test_a_paused_that_holds_no_time_shows_nothing_and_leaves_the_steward_ready(paused):
+    state = parse_state('{"text_version": 1, "paused": %s}' % paused)
+    assert state.paused_since is None and ready(state)
+
+def test_a_paused_steward_still_takes_answers():
+    assert ready(parse_state('{"text_version": 1, "paused": "20261112T210500Z"}'))  # C8.5's gate names no pause
+
+@pytest.mark.parametrize("tick,fresh_for", [(1, 120), (15, 1800), (30, 3600)])
+def test_stale_counts_two_of_the_statuss_own_ticks(tick, fresh_for):
+    status = parse_status(STATUS_LINE.replace("tick=15", f"tick={tick}"))
+    assert not stale(status, status.stamp + fresh_for) and stale(status, status.stamp + fresh_for + 0.001)
+    assert not stale(status, status.stamp - 60)  # a stamp ahead of the clock is not old
+
+
+# DIGEST.md, read on request (C3.7).
+
+SMILE = "\U0001f600".encode()  # four bytes of UTF-8
+
+
+def digest(tmp_path, data):
+    (tmp_path / "DIGEST.md").write_bytes(data)
+    return read_digest(tmp_path)
+
+
+@pytest.mark.parametrize("kept", [1, 2, 3])
+def test_a_character_the_bound_cuts_is_left_out_whatever_its_length(tmp_path, monkeypatch, kept):
+    monkeypatch.setattr(stewards_module, "DIGEST_READ_MOST", 8)
+    got = digest(tmp_path, b"x" * (8 - kept) + SMILE + b"more")
+    assert (got.text, got.whole) == ("x" * (8 - kept), False)
+
+def test_a_bound_between_two_characters_cuts_none(tmp_path, monkeypatch):
+    monkeypatch.setattr(stewards_module, "DIGEST_READ_MOST", 8)
+    assert digest(tmp_path, b"xxxx" + SMILE + SMILE).text == "xxxx\U0001f600"
+    got = digest(tmp_path, b"xxxx" + SMILE)  # a file of just the bound's length is whole
+    assert (got.text, got.whole) == ("xxxx\U0001f600", True)
+    got = digest(tmp_path, b"")
+    assert (got.text, got.whole) == ("", True)
+
+@pytest.mark.parametrize("data", [
+    b"xxxxxxx\x80more",  # at the bound, a continuation byte that continues nothing
+    b"xxxxxxx\xffmore",  # and a byte that starts no character
+    b"xxxxx\xc3xxmore",  # a character left unfinished before the bound, not by it
+    b"xx\xffxx" + SMILE + b"more",  # a cut character at the bound excuses nothing before it
+], ids=["continuation", "no-start-byte", "unfinished-inside", "bad-and-cut"])
+def test_bytes_that_are_no_text_anywhere_else_are_no_digest(tmp_path, monkeypatch, data):
+    monkeypatch.setattr(stewards_module, "DIGEST_READ_MOST", 8)
+    assert digest(tmp_path, data) is None
+
+@pytest.mark.parametrize("data", [b"xxxxx" + SMILE[:3], b"xx" + SMILE[:1], SMILE[:2]],
+                         ids=["at-the-bounds-length", "short", "nothing-else"])
+def test_a_character_cut_by_the_files_own_end_is_no_text(tmp_path, monkeypatch, data):
+    monkeypatch.setattr(stewards_module, "DIGEST_READ_MOST", 8)
+    assert digest(tmp_path, data) is None
+
+def test_a_long_digest_is_read_one_byte_past_the_bound_and_no_further(tmp_path, monkeypatch):
+    monkeypatch.setattr(stewards_module, "DIGEST_READ_MOST", 100_000)  # more than one read's chunk
+    (tmp_path / "DIGEST.md").write_bytes(b"x" * 300_000)
+    sizes, real = [], os.read
+    monkeypatch.setattr(os, "read", lambda fd, n: (sizes.append(len(data := real(fd, n))), data)[1])
+    got = read_digest(tmp_path)
+    assert (len(got.text), got.whole, sum(sizes)) == (100_000, False, 100_001)
+
+@pytest.mark.parametrize("make", [
+    lambda p: None,
+    lambda p: p.mkdir(),
+    lambda p: p.symlink_to("/dev/null"),
+    lambda p: p.symlink_to(p.parent / "gone.md"),
+], ids=["missing", "a-directory", "a-device", "dangling-link"])
+def test_only_a_regular_digest_is_read(tmp_path, make):
+    make(tmp_path / "DIGEST.md")
+    assert read_digest(tmp_path) is None
+
+def test_a_digests_mtime_is_the_files_and_reading_it_changes_nothing(tmp_path):
+    path = tmp_path / "DIGEST.md"
+    path.write_text("# Digest\n")
+    os.utime(path, ns=(1794522000_000000000, 1794522000_250000000))
+    assert read_digest(tmp_path) == Digest("# Digest\n", 1794522000.25, True)
+    assert (path.read_text(), path.stat().st_mtime_ns) == ("# Digest\n", 1794522000_250000000)
+
 @pytest.mark.parametrize("topic_since,kept", [
     ("20261106T000000Z", [1, 2]),
     ("20261106T071404Z", [1, 2]),  # a line stamped as the topic began is the topic's
@@ -546,7 +813,7 @@ def test_reading_changes_nothing(tmp_path):
 def test_the_records_are_frozen(tmp_path):
     files = scan(tmp_path)
     records = (files, files.status, files.ledger, files.ledger.items[0], files.ledger.questions[0], files.decisions[0],
-               files.state, parse_q_line("Q nix-4: pin: A pin, B follow?"))
+               files.state, parse_q_line("Q nix-4: pin: A pin, B follow?"), files.members[0], Digest("", T0, True))
     for record in records:
         with pytest.raises(dataclasses.FrozenInstanceError):
             setattr(record, dataclasses.fields(record)[0].name, None)

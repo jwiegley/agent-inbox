@@ -1,4 +1,4 @@
-import asyncio, dataclasses, fcntl, hashlib, io, json, logging, os, re, runpy, stat, subprocess, sys, time, types
+import asyncio, dataclasses, fcntl, hashlib, io, json, logging, os, re, runpy, stat, subprocess, sys, time, tomllib, types
 from contextlib import closing
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -6,7 +6,9 @@ import pytest
 from agent_inbox import cli, ids
 from agent_inbox.config import (HA_KEYS, HaConfig, load_config, ensure_state_dir, load_tag_key, load_webhook,
                                 parse_webhook)
+from agent_inbox.config import DEV_AGENT_DECK, DEV_AGENT_MAIL, HA_OPTIONS, KEYS, load_config, ensure_state_dir, load_tag_key
 from agent_inbox.clock import Clock, FakeClock, ts, parse_ts, is_timestamp, local_hhmm, local_hhmmss, utc_hhmm
+from agent_inbox.clock import CARRIED_FROM, CARRIED_BEFORE, carried, zoned_seconds
 from agent_inbox.logrule import setup_logging, log_event, safe_value
 from agent_inbox.cli import main
 from agent_inbox.store import open_store
@@ -79,6 +81,30 @@ def test_timestamps_and_local_lines():
     assert local_hhmm(1794090005.0, "America/Los_Angeles") == "14:20"
     assert utc_hhmm(1794090005.0) == "22:20"
 
+# M3 of the dashboard's whole-branch review: a reader keeps only a time that C0.3 can carry.
+
+def test_a_time_is_carried_from_1970_to_the_end_of_9998_and_every_such_time_can_be_written():
+    import datetime as dt
+    assert CARRIED_FROM == 0.0 and CARRIED_BEFORE == dt.datetime(9999, 1, 1, tzinfo=dt.UTC).timestamp() == 253370764800.0
+    for t in (0, 0.0, 0.0004, 1794090005.123, CARRIED_BEFORE - 1, CARRIED_BEFORE - 0.0006, CARRIED_BEFORE - 0.0001):
+        assert carried(t) == t and is_timestamp(ts(t)) and len(utc_hhmm(t)) == 5
+        assert all(len(local_hhmm(t, zone)) == 5 for zone in ("America/Los_Angeles", "Pacific/Kiritimati", "Etc/GMT+12"))
+    assert ts(CARRIED_BEFORE - 0.0006) == "9998-12-31T23:59:59.999Z" and ts(0.0004) == "1970-01-01T00:00:00.000Z"
+    for t in (-0.001, -1, -62135596800.0, CARRIED_BEFORE, 1.79e12, 253402300800.0, 10 ** 400, -10 ** 400,
+              float("inf"), float("-inf"), float("nan"), None, True, "1794090005", [0.0]):
+        assert carried(t) is None
+
+@pytest.mark.parametrize("text,seconds", [
+    ("2026-11-07T03:12:41Z", 1794021161.0), ("2026-11-06T19:15:08.61824-08:00", 1794021308.61824),
+    ("2026-11-06T19:15:08-08:00", 1794021308.0), ("1970-01-01T00:00:00Z", 0.0), ("1970-01-01T14:00:00+14:00", 0.0),
+    ("9998-12-31T23:59:59Z", 253370764799.0), ("9998-12-31T11:59:59-12:00", 253370764799.0),
+    ("2026-11-06T19:15:08", None), ("yesterday", None), ("", None), (None, None), (1794021308, None),
+    ("1969-12-31T23:59:59Z", None), ("0001-01-01T00:00:00Z", None), ("0001-01-01T00:00:00+14:00", None),
+    ("9999-01-01T00:00:00Z", None), ("9999-12-31T23:59:59Z", None), ("9999-12-31T23:59:59-12:00", None)])
+def test_an_iso_time_is_read_only_with_its_offset_and_only_where_it_is_carried(text, seconds):
+    assert zoned_seconds(text) == seconds
+    assert seconds is None or is_timestamp(ts(seconds))
+
 def test_log_event_keeps_ids_and_hashes_everything_else(tmp_path):
     setup_logging(tmp_path / "gateway.log")
     log_event("answer.accepted", item="qna:2b3b5c56de32", device="7c1e2b9a40d3",
@@ -114,6 +140,7 @@ def test_optional_keys_and_their_defaults(tmp_path):
     defaults = load_config("prod", state_dir=tmp_path)
     assert (defaults.app_repo, defaults.agent_deck, defaults.tmux_tmpdir, defaults.remote_delivery_proven) == (
         Path("/Users/johnw/src/sys/agent-inbox"), "agent-deck", None, False)
+    assert defaults.agent_mail == "agent-mail"
     write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera-test"\nport = 8443\ntz = "UTC"\n'
                          'positron_hosts = ["andoria-08", "andoria-t2"]\nconductor_dir = "~/conductor"\n'
                          'app_repo = "/srv/agent-inbox"\nagent_deck = "/opt/bin/agent-deck"\nremote_delivery_proven = true\n')
@@ -124,8 +151,21 @@ def test_optional_keys_and_their_defaults(tmp_path):
     assert (cfg.app_repo, cfg.agent_deck, cfg.remote_delivery_proven) == (
         Path("/srv/agent-inbox"), "/opt/bin/agent-deck", True)
 
+# The dashboard's Task 6 (C3.7): `agent_mail` is the agent-mail command, gateway.toml's in production and the fixture
+# fleet's stand-in in development whatever the file says, as `agent_deck` is agent-deck's.
+def test_agent_mail_is_the_files_in_production_and_always_the_stand_in_in_development(tmp_path):
+    write_toml(tmp_path)
+    assert load_config("prod", state_dir=tmp_path).agent_mail == "agent-mail"
+    assert load_config("dev", state_dir=tmp_path).agent_mail == str(DEV_AGENT_MAIL)
+    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nagent_mail = "/opt/bin/agent-mail"\n')
+    assert load_config("prod", state_dir=tmp_path).agent_mail == "/opt/bin/agent-mail"
+    dev = load_config("dev", state_dir=tmp_path)
+    assert (dev.agent_mail, dev.agent_deck) == (str(DEV_AGENT_MAIL), str(DEV_AGENT_DECK))
+    assert DEV_AGENT_MAIL == GATEWAY / "devbin" / "agent-mail" and DEV_AGENT_MAIL.parent == DEV_AGENT_DECK.parent
+
 @pytest.mark.parametrize("line", ['positron_hosts = "andoria-08"', 'positron_hosts = [1]', 'remote_delivery_proven = "false"',
-                                  'port = "7443"', 'port = true', 'port = 70000', 'name = 7', 'tz = false'])
+                                  'port = "7443"', 'port = true', 'port = 70000', 'name = 7', 'tz = false',
+                                  'agent_mail = 7', 'agent_mail = ["agent-mail"]'])
 def test_config_refuses_values_of_the_wrong_type(tmp_path, line):
     write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n' + line + "\n")
     with pytest.raises(ValueError):
@@ -213,6 +253,7 @@ IDENTIFIERS = {
                  "ask:0f8e5a52-3c1d-1b8e-9a77-5d2c8e1f6b10", "pipe:Host:1", "pipe:host-clio:0", "qna:2b3b5c56de32\n"]),
     "SESSION_ID": (["48d63b54-1793914207", "a-1"], ["48d63b54", "48D63B54-1793914207", "-1"]),
     "STEWARD": (["nix-steward", "a-steward"], ["steward", "-steward", "Nix-steward", "nix-steward-"]),
+    "CHANNEL": (["nix-config", "fleet", "a", "a.b-c", "a" * 64], ["-a", "a--b", "a-", "Fleet", "a" * 65, "+fleet", ""]),
     "QID": (["nix-4", "ares-1"], ["nix-0", "nix", "nix-1234567", "Nix-4"]),
     "UUID4": (["0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"], ["0F8E5A52-3C1D-4B8E-9A77-5D2C8E1F6B10",
               "0f8e5a52-3c1d-1b8e-9a77-5d2c8e1f6b10", "0f8e5a52-3c1d-4b8e-7a77-5d2c8e1f6b10"]),
@@ -226,8 +267,8 @@ IDENTIFIERS = {
     "OPTION_KEY": (["1", "9", "12", "A", "Z"], ["0", "100", "a", "AB", "01"]),
 }
 
-def test_ids_has_the_twelve_c05_lines_in_order():
-    assert len(IDENTIFIERS) == 12
+def test_ids_has_the_thirteen_c05_lines_in_order():
+    assert len(IDENTIFIERS) == 13
     assert [getattr(ids, name) for name in IDENTIFIERS] == list(ids.PATTERNS)
 
 @pytest.mark.parametrize("name", IDENTIFIERS)
@@ -249,6 +290,12 @@ def test_safe_value_passes_ids_codes_and_counts(value):
     "IQ1fYFGJ1gIYLRsnaQhxhg"], ids=repr)  # the last is nonce-shaped: C7.5, nonces never appear in a log
 def test_safe_value_refuses_everything_else(value):
     assert not safe_value(value)
+
+# The dashboard's Task 6: C0.5's thirteenth identifier, the channel, is not loggable for its shape, which any lowercase
+# word of up to 64 characters has, so that a code's 40 characters stay the bound on a word in the log (SEC-11).
+@pytest.mark.parametrize("value", ["z" * 41, "a" * 64, "1.5", "9lives", "2026.11", "x" * 41 + ".y-z"], ids=repr)
+def test_a_value_of_a_channels_shape_alone_is_not_logged_as_it_stands(value):
+    assert ids.CHANNEL.fullmatch(value) and not safe_value(value)
 
 def test_log_event_hashes_bytes_and_text_it_cannot_encode(tmp_path):
     setup_logging(tmp_path / "gateway.log")
@@ -379,8 +426,12 @@ def test_config_takes_every_key_it_lists(tmp_path):
     write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera"\nport = 7443\ntz = "UTC"\n'
                          'positron_hosts = []\nfactor = "localauth"\nfactor_helper_sha256 = "' + "a" * 64 + '"\n'
                          'conductor_dir = "~/c"\napp_repo = "/srv/app"\nagent_deck = "agent-deck"\n'
-                         'remote_delivery_proven = false\n')
+                         'agent_mail = "agent-mail"\nremote_delivery_proven = false\n')
     assert load_config("prod", state_dir=tmp_path).factor_helper_sha256 == "a" * 64
+    keys = set(tomllib.loads((tmp_path / "gateway.toml").read_text()))
+    # every key the configuration lists, `agent_mail` among them, and no other, but the notifier's: those are whole or
+    # absent together and have their own tests below (C7.6)
+    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS)
 
 def test_the_command_line_refuses_a_gateway_toml_with_a_key_not_listed_on_one_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "COMMANDS", {})

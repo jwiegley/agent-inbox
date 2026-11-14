@@ -2,24 +2,28 @@
 
 The scanner saves the file in place at the end of every pass, so a read can catch half of it. A read that does not parse
 leaves the last good view standing, and the file's stamp is recorded only for a read that parsed, so the next poll reads
-the file again. Three parts of it are kept:
+the file again. Four parts of it are kept:
 
 - the pass result, `last_full_monitor_pass`, whose pages are the items `deliver_attention` builds from it, so a page
   that Discord failed to take is here as well as one it took, each keyed as the scanner keys it;
 - `attention_delivery`, the receipts of the pages Discord confirmed, each kept to the five fields reconciliation reads
   and its text never kept;
-- `progress_watch`, when each session's pane last changed.
+- `progress_watch`, when each session's pane last changed;
+- `session_limit_continue_jobs`, when the scanner means to continue each session that met its usage limit (C3.8's
+  Limited): of a job only its `where` and its `scheduled_for`.
 
 A page's text is kept as the scanner wrote it; the shaper sanitizes it at ingestion, before it shapes or assesses
 anything (§12.2 item 2). The scanner writes its times as `datetime.now().isoformat(timespec="seconds")`, naive and in
-hera's zone, so they are read in the zone the caller names."""
+hera's zone, so they are read in the zone the caller names; a limit job's time names its own offset."""
 import hashlib
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from agent_inbox.clock import carried, zoned_seconds
 
 HERA = "hera"
 _HERA_SEGMENTS = ("local", "local_scan", "steward")  # the first segment of a `where` that is hera's own
@@ -73,6 +77,8 @@ class StateView:
     pass_result: PassResult | None  # None for a file that holds no pass yet
     receipts: dict[str, Receipt]  # by dedupe key
     progress: dict[str, float]  # each `where` to its `last_change_epoch`
+    # each `where` of `session_limit_continue_jobs` to its jobs' `scheduled_for` times, ascending, past ones included
+    limit_jobs: dict[str, tuple[float, ...]] = field(default_factory=dict)
 
 
 def dedupe_key(identity: str, item: dict) -> str:
@@ -248,19 +254,36 @@ def _section(raw: dict, name: str) -> dict:
 
 
 def _seconds(value: object) -> float | None:
-    """A JSON number as a float; None for anything else: a bool, text, or an integer too large for a float."""
+    """A JSON number as a float, when it is a time that C0.3 can carry (`clock.carried`); None for anything else: a
+    bool, text, an integer too large for a float, a NaN or an infinity, which Python's JSON reads, or an epoch out of
+    all reason, as one in milliseconds is."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     try:
-        return float(value)
+        return carried(float(value))
     except OverflowError:
         return None
 
 
+def _limit_jobs(jobs: dict) -> dict[str, tuple[float, ...]]:
+    """Each `where` of the scanner's limit jobs (keyed `<where>|<slot>`) with its jobs' `scheduled_for` times,
+    ascending. Of a job only those two fields are read; one whose `where` is no text, or whose time is no time that
+    names its offset and that C0.3 can carry (`clock.zoned_seconds`, as the catalog reads a time), is left out."""
+    times: dict[str, list[float]] = {}
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        where, at = job.get("where"), zoned_seconds(job.get("scheduled_for"))
+        if isinstance(where, str) and at is not None:
+            times.setdefault(where, []).append(at)
+    return {where: tuple(sorted(found)) for where, found in times.items()}
+
+
 def parse_view(raw: object, mtime_ns: int, tz: str) -> StateView:
-    """The view of a parsed state.json: its pass (None where the file holds none yet), its receipts and its progress.
-    A pass that is present and cannot be read, or a section that is no object, is a ValueError; a receipt or a progress
-    entry that cannot be read is left out, and the others are kept."""
+    """The view of a parsed state.json: its pass (None where the file holds none yet), its receipts, its progress and
+    its limit jobs. A pass that is present and cannot be read, or a section that is no object, is a ValueError; a
+    receipt, a progress entry or a limit job that cannot be read is left out, and the others are kept: a progress
+    entry's `last_change_epoch` and a limit job's `scheduled_for` are kept only as times that C0.3 can carry."""
     if not isinstance(raw, dict):
         raise ValueError("state.json is a JSON object")
     zone = ZoneInfo(tz)
@@ -269,7 +292,8 @@ def parse_view(raw: object, mtime_ns: int, tz: str) -> StateView:
     progress = {where: seconds for where, entry in _section(raw, "progress_watch").items()
                 if isinstance(entry, dict) and (seconds := _seconds(entry.get("last_change_epoch"))) is not None}
     pass_result = _pass(raw["last_full_monitor_pass"], zone) if "last_full_monitor_pass" in raw else None
-    return StateView(mtime_ns, pass_result, receipts, progress)
+    limit_jobs = _limit_jobs(_section(raw, "session_limit_continue_jobs"))
+    return StateView(mtime_ns, pass_result, receipts, progress, limit_jobs)
 
 
 class StateReader:

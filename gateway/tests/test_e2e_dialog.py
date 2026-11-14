@@ -380,8 +380,9 @@ def test_the_steward_answer_is_applied_never_uncertain(tmp_path):
                                               (answer_id,)).fetchone()["receipt"])
         assert "uncertain" not in receipts
         assert receipt["text"] == "✓ Applied" and get_item(d.ctx.db, STQ)["state"] == "answered"
+        # amended for Task 12a of the dashboard plan: the file's last line, after the two decisions the fleet seeds
         decisions = (d.cfg.state_dir / "fleet" / "conductor" / "dev-steward" / "DECISIONS.md").read_text()
-        assert decisions.startswith("D-1 ") and "dev-1" in decisions
+        assert decisions.splitlines()[-1].startswith("D-3 ") and " dev-1 " in decisions.splitlines()[-1]
 
 
 def test_no_missed_menu_until_three_minutes_after_the_menu_s_card_was_last_open(tmp_path):

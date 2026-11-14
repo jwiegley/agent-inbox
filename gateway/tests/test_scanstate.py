@@ -366,6 +366,53 @@ def test_progress_keeps_when_each_pane_last_changed():
     assert progress == {"local/a": 1794088100.0, "local/b": 1794088200.5}
     assert all(type(seconds) is float for seconds in progress.values())
 
+@pytest.mark.parametrize("epoch", [float("nan"), float("inf"), float("-inf"), 1.79e12, -1, -0.5, 253370764800,
+                                   10 ** 15])
+def test_a_progress_time_c0_3_cannot_carry_is_left_out(epoch):               # M3 of the dashboard's whole-branch review
+    text = json.dumps({"progress_watch": {"local/a": {"last_change_epoch": epoch}, "local/b": {"last_change_epoch": 0},
+                                          "local/c": {"last_change_epoch": 253370764799}}})   # NaN and Infinity as JSON has them
+    assert parse_view(json.loads(text), 1, TZ).progress == {"local/b": 0.0, "local/c": 253370764799.0}
+
+@pytest.mark.parametrize("text", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00", "0001-01-01T00:00:00Z",
+                                  "1969-12-31T23:59:59Z", "9999-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z"])
+def test_a_limit_jobs_time_c0_3_cannot_carry_is_left_out(text):
+    raw = {"session_limit_continue_jobs": {"a|1": {"where": "local/a", "scheduled_for": text},
+                                           "a|2": {"where": "local/a", "scheduled_for": "9998-12-31T23:59:59Z"},
+                                           "b|1": {"where": "local/b", "scheduled_for": text}}}
+    assert parse_view(raw, 1, TZ).limit_jobs == {"local/a": (253370764799.0,)}
+
+def test_limit_jobs_are_read_by_where_and_a_job_out_of_form_is_left_out():
+    raw = {"session_limit_continue_jobs": {
+        "local/pi-translate|2026-11-12T16:00-08:00": {"where": "local/pi-translate", "title": "pi-translate",
+                                                      "scheduled_for": "2026-11-12T16:00:00-08:00", "pid": 1},
+        "local/pi-translate|2026-11-11T16:00-08:00": {"where": "local/pi-translate",
+                                                      "scheduled_for": "2026-11-11T16:00:00-08:00"},
+        "clio/x|2026-11-12T09:00": {"where": "clio/x", "scheduled_for": "2026-11-12T09:00:00"},   # names no zone
+        "junk": "soon", "local/y|z": {"where": 4, "scheduled_for": "2026-11-12T16:00:00-08:00"}}}
+    view = parse_view(raw, 0, "America/Los_Angeles")
+    assert view.limit_jobs == {"local/pi-translate": (1794441600.0, 1794528000.0)}
+    assert parse_view({}, 0, "America/Los_Angeles").limit_jobs == {}
+    with pytest.raises(ValueError):                                  # a section that is no object, as the other two
+        parse_view({"session_limit_continue_jobs": []}, 0, "America/Los_Angeles")
+
+
+def test_a_limit_jobs_time_is_read_as_the_catalog_reads_a_time_and_the_view_stands_without_the_section():
+    forms = {"a|1": "2026-11-07T03:12:41Z", "a|2": "2026-11-06T19:15:08.61824-08:00", "a|3": "2026-11-06T19:15:08-08:00",
+             "a|4": "2026-11-06T19:15:08", "a|5": "yesterday", "a|6": 1794021308, "a|7": None, "a|8": True}
+    raw = {"session_limit_continue_jobs": {
+        **{key: {"where": "local/a", "scheduled_for": text} for key, text in forms.items()},
+        "b|1": {"where": "remote/b", "scheduled_for": "2026-11-07T03:12:41Z"}, "b|2": {"where": "remote/b"},
+        "c|1": {"scheduled_for": "2026-11-07T03:12:41Z"}, "d|1": ["local/d", "2026-11-07T03:12:41Z"], "e|1": None}}
+    jobs = parse_view(raw, 1, TZ).limit_jobs
+    assert jobs == {"local/a": (1794021161.0, 1794021308.0, 1794021308.61824), "remote/b": (1794021161.0,)}
+    assert all(type(at) is float for times in jobs.values() for at in times)
+    assert parse_view({"session_limit_continue_jobs": None}, 1, TZ).limit_jobs == {}  # Go's and Python's "no section"
+    assert StateView(1, None, {}, {}).limit_jobs == {}  # every earlier construction stands
+    assert [f.name for f in dataclasses.fields(StateView)] == ["mtime_ns", "pass_result", "receipts", "progress",
+                                                               "limit_jobs"]
+    assert parse_view(RAW, 1, TZ).limit_jobs == {}  # the fixture's file holds no such section
+
+
 def test_the_records_are_frozen():
     p = parse_pass(PASS, TZ)
     for record in (p, p.pages[0], Receipt("k", "stall", "local/x", None, None, 1.0), StateView(1, p, {}, {})):
