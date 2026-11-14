@@ -180,6 +180,53 @@ def test_a_versionless_read_that_stands_is_kept_by_its_own_time_and_read_no_more
     assert json.loads(verdict_of(ctx, made["id"])["response"]) == {
         "timestamp": CTX_NOW + 4, "request_id": "r1", "message_id": "m1", "content_version": "v7", "content_sha256": None}
 
+def test_a_versionless_read_with_no_timestamp_is_never_the_one_kept_and_is_read_again_at_each_10_s(tmp_path):
+    ctx, engine, sources, spool = scene(tmp_path)
+    made = declare(spool.path, ARGV, now=CTX_NOW)
+    said(sources, BODY, at=CTX_NOW + 4, version=None); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    sources.outputs[ARES] = Output("read", BODY.split("\n\n")[-1], None, None)      # the same content, and no timestamp from agent-deck (G4)
+    sources.calls.clear()
+    for t, reads in ((20, 1), (25, 1), (30, 2), (39, 2), (40, 3), (50, 4)):
+        tick_at(ctx, engine, sources, CTX_NOW + t)
+        assert question_calls(sources) == reads, t               # a read with no time proves nothing by its content: no shortcut
+    assert ask_item(ctx, made)["state"] == "open"
+    assert "read_timestamp" not in json.loads(verdict_of(ctx, made["id"])["response"])   # and no time is kept of it
+    said(sources, BODY, at=CTX_NOW + 4, version=None); sources.calls.clear()
+    tick_at(ctx, engine, sources, CTX_NOW + 60)                  # the response's own time again: the shortcut holds, by the time kept
+    assert question_calls(sources) == 0
+
+def by_version(sources):
+    """`session output` answers as agent-deck does from here on: `unchanged` when it is asked after the version that
+    the session's read would give."""
+    plain = sources.output
+    async def output(session, known):
+        out = await plain(session, known)
+        return Output("unchanged", version=known) if out.outcome == "read" and known is not None and out.version == known else out
+    sources.output = output
+
+def test_a_reused_question_read_that_confirms_keeps_no_version_of_an_output_read_made_after_it(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    declare(spool.path, ["--ask", "Second?", "--option", "A|Now", "--option", "B|Later"], now=CTX_NOW + 8)
+    kept = json.loads(verdict_of(ctx, made["id"])["response"])
+    by_version(sources)
+    sources.outputs[ARES] = Output("read", "Something later.", "v9", CTX_NOW + 30)      # what the item's own read finds, made after
+    sources.transcripts[ARES] = {"outcome": "completed", "request_id": "r1", "message_id": "m1", "body": "x"}     # the judging's `question` read
+    tick_at(ctx, engine, sources, CTX_NOW + 31)                  # that read says r1/m1: the response stands by it (M2)
+    assert ask_item(ctx, made)["state"] == "open" and question_calls(sources) == 2       # the accepting read and the judging's
+    assert json.loads(verdict_of(ctx, made["id"])["response"]) == kept                   # and v9 was read after it: not kept (G3)
+    sources.transcripts[ARES] = {"outcome": "completed", "request_id": "r2", "message_id": "m2", "body": "x"}     # the session had moved on
+    tick_at(ctx, engine, sources, CTX_NOW + 41)                  # asked after v1, the read is not `unchanged`, and a new read decides
+    assert [call for call in sources.calls if call[0] == "output"][-1] == ("output", ARES, "v1")
+    assert ask_item(ctx, made)["reason"]["code"] == "resolved_in_session"
+
+def test_a_question_read_that_stands_made_itself_keeps_the_version_of_the_output_read_before_it(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    by_version(sources)
+    said(sources, BODY, at=CTX_NOW + 4, version="v2"); tick_at(ctx, engine, sources, CTX_NOW + 20)   # its own read, after its `output` read
+    assert json.loads(verdict_of(ctx, made["id"])["response"])["content_version"] == "v2"
+    before = question_calls(sources); tick_at(ctx, engine, sources, CTX_NOW + 31)
+    assert question_calls(sources) == before and ask_item(ctx, made)["state"] == "open"  # `unchanged` from here on
+
 def test_a_waiting_records_question_read_is_the_evidence_for_the_sessions_older_item_too(tmp_path):
     ctx, engine, sources, spool, made = accepted_ask(tmp_path)
     later = declare(spool.path, ["--ask", "Second?", "--option", "A|Now", "--option", "B|Later"], now=CTX_NOW + 8)

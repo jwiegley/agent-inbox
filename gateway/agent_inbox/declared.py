@@ -427,9 +427,10 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
     the response stands. A read that `failed`, or that is `unconfirmed`, proves nothing. Any other answer proves
     nothing by itself, since the version moves with any record appended to the transcript. Where the read carries
     no version, as a Pi session's, the tick takes the response as standing while its timestamp and the SHA-256 of
-    its content are those that the row keeps of the last read that found it standing; that shortcut is the tick's
-    alone, and a caller that gives `shortcut` false, the answer's check under the session's lock, has none: there
-    only `unchanged` stands without a `question` read (C8.12, "The answer", step 2). Otherwise the session's
+    its content are those that the row keeps of the last read that found it standing, and never for a read that
+    carries no timestamp, which proves nothing by its content alone; that shortcut is the tick's alone, and a
+    caller that gives `shortcut` false, the answer's check under the session's lock, has none: there only
+    `unchanged` stands without a `question` read (C8.12, "The answer", step 2). Otherwise the session's
     identity and one `question` read are taken, with a `read_at` at most once in QUESTION_PACE_S for the session, an
     identity that could not be had counting as the read made.
 
@@ -440,12 +441,16 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
     first in each tick, starve no declaration that stands. With none made at `now`, None is the answer of a call
     that the pace holds back.
 
-    By that read (`reading`): `completed` with the row's `request_id` and `message_id`, the response stands, and
-    the `session output` read that prompted it is then the one kept, the row's `response` taking its
-    `content_version`, or where it has none the hash of its content and, where it differs from the response's own,
-    its timestamp (`read_timestamp`; the row's `timestamp` is the question's `since` and never moves), so that the
-    next read is `unchanged`, or the tick's shortcut holds, again; `pending`, or `completed` with another request or
-    another message, the session has moved on; anything else proves nothing."""
+    By that read (`reading`): `completed` with the row's `request_id` and `message_id`, the response stands;
+    `pending`, or `completed` with another request or another message, the session has moved on; anything else
+    proves nothing. Where the response stands by a `question` read that this call made itself, after its own
+    `session output` read, that `session output` read is then the one kept, the row's `response` taking its
+    `content_version`, or where it has none the hash of its content and, where it has one that differs from the
+    response's own, its timestamp (`read_timestamp`; the row's `timestamp` is the question's `since` and never
+    moves), so that the next read is `unchanged`, or the tick's shortcut holds, again. Where it stands by a read
+    taken from `readings`, nothing is kept: that read was made before this call's `session output` read, which may
+    already show the session past the response, so the row's `response` stays as it is, the next read is not
+    `unchanged`, and a `question` read made after it decides."""
     kept = json.loads(row["response"])
     out = await sources.output(session, kept["content_version"])
     if out.outcome == "unchanged":
@@ -453,10 +458,10 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
     if out.outcome != "read":
         return None
     content_sha256 = _sha256(out.content or "") if out.version is None else None
-    if shortcut and out.version is None and (out.timestamp, content_sha256) == (
+    if shortcut and out.version is None and out.timestamp is not None and (out.timestamp, content_sha256) == (
             kept.get(_READ_TIMESTAMP, kept["timestamp"]), kept["content_sha256"]):
         return True
-    read = None
+    read, own = None, False
     last = None if read_at is None else read_at.get(session.id)
     if last is not None and now - last < QUESTION_PACE_S:
         made_at, read = (readings or {}).get(session.id, (None, None))
@@ -468,7 +473,7 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
         identity = await sources.identity(session)
         if identity is None:
             return None
-        read = reading(await sources.question(identity, session.tool))
+        read, own = reading(await sources.question(identity, session.tool)), True
         if readings is not None:
             readings[session.id] = (now, read)
     if read.kind == "pending":
@@ -477,9 +482,11 @@ async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Sess
         return None
     if (read.request_id, read.message_id) != (kept["request_id"], kept["message_id"]):
         return False
+    if not own:
+        return True
     known = {**kept, "content_version": out.version, "content_sha256": content_sha256}
     known.pop(_READ_TIMESTAMP, None)
-    if out.version is None and out.timestamp != kept["timestamp"]:
+    if out.version is None and out.timestamp is not None and out.timestamp != kept["timestamp"]:
         known[_READ_TIMESTAMP] = out.timestamp
     if known != kept:
         with txn(ctx.db):
