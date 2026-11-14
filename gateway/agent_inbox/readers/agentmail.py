@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from agent_inbox import ids
 from agent_inbox.config import Config
 from agent_inbox.launch import development_env
-from agent_inbox.readers.stewards import _stamp_time
+from agent_inbox.readers.stewards import _stamp_seconds, _stamp_time
 
 if TYPE_CHECKING:  # the context is taken only for the annotations
     from agent_inbox.context import Context
@@ -50,13 +50,15 @@ class Channel:
     name: str  # C0.5's `<channel>`, without its +
     purpose: str  # as agent-mail prints it
     posts_7d: int
-    last_post: float | None  # the newest post's stamp, Unix seconds; None for `none`
+    last_post: float | None  # the newest post's stamp, Unix seconds; None for `none`, and for one C0.3 cannot carry
     subscribers: tuple[str, ...]  # the names listed, in their order; none for `none`
 
 
 def _channel(line: str) -> Channel:
     """The channel of a line that begins with `+`, read from its right end, so that a purpose that holds `; ` or any
-    of the line's own words is kept whole (C3.7); a ValueError for a line out of the form."""
+    of the line's own words is kept whole (C3.7); a ValueError for a line out of the form. A last post's stamp is in
+    the form when it is `none` or a stamp of a date that exists (`stewards._stamp_seconds`); one of those that C0.3
+    cannot carry (`_stamp_time`) reads as no last post, and the line is still a good one."""
     rest, found, names = line.rpartition(_SUBSCRIBERS)
     rest, stamped, stamp = rest.rpartition(_LAST_POST)
     head, counted, count = rest.removesuffix(_POSTS).rpartition("; ")
@@ -64,7 +66,7 @@ def _channel(line: str) -> Channel:
     last_post = None if stamp == "none" else _stamp_time(stamp)
     subscribers = () if names == "none" else tuple(names.split(", "))
     in_form = (found and stamped and rest.endswith(_POSTS) and counted and m is not None and _COUNT.fullmatch(count)
-               and (stamp == "none" or last_post is not None) and "" not in subscribers)
+               and (stamp == "none" or _stamp_seconds(stamp) is not None) and "" not in subscribers)
     if not in_form:
         raise ValueError("a channel line of agent-mail's is out of its form")
     return Channel(m["name"], m["purpose"], int(count), last_post, subscribers)

@@ -136,6 +136,21 @@ def test_a_channel_line_out_of_form_fails_the_whole_read(line):
     with pytest.raises(ValueError):                                # the cut marker excuses the count, never a line
         parse_channels("agent-mail: 9 channel(s)\n" + good + line + CUT_MARKER + "\n")
 
+# A stamp in the stamp's form, of a date that exists, which C0.3 cannot carry (`clock.carried`): the channel has no
+# last post, and the read is a good one (R1 of the dashboard's residual round). A date that does not exist is above.
+@pytest.mark.parametrize("stamp", ["99990101T000000Z", "99991231T235959Z", "19691231T235959Z", "19691231T235959.999999Z",
+                                   "00010101T000000Z"])
+def test_a_last_post_stamp_that_c0_3_cannot_carry_is_no_last_post_and_fails_no_read(tmp_path, stamp):
+    text = TEXT.replace("20261111T170244Z", stamp); whole = parse_channels(TEXT)[0]
+    assert parse_channels(text) == ([dataclasses.replace(whole[0], last_post=None), *whole[1:]], False)
+    ctx = make_ctx(tmp_path); ctx.run_text = fake_text_runner({"channels": text}, []); mail = MailReader(ctx)
+    run(mail.refresh_channels())
+    assert mail.channels_status(CTX_NOW) == "ok" and [one.last_post for one in mail.channels()] == [None, 1794509283.25, None]
+
+def test_the_first_and_the_last_stamps_carried_are_a_channels_last_post():
+    for stamp, seconds in (("19700101T000000Z", 0.0), ("99981231T235959Z", 253370764799.0)):
+        assert parse_channels(TEXT.replace("20261111T170244Z", stamp))[0][0].last_post == seconds
+
 @pytest.mark.parametrize("first", [
     "agent-mail: one channel(s)", "agent-mail: 1 channel", "agent-mail: 1 channel(s) ", " agent-mail: 1 channel(s)",
     "agent-mail:  1 channel(s)", "agent-mail: -1 channel(s)", "agent-mail: ١ channel(s)", "agent-mail: 1 channels",

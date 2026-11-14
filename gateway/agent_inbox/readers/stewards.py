@@ -30,16 +30,22 @@ from agent_inbox.clock import carried, zoned_seconds
 _STAMP = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})(?:\.([0-9]{6}))?Z")
 
 
-def _stamp_time(text: str) -> float | None:
-    """Unix seconds for a steward's stamp; None for anything else, a date or time that does not exist included, and
-    one that C0.3 cannot carry (`clock.carried`): a stamp before 1970 or past 9998 is no stamp."""
+def _stamp_seconds(text: str) -> float | None:
+    """Unix seconds for a text in the stamp's form, whatever its year; None for anything else, a date or time that
+    does not exist included."""
     m = _STAMP.fullmatch(text)
     if m is None:
         return None
     try:
-        return carried(datetime(*(int(part or 0) for part in m.groups()), tzinfo=UTC).timestamp())
+        return datetime(*(int(part or 0) for part in m.groups()), tzinfo=UTC).timestamp()
     except ValueError:
         return None
+
+
+def _stamp_time(text: str) -> float | None:
+    """Unix seconds for a steward's stamp; None for anything else (`_stamp_seconds`), and for one that C0.3 cannot
+    carry (`clock.carried`): a stamp before 1970 or past 9998 is no stamp."""
+    return carried(_stamp_seconds(text))
 
 
 @dataclass(frozen=True)
