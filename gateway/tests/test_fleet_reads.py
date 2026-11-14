@@ -19,8 +19,8 @@ from agent_inbox.readers import said, stewards
 from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.run import RunResult
 from agent_inbox.sources import Snapshot
-from tests.helpers import (ARES, CTX_NOW, LEDGER, NIX, POSITRON, client_for, contract_blocks, enrol, fake_runner,
-                           make_ctx, run, session_item, signed, until)
+from tests.helpers import (ARES, CTX_NOW, LEDGER, NIX, POSITRON, client_for, contract_blocks, enrol, example_fleet,
+                           fake_runner, make_ctx, run, session_item, signed, until)
 from tests.test_reads import ANDORIA, CLIO, MALFORMED, NIX_ROW, director_row, listed_catalog, refusal, remote_catalog
 
 SAID = "Pushed a59751f: the ledger check now reads both archive formats."
@@ -46,19 +46,29 @@ def hera_lists(ctx, *rows, listed_at=None):
         catalog.set_hosts({"hera": HostState(True, ctx.clock.now(), listed_at)})
     ctx.catalog = catalog
 
-def test_the_onscreen_read_serves_c3_7s_example_from_its_cache(tmp_path):        # ruling 20
-    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx); calls = []
-    ctx.catalog = listed_catalog(ctx, [], LEDGER_ROW)    # on hera here: only a hera row carries background_work (see the open items)
-    ctx.run = fake_runner({("session", "output"): {"content": SAID + "\n\nNext: the index.", "content_version": "v1",
-                                                   "timestamp": "2026-11-12T21:39:12Z"}}, calls)
+def test_the_onscreen_read_serves_c3_7s_example_from_its_cache(tmp_path):        # ruling 20; M21 and M5 of the review
+    # The example's session is the one the snapshot's example lists on andoria-08 (`example_fleet`): a remote's row,
+    # which carries no background_work, so that its doing line is its `substate_detail` as it stands (C11.9), and its
+    # last response is read through `remote andoria-08`. Its row on hera, with background_work, reads the other form.
+    ctx = example_fleet(tmp_path).ctx; d = enrol(ctx); calls = []
+    ctx.run = fake_runner({("remote", "andoria-08", "session", "output"): {
+        "content": SAID + "\n\nNext: the index.", "content_version": "v1", "timestamp": "2026-11-12T21:39:12Z"}}, calls)
     async def go():
         async with client_for(build_app(ctx)) as c:
             ctx.clock.t = parse_ts("2026-11-12T22:19:40.000Z"); await get(ctx, c, d, "/v1/sessions", f"ids={LEDGER}")
             ctx.clock.t = parse_ts("2026-11-12T22:20:05.000Z")
             body = await (await get(ctx, c, d, "/v1/sessions", f"ids={LEDGER},ffffffff-1,{LEDGER}")).json()
             assert body == json.loads(contract_blocks("3.7")[0]) and len(calls) == 1      # an unknown id left out, each once
+            assert calls[0][0][1:] == ["remote", "andoria-08", "session", "output", "--json", LEDGER]
             assert list(body) == ["sessions", "at"] and list(body["sessions"][0]) == ["id", "said", "said_at", "doing", "as_of"]
+            assert body["sessions"][0]["doing"] == "workflow ledger-check 3/5 · 6m12s"
     run(go())
+    ctx.catalog = listed_catalog(ctx, [], LEDGER_ROW)                            # the same work as hera would list it
+    async def on_hera():
+        async with client_for(build_app(ctx)) as c:
+            return (await (await get(ctx, c, d, "/v1/sessions", f"ids={LEDGER}")).json())["sessions"][0]
+    assert run(on_hera()) == {**json.loads(contract_blocks("3.7")[0])["sessions"][0],
+                              "doing": "workflow: ledger-check · 3/5 · 6m12s"} and len(calls) == 1
 
 def test_the_session_detail_serves_c3_7s_example(tmp_path):
     example = json.loads(contract_blocks("3.7")[3])
