@@ -14,7 +14,9 @@ import Foundation
 /// (C0.4), so that a text is held as typed but for the code points the sanitizer removes; and the loose readings of a
 /// steward's grammar (`checkStewardText`). The router's row of a card, which hera reads and the fake has no store of, is
 /// what a test sets (`routerRow(of:_:)`), else what the card's fixture implies; the catalog is the fake's own
-/// (`isListed`), less the sessions a test drops (`catalogDrops(session:)`).
+/// (`isListed`), less the sessions a test drops (`catalogDrops(session:)`). Of a declared question (C8.12), the spool, the
+/// acceptance and its word-for-word match, the cap on time-sensitive declarations, supersession and a page joining an
+/// `ask:` item: the fixture holds each declared item as accepted, and a test that needs another shape `emit`s it.
 ///
 /// Time is the injected clock's, and it moves only when a test says so: a hold takes effect at the first `advance(to:)` that
 /// reaches its `due_at`. The counts and the health snapshot are the fixture's and do not follow the writes. An item a write
@@ -39,7 +41,10 @@ import Foundation
 /// event `cancelled`.
 /// - `POST /v1/items/{id}/answer`: 202 held, and the item `held` with `stream` null. The same `answer_id` and body again is 202
 ///   `replayed`; another `answer_id` on a held item is 409 `already_answered`. When the hold is due, the item is `sending`
-///   with C11.2's `Sending {key}`, then `answered` with `✓ Recorded`.
+///   with C11.2's `Sending {key}`, then `answered` with `✓ Recorded`. A declared poll's, an `ask:` item's, whose label
+///   goes by the direct route, then ends as `nextDeclaredAnswerOutcome` says (`DeclaredAnswerOutcome`; C8.12's table):
+///   `answered` so; `uncertain` in its run with `Uncertain: check the session`; back `open` in its run with no reason
+///   and the receipt `refused`, `not_sent`, `Not sent`; or `refused` out of the stream, the receipt `refused`, `changed`.
 /// - `POST /v1/items/{id}/reply` and `POST /v1/items/{id}/chat` with a `message_id`, the held Chat: refused in hera's order
 ///   (C3.3), the digest checked against the item's, the text against its field's placeholder and, on a card of a steward's
 ///   own session, the steward's grammar, and the row's mark read for the answer's `choice`; an id is bound to its call, and
@@ -64,11 +69,17 @@ import Foundation
 ///   discussion route, and on the direct route (`chat.route` `conductor`) as `nextSendOutcome` says (`SendOutcome`):
 ///   `sent` with `Sent; no reply matched yet`, the chat's turn the agent's, and `replied` once `sessionReplies` brings the
 ///   session's next turn, or `held_unsent` with Send again and the rest. A chat out of the stream with no reason comes
-///   back into its run as the message goes. 409 `already_answered` while a held Chat on an item of the chat's session is
-///   under way, and a message already in its hold then is sent nothing: its hold is dropped and it reads `Not sent`. The
-///   text is checked as hera checks it: `empty_text`, `text_too_long`, `confirm_command` whatever the session's tool, and
-///   a steward's grammar on the direct route. `GET /v1/chats/{id}/messages` serves `chat-messages.json` and the messages
-///   posted since.
+///   back into its run as the message goes. A message the direct route `sent`, a Send again's and a No, then chat's text
+///   among them, closes each `ask:` item of the chat's session that is `open`, or `held` under a hold still pending,
+///   `answered` with `Answered (text)`, the hold dropped first with `Not sent: already answered on {device name}` (C8.12;
+///   `closeOnEvidence`), and its winner then this device with no choice; one `uncertain`, `refused`, marked read or
+///   closed is left as it is. And it ends the declaration of a chat whose `shape` is `declared`: `derived`, nothing
+///   blocking, nothing time-sensitive, no deadline, in the `rest` run where it was in the blocking one (`undeclared`).
+///   The discussion route's `saved` closes and ends nothing. 409 `already_answered` while a held Chat on an item of the
+///   chat's session is under way, and a message already in its hold then is sent nothing: its hold is dropped and it
+///   reads `Not sent`. The text is checked as hera checks it: `empty_text`, `text_too_long`, `confirm_command` whatever
+///   the session's tool, and a steward's grammar on the direct route. `GET /v1/chats/{id}/messages` serves
+///   `chat-messages.json` and the messages posted since.
 /// - `POST /v1/chats/{id}/messages/{message_id}/resend`, Send again: refused in hera's order (C3.4); 202 held, op `resend`,
 ///   John's new message under `resend_id` with the original's text, `in_hold`, and the original's `resend` false; when
 ///   the hold is due, the new message `sending`, then as any send of the direct route ends; an undo cancels it and
@@ -110,6 +121,11 @@ import Foundation
 ///   for another listed commit, 422 `unknown_commit` for any other, 422 `review_altered` while a diff is altered, 409
 ///   `already_approved`; one it takes moves the review on, as hera's does. The roster calls: 200. `POST /v1/presence`: 204.
 ///   `POST /v1/refresh`: 202. `POST /v1/pair`: 202 with the comparison code of C6.3.
+///
+/// An item leaves on the gateway's own evidence only when a test says so (`withdraws(_:_:)`; C1.8, C8.10, C8.12): a hold
+/// still `held` that took it is dropped, its event `dropped` with the reason `resolved` and C11.2's line, which an answer's
+/// `answer.receipt` then carries too; the item closes `resolved_elsewhere` with C1.5's reason, or `cleared` with `Hold
+/// ended {time}`; and a later answer's 409 `already_answered` names the winner kept, the pane or one not known.
 ///
 /// Anything scripted wins over all of it, and anything else is answered 404 `not_found`.
 public final class FakeGateway: HTTPTransport, @unchecked Sendable {
@@ -180,6 +196,24 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
         lock.withLock { gateway.sendOutcome = outcome }
     }
 
+    /// Sets what the direct route does with the next `ask:` item's answer whose hold falls due, the send of the chosen
+    /// option's label (C8.12's table); after it, `recorded` again. An answer to any other item takes none of it.
+    public func nextDeclaredAnswerOutcome(_ outcome: DeclaredAnswerOutcome) {
+        lock.withLock { gateway.declaredOutcome = outcome }
+    }
+
+    /// The gateway withdraws the item `itemId` on its own evidence, now (C1.8, C8.10, C8.12), as `how` says
+    /// (`Withdrawal`). A hold still `held` that took the item is dropped first: its event `dropped` with the reason
+    /// `resolved` and C11.2's line, `Not sent: already answered in the pane` for `answeredInPane` and `Not sent` for the
+    /// other two, and an answer that the hold placed takes the receipt `dropped`, `resolved`, with the same line. Then the
+    /// item closes, out of the stream, with C1.5's reason at now, and a later answer's 409 `already_answered` names the
+    /// winner kept: the pane for `answeredInPane`, one not known for `resolvedInSession`, each with no choice. An id the
+    /// log lacks, or an item that is neither in the stream nor `held` by a hold still pending, is a mistake in the test
+    /// and stops it.
+    public func withdraws(_ itemId: String, _ how: Withdrawal) {
+        lock.withLock { gateway.withdraws(itemId, how) }
+    }
+
     /// The router's row settles the Reply or the held Chat that left the item `itemId` `awaiting_confirmation`, `recorded`
     /// (C8.2, C8.8 "A Reply or a held Chat settled from the row"): the item closes `answered`, and a held Chat's chat opens
     /// on the question. `typed` is what the row says of a No, then chat's text: `true`, the row's `with typed text`, writes
@@ -193,7 +227,8 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
     /// message, `format` `markdown`, with `ask` the question it ends with, or no message joins when it said nothing more
     /// (`nil`); each of John's messages that waited for a reply, sent by the direct route or typed by the router, turns
     /// `replied`; and the chat is John's turn, back in its run if it was done for now, asking `ask` with `quickReplies` as
-    /// its chips. A session with no stored chat changes nothing.
+    /// its chips. A message that joins ends the declaration of a chat whose `shape` is `declared`, as a message of John's
+    /// that is sent does (C8.12). A session with no stored chat changes nothing.
     public func sessionReplies(_ session: String, text: String?, ask: String? = nil, quickReplies: [String] = []) {
         lock.withLock { gateway.sessionReplies(session, text: text, ask: ask, quickReplies: quickReplies) }
     }
@@ -341,6 +376,32 @@ public enum SendOutcome: Equatable, Sendable {
     case refused
 }
 
+/// What the direct route does with a declared poll's answer when its hold falls due: the send of the chosen option's
+/// label into the session (C8.12's table), each with the receipt and what it leaves of the `ask:` item.
+public enum DeclaredAnswerOutcome: Equatable, Sendable {
+    /// Sent: the receipt `recorded`, `✓ Recorded`; the item `answered`, `Answered {key} · {secs} s`.
+    case recorded
+    /// Queued behind a working session's turn, or any other outcome that may have typed: the receipt `uncertain`,
+    /// `Uncertain: check the session`; the item `uncertain` in its run, never retried.
+    case uncertain
+    /// Nothing typed: the receipt `refused`, `not_sent`, `Not sent`; the item back `open` in its run, with no reason.
+    case notSent
+    /// The response that asked changed: the receipt `refused`, `changed`, `That question changed or was answered locally.
+    /// No input sent.`; the item `refused`, its question gone, out of the stream, with the reason `refused`.
+    case changed
+}
+
+/// How the gateway withdraws an item on its own evidence (C1.8), which `FakeGateway.withdraws(_:_:)` stands for.
+public enum Withdrawal: Equatable, Sendable {
+    /// Rule 7, the transcript watch: `resolved_elsewhere`, `Answered in the pane`; the winner the pane, with no choice.
+    case answeredInPane
+    /// Rule 5, a declared question's session moved on (C8.12): `resolved_elsewhere`, `Resolved in the session`; no winner
+    /// is known.
+    case resolvedInSession
+    /// Rule 6, a held page's hold ended (C8.10): `cleared`, `Hold ended {time}`, the time in hera's zone.
+    case holdEnded
+}
+
 /// What the router's row of a card reads when a Reply or a held Chat is taken (C3.3, C8.1), which the fake has no store
 /// of: a test sets it (`FakeGateway.routerRow(of:_:)`). A `qna:` card none is set for reads as its fixture implies: "Type
 /// something." the row after its options, "Chat about this" the one after that, and the dialog's No its last option whose
@@ -426,7 +487,8 @@ private struct HoldRecord {
     /// The receipt's text and code while the hold lasts: an answer's, a Reply's or a held Chat's.
     var heldText: String?
     var heldCode: String?
-    /// A Reply's or a held Chat's receipt once its hold took effect, as the router's outcome left it.
+    /// An answer's, a Reply's or a held Chat's receipt once its hold took effect, as its outcome left it, or once the
+    /// hold was dropped because its item closed on outside evidence (`closeOnEvidence`).
     var settled: JSONValue?
     /// An answer's tap, from which its `Answered {key} · {secs} s` counts (M22), and whether it came from the outbox, which
     /// its `Sending` line says.
@@ -489,6 +551,11 @@ private struct Gateway {
     var textOutcome = TextOutcome.recorded
     /// What the direct route's next send ends as.
     var sendOutcome = SendOutcome.sent
+    /// What the direct route does with the next `ask:` item's answer whose hold falls due.
+    var declaredOutcome = DeclaredAnswerOutcome.recorded
+    /// The winner of each item that closed on outside evidence without its own answer, by item id (`closeOnEvidence`):
+    /// what a later answer's 409 names, whatever answer the item still carries (C3.1, C1.8, C8.12).
+    var winners: [String: JSONValue] = [:]
     /// The chats whose recorded held Chat waits for the session's next turn, its continuation poll (C3.3), by chat id.
     var continuations: Set<String> = []
     /// John's messages that wait for a reply, `sent` by the direct route or typed by the router, by chat id, in the order
@@ -1395,6 +1462,7 @@ private struct Gateway {
     private func receiptNow(of hold: HoldRecord) -> JSONValue {
         switch hold.state {
         case "applied": hold.settled ?? receiptJSON("recorded", text: "✓ Recorded", at: hold.dueAt)
+        case "dropped": hold.settled ?? receiptJSON("dropped", code: "not_sent", text: "Not sent", at: nil)
         case "cancelled": receiptJSON("cancelled", text: nil, at: nil)
         default: receiptJSON("held", code: hold.heldCode, text: hold.heldText, at: hold.placedAt)
         }
@@ -1913,13 +1981,16 @@ private struct Gateway {
 
     /// C3.1's 409 for a taken `item` (hera's `_already_answered`): its winner beside it, and as args its choice, the item's
     /// default and its Positron flag, a Positron item's default left out (C1.6); the line by the winner's `by`, C11.1's six
-    /// (M22). The winner is the Mark read, batch or Done for now that holds the item, by this device, with no choice; else the
-    /// answer the item holds or was decided by, at its tap, a Reply and a Chat on a menu with no choice (C3.1); else an
-    /// unknown one.
+    /// (M22). The winner is the one kept for an item that closed on outside evidence, a message of John's or a withdrawal
+    /// (`winners`; C8.12, C1.8); else the Mark read, batch or Done for now that holds the item, by this device, with no
+    /// choice; else the answer the item holds or was decided by, at its tap, a Reply and a Chat on a menu with no choice
+    /// (C3.1); else an unknown one.
     private func alreadyAnswered(_ item: JSONValue) -> Refusal {
         let winner: JSONValue
         let answer = item["answer"] ?? .null
-        if item["state"]?.stringValue == "held", answer["hold_id"]?.stringValue == nil,
+        if let kept = winners[item["id"]?.stringValue ?? ""] {
+            winner = kept
+        } else if item["state"]?.stringValue == "held", answer["hold_id"]?.stringValue == nil,
            let holding = holdOrder.reversed().compactMap({ holds[$0] }).first(where: {
                $0.state == "held" && ["read", "read-batch", "done"].contains($0.op)
                    && $0.named.contains(item["id"]?.stringValue ?? "")
@@ -2002,7 +2073,8 @@ private struct Gateway {
 
     /// Takes the hold `id` effect, at its due time (C2.3), in hera's order (F25): the `hold` event `applied` first, as
     /// `Holds._begin` announces it before the applier runs; then an answer's item `sending`, with C11.2's `Sending {key}`, as
-    /// `_apply_answer` sets it before its executor, and `answered` with `✓ Recorded`; a message `sending`, as `_apply_message`
+    /// `_apply_answer` sets it before its executor, and `answered` with `✓ Recorded`, or, for an `ask:` item, as the send
+    /// of its label ends (`nextDeclaredAnswerOutcome`; C8.12's table); a message `sending`, as `_apply_message`
     /// sets it, and then `saved` on the discussion route (M24) or as the direct route's send ends (`sendDirect`), unless a
     /// held Chat on its session is under way, when it is sent nothing (`beginSend`); a Reply's and a held Chat's item as
     /// the router's outcome leaves it (`settleText`); and the items of every other write as their appliers leave them.
@@ -2023,11 +2095,28 @@ private struct Gateway {
                     .setting(["answer", "hold_id"], .null).setting(["answer", "due_at"], .null)
             }
             let secs = max(0, Int(((Double(at.millis - given.millis)) / 1000).rounded()))
-            changeItem(hold.target, at: at) {
-                $0.setting("state", .string("answered")).setting("stream", .null)
-                    .setting("reason", reasonJSON("answered", "Answered \(key) · \(secs) s", at: at))
-                    .setting(["answer", "receipt"], receiptJSON("recorded", text: "✓ Recorded", at: at))
+            // An `ask:` item's label goes by the direct route, and its send ends as the test set it (C8.12's table), which
+            // only this hold takes; any other answer is recorded.
+            var outcome = DeclaredAnswerOutcome.recorded
+            if hold.target.hasPrefix("ask:") { swap(&outcome, &declaredOutcome) }
+            let (state, inRun, reason, receipt): (String, Bool, JSONValue, JSONValue) = switch outcome {
+            case .recorded:
+                ("answered", false, reasonJSON("answered", "Answered \(key) · \(secs) s", at: at),
+                 receiptJSON("recorded", text: "✓ Recorded", at: at))
+            case .uncertain:
+                ("uncertain", true, reasonJSON("uncertain", Self.uncertainLine, at: at),
+                 receiptJSON("uncertain", text: Self.uncertainLine, at: at))
+            case .notSent:
+                ("open", true, .null, receiptJSON("refused", code: "not_sent", text: "Not sent", at: at))
+            case .changed:
+                ("refused", false, reasonJSON("refused", "Changed or answered in the pane; nothing sent", at: at),
+                 receiptJSON("refused", code: "changed", text: Self.changedLine, at: at))
             }
+            changeItem(hold.target, at: at) { item in
+                item.setting("state", .string(state)).setting("stream", inRun ? .string(Self.run(of: item)) : .null)
+                    .setting("reason", reason).setting(["answer", "receipt"], receipt)
+            }
+            holds[id]?.settled = receipt
         case .read(let code, let text):
             markRead(hold.target, reasonJSON(code, text, at: at), at: at)
         case .unread:
@@ -2111,7 +2200,8 @@ private struct Gateway {
     /// The direct route's send of John's message `messageId`, `sending` in the chat `chatId` (C8.6, C2.2; hera's
     /// `delivery_of`), as `nextSendOutcome` says: `sent`, `Sent; no reply matched yet` or `Queued; the session is working`,
     /// the message then waiting for its reply (`waiting`); `held_unsent` with Send again; `held_uncertain`;
-    /// `session_stopped`, its time in hera's zone; or `refused`, `Not sent`. The chat's turn follows (`turnFollows`).
+    /// `session_stopped`, its time in hera's zone; or `refused`, `Not sent`. A message `sent` closes the session's open
+    /// `ask:` items and ends its chat's declaration (`johnsMessageSent`; C8.12). The chat's turn follows (`turnFollows`).
     private mutating func sendDirect(_ chatId: String, _ messageId: String, at: WireTime) {
         let outcome = sendOutcome
         sendOutcome = .sent
@@ -2129,8 +2219,125 @@ private struct Gateway {
         case .refused: deliveryJSON("refused", line: "Not sent")
         }
         changeMessage(chatId, messageId, at: at) { $0.setting("delivery", delivery) }
-        if outcome == .sent || outcome == .queued { waiting[chatId, default: []].append(messageId) }
+        if outcome == .sent || outcome == .queued {
+            waiting[chatId, default: []].append(messageId)
+            johnsMessageSent(chatId, at: at)
+        }
         turnFollows(chatId, at: at)
+    }
+
+    /// What a message of John's that the direct route sent to the session of the chat `chatId`, at `at`, brings about
+    /// beside its own delivery (C8.12 "Pinned in the chat as a menu is", "The winner of an `ask:` item"). Each `ask:` item
+    /// of the session that is `open`, or `held` under a hold still pending, closes `answered`, `Answered (text)`, John
+    /// having answered in his own words: the hold is dropped first, `Not sent: already answered on {device name}`, so
+    /// that no letter follows his words, and the winner kept is this device, with no choice, at the send
+    /// (`closeOnEvidence`). One `uncertain`, `refused`, marked read or closed is left as it is, for the session's own
+    /// evidence. And the chat's declaration ends (`undeclared`).
+    private mutating func johnsMessageSent(_ chatId: String, at: WireTime) {
+        guard let chat = self.chat(chatId), let session = chat["chat"]?["session_id"]?.stringValue else { return }
+        let winner = obj(["by": .string("app"), "device_id": .string(Self.deviceId), "via": .null, "choice": .null,
+                          "at": stamp(at)])
+        for item in snapshots where item["asker"]?["session_id"]?.stringValue == session {
+            guard let id = item["id"]?.stringValue, id.hasPrefix("ask:") else { continue }
+            let state = item["state"]?.stringValue
+            guard state == "open" || (state == "held" && isHeldByPendingHold(id)) else { continue }
+            closeOnEvidence(id, winner: winner, at: at) {
+                Self.closed($0, "answered", reasonJSON("answered_text", "Answered (text)", at: at))
+            }
+        }
+        if chat["shape"]?.stringValue == "declared" { changeItem(chatId, at: at, Self.undeclared) }
+    }
+
+    /// `chat` with its declaration ended (C8.12 "What was declared stands while the declared question does"): `derived`
+    /// again, nothing blocking, nothing time-sensitive and no deadline, in the `rest` run where it was in the blocking
+    /// one. A chat that carries no declaration is as it was.
+    private static func undeclared(_ chat: JSONValue) -> JSONValue {
+        guard chat["shape"]?.stringValue == "declared" else { return chat }
+        let out = chat.setting("shape", .string("derived"))
+            .setting("blocking", obj(["value": .bool(false), "how": .null, "blocks": .null]))
+            .setting("time_sensitive", obj(["value": .bool(false), "how": .null])).setting("deadline", .null)
+        return chat["stream"]?.stringValue == "blocking" ? out.setting("stream", .string("rest")) : out
+    }
+
+    // MARK: Items that leave on outside evidence (C1.8, C8.12)
+
+    /// Whether a hold still pending took the item `id` `held` (`HoldRecord.before`).
+    private func isHeldByPendingHold(_ id: String) -> Bool {
+        holds.values.contains { $0.state == "held" && $0.before[id] != nil }
+    }
+
+    /// `item` out of the stream in `state`, with `reason`.
+    private static func closed(_ item: JSONValue, _ state: String, _ reason: JSONValue) -> JSONValue {
+        item.setting("state", .string(state)).setting("stream", .null).setting("reason", reason)
+    }
+
+    /// Closes the item `id` on evidence that is no answer of its own, at `at`, as `close` makes it (C3.1 "If the item
+    /// resolves during the hold", C1.8, C8.12). A hold still `held` that took the item is dropped first, its event ahead
+    /// of the item's: `dropped` with the reason `resolved` and C11.2's line, `Not sent: ` and C11.1's line for `winner`
+    /// with its first letter lowered and its closing period dropped, or `Not sent` alone for no winner and for one not
+    /// known; any other item that hold took, still `held`, goes back as it was, as at an undo. Then the item, through
+    /// `closing`: an answer that the dropped hold placed takes the receipt `dropped`, `resolved`, with the same line,
+    /// its `hold_id` and `due_at` `null`, and an item with no answer keeps none. A `winner` given is kept for the 409 of
+    /// a later answer (`alreadyAnswered`).
+    private mutating func closeOnEvidence(
+        _ id: String, winner: JSONValue?, at: WireTime, _ close: (JSONValue) -> JSONValue
+    ) {
+        let known = winner.flatMap { $0["by"]?.stringValue == "unknown" ? nil : $0 }
+        let line = known.map { "Not sent: " + Self.afterNotSent(winnerLine($0, default: nil)) } ?? "Not sent"
+        let receipt = receiptJSON("dropped", code: "resolved", text: line, at: at)
+        var dropped: Set<String> = []
+        for holdId in holdOrder {
+            guard let hold = holds[holdId], hold.state == "held", hold.before[id] != nil else { continue }
+            for other in hold.named where other != id {
+                guard let before = hold.before[other], snapshot(other)?["state"]?.stringValue == "held" else { continue }
+                changeItem(other, at: at) { _ in before }
+            }
+            holds[holdId]?.state = "dropped"
+            holds[holdId]?.dropReason = reasonJSON("resolved", line, at: at)
+            holds[holdId]?.settled = receipt
+            append("hold", holdEvent(holds[holdId]!), at: at)
+            dropped.insert(holdId)
+        }
+        changeItem(id, at: at) { item in
+            let out = close(item)
+            guard let placed = item["answer"]?["hold_id"]?.stringValue, dropped.contains(placed) else { return out }
+            return out.setting(["answer", "receipt"], receipt).setting(["answer", "hold_id"], .null)
+                .setting(["answer", "due_at"], .null)
+        }
+        if let winner { winners[id] = winner }
+    }
+
+    /// A winner's line as it follows `Not sent: ` (C11.2's `dropped`, `resolved`): its first letter lowered and its
+    /// closing period dropped.
+    private static func afterNotSent(_ line: String) -> String {
+        let body = line.hasSuffix(".") ? line.dropLast() : line[...]
+        return body.prefix(1).lowercased() + body.dropFirst()
+    }
+
+    /// The gateway withdraws `itemId` on its own evidence, now (`FakeGateway.withdraws`; C1.8's rules 5, 6 and 7): the
+    /// item `resolved_elsewhere` with C1.5's reason, its winner the pane's (rule 7) or one not known (rule 5), each with
+    /// no choice and `at` now; or `cleared`, `Hold ended {time}` in hera's zone, with no winner (rule 6).
+    mutating func withdraws(_ itemId: String, _ how: Withdrawal) {
+        guard let item = snapshot(itemId),
+              item["stream"]?.isNull == false || (item["state"]?.stringValue == "held" && isHeldByPendingHold(itemId))
+        else { preconditionFailure("FakeGateway.withdraws: \(itemId) is no item in the stream or held by a pending hold") }
+        let at = currentTime
+        func winner(_ by: String) -> JSONValue {
+            obj(["by": .string(by), "device_id": .null, "via": .null, "choice": .null, "at": stamp(at)])
+        }
+        switch how {
+        case .answeredInPane:
+            closeOnEvidence(itemId, winner: winner("pane"), at: at) {
+                Self.closed($0, "resolved_elsewhere", reasonJSON("answered_in_pane", "Answered in the pane", at: at))
+            }
+        case .resolvedInSession:
+            closeOnEvidence(itemId, winner: winner("unknown"), at: at) {
+                Self.closed($0, "resolved_elsewhere", reasonJSON("resolved_in_session", "Resolved in the session", at: at))
+            }
+        case .holdEnded:
+            let line = "Hold ended \(Lines.hm(at.date, Self.zone))"
+            closeOnEvidence(itemId, winner: nil, at: at) { Self.closed($0, "cleared", reasonJSON("cleared", line, at: at)) }
+        }
     }
 
     /// The chat's turn as its sends make it (C1.2; hera's `_turn_of`): the agent's while a continuation or a send to it
@@ -2191,7 +2398,7 @@ private struct Gateway {
                                   text: "Not sent: the typed text did not match; nothing entered", at: at)
         case .unconfirmed:
             state = "uncertain"
-            reason = reasonJSON("uncertain", "Uncertain: check the session", at: at)
+            reason = reasonJSON("uncertain", Self.uncertainLine, at: at)
             receipt = receiptJSON("unconfirmed", text: "⚠ Unconfirmed: check the pane", at: at)
         case .awaitingConfirmation:
             state = "awaiting_confirmation"
@@ -2233,6 +2440,8 @@ private struct Gateway {
 
     /// C11.2's line of a receipt `refused` with `changed`.
     private static let changedLine = "That question changed or was answered locally. No input sent."
+    /// C1.5's line of the reason `uncertain`, and C11.2's of the receipt `uncertain`.
+    private static let uncertainLine = "Uncertain: check the session"
 
     /// The router's row settles the write that left `itemId` `awaiting_confirmation`, `recorded` (`FakeGateway.rowSettles`).
     mutating func rowSettles(_ itemId: String, typed: Bool?) {
@@ -2332,7 +2541,8 @@ private struct Gateway {
         return chat.setting("display_digest", .string(digest))
     }
 
-    /// The session's next completed turn (`FakeGateway.sessionReplies`; hera's `_replied`, `_with_reply`).
+    /// The session's next completed turn (`FakeGateway.sessionReplies`; hera's `_replied`, `_with_reply`). The agent's
+    /// message that joins the chat ends its declaration (`undeclared`; C8.12).
     mutating func sessionReplies(_ session: String, text: String?, ask: String?, quickReplies: [String]) {
         let chatId = "chat:\(session)"
         guard let chat = self.chat(chatId) else { return }
@@ -2353,7 +2563,7 @@ private struct Gateway {
             let turned = chat.setting(["chat", "turn"], .string("john"))
             // A turn that said nothing changes the turn alone, and brings the chat back as a reply does (hera's `_with_reply`).
             return text == nil ? Self.broughtBack(turned)
-                : Self.withReply(chat, at: at, ask: ask, quickReplies: quickReplies, turn: "john")
+                : Self.withReply(Self.undeclared(chat), at: at, ask: ask, quickReplies: quickReplies, turn: "john")
         }
     }
 
