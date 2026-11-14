@@ -171,9 +171,15 @@ def test_with_no_configuration_or_through_wireguard_a_report_is_404_before_the_b
     status, body = run(go(plain))
     assert (status, body["error"]["code"]) == (404, "not_found") and "notified" not in body
     ctx, _ = ha_ctx(tmp_path / "ha")
-    ctx.cfg = replace(ctx.cfg, lan="192.0.2.1")                             # the socket's address: no LAN listener
-    assert run(go(ctx))[0] == 404
+    served = ctx.cfg
+    for lan, wg in (("192.0.2.1", "127.0.0.1"), ("192.0.2.1", "10.6.0.1")):   # the socket's address is WireGuard's
+        ctx.cfg = replace(served, lan=lan, wg=wg)                             # listener's, and then no listener's
+        status, body = run(go(ctx))
+        assert (status, body["error"]["code"]) == (404, "not_found") and "notified" not in body
     assert ha_reports(ctx) == [] and Notices(ctx).open_checks() == set()    # no check of the report's was reached
+    ctx.cfg = served                                                        # and through the LAN's, its checks begin
+    status, body = run(go(ctx))
+    assert (status, body["error"]["code"]) == (400, "malformed")
 
 
 def down(tmp_path):

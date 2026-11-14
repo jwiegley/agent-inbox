@@ -102,10 +102,15 @@ def test_with_no_configuration_or_through_wireguard_it_is_404_before_the_body_is
     body = run(go(plain, 404))
     assert body["error"]["code"] == "not_found" and "notified" not in body
     ctx, _ = ha_ctx(tmp_path / "ha")
-    ctx.cfg = replace(ctx.cfg, lan="192.0.2.1")                             # the socket's address is then no LAN listener
-    assert "notified" not in run(go(ctx, 404))
+    served = ctx.cfg
+    for lan, wg in (("192.0.2.1", "127.0.0.1"), ("192.0.2.1", "10.6.0.1")):   # the socket's address is WireGuard's
+        ctx.cfg = replace(served, lan=lan, wg=wg)                             # listener's, and then no listener's
+        body = run(go(ctx, 404))
+        assert body["error"]["code"] == "not_found" and "notified" not in body
     assert ctx.db.execute("SELECT COUNT(*) FROM audit WHERE op = 'ha-answer'").fetchone()[0] == 0
     assert meta_get(ctx.db, "ha_refused") is None                           # no check of the intake's was reached
+    ctx.cfg = served                                                        # and through the LAN's, its checks begin
+    assert run(go(ctx, 400))["error"]["code"] == "malformed"
 
 
 def test_h1_the_secret(tmp_path):
