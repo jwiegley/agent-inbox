@@ -175,6 +175,23 @@ import AgentInboxFixtures
         #expect(row(0, read: none, readAt: fleet.at).last == nil && !row(0, read: none, readAt: fleet.at).lastGrey)
     }
 
+    /// F3 of the whole-branch review: a last line, doing or said, whose on-screen read is more than 90 s behind the
+    /// snapshot is grey, whatever the row is: the model keeps a line while the asks for it fail and once nothing asks
+    /// for it. Both stamps are hera's.
+    @Test func aLastLineHeldNinetySecondsBehindTheSnapshotIsGrey() {
+        #expect(!FleetGrey.heldIsGrey(readAt: t("2026-11-07T22:18:35.000Z"), at: fleet.at))
+        #expect(FleetGrey.heldIsGrey(readAt: t("2026-11-07T22:18:34.999Z"), at: fleet.at))
+        #expect(!FleetGrey.heldIsGrey(readAt: t("2026-11-07T23:20:05.000Z"), at: fleet.at))   // a read after the snapshot
+        let atNinety = t("2026-11-07T22:18:35.000Z"), past = t("2026-11-07T22:18:34.000Z")
+        let doing = SessionRead(id: FleetIDs.andoria, said: "Pushed a59751f", saidAt: nil, doing: "workflow: ledger-check · 3/5 · 6m12s", asOf: past)
+        #expect(!row(4, read: doing, readAt: atNinety).lastGrey && row(4, read: doing, readAt: past).lastGrey && !row(4, read: doing, readAt: past).grey)
+        #expect(row(4, read: doing, readAt: past).last == "doing: workflow: ledger-check · 3/5 · 6m12s")
+        let said = SessionRead(id: FleetIDs.ares, said: "Done.", saidAt: nil, doing: nil, asOf: past)
+        #expect(!row(0, read: said, readAt: atNinety).lastGrey && row(0, read: said, readAt: past).lastGrey && !row(0, read: said, readAt: past).grey)
+        // With the read's `at` not known nothing is judged by it.
+        #expect(!row(4, read: doing, readAt: nil).lastGrey && !row(0, read: said, readAt: nil).lastGrey)
+    }
+
     /// A session whose host the snapshot does not list is judged by a remote's period, 60 s.
     @Test func aSessionWithoutItsHostIsJudgedByARemotesPeriod() {
         func unlisted(asOf: String) -> FleetRow {

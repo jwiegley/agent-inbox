@@ -51,6 +51,9 @@ public enum FleetGrey {
     private static let periods = 3
     /// The age of the read behind a said line or a last response from which it is grey, in milliseconds: three of its 60 s.
     private static let readOldAfterMillis: Int64 = 180_000
+    /// How long before the snapshot's `at` a read the app holds may have been served before what it served is grey, in
+    /// milliseconds: three of the 30 s at which the app asks again.
+    private static let heldOldAfterMillis: Int64 = 90_000
 
     /// A value of a source read every `periodS` seconds, last at `asOf`, in a snapshot of `at`: grey when `at` is more than
     /// three periods after `asOf`, and when the source has never been read.
@@ -64,6 +67,15 @@ public enum FleetGrey {
     public static func readIsGrey(asOf: WireTime?, at: WireTime) -> Bool {
         guard let asOf else { return false }
         return at.millis - asOf.millis > readOldAfterMillis
+    }
+
+    /// What a read of `readAt` served, the on-screen read's lines of a row or a session's detail, held under a snapshot
+    /// of `at`: grey when `at` is more than 90 s after `readAt`. The app asks for both again every 30 s while they are
+    /// shown, so a read that far behind the snapshot is one whose later asks failed, or one nothing asks for any more:
+    /// a row past the first 50 on screen, a detail whose view has gone. Both stamps are hera's, so the device's clock
+    /// does not enter.
+    public static func heldIsGrey(readAt: WireTime, at: WireTime) -> Bool {
+        at.millis - readAt.millis > heldOldAfterMillis
     }
 
     /// Whether a row is grey, and the `as of {time}` it then reads.
@@ -107,7 +119,8 @@ public struct FleetRow: Equatable, Sendable, Identifiable {
     public let roleMark: String?
     /// The doing line while the on-screen read gives one, else the said line, else `nil` (C3.7's on-screen read).
     public let last: String?
-    /// `last` is grey: a doing line as the row is, a said line by the read that served it.
+    /// `last` is grey: a doing line as the row is, a said line by the read that served it, and either once that read is
+    /// more than 90 s behind the snapshot.
     public let lastGrey: Bool
     /// Since the session's last activity, `11m`; `nil` when the listing gives none.
     public let age: String?
@@ -146,16 +159,20 @@ public struct FleetRow: Equatable, Sendable, Identifiable {
     /// with its time when the read gives one, else none.
     ///
     /// A doing line is from the session's row as its host last listed it, so it is grey as the row is. A said line is grey
-    /// by the read that served it, or because the snapshot is old; when that read's `at` is not known, only for the latter.
+    /// by the read that served it, or because the snapshot is old. Either is grey too once the on-screen read that served
+    /// it is more than 90 s behind the snapshot (`FleetGrey.heldIsGrey`): the model keeps a row's lines while the asks
+    /// for them fail and after the row has left the rows asked for, and such a line is not what the session does or
+    /// said now. When the read's `at` is not known, nothing is judged by it.
     private static func lastLine(
         _ read: SessionRead?, readAt: WireTime?, rowGrey: Bool, clock: FleetClock, timeZone: TimeZone
     ) -> (text: String?, grey: Bool) {
+        let held = readAt.map { FleetGrey.heldIsGrey(readAt: $0, at: clock.at) } ?? false
         if let doing = read?.doing {
-            return (Lines.doing(doing), rowGrey)
+            return (Lines.doing(doing), rowGrey || held)
         }
         guard let read, let said = read.said else { return (nil, false) }
         let readOld = readAt.map { FleetGrey.readIsGrey(asOf: read.asOf, at: $0) } ?? false
-        return (Lines.said(said, at: read.saidAt.map { Lines.hm($0.date, timeZone) }), clock.old || readOld)
+        return (Lines.said(said, at: read.saidAt.map { Lines.hm($0.date, timeZone) }), clock.old || readOld || held)
     }
 }
 

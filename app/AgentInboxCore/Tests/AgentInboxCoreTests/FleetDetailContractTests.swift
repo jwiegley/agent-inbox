@@ -269,6 +269,28 @@ extension FleetDetailContractTests {
         #expect(!m.lastResponseIsGrey(FleetIDs.andoria, now: clock.now + 90))
     }
 
+    /// M1 and M18 of the whole-branch review, by F3's rule: a detail is kept after its view has gone, and while its reads
+    /// are refused. Its last response is grey once the detail's own `at` is more than 90 s behind the held snapshot's,
+    /// and not before; the read that is served brings it back as fresh.
+    @Test func aLastResponseHeldNinetySecondsBehindTheSnapshotIsGrey() async {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares)); m.hide(.session(FleetIDs.ares))
+        let held = m.sessionDetails[FleetIDs.ares]
+        #expect(held?.at == WireTime(date: clock.now) && !m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+        await m.show(.fleet)
+        clock.advance(90); fake.setFleet(fleetJSON(movedBy: 90)); await m.refresh()
+        #expect(m.sessionDetails[FleetIDs.ares] == held && !m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+        clock.advance(1); fake.setFleet(fleetJSON(movedBy: 91)); await m.refresh()
+        #expect(m.clock(now: clock.now)?.old == false && m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+        // Its view opens again and hera refuses the read: what is held stays, and stays grey.
+        fake.script("GET", aresPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 40 s.", retry: 40))
+        await m.show(.session(FleetIDs.ares))
+        #expect(count(fake, aresPath) == 2 && m.sessionDetails[FleetIDs.ares] == held && m.detailLines.isEmpty)
+        #expect(m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+        clock.advance(40); fake.setFleet(fleetJSON(movedBy: 131)); await m.tick(now: clock.now)
+        #expect(count(fake, aresPath) == 3 && !m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+    }
+
     /// A digest is `.loading` while it is on its way and a second tap meanwhile asks nothing; its reply is kept as the
     /// digest alone. A 429 leaves no entry and no line and holds the steward's own loads, though not John's next tap; a
     /// read with no answer leaves no entry and the offline line, which the digest that is read next takes away.

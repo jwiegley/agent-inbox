@@ -251,12 +251,15 @@ extension FleetModel {
     // MARK: What a detail shows
 
     /// Whether the last response of the session `id` is grey at `now` by the device's clock (C3.7): the snapshot was read
-    /// more than 90 s ago, which greys every value, or the detail's read is more than 180 s older than the reply that
-    /// served it (`FleetGrey.readIsGrey`), as for a session whose host is unreachable. A session with no detail held has
-    /// no last response to grey by its read.
+    /// more than 90 s ago, which greys every value; or the detail's read is more than 180 s older than the reply that
+    /// served it (`FleetGrey.readIsGrey`), as for a session whose host is unreachable; or that reply is more than 90 s
+    /// behind the held snapshot (`FleetGrey.heldIsGrey`), as a row's last line is: a detail is kept after its view has
+    /// gone and while its reads fail, and what it holds is then not the session's last response now. A session with no
+    /// detail held has no last response to grey by its read.
     public func lastResponseIsGrey(_ id: String, now: Date) -> Bool {
         if clock(now: now)?.old == true { return true }
         guard let detail = sessionDetails[id] else { return false }
-        return FleetGrey.readIsGrey(asOf: detail.asOf, at: detail.at)
+        if FleetGrey.readIsGrey(asOf: detail.asOf, at: detail.at) { return true }
+        return snapshot.map { FleetGrey.heldIsGrey(readAt: detail.at, at: $0.at) } ?? false
     }
 }

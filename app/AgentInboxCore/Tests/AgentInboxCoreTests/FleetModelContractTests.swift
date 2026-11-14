@@ -271,6 +271,36 @@ extension FleetModelContractTests {
         #expect(m.reads[FleetIDs.andoria]?.doing != nil && m.readsAt[FleetIDs.ares] == WireTime(date: clock.now))
     }
 
+    /// F3 of the whole-branch review: while the asks for the rows fail and the snapshot is still read, the lines the model
+    /// keeps (as the test above pins) are drawn grey once their read is more than 90 s behind the snapshot, a doing line
+    /// and a said line alike, and not before. The fake serves the fixture's own `at`, so each 30 s read is given a
+    /// snapshot stamped at the clock.
+    @Test func linesHeldWhileTheirAsksFailGreyOnceTheirReadIsNinetySecondsBehindTheSnapshot() async throws {
+        let (fake, m, clock) = setup()
+        await m.show(.fleet); m.rowsShown([FleetIDs.ares, FleetIDs.andoria], by: fleetViewA); await m.tick(now: clock.now)
+        let lines = m.reads, served = WireTime(date: clock.now)
+        func row(_ id: String) throws -> FleetRow {
+            let session = try #require(m.session(id)), c = try #require(m.clock(now: clock.now))
+            return FleetRow.make(session: session, host: m.snapshot?.hosts?.first { $0.host == session.host }, read: m.reads[id],
+                                 readAt: m.readsAt[id], clock: c, timeZone: losAngeles)
+        }
+        #expect(try row(FleetIDs.andoria).last == "doing: workflow: ledger-check · 3/5 · 6m12s" && !row(FleetIDs.andoria).lastGrey)
+        #expect(try row(FleetIDs.ares).last?.hasPrefix("said ") == true && !row(FleetIDs.ares).lastGrey)
+        for step in 1...4 {
+            fake.script("GET", "/v1/sessions", status: 503, json: #"{"error": {"code": "unavailable", "reason": "hera is restarting.", "args": {}, "retry_after_s": null}}"#)
+            clock.advance(30); fake.setFleet(fleetJSON(movedBy: step * 30))
+            await m.tick(now: clock.now)
+            #expect(asks(fake).count == step + 1 && m.snapshot?.at == WireTime(date: clock.now) && m.clock(now: clock.now)?.old == false)
+            #expect(m.reads == lines && m.readsAt[FleetIDs.ares] == served && m.readsAt[FleetIDs.andoria] == served && m.line == nil)
+            let grey = step * 30 > 90
+            #expect(try row(FleetIDs.andoria).lastGrey == grey && row(FleetIDs.ares).lastGrey == grey, "\(step * 30) s")
+            #expect(try !row(FleetIDs.andoria).grey && !row(FleetIDs.ares).grey, "\(step * 30) s")
+        }
+        // The ask that is served brings the lines back as fresh.
+        clock.advance(30); fake.setFleet(fleetJSON(movedBy: 150)); await m.tick(now: clock.now)
+        #expect(try m.readsAt[FleetIDs.ares] == WireTime(date: clock.now) && !row(FleetIDs.andoria).lastGrey && !row(FleetIDs.ares).lastGrey)
+    }
+
     /// The views' rows are asked for in the order the views first told theirs, each id once, the first 50 of them; a view
     /// that tells again keeps its place, and one that told none and tells again comes last.
     @Test func theViewsRowsKeepTheirViewsOrderAndTheFirstFiftyAreAsked() async {
