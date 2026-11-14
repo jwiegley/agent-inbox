@@ -30,8 +30,8 @@ For the gateway: the webhook body (C7.2) is posted as JSON, with a JSON `Content
 ## Before you start
 
 - Home Assistant 2024.10 or later: the package uses the `triggers:`, `conditions:` and `actions:` keys of that release.
-- The by-hand tests of design §16.2 are done. They settle what the answer event carries, which Home Assistant does not document (C7.3).
-- The companion app is on the iPhone. For step 4's check, hera's gateway is listening on its LAN address. Slice 1's gateway is enough: it answers `/v1/ha/*` with 404 until slice 2.
+- The by-hand tests of design §16.2 are done: they come first, before any step below, as the gateway's README has it too ("What John does first"). They need neither this package nor a gateway, and they settle what the answer event carries, which Home Assistant does not document (C7.3), so that what they show may change the package before it is installed (below, "Tests").
+- The companion app is on the iPhone. For step 4's check, hera's gateway is listening on its LAN address. It need not have the notifier on: it answers `/v1/ha/*` with 404 until its `gateway.toml` holds the notifier's five keys (step 9; the gateway's README, "Notifications through Home Assistant").
 
 ## John's steps
 
@@ -183,7 +183,7 @@ data:
     tag: "2805c8d5d9dfcc11"
 ```
 
-A refusal. Run the first call again with `level: critical`: nothing reaches the phone, and the script reports an `invalid_call` to hera, whose `/v1/ha/report` answers 404 until slice 2.
+A refusal. Run the first call again with `level: critical`: nothing reaches the phone, and the script reports an `invalid_call` to hera, whose `/v1/ha/report` answers 404 until its `gateway.toml` holds the notifier's five keys (step 9). Once the notifier is on, the report of the same call is taken, with 200, and audited as `ha-report`; an `invalid_call` raises no notice in the app.
 
 Values that look like numbers. Home Assistant reads a rendered value that looks like a number, a boolean or `None` as one, so the package renders each notify call's data as one mapping, inside which strings stay strings. This call has a tag and a group of sixteen digits, the title `42` and the body `1.50`. It must arrive titled `42`, with the text `1.50`; then the withdrawal above, with this call's tag, must remove it:
 
@@ -204,9 +204,9 @@ data:
     buttons: []
 ```
 
-When the gateway's slice 2 is running, answer one reply button with `1.50`: hera must record the text `1.50`, not the number 1.5.
+One check of this kind waits for phase 2D: a reply button answered with `1.50`, for which hera must record the text `1.50`, not the number 1.5. No notification of the gateway's present build carries Reply (C7.2, C7.8), so there is no reply button to answer yet.
 
-The failure report's names. `agent_inbox_notify_failures` listens for the script's own lines under the logger `homeassistant.components.script.agent_inbox_notify`, and the answer automation's under `homeassistant.components.automation.agent_inbox_answers`, the name that its alias gives it. To confirm the first, put a name that does not exist in `agent_inbox_notify_action` in `secrets.yaml`, reload scripts (Developer tools > YAML), run the first call again, and read the error in Settings > System > Logs: its logger must be that name. If it is another, put that one in the automation's trigger. Then restore the action and reload scripts again. To confirm the second, find the answer automation's entity id under Settings > Devices & services > Entities, by searching `Agent inbox answers`. It is `automation.agent_inbox_answers` unless that id was already taken, in which case Home Assistant adds a suffix such as `_2`, and it changes if the entity is renamed. The logger is `homeassistant.components.automation.` followed by the part after `automation.`. If that differs from the trigger's name, put it in the trigger.
+The failure report's names. `agent_inbox_notify_failures` listens for the script's own lines under the logger `homeassistant.components.script.agent_inbox_notify`, and the answer automation's under `homeassistant.components.automation.agent_inbox_answers`, the name that its alias gives it. To confirm the first, put a name that does not exist in `agent_inbox_notify_action` in `secrets.yaml`, reload scripts (Developer tools > YAML), run the first call again, and read the error in Settings > System > Logs: its logger must be that name. If it is another, put that one in the automation's trigger. Then restore the action and reload scripts again. Run with the notifier on at hera, this check reports its error to hera as `notify_failed`, which is the automation doing its work, and the app then shows `Notifications down` for ten minutes, after which the notice clears by itself. To confirm the second, find the answer automation's entity id under Settings > Devices & services > Entities, by searching `Agent inbox answers`. It is `automation.agent_inbox_answers` unless that id was already taken, in which case Home Assistant adds a suffix such as `_2`, and it changes if the entity is renamed. The logger is `homeassistant.components.automation.` followed by the part after `automation.`. If that differs from the trigger's name, put it in the trigger.
 
 ### 9. What hera then needs
 

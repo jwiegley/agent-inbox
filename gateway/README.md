@@ -230,10 +230,9 @@ It is off until `gateway.toml` holds the five keys `ha_host`, `ha_secret_sha256`
 
 ### What John does first
 
-Each is his own act, in this order.
+Each is his own act, in this order. The tests come first, as the design's §16.2 has it and as the package's own README does (`homeassistant/README.md`, "Before you start"): they need neither the gateway nor the package, and what they show may change the package before he installs it.
 
-1. **The Home Assistant package**: steps 1 to 8 of `homeassistant/README.md`, on Home Assistant's host. They end with the script tried by hand, which needs no gateway.
-2. **The six by-hand tests** of the design's §16.2, from Home Assistant's own service calls, with no gateway. They show what the companion app does where Home Assistant does not document it, and so what the gateway may stand on:
+1. **The six by-hand tests** of the design's §16.2, from Home Assistant's own service calls, with no gateway and no package. They show what the companion app does where Home Assistant does not document it, and so what the gateway may stand on:
 
    | The test | What it settles in the gateway |
    |---|---|
@@ -246,6 +245,8 @@ Each is his own act, in this order.
 
    The events of these tests also show the two ids that `gateway.toml` takes, John's `user_id` and the Watch's `sourceDeviceID` (the package's step 9). Where a test shows something other than the package and the contracts assume, other event fields than `sourceDeviceID` and `sourceDeviceName`, no `reply_text` on the Watch, or another log name for a failed notify, the package changes first (`homeassistant/README.md`, "Tests"), and the gateway follows in two places: `ha_watch_id` and C7.4's reading of a report.
 
+2. **The Home Assistant package**, once the tests are done and the package is as they leave it: steps 1 to 8 of `homeassistant/README.md`, on Home Assistant's host. They end with the script tried by hand, which needs no gateway.
+
 ### The two weeks of figures
 
 The design's §16.2 ships notifications once those tests pass and John has two weeks of figures on the waits at idle prose questions (its §17, decision 4). The figures come from `gateway/bin/agent-inbox report`, which reads the store and writes nothing: its line `Waits at idle prose questions` gives how many ended, their median and their 90th percentile, and how many still wait, over the last 14 days, or over `--days N`, and `--json` prints the whole report as one line. The gate is John's to keep or to waive (the coordinator's ruling of 2026-11-13), and the build did not wait for it: the notifier is built whole, and stays off until he writes its configuration.
@@ -257,7 +258,7 @@ Five keys of `gateway.toml`, set together, the webhook's address in hera's login
 | Key | Where its value comes from |
 |---|---|
 | `ha_host` | Home Assistant's IPv4 address on the home LAN: the address from which hera sees its calls come. A call from any other address is refused, `ha_source` |
-| `ha_secret_sha256` | the `sha256` command of the package's step 9 (`homeassistant/README.md`), run on Home Assistant's host at a prompt that does not echo: 64 characters of lowercase hex. The secret itself never comes to hera |
+| `ha_secret_sha256` | the hashing line of the package's step 9 (`homeassistant/README.md`), a `python3 -c` line, run on Home Assistant's host at a prompt that does not echo: 64 characters of lowercase hex. The secret itself never comes to hera |
 | `ha_user_id` | John's user id in Home Assistant, from his Home Assistant profile. It is the `user_id` in the context of the event that the package's step 9 shows for a tap of his, which is what the gateway compares: a tap by any other user is refused, `ha_user` |
 | `ha_watch_id` | the Watch's `sourceDeviceID`, from the by-hand tests and the package's step 9; or `""`, with which no answer is recorded as the Watch's |
 | `ha_iphone` | the iPhone's device id, twelve lowercase hexadecimal digits, as `gateway/bin/agent-inbox devices` prints it (above, "Pairing a device"); `agent-inbox pair` printed the same id, as `paired <device id>`. The notifier works only while that device is an active one of platform `ios` |
@@ -268,7 +269,7 @@ Five keys of `gateway.toml`, set together, the webhook's address in hera's login
 security add-generic-password -s agent-inbox-ha-webhook -a agent-inbox -T /usr/bin/security -w
 ```
 
-`-w` comes last and takes nothing, so that `security` asks for the address at a prompt and it enters no shell history: `https://<Home Assistant's host>:8123/api/webhook/<agent_inbox_webhook_id>`, the id as Home Assistant's `secrets.yaml` holds it (the package's step 2). `-T /usr/bin/security` puts that program on the item's access list, as the tag key's is, so that the gateway reads the item under launchd with no prompt: once, at its start, by `/usr/bin/security find-generic-password -s agent-inbox-ha-webhook -w`, and only while `gateway.toml` holds the five keys. The same command with `-U` changes it. The address is `http` or `https`, a host, an optional port and the path `/api/webhook/<id>`, the id 16 to 128 characters of letters, digits, `_` and `-`, and nothing else: no user, no query and no fragment. It is never written to a log or to the audit, and hera holds neither Home Assistant's secret nor any token of it.
+`-w` comes last and takes nothing, so that `security` asks for the address at a prompt and it enters no shell history: `https://<Home Assistant's host>:8123/api/webhook/<agent_inbox_webhook_id>`, the id as Home Assistant's `secrets.yaml` holds it (the package's step 2). `-T /usr/bin/security` puts that program on the item's access list, as the tag key's is, so that the gateway reads the item under launchd with no prompt: once, at its start, by `/usr/bin/security find-generic-password -s agent-inbox-ha-webhook -w`, and only while `gateway.toml` holds the five keys. To change the address, the same command takes `-U`, written before `-w`, since a word that follows `-w` is stored as the address itself, and an address out of form stops the gateway's next start: `security add-generic-password -U -s agent-inbox-ha-webhook -a agent-inbox -T /usr/bin/security -w`. The address is `http` or `https`, a host, an optional port and the path `/api/webhook/<id>`, the id 16 to 128 characters of letters, digits, `_` and `-`, and nothing else: no user, no query and no fragment. It is never written to a log or to the audit, and hera holds neither Home Assistant's secret nor any token of it.
 
 **The transport** is John's choice, made by the address's scheme and the two optional keys:
 
@@ -281,10 +282,10 @@ security add-generic-password -s agent-inbox-ha-webhook -a agent-inbox -T /usr/b
 The pin is the SHA-256 of the key, formed as the app's pin of hera is, and this prints it, 64 characters of lowercase hex, for the certificate that answers at Home Assistant's address:
 
 ```sh
-openssl s_client -connect <Home Assistant's host>:8123 </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
+openssl s_client -connect <Home Assistant's host>:8123 -servername <Home Assistant's host> </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
 ```
 
-Run from hera it pins whatever answered there, so compare it with the same line's last four commands run on Home Assistant's host over its own certificate file (`openssl x509 -pubkey -noout -in <the certificate>`, then the rest). A certificate renewed on the same key keeps its pin; a new key takes a new pin and a restart, and until then every post is refused before the request is written.
+`-servername` sends the host's name with the handshake, as the gateway's own call does: macOS's own `openssl` sends none unless told, and a server that picks its certificate by name would then answer with another certificate than the one the gateway meets. Leave it out only where the address's host is an IP literal, for which the gateway sends none either. Run from hera the line pins whatever answered there, so compare it with the same line's last four commands run on Home Assistant's host over its own certificate file (`openssl x509 -pubkey -noout -in <the certificate>`, then the rest). A certificate renewed on the same key keeps its pin; a new key takes a new pin and a restart, and until then every post is refused before the request is written.
 
 **The risk of `http`**, in so many words: the webhook's id is a bearer secret, and with `ha_webhook_http = true` it and every nonce cross the LAN in the clear, with the whole text of every notification. Whoever can read the traffic between hera and Home Assistant then reads each question John is asked, can post to the webhook, which puts a notification of their own making on his phone through the fixed script, and holds each button's nonce, which the gateway still takes only with Home Assistant's secret, from `ha_host`, for John's user. Choose it only where Home Assistant serves no TLS and the LAN between the two hosts is one John trusts as he trusts the hosts.
 
@@ -303,7 +304,7 @@ Nothing about it is silent. The gateway raises four notices, all time-sensitive,
 
 | The notice | When, and how it ends |
 |---|---|
-| `Notifications down: Home Assistant unreachable since {time}` | a post has gone unaccepted through 120 s, the gateway trying again after 5, 10, 20 and 40 s and then every 60 s; or the package reported a failed notify within the last 10 minutes, which it does for every warning and error of the companion app's notify module, the inbox's or not. It is the one notice never sent to Home Assistant, which cannot carry word of its own failure. It clears by itself, `Running again {time}`, once neither holds: a post was accepted or nothing is left queued, and the 10 minutes have passed. The blocking items that fell due meanwhile arrive as one summary |
+| `Notifications down: Home Assistant unreachable since {time}` | a post has gone unaccepted through 120 s, the gateway trying again after 5, 10, 20 and 40 s and then every 60 s, and the blocking items that fall due while posts go unaccepted arrive as one summary once one is accepted; or the package reported a failed notify within the last 10 minutes, which it does for every warning and error of the companion app's notify module, the inbox's or not. A reported failure alone holds nothing back: each card is still posted as it falls due. It is the one notice never sent to Home Assistant, which cannot carry word of its own failure. It clears by itself, `Running again {time}`, once neither holds: a post was accepted or nothing is left queued, and the 10 minutes have passed |
 | `Home Assistant's limit: {n} of 500 today` | the package reported that the relay's rate limit was met. One a UTC day; it stays until John reads it |
 | `Notification answer refused: {secret, host or user}` | a call to `/v1/ha/*` carried a wrong secret, came from another address than `ha_host`, or, with both right, named another user than `ha_user_id`: the one sign of a forged call. One notice for the episode, which ends after 24 hours without such a call; it stays until John reads it. Three calls to `/v1/ha/answer` refused for the secret or the host within 10 minutes trip the breaker, its cause `ha-refused`, and every write then waits for John's reset from the app |
 | `Gateway restarted with {n} unsent notifications` | a start found notifications still queued. The first notifications of blocking items among them arrive as one summary, and the rest are posted as they stand; it stays until John reads it |
@@ -316,7 +317,7 @@ The app's freshness line says it too, in three segments, from the health snapsho
 
 On the phone, a tap that hera refused or could not take ends in a passive line under the item's tag with no buttons: the gateway's own, as `Not sent`, `Not sent: the question changed` or `Not sent: answers paused on hera`, or the answer automation's `Not sent: hera did not answer` and `Not sent: hera refused the answer`, where hera gave no answer or refused before it could say a line itself.
 
-`gateway.log` names each failure by its event and never by any text, nonce or address: `ha.post_failed`, with the tag, what was posted and the cause, `timeout`, `connect`, `tls`, `pin`, `status` or `reply`; `ha.refused`, a call with a wrong secret, by its listener; `ha.report` and `ha.invalid_call`, a body the script refused, by the names of its fields; and `notifier.step_failed`, a fault of the gateway's own. A call that carried the right secret is in the audit instead, taken or refused, as `ha-answer` with its verdict, and so is each body that Home Assistant accepted or that was dropped unposted, as `ha-notify`.
+`gateway.log` names each failure by its event and never by any text, nonce or address: `ha.post_failed`, with the tag, what was posted and the cause, `timeout`, `connect`, `tls`, `pin`, `status` or `reply`, or `error`, a fault of the gateway's own in the attempt, with the error's class; `ha.refused`, a call with a wrong secret, by its listener; `ha.report`, a failure that the package reported, `rate_limited` or `notify_failed`, by its kind and its tag, with its detail by length and hash alone; `ha.invalid_call`, a body that the script refused, by the names of its fields, one line for each; and `notifier.step_failed`, a fault of the gateway's own. A call that carried the right secret is in the audit instead, taken or refused, as `ha-answer` with its verdict, and so is each body that Home Assistant accepted or that was dropped unposted, as `ha-notify`.
 
 ### Losing the iPhone
 
@@ -505,7 +506,7 @@ A blocking card goes 20 s after its question arrives, and waits while the app is
 | `--secret <text>` | another header secret than the fake's: `ha_secret`. Three within 10 minutes trip the breaker, which John then resets from the app |
 | `--report <kind>`, with `--detail <text>` | taps nothing and takes no tag: it posts the package's failure report to `/v1/ha/report`. `rate_limited` with a detail that holds `rate limit` shows the limit's notice; `notify_failed`, or `rate_limited` with any other detail, shows `Notifications down` for 10 minutes; `invalid_call` raises no notice. It prints the status, and exits 0 for a 200 |
 
-**Home Assistant unreachable** is `dev-fleet ha` stopped: the gateway's posts then fail, after 120 s of them the app shows `Notifications down`, and when `dev-fleet ha` runs again the blocking questions asked meanwhile arrive as one summary. A wrong source host is shown by a `gateway.toml` whose `ha_host` is another address than `127.0.0.1`, and a restart: every tap is then `ha_source`.
+**Home Assistant unreachable** is `dev-fleet ha` stopped: the gateway's posts then fail, after 120 s of them the app shows `Notifications down`, and when `dev-fleet ha` runs again the blocking questions asked meanwhile arrive as one summary. A wrong source host is shown by a `gateway.toml` whose `ha_host` is another address than `127.0.0.1`, and a restart: every tap is then `ha_source`. Three of them within 10 minutes trip the breaker, as three wrong secrets do, and every write of the development gateway then waits until John resets it from the app.
 
 **What the running fleet cannot show** runs in the gateway's tests alone (`tests/test_e2e_ha.py`, `tests/test_ha_intake.py`, `tests/test_policy.py` and `tests/test_compose.py`):
 
