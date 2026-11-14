@@ -159,6 +159,12 @@ public final class InboxApp {
     public var mayShowPositronText: Bool {
         inFront && !idled
     }
+    /// Whether the app is in front and has idled there (`idle()`), which only a platform that idles does, a Mac: its
+    /// Positron text and the fleet are gone until a touch or a key press, and the Fleet says so in its list
+    /// (`Lines.hiddenWhileIdle`).
+    public var idledInFront: Bool {
+        inFront && idled
+    }
     public let store: InboxStore
     public let outbox: Outbox
     public let timing: TimingLog

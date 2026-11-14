@@ -119,4 +119,12 @@ import AgentInboxFixtures
         #expect(!SplitColumns.fleetListHoldsKeys(showsFleet: false, compact: false, detailEmpty: true, itemOrChatOnTop: false))
         #expect(!SplitColumns.fleetListHoldsKeys(showsFleet: false, compact: true, detailEmpty: true, itemOrChatOnTop: false))
     }
+
+    /// The sort menu is the table's, and only of a fleet that serves the sessions (M15 of the whole-branch review):
+    /// an older gateway's list is the conductors alone, which no order moves.
+    @Test func theSortMenuIsOfferedOnlyWhereItSorts() {
+        #expect(FleetSort.isOffered(table: true, servesSessions: true))
+        #expect(!FleetSort.isOffered(table: true, servesSessions: false))
+        #expect(!FleetSort.isOffered(table: false, servesSessions: true) && !FleetSort.isOffered(table: false, servesSessions: false))
+    }
 }

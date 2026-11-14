@@ -1469,6 +1469,11 @@ public enum Lines {
     /// Under the topics while agent-mail cut its text, so that topics past the cut are missing (C3.7 `sources.channels`).
     public static let topicsCut = "Topics cut at 8 KB"
 
+    /// In the Fleet's list while the Mac has idled in front (`InboxApp.idledInFront`; §13.13, C1.6): after ten minutes
+    /// with no click or key press the fleet is dropped with the Positron text, and the list, left with its header, says
+    /// why it is empty. A click or a key brings the fleet back. The device's own line.
+    public static let hiddenWhileIdle = "Hidden while this Mac is idle"
+
     /// A heading of a topic's screen and of a steward's detail.
     public static let purpose = "Purpose"
     /// A topic's screen: the heading over the names agent-mail lists.

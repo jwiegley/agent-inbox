@@ -124,10 +124,14 @@ import AgentInboxFixtures
         let driver = FrontDriver(app: a, desktop: true); _ = driver.launched()
         await driver.phase(.active)?.done.value
         let fleet = try #require(a.fleet)
-        await fleet.show(.fleet); #expect(!fleet.isEmpty)
-        await a.idle(); #expect(fleet.isEmpty)
-        a.keyed(); await fleet.refresh(); #expect(!fleet.isEmpty)
-        await driver.screenLocked(true)?.done.value; #expect(fleet.isEmpty)
+        await fleet.show(.fleet); #expect(!fleet.isEmpty && !a.idledInFront)
+        // M20 of the whole-branch review: idle in front, the Fleet's list says why it is empty, until a key or a click.
+        await a.idle(); #expect(fleet.isEmpty && a.idledInFront && !a.mayShowPositronText)
+        a.keyed(); await fleet.refresh(); #expect(!fleet.isEmpty && !a.idledInFront)
+        await a.idle(); a.touched(); #expect(!a.idledInFront)
+        // Out of the front the window is covered, and it is not idle there: the line is the idle Mac's alone.
+        await a.idle(); #expect(a.idledInFront)
+        await driver.screenLocked(true)?.done.value; #expect(fleet.isEmpty && !a.idledInFront && !a.mayShowPositronText)
         await fleet.refresh(); #expect(fleet.isEmpty)                         // out of the front it may not read
     }
 

@@ -149,6 +149,13 @@ private func activityOrders(_ a: FleetSession, before b: FleetSession, newestFir
 public enum FleetSort: String, CaseIterable, Sendable {
     case host, status, lastActivity
 
+    /// Whether the table offers its sort menu: on the iPad and the Mac, `table`, while the fleet serves the sessions,
+    /// `servesSessions`. An older gateway's list is the conductors alone (C3.7 "An older gateway"), which no order
+    /// moves.
+    public static func isOffered(table: Bool, servesSessions: Bool) -> Bool {
+        table && servesSessions
+    }
+
     /// The order's name in the table's sort menu (C11.10).
     public var title: String {
         switch self {

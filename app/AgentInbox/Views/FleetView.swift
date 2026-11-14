@@ -32,13 +32,15 @@ enum FleetPart: Hashable {
 /// The screen is a fleet view (`showsFleet`), and it draws the fleet's model and holds nothing of the fleet itself. Which
 /// session stands where is `FleetSections`', what each row shows `FleetRow`'s, `ConductorRow`'s and `TopicRow`'s, and
 /// where a key takes the selection `FleetKeyRows`': the view decides nothing. It tells the model the session rows it
-/// has on screen, in the list's order, as each comes and goes, and none once the screen itself has gone, so that hera
-/// is asked for the said and doing lines of those rows alone (`FleetModel.rowsShown(_:by:)`). Its header and each of
+/// has on screen, in the list's order, as each comes and goes, and none once the screen itself has gone or while its
+/// window may not show Positron text (`FleetRowsOnScreen`), so that hera is asked for the said and doing lines of the
+/// rows on someone's screen alone (`FleetModel.rowsShown(_:by:)`). Its header and each of
 /// its rows read the model's ticks for themselves (`AtEachTick`), so that the header, the ages and the grey follow the
 /// clock (C3.7) while the screen around them is not drawn again each second: drawn again so, its toolbar's menu took no
 /// tap on its items, as the stream's did. The model is emptied at every purge of Positron text (C1.6, §13.13), which
-/// leaves the list with its header alone until the snapshot is read again. Every text of the gateway's shows as it
-/// stands, and every other is a `Lines` member (C11.0).
+/// leaves the list with its header alone until the snapshot is read again; while the Mac has idled in front, the list
+/// says so under the header (`Lines.hiddenWhileIdle`). Every text of the gateway's shows as it stands, and every other
+/// is a `Lines` member (C11.0).
 struct FleetView: View {
     let app: InboxApp
     @Binding var path: [Destination]
@@ -78,6 +80,7 @@ struct FleetView: View {
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @Environment(\.openWindow) private var openWindow
     @Environment(\.closeWindow) private var closeWindow
+    @Environment(\.scenePhase) private var scenePhase
 
     /// The id of the header line, the list's first row, which the sidebar's Needs you scrolls to: the Fleet at its top.
     private static let top = "fleet-top"
@@ -93,17 +96,26 @@ struct FleetView: View {
         // The rows the keys move over: those of a fleet that serves the sessions, on the iPad and the Mac.
         let keyed = columns && fleet?.servesSessions == true
             ? sections.map { FleetKeyRows($0, sort: sort, openGroups: expanded) } : nil
+        // The table's order as now drawn, which every row's coming and going tells the model by (`tell()`).
+        onScreen.rows.order = order
         return ScrollViewReader { proxy in
             List(selection: selection) {
                 FleetHeaderLine(app: app, fleet: fleet)
                     .id(Self.top)
+                if app.idledInFront {
+                    // The Mac's idle purge emptied the fleet (§13.13, C1.6): the list says why it is empty.
+                    Text(verbatim: Lines.hiddenWhileIdle)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.secondary)
+                        .accessibilityIdentifier("fleet-idle")
+                }
                 if let line = fleet?.line {
                     Text(verbatim: line)
                         .font(.footnote)
                 }
                 if let fleet, let sections {
                     if fleet.servesSessions {
-                        served(sections, in: fleet, order: order)
+                        served(sections, in: fleet)
                     } else {
                         heading(Lines.stewardsAndConductors, Self.conductorsHeading)
                         ForEach(sections.conductors, id: \.name) { conductor in
@@ -139,14 +151,20 @@ struct FleetView: View {
         .takesKeys(
             in: KeyContext(listFocused: true, itemFocused: false, textFieldActive: false, armed: false), front: isShown,
             active: isShown && holdsKeys, screen: KeyResponder(commands) { keyCommand($0, among: keyed, in: fleet) })
-        .onChange(of: order) { _, order in tell(order) }
+        .onChange(of: order) { tell() }
+        // A Fleet whose window may not show Positron text, covered, in the background or idle, is on nobody's screen,
+        // and tells no rows (§10.7); it tells them again once it may.
+        .onChange(of: app.showsPositronText(at: scenePhase), initial: true) { _, shows in
+            onScreen.rows.windowShowsText = shows
+            tell()
+        }
         .onAppear {
-            onScreen.shown = true
-            tell(order)
+            onScreen.rows.shown = true
+            tell()
         }
         .onDisappear {
-            onScreen.shown = false
-            tell(order)
+            onScreen.rows.shown = false
+            tell()
         }
     }
 
@@ -154,11 +172,11 @@ struct FleetView: View {
 
     /// The sections of a snapshot that serves the sessions (C3.7's sections), as `sections` has them.
     @ViewBuilder
-    private func served(_ sections: FleetSections, in fleet: FleetModel, order: [String]) -> some View {
+    private func served(_ sections: FleetSections, in fleet: FleetModel) -> some View {
         let snapshot = fleet.snapshot
         heading(Lines.needsYou(sections.needsYou.count), Self.needsYouHeading)
         ForEach(sections.needsYou) { session in
-            sessionRow(session, showsHost: true, in: fleet, order: order)
+            sessionRow(session, showsHost: true, in: fleet)
         }
         heading(Lines.stewardsAndConductors, Self.conductorsHeading)
         ForEach(sections.conductors, id: \.name) { conductor in
@@ -177,16 +195,16 @@ struct FleetView: View {
             // By status or by last activity (§11): one run with no heading, each row with its host, the stopped ones
             // among them.
             ForEach(run) { session in
-                sessionRow(session, showsHost: true, in: fleet, order: order)
+                sessionRow(session, showsHost: true, in: fleet)
             }
         } else {
             ForEach(sections.hosts, id: \.name) { section in
                 hostHeading(section)
                 ForEach(section.sessions) { session in
-                    sessionRow(session, showsHost: false, in: fleet, order: order)
+                    sessionRow(session, showsHost: false, in: fleet)
                 }
                 if !section.stopped.isEmpty {
-                    stoppedGroup(section, in: fleet, order: order)
+                    stoppedGroup(section, in: fleet)
                 }
             }
         }
@@ -230,8 +248,9 @@ struct FleetView: View {
 
     /// A session's row (`FleetRow`), with what the on-screen read last served of it, which opens the session's detail.
     /// The row is made again at each tick, by the clock then. The model hears of the row as it comes on screen and as
-    /// it goes.
-    private func sessionRow(_ session: FleetSession, showsHost: Bool, in fleet: FleetModel, order: [String]) -> some View {
+    /// it goes. A session whose row moves to another section is a row of its own there, which may come before the old
+    /// one goes: each is counted, so that the session stays told while one of them is on screen (`FleetRowsOnScreen`).
+    private func sessionRow(_ session: FleetSession, showsHost: Bool, in fleet: FleetModel) -> some View {
         AtEachTick(fleet: fleet) {
             if let clock = fleet.clock(now: app.now()) {
                 let row = FleetRow.make(
@@ -243,12 +262,12 @@ struct FleetView: View {
         .tag(FleetRowTarget.session(session.id))
         .id(RowPlace.session(session.id))
         .onAppear {
-            onScreen.ids.insert(session.id)
-            tell(order)
+            onScreen.rows.appeared(session.id)
+            tell()
         }
         .onDisappear {
-            onScreen.ids.remove(session.id)
-            tell(order)
+            onScreen.rows.disappeared(session.id)
+            tell()
         }
     }
 
@@ -295,7 +314,7 @@ struct FleetView: View {
 
     /// A host's stopped sessions (§10.1), closed at first, as the stream draws an unreachable host's items: its label,
     /// `Stopped {n} ›`, carries the identifier `fleet-stopped-{host}`.
-    private func stoppedGroup(_ section: FleetSections.HostSection, in fleet: FleetModel, order: [String]) -> some View {
+    private func stoppedGroup(_ section: FleetSections.HostSection, in fleet: FleetModel) -> some View {
         let host = section.name
         let open = Binding(
             get: { expanded.contains(host) },
@@ -308,7 +327,7 @@ struct FleetView: View {
             })
         return DisclosureGroup(isExpanded: open) {
             ForEach(section.stopped) { session in
-                sessionRow(session, showsHost: false, in: fleet, order: order)
+                sessionRow(session, showsHost: false, in: fleet)
             }
         } label: {
             // In a list, only the disclosure group's chevron opens it, so a tap on its label opens it too.
@@ -392,12 +411,13 @@ struct FleetView: View {
         Binding(get: { columns ? selected : nil }, set: { _ in })
     }
 
-    /// The Fleet's toolbar: on the iPad and the Mac the sort menu (`fleet-sort`), which shows the order chosen; then
+    /// The Fleet's toolbar: on the iPad and the Mac the sort menu (`fleet-sort`), which shows the order chosen, while
+    /// the fleet serves the sessions it sorts (`FleetSort.isOffered`); then
     /// `Open in New Window` (`fleet-new-window`) where the device has windows, and in the Fleet's own window Done
     /// (`fleet-window-done`) in its place, which closes that window.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if columns {
+        if FleetSort.isOffered(table: columns, servesSessions: app.fleet?.servesSessions == true) {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Picker(selection: $sort) {
@@ -515,10 +535,10 @@ struct FleetView: View {
 
     // MARK: The rows on screen (C3.7's on-screen read)
 
-    /// Tells the model the session rows on screen, in the list's order `order`; none while the screen itself is not
-    /// shown, as under a screen pushed over it.
-    private func tell(_ order: [String]) {
-        app.fleet?.rowsShown(onScreen.shown ? order.filter(onScreen.ids.contains) : [], by: viewID)
+    /// Tells the model the session rows on screen, in the table's order as last drawn; none while the screen itself is
+    /// not shown, as under a screen pushed over it, or its window may not show Positron text (`FleetRowsOnScreen.told`).
+    private func tell() {
+        app.fleet?.rowsShown(onScreen.rows.told, by: viewID)
     }
 }
 
@@ -585,10 +605,9 @@ private struct PartAsked: Equatable {
     let drawn: Bool
 }
 
-/// Which of the Fleet's session rows are on screen, and whether the Fleet's screen itself is shown. No row draws from it,
-/// so that a row coming on or off screen redraws nothing.
+/// Which of the Fleet's session rows are on screen, in what order, and whether the Fleet's screen itself is shown, as
+/// Core keeps them (`FleetRowsOnScreen`). No row draws from it, so that a row coming on or off screen redraws nothing.
 @MainActor
 private final class RowsOnScreen {
-    var ids: Set<String> = []
-    var shown = false
+    var rows = FleetRowsOnScreen()
 }
