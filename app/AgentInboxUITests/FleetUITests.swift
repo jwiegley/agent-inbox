@@ -10,22 +10,44 @@ final class FleetUITests: XCTestCase {
     override func setUp() {
         app = MainActor.assumeIsolated { XCUIApplication() }
     }
+    /// Launches on `fixture` and opens the Fleet. A fleet that serves its sessions, a `fleet-` fixture's, is waited for
+    /// until its first row reads what its session said or does: the on-screen read brings those lines a moment after
+    /// the rows, and they make every row of the first screen taller and move every row under them, on an iPad nearly
+    /// the whole Fleet, so that a row tapped before they came is tapped where it no longer stands.
     private func launch(_ fixture: String = "fleet-basic", extra: [String] = []) {
         app.launchArguments = ["-AIFixture", fixture, "-AIFixtureNow", "2026-11-07T22:20:05.000Z"] + extra
         app.launch()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         app.openFleet()
+        guard fixture.hasPrefix("fleet-") else { return }
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'fleet-session-'"))
+        let read = expectation(
+            for: NSPredicate(format: "label CONTAINS '. said ' OR label CONTAINS '. doing: '"), evaluatedWith: rows.firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [read], timeout: 60), .completed, "the first row's line")
     }
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     /// Scrolls the Fleet up until `e` is in the list: a `List` draws its rows as they come on screen.
     private func reach(_ e: XCUIElement) { for _ in 0..<6 where !e.exists { app.swipeUp() } }
+    /// Scrolls the Fleet up a quarter of the screen.
+    private func dragUpAQuarter() {
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+    }
     /// Scrolls the Fleet up a quarter of the screen at a time until `e` is in the list, so that what stands just above
     /// it is still drawn when it comes: a whole swipe may take a heading out of the list before the next one is in it.
-    private func reachSlowly(_ e: XCUIElement) {
-        for _ in 0..<20 where !e.exists {
-            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
-            from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
-        }
+    private func reachSlowly(_ e: XCUIElement) { for _ in 0..<20 where !e.exists { dragUpAQuarter() } }
+    /// Reaches `e`, scrolls the Fleet up until the whole of it is in sight, and taps it. The list holds a row, so that
+    /// `reach` stops, while only the row's top edge stands at the foot of the screen, as the last rows do on an iPad,
+    /// whose screen shows nearly the whole Fleet; XCTest taps the centre of what is in sight of an element, there
+    /// within the 20 pt at the screen's foot that the Home indicator keeps, where the iPad Simulator gave the row no
+    /// tap: one 22 pt over the screen's edge opened it, and none of four under that.
+    private func reachAndTap(_ e: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        reach(e)
+        var drags = 0
+        while e.exists, e.frame.maxY > app.frame.maxY, drags < 8 { dragUpAQuarter(); drags += 1 }
+        let whole = e.exists && e.frame.maxY <= app.frame.maxY
+        XCTAssertTrue(whole, "the row is not whole in sight", file: file, line: line)
+        e.tap()
     }
     private func launchOnTheStream(_ fixture: String) {
         app.launchArguments = ["-AIFixture", fixture, "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
@@ -126,12 +148,12 @@ final class FleetUITests: XCTestCase {
     /// every word w-working is the second, with its doing line from its row, and w-ops the first.
     func testNoLastResponseIsSaidOnlyOfASessionThatWasRead() {
         launch("fleet-words")
-        let working = element("fleet-session-e0000006-1794100000"); reach(working); working.tap()
+        reachAndTap(element("fleet-session-e0000006-1794100000"))
         XCTAssertTrue(app.staticTexts["session-doing"].waitForExistence(timeout: 60))   // its detail has been read
         XCTAssertEqual(app.staticTexts["session-doing"].label, "agent: review the migration")
         XCTAssertFalse(app.staticTexts["No last response"].exists)
         app.backOnTheStack()
-        let ops = element("fleet-session-e0000008-1794100000"); reach(ops); ops.tap()
+        reachAndTap(element("fleet-session-e0000008-1794100000"))
         XCTAssertTrue(app.staticTexts["No last response"].waitForExistence(timeout: 60))
     }
 
@@ -139,7 +161,7 @@ final class FleetUITests: XCTestCase {
     /// which its row below the first screen is never asked for here, shows on its detail.
     func testThreeTapsReachAChatWithASession() {
         launch()
-        reach(element(Self.andoria)); element(Self.andoria).tap()
+        reachAndTap(element(Self.andoria))
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["session-doing"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-doing"].label, "workflow ledger-check 3/5 · 6m12s")
@@ -153,7 +175,7 @@ final class FleetUITests: XCTestCase {
         launch()
         reach(element(Self.positron))
         XCTAssertTrue(element(Self.positron).label.contains("positron-eval-harness"))
-        element(Self.positron).tap()
+        reachAndTap(element(Self.positron))
         XCTAssertTrue(app.navigationBars["Positron item"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-title"].label, "positron-eval-harness")
         XCTAssertFalse(app.navigationBars["positron-eval-harness"].exists)
@@ -165,11 +187,11 @@ final class FleetUITests: XCTestCase {
     /// §10.5: a topic's screen, and its steward one tap on; a topic that no steward keeps says `No steward`.
     func testATopicShowsItsPurposeSubscribersAndSteward() {
         launch()
-        reach(element("fleet-topic-fleet")); element("fleet-topic-fleet").tap()
+        reachAndTap(element("fleet-topic-fleet"))
         XCTAssertTrue(app.navigationBars["+fleet"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["Fleet-wide notices; every host reads them"].exists && app.staticTexts["No steward"].exists)
         app.backOnTheStack()
-        reach(element("fleet-topic-nix-config")); element("fleet-topic-nix-config").tap()
+        reachAndTap(element("fleet-topic-nix-config"))
         XCTAssertTrue(app.navigationBars["+nix-config"].waitForExistence(timeout: 60))
         for text in ["Purpose", "nix-config changes, pins and host rollouts", "Subscribers listed", "ares-1", "nix-1"] {
             XCTAssertTrue(app.staticTexts[text].exists, text)
@@ -207,7 +229,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertEqual(stopped.label, "Stopped 2 ›")
         XCTAssertGreaterThanOrEqual(stopped.frame.height, 44)
         XCTAssertFalse(element("fleet-session-e000000a-1794100000").exists)
-        stopped.tap()
+        reachAndTap(stopped)
         let queued = element("fleet-session-e000000b-1794100000"); reach(queued)
         XCTAssertTrue(queued.label.hasPrefix("Stopped, w-queued, on hera, queued; starts when its group has room"))
         reach(element("fleet-session-e000000c-1794100000"))
@@ -272,7 +294,7 @@ final class FleetUITests: XCTestCase {
     /// session's (`FleetRowTarget.of`, whose choice Core holds; this is its binding to the rows).
     func testAStewardsRowOpensItsDetailAndTheDirectorsItsSessions() {
         launch()
-        let steward = element("conductor-nix-steward"); reach(steward); steward.tap()
+        reachAndTap(element("conductor-nix-steward"))
         XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["nix-steward"].exists && app.buttons["steward-chat"].exists)
         app.backOnTheStack()
@@ -289,7 +311,7 @@ final class FleetUITests: XCTestCase {
     /// (`FleetDetailUITests.testAnItemsHeaderOpensItsSessionsDetail`).
     func testAnUnreachableSessionsDetailIsGreyAndSaysAsOfWhen() {
         launch()
-        reach(element(Self.clio)); element(Self.clio).tap()
+        reachAndTap(element(Self.clio))
         XCTAssertTrue(app.staticTexts["session-word"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-title"].label, "pi-translate")
         XCTAssertEqual(app.staticTexts["session-word"].label, "Unreachable")
@@ -337,13 +359,13 @@ final class FleetUITests: XCTestCase {
     /// sent, its marks with it, where Markdown would have drawn `13:58` bold and without its asterisks.
     func testACutLastResponseSaysSoAndAPlainOneShowsAsSent() {
         launch("fleet-words")
-        let error = element("fleet-session-e0000002-1794100000"); reach(error); error.tap()
+        reachAndTap(element("fleet-session-e0000002-1794100000"))
         XCTAssertTrue(app.staticTexts["Last response 14:17"].waitForExistence(timeout: 60))
         let cut = app.staticTexts["Last response cut at 64 KB"]
         for _ in 0..<4 where !cut.exists { app.swipeTheDetail(up: true) }
         XCTAssertTrue(cut.exists)
         app.backOnTheStack()
-        let limited = element("fleet-session-e0000003-1794100000"); reach(limited); limited.tap()
+        reachAndTap(element("fleet-session-e0000003-1794100000"))
         XCTAssertTrue(app.staticTexts["Last response 14:16"].waitForExistence(timeout: 60))
         XCTAssertTrue(text("Usage limit reached at **13:58**; it resets at 16:00.").waitForExistence(timeout: 60))
         XCTAssertFalse(cut.exists)
@@ -372,7 +394,7 @@ final class FleetUITests: XCTestCase {
     /// `No DIGEST.md` for a steward that has none. The fixture's steward serves the three in turn.
     func testAStewardWithNoSessionShowsEachEndOfAnAskForItsDigest() {
         launch("fleet-words")
-        let row = element("conductor-quiet-steward"); reach(row); row.tap()
+        reachAndTap(element("conductor-quiet-steward"))
         XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["quiet-steward"].exists)
         let status = app.descendants(matching: .any).matching(identifier: "steward-status").firstMatch
@@ -397,7 +419,7 @@ final class FleetUITests: XCTestCase {
     /// session to chat with.
     func testChatOnAStewardWithNoSessionSaysWhy() {
         launch("fleet-words")
-        let row = element("conductor-quiet-steward"); reach(row); row.tap()
+        reachAndTap(element("conductor-quiet-steward"))
         XCTAssertTrue(app.buttons["steward-chat"].waitForExistence(timeout: 60))
         app.buttons["steward-chat"].tap()
         XCTAssertTrue(app.staticTexts["Chat with this session in the pane for now."].waitForExistence(timeout: 60))
