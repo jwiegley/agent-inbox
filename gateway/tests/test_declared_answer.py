@@ -8,10 +8,12 @@ the session's reply joining its chat only where the store holds one; and an answ
 way, not held."""
 import asyncio
 import json
+import sqlite3
 import uuid
 
 import pytest
 
+from agent_inbox.api import ha, writes
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
@@ -35,11 +37,12 @@ from tests.test_declared_accept import no_judging_failed  # noqa: F401  (autouse
 from tests.test_declared_chat import CHAT
 from tests.test_declared_leave import GONE, READS, johns_message_sent, stood
 from tests.test_declared_leave import no_evidence_failed  # noqa: F401  (autouse here too: no evidence of this file fails)
-from tests.test_ha_dispatch import press, tapped             # a card's button, and its tap awaited to its task's end
+from tests.test_ha_dispatch import never_begun, press, tapped   # a card's button, its tap awaited to its task's end, and an answer accepted with no task
 from tests.test_steward_answers import cut_off               # an executor at work cancelled, as a shutdown would
 
 # The tests whose executor is made to fail, each with the events that say so (`tests.test_declared_accept`'s guard).
-FAILED = {"test_an_answer_from_a_notification_whose_executor_fails_is_settled_at_once": ["ha.dispatch_failed"]}
+FAILED = {"test_an_answer_from_a_notification_whose_executor_fails_is_settled_at_once": ["ha.dispatch_failed"],
+          "test_an_answer_from_a_notification_whose_first_write_fails_leaves_its_item_open_at_once": ["ha.dispatch_failed"]}
 
 IDENTITY = {"session": ARES, "tool": "claude"}
 SENT = {"success": True, "tagged": False, "submitted": True}
@@ -550,6 +553,52 @@ def test_an_answer_from_a_notification_whose_executor_fails_is_settled_at_once(t
     assert sends(ctx) == [] and (receipt(ctx)["state"], receipt(ctx)["code"], receipt(ctx)["text"]) == ("refused", "not_sent", "Not sent")
     assert (after["state"], after["stream"], after["reason"], verdict_of(ctx, made["id"])["ended_at"]) == ("open", "blocking", None, None)
     assert tuple(ctx.db.execute("SELECT state, baseline FROM conductor_sends").fetchone()) == ("refused", None)
+
+# The fix wave's slice B, concern 4, as ruled: an answer from a notification that was accepted and never handed to its
+# executor is `Not sent` (C7.7), and its `ask:` item goes back `open`, as C8.12's table has an answer that typed
+# nothing; a card stays `refused` in its run (tests/test_ha_dispatch.py).
+
+@pytest.mark.parametrize("by", ["look", "start"])
+@pytest.mark.parametrize("returned", [False, True])
+def test_an_answer_from_a_notification_never_handed_to_its_executor_leaves_its_item_open_again(tmp_path, by, returned):
+    ctx, posts = ha_ctx(tmp_path / "state")
+    made, item = accept_poll(ctx, tmp_path)
+    ha_due(ctx)
+    with txn(ctx.db):                                            # back once already after Mark read, or not: kept either way
+        put_item(ctx.db, {**item, "marks": {**item["marks"], "returned": returned}}, ctx.clock.now(), ctx.tag_key)
+    ctx.answer_id = never_begun(ctx, item)                       # accepted, the item `sending`, and no task ever began
+    if by == "look":
+        assert run(ha.settle_left(ctx)) == 1 and run(ha.settle_left(ctx)) == 0
+    else:
+        assert run(startup(ctx))["sends_settled"] == 1
+    after = now_item(ctx, item)
+    assert (after["state"], after["stream"], after["reason"], after["marks"]["returned"]) == ("open", "blocking", None, returned)
+    assert (receipt(ctx)["state"], receipt(ctx)["code"], receipt(ctx)["text"]) == ("refused", "not_sent", "Not sent")
+    assert after["answer"]["receipt"] == receipt(ctx) and verdict_of(ctx, made["id"])["ended_at"] is None   # the question stands
+    assert sends(ctx) == [] and ctx.db.execute("SELECT COUNT(*) FROM conductor_sends").fetchone()[0] == 0  # nothing was typed
+    ctx.device = ctx.cfg.ha.iphone                               # and it takes an answer as any open item does
+    status, _ = answer(ctx, after, "A")
+    assert (status, sends(ctx), now_item(ctx, item)["state"]) == (202, [(SEND_ARGV, "Push now")], "answered")
+
+def test_an_answer_from_a_notification_whose_first_write_fails_leaves_its_item_open_at_once(tmp_path, monkeypatch):
+    ctx, posts = ha_ctx(tmp_path / "state")
+    made, item = accept_poll(ctx, tmp_path)
+    ha_due(ctx)
+    body, sending = posts[-1], writes._sending_receipt
+
+    def locked(write, now, tz):                                  # the task's first transaction fails: no executor is called
+        monkeypatch.setattr(writes, "_sending_receipt", sending)
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(writes, "_sending_receipt", locked)
+
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await tapped(ctx, c, press(body, "B"))
+    ctx.answer_id = run(go())
+    after = now_item(ctx, item)                                  # with no look, and no tick of the engine
+    assert (after["state"], after["stream"], after["reason"]) == ("open", "blocking", None)
+    assert (receipt(ctx)["state"], receipt(ctx)["code"], after["answer"]["receipt"]) == ("refused", "not_sent", receipt(ctx))
+    assert sends(ctx) == [] and verdict_of(ctx, made["id"])["ended_at"] is None and ctx.ha_unsettled == {}
 
 def test_the_audit_records_it_as_any_answer_and_holds_no_label(tmp_path):
     ctx, made, item = declared_poll(tmp_path)

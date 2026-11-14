@@ -87,7 +87,7 @@ from agent_inbox.context import Context
 from agent_inbox.executors import conductor, declared, router
 from agent_inbox.executors.discussion import SENDING_LINE, delivery, ha_event, turn_key
 from agent_inbox.ids import TAG, new_uuid
-from agent_inbox.lifecycle import close, stream_of
+from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.notify import nonces
@@ -545,10 +545,12 @@ def _refuse_unsent(ctx: Context, item_id: str, answer_id: str, now: float) -> bo
     never handed to an executor, its row of `answers` still `accepted`, refused `Not sent`, C11.2's receipt of an
     answer that nothing was sent for. On an item still `sending` with it, the receipt goes on the row and on the
     item, and the item is `refused`, back in its run, where it takes an answer again (the coordinator's ruling on the
-    notifier's Task 11b). On an item that left `sending` meanwhile, closed on its own evidence, it is given the
-    receipt as its task would have given it (`_not_sent`), and the item stays as it is. Nothing was typed, so the
-    line that its outcome sends under the tag is true (C7.9). Logged as `ha.unsent`. An answer whose row has moved
-    on is left as it is."""
+    notifier's Task 11b); a declared poll's, an `ask:` item, goes back `open` with no reason and its
+    `marks.returned` as it was, its declaration standing, as C8.12's table has an answer for which nothing was
+    typed and as its own executor leaves one (`executors.declared._moved`). On an item that left `sending`
+    meanwhile, closed on its own evidence, it is given the receipt as its task would have given it (`_not_sent`),
+    and the item stays as it is. Nothing was typed, so the line that its outcome sends under the tag is true
+    (C7.9). Logged as `ha.unsent`. An answer whose row has moved on is left as it is."""
     db = ctx.db
     with txn(db):
         row = db.execute("SELECT state FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'answer'",
@@ -558,7 +560,10 @@ def _refuse_unsent(ctx: Context, item_id: str, answer_id: str, now: float) -> bo
         item = get_item(db, item_id)
         if item is not None and item["state"] == "sending" and holds_answer(item, HA_DEVICE, answer_id):
             receipt = line_receipt("refused", "not_sent", now, ctx.cfg.tz)
-            out = close(item, "refused", "refused", now, ctx.cfg.tz)  # `refused` keeps its escapes: no reach is read
+            if item_id.startswith("ask:"):
+                out = reopen(item, returned=item["marks"]["returned"])
+            else:
+                out = close(item, "refused", "refused", now, ctx.cfg.tz)  # `refused` keeps its escapes: no reach is read
             put_item(db, with_receipt(out, HA_DEVICE, answer_id, receipt), now, ctx.tag_key)
             record_receipt(db, HA_DEVICE, answer_id, receipt)
         else:
