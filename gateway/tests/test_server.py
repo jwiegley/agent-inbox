@@ -1423,3 +1423,104 @@ def test_the_startup_takes_up_the_notifiers_queue_last_and_goes_on_when_that_fai
     assert set(run(startup(ctx))) == {"holds_dropped", "sends_settled", "pending_expired"}
     assert [line["error"] for line in logged(tmp_path, "startup.notifier_failed")] == ["operationalerror"]
     assert len(logged(tmp_path, "server.recovered")) == 2                   # the second start went on to its end too
+
+
+# The fix wave of the notifier's whole-branch review, F3 with F8: with gateway.toml's keys taken out there is no
+# Notifier and no step, so the start does once what the off step's upkeep would have done in time (rulings-2c.md, 13).
+
+from agent_inbox.clock import FakeClock
+from agent_inbox.health import Notices
+from agent_inbox.notify.webhook import NotAccepted
+from tests.helpers import ha_due, ha_step
+
+
+async def not_accepted(body):
+    raise NotAccepted("connect")
+
+
+def left_failing(tmp_path):
+    """A store as a run leaves it whose notifier was on while Home Assistant failed: on `ha_ctx`, one poll's card
+    unaccepted through 120 s, so that the outage and `ha-down` are open and the item's summary waits in the queue;
+    an `ha-refused` and an `ha-limit` episode open; and a failed-notify report just taken. The context."""
+    ctx, posts = ha_ctx(tmp_path)
+    ctx.notifier.sender.post = not_accepted
+    poll(ctx)
+    ha_due(ctx)
+    for dt in (5, 10, 20, 40, 45):
+        ha_step(ctx, dt)
+    ctx.notifier.refused("secret", ctx.clock.now())
+    ctx.notifier.limited(ctx.clock.now())
+    ctx.notifier.sender.note_failed_report(ctx.clock.now())
+    ha_step(ctx)
+    assert Notices(ctx).open_checks() >= {"ha-down", "ha-refused", "ha-limit"} and ctx.notifier.sender.outage()
+    assert [row["what"] for row in ctx.notifier.sender.queued()] == ["summary"]
+    return ctx
+
+
+def kept(db, *keys):
+    return {key: meta_get(db, key) for key in keys}
+
+
+def test_a_start_without_the_keys_ends_what_the_notifier_left_open(tmp_path):
+    ctx = left_failing(tmp_path)
+    cfg, stopped = ctx.cfg, ctx.clock.now()
+    (cfg.state_dir / "tag.key").write_bytes(ctx.tag_key)                    # the development gateway's key file
+    ctx.db.close()
+    bare = server.build_context(dataclasses.replace(cfg, ha=None), FakeClock(stopped + 30))   # the keys taken out
+    try:
+        assert bare.notifier is None and "notifier" not in loop_names(bare)
+        assert meta_get(bare.db, "ha_on_since") is None and Notices(bare).open_checks() >= {"ha-down"}
+        server._start_notifier(bare, bare.clock.now())                      # the last act of the startup
+        down = get_item(bare.db, "pipe:ha-down:1")                          # though its report is 30 s old
+        assert (down["state"], down["reason"]["text"]) == ("cleared", "Running again 14:23")
+        assert Notices(bare).open_checks() & {"ha-down", "ha-refused", "ha-limit"} == set()
+        for settled in ("pipe:ha-refused:1", "pipe:ha-limit:1"):            # settled, not cleared: John reads them
+            assert get_item(bare.db, settled)["stream"] is not None
+        assert kept(bare.db, "ha_outage", "ha_down", "ha_refused", "ha_limited", "ha_on_since") == {
+            "ha_outage": None, "ha_down": None, "ha_refused": None, "ha_limited": None, "ha_on_since": None}
+        assert bare.db.execute("SELECT COUNT(*) FROM ha_queue").fetchone()[0] == 0
+        assert [(r["what"], r["result"]) for r in records(bare, "ha-notify")] == [("item", "dropped"),
+                                                                                 ("summary", "dropped")]
+        assert get_item(bare.db, "pipe:ha-unsent:1") is None
+        before = bare.db.total_changes
+        server._start_notifier(bare, bare.clock.now() + 60)                 # and a second such start writes nothing
+        assert bare.db.total_changes == before
+    finally:
+        bare.db.close()
+    (cfg.state_dir / "ha-webhook-url").write_text("http://127.0.0.1:7445/api/webhook/" + "d" * 32 + "\n")
+    again = server.build_context(cfg, FakeClock(stopped + 3 * 86400))       # the keys put back, three days on
+    try:
+        posts = []
+
+        async def accept(body):
+            posts.append(json.loads(body))
+
+        again.notifier.sender.post = accept
+        server._start_notifier(again, again.clock.now())
+        run(again.notifier.step())
+        assert again.notifier.health(again.clock.now()) == {"state": "ok", "since": None, "sent_today": 0,
+                                                            "limit": 500, "mode": "normal"}
+        assert not again.notifier.sender.outage() and again.notifier.sender.outage_ended_at() is None
+        assert posts == [] and get_item(again.db, "pipe:ha-unsent:1") is None and get_item(again.db, "pipe:ha-down:2") is None
+    finally:
+        again.db.close()
+
+
+def test_the_startup_settles_the_notifiers_leavings_where_there_is_no_notifier_and_goes_on_when_that_fails(tmp_path,
+                                                                                                         monkeypatch):
+    ctx = left_failing(tmp_path)
+    setup_logging(tmp_path / "gateway.log")
+    ctx.cfg, ctx.notifier = dataclasses.replace(ctx.cfg, ha=None), None     # as build_context makes it without the keys
+
+    def fails(ctx, now):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(server, "settle_unconfigured", fails)
+        assert set(run(startup(ctx))) == {"holds_dropped", "sends_settled", "pending_expired"}
+    assert [line["error"] for line in logged(tmp_path, "startup.notifier_failed")] == ["operationalerror"]
+    assert Notices(ctx).open_checks() >= {"ha-down", "ha-refused", "ha-limit"}
+    run(startup(ctx))
+    assert Notices(ctx).open_checks() & {"ha-down", "ha-refused", "ha-limit"} == set()
+    assert ctx.db.execute("SELECT COUNT(*) FROM ha_queue").fetchone()[0] == 0
+    assert len(logged(tmp_path, "startup.notifier_failed")) == 1

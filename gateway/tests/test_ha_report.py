@@ -231,16 +231,9 @@ def test_revoking_the_iphone_ends_an_open_ha_down(tmp_path):
     assert get_item(ctx.db, "pipe:ha-down:1")["state"] == "cleared" and not episode(ctx, "ha-down")
     assert not sender.outage() and sender.down_since(ctx.clock.now()) is None and posts == []
 
-    # and with the configuration gone the notifier is off as well, whatever its queue still holds
-    ctx, posts = down(tmp_path / "unconfigured")
-    sender = ctx.notifier.sender
-    ctx.cfg = replace(ctx.cfg, ha=None)
-    ha_step(ctx)
-    assert get_item(ctx.db, "pipe:ha-down:1")["state"] == "cleared" and len(sender.queued()) == 1
-    assert not sender.outage() and sender.down_since(ctx.clock.now()) is None
-    assert ctx.notifier.health(ctx.clock.now()) == NOTIFIER_OFF
-    ha_step(ctx, 600)
-    assert get_item(ctx.db, "pipe:ha-down:2") is None and posts == []       # and nothing opens it again while off
+    # With the configuration gone there is no Notifier to step, so that case is the startup's, and is shown through
+    # `server.build_context` in tests/test_server.py (`test_a_start_without_the_keys_ends_what_the_notifier_left_open`;
+    # F3 and F8 of the whole-branch review): a Notifier stepping with no configuration is a state production never has.
 
 
 def lines(caplog, event):

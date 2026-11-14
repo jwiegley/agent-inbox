@@ -27,8 +27,9 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
 4. Then the pending devices and rekeys past their 10 minutes go (`pairing.expire_pending`), the log is compacted and
    the store pruned, the audit chain is verified, outside any transaction, a break logged as `audit.broken` with its
    seq and refusing nothing, and the router copy's files and stores are checked against it.
-5. Last, the notifier, where there is one, takes up the queue that the stop left (`Notifier.at_start`, C7.9); a
-   failure there is logged as `startup.notifier_failed`, and the start goes on.
+5. Last, the notifier, where there is one, takes up the queue that the stop left (`Notifier.at_start`, C7.9); and
+   where there is none, what one left open is ended (`notifier.settle_unconfigured`). A failure there is logged as
+   `startup.notifier_failed`, and the start goes on.
 Each settle of steps 2 and 3 is its owner's own, written as the owner writes its outcome, with the audit record of what
 the stop cut off in the same transaction (§12.9): `router-call` and `discussion-call` with the reason `cut_off`, made
 only for a call in flight at the stop, its `calling` record with no outcome after it (`audit.last_call`; an answer or
@@ -83,7 +84,7 @@ from agent_inbox.launch import data_dir
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.notify import policy
-from agent_inbox.notify.notifier import Notifier
+from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.pairing import expire_pending, roster
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import find_turn
@@ -176,7 +177,8 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     notifier, where gateway.toml holds its configuration (C7.6): the webhook's address is read once
     (`config.load_webhook`), beside the tag key and before the store is opened, so that an address that is refused
     stops the start with no connection open. With no configuration there is no notifier, and the store forgets that
-    one was ever on, so that a later start with the keys turns it on afresh (C7.8). Nothing is run: the context's
+    one was ever on, so that a later start with the keys turns it on afresh (C7.8); what else a notifier left in the
+    store is the startup's to end (`_start_notifier`). Nothing is run: the context's
     subprocesses begin with the loops (`serve`). `clock` is the wall clock unless given. `tls` is the TLS identity of a
     caller that has made the state directory and the identity itself, as `serve` does, once each a start (the
     coordinator's ruling on Task 38, in 40c): neither is made again here."""
@@ -457,12 +459,17 @@ def _verify_audit(ctx: Context) -> None:
 
 def _start_notifier(ctx: Context, now: float) -> None:
     """The notifier, where there is one, takes up the queue that the stop left (`Notifier.at_start`, C7.9): each row
-    falls due, and rows other than clears raise `ha-unsent`. A failure is logged as `startup.notifier_failed`, and the
-    gateway serves all the same: the notifier's steps go on from the queue as it stands."""
-    if ctx.notifier is None:
-        return
+    falls due, and rows other than clears raise `ha-unsent`, where the notifier is on as the last run left it. Where
+    there is none, gateway.toml holding no configuration for it, no step will ever run, so what a notifier left open
+    is ended here, once: Home Assistant's outage forgotten and `ha-down` cleared, an open `ha-refused` and `ha-limit`
+    settled, the queue dropped (`notifier.settle_unconfigured`; rulings-2c.md, 13). A failure of either is logged as
+    `startup.notifier_failed`, and the gateway serves all the same: the notifier's steps go on from the queue as it
+    stands, and a start without the keys tries again at the next."""
     try:
-        ctx.notifier.at_start(now)
+        if ctx.notifier is None:
+            settle_unconfigured(ctx, now)
+        else:
+            ctx.notifier.at_start(now)
     except Exception as error:
         log_event("startup.notifier_failed", error=type(error).__name__.lower())
 

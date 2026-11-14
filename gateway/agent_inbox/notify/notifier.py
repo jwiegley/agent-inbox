@@ -41,7 +41,8 @@ from agent_inbox.model import summary_tag
 from agent_inbox.notify import nonces, policy, webhook
 from agent_inbox.notify.compose import (compose_clear, compose_item, compose_replacement, line_or_not_sent,
                                         replacement_text)
-from agent_inbox.notify.sender import LIMIT, OUTAGE_KEY, RETRY_S, RETRY_THEN_S, Composed, Sender, _utc_day
+from agent_inbox.notify.sender import (DOWN_KEY, LIMIT, OUTAGE_KEY, RETRY_S, RETRY_THEN_S, Composed, Sender,
+                                       _utc_day)
 from agent_inbox.pairing import roster
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import meta_get, meta_set, txn
@@ -369,6 +370,38 @@ class Notifier:
         else:
             text = self.ctx.holds.resolved_line(args.get("winner"), item["id"])
         return line_or_not_sent(item, text)
+
+
+def settle_unconfigured(ctx: Context, now: float) -> None:
+    """What a start does where gateway.toml holds no configuration for the notifier (C7.6; rulings-2c.md, 13; F3 and
+    F8 of the whole-branch review). There is then no Notifier and no step, so nothing would ever do what the off
+    step's upkeep does in time; and with no configuration `/v1/ha/*` answers 404, so nothing new can arise. So it is
+    done here, once and whatever the times, in one transaction:
+
+    - what the sender kept of Home Assistant's outage and of `ha-down` is forgotten (`meta.ha_outage`,
+      `meta.ha_down`), a failed report still inside its 600 s with it, and an open `ha-down` notice is cleared,
+      `Running again`: nothing is down while nothing is sent, and a later start with the keys finds no outage open;
+    - an open `ha-refused` and an open `ha-limit` episode are settled, each notice left in the stream for John to
+      read with the word or the number it had (`Notices.settle`), and their keys forgotten;
+    - and what the queue holds is dropped unposted, each row a `dropped` record, the nonces of a first card among
+      them voided (`policy.drop_unposted`): nothing wanted before the keys went is posted when they return.
+
+    `ha-unsent` is left as it is: John reads it. Nothing is written where nothing of this is kept, as at every later
+    such start."""
+    db, notices = ctx.db, Notices(ctx)
+    episodes = ((_REFUSED, REFUSED_KEY, "what", "word"), (_LIMIT, LIMITED_KEY, "n", "n"))
+    kept = [key for key in (OUTAGE_KEY, DOWN_KEY, REFUSED_KEY, LIMITED_KEY) if meta_get(db, key) is not None]
+    queued = db.execute("SELECT 1 FROM ha_queue LIMIT 1").fetchone() is not None
+    if not (kept or queued or notices.open_checks() & {"ha-down", _REFUSED, _LIMIT}):
+        return
+    with txn(db):
+        policy.drop_unposted(db, now)
+        notices.clear("ha-down", now)
+        for check, key, takes, holds in episodes:
+            episode = meta_get(db, key)
+            if episode is not None and check in notices.open_checks():
+                notices.settle(check, now, **{takes: json.loads(episode)[holds]})
+        db.executemany("DELETE FROM meta WHERE key = ?", [(key,) for key in kept])
 
 
 def _text_of(row: sqlite3.Row | None) -> object:
