@@ -268,7 +268,8 @@ public struct Conductor: Decodable, Hashable, Sendable {
     public var textVersion: Int?
     public var answersEnabled: Bool
     public var running: Bool
-    /// The chat that exists for it, `nil` when none. Opening one goes through `POST /v1/chats` (C3.4).
+    /// The id its chat has or would have, made from its `session_id` (C3.2), and no sign that a chat exists; `nil` for a
+    /// conductor with no session. Opening one goes through `POST /v1/chats` (C3.4), whatever this says.
     public var chatId: String?
     /// Whether the steward's own `CLAUDE.md` carries its version line (C8.5); `nil` for the director, for a steward whose
     /// files were not read, and from a gateway that does not serve it.
@@ -553,12 +554,14 @@ public struct StewardDetail: Decodable, Hashable, Sendable {
         case conductor, members, decisions, digest
     }
 
-    /// A member or a decision that does not read is left out, as the snapshot's rows are.
+    /// A member or a decision that does not read is left out, as the snapshot's rows are, and a digest out of its form
+    /// reads `nil`, as no digest (C3.7 "Values this build does not know"): the steward's members and decisions show
+    /// whatever a newer gateway makes of its digest.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         conductor = try c.decode(Conductor.self, forKey: .conductor)
         members = try c.decode([Lossy<StewardMember>].self, forKey: .members).compactMap(\.value)
         decisions = try c.decode([Lossy<StewardDecision>].self, forKey: .decisions).compactMap(\.value)
-        digest = try c.decodeIfPresent(StewardDigest.self, forKey: .digest)
+        digest = try? c.decodeIfPresent(StewardDigest.self, forKey: .digest)
     }
 }

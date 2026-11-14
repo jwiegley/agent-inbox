@@ -91,6 +91,78 @@ import AgentInboxFixtures
         #expect(steward.decisions.first?.by == .john && steward.decisions.first?.qId == "nix-4" && steward.decisions.first?.letter == "A")
     }
 
+    /// M28 of the whole-branch review: a digest out of its form reads as no digest and fails nothing else of the detail.
+    @Test func aDigestOutOfItsFormReadsAsNoDigest() throws {
+        func detail(digest: String) throws -> StewardDetail {
+            try decode(StewardDetail.self, #"{"conductor": {"name": "nix-steward", "role": "steward", "session_id": null, "title": null, "host": null, "topic": "nix-config", "text_version": 1, "text_ok": true, "answers_enabled": true, "running": false, "chat_id": null, "steward": null}, "members": [{"name": "nix-1", "host": "hera", "harness": "claude"}], "decisions": [{"decision": "D-7", "at": "2026-11-07T21:40:00.000Z", "q_id": "nix-4", "letter": "A", "option": "pin", "by": "john", "who": "John"}], "digest": \#(digest)}"#)
+        }
+        for odd in [#"{"text": "Digest", "at": null, "truncated": false}"#, #"{"body": "Digest"}"#, "7", #""Digest""#] {
+            let read = try detail(digest: odd)
+            #expect(read.digest == nil && read.members.map(\.name) == ["nix-1"] && read.decisions.map(\.decision) == ["D-7"], "\(odd)")
+        }
+        #expect(try detail(digest: #"{"text": "Digest", "at": "2026-11-07T22:00:00.000Z", "truncated": false}"#).digest?.text == "Digest")
+        #expect(try detail(digest: "null").digest == nil)
+    }
+
+    /// G-W5 of the gateway's review: a Conductor whose only session is archived arrives with `session_id` null and
+    /// `running` false, and with a `chat_id` of null, which is made from the session's id (G-W3). Its row reads `not
+    /// running` and has no word; a steward's still opens the steward's detail, and the director's opens nothing.
+    @Test func aConductorWhoseSessionIsArchivedReadsNotRunning() throws {
+        let f = try full
+        let clock = FleetClock(at: f.at, readAt: fleetT0, now: fleetT0)
+        for (role, name, topic) in [("director", "director", "null"), ("steward", "nix-steward", #""nix-config""#)] {
+            let c = try decode(Conductor.self, #"{"name": "\#(name)", "role": "\#(role)", "session_id": null, "title": "\#(name)", "host": "hera", "topic": \#(topic), "text_version": null, "text_ok": null, "answers_enabled": false, "running": false, "chat_id": null, "steward": null}"#)
+            #expect(c.sessionId == nil && !c.running && c.chatId == nil)
+            let row = ConductorRow.make(conductor: c, session: nil, host: nil, sources: f.sources, scannerLastPassAt: f.at, clock: clock,
+                                        older: false, timeZone: losAngeles)
+            #expect(row.line == "not running" && row.word == nil && row.reason == nil && row.sessionId == nil && !row.grey, "\(role)")
+            #expect(FleetRowTarget.of(c) == (role == "steward" ? .steward("nix-steward") : nil))
+        }
+    }
+
+    /// G-W7 of the gateway's review (C3.7 "Times the gateway does not keep"): a time the gateway cannot carry arrives as
+    /// null, in `last_activity_at`, `said_at`, `last_response.at`, a Topic's `last_post_at`, `status.last_post_at` and
+    /// `paused_since`, and its row is otherwise whole. A doing line comes cut by the gateway and is shown as it stands.
+    @Test func aTimeTheGatewayDoesNotKeepIsNullAndItsRowIsWhole() throws {
+        var json = String(decoding: Fixtures.data("fleet-full"), as: UTF8.self)
+        for (stamp, key) in [("2026-11-07T22:08:10.000Z", "last_activity_at"), ("2026-11-06T17:02:44.000Z", "last_post_at"),
+                             ("2026-11-07T22:00:12.000Z", "last_post_at")] {
+            let written = #""\#(key)": "\#(stamp)""#
+            #expect(json.contains(written), "\(key)")
+            json = json.replacingOccurrences(of: written, with: #""\#(key)": null"#)
+        }
+        let f = try decode(FleetResponse.self, json), whole = try full
+        #expect(f.sessions?.count == 6 && f.topics?.count == 2 && f.conductors.count == 2 && f.hosts == whole.hosts)
+        let clock = FleetClock(at: f.at, readAt: fleetT0, now: fleetT0)
+        // The session: no age, and everything else of its row.
+        let ares = try #require(f.sessions?[0]), was = try #require(whole.sessions?[0])
+        #expect(ares.lastActivityAt == nil && ares.sameContent(as: was) && ares.asOf == was.asOf)
+        let row = FleetRow.make(session: ares, host: f.hosts?[0], read: nil, readAt: nil, clock: clock, timeZone: losAngeles)
+        #expect(row.age == nil && row.word == "Needs you" && row.reason == "1 waiting on you" && !row.grey)
+        #expect(row.accessibilityLabel == "Needs you, ares-pipeline, on hera, 1 waiting on you")
+        // The topic, and the steward's STATUS: `last post none`.
+        let topic = try #require(f.topics?[0])
+        #expect(topic.lastPostAt == nil && topic.posts7d == 3)
+        #expect(TopicRow.make(topic: topic, sources: f.sources, clock: clock, timeZone: losAngeles).line == "3 posts in 7 days · last post none · 0 members")
+        let steward = f.conductors[1]
+        #expect(steward.steward?.status?.lastPostAt == nil && steward.steward?.status?.tick == 15 && steward.steward?.pausedSince == nil)
+        #expect(ConductorRow.make(conductor: steward, session: f.sessions?[3], host: f.hosts?[0], sources: f.sources, scannerLastPassAt: nil,
+                                  clock: clock, older: false, timeZone: losAngeles).line == "tick 15 · open 6 · active 2 · last post none")
+        // The on-screen read and the detail: a said line with no time, and a last response with none.
+        let cut = String(repeating: "x", count: 199) + "…"
+        let read = try decode(SessionsRead.self, #"{"sessions": [{"id": "0a1b2c3d-1794000000", "said": "Done.", "said_at": null, "doing": null, "as_of": "2026-11-07T22:20:05.000Z"}, {"id": "7f6e5d4c-1794002400", "said": null, "said_at": null, "doing": "\#(cut)", "as_of": null}], "at": "2026-11-07T22:20:05.000Z"}"#)
+        #expect(read.sessions.count == 2 && read.sessions[0].saidAt == nil)
+        #expect(FleetRow.make(session: ares, host: f.hosts?[0], read: read.sessions[0], readAt: read.at, clock: clock, timeZone: losAngeles).last == #"said "Done.""#)
+        let doing = FleetRow.make(session: try #require(f.sessions?[4]), host: f.hosts?[1], read: read.sessions[1], readAt: read.at, clock: clock, timeZone: losAngeles)
+        #expect(doing.last == "doing: " + cut && doing.last?.count == 207)
+        let detail = try decode(SessionDetail.self, #"{"session": {"id": "0a1b2c3d-1794000000", "host": "hera", "title": "ares-pipeline", "tool": "claude", "group": "my-sessions", "positron": false, "role": null, "conductor": null, "status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"}, "as_of": "2026-11-07T22:20:01.000Z", "last_activity_at": null, "open_items": ["qna:2b3b5c56de32"], "chat_id": null}, "said": "Done.", "said_at": null, "doing": null, "last_response": {"text": "Done.", "format": "markdown", "at": null, "truncated": false}, "as_of": "2026-11-07T22:20:05.000Z", "at": "2026-11-07T22:20:05.000Z"}"#)
+        #expect(detail.session.lastActivityAt == nil && detail.saidAt == nil && detail.lastResponse?.at == nil && detail.lastResponse?.text == "Done.")
+        #expect(Lines.lastResponse(at: nil) == "Last response")
+        // A steward paused since a time the gateway does not keep: the key is null, the fields whole.
+        let fields = try decode(StewardFields.self, #"{"status": null, "stale": false, "paused_since": null, "open_questions": ["stq:nix-steward:nix-4"], "purpose": null}"#)
+        #expect(fields.pausedSince == nil && fields.openQuestions == ["stq:nix-steward:nix-4"])
+    }
+
     @Test func theThreeReadsKeepTheirShape() {
         let rows = Endpoint.sessions(ids: ["0a1b2c3d-1794000000", "7f6e5d4c-1794002400"])
         #expect(rows.method == "GET" && rows.path == "/v1/sessions" && rows.idempotent && rows.journal == nil)
