@@ -59,6 +59,7 @@ _UNJOINED_TOOLS = ("pi", "codex")  # whose cards rest on the router's own parse 
 # A tool_use_id as `thread_transcript.py` reads one: Claude's `toolu_`, then the characters of the reader's TOKEN,
 # `[A-Za-z0-9_.-]`, 160 in all at most (director/thread_transcript.py:36).
 _TOOL_USE_ID = re.compile(r"toolu_[A-Za-z0-9_.-]{1,154}")
+_READS = ("pending", "completed")  # `thread_transcript.py`'s outcomes of a `question` read that read the transcript
 FLOORS = {"permission": ("risky", "permission-dialog"), "prose-yesno": ("risky", "prose-yesno")}  # §4.6
 PERMISSION_ASK = "Do you want to proceed?"  # the line below a permission dialog's command
 # A Claude card's context from its pane (`pane_context`; the whole-branch review's F9): at most this many lines above
@@ -155,6 +156,17 @@ def _pending_calls(transcript: dict) -> list[dict] | None:
                         for choice in question["options"])):
             return None
     return calls
+
+
+def pending_calls(result: dict) -> list[dict] | None:
+    """The calls that a `question` read shows pending, for withdrawal's rule 7 (C1.8): the read's `pending_questions`
+    when it read the transcript, its `outcome` `pending` or `completed`, and names them, in the form the join takes
+    them in (`_pending_calls`), an empty list for a transcript with no call pending. None for anything else, which
+    proves nothing of any call: a held read, the launcher's failure, any other outcome, a result that lacks the key,
+    and a list out of the reader's form."""
+    if result.get("outcome") not in _READS or "pending_questions" not in result:
+        return None
+    return _pending_calls(result)
 
 
 def _unmarked(label: str) -> str:

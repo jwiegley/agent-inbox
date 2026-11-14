@@ -26,8 +26,10 @@ class FakeSources:
     `discussion_rows`, are `discussions=` as given, and `discussions()` reads them as they stand (the Sources
     protocol's, which rule 5 reads again after its `question` read; the whole-branch review's F12); `question` is what
     every transcript read gives, the launcher's failure when it is not given; `last_responses` and `panes` map a session
-    id to its text, a session not named having none. Every call but `stewards()` is appended to `calls`, as its name
-    and arguments."""
+    id to its text, a session not named having none. `rows_again` (phase 2D, Task 2), the router's rows read again
+    in the middle of a tick, gives those of `rows_now` that it is asked for once a test has set it, None for a store
+    that could not be read then, and until then those of `router_rows` as they stand. Every call but `stewards()` is
+    appended to `calls`, as its name and arguments."""
 
     def __init__(self, *, now: float, router_rows: list[RouterRow] | None = _EMPTY, router_source: str = "ok",
                  discussions: tuple[list[Discussion], list[Turn]] | None = _EMPTY, state: StateView | None = None,
@@ -49,6 +51,7 @@ class FakeSources:
         self.transcript = dict(LAUNCHER_FAILED) if question is None else question
         self.last_responses = {} if last_responses is None else last_responses
         self.panes = {} if panes is None else panes
+        self.rows_now: list[RouterRow] | None = _EMPTY  # what `rows_again` reads, once a test sets it
         self.calls: list[tuple] = []
 
     def with_stewards(self, stewards: dict[str, StewardFiles]) -> "FakeSources":
@@ -88,3 +91,8 @@ class FakeSources:
     async def discussions(self) -> tuple[list[Discussion], list[Turn]] | None:
         self.calls.append(("discussions",))
         return self.discussion_rows
+
+    async def rows_again(self, ids: list[str]) -> list[RouterRow] | None:
+        self.calls.append(("rows_again", tuple(ids)))
+        rows = self.router_rows if self.rows_now is _EMPTY else self.rows_now
+        return None if rows is None else [row for row in rows if row.id in ids]

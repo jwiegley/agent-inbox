@@ -11,6 +11,7 @@ sessions and the hosts are the catalog's, which keeps itself fresh (Task 13). Ev
 wrote it; the shapers sanitize it (§12.2 item 2).
 """
 import asyncio
+import math
 import re
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
@@ -70,6 +71,10 @@ class Sources(Protocol):
     async def discussions(self) -> tuple[list[Discussion], list[Turn]] | None:
         """The discussions and their turns as they stand, read together, as a snapshot reads them; None for a store
         that could not be read."""
+
+    async def rows_again(self, ids: list[str]) -> list[RouterRow] | None:
+        """The router rows that `ids` name, as they stand now, at any age, and no other row; None for a store that
+        could not be read."""
 
 
 def stewards_dir(cfg: Config) -> Path:
@@ -150,6 +155,15 @@ class LiveSources:
         empty one (§4.8)."""
         try:
             return await asyncio.to_thread(read_discussions, self._discussion_path)
+        except RouterUnavailable:
+            return None
+
+    async def rows_again(self, ids: list[str]) -> list[RouterRow] | None:
+        """The router's rows that `ids` name, read now in a thread, off the event loop, for withdrawal's rule 7 to
+        read a card's row again once its `question` read is back (C1.8): `read_rows` with a cutoff past every row, so
+        that only the rows named are read. None for a store that could not be read, never an empty one (§4.8)."""
+        try:
+            return await asyncio.to_thread(read_rows, self._router_path, math.inf, list(ids))
         except RouterUnavailable:
             return None
 

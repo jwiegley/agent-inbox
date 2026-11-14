@@ -97,7 +97,7 @@ from agent_inbox.sanitize import outbound
 from agent_inbox.shape import escapes
 from agent_inbox.shape.steward import GATE_LINE
 from agent_inbox.store import get_item, items_by_ids, put_item, return_at, set_return_at, txn
-from agent_inbox.vocab import ANSWER_IN_PANE, HELD_UNTITLED, RECEIPTS, GatewayError, error_body, line
+from agent_inbox.vocab import ANSWER_IN_PANE, HELD_UNTITLED, REASONS, RECEIPTS, GatewayError, error_body, line
 from agent_inbox.withdrawal import OPEN_ROWS, steward_outcome
 
 ANSWER_PATHS = ("screen", "swipe", "keyboard")  # C3.3: where on the device the answer was given
@@ -490,9 +490,11 @@ def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: St
     or once it has decided the item, at its tap; else whom the item's source names, its router row by its reply and the
     option the router keyed, at the time of the item's reason, or the DECISIONS.md line that names its q-id, by its
     label and its letter, at its stamp, as the engine names it (F-7), so that a default's line prints the default's own
-    time; a Reply and a Chat on a menu winning with no choice, the row they chose being no option of the card
-    (`_winning_choice`); and an unknown winner, with no choice, where neither is read or names one, at the time of the item's
-    reason."""
+    time; but for a card that left as answered in its pane with no option named, as withdrawal's rule 7 closes one
+    (`_closed_in_pane`), the pane, with no choice, at the time of that reason, judged before its row is read, so that
+    the item keeps its winner whatever its row has become since (C1.8, "The row after it"); a Reply and a Chat on a
+    menu winning with no choice, the row they chose being no option of the card (`_winning_choice`); and an unknown
+    winner, with no choice, where neither is read or names one, at the time of the item's reason."""
     holding = _write_holding(db, item)
     if holding is not None:
         return holding
@@ -501,7 +503,9 @@ def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: St
         named, at = answer, answer["given_at"]
     else:
         named, at = None, ts(now) if item["reason"] is None else item["reason"]["at"]
-        if row is not None:
+        if _closed_in_pane(item):  # rule 7's close stands, whatever its row has become since (C1.8)
+            named = {"by": "pane"}
+        elif row is not None:
             named = row_winner(row.reply, row.choice, now)
         elif files is not None and (outcome := steward_outcome(item, files, now)) is not None and outcome[2]:
             named = outcome[2]
@@ -509,6 +513,14 @@ def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: St
     named = named or {"by": "unknown"}
     return {"by": named["by"], "device_id": named.get("device_id"), "via": named.get("via"),
             "choice": _winning_choice(named, row), "at": at}
+
+
+def _closed_in_pane(item: dict) -> bool:
+    """Whether a card left as answered in its pane with no option named: `resolved_elsewhere` under the reason
+    `answered_in_pane` in its first text (C1.5), as the transcript watch closes one (C1.8's rule 7)."""
+    reason = item["reason"] or {}
+    return (item["id"].startswith("qna:") and item["state"] == "resolved_elsewhere"
+            and (reason.get("code"), reason.get("text")) == ("answered_in_pane", REASONS["answered_in_pane"][0]))
 
 
 def _winning_choice(named: dict, row: RouterRow | None) -> str | None:

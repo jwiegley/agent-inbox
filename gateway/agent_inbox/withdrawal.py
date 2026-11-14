@@ -1,6 +1,6 @@
-"""Withdrawal and the lifecycle's timers (design §4.7, §4.8, §7.3, §8.3; contracts C1.4, C1.5, C3.1, C8.1, C8.2, C11.2):
-what the engine's tick does, once registration is done, to the items whose sources say they have left, and to those
-whose time has come.
+"""Withdrawal and the lifecycle's timers (design §4.7, §4.8, §7.3, §8.3; contracts C1.4, C1.5, C1.8, C3.1, C8.1, C8.2,
+C11.2): what the engine's tick does, once registration is done, to the items whose sources say they have left, and to
+those whose time has come.
 
 An item leaves only on positive evidence, never because a read failed (§4.8). A store that could not be read, a host
 whose listing was not got, a pass that is not new or that read a location with errors, and a steward that the snapshot
@@ -15,12 +15,14 @@ are private methods of the engine, each named for its row of §4.8, given the sn
 5. `_chat_evidence`: a human request the gateway did not send, and an agent's new message (§7.3).
 6. `_notices_clear`: a stall, an error or a stale steward STATUS that cleared, a held key whose hold ended (C8.10),
    and a missed menu that left (§8.3).
+7. `_transcript_watch`: a Claude card whose call a `question` read of its session no longer shows pending, while its
+   router row still holds the question open: answered in its pane (C1.8's rule 7; G-15).
 8. `_returns`: Mark read's return, once (§4.7).
 
-Rule 7 is no more: in slice 1 a session ends only by rule 1, an ended session's questions and pages leave by rule 3 on
-a clean pass and its missed menu by rule 6 (§4.8, §16.1, §16.2). Every item that leaves `open`, `held` or `sending` on
-such evidence is told to the engine's listeners with C3.1's winner, every key of it present, when the router's row or a
-DECISIONS.md line names one, and with None otherwise.
+A session ends only by rule 1; an ended session's questions and pages leave by rule 3 on a clean pass and its missed
+menu by rule 6 (§4.8, §16.1, §16.2). Every item that leaves `open`, `held` or `sending` on such evidence is told to the
+engine's listeners with C3.1's winner, every key of it present, when the router's row or a DECISIONS.md line names
+one, the pane's when rule 7 closed it (`pane_winner`), and with None otherwise.
 """
 import copy
 import dataclasses
@@ -37,12 +39,14 @@ from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_o
                                           settle_from_row)
 from agent_inbox.lifecycle import close, reopen
 from agent_inbox.logrule import log_event
+from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import PassResult, host_of, location_clean
 from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles, parse_receipt
 from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt, writer_of
 from agent_inbox.sanitize import sanitize, strip_ansi
+from agent_inbox.shape.cards import pending_calls
 from agent_inbox.shape.chats import BINDABLE
 from agent_inbox.shape.risk import norm_label
 from agent_inbox.sources import Snapshot
@@ -60,6 +64,8 @@ AWAITING_CONFIRMATION_S = 120.0  # C1.4: `awaiting_confirmation` unsettled this 
 CLAIM_HOLD_S = 120.0
 CONTINUITY_S = 600.0  # UX-15: a question asked again within 10 minutes of the last one leaving keeps its place
 CHAT_READ_S = 60.0  # rule 5: one `question` read a minute for each open discussion chat, at its own second of it
+WATCH_S = 60.0  # rule 7: one `question` read of a watched card in this long, counted from its last, its join's included
+WATCH_READS = 4  # rule 7: at most this many of its reads start in one tick, the card longest unread first (C1.8)
 
 _HEARD = ("open", "held", "sending")  # the states whose leaving the listeners hear
 _ASKING = ("qna", "stq", "menu")  # the items that ask their session's question whatever they show (`asks`)
@@ -74,6 +80,8 @@ _HHMMZ = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])Z")  # a Questions row's `s
 _ITEM_CHANGED = ("item_changed", {})  # C11.2's refusal of an answer whose steward question closed with no decision
 _ROW_SETTLES = ("sending", "awaiting_confirmation")  # rule 1 settles their answer by a row that went elsewhere
 _TYPED_RECEIPTS = ("sent", "uncertain")  # an answer's receipts once its text was typed to a steward, or may have been
+_WATCHED = ("open", "held")  # the states rule 7 watches a card in, with `refused` in its run (C1.8)
+_MENU_SUBSTATE = "interactive-menu"  # agent-deck's substate of a session whose pane shows a menu (§4.3 row 19)
 
 
 class Withdrawal:
@@ -82,13 +90,17 @@ class Withdrawal:
     tick: the cards it registered as items of their own (`_new_cards`), the chats that took an agent's new message
     (`_new_agent_messages`) and the sessions it last saw in a menu on a host whose listing is current
     (`_first_menu_at`). The cards and the chats stay noted until rule 5 has run, which uses the last of them, so that a
-    tick that fails before then leaves them to the next (the coordinator's ruling on Task 26). What the rules keep
-    between ticks is in memory and costs nothing to lose but a timer's start: when each row was first seen in a timed
-    status, and when each chat was last read."""
+    tick that fails before then leaves them to the next (the coordinator's ruling on Task 26). Rule 7 reads the
+    engine's `_cards` too, for the time of a card's join read. What the rules keep between ticks is in memory and
+    costs nothing to lose but a timer's start: when each row was first seen in a timed status, when each chat was last
+    read, and, for each card that rule 7 watches, when its transcript was last read and whether its session's leaving
+    its menu will read it again."""
 
     def __init__(self) -> None:
         self._row_first_seen: dict[tuple[str, str], float] = {}  # by (row id, status), for the two timed statuses
         self._chat_read_at: dict[str, float] = {}  # by chat id: when its session was last read
+        self._watch_read_at: dict[str, float] = {}  # by watched card's item id: its last `question` read (rule 7)
+        self._watch_armed: dict[str, bool] = {}  # by watched card's item id: its session's leaving its menu reads it
         self._new_cards: list[tuple[RouterRow, str]] = []  # rows registered as items of their own, until rule 5 ran
         self._new_agent_messages: set[str] = set()  # chats that took an agent's new message, until rule 5 ran
         self._listed: frozenset[str] = frozenset()  # the sessions that the tick's catalog lists
@@ -115,7 +127,8 @@ class Withdrawal:
         return {"listed": session_id is not None and session_id in self._listed, "bound": self._bound(session_id)}
 
     async def _withdraw(self, snap: Snapshot) -> None:
-        """The rules, in their order (§4.8); the cards that registration noted are done with once rule 5 has run."""
+        """The rules, in their order (§4.8, C1.8); the cards that registration noted are done with once rule 5 has
+        run."""
         self._router_left_pending(snap)
         self._superseded_with_continuity(snap)
         self._question_gone(snap)
@@ -123,6 +136,7 @@ class Withdrawal:
         await self._chat_evidence(snap)
         self._new_cards = []
         self._notices_clear(snap)
+        await self._transcript_watch(snap)
         self._returns(snap)
 
     def _close(self, item: dict, state: str, code: str, now: float, winner: dict | None, *, variant: int = 0,
@@ -569,6 +583,88 @@ class Withdrawal:
         host = snap.hosts.get(item["asker"]["host"])
         return host is not None and host.reachable and session_id not in self._first_menu_at
 
+    # Rule 7 (§4.8; C1.8, CC-67; G-15).
+
+    async def _transcript_watch(self, snap: Snapshot) -> list[dict]:
+        """Each card that its transcript's reader no longer shows pending while its router row still holds it open,
+        withdrawn as `Answered in the pane` with the pane as its winner (`_watch_read`).
+
+        A card is watched while C1.8's rule 7 applies to it by this tick's snapshot: a `qna:` item whose join named
+        its call, `open`, `held`, or `refused` in its run (`_watchable`), its current row `pending` or `publishing` in
+        a router store that was read, and its host's last listing got. A card `sending` or `awaiting_confirmation` is
+        its executor's and rule 1's. For each watched card two things are kept, by its item's id, and dropped once it
+        is watched no more: the time of its last read, begun at its join's own read where the engine keeps one
+        (`_cards`), else at the tick that first sees it; and whether its trigger is armed, as it is at the card's
+        first sight and again whenever the listing shows its session in its menu.
+
+        A card's read is due when its trigger fires, the listing showing its session out of its menu while the
+        trigger is armed, or once WATCH_S has passed since its last read. Of the cards due, WATCH_READS are read, the
+        longest unread first, one after another, and the rest wait for the next tick; a trigger is spent by the read
+        it brought, so that a card the cap passed over is read at the next tick. Pace, trigger and order are judged by
+        the snapshot's time, as every rule of the tick is. Each card is judged, and read, in a guard of its own."""
+        rows = {row.id: row for row in snap.router_rows or ()}
+        read_at: dict[str, float] = {}
+        armed: dict[str, bool] = {}
+        due = []
+        for item in open_items(self.ctx.db):
+            try:
+                if not _watchable(item):
+                    continue
+                row, host = rows.get(item["native"]["router_id"]), snap.hosts.get(item["asker"]["host"])
+                if row is None or row.status not in OPEN_ROWS or host is None or not host.reachable:
+                    continue
+                card = self._cards.get(row.id)
+                joined_at = card.read_at if card is not None and card.transcript is not None else snap.now
+                last = read_at[item["id"]] = self._watch_read_at.get(item["id"], joined_at)
+                session = _session_of(row, snap)
+                in_menu = session is not None and session.substate == _MENU_SUBSTATE
+                armed[item["id"]] = in_menu or self._watch_armed.get(item["id"], True)
+                left = armed[item["id"]] and session is not None and not in_menu
+                if left or snap.now - last >= WATCH_S:
+                    due.append((last, item, row, session, left))
+            except Exception as error:  # one item that the rule cannot read is not the others'
+                log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
+        self._watch_read_at, self._watch_armed = read_at, armed
+        written = []
+        for _, item, row, session, left in sorted(due, key=lambda entry: entry[0])[:WATCH_READS]:
+            try:
+                self._watch_read_at[item["id"]] = snap.now  # whatever the read gives, and if it fails
+                if left:
+                    self._watch_armed[item["id"]] = False
+                closed = await self._watch_read(item, row, session)
+                if closed is not None:
+                    written.append(closed)
+            except Exception as error:
+                log_event("withdraw.failed", item=item["id"], error=type(error).__name__.lower())
+        return written
+
+    async def _watch_read(self, item: dict, row: RouterRow, session: Session | None) -> dict | None:
+        """The card closed when a `question` read of its session, the read that joined it (C8.7), proves its call
+        answered: the read read the transcript and gives its pending calls in the reader's form (`pending_calls`),
+        none of them the card's `tool_use_id`. A read that held, a launcher that failed, a result out of that form and
+        a call still pending each prove nothing, and give None.
+
+        After such a read the card's row is read again (`Sources.rows_again`), and the card from the store, and it is
+        closed only while that row still reads `pending` or `publishing` and the stored item is still one that the
+        rule applies to, at the same row and call: a row that has left them is rule 1's at the next tick, with the
+        winner its `reply` names, so that an answer from Discord or a device is never credited to the pane, and an
+        answer of John's whose hold was applied while the read ran is its executor's. A store that could not be read
+        again, or that lacks the row, closes nothing. The close's time, its reason's `at` and its winner's, is the
+        context's clock's once the read is back, C1.8's "the time of the read", which a slow read may put after the
+        snapshot's. No option is named: the reader says nothing of an answered call's result (ruling 6)."""
+        call = item["native"]["tool_use_id"]
+        calls = pending_calls(await self.sources.question(row.identity, None if session is None else session.tool))
+        now = self.ctx.clock.now()
+        if calls is None or any(pending["tool_use_id"] == call for pending in calls):
+            return None
+        fresh = await self.sources.rows_again([row.id])
+        again = next((other for other in fresh or () if other.id == row.id), None)
+        current = get_item(self.ctx.db, item["id"])
+        if (again is None or again.status not in OPEN_ROWS or current is None or not _watchable(current)
+                or (current["native"]["router_id"], current["native"]["tool_use_id"]) != (row.id, call)):
+            return None
+        return self._close(current, "resolved_elsewhere", "answered_in_pane", now, pane_winner(now))
+
     # Rule 8 (§4.7; C1.4, UX-1).
 
     def _returns(self, snap: Snapshot) -> list[dict]:
@@ -623,6 +719,27 @@ class Withdrawal:
             host = snap.hosts.get(item["asker"]["host"])
             return None if host is None or not host.reachable else item["asker"]["session_id"] in self._first_menu_at
         return False
+
+
+def pane_winner(at: float) -> dict:
+    """C3.1's winner of a card that rule 7 closed (C1.8): the pane, with no device and no choice, since the
+    transcript's reader names no option of an answered call, at `at`, the time of the read that proved it."""
+    return {"by": "pane", "device_id": None, "via": None, "choice": None, "at": ts(at)}
+
+
+def _watchable(item: dict) -> bool:
+    """Whether an item is one that rule 7 applies to, by the item alone (C1.8): a `qna:` item whose join named its
+    call, a Claude menu, a form or its review, which is `open`, `held`, or `refused` in its run. A Pi or Codex card
+    has no `tool_use_id`."""
+    return (item["id"].startswith("qna:") and item["native"]["tool_use_id"] is not None
+            and (item["state"] in _WATCHED or (item["state"] == "refused" and item["stream"] is not None)))
+
+
+def _session_of(row: RouterRow, snap: Snapshot) -> Session | None:
+    """The catalog's row of the session that a card's router row is bound to (C8.1's identity), None when the
+    catalog lacks it, as registration reads it for the card's join."""
+    session_id = row.identity.get("session")
+    return snap.sessions.get(session_id) if isinstance(session_id, str) else None
 
 
 def _chat_of(session_id: str, discussions: list[Discussion], turns: list[Turn]
