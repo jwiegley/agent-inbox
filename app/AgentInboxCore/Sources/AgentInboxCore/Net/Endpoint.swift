@@ -29,10 +29,15 @@ public struct Endpoint<Response: Decodable & Sendable>: Sendable {
     /// The id of its own under which the device signs this call, and what it names (C0.5). The client records it in the
     /// journal before it signs, so the audit never shows one of the device's own answers as a stranger (§12.9).
     public let journal: (id: String, kind: JournalKind)?
+    /// How long a read's first attempt waits for each byte when it goes to the LAN listener, before the call moves on to
+    /// WireGuard (§13.1): 3 s, so that away from home a read soon moves on, and longer for a read hera may hold before it
+    /// answers, the on-screen read and a session's detail (C3.7), which 3 s would give up and send again while hera still
+    /// held it. Only a GET reads it; every other attempt waits 15 s.
+    public let firstLANWait: Duration
 
     public init(
         method: String, path: String, query: [QueryItem], body: JSONValue?, signWith: SignWith, idempotent: Bool,
-        journal: (id: String, kind: JournalKind)?
+        journal: (id: String, kind: JournalKind)?, firstLANWait: Duration = .seconds(3)
     ) {
         self.method = method
         self.path = path
@@ -41,5 +46,6 @@ public struct Endpoint<Response: Decodable & Sendable>: Sendable {
         self.signWith = signWith
         self.idempotent = idempotent
         self.journal = journal
+        self.firstLANWait = firstLANWait
     }
 }
