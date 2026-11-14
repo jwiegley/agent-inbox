@@ -1,8 +1,9 @@
 """The direct route, which the wire names `conductor` after the conductors it first served (design §7.4 step 6, §7.5,
 §7.7, §7.8, §12.8; contracts C2.2, C3.3, C3.4, C8.3, C8.6, C11.4; the coordinator's ruling 1 of phase 2A): John's chat
 messages to any session that the catalog lists, hera's and the remotes', that the director has not bound to a
-discussion, and the lines of the steward's own grammar that the app's steward calls type (`<q-id> more`, `<q-id> drop`,
-`digest`, `D-<n> undo`; C8.6), each sent into the session by agent-deck,
+discussion, the lines of the steward's own grammar that the app's steward calls type (`<q-id> more`, `<q-id> drop`,
+`digest`, `D-<n> undo`; C8.6), and the label of the option that John chose of a declared poll, which
+`executors.declared` types (C8.12), each sent into the session by agent-deck,
 `session send --json --no-tag --message-file - --no-wait --require-input-prompt`, and the reply that the session's
 transcript gives each, matched into the session's chat.
 
@@ -13,7 +14,10 @@ in the catalog, which must list it, neither deleted nor in error, on the host th
 for, and, for a conductor's or a steward's, as hera's own row, whose own `conductor_name` still names that conductor, so
 that a remote that lists a row under a hera session's id takes no send (`session_changed`, nothing sent; the
 whole-branch review's F7), and a session still its own but stopped takes none either (`session_stopped`,
-`_still_its`); the write must be allowed
+`_still_its`); the caller's own check of that row, where it gave one (`send`'s `before`), is awaited, a check that
+reads the session and so cannot be made in a transaction, as a declared poll's reading of the response that asked
+(C8.12), and a code that it returns ends the send refused with that code, its identity and its baseline never taken;
+the write must be allowed
 through the copy on the `conductor` path, as when it was accepted (`router.writable_copy`, the three routes' one check:
 the kill switch and the breaker, a copy approved with its files intact, and the path's pause: `router_drift`, or
 `not_sent` for the kill switch and the breaker), a check made again just before agent-deck is called, so that a switch
@@ -78,7 +82,9 @@ and then writes what they found in the order of the sends; its new state is kept
 is still pending, as the worker keeps it, and with it the request that the copy took the prompt as (`request_id`), once
 a poll gives it. A completed turn is the agent's message in the session's chat, its text sanitized first (§12.2 item 2,
 C0.4), under the source key `reply:send:<send_id>`, and the row turns `replied`. A reply to More or Digest begins the
-steward's chat when it has none (§7.1); a reply to John's own asks, his message, Send again, More and Digest, and the
+steward's chat when it has none (§7.1); the reply to a declared poll's label, the row of an `ask:` item, is a message
+only where the store holds the session's chat, and makes none (C8.12); a reply to John's own asks, his message, Send
+again, More and Digest, and the
 text of a No, then chat that R8 typed, whose reply its continuation carries, brings a chat done for now back to the
 stream (§7.3, `_johns_ask`); any reply is the chat's newest agent message, its `since`, its ask and its chips (C1.1,
 C1.2). A row not settled an hour after its send ends `held`, as the discussion worker holds a turn after its hour
@@ -121,7 +127,7 @@ import asyncio
 import copy
 import json
 import sqlite3
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -224,11 +230,13 @@ def send_argv(cfg: Config, session: Session) -> list[str]:
 async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: str, item_id: str | None = None,
                message_id: str | None = None, device_id: str | None = None, hold_id: str | None = None,
                send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None,
-               conductor: str | None = None, host: str | None = None) -> dict:
+               conductor: str | None = None, host: str | None = None,
+               before: Callable[[Session], Awaitable[str | None]] | None = None) -> dict:
     """Send `text`, as it is to be typed, to `session` once, for the hold `hold_id` of `device_id`'s write `op` (C2.3),
     its reply to come in the chat `chat_id`, and return `{"state", "code", "send_id"}`: `sent`, its code None or
     `queued` for a line that a working Claude session queued (C8.6); `uncertain`; or `refused`, its code `working` or
-    `menu` for agent-deck's refusals before typing, `session_changed`, `session_stopped`, `router_drift` or `not_sent`;
+    `menu` for agent-deck's refusals before typing, `session_changed`, `session_stopped`, `router_drift` or `not_sent`,
+    or the code that `before` gave;
     and for a send that `settle_cut_off` settled meanwhile, the state that it gave the row, with no code. `send_id`
     names the send's row of
     `conductor_sends`, which a refused send has too: a new id, or the one that the caller gives, which it may keep
@@ -243,11 +251,15 @@ async def send(ctx: Context, session: Session, text: str, *, chat_id: str, op: s
     write was accepted for, the steward's name for an answer, else the one that the caller's row of `session` names
     (`conductor_name_of`), None for a session of no conductor's: the row read again under the lock must still be
     hera's own and name it when there is one (`_still_its`). `host` is the host that the write was accepted for, None
-    for `session.host`: the row read again must still be that host's."""
+    for `session.host`: the row read again must still be that host's. `before`, when given, is the caller's own check
+    of the session, one that reads it and so is awaited, which `wanted`, read in a transaction, cannot be: it is
+    awaited under the session's lock with the catalog's row of the session as read again, once that row is still the
+    session that the write was accepted for and before its identity and its baseline are taken; a code that it
+    returns ends the send `refused` with that code, nothing typed, and None lets the send go on."""
     return await _send(ctx, session.id, text, chat_id=chat_id, op=op, item_id=item_id, message_id=message_id,
                        device_id=device_id, hold_id=hold_id, send_id=send_id, wanted=wanted,
                        conductor=conductor_name_of(session) if conductor is None else conductor,
-                       host=session.host if host is None else host)
+                       host=session.host if host is None else host, before=before)
 
 
 @dataclass(frozen=True)
@@ -296,20 +308,21 @@ _LATE_POLLED: dict[str, float] = {}
 async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: str, item_id: str | None,
                 message_id: str | None, device_id: str | None, hold_id: str | None, conductor: str | None,
                 send_id: str | None = None, wanted: Callable[[sqlite3.Connection], bool] | None = None,
-                host: str | None = None, own_write: bool = False) -> dict:
+                host: str | None = None, own_write: bool = False,
+                before: Callable[[Session], Awaitable[str | None]] | None = None) -> dict:
     """`send` for the session `session_id` on the host `host` of the conductor `conductor`, the ones its write was
     accepted for, None for a session of no conductor's: its row of `conductor_sends`, `sending` with no baseline yet,
     written before anything is awaited, so that the send is settled from it wherever it is cut off (`settle_cut_off`);
-    then the send itself, under the session's lock (`_locked`), made only while its write is `wanted`. The row's id is
-    `send_id`, else a new one. `own_write` marks the row's baseline as following the gateway's own write into the
-    session, a No, then chat's (`_after_other_input`)."""
+    then the send itself, under the session's lock (`_locked`), made only while its write is `wanted` and `before`,
+    the caller's own check, refuses nothing. The row's id is `send_id`, else a new one. `own_write` marks the row's
+    baseline as following the gateway's own write into the session, a No, then chat's (`_after_other_input`)."""
     attempt = _Send(session_id, chat_id, op, item_id, message_id, device_id, hold_id, conductor, host)
     send_id = send_id or new_uuid()
     with txn(ctx.db):
         _insert(ctx.db, send_id, attempt, text, ctx.clock.now())
     flight = _FLIGHTS[send_id] = _Flight(attempt)
     try:
-        settled = await _locked(ctx, send_id, attempt, text, flight, wanted, own_write)
+        settled = await _locked(ctx, send_id, attempt, text, flight, wanted, own_write, before)
     finally:  # a send that ends otherwise than by its settle leaves its row to `settle_cut_off`
         flight.awaited = False
     _FLIGHTS.pop(send_id, None)
@@ -317,14 +330,16 @@ async def _send(ctx: Context, session_id: str, text: str, *, chat_id: str, op: s
 
 
 async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight: _Flight,
-                  wanted: Callable[[sqlite3.Connection], bool] | None = None, own_write: bool = False) -> dict:
+                  wanted: Callable[[sqlite3.Connection], bool] | None = None, own_write: bool = False,
+                  before: Callable[[Session], Awaitable[str | None]] | None = None) -> dict:
     """The send whose row is `send_id`, under its session's lock, and its outcome (`_settle`): the checks, each a
     refusal with nothing typed, then the identity and the baseline, kept in the row with the fresh-context divider
     while the write is still `wanted` (`_baselined`), and last agent-deck's call, made once. The session read again
     must still be the one that the write was accepted for (`_still_its`), else `session_stopped` or `session_changed`:
     a remote that lists a row under a hera session's id, which the catalog's merge lays over hera's, takes no send (the
-    whole-branch review's F7). A send to a remote's session before its supervised test says that its outcome may be
-    unconfirmed (`remote_unproven`, C11.4)."""
+    whole-branch review's F7). Then the caller's own check of that row, `before`, where it gave one, is awaited, and a
+    code that it returns is the send's refusal (`send`). A send to a remote's session before its supervised test says
+    that its outcome may be unconfirmed (`remote_unproven`, C11.4)."""
     async with ctx.locks.lock(attempt.session_id):
         now = ctx.clock.now()
         current = None if ctx.catalog is None else ctx.catalog.session(attempt.session_id)
@@ -333,6 +348,11 @@ async def _locked(ctx: Context, send_id: str, attempt: _Send, text: str, flight:
             if changed == "session_changed" and current is not None and current.status not in _GONE:  # listed, live
                 log_event("conductor.not_its_session", send=send_id, op=attempt.op, remote=current.remote is not None)
             return _settle(ctx, send_id, attempt, "refused", changed, now)
+        if before is not None:
+            refused = await before(current)
+            now = ctx.clock.now()  # the check read the session: the time is read again after it
+            if refused is not None:
+                return _settle(ctx, send_id, attempt, "refused", refused, now)
         try:
             copy_dir = writable_copy(ctx, now, path="conductor")
         except GatewayError as refusal:
@@ -1319,7 +1339,10 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
     being `observed` (`_after_other_input`), in the chat `made` that a reply to More or Digest begins when the store
     holds none, None for any other; John's message, `replied`; for a steward answer's send left `uncertain`, the
     steward's S2 line, which refuses it `closed` (`withdrawal.settle_unapplied`); the chat, its newest agent message
-    this one; and the row, `replied`, its baseline `baseline`, which keeps the request that the poll gave."""
+    this one; and the row, `replied`, its baseline `baseline`, which keeps the request that the poll gave. The reply
+    to a declared poll's label, the row of an `ask:` item (`executors.declared`), is the agent's message only where
+    the store holds the row's chat, the session's, and no chat is made for it (C8.12); and the steward answer's
+    settle is run for no item but a steward's question."""
     db = ctx.db
     with txn(db):
         if not _awaiting(db, row["send_id"]):
@@ -1328,14 +1351,15 @@ def _replied(ctx: Context, row: sqlite3.Row, text: str, now: float, *, made: dic
         if chat is None and made is not None:
             chat = put_item(db, made, now, ctx.tag_key)
         positron = True if chat is None else chat["positron"]
+        item_kind = (row["item_id"] or "").partition(":")[0]  # the kind of the item that the send concerns, if any
         reply = None
-        if text.strip():
+        if text.strip() and (chat is not None or item_kind != "ask"):
             message = blank_message(row["chat_id"], None, "agent", ts(now))
             message.update(text=text, format="markdown", ask=prose_parts(text)[0],
                            after_other_input=_after_other_input(db, row, observed))
             reply = put_message(db, message, now, f"{REPLY_KEY}{row['send_id']}", positron)
         _johns_delivery(ctx, row, "replied", None, now, positron)
-        if row["op"] == "answer" and row["item_id"] is not None:  # S2's line settles an answer left uncertain
+        if row["op"] == "answer" and item_kind == "stq":  # S2's line settles a steward answer left uncertain
             settle_unapplied(ctx, row["item_id"], row["send_id"], text, now)
         db.execute("UPDATE conductor_sends SET state = 'replied', reply_message_id = ?, baseline = ? WHERE send_id = ?",
                    (None if reply is None else reply["message_id"], json.dumps(baseline, ensure_ascii=False),

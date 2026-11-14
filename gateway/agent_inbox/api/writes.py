@@ -5,8 +5,8 @@ coordinator's ruling on Task 29).
 
 `POST /v1/items/{item_id}/answer` (C3.3) takes John's answer to a poll or a yes/no through §12.7's checks 3 to 8, the
 first failure its refusal, in this order: the body's shape; the switches, the kill switch, the breaker, the router copy
-on the path that carries the answer, a card's `router` and a steward question's `conductor`, the session's pause after
-the router refused it and the host's reach; idempotency (CC-18); the item, held, being
+on the path that carries the answer, a card's `router` and a steward question's and a declared poll's `conductor`, the
+session's pause after the router refused it and the host's reach; idempotency (CC-18); the item, held, being
 sent or decided already, its kind, the pane it needs and a steward that has not read S2 and S3; the display digest; the
 choice, and a steward's condition; the path; and last the device's rate, so that a refused request spends no token.
 Only an accepted answer binds its id (C3.1): in one transaction, its row of `answers`, keyed by device and answer id,
@@ -18,10 +18,12 @@ write, so that those checks and the write see one state of the store.
 
 The answer's applier (`HOLD_APPLIERS["answer"]`) takes effect when the hold falls due: the item set `sending`, with
 C11.2's `Sending {key}` receipt, before anything is awaited, and the answer handed to its owner's executor, which writes
-the outcome: R1 through the router copy for a card (`executors.router.send_router_answer`), and for a steward question
+the outcome: R1 through the router copy for a card (`executors.router.send_router_answer`); for a steward question
 the conductor route into the steward's session, once a last look at its files finds the question still open
 (`executors.steward.send_steward_answer`), the engine settling the answer from the steward's reply and its files after
 (`executors.steward.settle`), or from its send's row when the executor was cut off (`executors.steward.settle_cut_off`);
+and for a declared poll, an `ask:` item, the same route into the session that asked, the chosen option's label typed
+only while its question still stands (`executors.declared.send_declared_answer`; C8.12);
 the hold manager wakes the event streams once the executor is done.
 
 `DELETE /v1/holds/{hold_id}` (C3.3) undoes a hold for the device that placed it, while it is held. Its record keeps the
@@ -81,6 +83,7 @@ from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
 from agent_inbox.declared import standing, winner_of
 from agent_inbox.executors.conductor import apply_typed, conductor_session, new_chat, open_chat, session_chat
+from agent_inbox.executors.declared import send_declared_answer
 # Two helpers are taken from their own modules, so that each has one copy, public there (the coordinator's ruling on
 # Tasks 30c and 31, in 35c): the router executor's read of a row off the event loop (`read_router_row`), and
 # withdrawal's reading of a steward's files (`steward_outcome`), which says whether a question is still open and who
@@ -335,15 +338,16 @@ def _check_switches(ctx: Context, item_id: str, item: dict | None, now: float) -
     """§12.7 check 3's switches, in their order: `writes_disabled` and `breaker_tripped` (`Switches.check_writes`);
     the three routes' one check of the copy and the path that carries the answer (`router.writable_copy`), R1's
     `router` for a card and the conductor route's `conductor` for a steward question, which types the answer through
-    the copy too (the whole-branch review's F16), `router_drift` with that path while no copy is approved or its files
-    do not match their hashes, which the check itself settles into the paused paths, or while that path is paused; and
+    the copy too (the whole-branch review's F16), and for a declared poll, an `ask:` item, whose label the same route
+    types (C8.12): `router_drift` with that path while no copy is approved or its files do not match their hashes,
+    which the check itself settles into the paused paths, or while that path is paused; and
     for an item the store holds, `target_paused` while answers to its session are paused after the router refused them
     (§13.9), and `host_unreachable` while the catalog's last listing of its host failed (C10.1's `reachable` false), a
     host it has not tried being no host known to be down."""
     ctx.switches.check_writes(now)
     if item_id.startswith("qna:"):
         writable_copy(ctx, now, "router")
-    elif item_id.startswith("stq:"):
+    elif item_id.startswith(("stq:", "ask:")):
         writable_copy(ctx, now, "conductor")
     if item is None:
         return
@@ -629,9 +633,9 @@ def _held(item: dict, device_id: str, given: dict, hold: dict, receipt: dict) ->
     return out
 
 
-# The executor that carries an answer to its owner, by the kind of the item's id: R1 for a card, the conductor route for
-# a steward question.
-_EXECUTORS = {"qna": send_router_answer, "stq": send_steward_answer}
+# The executor that carries an answer to its owner, by the kind of the item's id: R1 for a card, and the conductor
+# route for a steward question, in the steward's grammar, and for a declared poll, as its option's label.
+_EXECUTORS = {"qna": send_router_answer, "stq": send_steward_answer, "ask": send_declared_answer}
 
 
 async def _apply_answer(ctx: Context, hold: dict) -> NotSent | None:
