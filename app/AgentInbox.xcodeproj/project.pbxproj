@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		01F208328F2F529C58A863E7 /* FleetRowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 344E8B6349267FA9764FD8F7 /* FleetRowViews.swift */; };
 		021AB4B038A4EB2C81DC548E /* ScreenLockObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = C01DCE9AC8B2B527307F0A46 /* ScreenLockObserver.swift */; };
+		06863D20F33B3AFB14F3912D /* DeclaredUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2BD9DB9397B33B042C6EC6 /* DeclaredUITests.swift */; };
 		06BD0D28A79709D74B16BFE0 /* PositronText.swift in Sources */ = {isa = PBXBuildFile; fileRef = C673DA831AF9FD436B59770F /* PositronText.swift */; };
 		07A057305DAD655201C27365 /* SessionDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4234297B7FA60A0B3E7B2722 /* SessionDetailView.swift */; };
 		0BBD461FA685F767C5DBEBCB /* ChatUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BACF33129E7FE9EE2C75BFF /* ChatUITests.swift */; };
@@ -149,6 +150,7 @@
 		C673DA831AF9FD436B59770F /* PositronText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PositronText.swift; sourceTree = "<group>"; };
 		C93F4F398C01F4BF852C63E1 /* LinkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkUITests.swift; sourceTree = "<group>"; };
 		CA84E4BE7C943FE570B24243 /* AnswerBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerBarView.swift; sourceTree = "<group>"; };
+		CB2BD9DB9397B33B042C6EC6 /* DeclaredUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeclaredUITests.swift; sourceTree = "<group>"; };
 		CF31B30A190089F32F7EAF0A /* LaunchUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchUITests.swift; sourceTree = "<group>"; };
 		D09A3639E5AC1D1893087680 /* NoticeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoticeView.swift; sourceTree = "<group>"; };
 		D6CEB03738CA79296485E83A /* FleetDetailParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetDetailParts.swift; sourceTree = "<group>"; };
@@ -182,6 +184,7 @@
 			children = (
 				0A0CB39B8B41D770BA56C3AE /* AccessibilityUITests.swift */,
 				1BACF33129E7FE9EE2C75BFF /* ChatUITests.swift */,
+				CB2BD9DB9397B33B042C6EC6 /* DeclaredUITests.swift */,
 				8A8068D6D25E754F1763645B /* DialogUITests.swift */,
 				E71DA6D12BB757DA86B6DB97 /* FleetDetailUITests.swift */,
 				A3E8E1E25C518CDF6B020807 /* FleetIPadUITests.swift */,
@@ -493,6 +496,7 @@
 			files = (
 				AE480BD14DE6166EE9477016 /* AccessibilityUITests.swift in Sources */,
 				0BBD461FA685F767C5DBEBCB /* ChatUITests.swift in Sources */,
+				06863D20F33B3AFB14F3912D /* DeclaredUITests.swift in Sources */,
 				E5ADD5AB8E2905E747E4C841 /* DialogUITests.swift in Sources */,
 				769062753FA982D65B23C743 /* FleetDetailUITests.swift in Sources */,
 				9D78137563430D5ECE10D35F /* FleetIPadUITests.swift in Sources */,
