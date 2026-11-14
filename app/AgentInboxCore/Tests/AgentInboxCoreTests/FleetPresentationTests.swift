@@ -46,6 +46,29 @@ import AgentInboxFixtures
         #expect(row(0) { $0.title = nil }.title == FleetIDs.ares)
     }
 
+    /// M30 of the whole-branch review: a row is judged by its own host's period. hera's sessions, most of the fleet, by
+    /// three of hera's 10 s, to the second, and a remote's by three of its 60 s; neither by the other's.
+    @Test func aRowIsGreyByItsOwnHostsPeriod() {
+        func listed(_ index: Int, _ asOf: String) -> FleetRow { row(index) { $0.asOf = t("2026-11-07T\(asOf).000Z") } }
+        #expect(!listed(0, "22:19:35").grey && listed(0, "22:19:35").asOf == nil)
+        #expect(listed(0, "22:19:34").grey && listed(0, "22:19:34").asOf == "as of 14:19")
+        #expect(!listed(4, "22:17:05").grey && listed(4, "22:17:05").asOf == nil)
+        #expect(listed(4, "22:17:04").grey && listed(4, "22:17:04").asOf == "as of 14:17")
+    }
+
+    /// M32 (a) of the whole-branch review, C1.6: the on-screen read is one of the six calls that serve a Positron
+    /// session's text, and its row shows that line like any other's, said or doing, drawn and spoken.
+    @Test func aPositronSessionsRowShowsItsLastLine() {
+        let said = SessionRead(id: FleetIDs.positron, said: "Scoring run 14 against the held-out set.", saidAt: t("2026-11-07T22:19:58.000Z"),
+                               doing: nil, asOf: fleet.at)
+        let positron = row(1, read: said, readAt: fleet.at)
+        #expect(fleet.sessions![1].positron && positron.title == "positron-eval-harness")
+        #expect(positron.last == #"said 14:19 "Scoring run 14 against the held-out set.""# && !positron.lastGrey)
+        #expect(positron.accessibilityLabel == #"Working, positron-eval-harness, on hera, turn running, now. said 14:19 "Scoring run 14 against the held-out set.""#)
+        let doing = SessionRead(id: FleetIDs.positron, said: said.said, saidAt: said.saidAt, doing: "agent: score run 14", asOf: fleet.at)
+        #expect(row(1, read: doing, readAt: fleet.at).last == "doing: agent: score run 14")
+    }
+
     /// Review Focus 4.
     @Test func aStatusThisBuildDoesNotKnowShowsItsReasonAlone() {
         let odd = row(0) { $0.status = "napping"; $0.reason = FleetReason(code: "napping", text: "napping until 15:00") }
@@ -87,6 +110,21 @@ import AgentInboxFixtures
                                  clock: clock(), timeZone: losAngeles, now: fleetT0)
         }
         #expect(header(fleet, nil) == ["Live · synced 0 s ago", "hera 4", "remotes 2", "clio unreachable 2h"])
+        // M31 (a) of the whole-branch review, Review Focus 1 on the header: a host's `unreachable {age}` is counted
+        // from the snapshot's `at`, hera's, and a device whose clock is hours off, as abroad, reads the same age.
+        for off in [-5 * 3600.0, 9 * 3600.0] {
+            func away(ran: TimeInterval) -> [String] {
+                FleetHeader.segments(connection: .live(lastHeard: fleetT0 + off + ran), refusal: nil, snapshot: fleet, health: nil,
+                                     clock: clock(ran: ran, deviceOff: off), timeZone: losAngeles, now: fleetT0 + off + ran)
+            }
+            #expect(away(ran: 0) == ["Live · synced 0 s ago", "hera 4", "remotes 2", "clio unreachable 2h"], "\(off)")
+            #expect(away(ran: 60 * 60).last == "clio unreachable 3h", "\(off)")
+        }
+        // M31 (b): since the host's `since`, when its listing began to fail, and not its `as_of`, its last good listing.
+        var apart = fleet; apart.hosts![2].asOf = t("2026-11-07T19:13:02.000Z")
+        #expect(header(apart, nil).last == "clio unreachable 2h")
+        apart.hosts![2].since = t("2026-11-07T17:14:00.000Z"); apart.hosts![2].asOf = fleet.hosts![2].asOf
+        #expect(header(apart, nil).last == "clio unreachable 5h")
         health.scanner?.silentS = 420
         health.sources = ["channels": "unreadable", "mail_doctor": "unreadable", "session_output": "unreadable", "catalog": "unreadable", "stewards": "stale"]
         var paused = fleet; paused.hosts![0].mailPaused = true
@@ -233,6 +271,11 @@ import AgentInboxFixtures
         #expect(!row(5).lastGrey && !row(0, read: said, readAt: nil).lastGrey && row(0, read: said, readAt: nil, clock: clock(ran: 91)).lastGrey)
         let none = SessionRead(id: FleetIDs.ares, said: nil, saidAt: nil, doing: nil, asOf: nil)
         #expect(row(0, read: none, readAt: fleet.at).last == nil && !row(0, read: none, readAt: fleet.at).lastGrey)
+        // M31 (c) of the whole-branch review: a said line is not grey because its row is. clio's row is as of a listing
+        // two hours old, and a said line read at the on-screen read's own time is fresh on it, with no `as of` of its own.
+        let fresh = SessionRead(id: FleetIDs.clio, said: "Back.", saidAt: nil, doing: nil, asOf: fleet.at)
+        let onGrey = row(5, read: fresh, readAt: fleet.at)
+        #expect(onGrey.grey && onGrey.asOf == "as of 12:13" && !onGrey.lastGrey && onGrey.lastAsOf == nil && onGrey.last == #"said "Back.""#)
     }
 
     /// F3 of the whole-branch review: a last line, doing or said, whose on-screen read is more than 90 s behind the

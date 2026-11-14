@@ -107,6 +107,9 @@ import AgentInboxFixtures
         #expect(await m.openChat(session: nil) == nil && m.line == Lines.chatUnavailable)
         #expect(await m.openChat(session: "ffffffff-1790000000") == nil && m.line == "Chat with this session in the pane for now.")
         #expect(fake.requests.filter { $0.path == "/v1/chats" }.count == 2)
+        // M32 (c) of the whole-branch review: a chat that opens takes the earlier refusal's line away.
+        #expect(await m.openChat(session: "5e6f7a8b-1794003600") == "chat:5e6f7a8b-1794003600" && m.line == nil)
+        #expect(fake.requests.filter { $0.path == "/v1/chats" }.count == 3)
     }
 
     @Test func itReadsNothingWhileItMayNot() async {
@@ -197,9 +200,14 @@ extension FleetModelContractTests {
         m.rowsShown([FleetIDs.andoria, FleetIDs.clio], by: fleetViewB)
         await m.tick(now: clock.now)
         #expect(asks(fake) == ["ids=\(FleetIDs.ares),\(FleetIDs.andoria),\(FleetIDs.clio)"])
+        let first = WireTime(date: clock.now), ares = m.reads[FleetIDs.ares]
         m.rowsShown([], by: fleetViewA); m.hide(.fleet)                     // the first view goes; the second still shows
         clock.advance(30); await m.tick(now: clock.now)
         #expect(asks(fake).count == 2 && asks(fake)[1] == "ids=\(FleetIDs.andoria),\(FleetIDs.clio)" && m.reads[FleetIDs.clio] != nil)
+        // M32 (b) of the whole-branch review: a reply replaces the lines of the sessions it serves and no others. The
+        // row asked for earlier and absent from this ask keeps its line, with the time of the read that served it.
+        #expect(ares?.said != nil && m.reads[FleetIDs.ares] == ares && m.readsAt[FleetIDs.ares] == first)
+        #expect(m.readsAt[FleetIDs.andoria] == WireTime(date: clock.now) && m.reads.count == 3)
     }
 
     @Test func aPacedOrOlderGatewayChangesNothingShown() async {

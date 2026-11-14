@@ -308,6 +308,27 @@ extension FleetDetailContractTests {
         #expect(!m.lastResponseIsGrey(FleetIDs.andoria, now: clock.now + 90))
     }
 
+    /// M31 (d) of the whole-branch review: a last response is grey by its read's age against its detail's own `at`,
+    /// the reply that served it, and not against the snapshot's. hera stops being reachable, so the session is read no
+    /// more and its detail serves the last read, with that read's time: 180 s on it is not grey, a second later it is,
+    /// under a snapshot whose own `at` stands where the fixture wrote it and which the device has just read.
+    @Test func aLastResponseIsGreyByItsReadsAgeAgainstItsDetailsOwnAt() async {
+        let (fake, m, clock) = setup()
+        await m.show(.session(FleetIDs.ares))
+        let read = WireTime(date: clock.now); #expect(m.sessionDetails[FleetIDs.ares]?.asOf == read)
+        let json = String(decoding: Fixtures.data("fleet-full"), as: UTF8.self)
+        fake.setFleet(json.replacingOccurrences(of: #"{"host": "hera", "reachable": true"#, with: #"{"host": "hera", "reachable": false"#))
+        clock.advance(180); await m.refresh(); await m.loadSession(FleetIDs.ares)
+        var detail = m.sessionDetails[FleetIDs.ares]
+        #expect(m.host("hera")?.reachable == false && detail?.asOf == read && detail?.at == WireTime(date: clock.now))
+        #expect(m.snapshot?.at == fullFleet().at && m.clock(now: clock.now)?.old == false)
+        #expect(!m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+        clock.advance(1); await m.refresh(); await m.loadSession(FleetIDs.ares)
+        detail = m.sessionDetails[FleetIDs.ares]
+        #expect(detail?.asOf == read && detail?.at == WireTime(date: clock.now) && m.clock(now: clock.now)?.old == false)
+        #expect(m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+    }
+
     /// M1 and M18 of the whole-branch review, by F3's rule: a detail is kept after its view has gone, and while its reads
     /// are refused. Its last response is grey once the detail's own `at` is more than 90 s behind the held snapshot's,
     /// and not before; the read that is served brings it back as fresh. The fake's fleet follows its clock here (M5,
