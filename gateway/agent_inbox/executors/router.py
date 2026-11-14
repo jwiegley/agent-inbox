@@ -84,8 +84,9 @@ PUBLISHING_WAIT_S = 60.0  # and for at most this long before the answer is Not s
 
 # C8.2's table where it maps R1's reply, `(status, reason)`, to a receipt's state and the item's state, and C8.8's rows
 # of R6's and R8's reasons, whose item goes back `open` in its run for a draft that did not verify, its row `pending`
-# again. Its other rows are settled by the executor itself: `publishing` waits for the row, `not_pending` and `claimed`
-# leave the item to follow the row, the four refusals that only a bug explains are `not_sent` (`router.bug`),
+# again, as it does for AR1's `box_open`, refused before any claim under pi-ask-user's box or Pi's input form, its row
+# `pending` still. Its other rows are settled by the executor itself: `publishing` waits for the row, `not_pending` and
+# `claimed` leave the item to follow the row, the four refusals that only a bug explains are `not_sent` (`router.bug`),
 # `submitting` (a replay in flight) waits for the row, and `error` is settled from the row.
 OUTCOMES: dict[tuple[str, str | None], tuple[str, str]] = {
     ("recorded", None): ("recorded", "answered"),
@@ -94,6 +95,7 @@ OUTCOMES: dict[tuple[str, str | None], tuple[str, str]] = {
     ("refused", "changed"): ("refused", "refused"),
     ("refused", "session_changed"): ("refused", "refused"),
     ("refused", "label_mismatch"): ("refused", "refused"),
+    ("refused", "box_open"): ("refused", "open"),
     ("refused", "no_text_path"): ("refused", "refused"),
     ("refused", "draft_mismatch"): ("refused", "open"),
     ("unconfirmed", "draft_mismatch"): ("unconfirmed", "uncertain"),
@@ -523,7 +525,9 @@ async def _outcome(ctx: Context, item: dict, reply: _Reply, message: str, op: st
     `router.copy_lacks_r1`, no row read; and any other `error` is settled from the row (`_from_row`), a timeout's
     without waiting out the 90 s that it has already run, an `op_mismatch`'s among them. C8.8's reasons map through
     OUTCOMES to their own receipt codes (`_RECEIPT_CODES`), none counted, `no_text_path` and `always_allow` logged as
-    `router.bug`; the outcome keeps R1's status, and a No, then chat's `body_typed`. `expired` is Not sent, the item
+    `router.bug`; AR1's `box_open`, a box open in the session over the question, is refused by its own line, the item
+    back `open`, uncounted and no bug; the outcome keeps R1's status, and a No, then chat's `body_typed`. `expired` is
+    Not sent, the item
     closed with its question (`_EXPIRED`), and so is a `not_pending` or `claimed` refusal whose row reads `expired`
     under the write's own reply, R1's answer to a replay; under another reply it is Not sent with no winner, the
     item following the row, and neither is counted."""
@@ -682,7 +686,8 @@ def _moved(item: dict, outcome: _Outcome, answer: dict, now: float, tz: str, rea
     `Answered {key} from the {via}`, the iPhone or the Watch by the write's `path`, its via (`receipts.as_write`), as
     rule 1 credits a recorded one (`withdrawal._answered`); `reach` is `lifecycle.close`'s, for the escapes of an item
     answered; an answer that the item holds with no `choice` takes the write's, the row's number. A draft that did
-    not verify puts the item back `open` in its run, with no reason, its row `pending` again (C8.8). Any other state
+    not verify puts the item back `open` in its run, with no reason, its row `pending` again (C8.8), and so does a
+    refusal under an open box, its row `pending` still (C8.2's `box_open`). Any other state
     closes the item with the outcome's own reason, `question_gone` for an `expired` write, else the state's. A
     `label_mismatch`
     makes the item need the pane, its labels differing (C8.2); a `session_changed` or a `no_text_path` marks it

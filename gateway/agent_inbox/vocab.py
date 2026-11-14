@@ -140,6 +140,7 @@ RECEIPTS: dict[tuple[str, str | None], str] = {
     ("refused", "label_mismatch"): "Labels differ: answer in the pane",
     ("refused", "session_changed"): "Changed in the pane: re-reading",
     ("refused", "draft_mismatch"): "Not sent: the typed text did not match; nothing entered",  # R6 and R8, C8.8
+    ("refused", "box_open"): "Not sent: a box is open in the session; answer it there first",  # AR1's guard, C8.2
     ("refused", "closed"): "Already decided: {decision}",
     ("refused", "item_changed"): "Not sent: item changed",
     ("refused", "not_sent"): "Not sent",

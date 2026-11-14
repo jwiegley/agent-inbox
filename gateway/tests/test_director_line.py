@@ -1,0 +1,306 @@
+# gateway/tests/test_director_line.py
+"""What the gateway reads of the recomposed director's line, R1 to R8 on AR1 (the conductor's 8290d01 and 10abc17; the
+whole-branch review's slice D): the router's refusal `box_open`, and an agent inbox turn that the line holds, read from
+rows and a store written as the line writes them. The words below are the line's own, copied from
+`director/discord_qna.py` and `director/direct_threads.py` at 10abc17, and the last test, on hera, holds them to the
+commit that AGENT_INBOX_DIALOG_COMMIT names."""
+import ast
+import logging
+import os
+import sqlite3
+import subprocess
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from agent_inbox.clock import ts
+from agent_inbox.executors.router import OUTCOMES, send_router_answer, send_router_op
+from agent_inbox.readers.discussions import read_discussions
+from agent_inbox.sanitize import sanitize
+from agent_inbox.shape.chats import shape_discussion_chat
+from agent_inbox.store import get_item
+from agent_inbox.vocab import DELIVERY, RECEIPTS
+from tests.helpers import DIALOG_COMMIT_ENV, make_ctx, run
+from tests.test_router_executor import ANSWER, ITEM, T0, answered, events, op_ctx, r1, recording, write
+
+# director/discord_qna.py at 10abc17: what `answer_app` refuses `box_open` with, after `Q:<id>: `.
+BOX_OPEN = ("pi-ask-user's box or Pi's input form is open in the session, over this question. No input sent; "
+            "answer the box in the session first.")
+# director/direct_threads.py at 10abc17: a held turn's result is `held_notice`'s.
+NEVER_SENT = "Not sent: "
+UNCERTAIN = "Delivery held: "
+INBOX_SHOWN_AFTER = 20
+INBOX_AFTER_HOLD = (
+    "The session may have moved on, so nothing that stood before is answered now. Its current message is posted to "
+    "this discussion in Discord once it has one, and a reply made to that post there is put to it. The agent inbox "
+    "does not show that post: a reply from the inbox is typed again where the post is the message this chat already "
+    "ends with, or once the session has answered a reply made in Discord, and in either case only once that message "
+    f"has stood for {INBOX_SHOWN_AFTER} seconds. A reply made before that post is not typed.")
+INBOX_NO_SURFACE = ("This discussion has no Discord thread in which the session's current message could be shown. "
+                    "Check this session locally.")
+NOT_IN_INBOX = ("the discussion now stands on a message that was posted to Discord and that the agent inbox does not "
+                "show, so this reply was written for an earlier one")
+ANOTHER_TURNS_SEND = "the session holds these words as an earlier reply of yours, which has its own turn"
+# `bind_reply`'s words for a reply that no question stood before: a first reply within 20 s of the opening.
+TOO_EARLY = "Native discussion request binding is unavailable; answer not sent"
+LINE_WORDS = {"discord_qna.py": {"BOX_OPEN": BOX_OPEN},
+              "direct_threads.py": {"NEVER_SENT": NEVER_SENT, "UNCERTAIN": UNCERTAIN, "NOT_IN_INBOX": NOT_IN_INBOX,
+                                    "INBOX_SHOWN_AFTER": INBOX_SHOWN_AFTER, "INBOX_AFTER_HOLD": INBOX_AFTER_HOLD,
+                                    "INBOX_NO_SURFACE": INBOX_NO_SURFACE, "ANOTHER_TURNS_SEND": ANOTHER_TURNS_SEND}}
+# The discussion store as the line's `connect()` makes it, R2's four columns added by its `migrate`.
+LINE_STORE = """
+    CREATE TABLE IF NOT EXISTS discussions (
+      id TEXT PRIMARY KEY, location TEXT, identity TEXT, context TEXT,
+      state TEXT, thread TEXT UNIQUE, created REAL, error TEXT);
+    CREATE TABLE IF NOT EXISTS turns (
+      event TEXT PRIMARY KEY, discussion TEXT, body TEXT, prompt TEXT,
+      state TEXT, baseline TEXT, send TEXT, created REAL, result TEXT);
+    CREATE TABLE IF NOT EXISTS posts (
+      key TEXT PRIMARY KEY, channel TEXT, body TEXT, state TEXT,
+      message TEXT, attempted REAL, error TEXT);
+    CREATE TABLE IF NOT EXISTS request_owners (
+      discussion TEXT PRIMARY KEY, request TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS turn_requests (
+      event TEXT PRIMARY KEY, request TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS attention_messages (
+      key TEXT PRIMARY KEY, body TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS turn_bindings (
+      event TEXT PRIMARY KEY, request TEXT NOT NULL, context TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS surfaces (
+      discussion TEXT PRIMARY KEY, kind TEXT NOT NULL, human TEXT);
+    CREATE TABLE IF NOT EXISTS surface_messages (
+      discussion TEXT NOT NULL, digest TEXT NOT NULL, request TEXT NOT NULL,
+      context TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY (discussion, digest));
+    CREATE TABLE IF NOT EXISTS shown_messages (
+      discussion TEXT NOT NULL, digest TEXT NOT NULL, request TEXT NOT NULL,
+      context TEXT NOT NULL, created REAL NOT NULL, PRIMARY KEY (discussion, digest));
+    CREATE TABLE IF NOT EXISTS holds_to_show (
+      event TEXT PRIMARY KEY, discussion TEXT NOT NULL, created REAL NOT NULL, tried REAL NOT NULL);
+    CREATE TABLE IF NOT EXISTS turn_answers (
+      event TEXT PRIMARY KEY, at REAL NOT NULL);
+    ALTER TABLE turns ADD COLUMN wait TEXT;
+    ALTER TABLE turns ADD COLUMN wait_at REAL;
+    ALTER TABLE turns ADD COLUMN sent_at REAL;
+    ALTER TABLE turns ADD COLUMN hold TEXT;
+"""
+CONDUCTOR = Path.home() / ".local/share/agent-deck/conductor"
+TZ = "America/Los_Angeles"
+NOW = 1794090005.0
+SESSION = "c3d4e5f6-1794010000"
+DISCUSSION = "9a8b7c6d5e4f3a2b1c0d9e8f"
+DEVICE = "7c1e2b9a40d3"
+OPENING = "Which constraint should the ledger keep: append speed or file size?"
+ANSWERED = "Append speed it is. Should the index be rebuilt now?"
+MASKED_TOKEN = "ghp_" + "A1b2C3d4" * 5  # a GitHub token of 44 characters, which the sanitizer masks
+
+
+# The router's refusal `box_open` (C8.2, C11.2).
+
+def box_open(**extra):
+    """R1's stdout for an answer under pi-ask-user's box or Pi's input form, as `answer_app` prints it at 10abc17:
+    refused before any claim, the row left `pending`, no key sent."""
+    return r1("refused", "box_open", **{"row_status": "pending", "response": f"Q:2b3b5c56de32: {BOX_OPEN}",
+                                        "op": "answer", "body_typed": None, **extra})
+
+
+def test_box_open_has_its_row_and_its_line():
+    assert OUTCOMES[("refused", "box_open")] == ("refused", "open")
+    assert RECEIPTS[("refused", "box_open")] == "Not sent: a box is open in the session; answer it there first"
+
+
+def test_an_answer_refused_under_an_open_box_is_not_sent_by_its_own_line_and_its_question_stays_open(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path); answered(ctx)
+    calls = []
+    ctx.run = recording([box_open()], calls)
+    got = run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    item = get_item(ctx.db, ITEM)
+    assert got == item["answer"]["receipt"] == {
+        "state": "refused", "code": "box_open", "text": "Not sent: a box is open in the session; answer it there first",
+        "at": ts(T0)}
+    # nothing was claimed and the row is `pending` as it was: the question is open again in its run, with no reason
+    assert (item["state"], item["stream"], item["reason"]) == ("open", "blocking", None)
+    assert (item["marks"]["needs_pane"], item["marks"]["rereading"]) == (None, False)
+    assert len(calls) == 1  # never called again
+    # the refusal is one the gateway knows: no `router.bug`, and nothing of the director's sentence in the log
+    assert [e for e in events(caplog) if e["event"] == "router.bug"] == []
+    assert "pi-ask-user" not in caplog.text
+
+
+def test_a_box_open_refusal_never_pauses_the_sessions_answers(tmp_path):
+    # the box is the session's own state, and R1 typed nothing under it: no count toward `target_paused` (§13.9)
+    ctx = make_ctx(tmp_path); answered(ctx)
+    ctx.run = recording([box_open()] * 3, [])
+    for _ in range(3):
+        run(send_router_answer(ctx, get_item(ctx.db, ITEM), ANSWER))
+    assert ctx.switches.target_paused(get_item(ctx.db, ITEM)["asker"]["session_id"], T0) is False
+
+
+@pytest.mark.parametrize("op", ["text", "chat", "no-then-chat"])
+def test_a_reply_or_a_held_chat_refused_under_an_open_box_goes_back_open_too(tmp_path, op):
+    # R1's guard stands before every op's own steps, so R6's and R8's ops meet it as an answer does
+    ctx, item = op_ctx(tmp_path, op, [box_open(op=op, body_typed=False if op == "no-then-chat" else None)], [])
+    result = run(send_router_op(ctx, item, write(op)))
+    stored = get_item(ctx.db, item["id"])
+    assert (result.receipt["state"], result.receipt["code"], result.receipt["text"]) == (
+        "refused", "box_open", RECEIPTS[("refused", "box_open")])
+    assert (stored["state"], stored["stream"], stored["reason"], result.status) == ("open", "blocking", None, "refused")
+    assert ctx.switches.target_paused(item["asker"]["session_id"], T0) is False
+
+
+# An agent inbox turn that the line holds (C8.3, C8.4, C2.2, C11.4).
+
+def held_result(lead, reason, after):
+    """A held turn's `result` as the line's `held_notice` composes it for an agent inbox turn."""
+    if lead == NEVER_SENT:
+        return NEVER_SENT + reason + ". Nothing was typed into the session. " + after
+    return (UNCERTAIN + reason + ". Your reply may have reached the session, so it is not sent again. " + after
+            + " No earlier reply is ever replayed.")
+
+
+def app_event(n):
+    return f"app:{DEVICE}:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c{n:02x}"
+
+
+def line_store(tmp_path, turns, *, thread="1435990000000000001", shown=()):
+    """A discussion store made with the line's own tables, holding one active discussion of SESSION, opened an hour
+    before NOW, an answered app turn (with its `turn_answers` row, as `answered()` writes one), and `turns`, each
+    `(event, created, state, hold, result)` as `hold_app_turn` leaves a held one: `wait` NULL, nothing sent. With a
+    thread, each held turn has its queued "show the current message" (`holds_to_show`), and `shown` are the messages
+    posted after a hold (`shown_messages`)."""
+    path = tmp_path / "direct-threads.sqlite3"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(LINE_STORE)
+        identity = '{"session": "%s", "tool": "claude", "remote": "local"}' % SESSION
+        db.execute("INSERT INTO discussions VALUES (?,?,?,?,?,?,?,NULL)",
+                   (DISCUSSION, "local/ingest-worker-3", identity, OPENING, "active", thread, NOW - 3600))
+        db.execute("INSERT INTO surfaces VALUES (?,?,?)", (DISCUSSION, "thread", "conv:req-0"))
+        db.execute("INSERT INTO request_owners VALUES (?,?)", (DISCUSSION, "conv:req-1"))
+        first = app_event(0)
+        db.execute("INSERT INTO turns (event, discussion, body, prompt, state, baseline, send, created, result, wait, "
+                   "wait_at, sent_at, hold) VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,?,NULL)",
+                   (first, DISCUSSION, "Append speed most.", "prompt", "done", "{}", "{}", NOW - 600, ANSWERED,
+                    NOW - 598))
+        db.execute("INSERT INTO turn_requests VALUES (?,?)", (first, "conv:req-2"))
+        db.execute("INSERT INTO turn_bindings VALUES (?,?,?)", (first, "conv:req-1", OPENING))
+        db.execute("INSERT INTO turn_answers VALUES (?,?)", (first, NOW - 590))
+        for event, created, state, hold, result in turns:
+            db.execute("INSERT INTO turns (event, discussion, body, prompt, state, baseline, send, created, result) "
+                       "VALUES (?,?,?,NULL,'received',NULL,NULL,?,NULL)",
+                       (event, DISCUSSION, "Rebuild it now.", created))
+            db.execute("UPDATE turns SET state=?, result=?, hold=?, wait=NULL WHERE event=?",
+                       (state, result, hold, event))
+            if thread:
+                db.execute("INSERT INTO holds_to_show VALUES (?,?,?,0)", (event, DISCUSSION, created + 1))
+        for digest, body in shown:
+            db.execute("INSERT INTO shown_messages VALUES (?,?,?,?,?)",
+                       (DISCUSSION, digest, "conv:req-3", body, NOW - 30))
+    return path
+
+
+def shaped(path):
+    discussions, turns = read_discussions(path)
+    return shape_discussion_chat(SESSION, discussions, turns, session=None, positron_hosts=(), tz=TZ, now=NOW)
+
+
+@pytest.mark.parametrize("reason,after,thread", [
+    # a reply handed over less than 20 s after the opening or the answer it follows, bound to nothing
+    (TOO_EARLY, INBOX_AFTER_HOLD, "1435990000000000001"),
+    (TOO_EARLY, INBOX_NO_SURFACE, None),  # a thread's discussion without a thread, as the fleet's `dev-bind` leaves one
+    (NOT_IN_INBOX, INBOX_AFTER_HOLD, "1435990000000000001"),
+    (ANOTHER_TURNS_SEND, INBOX_AFTER_HOLD, "1435990000000000001"),
+])
+def test_a_turn_the_line_holds_before_any_send_reads_held_unsent_with_send_again(tmp_path, reason, after, thread):
+    result = held_result(NEVER_SENT, reason, after)
+    path = line_store(tmp_path, [(app_event(1), NOW - 12, "held", "not-sent", result)], thread=thread,
+                      shown=[("0123456789abcdef", "The index is rebuilt. Anything else?")] if thread else ())
+    item, messages = shaped(path)
+    by_key = dict(messages)
+    held = by_key[f"turn:{app_event(1)}"]
+    assert (held["from"], held["text"], held["message_id"]) == ("john", "Rebuild it now.", app_event(1).split(":")[2])
+    assert (held["delivery"]["state"], held["delivery"]["line"], held["delivery"]["resend"]) == (
+        "held_unsent", DELIVERY[("held_unsent", None)], True)
+    assert held["delivery"]["line"] == "Held: the session changed; nothing sent" and held["delivery"]["sent_at"] is None
+    # the hold's result is no reply of the agent's: the chat ends with the answer to the turn before, whose ask and
+    # time the item keeps, and the message posted to Discord after the hold is in no message
+    assert list(by_key) == [f"disc:{DISCUSSION}", f"turn:{app_event(0)}", f"reply:{app_event(0)}",
+                            f"turn:{app_event(1)}"]
+    assert (by_key[f"reply:{app_event(0)}"]["text"], item["ask"]) == (ANSWERED, "Should the index be rebuilt now?")
+    assert item["since"] == ts(NOW - 598)
+    # a held turn is finished, so the turn is John's, and the discussion still binds the chat
+    assert (item["chat"]["turn"], item["chat"]["route"], item["chat"]["binding"]) == ("john", "discussion", DISCUSSION)
+    # none of the director's words for the hold is served anywhere in the item or its messages
+    served = repr(item) + repr(messages)
+    assert "Nothing was typed" not in served and "Discord" not in served and "Not sent: " not in served
+
+
+@pytest.mark.parametrize("hold,state,resend", [("uncertain", "held_uncertain", False),
+                                               ("no-reply", "held_no_reply", False)])
+def test_a_turn_the_line_holds_after_a_send_is_never_offered_again(tmp_path, hold, state, resend):
+    result = held_result(UNCERTAIN, "Native receipt check did not prove this answer is still unsent", INBOX_AFTER_HOLD)
+    path = line_store(tmp_path, [(app_event(1), NOW - 12, "held", hold, result)])
+    _, messages = shaped(path)
+    delivery = dict(messages)[f"turn:{app_event(1)}"]["delivery"]
+    assert (delivery["state"], delivery["line"], delivery["resend"]) == (state, DELIVERY[(state, None)], resend)
+    assert f"reply:{app_event(1)}" not in dict(messages)
+
+
+def test_the_lines_tables_and_a_held_turns_words_change_nothing_else_that_is_read(tmp_path):
+    # Two holds in a row, the second after a not-sent hold in a discussion without a thread (which the line leaves
+    # open to the inbox), and a result that carries a credential: each turn is read by its own row alone.
+    leaked = held_result(NEVER_SENT, f"Agent Deck refused {MASKED_TOKEN}", INBOX_NO_SURFACE)
+    path = line_store(tmp_path, [(app_event(1), NOW - 40, "held", "not-sent",
+                                  held_result(NEVER_SENT, TOO_EARLY, INBOX_NO_SURFACE)),
+                                 (app_event(2), NOW - 10, "held", "not-sent", leaked)], thread=None)
+    discussions, turns = read_discussions(path)
+    assert [(t.event, t.state, t.hold, t.wait) for t in turns] == [
+        (app_event(0), "done", None, None), (app_event(1), "held", "not-sent", None),
+        (app_event(2), "held", "not-sent", None)]
+    # the reader keeps the result as the line wrote it, and whoever serves it sanitizes it first (C0.4)
+    assert turns[2].result == leaked and MASKED_TOKEN not in sanitize(turns[2].result)
+    assert sanitize(turns[1].result) == turns[1].result == (
+        "Not sent: Native discussion request binding is unavailable; answer not sent. Nothing was typed into the "
+        "session. This discussion has no Discord thread in which the session's current message could be shown. "
+        "Check this session locally.")
+    item, messages = shape_discussion_chat(SESSION, discussions, turns, session=None, positron_hosts=(), tz=TZ, now=NOW)
+    assert [(key, m["delivery"]["state"], m["delivery"]["resend"]) for key, m in messages if m["from"] == "john"] == [
+        (f"turn:{app_event(0)}", "replied", False), (f"turn:{app_event(1)}", "held_unsent", True),
+        (f"turn:{app_event(2)}", "held_unsent", True)]
+    assert MASKED_TOKEN not in repr(item) + repr(messages)
+    assert (discussions[0].thread, item["chat"]["binding"]) == (None, DISCUSSION)
+
+
+# The words above are the line's.
+
+def _constants(source):
+    """The module-level names of `source` that are bound to a constant expression of strings and numbers, an f-string
+    over the names before it among them."""
+    found = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            try:
+                found[node.targets[0].id] = eval(compile(ast.Expression(node.value), "<line>", "eval"), {}, dict(found))
+            except Exception:  # not a constant of the kind looked for
+                continue
+    return found
+
+
+@pytest.mark.hera
+def test_the_words_copied_here_are_the_dialog_commits_own():
+    commit = os.environ.get(DIALOG_COMMIT_ENV)
+    if not commit or not (CONDUCTOR / ".git").exists():
+        pytest.skip(f"needs hera's conductor and {DIALOG_COMMIT_ENV}")
+    for name, words in LINE_WORDS.items():
+        source = subprocess.run(["git", "-C", str(CONDUCTOR), "show", f"{commit}:director/{name}"], check=True,
+                                capture_output=True, text=True, timeout=30).stdout
+        if "INBOX_SHOWN_AFTER" not in source and name == "direct_threads.py":
+            pytest.skip("the commit is from before the recomposed line: it has no INBOX_SHOWN_AFTER")
+        if "BOX_OPEN" not in source and name == "discord_qna.py":
+            pytest.skip("the commit is from before AR1: it has no BOX_OPEN")
+        constants = _constants(source)
+        assert {word: constants.get(word) for word in words} == words, name
+        if name == "direct_threads.py":
+            assert f"raise ValueError('{TOO_EARLY}')" in source
+        else:
+            assert 'return refused("box_open", row, f"Q:{row[\'id\']}: " + BOX_OPEN)' in source

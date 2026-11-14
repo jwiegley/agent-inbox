@@ -8,6 +8,7 @@ with a hold of 0, its receipt waited for (`settled`), the fleet's stores checked
 import asyncio
 import json
 import os
+import sqlite3
 import subprocess
 import time
 import uuid
@@ -26,6 +27,7 @@ from agent_inbox.devfleet.panes import ALWAYS_ALLOW_TRIPWIRE, IDLE, MENU_CLARIFY
 from agent_inbox.devfleet.talkback import scripted_reply
 from agent_inbox.executors.router import body_typed_of_row
 from agent_inbox.launch import data_dir, development_env
+from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.routercopy import current
 from agent_inbox.server import build_context
@@ -33,7 +35,7 @@ from agent_inbox.shape.pages import MISSED_MENU_AFTER_S
 from agent_inbox.store import get_item, get_messages, open_store
 from tests.helpers import (client_for, dialog_config, enrol, nothing_posted, open_ids, run, settled, signed, until,
                            until_sync)
-from tests.test_e2e import begun, worked
+from tests.test_e2e import TURN_ENDED, WORKED_WITHIN_S, begun, worked
 
 pytestmark = pytest.mark.hera
 
@@ -320,6 +322,112 @@ def test_a_bound_chat_s_message_is_delivered_by_the_worker_s_stand_in(tmp_path):
         typed = [prompt for prompt in prompts(cfg, "dev-prose") if "Append speed most." in prompt]
         assert len(typed) == 1 and typed[0].endswith("\n\nJohn:\nAppend speed most.") and sends(ctx, typed[0]) == 0
         assert sends(ctx, "Append speed most.") == 0
+        nothing_posted(cfg)
+    finally:
+        fleet.down(cfg)
+        if ctx is not None:
+            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+
+
+def test_a_message_within_20_s_of_the_discussion_s_opening_is_held_by_the_line_and_reads_held_unsent(tmp_path):
+    # The recomposed director's line (10abc17) puts a reply from the inbox to an opening only once that has stood
+    # 20 s (its INBOX_SHOWN_AFTER): one handed over sooner is bound to nothing and held as not sent, nothing typed.
+    # Here the line itself writes the hold, on a discussion opened now, as the copy's `save` leaves one and as
+    # `dev-bind` no longer does (the whole-branch review's G-20s); the gateway reads it `held_unsent`, with Send again.
+    cfg, _ = dialog_config(tmp_path)
+    ctx = None
+    try:
+        with closing(open_store(cfg.store_path)) as db:
+            copy = current(db, cfg)
+        if "INBOX_SHOWN_AFTER" not in (copy.dir / "director" / "direct_threads.py").read_text():
+            pytest.skip("the approved copy is from before the recomposed line: it holds no reply for the 20 s")
+        discussion = fleet.bind_discussion(cfg, "dev-prose")
+        store = data_dir(cfg) / "direct-threads.sqlite3"
+        with closing(sqlite3.connect(store)) as db, db:  # the fleet's own store, under the test's directory
+            db.execute("UPDATE discussions SET created = ? WHERE id = ?", (time.time(), discussion))
+        ctx = build_context(cfg)
+        d = Dialog(cfg, ctx, {})
+        device = begin(d)
+        chat_id = f"chat:{PROSE_ID}"
+        message_id = new_id()
+        turn_key = f"app:{device}:{message_id}"
+
+        async def go():
+            async with client_for(build_app(ctx)) as c:
+                await post(c, d, device, f"/v1/chats/{chat_id}/messages",
+                           message_body("Append speed most.", message_id))
+                assert (await settled(ctx, device, message_id))["state"] == "saved"
+            async with asyncio.timeout(WORKED_WITHIN_S):
+                while find_turn(store, turn_key).state not in TURN_ENDED:
+                    await asyncio.to_thread(fleet.tick, cfg)
+                    await asyncio.sleep(TICK_POLL_S)
+            await ticked(ctx, lambda: by(ctx, chat_id, "john")[-1]["delivery"]["state"] != "saved")
+
+        run(go())
+        turn = find_turn(store, turn_key)
+        assert (turn.state, turn.hold, turn.sent_at) == ("held", "not-sent", None)
+        assert turn.result == ("Not sent: Native discussion request binding is unavailable; answer not sent. Nothing "
+                               "was typed into the session. This discussion has no Discord thread in which the "
+                               "session's current message could be shown. Check this session locally.")
+        john = by(ctx, chat_id, "john")[-1]
+        delivery = john["delivery"]
+        assert (john["message_id"], delivery["state"], delivery["line"], delivery["resend"]) == (
+            message_id, "held_unsent", "Held: the session changed; nothing sent", True)
+        # nothing was typed, the hold's words are no message of the chat, and the chat is still the discussion's
+        assert not [prompt for prompt in prompts(cfg, "dev-prose") if "Append speed most." in prompt]
+        assert [m["text"] for m in by(ctx, chat_id, "agent")] == [panes.PROSE]
+        chat = get_item(ctx.db, chat_id)["chat"]
+        assert (chat["route"], chat["binding"], chat["turn"]) == ("discussion", discussion, "john")
+        nothing_posted(cfg)
+    finally:
+        fleet.down(cfg)
+        if ctx is not None:
+            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+
+
+def test_a_second_message_within_20_s_of_the_reply_it_follows_is_held_and_nothing_more_is_typed(tmp_path):
+    # The line's 20 s again, after an answer: the first message is typed and answered (the discussion was opened a
+    # minute back), and one handed over at once after that answer is put to the opening, which the session has moved
+    # past: the worker holds it as not sent, and the pane takes no second prompt.
+    cfg, _ = dialog_config(tmp_path)
+    ctx = None
+    try:
+        with closing(open_store(cfg.store_path)) as db:
+            copy = current(db, cfg)
+        if "INBOX_SHOWN_AFTER" not in (copy.dir / "director" / "direct_threads.py").read_text():
+            pytest.skip("the approved copy is from before the recomposed line: it holds no reply for the 20 s")
+        fleet.bind_discussion(cfg, "dev-prose")
+        store = data_dir(cfg) / "direct-threads.sqlite3"
+        ctx = build_context(cfg)
+        d = Dialog(cfg, ctx, {})
+        device = begin(d)
+        chat_id = f"chat:{PROSE_ID}"
+        first, second = new_id(), new_id()
+
+        async def go():
+            async with client_for(build_app(ctx)) as c:
+                await post(c, d, device, f"/v1/chats/{chat_id}/messages", message_body("Append speed most.", first))
+                await settled(ctx, device, first)
+                await worked(cfg, ctx, f"app:{device}:{first}", chat_id)
+                await post(c, d, device, f"/v1/chats/{chat_id}/messages", message_body("And the index?", second))
+                await settled(ctx, device, second)
+            async with asyncio.timeout(WORKED_WITHIN_S):
+                while find_turn(store, f"app:{device}:{second}").state not in TURN_ENDED:
+                    await asyncio.to_thread(fleet.tick, cfg)
+                    await asyncio.sleep(TICK_POLL_S)
+            await ticked(ctx, lambda: by(ctx, chat_id, "john")[-1]["delivery"]["state"] != "saved")
+
+        run(go())
+        turn = find_turn(store, f"app:{device}:{second}")
+        assert (turn.state, turn.hold, turn.sent_at) == ("held", "not-sent", None), turn
+        assert turn.result.startswith("Not sent: ") and turn.result.endswith(
+            ". Nothing was typed into the session. This discussion has no Discord thread in which the session's "
+            "current message could be shown. Check this session locally."), turn.result
+        delivery = by(ctx, chat_id, "john")[-1]["delivery"]
+        assert (delivery["state"], delivery["line"], delivery["resend"]) == (
+            "held_unsent", "Held: the session changed; nothing sent", True)
+        assert not [prompt for prompt in prompts(cfg, "dev-prose") if "And the index?" in prompt]
+        assert by(ctx, chat_id, "agent")[-1]["text"] == scripted_reply("dev-prose", 0)
         nothing_posted(cfg)
     finally:
         fleet.down(cfg)
