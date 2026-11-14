@@ -483,7 +483,7 @@ private struct WindowRoot: ViewModifier {
 
     /// Closes the window: nothing more is drawn, and its scene's session is destroyed. `discarding`, the window is one
     /// a fixture's launch does not keep, which stays blank whatever comes; any other draws again if the system refuses
-    /// the destruction, which it says on a queue of its own.
+    /// the destruction, which its handler hears wherever the system calls it, and takes to the main actor.
     private func close(discarding: Bool = false) {
         if discarding {
             closing.discard()
