@@ -125,6 +125,28 @@ import AgentInboxFixtures
         #expect(lines[1] == SessionRead(id: working, said: nil, saidAt: nil, doing: "agent: review the migration", asOf: nil))
     }
 
+    /// M9 and M42 of the whole-branch review: the fleet of every word serves what no other fixture did, each as hera
+    /// can. A last response hera cut at 64 KiB; one that is not Markdown, with marks that would read as Markdown; and,
+    /// for the steward with no session, the three ends of an ask for DIGEST.md in turn, the last one standing: an ask
+    /// hera could not serve, a digest it cut at 32 KiB, and no DIGEST.md at all. The detail's own read has no digest.
+    @Test func theFleetOfEveryWordServesACutResponseAPlainOneAndADigestsThreeEnds() async throws {
+        let (fake, words, _) = setup("fleet-words")
+        let cut = try #require(try await words.call(.session(id: "e0000002-1794100000")).lastResponse)
+        #expect(cut.truncated && cut.isMarkdown && cut.text.hasPrefix("The login failed twice."))
+        let plain = try #require(try await words.call(.session(id: "e0000003-1794100000")).lastResponse)
+        #expect(!plain.truncated && !plain.isMarkdown && plain.text == "Usage limit reached at **13:58**; it resets at 16:00.")
+        #expect(try await words.call(.steward(name: "quiet-steward")).digest == nil)
+        await #expect(throws: GatewayError.self) { _ = try await words.call(.steward(name: "quiet-steward", digest: true)) }
+        #expect(fake.requests.last?.query == "digest=1")
+        let second = try #require(try await words.call(.steward(name: "quiet-steward", digest: true)).digest)
+        #expect(second.truncated && second.text == "# Digest\n\nNothing is open on +quiet.")
+        for _ in 0..<2 { #expect(try await words.call(.steward(name: "quiet-steward", digest: true)).digest == nil) }
+        #expect(try await words.call(.steward(name: "quiet-steward")).members.isEmpty)
+        // C3.7's example steward has one DIGEST.md, served at every ask.
+        let (_, c, _) = setup()
+        for _ in 0..<2 { #expect(try await c.call(.steward(name: "nix-steward", digest: true)).digest?.truncated == false) }
+    }
+
     /// M5 and M23 of the whole-branch review, ruled: by default the snapshot is the fixture's, its `at` and every
     /// `as_of` as written, whatever the clock, and the pinned tests read those literal times. A test that asks for it
     /// (`fleetFollowsClock()`) is served `at` as the fake's clock, with each source's `as_of`, each reachable host's and

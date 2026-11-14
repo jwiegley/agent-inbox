@@ -101,7 +101,8 @@ import Foundation
 ///   A session's detail: its row of the fleet, those four, its `doing` whatever its kind, and its `last_response`, and
 ///   `at` now; an id out of C0.5's form is 400 `malformed`, and one the fleet does not list 404 `session_not_listed`. A
 ///   steward's detail: its Conductor of the fleet with the `members` and `decisions` of `fleet-reads.json`, and its
-///   `digest` only with `digest=1`; any other query is 400 `malformed`, and a name that is no steward of the fleet's 404
+///   `digest` only with `digest=1`, or, for a steward whose entry has `digest_asks`, what that list gives each such ask
+///   in turn, a refusal among them; any other query is 400 `malformed`, and a name that is no steward of the fleet's 404
 ///   `not_a_steward`.
 /// - `GET /v1/sessions/{id}/pane` (`pane.json`, captured now), and `/v1/router` and `/v1/builds`, which start as their
 ///   files: the router's head is a commit it does not list, one outside the six files, and the builds' diff is altered.
@@ -527,6 +528,8 @@ private struct Gateway {
     /// Whether the served snapshot's `at` and the times of what hera keeps reading follow the clock
     /// (`FakeGateway.fleetFollowsClock`).
     var fleetFollowsClock = false
+    /// How many asks for each steward's DIGEST.md the fake has answered, by the steward's name (`stewardDetail`).
+    var digestAsks: [String: Int] = [:]
     /// When the said read last read each session whose `fleet-reads.json` entry writes no `as_of` of its own, by session
     /// id (`sessionRead`): the clock at the last on-screen read or detail that named it while its host was reachable.
     var saidReadAt: [String: WireTime] = [:]
@@ -1235,13 +1238,27 @@ private struct Gateway {
     /// `members` and `decisions` `fleet-reads.json` holds for it, none for a steward it lacks; its `digest` only when the
     /// query is `digest=1`, else `null`. Any other query is 400 `malformed`; a name that is no steward of the fleet's, 404
     /// `not_a_steward`.
-    private func stewardDetail(_ name: String, query: String) throws(Refusal) -> Reply {
+    ///
+    /// A steward whose entry has `digest_asks` is served them in turn, one for each ask of `digest=1`, the last one at
+    /// every ask after it: an entry's `refused`, `{status, code, reason}`, is hera's refusal of that ask, and any other
+    /// entry's `digest` is the digest served, `null` for a steward with no DIGEST.md. So one fixture steward shows each
+    /// end of John's ask.
+    private mutating func stewardDetail(_ name: String, query: String) throws(Refusal) -> Reply {
         guard query.isEmpty || query == "digest=1" else { throw malformed }
         guard let conductor = steward(name) else { throw notASteward }
         let read = parse(Fixtures.data("fleet-reads"))["stewards"]?[name]
+        var digest = query.isEmpty ? .null : read?["digest"] ?? .null
+        if !query.isEmpty, let asks = read?["digest_asks"]?.arrayValue, !asks.isEmpty {
+            let ask = asks[min(digestAsks[name, default: 0], asks.count - 1)]
+            digestAsks[name, default: 0] += 1
+            if let refused = ask["refused"], !refused.isNull {
+                throw refusal(refused["status"]?.intValue ?? 503, refused["code"]?.stringValue ?? "",
+                              refused["reason"]?.stringValue ?? "")
+            }
+            digest = ask["digest"] ?? .null
+        }
         return reply(200, obj(["conductor": conductor, "members": read?["members"] ?? .array([]),
-                               "decisions": read?["decisions"] ?? .array([]),
-                               "digest": query.isEmpty ? .null : read?["digest"] ?? .null]))
+                               "decisions": read?["decisions"] ?? .array([]), "digest": digest]))
     }
 
     // MARK: Pairing, approvals and the roster
