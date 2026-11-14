@@ -315,7 +315,9 @@ class Notifier:
         own are issued, their hashes kept for the audit. None for an item that is gone or has left the stream, and
         the nonces issued under the tag are voided then too: those of a body that was posted and never recorded as
         accepted, which may be on the phone all the same, and which a close could not void, the item having no
-        `notifications` row to be found by (C7.5; M4 and M10 of the whole-branch review).
+        `notifications` row to be found by (C7.5; M4 and M10 of the whole-branch review). The notice of an
+        unreachable host whose name is withheld (`policy.withholds_host`) is composed as a Positron item is: an
+        empty title, `Positron item`, Later and Open, and so no nonce.
 
         A `summary` row's is the summary as it stands at `now` (`policy.summary`): None when no item that joined it
         is still in the stream. A `clear` row's is the clear of its tag; None for the summary's own while an item
@@ -338,6 +340,9 @@ class Notifier:
                 nonces.void_tag(db, row["tag"])
             return None
         item = json.loads(stored["data"])
+        digest = item["display_digest"]
+        if policy.withholds_host(self.ctx, item):  # a Positron host's notice goes as a Positron item does
+            item = {**item, "positron": True}
         hashes: list[str] = []
 
         def issue(choice: str, kind: str, auth: bool, destructive: bool) -> str:
@@ -348,7 +353,7 @@ class Notifier:
         with txn(db):
             nonces.void_tag(db, row["tag"])
             body = compose_item(item, level=row["level"], key=self.ctx.tag_key, tz=self.ctx.cfg.tz, issue=issue)
-        return Composed(body, tuple(hashes), item["id"], item["display_digest"])
+        return Composed(body, tuple(hashes), item["id"], digest)
 
     def _replacement(self, row: sqlite3.Row) -> Composed | None:
         """The body of the `replacement` row `row` for one attempt: C7.2's replacement for the item of its tag, read

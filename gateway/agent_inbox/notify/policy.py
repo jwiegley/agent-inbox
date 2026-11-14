@@ -79,6 +79,7 @@ _BLOCKING_KINDS = ("poll", "yesno", "chat")  # C7.8: the kinds that notify for b
 _HA_DOWN = "pipe:ha-down:"  # the one health notice that is never sent: Home Assistant cannot carry word of its failure
 _SCANNER_SILENT = "scanner-silent"  # C11.8: the check whose open episode is the scanner's outage
 _STEWARD_QUESTION = "stq:"  # a steward's question, which the gateway reads from the steward's own files (C7.8)
+_HOST_NOTICE = "pipe:host-"  # C11.8: the notice of an unreachable host, `pipe:host-<host>:<episode>`
 
 # C7.9: the states an item closes into when it leaves the unread stream; `refused` is one more, once its question is
 # gone (`closed`).
@@ -108,6 +109,23 @@ def level_of(item: dict) -> str | None:
     if item["blocking"]["value"] and item["kind"] in _BLOCKING_KINDS:
         return "blocking"
     return None
+
+
+def withholds_host(ctx: Context, item: dict) -> bool:
+    """Whether `item` is the notice of an unreachable host whose name is kept from what goes through Home
+    Assistant (M12 of the whole-branch review, as ruled): `pipe:host-<host>:<n>`, where the host is one that
+    gateway.toml lists as Positron's, or every row it has in the unread stream is a Positron item's. The notice's
+    ask names the host and counts its open items, and a Positron item's own notification and the summary both
+    withhold that host (C1.6, C7.8); so the notifier composes such a notice as a Positron item is composed, the
+    fixed words alone, with Later and Open. The item, and what the app shows of it, are as they were."""
+    if not item["id"].startswith(_HOST_NOTICE):
+        return False
+    host = item["id"][len(_HOST_NOTICE):].rpartition(":")[0]
+    if host in ctx.cfg.positron_hosts:
+        return True
+    rows = ctx.db.execute("SELECT COUNT(*) AS n, COALESCE(SUM(positron), 0) AS positron FROM items "
+                          "WHERE host = ? AND stream IS NOT NULL", (host,)).fetchone()
+    return rows["n"] > 0 and rows["positron"] == rows["n"]
 
 
 def present(ctx: Context, item: dict, now: float) -> bool:

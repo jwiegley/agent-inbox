@@ -1454,3 +1454,31 @@ def test_on_another_iphone_every_standing_row_is_ended_with_no_body_sent(tmp_pat
     assert cards(posts[n:]) == [(fresh["tag"], "active")]
     leave(ctx, stays["id"]); ha_step(ctx)
     assert len(posts) == n + 1                                              # and an ended card's close sends nothing
+
+
+# The fix wave, M12: the notice of an unreachable host whose items are all Positron's names no host on the phone.
+
+@pytest.mark.parametrize("positron, listed, withheld", [(True, False, True), (False, True, True), (False, False, False)])
+def test_the_notice_of_a_host_whose_items_are_all_positrons_carries_no_host_name(tmp_path, positron, listed, withheld):
+    ctx, posts = ha_ctx(tmp_path)
+    on_work = {**D1["asker"], "host": "workhost"}
+    if listed:                                                              # gateway.toml lists the host as Positron's
+        ctx.cfg = replace(ctx.cfg, positron_hosts=("workhost",))
+    poll(ctx, item_id="qna:aaaaaaaaaaa1", asker=on_work, positron=True)
+    poll(ctx, item_id="qna:aaaaaaaaaaa2", asker=on_work, positron=positron)
+    notice = Notices(ctx).open("host-workhost", ctx.clock.now(), host="workhost", n=2)
+    assert notice["ask"] == "workhost unreachable 15 min with 2 open items" and notice["positron"] is False
+    ha_due(ctx)
+    (post,) = [p for p in posts if p["tag"] == notice["tag"]]
+    assert post["level"] == "time-sensitive"
+    if withheld:                                                            # the Positron form: the fixed words alone
+        assert (post["title"], post["body"]) == ("", "Positron item")
+        assert [b["kind"] for b in post["buttons"]] == ["later", "open"]
+        assert "workhost" not in json.dumps(post)
+    else:
+        assert post["body"] == "workhost unreachable 15 min with 2 open items"
+        assert [b["kind"] for b in post["buttons"]] == ["read", "open"]
+    assert get_item(ctx.db, notice["id"])["ask"] == notice["ask"]           # the app's item is as it was
+    other = Notices(ctx).open("scanner-silent", ctx.clock.now())            # and any other notice goes whole
+    ha_due(ctx)
+    assert [p["body"] for p in posts if p["tag"] == other["tag"]] == [other["ask"]]
