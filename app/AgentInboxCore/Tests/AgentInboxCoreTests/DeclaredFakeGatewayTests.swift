@@ -302,4 +302,48 @@ import AgentInboxFixtures
             #expect(page?.state == .cleared && page?.stream == nil && words(page?.reason) == "cleared: Hold ended 14:20")
         }
     }
+
+    /// M5 and M9 of phase 2D's whole-branch review: hera's batch of notices marked read is one hold that no notice's end
+    /// drops (`Applier.drop_when_resolved` false), and its applier passes over the notice that left.
+    @Test func aBatchsHoldStaysWhenOneOfItsNoticesIsWithdrawn() async throws {
+        let stall = "page:0123456789abcdef0123456789abcdef"
+        /// A fake whose stream holds a second notice, `notice-stall`, beside the held page, and a batch over both.
+        func batched() async throws -> (FakeGateway, GatewayClient, TestClock, HoldAccepted) {
+            let (fake, c, clock) = setup()
+            let notice = String(decoding: Fixtures.data("notice-stall"), as: UTF8.self)
+                .replacingOccurrences(of: #""seq": 1008"#, with: #""seq": 1007"#)
+            fake.emit(#"{"seq": 1007, "at": "2026-11-07T22:20:05.000Z", "type": "item", "data": \#(notice)}"#)
+            let batch = try await c.call(.readBatch(body: ReadBatchBody(ids: [DeclaredIDs.held, stall], holdMs: 3000)))
+            #expect(batch.op == .readBatch && batch.target == DeclaredIDs.held)
+            #expect(try await latest(c, DeclaredIDs.held)?.state == .held)
+            #expect(try await latest(c, stall)?.state == .held)
+            return (fake, c, clock, batch)
+        }
+        do {
+            let (fake, c, clock, batch) = try await batched()
+            let before = try await sync(c).head
+            fake.withdraws(DeclaredIDs.held, .holdEnded)
+            // The page alone moved: the hold stands, and the other notice is still held by it.
+            #expect(try await trail(c, after: before) == ["item \(DeclaredIDs.held) cleared"])
+            #expect(try await hold(c, batch.holdId)?.state == .held)
+            #expect(try await latest(c, stall)?.state == .held)
+            advance(fake, clock, 3)
+            let applied = try await hold(c, batch.holdId)
+            #expect(applied?.state == .applied && applied?.reason == nil)
+            let other = try await latest(c, stall)
+            #expect(other?.state == .markedRead && other?.stream == nil && words(other?.reason) == "marked_read: Marked read")
+            let page = try await latest(c, DeclaredIDs.held)
+            #expect(page?.state == .cleared && page?.stream == nil && words(page?.reason) == "cleared: Hold ended 14:20")
+        }
+        do {
+            // An Undo after the withdrawal is taken, and gives back the notice the hold still holds, alone.
+            let (fake, c, _, batch) = try await batched()
+            fake.withdraws(DeclaredIDs.held, .holdEnded)
+            let undone = try await c.call(.cancelHold(id: batch.holdId))
+            #expect(undone.state == .cancelled && undone.op == .readBatch)
+            let other = try await latest(c, stall)
+            #expect(other?.state == .open && other?.stream == .rest && other?.reason == nil)
+            #expect(try await latest(c, DeclaredIDs.held)?.state == .cleared)
+        }
+    }
 }

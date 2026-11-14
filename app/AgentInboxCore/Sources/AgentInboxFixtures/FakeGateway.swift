@@ -127,8 +127,9 @@ import Foundation
 /// An item leaves on the gateway's own evidence only when a test says so (`withdraws(_:_:)`; C1.8, C8.10, C8.12): the
 /// item closes `resolved_elsewhere` with C1.5's reason, or `cleared` with `Hold ended {time}`; a hold still `held` that
 /// took it is then dropped, its event `dropped` with the reason `resolved` and C11.2's line, which an answer's
-/// `answer.receipt` carries too, in an event of the item ahead of the hold's, as hera writes them; and a later answer's
-/// 409 `already_answered` names the winner kept, the pane or one not known.
+/// `answer.receipt` carries too, in an event of the item ahead of the hold's, as hera writes them, but for a batch of
+/// notices marked read, whose hold stays and marks the notices it still holds; and a later answer's 409
+/// `already_answered` names the winner kept, the pane or one not known.
 ///
 /// Anything scripted wins over all of it, and anything else is answered 404 `not_found`.
 public final class FakeGateway: HTTPTransport, @unchecked Sendable {
@@ -210,9 +211,10 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
     /// the item is dropped: an answer that the hold placed takes the receipt `dropped`, `resolved`, with C11.2's line,
     /// `Not sent: already answered in the pane` for `answeredInPane` and `Not sent` for the other two, held no more, and
     /// the hold's event follows, `dropped` with the reason `resolved` and the same line; an Undo of it is then 404
-    /// `hold_not_found`. A later answer's 409 `already_answered` names the winner kept: the pane for `answeredInPane`,
-    /// one not known for `resolvedInSession`, each with no choice. An id the log lacks, or an item that is neither in
-    /// the stream nor `held` by a hold still pending, is a mistake in the test and stops it.
+    /// `hold_not_found`. A batch of notices marked read keeps its hold, which marks the others when it falls due. A
+    /// later answer's 409 `already_answered` names the winner kept: the pane for `answeredInPane`, one not known for
+    /// `resolvedInSession`, each with no choice. An id the log lacks, or an item that is neither in the stream nor
+    /// `held` by a hold still pending, is a mistake in the test and stops it.
     public func withdraws(_ itemId: String, _ how: Withdrawal) {
         lock.withLock { gateway.withdraws(itemId, how) }
     }
@@ -2133,7 +2135,11 @@ private struct Gateway {
                 $0.setting("state", .string("open")).setting("stream", .string(Self.run(of: $0))).setting("reason", .null)
             }
         case .readBatch:
+            // hera's `_apply_read_batch`: each notice while it is still as the batch left it, `held` where the batch
+            // took it, else marked read already; one that left meanwhile, withdrawn in the hold, is passed over.
             for target in hold.named {
+                let left = hold.before[target] == nil ? "marked_read" : "held"
+                guard snapshot(target)?["state"]?.stringValue == left else { continue }
                 markRead(target, reasonJSON("marked_read", "Marked read", at: at), at: at)
             }
         case .done:
@@ -2288,8 +2294,10 @@ private struct Gateway {
     /// `winner` with its first letter lowered and its closing period dropped, or `Not sent` alone for no winner and for
     /// one not known, and is held no more, its `hold_id` and `due_at` `null`, in an event of the item; an item with no
     /// answer of that hold keeps what it has; and the hold's event follows, `dropped` with the reason `resolved` and the
-    /// same line. Any other item that hold took, still `held`, goes back as it was, as at an undo. A `winner` given is
-    /// kept for the 409 of a later answer (`alreadyAnswered`).
+    /// same line. A batch of notices marked read is not dropped (hera's `Applier.drop_when_resolved`, false for
+    /// `read-batch` alone; M5 and M9): one notice's end is no reason to drop the others', so its hold stays `held`, an
+    /// Undo of it still gives back the notices it holds, and its applier passes over the one that left (`apply`). A
+    /// `winner` given is kept for the 409 of a later answer (`alreadyAnswered`).
     private mutating func closeOnEvidence(
         _ id: String, winner: JSONValue?, at: WireTime, _ close: (JSONValue) -> JSONValue
     ) {
@@ -2298,11 +2306,8 @@ private struct Gateway {
         let receipt = receiptJSON("dropped", code: "resolved", text: line, at: at)
         changeItem(id, at: at, close)
         for holdId in holdOrder {
-            guard let hold = holds[holdId], hold.state == "held", hold.before[id] != nil else { continue }
-            for other in hold.named where other != id {
-                guard let before = hold.before[other], snapshot(other)?["state"]?.stringValue == "held" else { continue }
-                changeItem(other, at: at) { _ in before }
-            }
+            guard let hold = holds[holdId], hold.state == "held", hold.op != "read-batch", hold.before[id] != nil
+            else { continue }
             holds[holdId]?.state = "dropped"
             holds[holdId]?.dropReason = reasonJSON("resolved", line, at: at)
             holds[holdId]?.settled = receipt
