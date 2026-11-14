@@ -58,7 +58,7 @@ public final class FleetModel {
     /// Counts the calls of `forget()`. A read, of the snapshot, of the rows on screen, of a detail or of a digest, keeps
     /// its reply only while this is what it was when the read began.
     public private(set) var epoch = 0
-    /// Counts the calls of `tick(now:)`, so that a view that reads it is drawn again as the clock moves.
+    /// Counts the moves of the clock (`clockMoved()`), so that a view that reads it is drawn again as the clock moves.
     public private(set) var ticks = 0
 
     /// How long after the last read's start a tick reads the snapshot again, in seconds (C2.4).
@@ -250,15 +250,29 @@ public final class FleetModel {
         await refresh()
     }
 
-    /// The clock moved to `now`: while a fleet view is shown, the snapshot is read once 30 s have passed since the last read
-    /// began, whatever the frames, so that a quiet fleet neither freezes nor greys (C3.7); then each shown detail is read
+    /// The clock moved to `now`: `clockMoved()`, then `readDue(now:)`. The app calls the two apart, the first every second
+    /// and the second only once the one before has ended, so that a read hera is slow to answer holds up no age and no
+    /// grey (`InboxApp.tick()`).
+    public func tick(now: Date) async {
+        clockMoved()
+        await readDue(now: now)
+    }
+
+    /// The clock moved: the views that read `ticks` are drawn again, with the ages and the grey the device's clock gives
+    /// now (C3.7). It reads nothing and waits for nothing, so it is called every second whatever read is on its way: while
+    /// hera does not answer, the ages go on and every value greys once the snapshot was read more than 90 s ago.
+    public func clockMoved() {
+        ticks += 1
+    }
+
+    /// What is due at `now` is read: while a fleet view is shown, the snapshot once 30 s have passed since the last read
+    /// began, whatever the frames, so that a quiet fleet neither freezes nor greys (C3.7); then each shown detail
     /// again once 30 s have passed since its last read began (`loadDueDetails(now:)`); and then the rows on screen are
-    /// asked for their lines when that is due (`askForRows(now:)`).
+    /// asked for their lines when that is due (`askForRows(now:)`). It returns once those reads have ended.
     ///
     /// A `now` earlier than the last read's start means that the device's clock was set back; it counts as due, so that no
     /// read waits for the clock to catch up with where it was.
-    public func tick(now: Date) async {
-        ticks += 1
+    public func readDue(now: Date) async {
         guard showing else { return }
         if snapshotIsDue(at: now) {
             await refresh()

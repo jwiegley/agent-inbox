@@ -1241,8 +1241,10 @@ public final class InboxApp {
     /// One tick: the strip's time and the filter's idle time (§5.5, §6.5), the engine's state, the outbox's answers that have
     /// aged into `Not sent ({n}) · Review`, its messages that have aged past going by themselves (§9.5), and, where the
     /// platform idles, the idle purge once `idlePurgeAfter` has passed in front with no click or key press (§13.13, C1.6).
-    /// Last the fleet's tick, which reads the snapshot and asks for the rows on screen when they are due (C2.4, C3.7), in
-    /// a task of its own, so that a slow hera holds up no tick; none starts while the tick before's has not ended.
+    /// Last the fleet's tick in its two parts. Its clock moves at every tick (`FleetModel.clockMoved()`), whatever read is
+    /// on its way, so that the fleet's ages go on and its values grey at their 90 s while hera does not answer (C3.7).
+    /// Its reads, of the snapshot, the shown details and the rows on screen when they are due (C2.4, C3.7), go in a task
+    /// of their own, so that a slow hera holds up no tick; none starts while the task before has not ended.
     private func tick() async {
         let at = now()
         flow?.tick(now: at)
@@ -1254,9 +1256,10 @@ public final class InboxApp {
            at.timeIntervalSince(lastActivityAt) >= after {
             await idle()
         }
+        fleet?.clockMoved()
         if fleetTicking == nil, let fleet {
             fleetTicking = Task { [weak self, weak fleet] in
-                await fleet?.tick(now: at)
+                await fleet?.readDue(now: at)
                 // A connection that went meanwhile let the task go itself, and a later one's task is not this one's to end.
                 if let self, let fleet, self.fleet === fleet { self.fleetTicking = nil }
             }

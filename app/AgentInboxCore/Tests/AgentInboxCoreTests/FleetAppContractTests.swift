@@ -218,8 +218,10 @@ import AgentInboxFixtures
     }
 
     /// The app's own tick carries the fleet's (C2.4): a quiet fleet is read again 30 s after its last read. A read hera is
-    /// slow to answer holds up no tick, and no tick starts the fleet's again while the one before has not ended.
-    @Test(.timeLimit(.minutes(2))) func theTicksReadAQuietFleetAndASlowReadHoldsUpNoTick() async throws {
+    /// slow to answer holds up no tick, and no tick starts the fleet's reads again while those before have not ended; but
+    /// the fleet's clock moves at every tick meanwhile (F2 of the dashboard's whole-branch review), so that its ages go on
+    /// and, 91 s after the last good read, every value is grey, with the snapshot's read still on its way.
+    @Test(.timeLimit(.minutes(2))) func theTicksReadAQuietFleetAndASlowReadHoldsUpNoTickAndNotTheFleetsClock() async throws {
         let clock = TestClock(), ticks = Ticks(), f = fake { clock.now }
         let held = Holding(f, holding: "/v1/fleet", after: 1, accepting: true)
         let a = try await launched(platform(held, now: { clock.now }, sleep: { _ in try await ticks.sleep() }))
@@ -228,17 +230,22 @@ import AgentInboxFixtures
         let fleet = try #require(a.fleet)
         await fleet.show(.fleet)                                              // the first read goes through
         clock.advance(29); try await ticks.step()
-        try await until { fleet.ticks == 1 }
-        #expect(requests(f, to: "/v1/fleet").count == 1)
+        #expect(fleet.ticks == 1 && requests(f, to: "/v1/fleet").count == 1)
         clock.advance(1); try await ticks.step()
         try await held.arrived()                                              // the tick's read, 30 s on, is held on its way
         clock.advance(1); try await ticks.step()
-        clock.advance(1); try await ticks.step()                              // the app ticks on meanwhile
-        #expect(fleet.ticks == 2 && requests(f, to: "/v1/fleet").count == 2 && fleet.readAt == fleetT0)
+        clock.advance(1); try await ticks.step()                              // the app ticks on meanwhile, and the fleet's clock with it
+        #expect(fleet.ticks == 4 && requests(f, to: "/v1/fleet").count == 2 && fleet.readAt == fleetT0)
+        #expect(fleet.clock(now: clock.now)?.old == false && fleet.clock(now: clock.now)?.ran == 32)
+        clock.advance(58); try await ticks.step()                             // 90 s after the last good read: not yet old
+        #expect(fleet.ticks == 5 && fleet.clock(now: clock.now)?.old == false)
+        clock.advance(1); try await ticks.step()                              // 91 s, the read still held: every value is grey
+        #expect(fleet.ticks == 6 && fleet.clock(now: clock.now)?.old == true)
+        #expect(requests(f, to: "/v1/fleet").count == 2 && fleet.readAt == fleetT0)
         held.release()
         try await until { fleet.readAt == clock.now }
         clock.advance(1); try await ticks.step()
-        try await until { fleet.ticks == 3 }                                  // and the fleet's ticks go on once it has ended
+        #expect(fleet.ticks == 7 && fleet.clock(now: clock.now)?.old == false)
         await a.background()
     }
 }

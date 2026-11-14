@@ -68,14 +68,33 @@ import AgentInboxFixtures
         #expect(m.snapshot == nil && m.isEmpty && m.showing)
     }
 
-    @Test func aReadThatFailsKeepsTheSnapshotAndSaysWhy() async {
-        let (fake, m, _) = setup()
+    /// Review Focus 2's second half (F14 of the whole-branch review): a read that fails leaves the snapshot's read time
+    /// where the last good read put it, so that through an outage every value greys 90 s after that read, however many
+    /// reads fail meanwhile.
+    @Test func aReadThatFailsKeepsTheSnapshotAndItsReadTimeAndSaysWhy() async {
+        let (fake, m, clock) = setup()
         await m.show(.fleet)
+        let first = clock.now; #expect(m.readAt == first)
         fake.script("GET", "/v1/fleet", status: 503, json: #"{"error": {"code": "unavailable", "reason": "hera is restarting.", "args": {}, "retry_after_s": null}}"#)
-        await m.refresh(); #expect(m.line == "hera is restarting." && m.snapshot == fullFleet())
+        clock.advance(30); await m.refresh()
+        #expect(m.line == "hera is restarting." && m.snapshot == fullFleet() && m.readAt == first)
         fake.fail(.lan, with: .notConnected, times: 1); fake.fail(.wg, with: .notConnected, times: 1)
-        await m.refresh(); #expect(m.line == "Offline" && m.snapshot == fullFleet())
-        await m.refresh(); #expect(m.line == nil)
+        clock.advance(30); await m.refresh()
+        #expect(m.line == "Offline" && m.snapshot == fullFleet() && m.readAt == first)
+        #expect(m.clock(now: first + 90)?.old == false && m.clock(now: first + 91)?.old == true)
+        clock.advance(31); #expect(m.clock(now: clock.now)?.old == true)
+        await m.refresh(); #expect(m.line == nil && m.readAt == clock.now && m.clock(now: clock.now)?.old == false)
+    }
+
+    /// The clock and the reads apart (F2 of the whole-branch review): `clockMoved()` moves the ticks and reads nothing,
+    /// where a read is due too; `readDue(now:)` reads what is due and moves no tick; `tick(now:)` is the two together.
+    @Test func theClockMovesWithoutAReadAndAReadMovesNoClock() async {
+        let (fake, m, clock) = setup()
+        await m.show(.fleet)
+        clock.advance(30); m.clockMoved(); m.clockMoved()
+        #expect(m.ticks == 2 && reads(fake) == 1)
+        await m.readDue(now: clock.now); #expect(m.ticks == 2 && reads(fake) == 2 && m.readAt == clock.now)
+        clock.advance(30); await m.tick(now: clock.now); #expect(m.ticks == 3 && reads(fake) == 3)
     }
 
     /// Review Focus 5: C3.7 "An older gateway".
