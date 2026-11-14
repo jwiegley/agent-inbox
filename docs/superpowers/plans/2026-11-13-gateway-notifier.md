@@ -959,7 +959,7 @@ def test_a_row_no_longer_wanted_is_dropped_unposted_and_audited(tmp_path):
     results = [json.loads(r["body"])["result"] for r in ctx.db.execute("SELECT body FROM audit WHERE op = 'ha-notify'")]
     assert results == ["dropped", "dropped", "dropped"]
 
-def test_enqueue_keeps_one_body_a_tag_and_no_nonce_or_text_in_the_queue(tmp_path):
+def test_enqueue_keeps_one_body_a_tag_and_no_text_of_an_item_in_the_queue(tmp_path):
     sender = Sender(ctx, compose, accept)
     with txn(ctx.db):
         sender.enqueue(item["tag"], "item", CTX_NOW, level="active")
@@ -1471,7 +1471,7 @@ def test_a_stewards_repage_sends_the_card_again_under_its_tag_with_new_nonces(tm
     row = notification(ctx.db, item["tag"])
     assert (row["count"], row["first_at"] < row["last_at"]) == (2, True)
 
-def test_a_repage_is_not_sent_without_a_place_nor_for_a_summarized_item(tmp_path):
+def test_a_repage_is_not_sent_without_a_place(tmp_path):
     items = burst(6); due(); n = len(posts)
     with txn(ctx.db):
         for stored in map(lambda i: get_item(ctx.db, i["id"]), items):
