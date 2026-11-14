@@ -25,9 +25,10 @@ Every refusal of the intake carries `notified` beside its error: false before H5
 nothing is sent; true from H5 on, where the nonce is spent whatever follows and the gateway itself queues the
 refusal's line under the tag (`refusal_line`, `Notifier.send_line`), so that the answer automation adds none. A
 second delivery of a tap, `nonce_used`, is refused in silence: its first use said what there was to say. The line
-of a tap that did not come from the card that stands, `nonce_invalid` or `item_changed` (`_CARD_AGAIN`), is followed
-by the item's own notification where it took the place of a card whose buttons worked
-(`Notifier.line_then_card`), so that the fresh notification takes the place of either line (C7.3).
+of a tap whose nonce is no longer one of a card that can be answered, `nonce_invalid`, `item_changed` or
+`nonce_expired` (`_CARD_AGAIN`), is followed by the item's own notification where it took the place of a card whose
+buttons worked, or of one still queued (`Notifier.line_then_card`), so that the fresh notification takes the place
+of the line (C7.3).
 
 A refusal for the secret, the host or the user raises `ha-refused` (`Notifier.refused`, C7.4), and one for the
 secret or the host counts toward the breaker (`Switches.note_ha_refusal`, C7.7). A call with a wrong secret is
@@ -105,11 +106,13 @@ _USER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")  # C7.6's form of a Home Assistant
 _KEYS = ("v", "action", "reply_text", "action_data", "user_id", "source_device_id", "source_device_name")
 _TEXT_OR_NULL = ("reply_text", "user_id", "source_device_id", "source_device_name")
 _PAUSED = ("writes_disabled", "breaker_tripped", "router_drift")  # C7.3: writes paused, each a 503
-# The refusals of a tap that did not come from the card that stands under its tag (C7.3's H6 paragraph): a nonce that
-# is void or unknown, as that of a card which a changed item's fresh card or a re-page has replaced, and one issued for
-# words the item no longer shows. The line of each is queued with the item's own notification behind it
-# (`Notifier.line_then_card`), which that queues only where a card whose buttons worked stood.
-_CARD_AGAIN = ("nonce_invalid", "item_changed")
+# The refusals of a tap whose nonce is no longer one of a card that can be answered (C7.3's H6 paragraph): a nonce that
+# is void or unknown, as that of a card which a changed item's fresh card or a re-page has replaced; one issued for
+# words the item no longer shows; and one past its day, the card having stood through it (R3 of the fix wave's round
+# R, the coordinator's ruling: the card's other nonces are as old, so the line alone would leave an open item with no
+# button). The line of each is queued with the item's own notification behind it (`Notifier.line_then_card`), which
+# that queues only where a card whose buttons worked stood, or one was still on its way.
+_CARD_AGAIN = ("nonce_invalid", "item_changed", "nonce_expired")
 
 REPORT_KINDS = ("rate_limited", "notify_failed", "invalid_call")  # C7.4: what the package's script reports
 DETAIL_MAX = 300  # C7.4: the characters a report's `detail` holds at most
@@ -205,8 +208,8 @@ async def _answer(ctx: Context, request: web.Request) -> web.Response:
     `answer_id` and `notified` false. A refusal for the secret is raised as it is, with `notified` false. Any other
     is first recorded, `ha-answer` with its code as the verdict (`_record`); then, from H5 on, its line is queued
     under the tag, in a transaction of its own, for the notifier's next step to post, and behind the line of a tap
-    that did not come from the card that stands (`_CARD_AGAIN`) the item's own notification, where a card whose
-    buttons worked stood (`Notifier.line_then_card`: the line voids the tag's nonces and takes the card's place,
+    whose nonce is void, of other words or past its day (`_CARD_AGAIN`) the item's own notification, where a card
+    whose buttons worked stood (`Notifier.line_then_card`: the line voids the tag's nonces and takes the card's place,
     and without the card again the phone would end on `Not sent` with no button for an item that still waits); and
     it is raised with `notified`, true from H5 on. A fault of the gateway's own is recorded too, by the code of the
     500 it is answered with, `internal`, and raised as it is: that answer carries no `notified` and the gateway sends

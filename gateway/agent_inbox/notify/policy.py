@@ -553,8 +553,9 @@ def refresh_changed(ctx: Context, sender: Sender, now: float) -> None:
 def card_works(db: sqlite3.Connection, tag: str) -> bool:
     """Whether a card stands under `tag` whose buttons work, for an item still in the unread stream: the tag's
     `notifications` row has the `result` `sent`, its buttons carry a nonce (`carries_nonce`), its item is in the
-    stream, and an unused nonce is kept under the tag. It is what a line that goes out under the tag would destroy
-    (`Notifier.line_then_card`)."""
+    stream, and an unused nonce is kept under the tag, within its day or past it: a nonce that has expired is still
+    `unused`, and its card is one that the line would leave with nothing. It is what a line that goes out under the
+    tag would destroy (`Notifier.line_then_card`)."""
     row = db.execute("SELECT notifications.buttons FROM notifications JOIN items ON items.id = notifications.item_id "
                      "WHERE notifications.tag = ? AND notifications.result = 'sent' AND items.stream IS NOT NULL "
                      "AND EXISTS (SELECT 1 FROM ha_nonces WHERE ha_nonces.tag = notifications.tag "

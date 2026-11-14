@@ -303,7 +303,9 @@ def test_a_second_delivery_is_refused_in_silence_and_an_expired_one_says_not_sen
         async with client_for(build_app(ctx)) as c:
             assert await code_of(tap(c, late)) == (409, "nonce_expired", True)
             await ctx.notifier.step()
-            assert posts[-1]["body"] == "Not sent" and posts[-1]["tag"] == other["tag"]
+            said, again = posts[-2:]                                        # its line, and the item's card behind it
+            assert (said["body"], said["buttons"], said["tag"]) == ("Not sent", [], other["tag"])
+            assert again["tag"] == other["tag"] and button_of(again, "read") != late
     run(expired())
     assert [r["verdict"] for r in ha_answers(ctx)] == ["accepted", "nonce_used", "nonce_invalid", "nonce_expired"]
     assert get_item(ctx.db, other["id"])["state"] == "open"                 # nothing was marked by the late tap
@@ -377,6 +379,38 @@ def test_the_card_that_follows_a_stale_taps_line_has_buttons_that_work(tmp_path)
     closed = get_item(ctx.db, chat["id"])
     assert (closed["state"], closed["stream"]) == ("done_for_now", None)
     assert [r["verdict"] for r in ha_answers(ctx)] == ["nonce_invalid", "accepted"]
+
+
+# Round R of the fix wave, R3 (the coordinator's ruling): `nonce_expired` joins the refusals whose line is followed by
+# the item's card. A card that has stood for a day has every nonce past its day, and without the card again a tap of
+# it would leave the phone on `Not sent` with no button, for an item that still waits.
+
+def test_a_tap_whose_nonce_has_passed_its_day_gets_the_line_and_then_the_items_card_with_buttons_that_work(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    old = posts[-1]
+    ctx.clock.t += 86400                                                    # the card stands; its nonces' day is over
+    ha_step(ctx)
+    assert len(posts) == 1                                                  # which by itself sends nothing
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, button_of(old, "done"))) == (409, "nonce_expired", True)
+            await ctx.notifier.step()
+            assert [(p["body"], p["level"], len(p["buttons"])) for p in posts[1:]] == [
+                ("Not sent", "passive", 0), (old["body"], "passive", 4)]    # the line, then the item's own card
+            assert posts[2]["tag"] == chat["tag"] and button_of(posts[2], "done") != button_of(old, "done")
+            assert await code_of(tap(c, button_of(old, "reply"), reply_text="x")) == (409, "nonce_invalid", True)
+            await ctx.notifier.step()                                       # the old card's other button is void now,
+            assert [len(p["buttons"]) for p in posts[3:]] == [0, 4]         # and its tap ends on the card as well
+            reply = await tap(c, button_of(posts[4], "done"))               # whose button is taken
+            assert reply.status == 202
+            await ctx.notifier.step(); ctx.clock.t += 30; await ctx.notifier.step()
+            assert len(posts) == 5                                          # closed by its own card: nothing more
+    run(go())
+    closed = get_item(ctx.db, chat["id"])
+    assert (closed["state"], closed["stream"]) == ("done_for_now", None)
+    assert [r["verdict"] for r in ha_answers(ctx)] == ["nonce_expired", "nonce_invalid", "accepted"]
 
 
 def test_mark_read_and_done_for_now_from_a_notification(tmp_path):
