@@ -322,6 +322,9 @@ def test_h6_and_the_voided_nonce_after_it(tmp_path):
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert await code_of(tap(c, button_of(old, "done"))) == (409, "item_changed", True)
+            # the intake itself queues the card behind the line: the card's other button worked until this line
+            assert [(row["what"], row["level"]) for row in ctx.notifier.sender.queued()] == [
+                ("replacement", None), ("item", "passive")]
             await ctx.notifier.step()
             line, fresh = posts[1], posts[2]                                # its line, then C7.8's fresh card in its place
             assert (line["body"], line["buttons"], line["tag"]) == ("Not sent: the question changed", [], chat["tag"])
@@ -351,6 +354,32 @@ def test_h6_and_the_voided_nonce_after_it(tmp_path):
     assert (left["state"], left["stream"]) == ("open", "blocking")          # nothing was closed, and nothing typed
     assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
     assert [r["verdict"] for r in ha_answers(ctx)] == ["item_changed", "nonce_used", "nonce_invalid"]
+
+
+def test_h6_on_a_card_of_one_button_ends_on_the_fresh_card_and_nothing_after(tmp_path):
+    # The case the test above had before the fix wave: the tap spends the card's only nonce, so no card "works" when
+    # the line is queued, and the fresh card is the changed item's own, at the step (C7.8).
+    ctx, posts, item, button = intake(tmp_path)
+    with txn(ctx.db):                                                       # the item changed; its nonces not yet voided
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "ask": "Reconciliation: 3 pages reached Discord but not the app"},
+                 ctx.clock.now(), ctx.tag_key)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, button)) == (409, "item_changed", True)
+            assert [row["what"] for row in ctx.notifier.sender.queued()] == ["replacement"]   # the line alone
+            await ctx.notifier.step()
+            line, fresh = posts[1], posts[2]                                # its line, then C7.8's fresh card in its place
+            assert (line["body"], line["buttons"], line["tag"]) == ("Not sent: the question changed", [], item["tag"])
+            assert fresh["level"] == "passive" and fresh["body"].startswith("Reconciliation: 3 pages")
+            assert fresh["buttons"][0]["kind"] == "read" and fresh["buttons"][0]["id"] != button
+            assert await code_of(tap(c, button)) == (409, "nonce_used", True)
+            await ctx.notifier.step(); ctx.clock.t += 3600; await ctx.notifier.step()
+            assert len(posts) == 3                                          # three posts, and nothing after
+            assert get_item(ctx.db, item["id"])["state"] == "open"          # nothing was marked by the stale tap
+            assert (await tap(c, button_of(fresh, "read"))).status == 202   # and the fresh card's button is taken
+    run(go())
+    assert ctx.switches.breaker()["tripped"] is False                       # H6 counts nothing toward the breaker
+    assert [r["verdict"] for r in ha_answers(ctx)] == ["item_changed", "nonce_used", "accepted"]
 
 
 def test_the_card_that_follows_a_stale_taps_line_has_buttons_that_work(tmp_path):
