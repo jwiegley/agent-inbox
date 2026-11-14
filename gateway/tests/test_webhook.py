@@ -15,9 +15,11 @@ from cryptography.hazmat.primitives.serialization import Encoding
 
 from agent_inbox.config import HaConfig, Webhook
 from agent_inbox.notify import webhook
+from agent_inbox.notify.notifier import Notifier
 from agent_inbox.notify.webhook import NotAccepted, post, spki_sha256
+from agent_inbox.store import get_item
 from agent_inbox.tlsid import ensure_tls, leaf_pin, server_context
-from tests.helpers import run, until
+from tests.helpers import ha_ctx, ha_due, ha_step, poll, run, until
 
 HA = HaConfig("127.0.0.1", "0" * 64, "u", "", "7c1e2b9a40d3", None, False)
 
@@ -288,6 +290,25 @@ def test_a_host_name_that_cannot_be_encoded_is_no_connection(scheme, host):
             assert refused.value.cause == "connect" and str(refused.value) == "connect"
             assert refused.value.__cause__ is None and refused.value.__suppress_context__      # no name in a traceback
     run(go())
+
+
+def test_an_address_whose_host_cannot_be_encoded_is_counted_backed_off_and_said_by_ha_down(tmp_path):
+    # F1's outage, end to end: the notifier's own sender over the real `post`, to a host that the codec refuses. Once
+    # every step raised a UnicodeError past the sender: no attempt was counted, `ha-down` never opened and health
+    # read `ok`. Nothing leaves hera: the name is refused before any lookup.
+    ctx, _ = ha_ctx(tmp_path)
+    ctx.notifier = Notifier(ctx, Webhook("https", "ha..home.lan", 443, "/api/webhook/" + "w" * 32))
+    item = poll(ctx)
+    ha_due(ctx)
+    (row,) = ctx.notifier.sender.queued()
+    assert (row["tag"], row["attempts"], row["first_failed_at"]) == (item["tag"], 1, ctx.clock.now())
+    assert row["next_at"] == ctx.clock.now() + 5 and ctx.notifier.health(ctx.clock.now())["state"] == "ok"
+    ha_step(ctx, 10)
+    assert ctx.notifier.sender.queued()[0]["attempts"] == 2 and get_item(ctx.db, "pipe:ha-down:1") is None
+    for _ in range(12):
+        ha_step(ctx, 10)                                    # 130 s of posts in all, none accepted
+    assert ctx.notifier.health(ctx.clock.now())["state"] == "down"
+    assert get_item(ctx.db, "pipe:ha-down:1")["state"] == "open"
 
 
 @pytest.mark.parametrize("error", [RuntimeError("boom"), ValueError("boom"), LookupError("boom")])
