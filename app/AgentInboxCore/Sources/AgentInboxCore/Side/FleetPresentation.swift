@@ -78,10 +78,22 @@ public enum FleetGrey {
         at.millis - readAt.millis > heldOldAfterMillis
     }
 
-    /// Whether a row is grey, and the `as of {time}` it then reads.
+    /// The period a session is judged by when the snapshot does not list its host: a remote's, the longer of the two.
+    static let unlistedHostPeriodS = 60
+
+    /// Whether a row is grey, and the `as of {time}` it then reads, from the read at `stamp`.
     struct Reading {
         var grey: Bool
         var asOf: String?
+        /// The source's last read while the row is grey; `nil` while it is not, and for a source never read.
+        var stamp: WireTime?
+
+        /// A row that is as of two sources, this one and `other`: grey when either is, and as of the earlier of the reads
+        /// that grey it, with nothing to read when neither has one.
+        func with(_ other: Reading) -> Reading {
+            let earlier = [self, other].filter { $0.stamp != nil }.min { ($0.stamp?.millis ?? 0) < ($1.stamp?.millis ?? 0) }
+            return Reading(grey: grey || other.grey, asOf: earlier?.asOf, stamp: earlier?.stamp)
+        }
     }
 
     /// A row whose values are as of `asOf`, of a source read every `periodS` seconds: grey by `isGrey` against the
@@ -89,7 +101,13 @@ public enum FleetGrey {
     /// nothing to read when the source has never been read.
     static func reading(asOf: WireTime?, periodS: Int, clock: FleetClock, timeZone: TimeZone) -> Reading {
         let grey = clock.old || isGrey(asOf: asOf, periodS: periodS, at: clock.at)
-        return Reading(grey: grey, asOf: grey ? asOf.map { Lines.asOf(Lines.hm($0.date, timeZone)) } : nil)
+        return Reading(grey: grey, asOf: grey ? asOf.map { Lines.asOf(Lines.hm($0.date, timeZone)) } : nil, stamp: grey ? asOf : nil)
+    }
+
+    /// `reading(asOf:periodS:clock:timeZone:)` for `session`, whose values are as of its host's listing: by `host`'s
+    /// period, and by a remote's when the snapshot lists no host of that name.
+    static func reading(of session: FleetSession, host: FleetHost?, clock: FleetClock, timeZone: TimeZone) -> Reading {
+        reading(asOf: session.asOf, periodS: host?.periodS ?? unlistedHostPeriodS, clock: clock, timeZone: timeZone)
     }
 
     /// `reading(asOf:periodS:clock:timeZone:)` for one of the snapshot's `sources`. A source the snapshot does not name has
@@ -137,16 +155,12 @@ public struct FleetRow: Equatable, Sendable, Identifiable {
     /// The row as VoiceOver reads it (§15).
     public let accessibilityLabel: String
 
-    /// The period a session is judged by when the snapshot does not list its host: a remote's, the longer of the two.
-    private static let unlistedHostPeriodS = 60
-
     /// The row of `session`, whose host is `host` (`nil` when the snapshot lists none of that name), with `read`, the
     /// on-screen read's answer for it, served by a read whose `at` is `readAt`.
     public static func make(
         session: FleetSession, host: FleetHost?, read: SessionRead?, readAt: WireTime?, clock: FleetClock, timeZone: TimeZone
     ) -> FleetRow {
-        let listing = FleetGrey.reading(
-            asOf: session.asOf, periodS: host?.periodS ?? unlistedHostPeriodS, clock: clock, timeZone: timeZone)
+        let listing = FleetGrey.reading(of: session, host: host, clock: clock, timeZone: timeZone)
         let word = Lines.fleetWord(session.status)
         let title = session.title ?? session.id
         let roleMark = session.role.flatMap(Lines.roleMark)
@@ -206,9 +220,12 @@ public struct ConductorRow: Equatable, Sendable, Identifiable {
     public let reason: String?
     /// A steward's STATUS line, the director's running line, `not running`, or slice 1's line against an older gateway.
     public let line: String
-    /// `as of {time}` while the row is grey; `nil` when its source has never been read.
+    /// `as of {time}` while the row is grey, from the read that greys it, the earlier when both do; `nil` when that
+    /// source has never been read.
     public let asOf: String?
-    /// The row is as of a read of its source more than three periods old, or of a snapshot the device read more than 90 s ago.
+    /// The row is as of a read of its source more than three periods old, or its session's word and reason are as of a
+    /// listing of the session's host more than three of that host's periods old, or the snapshot is one the device read
+    /// more than 90 s ago.
     public let grey: Bool
     /// The conductor's session, which a tap opens; `nil` for a conductor that has none.
     public let sessionId: String?
@@ -221,16 +238,22 @@ public struct ConductorRow: Equatable, Sendable, Identifiable {
     /// A STATUS `doorbell` that the row reports. `ok` and a value this build does not know show nothing (C3.7).
     private static let doorbellMissing = "missing"
 
-    /// The row of `conductor`, whose session is `session` (`nil` when the snapshot holds none for it).
+    /// The row of `conductor`, whose session is `session` (`nil` when the snapshot holds none for it), listed by `host`
+    /// (`nil` when the snapshot lists no host of the session's).
     ///
     /// Against an older gateway (`older`, a snapshot without sessions) the row is slice 1's: `Lines.conductor`'s line, no
     /// word, and never grey, since that snapshot names no source to judge it by. Otherwise a conductor with no session reads
     /// `not running`; a steward reads its STATUS line, or `no STATUS`, and is as of `sources.stewards`; the director reads
     /// whether it runs and the scanner's last pass, `scannerLastPassAt` from the health snapshot, and is as of
     /// `sources.conductors`. The last pass and a steward's last post are hera's stamps, aged from the snapshot's `at`.
+    ///
+    /// The word and the reason are the session's, which the Fleet draws nowhere else (`FleetSections.make`), and they are
+    /// as of its host's listing: the row is grey by that listing too, as the session's own row would be (the ruling on
+    /// Task 3's parked finding), by `host`'s period, and a remote's when the snapshot does not list the host. A row with
+    /// no session to show, and an older gateway's, is judged by its source alone.
     public static func make(
-        conductor: Conductor, session: FleetSession?, sources: FleetSources?, scannerLastPassAt: WireTime?, clock: FleetClock,
-        older: Bool, timeZone: TimeZone
+        conductor: Conductor, session: FleetSession?, host: FleetHost?, sources: FleetSources?, scannerLastPassAt: WireTime?,
+        clock: FleetClock, older: Bool, timeZone: TimeZone
     ) -> ConductorRow {
         let isSteward = conductor.role == stewardRole
         let topic = conductor.topic.map(Lines.plus)
@@ -251,8 +274,11 @@ public struct ConductorRow: Equatable, Sendable, Identifiable {
         }
 
         let source = isSteward ? sources?.stewards : sources?.conductors
-        let read = older
+        var read = older
             ? FleetGrey.Reading(grey: false, asOf: nil) : FleetGrey.reading(source, clock: clock, timeZone: timeZone)
+        if let session {
+            read = read.with(FleetGrey.reading(of: session, host: host, clock: clock, timeZone: timeZone))
+        }
         return ConductorRow(
             id: conductor.name, name: conductor.name, topic: topic, word: word, reason: reason, line: line, asOf: read.asOf,
             grey: read.grey, sessionId: conductor.sessionId, isSteward: isSteward,

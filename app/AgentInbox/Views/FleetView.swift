@@ -264,7 +264,7 @@ struct FleetView: View {
     }
 
     /// The director's or a steward's row (`ConductorRow`), with the session its Conductor names as the snapshot lists
-    /// it, and for the director the scanner's last pass, from the health snapshot. It opens what `FleetRowTarget.of`
+    /// it and that session's host, and for the director the scanner's last pass, from the health snapshot. It opens what `FleetRowTarget.of`
     /// says: a steward's the steward's detail, whether or not the steward has a session; the director's its session's
     /// detail, and with no session the row is no button. The row is made again at each tick.
     @ViewBuilder
@@ -282,8 +282,9 @@ struct FleetView: View {
     private func conductorRow(_ conductor: Conductor, in fleet: FleetModel, open: (@MainActor () -> Void)?) -> some View {
         AtEachTick(fleet: fleet) {
             if let clock = fleet.clock(now: app.now()) {
+                let session = conductor.sessionId.flatMap { fleet.session($0) }
                 let row = ConductorRow.make(
-                    conductor: conductor, session: conductor.sessionId.flatMap { fleet.session($0) },
+                    conductor: conductor, session: session, host: session.flatMap { fleet.host($0.host) },
                     sources: fleet.snapshot?.sources, scannerLastPassAt: app.health?.scanner?.lastPassAt, clock: clock,
                     older: false, timeZone: app.timeZone)
                 ConductorRowView(row: row, open: open)

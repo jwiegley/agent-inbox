@@ -61,9 +61,9 @@ import AgentInboxFixtures
             #expect(row(0, clock: clock(ran: 120, deviceOff: off)).age == "13m")
             // The director's last scan and a steward's last post are hera's stamps against the snapshot's `at`, too.
             let scan = WireTime(string: "2026-11-07T22:19:25.000Z")
-            #expect(ConductorRow.make(conductor: fleet.conductors[0], session: fleet.sessions![2], sources: fleet.sources, scannerLastPassAt: scan,
+            #expect(ConductorRow.make(conductor: fleet.conductors[0], session: fleet.sessions![2], host: fleet.hosts![0], sources: fleet.sources, scannerLastPassAt: scan,
                                       clock: c, older: false, timeZone: losAngeles).line == "running · last scan 40 s ago", "\(off)")
-            #expect(ConductorRow.make(conductor: fleet.conductors[1], session: fleet.sessions![3], sources: fleet.sources, scannerLastPassAt: scan,
+            #expect(ConductorRow.make(conductor: fleet.conductors[1], session: fleet.sessions![3], host: fleet.hosts![0], sources: fleet.sources, scannerLastPassAt: scan,
                                       clock: c, older: false, timeZone: losAngeles).line == "tick 15 · open 6 · active 2 · last post 19m ago", "\(off)")
         }
         let back = FleetClock(at: fleet.at, readAt: fleetT0, now: fleetT0 - 600)   // the clock set back while the Fleet is open
@@ -178,7 +178,7 @@ import AgentInboxFixtures
 
     @Test func aConductorsRowIsItsSessionsWordAndItsOwnLine() {
         func make(_ c: Conductor, _ s: FleetSession?, older: Bool = false, scan: WireTime? = WireTime(string: "2026-11-07T22:19:25.000Z")) -> ConductorRow {
-            ConductorRow.make(conductor: c, session: s, sources: fleet.sources, scannerLastPassAt: scan, clock: clock(), older: older, timeZone: losAngeles)
+            ConductorRow.make(conductor: c, session: s, host: fleet.hosts![0], sources: fleet.sources, scannerLastPassAt: scan, clock: clock(), older: older, timeZone: losAngeles)
         }
         let steward = make(fleet.conductors[1], fleet.sessions![3])
         #expect(steward.name == "nix-steward" && steward.topic == "+nix-config" && steward.word == "Needs you" && steward.reason == "1 waiting on you")
@@ -310,7 +310,7 @@ import AgentInboxFixtures
     @Test func aConductorsAndATopicsRowGreyWithTheirSource() {
         func source(_ period: Int, _ asOf: String?) -> FleetSource { FleetSource(periodS: period, asOf: asOf.map(t), truncated: nil) }
         func conductor(_ index: Int, _ sources: FleetSources?, clock c: FleetClock? = nil, older: Bool = false) -> ConductorRow {
-            ConductorRow.make(conductor: fleet.conductors[index], session: nil, sources: sources, scannerLastPassAt: nil,
+            ConductorRow.make(conductor: fleet.conductors[index], session: nil, host: nil, sources: sources, scannerLastPassAt: nil,
                               clock: c ?? clock(), older: older, timeZone: losAngeles)
         }
         let fresh = source(30, "2026-11-07T22:20:01.000Z")
@@ -341,11 +341,51 @@ import AgentInboxFixtures
         #expect(topic(never).grey && topic(never).asOf == nil && topic(nil).grey && topic(fleet.sources, clock: clock(ran: 91)).asOf == "as of 14:19")
     }
 
+    /// The ruling on Task 3's parked finding (T1, T21): a conductor's row shows its session's word and reason, which no
+    /// other row of the Fleet does, so it is grey by that session's host's listing too, as the session's own row would be,
+    /// and says since when.
+    @Test func aConductorsRowGreysWithItsSessionsHostsListing() {
+        func make(_ index: Int, asOf: String?, host: FleetHost?, sources: FleetSources? = nil, clock c: FleetClock? = nil, older: Bool = false,
+                  edit: (inout Conductor) -> Void = { _ in }, without: Bool = false) -> ConductorRow {
+            var session = fleet.sessions![index == 0 ? 2 : 3]; session.asOf = asOf.map(t)
+            var conductor = fleet.conductors[index]; edit(&conductor)
+            return ConductorRow.make(conductor: conductor, session: without ? nil : session, host: host, sources: sources ?? fleet.sources,
+                                     scannerLastPassAt: nil, clock: c ?? clock(), older: older, timeZone: losAngeles)
+        }
+        let hera = fleet.hosts![0]
+        for index in [0, 1] {
+            // hera's listing, three periods of 10 s, to the second.
+            #expect(!make(index, asOf: "2026-11-07T22:19:35.000Z", host: hera).grey && make(index, asOf: "2026-11-07T22:19:35.000Z", host: hera).asOf == nil)
+            let stale = make(index, asOf: "2026-11-07T22:19:34.000Z", host: hera)
+            #expect(stale.grey && stale.asOf == "as of 14:19" && stale.accessibilityLabel.hasSuffix(". as of 14:19"), "\(index)")
+            #expect(stale.word != nil && stale.reason != nil)
+            // A host the snapshot does not list is judged by a remote's period, 60 s.
+            #expect(!make(index, asOf: "2026-11-07T22:17:05.000Z", host: nil).grey && make(index, asOf: "2026-11-07T22:17:04.000Z", host: nil).grey)
+            // A session never listed is grey with no time to give.
+            #expect(make(index, asOf: nil, host: hera).grey && make(index, asOf: nil, host: hera).asOf == nil)
+            // With no session to show, a conductor that names none, and an older gateway's row, the listing greys nothing.
+            #expect(!make(index, asOf: "2026-11-07T20:00:00.000Z", host: hera, without: true).grey)
+            #expect(!make(index, asOf: "2026-11-07T20:00:00.000Z", host: hera) { $0.sessionId = nil }.grey)
+            #expect(!make(index, asOf: "2026-11-07T20:00:00.000Z", host: hera, older: true).grey)
+        }
+        // Its own source and the listing both old: as of the earlier of the two reads, whichever it is.
+        func stewards(_ asOf: String) -> FleetSources {
+            FleetSources(conductors: fleet.sources?.conductors, stewards: FleetSource(periodS: 10, asOf: t(asOf), truncated: nil),
+                         channels: fleet.sources?.channels, mailDoctor: nil)
+        }
+        #expect(make(1, asOf: "2026-11-07T22:18:00.000Z", host: hera, sources: stewards("2026-11-07T22:19:00.000Z")).asOf == "as of 14:18")
+        #expect(make(1, asOf: "2026-11-07T22:19:00.000Z", host: hera, sources: stewards("2026-11-07T22:17:00.000Z")).asOf == "as of 14:17")
+        #expect(make(1, asOf: "2026-11-07T22:20:01.000Z", host: hera, sources: stewards("2026-11-07T22:17:00.000Z")).asOf == "as of 14:17")
+        // An old snapshot greys both: the earlier again, here the listing's.
+        let old = make(1, asOf: "2026-11-07T22:19:59.000Z", host: hera, clock: clock(ran: 91))
+        #expect(old.grey && old.asOf == "as of 14:19")
+    }
+
     /// A conductor whose session the snapshot does not hold keeps its line and has no word; the director that does not run
     /// says so whatever the scanner's last pass.
     @Test func aConductorWithoutItsSessionHasItsLineAlone() {
         func make(_ c: Conductor, _ s: FleetSession?) -> ConductorRow {
-            ConductorRow.make(conductor: c, session: s, sources: fleet.sources, scannerLastPassAt: t("2026-11-07T22:19:25.000Z"),
+            ConductorRow.make(conductor: c, session: s, host: fleet.hosts![0], sources: fleet.sources, scannerLastPassAt: t("2026-11-07T22:19:25.000Z"),
                               clock: clock(), older: false, timeZone: losAngeles)
         }
         let director = make(fleet.conductors[0], nil)

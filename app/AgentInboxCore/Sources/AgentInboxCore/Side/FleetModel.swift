@@ -125,6 +125,11 @@ public final class FleetModel {
         snapshot?.sessions?.first { $0.id == id }
     }
 
+    /// The host named `name` as the snapshot lists it; `nil` for a host it does not list.
+    public func host(_ name: String) -> FleetHost? {
+        snapshot?.hosts?.first { $0.host == name }
+    }
+
     /// The conductor named `name` as the snapshot lists it.
     public func conductor(_ name: String) -> Conductor? {
         snapshot?.conductors.first { $0.name == name }

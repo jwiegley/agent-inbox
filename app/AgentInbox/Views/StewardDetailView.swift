@@ -115,13 +115,14 @@ struct StewardDetailView: View {
     // MARK: What it draws
 
     /// The steward's row as the Fleet shows it (`ConductorRow`), with `session`, the session its Conductor names as the
-    /// snapshot lists it; `nil` while no snapshot is held to count the last post's age from. A steward's line takes no
+    /// snapshot lists it, and that session's host; `nil` while no snapshot is held to count the last post's age from. A steward's line takes no
     /// pass of the scanner's, which is the director's alone.
     private func row(of conductor: Conductor, session: FleetSession?, in fleet: FleetModel) -> ConductorRow? {
         guard let clock = fleet.clock(now: app.now()) else { return nil }
         return ConductorRow.make(
-            conductor: conductor, session: session, sources: fleet.snapshot?.sources, scannerLastPassAt: nil, clock: clock,
-            older: !fleet.servesSessions, timeZone: app.timeZone)
+            conductor: conductor, session: session, host: session.flatMap { fleet.host($0.host) },
+            sources: fleet.snapshot?.sources, scannerLastPassAt: nil, clock: clock, older: !fleet.servesSessions,
+            timeZone: app.timeZone)
     }
 
     /// Under Status: `+{topic}`; the word of the steward's session, none for a status this build does not know, and its
