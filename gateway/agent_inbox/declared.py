@@ -56,11 +56,14 @@ row is the verdict `card` with the card's id and the router row that it matched,
 (`Engine._store`) then puts on the card what the record states (`shape.declared.decorate_card`), at the acceptance
 and at every later write of the card while that row is its current one.
 
-**One wait, one row** (C8.12). While a session has an open `ask:` item, or a declaration stands on its chat, the
-scanner's own sight of the same question makes nothing more:
-- a prose question's page of the session is taken by the `ask:` item, which keeps its key, its location and the
-  kind `question`, for the daily reconciliation, or by the declared chat, where it is the page of the declared
-  message, for rule 3; it adds no message and makes no `page:` item (`Declared._takes_page`);
+**One wait, one row** (C8.12). While a session has an `ask:` item whose declaration stands, open or marked read
+(`_standing_asks`), or a declaration stands on its chat, the scanner's own sight of the same question makes nothing
+more:
+- a prose question's page of the session that is the declared question's own, by its letters and its window, is
+  taken by the `ask:` item, which keeps its key, its location and the kind `question`, for the daily
+  reconciliation, or by the declared chat, where it is the page of the declared message, for rule 3; it adds no
+  message and makes no `page:` item (`Declared._takes_page`). A page of another question is any prose
+  question's, and an `ask:` item whose declaration has ended takes none;
 - a `qna:` card of source `prose-yesno` from a router row created at or after the declared question's `since`
   (`asked_since`) is stored closed, `superseded`, by the engine's registration, and one open already at the
   acceptance closes the same way (`Declared._supersede_prose_cards`);
@@ -98,7 +101,8 @@ item or on a chat. While hera's last listing failed nothing of it is judged, and
 - **The session asked again**: at an acceptance, as an `ask:` item or on the chat, every other `ask:` item of the
   session leaves `resolved_elsewhere`, `superseded` (`Declared._supersede_asks`), after the cap was judged.
 - **Which items the closes apply to**: one that is `open`, `held`, or `refused` in its run, as rule 7's do
-  (`_closable`). A `marked_read` item's declaration stands and is read on, so that Mark read ends nothing; where
+  (`_closable`). A `marked_read` item's declaration stands and is read on, so that Mark read ends nothing, and the
+  item goes on taking its question's page and superseding its prose yes/no card meanwhile (`_waits`); where
   the session's evidence would close an open item, a `marked_read` one stays so and its declaration ends, which
   spends its return (rule 8) and makes a later answer from the history taken. No winner is known for any close but
   John's own words.
@@ -208,25 +212,35 @@ def _session_items(db: sqlite3.Connection, prefix: str, session_id: str) -> list
     return [json.loads(row["data"]) for row in rows]
 
 
-def _open_ask(db: sqlite3.Connection, session_id: str) -> dict | None:
-    """The open `ask:` item of the session `session_id`, open as `capped` reads it (`withdrawal.is_open`); the one
-    last written where there is more than one, and None for none."""
-    found = [item for item in _session_items(db, "ask:", session_id) if is_open(item)]
-    return found[-1] if found else None
+def _waits(item: dict) -> bool:
+    """Whether `item`, an `ask:` item, is still its question's one row (C8.12, "One wait, one row"): open, as
+    `capped` reads it (`withdrawal.is_open`), or marked read, which puts it away for its four hours and ends
+    nothing: its declaration stands and is read on, and it returns as the same row."""
+    return is_open(item) or item["state"] == "marked_read"
+
+
+def _standing_asks(db: sqlite3.Connection, session_id: str) -> list[dict]:
+    """The `ask:` items of the session `session_id` whose declared question stands (C8.12, "One wait, one row"):
+    each that still waits (`_waits`) and whose declaration has not ended (`standing`), the one last written first.
+    An item whose declaration has ended is none of them, whatever its state: one left `uncertain`, which stays in
+    the stream until John marks it read, and one marked read whose session has moved on since."""
+    found = [item for item in _session_items(db, "ask:", session_id)
+             if _waits(item) and standing(db, item["id"]) is not None]
+    return found[::-1]
 
 
 def asked_since(db: sqlite3.Connection, session_id: str) -> float | None:
     """The `since` of the declared question that stands for the session `session_id` (C8.12, "One wait, one row"):
-    the timestamp of the response that asked, as the declaration's row keeps it, of a declaration whose `ask:` item
-    is open (`withdrawal.is_open`), or that stands on the session's chat; the earliest where more than one stands,
-    and None while the session has no declared question."""
+    the timestamp of the response that asked, as the declaration's row keeps it, of a declaration that has not
+    ended whose `ask:` item still waits, open or marked read (`_waits`), or that stands on the session's chat; the
+    earliest where more than one stands, and None while the session has no declared question."""
     rows = db.execute("SELECT verdict, item_id, response FROM declarations WHERE session_id = ? "
                       "AND verdict IN ('item', 'chat') AND ended_at IS NULL", (session_id,)).fetchall()
     found = []
     for row in rows:
         if row["verdict"] == "item":
             item = get_item(db, row["item_id"])
-            if item is None or not is_open(item):
+            if item is None or not _waits(item):
                 continue
         found.append(json.loads(row["response"])["timestamp"])
     return min(found, default=None)
@@ -972,37 +986,50 @@ class Declared:
     def _takes_page(self, page: Page, session_id: str, snap: Snapshot) -> bool:
         """Whether a declared question of the session `session_id` takes `page`, a prose question's page of that
         session (C8.12, "One wait, one row"), having written what it takes; the page then adds no message to the
-        chat and makes no `page:` item.
+        chat and makes no `page:` item. A declared question takes only the page of its own question, and each
+        knows that page in the same way, by its letters and its window, as the page of a question that a matched
+        reply already brought is known to be its reply's (the engine's `_asks_again`): the page's letters and
+        digits stand among those of the response that asked, since the pane wraps the message and renders its
+        markdown and the scanner pages the question's paragraph alone; and no pass begun after that response has
+        read the location cleanly and found no question there, which would show that the question left the pane.
 
-        With an open `ask:` item of the session (`_open_ask`), the item takes the page's key, its location and the
-        kind `question` in `native`, as a steward's question keeps its page's, by which the daily reconciliation
-        matches the page to it (`health._held_pages`); rule 3 never reads them of an `ask:` item, which leaves by
-        C8.12's evidence alone.
+        An `ask:` item of the session whose declaration stands, open or marked read (`_standing_asks`), the one
+        last written first: the response is the item's context, said at its `since`. The item takes the page's
+        key, its location and the kind `question` in `native`, as a steward's question keeps its page's, by which
+        the daily reconciliation matches the page to it (`health._held_pages`); rule 3 never reads them of an
+        `ask:` item, which leaves by C8.12's evidence alone. An item marked read takes its page still, so that
+        Mark read holds as for any poll: the question that John put away comes back as no chat row at the
+        scanner's next pass, and as one row at its return. An item whose declaration has ended takes none.
 
-        Else, with a declaration standing on the session's chat (`standing`), the page is the declared message's
-        own, "as the page of a question that a matched reply already brought is its reply's", and it is known as
-        that page is (the engine's `_asks_again`, read here for the response that the declaration made the chat's
-        message): that message is the chat's newest from the agent and no page has yet taken the chat's kind, no
-        pass since has read the location cleanly with no question there, and the page's letters stand among the
-        message's. The chat then takes the same three, as the engine's `_asking_at` gives them, for rule 3 and for
-        the engine's `_folded`. It is not brought back by them when John has put it down: the page is no new
-        message of the session's (§7.3). A page of anything else, the session's next question among them, which
-        may be paged before the gateway has read the response that asks it, is not the declared message's, and is
-        folded as any prose question's.
+        Else, with a declaration standing on the session's chat (`standing`), the response is the one that the
+        declaration made the chat's message: it must be the chat's newest from the agent, with no page having yet
+        taken the chat's kind. The chat then takes the same three, as the engine's `_asking_at` gives them, for
+        rule 3 and for the engine's `_folded`. It is not brought back by them when John has put it down: the page
+        is no new message of the session's (§7.3).
 
-        Either is written only when it changes. False for a session with no declared question."""
-        from agent_inbox.engine import _asks_again, _clean_passes  # the engine's, which imports this module
+        A page of anything else, the session's next question among them, which may be paged before the gateway
+        has read the response that asks it, is no declared question's, and is folded as any prose question's.
+        Either taking is written only when it changes. False for a session with no declared question."""
+        from agent_inbox.engine import _asks_again, _clean_passes, _letters  # the engine's, which imports this module
         db = self.ctx.db
-        location = sanitize(page.where)
-        taker = _open_ask(db, session_id)
+        location, chat_id = sanitize(page.where), f"chat:{session_id}"
+        clean_at = _clean_passes(db).get(location)
+        _, paged = prose_message(page, chat_id, snap.now)
+        letters = _letters(paged["text"])
+
+        def pages(item: dict) -> bool:
+            """Whether the page is that of the question that the `ask:` item `item` asks: its letters among the
+            item's context's, and no clean pass with no question there begun after the item's `since`."""
+            return (bool(letters) and letters in _letters(item["context"] or "")
+                    and not (clean_at is not None and clean_at > parse_ts(item["since"])))
+
+        taker = next((item for item in _standing_asks(db, session_id) if pages(item)), None)
         if taker is None:
-            chat_id = f"chat:{session_id}"
             taker, stands = get_item(db, chat_id), standing(db, chat_id)
             if taker is None or stands is None:
                 return False
-            _, paged = prose_message(page, chat_id, snap.now)
-            if not _asks_again(taker, newest_message(db, chat_id, "agent"), paged["text"],
-                               _clean_passes(db).get(location), key=f"{_DECLARED_KEY}{stands['id']}"):
+            if not _asks_again(taker, newest_message(db, chat_id, "agent"), paged["text"], clean_at,
+                               key=f"{_DECLARED_KEY}{stands['id']}"):
                 return False
         native = {**taker["native"], "location": location, "kind": "question", "dedupe_key": page.key}
         if native != taker["native"]:

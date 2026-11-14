@@ -2,21 +2,23 @@
 """A declaration beside a native menu, and one wait in one row (phase 2D, Task 8; contracts C8.12, "Beside a native
 menu" and "One wait, one row"; G-20, the menu and the scanner's sight): a record that its session's next menu answers
 decorates that menu's `qna:` card and makes no item of its own, the menu judged before the response within a tick;
-and while a session has an open `ask:` item, or its chat carries a declaration, the scanner's page of the same
-question, and the router's prose yes/no card of it, make nothing more."""
+and while a session has an `ask:` item whose declaration stands, open or marked read, or its chat carries a
+declaration, the scanner's page of the same question, and the router's prose yes/no card of it, make nothing more;
+a page of another question is any prose question's."""
 import json
 import logging
 
 import pytest
 
+from agent_inbox.declared import end
 from agent_inbox.engine import Engine, merge
-from agent_inbox.lifecycle import mark_read
+from agent_inbox.lifecycle import close, mark_read
 from agent_inbox.readers.declarations import from_json
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.shape.declared import decorate_card, norm_declared, overlay
 from agent_inbox.shape.pages import shape_page
 from agent_inbox.sources import Output
-from agent_inbox.store import get_item, newest_message, put_item
+from agent_inbox.store import get_item, newest_message, put_item, set_return_at, txn
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import CTX_NOW, ha_ctx, ha_due, open_ids, router_row
 
@@ -345,15 +347,67 @@ def test_a_page_of_another_question_under_a_declared_chat_is_a_message_of_its_ow
     assert message_count(ctx, CHAT, "agent") == 2 and (message["format"], message["ask"]) == ("pane", NEXT)
     assert source_key == "prose:" + sources.state.pass_result.pages[0].key and get_item(ctx.db, CHAT)["ask"] == NEXT
 
-def test_an_ask_item_marked_read_takes_no_page_and_supersedes_no_card(tmp_path):
-    ctx, engine, sources, spool, made = accepted_ask(tmp_path)               # "open" is C8.12's: in the stream, or its answer on its way
-    at_its_prompt(sources)
+def test_an_ask_item_marked_read_still_takes_its_page_and_supersedes_its_card(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)               # Mark read holds as for any poll (F2 of the review):
+    at_its_prompt(sources)                                                   # put away, its declaration stands, and so does its one row
     item = get_item(ctx.db, "ask:" + made["id"])
-    put_item(ctx.db, mark_read(item, CTX_NOW + 6, "America/Los_Angeles", noise=False)[0], CTX_NOW + 6, ctx.tag_key)
+    read, at = mark_read(item, CTX_NOW + 6, "America/Los_Angeles", noise=False)
+    put_item(ctx.db, read, CTX_NOW + 6, ctx.tag_key); set_return_at(ctx.db, read["id"], at)
+    sources.outputs[ARES] = Output("unchanged", version="v1")
     sources.router_rows = [RouterRow(**{**PROSE, "created": CTX_NOW + 6})]
     page_pass(sources, where="local/ares-pipeline", question=ASK, at=CTX_NOW + 6); tick_at(ctx, engine, sources, CTX_NOW + 7)
-    assert get_item(ctx.db, "ask:" + made["id"])["native"]["dedupe_key"] is None     # not open: the scanner's sight is its own again
-    assert sorted(open_ids(ctx)) == sorted([CHAT, "qna:" + PROSE["id"]])
+    page = sources.state.pass_result.pages[0]
+    item = get_item(ctx.db, "ask:" + made["id"])
+    assert (item["state"], item["native"]["dedupe_key"], item["native"]["kind"]) == ("marked_read", page.key, "question")
+    assert open_ids(ctx) == [] and get_item(ctx.db, CHAT) is None and get_item(ctx.db, page.item_id) is None   # nothing comes back
+    card = get_item(ctx.db, "qna:" + PROSE["id"])
+    assert (card["state"], card["reason"]["code"]) == ("resolved_elsewhere", "superseded")
+    sources.state_changed = False
+    tick_at(ctx, engine, sources, at)                                        # four hours on it returns, and there is one row
+    assert open_ids(ctx) == ["ask:" + made["id"]] and verdict_of(ctx, made["id"])["ended_at"] is None
+
+def test_a_page_of_another_question_under_an_open_ask_item_is_the_chats_message(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)               # the parked finding of Task 8: the session's next question,
+    at_its_prompt(sources)                                                   # paged before the response that asks it is read
+    sources.outputs[ARES] = Output("failed")                                 # a read that proves nothing: the item stays
+    page_pass(sources, where="local/ares-pipeline", question=NEXT, at=CTX_NOW + 6); tick_at(ctx, engine, sources, CTX_NOW + 7)
+    item = get_item(ctx.db, "ask:" + made["id"])
+    assert (item["state"], item["native"]["dedupe_key"]) == ("open", None)   # not its question's page: it takes nothing of it
+    source_key, message = newest_message(ctx.db, CHAT, "agent")
+    assert (message["format"], message["ask"]) == ("pane", NEXT) and source_key == "prose:" + sources.state.pass_result.pages[0].key
+    assert sorted(open_ids(ctx)) == sorted([CHAT, "ask:" + made["id"]])      # shown, as any prose question's is
+
+def test_a_page_after_the_question_left_the_pane_is_not_the_ask_items(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    at_its_prompt(sources)
+    sources.outputs[ARES] = Output("failed")
+    page_pass(sources, where="local/ares-pipeline", question=None, at=CTX_NOW + 6); tick_at(ctx, engine, sources, CTX_NOW + 7)
+    page_pass(sources, where="local/ares-pipeline", question=ASK, at=CTX_NOW + 12); tick_at(ctx, engine, sources, CTX_NOW + 13)
+    assert get_item(ctx.db, "ask:" + made["id"])["native"]["dedupe_key"] is None     # a clean pass since: the same words, asked anew
+    assert message_count(ctx, CHAT, "agent") == 1 and sorted(open_ids(ctx)) == sorted([CHAT, "ask:" + made["id"]])
+
+@pytest.mark.parametrize("state", ["uncertain", "marked_read"])
+def test_an_ask_item_whose_declaration_has_ended_takes_no_page(tmp_path, state):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    at_its_prompt(sources)
+    item = get_item(ctx.db, "ask:" + made["id"])                             # its label perhaps typed, or put away and its session moved on:
+    put_item(ctx.db, close(item, state, state, CTX_NOW + 6, "America/Los_Angeles"), CTX_NOW + 6, ctx.tag_key)
+    with txn(ctx.db):
+        end(ctx.db, made["id"], CTX_NOW + 6)                                 # the tick's evidence has ended its declaration
+    sources.router_rows = [RouterRow(**{**PROSE, "created": CTX_NOW + 6})]
+    page_pass(sources, where="local/ares-pipeline", question=ASK, at=CTX_NOW + 6); tick_at(ctx, engine, sources, CTX_NOW + 7)
+    assert get_item(ctx.db, "ask:" + made["id"])["native"]["dedupe_key"] is None     # the scanner's sight is its own again
+    assert message_count(ctx, CHAT, "agent") == 1 and get_item(ctx.db, "qna:" + PROSE["id"])["state"] == "open"
+    assert get_item(ctx.db, "ask:" + made["id"])["state"] == state
+
+def test_an_ask_item_whose_answer_is_on_its_way_still_takes_its_page(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    at_its_prompt(sources)
+    item = get_item(ctx.db, "ask:" + made["id"])
+    put_item(ctx.db, {**item, "state": "sending", "stream": None}, CTX_NOW + 6, ctx.tag_key)
+    page_pass(sources, where="local/ares-pipeline", question=ASK, at=CTX_NOW + 6); tick_at(ctx, engine, sources, CTX_NOW + 7)
+    assert get_item(ctx.db, "ask:" + made["id"])["native"]["dedupe_key"] == sources.state.pass_result.pages[0].key
+    assert get_item(ctx.db, CHAT) is None
 
 def test_a_prose_yesno_card_under_a_declared_chat_goes_straight_to_the_history_and_one_held_is_closed(tmp_path):
     ctx, engine, sources, spool = scene(tmp_path)

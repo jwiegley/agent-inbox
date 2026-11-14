@@ -49,8 +49,9 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   its session's chat, which takes the response as its message. A card or a chat that a declaration stands on is
   written, at every write of the engine's, as that declaration decorates it (`_store`), so no shaper learns of
   declarations. A judging that fails is logged as `engine.declarations_failed`, and the tick goes on.
-- One wait makes one row (C8.12): while a session has an open `ask:` item, or a declaration stands on its chat, the
-  scanner's page of that question is the question's own and makes nothing (`Declared._takes_page`), and a prose
+- One wait makes one row (C8.12): while a session has an `ask:` item whose declaration stands, open or marked read,
+  or a declaration stands on its chat, the scanner's page of that question, known by its letters and its window,
+  is the question's own and makes nothing (`Declared._takes_page`), and a prose
   yes/no card of the session from a router row created since the question was asked is stored closed,
   `superseded`, and never enters the stream (`_register_card`).
 - The decision-89 signal (`stewardlines.observe`, C8.11) reads each tick's snapshot once the pages are registered: the
@@ -842,8 +843,8 @@ class Engine(Withdrawal, Declared):
         folded question never becomes a menu's `page:` item beside its chat (M11, Task 6's review), and adds nothing
         to it while its question has stayed on screen; once the question has left the pane and the same key is paged
         again, it is a new asking, folded as one (`_asked_anew`, CC-9). But before any of that a prose question's
-        page that a declared question of its session takes, an open `ask:` item or the declared message of a
-        declared chat, is that question's own (`Declared._takes_page`; C8.12, "One wait, one row"): it is folded
+        page that a declared question of its session takes, an `ask:` item whose declaration stands, open or
+        marked read, or the declared message of a declared chat, is that question's own (`Declared._takes_page`; C8.12, "One wait, one row"): it is folded
         nowhere and makes no `page:` item, and a `page:` item stored for it before then closes `superseded`, as a
         fold closes one. The pass's pages
         are read against the clean passes before it (`_clean_passes`), and then the pass is noted among them. A prose
