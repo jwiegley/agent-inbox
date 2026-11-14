@@ -8,13 +8,18 @@ import Foundation
 public struct FleetSections: Equatable, Sendable {
     /// `Sessions · {host}`: one host's sessions that stand in no section above it.
     public struct HostSection: Equatable, Sendable {
-        public let host: FleetHost
+        /// The host's name: its Host row's, or, for a host with no row, the one its sessions give.
+        public let name: String
+        /// The Host as the snapshot lists it; `nil` for a host that sessions name and no Host row lists, as when its row
+        /// is one this build cannot read (C3.7 "Values this build does not know").
+        public let host: FleetHost?
         /// Its sessions that are not stopped, in the snapshot's order.
         public let sessions: [FleetSession]
         /// Its stopped sessions, in the snapshot's order: the collapsed `Stopped {n} ›`.
         public let stopped: [FleetSession]
 
-        public init(host: FleetHost, sessions: [FleetSession], stopped: [FleetSession]) {
+        public init(name: String, host: FleetHost?, sessions: [FleetSession], stopped: [FleetSession]) {
+            self.name = name
             self.host = host
             self.sessions = sessions
             self.stopped = stopped
@@ -28,7 +33,9 @@ public struct FleetSections: Equatable, Sendable {
     public let conductors: [Conductor]
     /// The Topics in the snapshot's order; none against an older gateway.
     public let topics: [FleetTopic]
-    /// One section for each Host in `hosts`' order, a host with no session to show included; none against an older gateway.
+    /// One section for each Host in `hosts`' order, a host with no session to show included; then one for each host that
+    /// a session to show names and no Host row lists, in the order their first sessions come. None against an older
+    /// gateway.
     public let hosts: [HostSection]
 
     public init(needsYou: [FleetSession], conductors: [Conductor], topics: [FleetTopic], hosts: [HostSection]) {
@@ -45,19 +52,29 @@ public struct FleetSections: Equatable, Sendable {
     /// that no Conductor names stays under its host, as does one whose status this build does not know. A host's section
     /// is there even when it holds no session. An older gateway's snapshot, with no sessions, hosts or topics, gives the
     /// conductors alone.
+    ///
+    /// A session is never drawn nowhere: one whose host has no Host row, as when a newer gateway's row is one this build
+    /// cannot read and is left out, stands in a section of its own after the hosts', named from the session's own
+    /// `host`. That section has no Host, so no line under its heading, and its rows are judged as an unlisted host's
+    /// (`FleetRow.make`, 60 s).
     public static func make(_ snapshot: FleetResponse) -> FleetSections {
         let sessions = snapshot.sessions ?? []
         let conductorsOwn = Set(snapshot.conductors.compactMap(\.sessionId))
         let underHosts = sessions.filter { $0.status != .needsYou && !conductorsOwn.contains($0.id) }
+        func section(_ name: String, _ host: FleetHost?) -> HostSection {
+            let its = underHosts.filter { $0.host == name }
+            return HostSection(
+                name: name, host: host, sessions: its.filter { $0.status != .stopped },
+                stopped: its.filter { $0.status == .stopped })
+        }
+        let listed = snapshot.hosts ?? []
+        var named = Set(listed.map(\.host))
+        let unlisted = underHosts.map(\.host).filter { named.insert($0).inserted }
         return FleetSections(
             needsYou: oldestFirst(sessions.filter { $0.status == .needsYou }),
             conductors: snapshot.conductors,
             topics: snapshot.topics ?? [],
-            hosts: (snapshot.hosts ?? []).map { host in
-                let its = underHosts.filter { $0.host == host.host }
-                return HostSection(
-                    host: host, sessions: its.filter { $0.status != .stopped }, stopped: its.filter { $0.status == .stopped })
-            })
+            hosts: listed.map { section($0.host, $0) } + unlisted.map { section($0, nil) })
     }
 
     /// The sessions under the hosts: every host's `sessions`, then its `stopped`, in the hosts' order.
@@ -85,7 +102,8 @@ public struct FleetSections: Equatable, Sendable {
             topics: topics.filter { has($0.channel) },
             hosts: hosts.compactMap { section in
                 let kept = HostSection(
-                    host: section.host, sessions: section.sessions.filter(keeps), stopped: section.stopped.filter(keeps))
+                    name: section.name, host: section.host, sessions: section.sessions.filter(keeps),
+                    stopped: section.stopped.filter(keeps))
                 return kept.sessions.isEmpty && kept.stopped.isEmpty ? nil : kept
             })
     }
@@ -93,7 +111,7 @@ public struct FleetSections: Equatable, Sendable {
     /// The sessions under the hosts as one run in `sort`'s order (§11), each to be drawn with its host and the stopped
     /// ones among them; `nil` for `host`, the order of the sections by host themselves.
     public func run(_ sort: FleetSort) -> [FleetSession]? {
-        sort == .host ? nil : sort.sorted(others, hosts: hosts.map(\.host))
+        sort == .host ? nil : sort.sorted(others, hosts: hosts.compactMap(\.host))
     }
 
     /// Every session the table draws a row of its own for, in the table's order in `sort`: Needs you, then the sessions
@@ -204,7 +222,7 @@ public struct FleetKeyRows: Equatable, Sendable {
         rows += sections.conductors.compactMap(FleetRowTarget.of)
         rows += sections.topics.map { .topic($0.channel) }
         let under = sections.run(sort) ?? sections.hosts.flatMap { section in
-            section.sessions + (openGroups.contains(section.host.host) ? section.stopped : [])
+            section.sessions + (openGroups.contains(section.name) ? section.stopped : [])
         }
         rows += under.map { .session($0.id) }
         var seen: Set<FleetRowTarget> = []

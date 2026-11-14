@@ -179,8 +179,8 @@ struct FleetView: View {
                 sessionRow(session, showsHost: true, in: fleet, order: order)
             }
         } else {
-            ForEach(sections.hosts, id: \.host.host) { section in
-                hostHeading(section.host)
+            ForEach(sections.hosts, id: \.name) { section in
+                hostHeading(section)
                 ForEach(section.sessions) { session in
                     sessionRow(session, showsHost: false, in: fleet, order: order)
                 }
@@ -199,12 +199,12 @@ struct FleetView: View {
     }
 
     /// A host's heading, `Sessions · {host}`, with its line under it while it has one: its reach while unreachable and
-    /// its archived sessions (`HostLine`).
-    private func hostHeading(_ host: FleetHost) -> some View {
-        let identifier = Self.hostHeading(host.host)
+    /// its archived sessions (`HostLine`). A host the snapshot lists no row for has its heading alone.
+    private func hostHeading(_ section: FleetSections.HostSection) -> some View {
+        let identifier = Self.hostHeading(section.name)
         return VStack(alignment: .leading, spacing: 2) {
-            headingText(Lines.sessionsOn(host.host), identifier)
-            if let line = HostLine.make(host, timeZone: app.timeZone) {
+            headingText(Lines.sessionsOn(section.name), identifier)
+            if let line = section.host.flatMap({ HostLine.make($0, timeZone: app.timeZone) }) {
                 Text(verbatim: line)
                     .font(.footnote)
                     .foregroundStyle(Theme.secondary)
@@ -295,7 +295,7 @@ struct FleetView: View {
     /// A host's stopped sessions (§10.1), closed at first, as the stream draws an unreachable host's items: its label,
     /// `Stopped {n} ›`, carries the identifier `fleet-stopped-{host}`.
     private func stoppedGroup(_ section: FleetSections.HostSection, in fleet: FleetModel, order: [String]) -> some View {
-        let host = section.host.host
+        let host = section.name
         let open = Binding(
             get: { expanded.contains(host) },
             set: { open in
@@ -489,7 +489,7 @@ struct FleetView: View {
             if let first = sections?.run(sort)?.first {
                 RowPlace.session(first.id)
             } else {
-                (sections?.hosts.first?.host.host).map(Self.hostHeading)
+                (sections?.hosts.first?.name).map(Self.hostHeading)
             }
         }
         if let target { proxy.scrollTo(target, anchor: .top) }

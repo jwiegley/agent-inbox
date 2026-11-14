@@ -11,7 +11,7 @@ import AgentInboxFixtures
     @Test func theSectionsAreC37s() throws {
         let s = FleetSections.make(fullFleet())
         #expect(s.needsYou.map(\.id) == [FleetIDs.ares, FleetIDs.steward] && s.conductors.map(\.name) == ["director", "nix-steward"])
-        #expect(s.topics.map(\.channel) == ["fleet", "nix-config"] && s.hosts.map(\.host.host) == ["hera", "andoria-08", "clio"])
+        #expect(s.topics.map(\.channel) == ["fleet", "nix-config"] && s.hosts.map(\.name) == ["hera", "andoria-08", "clio"])
         #expect(s.hosts.map { $0.sessions.map(\.id) } == [[FleetIDs.positron], [FleetIDs.andoria], [FleetIDs.clio]])
         let w = FleetSections.make(try words())
         #expect(w.needsYou.map(\.title) == ["w-needs"] && w.hosts[0].stopped.map(\.title) == ["w-stopped", "w-queued"])
@@ -41,15 +41,50 @@ import AgentInboxFixtures
         var fleet = fullFleet(); fleet.sessions!.removeAll { $0.host == "andoria-08" }
         fleet.sessions![1].title = nil                                // the Positron session: its row reads its id
         let s = FleetSections.make(fleet)
-        #expect(s.hosts.map(\.host.host) == ["hera", "andoria-08", "clio"] && s.hosts[1].sessions.isEmpty && s.hosts[1].stopped.isEmpty)
+        #expect(s.hosts.map(\.name) == ["hera", "andoria-08", "clio"] && s.hosts[1].sessions.isEmpty && s.hosts[1].stopped.isEmpty)
         #expect(s.others.map(\.id) == [FleetIDs.positron, FleetIDs.clio] && s.matching(" \n") == s)
-        #expect(s.matching(" clio ").hosts.map(\.host.host) == ["clio"] && s.matching("9B8A7C6D").others.map(\.id) == [FleetIDs.positron])
+        #expect(s.matching(" clio ").hosts.map(\.name) == ["clio"] && s.matching("9B8A7C6D").others.map(\.id) == [FleetIDs.positron])
         let hera = s.matching("HERA")
-        #expect(hera.needsYou.map(\.id) == [FleetIDs.ares, FleetIDs.steward] && hera.hosts.map(\.host.host) == ["hera"])
+        #expect(hera.needsYou.map(\.id) == [FleetIDs.ares, FleetIDs.steward] && hera.hosts.map(\.name) == ["hera"])
         #expect(hera.conductors.isEmpty && hera.topics.isEmpty)       // a conductor by its name and topic, a topic by its channel
         let stopped = FleetSections.make(try words()).matching("queued")
         #expect(stopped.hosts.map { $0.stopped.map(\.title) } == [["w-queued"]] && stopped.hosts[0].sessions.isEmpty && stopped.needsYou.isEmpty)
         #expect(FleetSections.make(try words()).matching("stopped").others.map(\.title) == ["w-stopped", "w-queued"])
+    }
+
+    /// M3 of the whole-branch review, ruled: a session is never drawn nowhere. A Host row this build cannot read is left
+    /// out (Review Focus 4), and its sessions then stand in a section of their own after the hosts', named from the
+    /// session's own host, with no Host; the sorts, the search and the keys' rows hold them like any other.
+    @Test func theSessionsOfAHostWhoseRowDoesNotReadHaveASectionOfTheirOwn() throws {
+        // andoria-08's row is out of its form: `since` may not be null.
+        let json = String(decoding: Fixtures.data("fleet-full"), as: UTF8.self).replacingOccurrences(
+            of: #"{"host": "andoria-08", "reachable": true, "since": "2026-11-07T16:00:03.000Z""#,
+            with: #"{"host": "andoria-08", "reachable": true, "since": null"#)
+        var fleet = try WireCoding.decoder.decode(FleetResponse.self, from: Data(json.utf8))
+        #expect(fleet.hosts?.map(\.host) == ["hera", "clio"] && fleet.sessions?.count == 6)
+        let s = FleetSections.make(fleet)
+        #expect(s.hosts.map(\.name) == ["hera", "clio", "andoria-08"] && s.hosts.map { $0.host?.host } == ["hera", "clio", nil])
+        #expect(s.hosts[2].sessions.map(\.id) == [FleetIDs.andoria] && s.hosts[2].stopped.isEmpty)
+        #expect(s.others.map(\.id) == [FleetIDs.positron, FleetIDs.clio, FleetIDs.andoria])
+        #expect(s.sessionsDrawn(.host).map(\.id) == [FleetIDs.ares, FleetIDs.steward, FleetIDs.positron, FleetIDs.clio, FleetIDs.andoria])
+        #expect(s.run(.status)?.map(\.id) == [FleetIDs.clio, FleetIDs.positron, FleetIDs.andoria])
+        #expect(s.matching("andoria").hosts.map(\.name) == ["andoria-08"] && s.matching("ledger").others.map(\.id) == [FleetIDs.andoria])
+        #expect(FleetKeyRows(s, sort: .host, openGroups: []).rows.last == .session(FleetIDs.andoria))
+        // Two hosts without a row come in the order of their first sessions, each once; a stopped session stands in its
+        // host's stopped group, which opens by the host's name; and a session that needs John is under Needs you alone.
+        fleet.hosts = [fleet.hosts![0]]
+        var stopped = fleet.sessions![4]; stopped.id = "7f6e5d4c-1794002401"; stopped.status = .stopped
+        var needs = fleet.sessions![4]; needs.id = "7f6e5d4c-1794002402"; needs.host = "vulcan"; needs.status = .needsYou
+        fleet.sessions! += [stopped, needs]
+        let two = FleetSections.make(fleet)
+        #expect(two.hosts.map(\.name) == ["hera", "andoria-08", "clio"] && two.hosts[1].stopped.map(\.id) == [stopped.id])
+        #expect(two.needsYou.contains { $0.id == needs.id } && !two.others.contains { $0.id == needs.id })
+        #expect(!FleetKeyRows(two, sort: .host, openGroups: []).rows.contains(.session(stopped.id)))
+        #expect(FleetKeyRows(two, sort: .host, openGroups: ["andoria-08"]).rows.contains(.session(stopped.id)))
+        // A snapshot that serves its sessions with no hosts at all still draws every one.
+        fleet.hosts = nil
+        #expect(FleetSections.make(fleet).hosts.map(\.name) == ["hera", "andoria-08", "clio"])
+        #expect(FleetSections.make(fleet).others.count == 4)
     }
 
     @Test func aSortKeepsItsTiesAndPutsNoActivityLast() throws {
