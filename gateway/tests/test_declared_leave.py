@@ -369,6 +369,8 @@ def test_an_item_that_left_with_no_winner_reads_already_answered_in_the_pane_and
     moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 20)
     receipt = answer_receipt(ctx, answer_id)
     assert (receipt["state"], receipt["text"]) == ("dropped", "Not sent")    # no winner is known: the line alone
+    answer = ask_item(ctx, made)["answer"]                       # no longer held: its hold's id and due time gone (C1.2; M13)
+    assert (answer["answer_id"], answer["receipt"], answer["hold_id"], answer["due_at"]) == (answer_id, receipt, None, None)
     status, body = answer_call(ctx, "ask:" + made["id"], "A", device=device)
     assert (status, body["winner"]["by"], body["winner"]["choice"], body["error"]["reason"]) == (409, "unknown", None, "Already answered in the pane.")
     assert body["winner"]["at"] == ts(CTX_NOW + 20)              # the time of the item's reason
@@ -382,6 +384,8 @@ def test_johns_message_closes_a_held_item_and_drops_its_hold_as_already_answered
     item, receipt = ask_item(ctx, made), answer_receipt(ctx, answer_id)
     assert (item["state"], item["reason"]["code"], hold_state(ctx, answer_id)) == ("answered", "answered_text", "dropped")
     assert (receipt["state"], receipt["code"], receipt["text"]) == ("dropped", "resolved", "Not sent: already answered on iPhone")
+    assert (item["answer"]["answer_id"], item["answer"]["receipt"], item["answer"]["hold_id"], item["answer"]["due_at"]) == (
+        answer_id, receipt, None, None)                                      # no longer held (C1.2; M13)
     status, body = answer_call(ctx, item["id"], "B", device=device)          # his words won, not the answer that the item still holds
     assert (status, body["winner"]) == (409, {"by": "app", "device_id": device, "via": None, "choice": None, "at": ts(CTX_NOW + 8)})
 

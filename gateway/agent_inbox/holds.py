@@ -614,8 +614,11 @@ class Holds:
         which `reopen` leaves to its caller (the ruling S2130-11); each with its `marks.returned` as the hold found it,
         since a write that took no effect puts back the item it held, one that came back once after Mark read
         included, which comes back no more (the coordinator's ruling on Task 24; the review of Task 32); the hold's
-        answer given `receipt`, on its item and on its row of `answers`; and the op's `on_drop` hook told of the hold as
-        it now is, with the `answer_id` it was placed under (`appliers.on_drop`)."""
+        answer given `receipt`, on its item and on its row of `answers`, and on its item held no more, its `hold_id`
+        and `due_at` None as an applied answer's are (C1.2: "while held"; M10 and M13 of phase 2D's whole-branch
+        review), whatever state the item is in by then, one that the engine closed during the hold included; and the
+        op's `on_drop` hook told of the hold as it now is, with the `answer_id` it was placed under
+        (`appliers.on_drop`)."""
         db = self.ctx.db
         prior = {} if row["prior_state"] is None else json.loads(row["prior_state"])
         for item in items_by_ids(db, [row["target"], *(_targets(row) or ())]):
@@ -628,7 +631,10 @@ class Holds:
                     out = reopen(item, returned=item["marks"]["returned"])
                     if restart:
                         out = close(out, "open", "not_sent_restart", now, self.ctx.cfg.tz, reach=self._reach(out))
-            out = with_receipt(out, row["device_id"], row["answer_id"], receipt)
+            answered = with_receipt(out, row["device_id"], row["answer_id"], receipt)
+            if answered is not out:  # the hold's own answer, a copy: no hold of it is left to undo
+                answered["answer"].update(hold_id=None, due_at=None)
+            out = answered
             if out is not item:
                 put_item(db, out, now, self.ctx.tag_key)
         record_receipt(db, row["device_id"], row["answer_id"], receipt)

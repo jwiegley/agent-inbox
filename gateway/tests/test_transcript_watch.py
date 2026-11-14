@@ -360,6 +360,8 @@ def test_a_hold_on_the_card_is_dropped_with_the_panes_line(tmp_path):
     assert (receipt["state"], receipt["code"], receipt["text"]) == ("dropped", "resolved", "Not sent: already answered in the pane")
     item = get_item(ctx.db, CARD)
     assert (item["state"], item["reason"]["code"]) == ("resolved_elsewhere", "answered_in_pane")
+    answer = item["answer"]                                # no longer held: its hold's id and due time gone (C1.2; M10, M13)
+    assert (answer["answer_id"], answer["receipt"], answer["hold_id"], answer["due_at"]) == (answer_id, receipt, None, None)
 
 def test_an_answer_that_is_sending_is_never_touched(tmp_path):
     ctx, engine, sources = watch(tmp_path, case="sending", substate="interactive-menu")
