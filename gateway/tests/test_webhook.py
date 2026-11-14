@@ -3,6 +3,7 @@ before the request is written, verified against Python's authorities, or plain t
 server of the test's own on 127.0.0.1, which records each byte it reads and answers what the test says."""
 import asyncio
 import hashlib
+import socket
 import ssl
 import time
 from contextlib import asynccontextmanager
@@ -71,6 +72,14 @@ def _whole(request):
     head, end, body = request.partition(b"\r\n\r\n")
     counted = [int(line.split(b":")[1]) for line in head.lower().split(b"\r\n") if line.startswith(b"content-length:")]
     return bool(end) and len(body) >= sum(counted)
+
+
+def released_port():
+    """A port of 127.0.0.1 that the system chose and this call has given back: closed, unless another process takes
+    it before it is used."""
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        return held.getsockname()[1]
 
 
 @asynccontextmanager
@@ -251,11 +260,17 @@ def test_a_server_that_never_answers_ends_at_the_cap_and_a_closed_port_at_once(m
             with pytest.raises(NotAccepted) as late:
                 await post(hook(server.port, "http"), replace(HA, webhook_http=True), b"{}")
             assert late.value.cause == "timeout"
-            port = server.port
         monkeypatch.setattr(webhook, "POST_TIMEOUT_S", 10.0)       # the refused connect is not raced against 50 ms
-        with pytest.raises(NotAccepted) as closed:
-            await post(hook(port, "http"), replace(HA, webhook_http=True), b"{}")
-        assert closed.value.cause == "connect"
+        # A port is closed only once it is given back, and another process on hera may then take it before the post:
+        # the case is tried on up to three ports, each given back just before its post, so that one port taken in
+        # between is no failure. A port held by a socket that does not listen would not do: hera's macOS answers a
+        # connection to one with nothing, and the post would wait out its cap.
+        causes = []
+        while len(causes) < 3 and "connect" not in causes:
+            with pytest.raises(NotAccepted) as closed:
+                await post(hook(released_port(), "http"), replace(HA, webhook_http=True), b"{}")
+            causes.append(closed.value.cause)
+        assert causes[-1] == "connect"
     run(go())
 
 
