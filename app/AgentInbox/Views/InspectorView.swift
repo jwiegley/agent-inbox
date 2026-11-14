@@ -9,7 +9,7 @@ import SwiftUI
 /// nothing selected the inspector is empty.
 ///
 /// The session's detail is asked for only once the selection has rested on the session for 1 s, so that J and K over the
-/// stream ask hera for no detail on their way. Against an older gateway, whose fleet serves no sessions (C3.7), the
+/// stream ask hera for no detail on their way (`InspectorRest`). Against an older gateway, whose fleet serves no sessions (C3.7), the
 /// inspector is the status line and the pane, as it was. Views call `Lines` members and compose no text (C11.0).
 struct InspectorView: View {
     let app: InboxApp
@@ -19,17 +19,14 @@ struct InspectorView: View {
     /// session, so that one session is read once every 2 s, within hera's pane budget, not twice (M16).
     var detailPane: PaneSession?
 
-    /// The session the selection has rested on for `restsFor`, by its id: the one whose detail the inspector shows.
-    @State private var rested: String?
-
-    /// How long the selection rests on a session before the inspector asks for its detail.
-    private static let restsFor: Duration = .seconds(1)
+    /// The session the selection has rested on, the one whose detail the inspector shows (`InspectorRest`).
+    @State private var rest = InspectorRest()
 
     var body: some View {
         let item = self.item
         let session = item.flatMap(PaneSession.init(of:))
         // The session whose detail shows: the one the selection has rested on, while it is still the selected item's.
-        let detailed = session.flatMap { rested == $0.sessionId ? $0.sessionId : nil }
+        let detailed = rest.detailed(selected: session?.sessionId)
         let inspected = detailed.flatMap(listed)
         return NavigationStack {
             VStack(alignment: .leading, spacing: 0) {
@@ -68,7 +65,9 @@ struct InspectorView: View {
                 }
             }
         }
-        .task(id: session?.sessionId) { await rest(on: session?.sessionId) }
+        // The task is the selected session's: a selection that moves on first cancels it, and the session passed over
+        // is never asked for.
+        .task(id: session?.sessionId) { await rest.rest(on: session?.sessionId, sleep: app.sleep) }
     }
 
     /// The selected item as the stream holds it, else, for one the stream no longer holds, as the store does.
@@ -83,21 +82,6 @@ struct InspectorView: View {
     private func listed(_ id: String) -> FleetSession? {
         guard let fleet = app.fleet, fleet.servesSessions else { return nil }
         return fleet.shownSession(id)
-    }
-
-    /// Notes that the selection has rested on the session `id` once it has stayed there for `restsFor`; a selection that
-    /// has moved to another session, or to none, rests on nothing until then. The task that runs this is the selected
-    /// session's: a selection that moves on first cancels it, and the session passed over is never asked for.
-    private func rest(on id: String?) async {
-        guard rested != id else { return }
-        rested = nil
-        guard let id else { return }
-        do {
-            try await app.sleep(Self.restsFor)
-        } catch {
-            return
-        }
-        rested = id
     }
 }
 
