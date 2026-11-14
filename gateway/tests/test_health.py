@@ -1228,3 +1228,15 @@ def test_the_snapshots_notifier_is_the_notifiers_own(tmp_path):
     plain = make_ctx(tmp_path / "plain")
     plain.attach_health(Health(plain))
     assert plain.health()["notifier"] == {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}
+
+
+# Phase 2D, Task 1: a held page's receipt (C8.10).
+
+def test_a_held_receipt_reconciles_with_its_page(tmp_path):
+    ctx = make_ctx(tmp_path); h = Health(ctx); check(h, T0)
+    key = "a" * 64
+    page = page_item(ctx, key, T0 + 10)
+    put_item(ctx.db, {**page, "native": {**page["native"], "kind": "held"}}, T0 + 10, ctx.tag_key)
+    check(h, T0 + 60, state=StateView(1, PASS, {key: receipt(key, kind="held")}, {}), state_changed=True)
+    day = h.snapshot(T0 + 60)["reconciliation"]
+    assert (day["discord_pages"], day["app_items"], day["missing"], day["app_only"]) == (1, 1, 0, 0)   # by its key, as any page's (C8.10)

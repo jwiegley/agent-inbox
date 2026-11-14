@@ -122,6 +122,7 @@ def test_reasons_are_c1_5():
     rows = contract_table("1.5")
     assert len(rows) == 21  # phase 2A: answered_chat
     assert REASONS == {quoted(code)[0]: tuple(quoted(text)) for code, text in rows}
+    assert REASONS["cleared"][3] == "Hold ended {time}"  # phase 2D: a held page's, the row's fourth text (C8.10)
 
 def test_receipts_are_c11_2():
     expected = {}
@@ -355,7 +356,8 @@ def test_reasons_with_more_than_one_text_are_chosen_by_position():
     assert [line(text, TZ, key="B") for text in REASONS["answered_in_pane"]] == [
         "Answered in the pane", "Answered in the pane: B"]
     assert [line(text, TZ, time=stamp) for text in REASONS["cleared"]] == [
-        "Progress resumed 14:40", "Running again 14:40", "STATUS fresh again 14:40"]
+        "Progress resumed 14:40", "Running again 14:40", "STATUS fresh again 14:40",
+        "Hold ended 14:40"]  # amended for phase 2D: a held page's (C8.10)
     assert line(REASONS["default_applied"][0], TZ, default="hold", hhmm="17:00") == "Default applied: hold, 17:00Z"
     assert line(REASONS["not_applied"][0], TZ, default="hold", hhmm="17:00", key="B") == (
         "Default applied 17:00Z: hold; your B was not applied")

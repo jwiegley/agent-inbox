@@ -875,14 +875,17 @@ def dev_fleet_reset(args: argparse.Namespace, cfg: Config) -> int:
          (("words",), {"nargs": "*", "metavar": "WORD",
                        "help": "a session's title, then its changes: status=<s>, substate=<s> (none for no substate), "
                                "detail=<text> (empty for none), background=<kind>[:<task>] or background=none, "
-                               "archived=<true or false>; with --remote, reachable=<true or false> alone; with "
-                               "--mail, paused=<true or false> alone"}),
+                               "archived=<true or false>; then, last, hold=<reason> or hold=none, the key "
+                               "withheld from a session of hera's, every word after it the reason's; with "
+                               "--remote, reachable=<true or false> alone; with --mail, paused=<true or false> "
+                               "alone"}),
          (("--remote",), {"metavar": "NAME", "help": "the fleet's remote, dev-remote, in place of a session"}),
          (("--mail",), {"action": "store_true", "help": "hera's mail, in place of a session"}))
 def dev_fleet_set(args: argparse.Namespace, cfg: Config) -> int:
     """Change the fixture fleet as the words say (`devfleet.fleet.set_words`; C4.6), fleet.json written whole: a
-    session's row, of hera's or the remote's; with `--remote`, whether that remote can be reached; with `--mail`,
-    whether hera's mail is paused. Print what was written as one line of JSON, the row, `{"name", "reachable"}` or
+    session's row, of hera's or the remote's, and with `hold=`, the key withheld from a session of hera's (C8.10);
+    with `--remote`, whether that remote can be reached; with `--mail`, whether hera's mail is paused. Print what was
+    written as one line of JSON, the row, `{"session", "hold"}` for a line with `hold=`, `{"name", "reachable"}` or
     `{"paused"}`, and return 0, or say why not on stderr and return 1."""
     return _dev_fleet(lambda: _print_json(fleet.set_words(cfg, args.words, remote=args.remote, mail=args.mail)))
 

@@ -263,3 +263,20 @@ def test_a_launcher_that_prints_five_false_markers_is_a_reading(tmp_path, monkey
         return RunResult(0, NONE.as_json(), 2, "0" * 64, False)
     monkeypatch.setattr(copycaps, "call_launcher", launcher)
     assert copycaps.read(ctx.cfg, tmp_path) == NONE and not caplog.records
+
+
+# Phase 2D, Task 1: C8.9's five markers, pinned on every surface that reports them (the coordinator's ruling 1).
+
+import re
+from pathlib import Path
+
+import launcher
+from tests.helpers import contract_blocks, contract_section
+
+def test_every_surface_reports_c8_9s_five_markers_and_no_other():
+    c89 = contract_section("8.9")  # the text of the contracts' section, by its number
+    named = re.findall(r"^- `([a-z0-9_]+)`: ", c89, flags=re.M)
+    assert named == ["r1", "r2", "r6", "r8", "no_then_chat"]
+    assert list(NONE.as_json()) == named                                    # the record and the health snapshot (C10.1)
+    assert list(json.loads(contract_blocks("10.1")[0])["router_copy"]["capabilities"]) == named
+    assert f'{{"r1", "r2", "r6", "r8", "no_then_chat"}}' in Path(launcher.__file__).read_text()  # the launcher's own word

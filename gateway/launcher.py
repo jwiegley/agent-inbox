@@ -53,11 +53,16 @@ The development fleet's five (Task 39; Task 13 of the dialog plan), each refused
   monitored session, `sessions`' and each entry's own, to its agent-deck id, and each entry in its section, a
   `question` as `{"where", "question"}` with the `question_id` the copy gave, a `stall` as `{"where"}`, a `steward`
   as `{"where", "kind": "steward", "detail"}` and an `error` as `{"where", "error"}`, the last two taking the entry's
-  `question`. Where the copy registered a question, the pass completes in a later second than the registration, at
-  most a second on, as the scanner's pass runs on after it registers: the gateway holds a permission dialog's card
-  until a pass has completed after its row was made (§4.3 rows 6 to 8). `{"question_ids": [<id or null>, ...],
-  "at"}`, `at` the pass's `completed_at`. A kind of no section, `sessions` that are no such map, or a STATE that is
-  not a JSON object, ends it, exit 1, no stdout and STATE as it was.
+  `question`. A `held` entry is a key the scanner withheld (C8.10), written as the scanner writes a hold: in
+  `held_keys` as `{"where", "key": "Continue", "detail", "since"}` and in `recovery_holds` under `<where>|Continue`
+  as `{"reason", "since"}`, the reason the entry's `question`, the detail that reason and HOLD_TAIL, and the `since`
+  the one that the pass STATE holds, the pass before this one, gives that slot with that reason, else this pass's
+  `timestamp`, so that a hold keeps its start from pass to pass and a new reason starts another; every pass carries
+  both sections, empty where nothing is held. Where the copy registered a question, the pass completes in a later
+  second than the registration, at most a second on, as the scanner's pass runs on after it registers: the gateway
+  holds a permission dialog's card until a pass has completed after its row was made (§4.3 rows 6 to 8).
+  `{"question_ids": [<id or null>, ...], "at"}`, `at` the pass's `completed_at`. A kind of no section, `sessions`
+  that are no such map, or a STATE that is not a JSON object, ends it, exit 1, no stdout and STATE as it was.
 - `dev-tick`: the discussion worker's stand-in, the copy's `direct_threads.tick()` once; `{}`."""
 import argparse
 import json
@@ -72,7 +77,9 @@ from datetime import datetime
 from pathlib import Path
 
 REASON_CHARS = 300  # of a transcript read's held reason
-SCAN_KINDS = ("question", "stall", "steward", "error")  # the page kinds that `dev-scan` takes (C1.2)
+SCAN_KINDS = ("question", "stall", "steward", "held", "error")  # the page kinds that `dev-scan` takes (C1.2)
+HOLD_KEY = "Continue"  # the key that a `held` entry's hold withholds
+HOLD_TAIL = "; answer or recover it in the session."  # what the scanner adds to a hold's reason for its detail (C8.10)
 LIVE_CONDUCTOR = (".local", "share", "agent-deck", "conductor")  # under Path.home()
 REFUSED_LIVE = 3  # the exit of a development subcommand given the live conductor's data
 # The exit of `discussion-submit` from a copy without R2, whose `direct_threads` has no `submit_main`: the discussion
@@ -209,7 +216,8 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
     if not (isinstance(monitored, dict) and all(isinstance(session_id, str) for session_id in monitored.values())):
         raise SystemExit("dev-scan: sessions maps each where to its session's id")
     result = {"timestamp": _scanner_time(), "questions": [], "stalled_sessions": [], "steward_alerts": [],
-              "actions": [], "errors": [], "session_ids": dict(monitored)}
+              "held_keys": [], "recovery_holds": {}, "actions": [], "errors": [], "session_ids": dict(monitored)}
+    held = []  # each `held` entry's where and reason, written once STATE has given the pass before
     question_ids = []
     registered_at = None
     for entry in questions:
@@ -226,6 +234,8 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
             result["stalled_sessions"].append({"where": where})
         elif kind == "steward":
             result["steward_alerts"].append({"where": where, "kind": "steward", "detail": said})
+        elif kind == "held":
+            held.append((where, said))
         else:
             result["errors"].append({"where": where, "error": said})
         question_ids.append(question_id)
@@ -233,6 +243,11 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     if not isinstance(state, dict):
         raise SystemExit("dev-scan: the scanner's state is not a JSON object")
+    for where, reason in held:
+        slot = f"{where}|{HOLD_KEY}"
+        since = _held_since(state.get("last_full_monitor_pass"), slot, reason) or result["timestamp"]
+        result["held_keys"].append({"where": where, "key": HOLD_KEY, "detail": reason + HOLD_TAIL, "since": since})
+        result["recovery_holds"][slot] = {"reason": reason, "since": since}
     if registered_at is not None:  # into the next whole second, since a pass's times are stamped to the second
         while (left := math.floor(registered_at) + 1 - time.time()) > 0:
             time.sleep(left)
@@ -240,6 +255,17 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
     state["last_full_monitor_pass"] = result
     replace_whole(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
     print(json.dumps({"question_ids": question_ids, "at": result["completed_at"]}))
+
+
+def _held_since(before: object, slot: str, reason: str) -> str | None:
+    """When the hold of `slot` for `reason` began, as `before`, the pass before this one, carries it in its
+    `recovery_holds`; None where that pass carries no such hold, or none that can be read: another reason is another
+    hold, which starts with the pass that finds it (C8.10)."""
+    holds = before.get("recovery_holds") if isinstance(before, dict) else None
+    hold = holds.get(slot) if isinstance(holds, dict) else None
+    if not isinstance(hold, dict) or hold.get("reason") != reason or not isinstance(hold.get("since"), str):
+        return None
+    return hold["since"]
 
 
 def _scanner_time() -> str:

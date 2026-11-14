@@ -2426,3 +2426,114 @@ def test_down_touches_no_file_and_the_next_up_writes_the_fleet_again_and_keeps_t
         assert json.loads(state.read_text())["kept"] == 1
     finally:
         fleet.down(cfg)
+
+
+# Phase 2D, Task 1: `dev-fleet set <title> hold=<reason>` (C4.6, C8.10), the fixture session's withheld key, which the
+# scanner's stand-in pages as a `held` entry of each pass until `hold=none`.
+
+def quiet_askers(tmp_path):
+    """The fleet's three askers answered in their live state, so that `fleet.questions` reads no pane and needs no
+    tmux server."""
+    for session_id in (MENU_ID, PERMISSION_ID):
+        talkback.write_live(tmp_path, session_id, substate="idle-at-empty-prompt")
+    talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 0))
+
+def test_dev_fleet_set_hold_pages_a_held_key_and_none_ends_it(tmp_path, capsys):
+    cfg = dev_state(tmp_path); ask = lambda *words: set_cli(tmp_path, capsys, *words)
+    quiet_askers(tmp_path)
+    held = lambda reason: [{"where": "local/dev-limited", "session": listed(tmp_path, "dev-limited"), "text": "",
+                            "question": reason, "kind": "held"}]
+    assert fleet.holds(cfg) == [] and "holds" not in fleet_doc(cfg)              # a fleet as written holds no key
+    row = listed(tmp_path, "dev-limited")
+    code, out, err = ask("dev-limited", "hold=a", "draft")                       # `dev-fleet set dev-limited hold=a draft`
+    assert (code, err, out.count("\n")) == (0, "", 1) and json.loads(out) == {"session": row, "hold": "a draft"}
+    assert fleet_doc(cfg)["holds"] == {"dev-limited": "a draft"} and listed(tmp_path, "dev-limited") == row
+    assert fleet.holds(cfg) == held("a draft")
+    assert [entry["kind"] for entry in fleet.questions(cfg)] == ["stall", "held"] and fleet.questions(cfg)[-1]["kind"] == "held"
+    # `hold=` is the line's last assignment: every word after it is the reason's, a <key>=<value> among them
+    code, out, err = ask("dev-limited", "status=waiting", "hold=a", "draft", "key=value")
+    assert (code, err) == (0, "") and json.loads(out) == {"session": listed(tmp_path, "dev-limited"), "hold": "a draft key=value"}
+    assert fleet.holds(cfg) == held("a draft key=value") and listed(tmp_path, "dev-limited")["status"] == "waiting"
+    assert ask("dev-limited", "hold=one quoted word")[0] == 0 and fleet.holds(cfg) == held("one quoted word")
+    # a second session's hold stands beside it, in the order of hera's rows; an archived session's is not paged
+    assert ask("dev-idle", "hold=a menu is open")[0] == 0
+    assert [(entry["where"], entry["question"]) for entry in fleet.holds(cfg)] == [
+        ("local/dev-idle", "a menu is open"), ("local/dev-limited", "one quoted word")]
+    assert ask("dev-idle", "archived=true")[0] == 0 and fleet.holds(cfg) == held("one quoted word")
+    assert ask("dev-idle", "archived=false", "hold=none")[0] == 0 and fleet_doc(cfg)["holds"] == {"dev-limited": "one quoted word"}
+    code, out, err = ask("dev-limited", "hold=none")
+    assert (code, err) == (0, "") and json.loads(out) == {"session": listed(tmp_path, "dev-limited"), "hold": None}
+    assert fleet.holds(cfg) == [] and "holds" not in fleet_doc(cfg) and fleet.questions(cfg)[-1]["kind"] == "stall"
+    assert ask("dev-limited", "hold=none")[0] == 0 and "holds" not in fleet_doc(cfg)   # none to end: none written
+
+def test_a_hold_is_refused_for_a_remote_for_mail_and_out_of_its_form_and_writes_nothing(tmp_path, capsys):
+    cfg = dev_state(tmp_path); ask = lambda *words: set_cli(tmp_path, capsys, *words)
+    assert ask("dev-limited", "hold=a draft")[0] == 0
+    before = fleet_doc(cfg)
+    alone = "hold is a session of hera's alone: dev-fleet set takes it with neither --remote nor --mail"
+    for words, why in (
+            (("--remote", "dev-remote", "hold=x"), alone),
+            (("--remote", "dev-remote", "reachable=false", "hold=x", "y"), alone),
+            (("--mail", "hold=x"), alone),
+            (("--mail", "paused=true", "hold=x"), alone),
+            (("dev-remote-shell", "hold=x"), "hold is hera's rows' alone: the scanner's stand-in pages no remote's session"),
+            (("no-such", "hold=x"), "the fixture fleet lists no no-such"),
+            (("dev-limited", "hold="), "hold takes the reason the key is withheld for, or none"),
+            (("dev-limited", "colour=red", "hold=x"), "colour is no key of a session's row: dev-fleet set takes status, "
+                                                      "substate, detail, background, archived"),
+            (("dev-limited", "status=", "hold=x"), "status takes agent-deck's word for one, as running"),
+            (("dev-limited", "running", "hold=x"), "running is no <key>=<value>")):
+        assert ask(*words) == (1, "", why + "\n") and fleet_doc(cfg) == before, words
+
+def test_a_hold_is_refused_by_production_s_configuration(tmp_path, capsys):
+    # development-only code has no path in production: exit 1, the reason on stderr, and nothing written
+    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    for words in (["dev-limited", "hold=a draft"], ["dev-limited", "hold=none"], ["dev-limited", "status=waiting", "hold=x"],
+                  ["--remote", "dev-remote", "hold=x"], ["--mail", "hold=x"]):
+        assert main(["--env", "prod", "--state-dir", str(tmp_path), "dev-fleet", "set", *words]) == 1
+        assert capsys.readouterr() == ("", "the fixture fleet is the development gateway's: run it with --env dev\n")
+    with pytest.raises(fleet.FleetError, match="--env dev"):
+        fleet.holds(load_config("prod", state_dir=tmp_path))
+    assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
+
+def test_a_hold_alone_leaves_the_row_and_the_sessions_live_state_as_they_were(tmp_path):
+    # the row is not changed, so what the session's pane last said of its status and substate still stands
+    cfg = dev_state(tmp_path); menu = fleet.session_id(cfg, "dev-menu"); row = listed(tmp_path, "dev-menu")
+    talkback.write_live(cfg.state_dir, menu, status="waiting", substate="idle-at-empty-prompt")
+    assert fleet.set_words(cfg, ["dev-menu", "hold=a", "menu is open"]) == {"session": row, "hold": "a menu is open"}
+    assert talkback.read_live(cfg.state_dir, menu) == {"status": "waiting", "substate": "idle-at-empty-prompt"}
+    assert fleet.set_words(cfg, ["dev-menu", "status=running", "hold=none"])["hold"] is None
+    assert talkback.read_live(cfg.state_dir, menu) == {} and "holds" not in fleet_doc(cfg)
+
+def test_holds_reads_nothing_of_a_holds_that_is_out_of_its_form(tmp_path):
+    cfg = dev_state(tmp_path); path = cfg.state_dir / "fleet" / "fleet.json"
+    for holds in ([], "x", {"dev-limited": 5}, {"no-such": "x"}):
+        path.write_text(json.dumps({**fleet_doc(cfg), "holds": holds}))
+        assert fleet.holds(cfg) == [], holds
+
+@needs_tmux
+def test_a_set_hold_is_in_each_pass_of_the_stand_in_as_the_scanner_writes_one_until_none_ends_it(tmp_path):
+    # the whole of the fleet's part: `dev-fleet set` to fleet.json, `scan` to the launcher's `dev-scan`, and the pass
+    # as `readers.scanstate` reads it, a held page keyed by the session's id whose hold the pass carries
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
+    try:
+        fleet.up(cfg)
+        quiet_askers(tmp_path)
+        limited = listed(tmp_path, "dev-limited")["id"]
+        passed = lambda: parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result
+        fleet.set_words(cfg, ["dev-limited", "hold=a", "draft"])
+        assert fleet.scan(cfg) == [None, None]                                   # the stall and the hold: no row for either
+        first = passed()
+        (page,) = [page for page in first.pages if page.kind == "held"]
+        assert (page.where, page.detail, page.session_id) == (
+            "local/dev-limited", "a draft; answer or recover it in the session.", limited)
+        assert first.holds == {page.key}
+        assert fleet.scan(cfg) == [None, None]
+        again = passed()
+        assert [p.key for p in again.pages if p.kind == "held"] == [page.key] and again.holds == {page.key}  # one hold
+        fleet.set_words(cfg, ["dev-limited", "hold=none"])
+        assert fleet.scan(cfg) == [None]
+        assert passed().holds == frozenset() and [p.kind for p in passed().pages] == ["stall"]
+    finally:
+        fleet.down(cfg)

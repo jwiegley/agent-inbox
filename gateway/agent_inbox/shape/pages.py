@@ -5,8 +5,8 @@ A page is an entry of the scanner's pass result that neither the router nor the 
 (`readers.scanstate.Page`). `shape_page` makes it a `page:` item named by the first 32 hex of the scanner's key, which
 goes whole into `native.dedupe_key` beside the page's location and its kind, which withdrawal reads from `native.kind`
 (the coordinator's ruling on Task 26). A question is a permission dialog the router could not verify, a menu it could
-not drive, or prose; the rest of what the scanner pages (a stall, an error, a stale steward STATUS) asks John nothing
-and is a notice. `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
+not drive, or prose; the rest of what the scanner pages (a stall, an error, a stale steward STATUS, a key it withheld)
+asks John nothing and is a notice. `shape_pipe` makes the gateway's own health notices, `pipe:<check>:<n>`, and
 `missed_menus` and `shape_missed_menu` the `menu:` items for a menu that stayed open unseen (row 19). `stale_steward`
 names the steward of a stale STATUS page, whose conductor session the engine looks up for it.
 
@@ -91,7 +91,8 @@ def _dialog(text: str) -> tuple[str, bool] | None:
 
 
 def _form(page: Page, dialog: tuple[str, bool] | None, session: Session | None, recorded: str | None) -> str:
-    """How `page` is shown: `permission`, `menu`, `prose` or `notice`. Only a question is anything else than a notice.
+    """How `page` is shown: `permission`, `menu`, `prose` or `notice`. Only a question is anything else than a notice:
+    a stall, a stale steward STATUS, a held key and an error each take the notice form.
     A permission dialog (`dialog`, from `_dialog`) is judged by its text alone, before the session's substate, since a
     dialog is a menu to agent-deck too. A prose question that no session can be named for would be a chat with none, so
     it is a notice."""
@@ -170,11 +171,13 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
       coordinator's ruling on Task 25c, and M8 of the whole-branch review).
     A permission and a menu are modal, and block their session. Each of the three needs the pane: `marks.needs_pane`
     says `Answer in the pane`, and the escapes it would offer, Reply and Chat on a permission and a menu and Chat on a
-    chat, are shown and disabled. A stall, an error and a stale steward STATUS (row 14) are notices whose ask is the
-    text. They stay `routine`, since they ask nothing to protect, and the steward that a stale STATUS line names is
-    the asker's `steward` and `title` (`stale_steward`). Such a notice shaped with the catalog's row of a session offers
-    that session's chat, unheld (C1.2, `escapes.session_chat_escape`): via its discussion while `bound` says that the
-    session's chat holds an active discussion binding, else by the gateway's direct route; one with no row has no Chat.
+    chat, are shown and disabled. A stall, an error, a stale steward STATUS (row 14) and a held key (C8.10: a key the
+    scanner withheld from a session, its text the hold's reason and where to answer it) are notices whose ask is the
+    text. They stay `routine`, since they ask nothing to protect, block nothing and are never time-sensitive, and the
+    steward that a stale STATUS line names is the asker's `steward` and `title` (`stale_steward`). Such a notice shaped
+    with the catalog's row of a session offers that session's chat, unheld (C1.2, `escapes.session_chat_escape`): via
+    its discussion while `bound` says that the session's chat holds an active discussion binding, else by the
+    gateway's direct route; one with no row has no Chat.
     A prose question with no session to name, from the catalog or the scanner, cannot be a chat, which names its
     session: it is a notice that still needs the pane, and says so, and offers no Chat. The engine shapes a prose
     question of a named session as no `page:` item, but as a message of its session's chat (`prose_message`, CC-9);
@@ -191,7 +194,7 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
     it cannot tell (C1.1; the whole-branch review's F10). Only a page about no session, at a host's or the scanner's
     own where (`names_a_session`), given none, is Positron's by its host alone (the coordinator's ruling on Tasks 23
     and 25), so that the scanner's line about a host is shown unless the host is a Positron-only one. Whatever it is
-    shaped as, the item keeps the page's kind, `question`, `stall`, `steward` or `error`, in `native.kind`."""
+    shaped as, the item keeps the page's kind, `question`, `stall`, `steward`, `held` or `error`, in `native.kind`."""
     text, location = _served(page.detail), sanitize(page.where)
     recorded = recorded_session(page)
     dialog = _dialog(text)
@@ -239,7 +242,7 @@ def shape_page(page: Page, *, session: Session | None, positron_hosts: tuple[str
         item["ask"] = text
         if page.kind == "question":  # a question that no session could be named for: still the pane's to answer
             item["marks"]["needs_pane"] = ANSWER_IN_PANE
-        elif session is not None:  # a stall, an error or a stale STATUS of a listed session: its chat, unheld
+        elif session is not None:  # a stall, an error, a stale STATUS or a held key of a listed session: its chat
             item["escapes"]["chat"] = session_chat_escape(True, bound)
         if (named := stale_steward(page)) is not None:
             asker.update(title=named, steward=named)

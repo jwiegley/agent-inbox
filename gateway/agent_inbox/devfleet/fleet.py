@@ -21,7 +21,8 @@ whenever it wrote the fleet, seeds that state with dev-limited's limit job and d
 store at the terminal (`agent-inbox --env dev approve-router`), and while the copy's files do not match their hashes.
 `scan` stands in for the scanner (the launcher's `dev-scan`): it offers the copy's own `discord_qna.register` each
 question the fleet asks now (`questions`), as the scanner offers what it reads on a pane, and writes the pass result
-that pages them, under the router rows' `question_id`s, with the stall of dev-stalled after them (`stalls`), and that
+that pages them, under the router rows' `question_id`s, with the stall of dev-stalled after them (`stalls`) and then
+the key withheld from each session that `dev-fleet set <title> hold=<reason>` holds one for (`holds`; C8.10), and that
 names every session of hera's that is not archived, asking or not, a listed one too, as the scanner's pass names every
 session it monitors; `tick` stands in for the discussion worker (`dev-tick`), the copy's `direct_threads.tick()` once;
 `run` is the fleet's loop of the two, every 60 s and every 5 s (C8.7), which the production gateway has none of (§7.4
@@ -29,7 +30,8 @@ step 3); `register` is one `scan`, for the menu's row; `bind_discussion` binds a
 copy's own `direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; `rearm_menu` opens
 a fresh menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`), the dialog in
 either of its forms (`FORMS`); `set_session`, `set_remote` and `set_mail` change the fleet while the app watches
-(`dev-fleet set`, whose words `set_words` reads): a session's row, the remote's reach or the mail pause, fleet.json
+(`dev-fleet set`, whose words `set_words` reads): a session's row and the key withheld from it, fleet.json's `holds`,
+an object of title to reason that is absent while nothing is held; the remote's reach; or the mail pause, fleet.json
 written whole each time; and `down` kills the fleet's tmux server, and nothing else.
 
 Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
@@ -197,6 +199,8 @@ MAIL = {"channels": [
     "paused": False}
 # What `dev-fleet set` changes of a session's row, by the key it takes for each (`set_session`).
 SESSION_KEYS = ("status", "substate", "detail", "background", "archived")
+HOLD = "hold="  # `dev-fleet set`'s last assignment, the key withheld from a session (`set_words`; C8.10)
+NO_HOLD = "none"  # its value that ends the hold
 
 
 def write_fleet(cfg: Config) -> None:
@@ -328,7 +332,8 @@ def questions(cfg: Config) -> list[dict]:
     dev-menu and dev-permission while their substate is `interactive-menu` (`talkback.live_substate`), asking the menu's
     question and the dialog's; dev-prose while its response, its live one or else its first, ends with a question,
     asking that response's last line. The steward's question is its files', and none of them. The list ends with what
-    the scanner would page that asks nothing, the stall of dev-stalled (`stalls`)."""
+    the scanner would page that asks nothing, the stall of dev-stalled (`stalls`) and then the keys it withheld
+    (`holds`)."""
     _development(cfg)
     asked = []
     for fixture in FLEET:
@@ -346,7 +351,7 @@ def questions(cfg: Config) -> list[dict]:
             continue
         asked.append({"where": _where(fixture), "session": row, "text": capture(cfg, fixture.title),
                       "question": question, "kind": "question"})
-    return asked + stalls(cfg)
+    return asked + stalls(cfg) + holds(cfg)
 
 
 def stalls(cfg: Config) -> list[dict]:
@@ -359,11 +364,26 @@ def stalls(cfg: Config) -> list[dict]:
     return [{"where": f"local/{STALLED}", "session": row, "text": "", "question": "", "kind": "stall"}]
 
 
+def holds(cfg: Config) -> list[dict]:
+    """The keys that the scanner would withhold now, in the form of `questions`, each of `kind` `held`, its `text`
+    empty and its `question` the reason (C8.10): one for each title of fleet.json's `holds` (`dev-fleet set <title>
+    hold=<reason>`) that hera's rows list unarchived, in the rows' order. It reads fleet.json alone, and no pane; a
+    `holds` that is no object, and an entry whose reason is no text, hold nothing."""
+    doc = _fleet_doc(cfg)
+    held = doc.get("holds")
+    if not isinstance(held, dict):
+        return []
+    return [{"where": f"local/{row['title']}", "session": row, "text": "", "question": held[row["title"]],
+             "kind": "held"}
+            for row in doc["sessions"]
+            if isinstance(held.get(row.get("title")), str) and row.get("archived") is not True]
+
+
 def scan(cfg: Config) -> list[str | None]:
     """One pass of the scanner's stand-in: each of `questions` offered to the copy's own `discord_qna.register` and the
     pass that pages them written to `state.json` (the launcher's `dev-scan`). The router row that the copy gave for
     each question, in `questions`' order, None for one it registered none for, whose page then stands alone, as the
-    scanner's does, and for a stall, which is offered to no `register`."""
+    scanner's does, and for a stall and a withheld key, which are offered to no `register`."""
     return [question_id for _, question_id in _scan(cfg)]
 
 
@@ -483,7 +503,7 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     _wait_drawn(cfg, (fixture,))
 
 
-def set_session(cfg: Config, title: str, changes: dict[str, str]) -> dict:
+def set_session(cfg: Config, title: str, changes: dict[str, str], *, hold: str | None = None) -> dict:
     """The row of the session `title`, one of hera's or the remote's, changed as `changes` say, each a key of
     SESSION_KEYS with its value as `dev-fleet set` takes it (C4.6), and fleet.json written whole; the row as written.
 
@@ -494,26 +514,45 @@ def set_session(cfg: Config, title: str, changes: dict[str, str]) -> dict:
       remote's row, which carries none;
     - `archived` is `true` or `false`, the key left out of a row that is not archived, as `write_fleet` leaves it.
 
+    `hold`, where it is given, is `hold=`'s value, the key withheld from the session (C8.10), kept beside the rows in
+    fleet.json's `holds`, title to reason, in the same write: the reason the scanner's stand-in withholds a key for
+    in each pass from then on (`holds`), or `none`, which ends the hold, `holds` left out of the file once it is
+    empty. It is one of hera's sessions' alone, since the stand-in's pass pages no remote's, and it may be given
+    with no change of the row.
+
     The session's live `status` and `substate` are then cleared (`talkback.clear_live`), whatever the keys changed, so
-    that the row's own are the ones the stand-in lists. A FleetError, with nothing written or cleared, for no change
-    at all, a key that is none of these, a value out of its form and a title the fleet lacks."""
+    that the row's own are the ones the stand-in lists; a hold given alone changes nothing of the row, and clears
+    nothing. A FleetError, with nothing written or cleared, for no change at all, a key that is none of these, a
+    value out of its form, a hold with no reason or for a remote's session, and a title the fleet lacks."""
     _development(cfg)
-    if not changes:
+    if not changes and hold is None:
         raise FleetError(f"nothing to set on {title}: dev-fleet set takes one <key>=<value> or more, of "
                          f"{', '.join(SESSION_KEYS)}")
     unknown = [key for key in changes if key not in SESSION_KEYS]
     if unknown:
         raise FleetError(f"{unknown[0]} is no key of a session's row: dev-fleet set takes {', '.join(SESSION_KEYS)}")
+    if hold == "":
+        raise FleetError("hold takes the reason the key is withheld for, or none")
     doc = _fleet_doc(cfg)
     row, remote = _find(doc, title)
+    if hold is not None and remote:
+        raise FleetError("hold is hera's rows' alone: the scanner's stand-in pages no remote's session")
     written = dict(_row_value(key, value, remote) for key, value in changes.items())
     for key, value in written.items():
         if value is None:
             row.pop(key, None)
         else:
             row[key] = value
+    if hold is not None:
+        held = doc.get("holds") if isinstance(doc.get("holds"), dict) else {}
+        held = {**{name: reason for name, reason in held.items() if name != title},
+                **({} if hold == NO_HOLD else {title: hold})}
+        doc.pop("holds", None)
+        if held:
+            doc["holds"] = held
     _write_doc(cfg, doc)
-    talkback.clear_live(cfg.state_dir, row["id"], ("status", "substate"))
+    if changes:
+        talkback.clear_live(cfg.state_dir, row["id"], ("status", "substate"))
     return row
 
 
@@ -545,12 +584,21 @@ def set_words(cfg: Config, words: list[str], *, remote: str | None = None, mail:
     print. With `remote`, the words are `reachable=<true or false>` alone, for `set_remote`: `{"name", "reachable"}`.
     With `mail`, they are `paused=<true or false>` alone, for `set_mail`: `{"paused"}`. With neither, the first word
     is a session's title and the rest are its changes, each `<key>=<value>`, split at its first `=`, for
-    `set_session`: the row. A production configuration is refused before a word is read; then a FleetError, with
-    nothing written, for both `remote` and `mail`, no title, a word that is no `<key>=<value>`, a key given twice,
-    and whatever the setter refuses."""
+    `set_session`: the row.
+
+    `hold=<reason>` and `hold=none` are a session of hera's alone, the key the scanner's stand-in withholds from it
+    (C8.10), and `hold=` is the line's last assignment: every word after it belongs to the reason, a word of the form
+    `<key>=<value>` among them, and the reason is the text after the `=` and those words, joined by one space. What
+    was written is then `{"session", "hold"}`, the row as it stands and the reason, null for `hold=none`.
+
+    A production configuration is refused before a word is read; then a FleetError, with nothing written, for both
+    `remote` and `mail`, a `hold=` with either, no title, a word that is no `<key>=<value>`, a key given twice, and
+    whatever the setter refuses."""
     _development(cfg)
     if remote is not None and mail:
         raise FleetError("dev-fleet set takes --remote or --mail, not both")
+    if (remote is not None or mail) and any(word.startswith(HOLD) for word in words):
+        raise FleetError("hold is a session of hera's alone: dev-fleet set takes it with neither --remote nor --mail")
     if remote is not None:
         reachable = _only_flag(words, "reachable", "--remote")
         set_remote(cfg, remote, reachable=reachable)
@@ -561,7 +609,13 @@ def set_words(cfg: Config, words: list[str], *, remote: str | None = None, mail:
         return {"paused": paused}
     if not words:
         raise FleetError("dev-fleet set takes a session's title and its changes, each <key>=<value>")
-    return set_session(cfg, words[0], _assignments(words[1:]))
+    title, rest = words[0], words[1:]
+    at = next((n for n, word in enumerate(rest) if word.startswith(HOLD)), None)
+    if at is None:
+        return set_session(cfg, title, _assignments(rest))
+    hold = " ".join([rest[at].removeprefix(HOLD), *rest[at + 1:]])
+    row = set_session(cfg, title, _assignments(rest[:at]), hold=hold)
+    return {"session": row, "hold": None if hold == NO_HOLD else hold}
 
 
 def _assignments(words: list[str]) -> dict[str, str]:

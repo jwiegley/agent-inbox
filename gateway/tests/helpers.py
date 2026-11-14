@@ -638,12 +638,18 @@ CONTRACTS = (Path(__file__).resolve().parents[2] / "docs" / "superpowers" / "spe
 _JSON_BLOCK = re.compile(r"^```json\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 
 
-def contract_blocks(section: str) -> list[str]:
-    """The fenced `json` blocks of the contracts' section `### <section> `, in order, each as written, down to the
-    next heading of its level or the one above; so that a test serves the contracts' own example and copies none."""
+def contract_section(section: str) -> str:
+    """The text of the contracts' section `### <section> `, by its number: from its heading's own words down to the
+    next heading of its level or the one above, so that a test reads what the contracts say where they say it."""
     found = CONTRACTS.read_text(encoding="utf-8").split(f"\n### {section} ")
     assert len(found) == 2, f"the contracts give the heading ### {section} {len(found) - 1} times"
-    return _JSON_BLOCK.findall(re.split(r"^#{2,3} ", found[1], maxsplit=1, flags=re.MULTILINE)[0])
+    return re.split(r"^#{2,3} ", found[1], maxsplit=1, flags=re.MULTILINE)[0]
+
+
+def contract_blocks(section: str) -> list[str]:
+    """The fenced `json` blocks of the contracts' section `### <section> ` (`contract_section`), in order, each as
+    written; so that a test serves the contracts' own example and copies none."""
+    return _JSON_BLOCK.findall(contract_section(section))
 
 
 def poll(ctx: Context, item_id: str = "qna:2b3b5c56de32", **fields: object) -> dict:

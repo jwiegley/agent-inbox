@@ -13,7 +13,8 @@ are private methods of the engine, each named for its row of §4.8, given the sn
    prose question's chat, with no send of the gateway's to its session in flight (CC-9).
 4. `_steward_evidence`: a DECISIONS.md line that names a steward's q-id, its ledger row gone, or its topic closed.
 5. `_chat_evidence`: a human request the gateway did not send, and an agent's new message (§7.3).
-6. `_notices_clear`: a stall, an error or a stale steward STATUS that cleared, and a missed menu that left (§8.3).
+6. `_notices_clear`: a stall, an error or a stale steward STATUS that cleared, a held key whose hold ended (C8.10),
+   and a missed menu that left (§8.3).
 8. `_returns`: Mark read's return, once (§4.7).
 
 Rule 7 is no more: in slice 1 a session ends only by rule 1, an ended session's questions and pages leave by rule 3 on
@@ -514,10 +515,13 @@ class Withdrawal:
         past its `since` (`Progress resumed`); on a new pass, an error page that the pass no longer lists, its location
         read cleanly, its host's listing with it, so that a session that fails again with another text keeps its page
         (`Running again`; the coordinator's ruling on Task 26), and a stale steward page that the pass no longer lists,
-        its check of the stewards clean (`STATUS fresh again`). And a missed menu leaves as gone once another open item
-        asks its session's question (`asked_sessions`: a notice of the session's asks none, nor does an item that
-        cannot be read), or once a current listing of its host shows the session out of its menu, or not at all
-        (`_menu_left`)."""
+        its check of the stewards clean (`STATUS fresh again`); and a held key's page once a new pass that read its
+        location cleanly carries its hold no more: none of the pass's `recovery_holds` is the page's hold
+        (`PassResult.holds`), whether or not `held_keys` lists the page, so that it stands through the passes that
+        carry the hold without paging it, and a `recovery_holds` out of its form, which says nothing of any hold,
+        clears none (`Hold ended`; C8.10). And a missed menu leaves as gone once another open item asks its session's
+        question (`asked_sessions`: a notice of the session's asks none, nor does an item that cannot be read), or
+        once a current listing of its host shows the session out of its menu, or not at all (`_menu_left`)."""
         state = snap.state
         p = None if state is None else state.pass_result
         new = snap.state_changed and p is not None
@@ -545,6 +549,10 @@ class Withdrawal:
                       and location_clean(served, item["native"]["location"])
                       and _STEWARD_CHECK not in served.failed_locations):
                     variant = 2
+                elif (kind == "held" and new and served.holds is not None
+                      and item["native"]["dedupe_key"] not in served.holds
+                      and location_clean(served, item["native"]["location"])):
+                    variant = 3
                 if variant is not None:
                     written.append(self._close(item, "cleared", "cleared", snap.now, None, variant=variant))
             except Exception as error:
@@ -587,8 +595,10 @@ class Withdrawal:
     def _held_open(self, item: dict, snap: Snapshot) -> bool | None:
         """Whether the source of a marked-read item still holds its question open, or None while it cannot tell: a
         card's row still `pending` or `publishing`; a steward question that its steward's files close nothing of, its
-        ledger read; a page that the latest pass still lists; a missed menu whose session a current listing shows in
-        its menu. A row the read lacks has left the router's window, and holds nothing open. Nothing else returns."""
+        ledger read; a page that the latest pass still lists, and a held key's page whose hold the latest pass's
+        `recovery_holds` still carries, listed or not, None while that pass's `recovery_holds` is out of its form
+        (C8.10); a missed menu whose session a current listing shows in its menu. A row the read lacks has left the
+        router's window, and holds nothing open. Nothing else returns."""
         kind = item["id"].partition(":")[0]
         if kind == "qna":
             if snap.router_rows is None:
@@ -604,7 +614,11 @@ class Withdrawal:
             return None if files.ledger is None else True
         if kind == "page":
             p = None if snap.state is None else snap.state.pass_result
-            return None if p is None else item["id"] in {page.item_id for page in p.pages}
+            if p is None:
+                return None
+            if _page_kind(item) == "held":  # by its hold, which a pass carries through those that do not page it
+                return None if p.holds is None else item["native"]["dedupe_key"] in p.holds
+            return item["id"] in {page.item_id for page in p.pages}
         if kind == "menu":
             host = snap.hosts.get(item["asker"]["host"])
             return None if host is None or not host.reachable else item["asker"]["session_id"] in self._first_menu_at
@@ -678,7 +692,8 @@ def _asked(item: dict) -> tuple[str, tuple[str, ...]]:
 
 def _as_served(p: PassResult) -> PassResult:
     """`p` with its locations sanitized, as an item's `native.location` holds them, so that the two compare (the ruling
-    carried to Task 26, (d)). Two places that sanitize alike count as one, which only ever keeps an item."""
+    carried to Task 26, (d)). Two places that sanitize alike count as one, which only ever keeps an item. Its `holds`
+    are carried as they stand: they are keys, which an item's `native.dedupe_key` holds as the scanner made them."""
     return dataclasses.replace(p, failed_locations=frozenset(map(sanitize, p.failed_locations)),
                                question_locations=frozenset(map(sanitize, p.question_locations)))
 
@@ -723,10 +738,11 @@ def _refused_at(item: dict) -> float:
 
 
 def _page_kind(item: dict) -> str:
-    """What the scanner paged for a `page:` item, `question`, `stall`, `steward` or `error`, as `shape_page` keeps it
-    in `native.kind`, whatever the item was shaped as (the coordinator's ruling on Task 26), and as the store gives it
-    to a page stored before then (`store._kind_in_version_2`). A page without it is a KeyError, which each step that
-    reads the page logs as it passes over that page alone (`asked_sessions`, and each rule's guard)."""
+    """What the scanner paged for a `page:` item, `question`, `stall`, `steward`, `held` (a key it withheld, whose
+    page stands while its hold does; C8.10) or `error`, as `shape_page` keeps it in `native.kind`, whatever the item
+    was shaped as (the coordinator's ruling on Task 26), and as the store gives it to a page stored before then
+    (`store._kind_in_version_2`). A page without it is a KeyError, which each step that reads the page logs as it
+    passes over that page alone (`asked_sessions`, and each rule's guard)."""
     return item["native"]["kind"]
 
 
@@ -978,9 +994,9 @@ def settle_unapplied(ctx: "Context", item_id: str, send_id: str, reply: str, now
 
 def asks(item: dict) -> bool:
     """Whether an item asks its session's question, and so holds the session's place for §4.3 row 19: a router card,
-    a steward question, a missed menu and a page of a question do; a notice of a stall, an error or a stale steward
-    STATUS asks the session nothing, nor does a chat, which waits on John's words (the coordinator's ruling on Task
-    25c)."""
+    a steward question, a missed menu and a page of a question do; a notice of a stall, an error, a stale steward
+    STATUS or a withheld key asks the session nothing (C8.10: what holds the composer is an item of its own), nor
+    does a chat, which waits on John's words (the coordinator's ruling on Task 25c)."""
     kind = item["id"].partition(":")[0]
     return kind in _ASKING or (kind == "page" and _page_kind(item) == "question")
 

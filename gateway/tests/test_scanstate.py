@@ -455,3 +455,11 @@ def test_the_longest_owning_location_wins():
     ("steward/conductor-nix-steward", False), ("local", False), ("local/", False)])
 def test_a_where_names_a_session_only_as_a_sessions_location(where, named):
     assert names_a_session(where) is named
+
+
+# Phase 2D, Task 1: the module's own account of how the scanner saves its state, which KP4 changed.
+
+from agent_inbox.readers import scanstate
+
+def test_the_docstring_says_that_the_scanner_writes_its_state_whole():
+    assert "os.replace" in scanstate.__doc__ or "renames" in scanstate.__doc__
