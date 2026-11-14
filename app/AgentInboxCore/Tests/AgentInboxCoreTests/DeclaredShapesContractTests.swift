@@ -165,6 +165,25 @@ import AgentInboxFixtures
         #expect(History.actions(for: withdrawn) == [])
     }
 
+    /// M8 of phase 2D's whole-branch review: an Undo tapped as the gateway withdraws the card, before the app has heard of
+    /// it, meets a hold that hera dropped. hera answers 404 `hold_not_found`, as the fake now does, and the strip reads
+    /// its line; nothing of the tap is cancelled or typed.
+    @Test func anUndoAfterAWithdrawalFindsNothingToUndo() async throws {
+        let menu = DeclaredIDs.menu
+        let (fake, _, app, flow) = try await world()
+        let read = try #require(try app.store.item(id: menu))
+        #expect(isHeld(await flow.answer(read, key: "2", condition: nil, path: .screen)))
+        fake.withdraws(menu, .answeredInPane)
+        await flow.undo()
+        #expect(flow.sending.isEmpty && flow.strip?.text == "Nothing to undo.")
+        #expect(fake.requests.last?.method == "DELETE")
+        await app.networkChanged()
+        let stored = try #require(try app.store.item(id: menu))
+        #expect(stored.state == .resolvedElsewhere && stored.stream == nil)
+        #expect(stored.answer?.receipt.state == .dropped && stored.answer?.holdId == nil && stored.answer?.dueAt == nil)
+        #expect(screen(stored, version: read).bar == .resolved(line: "Answered in the pane"))
+    }
+
     @Test func aHeldPageIsANoticeUntilItsHoldEnds() async throws {
         let h = declaredItem(DeclaredIDs.held), s = screen(h)
         #expect(s.content.header.first == "NOTICE · nix-rebuild · hera · 1m · p-95b451" && s.content.header.status == "since 14:19")
