@@ -43,11 +43,16 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
 - The gateway's health checks (`health.Health.evaluate`, §8.1, §12.10), when the context has them, run last, over the
   tick's snapshot, so that the reconciliation finds the items that the tick registered.
 - A declared question (C8.12) is judged once the cards are registered (`declared.Declared`): each record of the
-  spool that the sources read is bound to its session, waits for what that session says next, and is accepted only
-  when the session's next completed response holds its ask word for word, with options as an `ask:` item, and with
-  none on its session's chat, which takes the response as its message. A chat that a declaration stands on is
+  spool that the sources read is bound to its session and waits for that session's next ask. A menu's card that
+  answers it, read from the store, is decorated by it, and no item is made; else it is accepted only when the
+  session's next completed response holds its ask word for word, with options as an `ask:` item, and with none on
+  its session's chat, which takes the response as its message. A card or a chat that a declaration stands on is
   written, at every write of the engine's, as that declaration decorates it (`_store`), so no shaper learns of
   declarations. A judging that fails is logged as `engine.declarations_failed`, and the tick goes on.
+- One wait makes one row (C8.12): while a session has an open `ask:` item, or a declaration stands on its chat, the
+  scanner's page of that question is the question's own and makes nothing (`Declared._takes_page`), and a prose
+  yes/no card of the session from a router row created since the question was asked is stored closed,
+  `superseded`, and never enters the stream (`_register_card`).
 - The decision-89 signal (`stewardlines.observe`, C8.11) reads each tick's snapshot once the pages are registered: the
   stewards' lines and the pass's pages of them, counted in the store for `agent-inbox report` and nowhere else. It
   makes no item, and what it passed over is kept in memory, by ids and hashes alone.
@@ -77,7 +82,7 @@ from dataclasses import dataclass
 from agent_inbox import copycaps, stewardlines
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
-from agent_inbox.declared import Declared, standing
+from agent_inbox.declared import Declared, asked_since, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, conductor_name_of, empty, following, made_chat, match_replies,
                                              sent_again, session_of_conductor)
 from agent_inbox.executors.discussion import settle_left
@@ -472,10 +477,11 @@ class Engine(Withdrawal, Declared):
 
     def _store(self, item: dict, stored: dict | None, now: float) -> dict:
         """Write `item` and count it: created when the store held none, updated when the write changed what it held.
-        A chat is written as the declaration that stands on it decorates it (`shape.declared.overlay`,
-        `declared.standing`; C8.12), so that every shaping of it that the engine stores carries what was declared,
-        and no shaper learns of declarations."""
-        if item["id"].startswith("chat:"):
+        A chat and a router card are written as the declaration that stands on them decorates them
+        (`shape.declared.overlay`, `declared.standing`; C8.12), a card only while its current router row is the one
+        that the declaration matched, so that every shaping of them that the engine stores carries what was
+        declared, and no shaper learns of declarations."""
+        if item["id"].startswith(("chat:", "qna:")):
             item = overlay(item, standing(self.ctx.db, item["id"]))
         written = put_item(self.ctx.db, item, now, self.ctx.tag_key)
         if stored is None:
@@ -536,7 +542,11 @@ class Engine(Withdrawal, Declared):
         router holds it pending; a passed row whose read joins nothing cannot be placed, and is its own item. A newer
         row is a later tab only when its question's index passes the form's step, the review's last; one at or before
         that step asks a question again, as its own item, for withdrawal's rules 1 and 2 (§4.8; `_place`). A card
-        registered as an item of its own is noted for rule 2 (`_new_cards`)."""
+        registered as an item of its own is noted for rule 2 (`_new_cards`). But a new prose yes/no card of a
+        session with a declared question standing, from a row created at or after that question's `since`
+        (`declared.asked_since`), is the router's sight of the declared question: it is stored closed,
+        `resolved_elsewhere`, `superseded`, straight into the history, and noted for nothing (C8.12, "One wait, one
+        row")."""
         card = self._card(row)
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
@@ -568,6 +578,10 @@ class Engine(Withdrawal, Declared):
             item["form"] = copy.deepcopy(stored["form"])
             item["native"].update(question_index=stored["native"]["question_index"],
                                   tool_use_id=stored["native"]["tool_use_id"])
+        if own and source == "prose-yesno" and _asked_before(self.ctx.db, row):
+            self._store(close(item, "resolved_elsewhere", "superseded", snap.now, self.ctx.cfg.tz,
+                              reach=self._reach(item)), None, snap.now)
+            return
         merged = merge(stored, item)
         later = first is not None and first["native"]["router_id"] != row.id
         if later:  # back in its run at a new step, with that step's escapes
@@ -827,7 +841,11 @@ class Engine(Withdrawal, Declared):
         holds already (`_folded`) stays the chat's whatever form its session's substate would now give it, so that a
         folded question never becomes a menu's `page:` item beside its chat (M11, Task 6's review), and adds nothing
         to it while its question has stayed on screen; once the question has left the pane and the same key is paged
-        again, it is a new asking, folded as one (`_asked_anew`, CC-9). The pass's pages
+        again, it is a new asking, folded as one (`_asked_anew`, CC-9). But before any of that a prose question's
+        page that a declared question of its session takes, an open `ask:` item or the declared message of a
+        declared chat, is that question's own (`Declared._takes_page`; C8.12, "One wait, one row"): it is folded
+        nowhere and makes no `page:` item, and a `page:` item stored for it before then closes `superseded`, as a
+        fold closes one. The pass's pages
         are read against the clean passes before it (`_clean_passes`), and then the pass is noted among them. A prose
         question left unfolded for want of its host's first listing (`_fold_prose`) has the pass read again at the
         next tick (`_pages_wait`)."""
@@ -847,6 +865,10 @@ class Engine(Withdrawal, Declared):
                 held = named is not None and _folded(self.ctx.db, page, named)
                 folded = held and not _asked_anew(self.ctx.db, page, named, p, clean)
                 if held or (named is not None and form_of(page, session, kept) == "prose"):
+                    if self._takes_page(page, named, snap):
+                        if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
+                            self._close(stored, "resolved_elsewhere", "superseded", snap.now, None)
+                        continue
                     self._fold_prose(page, named, session, stored, snap, folded=folded, anew=held and not folded,
                                      clean=clean)
                     continue
@@ -1141,11 +1163,14 @@ def _letters(text: str) -> str:
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
-def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at: float | None) -> bool:
+def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at: float | None, *,
+                key: str = REPLY_KEY) -> bool:
     """Whether a prose question's page, `text` as the pane showed it, is the reply of the direct route that `chat` has
     just taken (Task 6's review: a reply that ends in a question, which the scanner then pages). Each of these holds:
     - the chat's newest agent message, `newest` (`store.newest_message`), is a reply to a send (`REPLY_KEY`), and no
       page has yet taken the chat's kind (the conductor executor's `_with_reply` clears it, `_asking_at` sets it);
+      with `key` given, the message is the one stored under that source key instead, as the response that a
+      declaration made the chat's message, which is read the same way (`Declared._takes_page`; C8.12);
     - the reply's window is open: no pass begun after the reply has read the page's location cleanly and found no
       question there, `clean_at` being when the newest such pass began (`_clean_passes`), None for none. Such a pass
       shows that the reply's question left the pane, answered there, so that a page after it is a new question;
@@ -1157,7 +1182,7 @@ def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at
     if newest is None or chat["native"].get("kind") is not None:
         return False
     source_key, message = newest
-    if not source_key.startswith(REPLY_KEY) or (clean_at is not None and clean_at > parse_ts(message["at"])):
+    if not source_key.startswith(key) or (clean_at is not None and clean_at > parse_ts(message["at"])):
         return False
     letters = _letters(text)
     return bool(letters) and letters in _letters(message["text"] or "")
@@ -1266,6 +1291,15 @@ def _read_closed(row: RouterRow, seen: dict) -> bool:
     if newest is None:
         return seen.get("cutoff") is not None and row.created <= seen["cutoff"]
     return (row.created, row.id) <= tuple(newest) and row.id not in seen["open"]
+
+
+def _asked_before(db: sqlite3.Connection, row: RouterRow) -> bool:
+    """Whether a declared question stands for the session that `row` is bound to (C8.1's identity), asked at or
+    before the row was created (`declared.asked_since`): a prose yes/no card from such a row is the router's own
+    sight of that question (C8.12, "One wait, one row"). A row from before the question is another question's."""
+    session_id = row.identity.get("session")
+    since = asked_since(db, session_id) if isinstance(session_id, str) else None
+    return since is not None and row.created >= since
 
 
 def _session(row: RouterRow, snap: Snapshot) -> Session | None:

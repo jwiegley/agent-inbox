@@ -1243,3 +1243,25 @@ def test_a_held_receipt_reconciles_with_its_page(tmp_path):
     check(h, T0 + 60, state=StateView(1, PASS, {key: receipt(key, kind="held")}, {}), state_changed=True)
     day = h.snapshot(T0 + 60)["reconciliation"]
     assert (day["discord_pages"], day["app_items"], day["missing"], day["app_only"]) == (1, 1, 0, 0)   # by its key, as any page's (C8.10)
+
+
+# Phase 2D, Task 8: the page that a declared question's `ask:` item took (C8.12, "One wait, one row"; C10.1).
+
+def test_a_receipt_for_the_page_an_ask_item_took_reconciles_with_it(tmp_path):
+    ctx = make_ctx(tmp_path); h = Health(ctx); check(h, T0)
+    key = "a" * 64
+    native = {**blank_item("ask:x", "poll", "declared")["native"], "dedupe_key": key, "location": "local/ares-pipeline", "kind": "question"}
+    stored(ctx, "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", source="declared", since=T0 + 10, native=native)
+    check(h, T0 + 60, state=StateView(1, PASS, {key: receipt(key, kind="question")}, {}), state_changed=True)
+    day = h.snapshot(T0 + 60)["reconciliation"]
+    assert (day["discord_pages"], day["missing"], day["app_only"]) == (1, 0, 0) and notices(ctx) == {}    # no `reconcile` notice
+
+def test_a_page_that_an_ask_item_showed_before_its_newest_is_the_items_still(tmp_path):
+    ctx = make_ctx(tmp_path); h = Health(ctx); check(h, T0)
+    old, new = "a" * 64, "b" * 64
+    native = {**blank_item("ask:x", "poll", "declared")["native"], "dedupe_key": old, "location": "local/ares-pipeline", "kind": "question"}
+    item = stored(ctx, "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", source="declared", since=T0 + 10, native=native)
+    put_item(ctx.db, {**item, "native": {**native, "dedupe_key": new}}, T0 + 20, ctx.tag_key)    # a newer page of the question took its place
+    check(h, T0 + 60, state=StateView(1, PASS, {old: receipt(old, kind="question")}, {}), state_changed=True)
+    day = h.snapshot(T0 + 60)["reconciliation"]
+    assert (day["discord_pages"], day["missing"], day["app_only"]) == (1, 0, 1) and notices(ctx) == {}    # `new` is the app's alone so far

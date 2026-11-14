@@ -12,7 +12,15 @@ spool, for what its session says next. A dropped record changes nothing, and its
   listing holds exactly one session under the record's tmux session, neither stopped nor archived: none, or more than
   one, is `unbound`, and a conductor's session takes none, `conductor`.
 - **Waiting.** At most WAITING_MOST records of one session wait: of more, those with the latest `at` are `too_many`.
-- **The session's next response decides.** The session's last response is read at each tick, by the version of the
+- **The session's next ask decides**, a menu or a response, whichever a record meets first; within a tick the menus
+  are judged before the responses (`_judge_by_cards`, then `_judge_session`).
+- **A menu.** The first `qna:` card of source `menu` of the session whose router row was created at or after the
+  record's `at` decides every record declared by then. It is read from the store, not from the tick's own
+  registrations, so that a restart between the card and the judging loses nothing. The record that the card answers
+  (its ask held word for word, no multi-question form, every declared option answering to one of the card's) is
+  accepted, the one with the latest `at` of more than one, and decorates that card; the others are `not_asked`.
+  While the router's store cannot be read, no card decides.
+- **A completed response.** The session's last response is read at each tick, by the version of the
   one kept. Once its timestamp is at or after a record's `at`, one `question` read of the session, made at most once
   in QUESTION_PACE_S, confirms it: `completed`, with a body that holds the response. Then the record whose ask that
   body holds word for word is accepted, the one with the latest `at` where it holds more than one, and every other
@@ -40,8 +48,24 @@ the chat notify is an arrival of its own (`notify.policy.arrive_again`), whether
 item of a session is time-sensitive by declaration. Each acceptance judges it first in its transaction, against the
 store as it then stands, before it ends or supersedes anything, so that a declaration that ends the session's
 time-sensitive one is itself taken without it. A capped declaration is taken as it states in everything else: its
-row keeps `capped`, by which its `ask:` item was shaped and its chat is decorated at every later write
+row keeps `capped`, by which its `ask:` item was shaped and its card or its chat is decorated at every later write
 (`shape.declared.overlay`), and `declare.capped` is logged with the record's id and its session's.
+
+**Beside a native menu the card is decorated** (`Declared._accept_card`; C8.12): the declaration makes no item. Its
+row is the verdict `card` with the card's id and the router row that it matched, and the engine's one write
+(`Engine._store`) then puts on the card what the record states (`shape.declared.decorate_card`), at the acceptance
+and at every later write of the card while that row is its current one.
+
+**One wait, one row** (C8.12). While a session has an open `ask:` item, or a declaration stands on its chat, the
+scanner's own sight of the same question makes nothing more:
+- a prose question's page of the session is taken by the `ask:` item, which keeps its key, its location and the
+  kind `question`, for the daily reconciliation, or by the declared chat, where it is the page of the declared
+  message, for rule 3; it adds no message and makes no `page:` item (`Declared._takes_page`);
+- a `qna:` card of source `prose-yesno` from a router row created at or after the declared question's `since`
+  (`asked_since`) is stored closed, `superseded`, by the engine's registration, and one open already at the
+  acceptance closes the same way (`Declared._supersede_prose_cards`);
+- at an `ask:` item's acceptance, the chat whose newest agent message is that question's page, come first
+  (`_page_came_first`), leaves the stream `superseded` (`Declared._supersede_chat`).
 
 Nothing a declaration says is logged: `declare.dropped` carries the record's id, the reason, one of DROP_REASONS, and
 for `malformed` the field, one of `readers.declarations.FAILURES`, never a name or a value that the record chose; and
@@ -62,12 +86,14 @@ from agent_inbox.model import blank_message
 from agent_inbox.notify.policy import arrive_again
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.declarations import FAILURES, FILES_A_TICK, Declaration, Spool, parse
-from agent_inbox.readers.scanstate import HERA
+from agent_inbox.readers.routerstore import RouterRow
+from agent_inbox.readers.scanstate import HERA, Page
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.declared import PRIOR, holds_ask, own_risk, shape_ask, undecorate
+from agent_inbox.shape.declared import PRIOR, answers_to, holds_ask, own_risk, shape_ask, undecorate
+from agent_inbox.shape.pages import prose_message
 from agent_inbox.sources import Output, Snapshot
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, newest_message, put_message, txn
-from agent_inbox.withdrawal import _BROUGHT_BACK
+from agent_inbox.withdrawal import _BROUGHT_BACK, is_open
 
 AHEAD_S = 60.0  # a record whose `at` is more than this ahead of the gateway's clock is expired
 WAIT_S = 600.0  # a record waits this long from its `at` for its session to ask, and is expired after
@@ -75,6 +101,8 @@ WAITING_MOST = 4  # the records of one session that wait at once
 QUESTION_PACE_S = 10.0  # one `question` read of a session in this long, for its declarations
 _PROSE_KEY = "prose:"  # the source key of a prose question's page in its chat, before the page's key (`prose_message`)
 _DECLARED_KEY = "declared:"  # the source key of the response that a declaration made its chat's message, before its id
+_MENU, _PROSE_YESNO = "menu", "prose-yesno"  # the card sources (C1.3): what decides a record, what one wait supersedes
+_SUPERSEDED = ("open", "held")  # the states a prose yes/no card is closed from, with `refused` in its run, as rule 7's
 DROP_REASONS = ("malformed", "expired", "unbound", "conductor", "too_many", "not_asked")  # C8.12's, in its order
 
 
@@ -111,6 +139,38 @@ def capped(db: sqlite3.Connection, session_id: str) -> bool:
         "AND (stream IS NOT NULL OR state IN (SELECT value FROM json_each(?))) "
         "AND CASE WHEN json_valid(data) THEN json_extract(data, '$.time_sensitive.how') END = 'declared' LIMIT 1",
         (session_id, json.dumps(IN_FLIGHT_STATES))).fetchone() is not None
+
+
+def _session_items(db: sqlite3.Connection, prefix: str, session_id: str) -> list[dict]:
+    """The stored items of the session `session_id` whose id begins with `prefix`, `qna:` say, whole, in the order
+    of their last change."""
+    rows = db.execute("SELECT data FROM items WHERE id >= ? AND id < ? AND session_id = ? ORDER BY seq",
+                      (prefix, prefix[:-1] + ";", session_id))
+    return [json.loads(row["data"]) for row in rows]
+
+
+def _open_ask(db: sqlite3.Connection, session_id: str) -> dict | None:
+    """The open `ask:` item of the session `session_id`, open as `capped` reads it (`withdrawal.is_open`); the one
+    last written where there is more than one, and None for none."""
+    found = [item for item in _session_items(db, "ask:", session_id) if is_open(item)]
+    return found[-1] if found else None
+
+
+def asked_since(db: sqlite3.Connection, session_id: str) -> float | None:
+    """The `since` of the declared question that stands for the session `session_id` (C8.12, "One wait, one row"):
+    the timestamp of the response that asked, as the declaration's row keeps it, of a declaration whose `ask:` item
+    is open (`withdrawal.is_open`), or that stands on the session's chat; the earliest where more than one stands,
+    and None while the session has no declared question."""
+    rows = db.execute("SELECT verdict, item_id, response FROM declarations WHERE session_id = ? "
+                      "AND verdict IN ('item', 'chat') AND ended_at IS NULL", (session_id,)).fetchall()
+    found = []
+    for row in rows:
+        if row["verdict"] == "item":
+            item = get_item(db, row["item_id"])
+            if item is None or not is_open(item):
+                continue
+        found.append(json.loads(row["response"])["timestamp"])
+    return min(found, default=None)
 
 
 def _judged_among(db: sqlite3.Connection, record_ids: list[str]) -> set[str]:
@@ -230,27 +290,101 @@ def _sha256(text: str) -> str:
 
 class Declared:
     """The judging of the declared questions that wait, mixed into the engine as its private methods, as `Withdrawal`
-    is. It uses the engine's context and sources, its `_store` and its `_bound`. What it keeps between ticks
-    (`_declared_begin`) is in memory and costs nothing to lose but a read."""
+    is. It uses the engine's context and sources, its `_store`, its `_bound` and its `_close`. What it keeps between
+    ticks (`_declared_begin`) is in memory and costs nothing to lose but a read."""
 
     def _declared_begin(self) -> None:
         """What is kept between ticks, made empty: each session's last response as a `read` gave it, by which the next
-        read asks (`--if-version`), and when each session's last `question` read for a declaration was made."""
+        read asks (`--if-version`), when each session's last `question` read for a declaration was made, and when
+        each router row of the last read of the router's store was created."""
         self._outputs: dict[str, Output] = {}  # by session id: its last `read` Output
         self._question_at: dict[str, float] = {}  # by session id: the time of its last `question` read
+        # By router row id: when the row was created, as the last read of the router's store gave it, by which an
+        # acceptance knows the prose yes/no cards that came after its question (`_supersede_prose_cards`).
+        self._row_created: dict[str, float] = {}
 
     async def _judge_declarations(self, snap: Snapshot) -> None:
         """One tick's judging of the spool that the engine's sources read (`Sources.spool`): the sweep, which drops
         what is malformed or out of its time whatever hera's listing says; then, unless hera's last listing failed,
-        the binding of each record that waits and the judging of each session's by its next response
-        (`_judge_session`). Every time it judges by is `snap.now`."""
+        the binding of each record that waits, and the judging of each session's by its next ask: first by the
+        menus' cards (`_judge_by_cards`), and then, for the records that no card decided, by the session's next
+        response (`_judge_session`), which is read for no session whose records the cards decided. Every time it
+        judges by is `snap.now`."""
         spool = self.sources.spool()
-        waiting = sweep(self.ctx, spool, snap.now)
+        swept = sweep(self.ctx, spool, snap.now)
+        if snap.router_rows is not None:
+            self._row_created = {row.id: row.created for row in snap.router_rows}
         hera = snap.hosts.get(HERA)
         if hera is None or not hera.reachable:
             return
-        for session, records in self._bind(spool, waiting, snap):
-            await self._judge_session(spool, session, records, snap.now)
+        bound = self._bind(spool, swept, snap)
+        self._judge_by_cards(snap, {session.id: records for session, records in bound})
+        for session, records in bound:
+            if records:
+                await self._judge_session(spool, session, records, snap.now)
+
+    def _judge_by_cards(self, snap: Snapshot, waiting: dict[str, list[Declaration]]) -> None:
+        """Judge the bound records of `waiting`, by session id and each list by `(at, id)`, by their sessions' menus
+        (C8.12's step 5, "A menu"); each record that a card decides is taken out of its list, and the rest are left
+        for the session's response. With the router's store unread (`snap.router_rows` None) it does nothing.
+
+        The card that decides a record is the first `qna:` item of source `menu` whose asker is the record's
+        session and whose current router row, among the snapshot's, was created at or after the record's `at`, by
+        `(created, id)`: read from the store, whatever its state, and not from this tick's registrations, so that
+        a restart between the card and the judging loses nothing. It decides every record of the session with an
+        `at` at or before its row's `created`. Of those, the ones that the card answers (`_answered`) are
+        candidates: the one with the latest `at`, ties the greater id, is accepted and decorates the card
+        (`_accept_card`), and each of the others is dropped `not_asked`, as all are when there is no candidate. A
+        record declared after that card meets the next one, in the same tick."""
+        if snap.router_rows is None:
+            return
+        rows = {row.id: row for row in snap.router_rows}
+        spool = self.sources.spool()
+        for session_id, records in waiting.items():
+            cards = sorted(((row.created, row.id, item) for item in _session_items(self.ctx.db, "qna:", session_id)
+                            if item["source"] == _MENU
+                            and (row := rows.get(item["native"]["router_id"])) is not None),
+                           key=lambda card: card[:2])
+            while records:
+                first = next((card for card in cards if card[0] >= records[0].at), None)
+                if first is None:
+                    break
+                created, row_id, item = first
+                decided = [declaration for declaration in records if declaration.at <= created]
+                asked = [declaration for declaration in decided if _answered(declaration, item)]
+                accepted = max(asked, key=lambda declaration: (declaration.at, declaration.id), default=None)
+                if accepted is not None:
+                    self._accept_card(spool, accepted, snap.sessions[session_id], item, rows[row_id], snap.now)
+                for declaration in decided:
+                    if declaration is not accepted:
+                        drop(self.ctx, spool, declaration.id, "not_asked", snap.now, session_id=session_id)
+                records[:] = [declaration for declaration in records if declaration.at > created]
+
+    def _accept_card(self, spool: Spool, declaration: Declaration, session: Session, item: dict, row: RouterRow,
+                     now: float) -> None:
+        """Accept `declaration`, which the menu's card `item` of `session` answers, `row` the card's current router
+        row (C8.12, "Beside a native menu"): in one transaction, as `_accept`'s is, the cap judged first
+        (`capped`), for a declaration that states `--time-sensitive`, against the session's items as the store
+        then holds them; then its row, the verdict `card` with the session, the card's id, the router row that it
+        matched, when it was judged, the record and the cap, and no response, since no response asked; and the
+        card stored again by the engine's one write (`_store`), which decorates it by that row
+        (`shape.declared.overlay`). No item is made. Then its file is removed, and `declare.accepted` logged with
+        the record's id, the session's, the verdict and the names of what it states, and after it
+        `declare.capped` where the cap took its time-sensitivity. A record already judged keeps the verdict it
+        has: its file is removed again, and nothing is written or logged."""
+        with txn(self.ctx.db):
+            first = not judged(self.ctx.db, declaration.id)
+            capped_now = first and declaration.time_sensitive and capped(self.ctx.db, session.id)
+            if first:
+                _keep(self.ctx.db, declaration, session, "card", item["id"], now, None, capped=capped_now,
+                      router_id=row.id)
+                self._store(item, item, now)
+        spool.remove(declaration.id)
+        if first:
+            log_event("declare.accepted", id=declaration.id, session=session.id, verdict="card",
+                      **dict.fromkeys(declaration.stated(), True))
+        if capped_now:
+            log_event("declare.capped", id=declaration.id, session=session.id)
 
     def _bind(self, spool: Spool, waiting: list[Declaration],
               snap: Snapshot) -> list[tuple[Session, list[Declaration]]]:
@@ -294,7 +428,7 @@ class Declared:
         return None
 
     async def _judge_session(self, spool: Spool, session: Session, records: list[Declaration], now: float) -> None:
-        """Judge `records`, those of `session` that wait, by its last response (C8.12's step 5, "A completed
+        """Judge `records`, those of `session` that no card decided, by its last response (C8.12's step 5, "A completed
         response"). The response decides the records whose `at` its timestamp is at or after; with none, or with no
         timestamp, no further read is made. For them the session's identity and one `question` read are taken, at
         most once in QUESTION_PACE_S for the session, an identity that could not be had counting as the read made.
@@ -336,7 +470,11 @@ class Declared:
         against the session's items as the store then holds them, before anything of this acceptance is written,
         and the row keeps it. With options the declaration makes its `ask:` item (`shape_ask`), the verdict `item`;
         with none it is its session's chat's (`_accept_chat`), the verdict `chat`; each without its time-sensitivity
-        where the cap takes it, and as it states in everything else. Then its file is removed, and
+        where the cap takes it, and as it states in everything else. In the same transaction the scanner's and the
+        router's own sight of the question, come first, leaves (C8.12, "One wait, one row"): each prose yes/no card
+        of the session from a router row created at or after the response's timestamp
+        (`_supersede_prose_cards`), and, for an `ask:` item, the chat whose newest agent message is the
+        question's page (`_supersede_chat`). Then its file is removed, and
         `declare.accepted` logged with the record's id, the session's, the verdict and the names of what it states,
         and after it `declare.capped`, with the record's id and the session's, where the cap took its
         time-sensitivity. A record already judged keeps the verdict it has: its file is removed again, and nothing
@@ -354,8 +492,11 @@ class Declared:
                                  capped=capped_now)
                 _keep(self.ctx.db, declaration, session, verdict, item["id"], now, response, capped=capped_now)
                 self._store(item, None, now)
+                self._supersede_chat(session.id, out.timestamp, now)
             elif first:
                 self._accept_chat(declaration, session, out, read, response, now, capped_now)
+            if first:
+                self._supersede_prose_cards(session.id, out.timestamp, now)
         spool.remove(declaration.id)
         if first:
             log_event("declare.accepted", id=declaration.id, session=session.id, verdict=verdict,
@@ -418,19 +559,94 @@ class Declared:
         if declaration.blocking or (declaration.time_sensitive and not capped_now):
             arrive_again(db, chat_id)
 
+    def _supersede_prose_cards(self, session_id: str, since: float, now: float) -> None:
+        """Each `qna:` item of source `prose-yesno` of the session `session_id` whose current router row was
+        created at or after `since`, the declared question's, closed `resolved_elsewhere`, `superseded`, with no
+        winner (C8.12, "One wait, one row": "one already open when the declaration is accepted closes the same
+        way"), from `open`, `held`, or `refused` in its run, as rule 7 closes a card; one whose answer is being sent
+        is its executor's. A row's `created` is the one that the last read of the router's store gave
+        (`_row_created`): a card whose row no read of this process has held is left as it is."""
+        for item in _session_items(self.ctx.db, "qna:", session_id):
+            created = self._row_created.get(item["native"]["router_id"])
+            if (item["source"] == _PROSE_YESNO and created is not None and created >= since
+                    and (item["state"] in _SUPERSEDED or (item["state"] == "refused" and item["stream"] is not None))):
+                self._close(item, "resolved_elsewhere", "superseded", now, None)
+
+    def _supersede_chat(self, session_id: str, since: float, now: float) -> None:
+        """At the acceptance of an `ask:` item whose question was asked at `since`: the session's chat, in the
+        stream, whose newest agent message is that question's page, come first (`_page_came_first`), closed
+        `resolved_elsewhere`, `superseded` (C8.12, "One wait, one row"), with no winner. It comes back with the
+        session's next agent message (§7.3). Any other newest message leaves the chat as it is."""
+        chat_id = f"chat:{session_id}"
+        chat = get_item(self.ctx.db, chat_id)
+        if (chat is not None and chat["stream"] is not None
+                and _page_came_first(newest_message(self.ctx.db, chat_id, "agent"), since)):
+            self._close(chat, "resolved_elsewhere", "superseded", now, None)
+
+    def _takes_page(self, page: Page, session_id: str, snap: Snapshot) -> bool:
+        """Whether a declared question of the session `session_id` takes `page`, a prose question's page of that
+        session (C8.12, "One wait, one row"), having written what it takes; the page then adds no message to the
+        chat and makes no `page:` item.
+
+        With an open `ask:` item of the session (`_open_ask`), the item takes the page's key, its location and the
+        kind `question` in `native`, as a steward's question keeps its page's, by which the daily reconciliation
+        matches the page to it (`health._held_pages`); rule 3 never reads them of an `ask:` item, which leaves by
+        C8.12's evidence alone.
+
+        Else, with a declaration standing on the session's chat (`standing`), the page is the declared message's
+        own, "as the page of a question that a matched reply already brought is its reply's", and it is known as
+        that page is (the engine's `_asks_again`, read here for the response that the declaration made the chat's
+        message): that message is the chat's newest from the agent and no page has yet taken the chat's kind, no
+        pass since has read the location cleanly with no question there, and the page's letters stand among the
+        message's. The chat then takes the same three, as the engine's `_asking_at` gives them, for rule 3 and for
+        the engine's `_folded`. It is not brought back by them when John has put it down: the page is no new
+        message of the session's (§7.3). A page of anything else, the session's next question among them, which
+        may be paged before the gateway has read the response that asks it, is not the declared message's, and is
+        folded as any prose question's.
+
+        Either is written only when it changes. False for a session with no declared question."""
+        from agent_inbox.engine import _asks_again, _clean_passes  # the engine's, which imports this module
+        db = self.ctx.db
+        location = sanitize(page.where)
+        taker = _open_ask(db, session_id)
+        if taker is None:
+            chat_id = f"chat:{session_id}"
+            taker, stands = get_item(db, chat_id), standing(db, chat_id)
+            if taker is None or stands is None:
+                return False
+            _, paged = prose_message(page, chat_id, snap.now)
+            if not _asks_again(taker, newest_message(db, chat_id, "agent"), paged["text"],
+                               _clean_passes(db).get(location), key=f"{_DECLARED_KEY}{stands['id']}"):
+                return False
+        native = {**taker["native"], "location": location, "kind": "question", "dedupe_key": page.key}
+        if native != taker["native"]:
+            self._store({**taker, "native": native}, taker, snap.now)
+        return True
+
 
 def _keep(db: sqlite3.Connection, declaration: Declaration, session: Session, verdict: str, item_id: str, now: float,
-          response: dict, *, capped: bool, prior: dict | None = None) -> None:
+          response: dict | None, *, capped: bool, prior: dict | None = None, router_id: str | None = None) -> None:
     """In the caller's transaction: the row of `declaration`, accepted at `now` with `verdict`, `item`, `card` or
     `chat`: its session, its own `at`, the item it made or decorated, the record (`Declaration.as_json`), what the
-    response that asked was known by (`response`), and for a chat what stood on it before (`prior`), each as JSON;
-    and `capped`, whether the cap took its time-sensitivity at the acceptance, which every later decoration by this
-    row reads (`shape.declared.overlay`)."""
+    response that asked was known by (`response`; None for a card, which a menu asked and no response), and for a
+    chat what stood on it before (`prior`), each as JSON; for a card the router row that it matched (`router_id`),
+    while which is the card's current row the decoration lasts; and `capped`, whether the cap took its
+    time-sensitivity at the acceptance, which every later decoration by this row reads
+    (`shape.declared.overlay`)."""
     db.execute("INSERT INTO declarations (id, session_id, at, verdict, item_id, judged_at, record, response, capped, "
-               "prior) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               "prior, router_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                (declaration.id, session.id, declaration.at, verdict, item_id, now,
-                json.dumps(declaration.as_json(), ensure_ascii=False), json.dumps(response, ensure_ascii=False),
-                int(capped), None if prior is None else json.dumps(prior, ensure_ascii=False)))
+                json.dumps(declaration.as_json(), ensure_ascii=False),
+                None if response is None else json.dumps(response, ensure_ascii=False),
+                int(capped), None if prior is None else json.dumps(prior, ensure_ascii=False), router_id))
+
+
+def _answered(declaration: Declaration, card: dict) -> bool:
+    """Whether the menu's card `card` answers `declaration` (C8.12's step 5, "A menu"): its ask holds the declared
+    ask word for word (`holds_ask`), it is no multi-question form, and every declared option answers to one of its
+    options, no two to the same (`shape.declared.answers_to`)."""
+    return (holds_ask(declaration.ask, card["ask"]) and card["form"] is None
+            and answers_to(declaration, card["options"]) is not None)
 
 
 def _page_came_first(newest: tuple[str, dict] | None, asked_at: float) -> bool:

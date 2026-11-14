@@ -262,8 +262,9 @@ def reconcile_day(receipts: dict[str, Receipt], item_ids: set[str], qna_ids: dic
     those whose page has an item among `item_ids`: a page with a `question_id` the item that `qna_ids` names for it
     (a router card's own, or its form's, the form's first id included), one with a `discussion_id` the chat that
     `chat_ids` names, and any other the item that `page_items` names for its key, a steward's question whose Q line it
-    paged, else its own, `page:` and the key's first 32 hex; `missing`, the rest; `app_only`, the keys of
-    `page_keys_today`, the day's pages that the app holds, that no receipt names; and `missed_menus`, as given."""
+    paged or a declared question's `ask:` item that took it (C8.12), else its own, `page:` and the key's first 32
+    hex; `missing`, the rest; `app_only`, the keys of `page_keys_today`, the day's pages that the app holds, that no
+    receipt names; and `missed_menus`, as given."""
     zone = ZoneInfo(tz)
     held = page_items or {}
     sent = [receipt for receipt in receipts.values() if datetime.fromtimestamp(receipt.sent_at, zone).date() == day]
@@ -335,30 +336,42 @@ def _chat_ids(db: sqlite3.Connection) -> dict[str, str]:
     return {row["discussion"]: row["chat"] for row in rows}
 
 
+# The items that hold a page of the scanner's which is no `page:` item, by their ids' prefixes: a steward's question,
+# whose Q line the page paged, and a declared question's `ask:` item, which took the page of its prose question
+# (C8.12, "One wait, one row"); and the events of those items, as a condition on an event's target.
+_HOLDERS = ("stq:", "ask:")
+_HOLDER_EVENTS = "(" + " OR ".join(f"(target >= '{prefix}' AND target < '{prefix[:-1]};')" for prefix in _HOLDERS) + ")"
+
+
 def _held_pages(db: sqlite3.Connection, since: float) -> dict[str, str]:
-    """The pages that a steward's question holds, by the page's key: the one each `stq:` item shows now, and each that
-    an event of the item since `since` showed, since a newer page of the question takes the place of the last."""
+    """The pages that a steward's question or a declared question's `ask:` item holds (`_HOLDERS`), by the page's
+    key: the one each `stq:` and each `ask:` item shows now, and each that an event of the item since `since`
+    showed, since a newer page of the question takes the place of the last. So a Discord receipt for the page that
+    an `ask:` item took is matched to that item, and counts neither as `missing` nor toward the `reconcile` notice
+    (C8.12, C10.1)."""
     held: dict[str, str] = {}
-    for row in _in_range(db, "SELECT id, json_extract(data, '$.native.dedupe_key') AS key FROM items WHERE {ids}",
-                         "stq:"):
-        if row["key"]:
-            held[row["key"]] = row["id"]
+    for prefix in _HOLDERS:
+        for row in _in_range(db, "SELECT id, json_extract(data, '$.native.dedupe_key') AS key FROM items WHERE {ids}",
+                             prefix):
+            if row["key"]:
+                held[row["key"]] = row["id"]
     for row in db.execute("SELECT DISTINCT target, json_extract(data, '$.native.dedupe_key') AS key FROM events "
-                          "WHERE type = 'item' AND target >= 'stq:' AND target < 'stq;' AND at >= ?", (ts(since),)):
+                          f"WHERE type = 'item' AND {_HOLDER_EVENTS} AND at >= ?", (ts(since),)):
         if row["key"]:
             held.setdefault(row["key"], row["target"])
     return held
 
 
 def _held_first_in(db: sqlite3.Connection, start: float, end: float) -> set[str]:
-    """The keys of the pages that a steward's question holds whose first showing falls between `start` and `end`: each
-    key that an `stq:` item's events show, by the first event that showed it, so that a question's page counts on the
-    day the app first held it, and a newer page of the question on the day it took the place of the last. The events
-    are read from the reconciliation's window, the RECONCILE_DAYS before `start`, to `end`, and never all that the
-    log keeps, so a page shown before the window counts on the day it was first shown within it, as one whose first
-    event compaction deleted counts on the day of its first event kept (the coordinator's ruling on Task 40c)."""
+    """The keys of the pages that a steward's question or a declared question's `ask:` item holds (`_HOLDERS`) whose
+    first showing falls between `start` and `end`: each key that an `stq:` or an `ask:` item's events show, by the
+    first event that showed it, so that a question's page counts on the day the app first held it, and a newer page
+    of the question on the day it took the place of the last. The events are read from the reconciliation's window,
+    the RECONCILE_DAYS before `start`, to `end`, and never all that the log keeps, so a page shown before the window
+    counts on the day it was first shown within it, as one whose first event compaction deleted counts on the day of
+    its first event kept (the coordinator's ruling on Task 40c)."""
     rows = db.execute("SELECT json_extract(data, '$.native.dedupe_key') AS key, MIN(at) AS first FROM events "
-                      "WHERE type = 'item' AND target >= 'stq:' AND target < 'stq;' AND at >= ? AND at < ? "
+                      f"WHERE type = 'item' AND {_HOLDER_EVENTS} AND at >= ? AND at < ? "
                       "GROUP BY key", (ts(start - RECONCILE_DAYS * DAY), ts(end)))
     return {row["key"] for row in rows if row["key"] and ts(start) <= row["first"] < ts(end)}
 
@@ -373,8 +386,9 @@ def _reconciled(db: sqlite3.Connection, state: StateView, day: date, tz: str) ->
     """The reconciliation of the local `day` (`reconcile_day`), from `state`'s receipts and what the store holds, kept
     in `meta` as that day's, in its own transaction, and returned. Only the receipts sent since `meta.reconcile_from`
     count, and a page key that an earlier receipt names is no page of the app's alone. The day's pages that the app
-    holds are the `page:` items that began waiting that day and the steward Q-line pages that its `stq:` items first
-    held that day (`_held_first_in`; the coordinator's ruling on Task 36, in 40c)."""
+    holds are the `page:` items that began waiting that day, the steward Q-line pages that its `stq:` items first held
+    that day, and the pages of declared questions that its `ask:` items first held that day (`_held_first_in`; the
+    coordinator's ruling on Task 36, in 40c; C8.12)."""
     start, end = _day_bounds(day, tz)
     since = meta_get(db, RECONCILE_FROM)
     counted = {key: receipt for key, receipt in state.receipts.items()
