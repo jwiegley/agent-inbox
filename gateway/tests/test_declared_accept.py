@@ -14,9 +14,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from agent_inbox.clock import ts
+from agent_inbox.clock import parse_ts, ts
 from agent_inbox.declared import Reading, reading
 from agent_inbox.engine import Engine
+from agent_inbox.model import display_digest
 from agent_inbox.readers.catalog import HostState, parse_session
 from agent_inbox.readers.declarations import Spool, from_json, spool_dir
 from agent_inbox.readers.scanstate import StateView, parse_pass
@@ -38,6 +39,11 @@ BODY = "The fix passes the ingest suite, and main has not moved since I rebased.
 SESSIONS = {s.id: s for s in (parse_session(r, "hera", None) for r in json.loads((FIXTURES / "catalog_list.json").read_text()))}
 TRON = "9b8a7c6d-1794005000"                   # the fixture's other session of hera's own, in the group Positron
 HERA_UP = {"hera": HostState(True, 0.0, CTX_NOW)}
+# The app's fixture of a declared poll, C8.12's example on C1.7's first asker with its times alone moved, and the
+# display digest that the app's plan gives for it ("One vector for both"): the app's tests pin both on their side.
+APP_POLL = Path(__file__).resolve().parents[2] / "app/AgentInboxCore/Sources/AgentInboxFixtures/Resources/declared-poll.json"
+APP_POLL_DIGEST = "f78048fae7442542339c3bcb8dc2509d1183336c165bce741dbea0aa0f380ff8"
+APP_POLL_AT, APP_POLL_SINCE = "2026-11-07T22:08:05.412Z", "2026-11-07T22:08:09.000Z"     # the fixture's times: declared, and said
 FAILED = {"test_a_judging_that_fails_is_logged_and_the_tick_goes_on": ["engine.declarations_failed"]}     # its judging is made to fail
 
 def failures(caplog):
@@ -126,6 +132,12 @@ def test_a_record_waits_until_its_session_says_something_after_it(tmp_path):
     assert open_ids(ctx) == [] and verdict(ctx, made["id"]) is None and waits(spool, made)   # the response is older than the record
     assert question_calls(sources) == 0                          # nothing it could decide: no read is spent
 
+def test_a_response_at_the_records_own_instant_decides_it(tmp_path):
+    ctx, engine, sources, spool = scene(tmp_path)
+    made = declare(spool.path, ARGV, now=CTX_NOW)
+    said(sources, BODY, at=CTX_NOW); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    assert verdict(ctx, made["id"]) == ("item", None)            # "at or after the record's `at`": the instant itself counts (M21)
+
 def test_the_declared_ask_in_the_next_response_makes_c8_12s_item(tmp_path):
     ctx, engine, sources, spool, made = accepted_ask(tmp_path)
     item = get_item(ctx.db, "ask:" + made["id"])
@@ -140,6 +152,17 @@ def test_the_declared_ask_in_the_next_response_makes_c8_12s_item(tmp_path):
     assert (row["verdict"], row["item_id"], row["session_id"], row["judged_at"]) == ("item", item["id"], ARES, CTX_NOW + 5)
     assert json.loads(row["record"]) == made
     assert json.loads(row["response"]) == {"timestamp": CTX_NOW + 4, "request_id": "r1", "message_id": "m1", "content_version": "v1", "content_sha256": None}
+
+def test_c8_12s_example_shaped_is_the_apps_fixture_one_vector_for_both_sides():
+    record = {**json.loads(contract_blocks("8.12")[0]), "at": APP_POLL_AT, "deadline": "2026-11-08T00:08:05.412Z"}    # two hours on
+    item = shape_ask(from_json(record), session=SESSIONS[ARES], since=parse_ts(APP_POLL_SINCE), body=BODY, positron_hosts=(),
+                     bound=False, capped=False)
+    assert display_digest(item) == APP_POLL_DIGEST               # in any tree: a key that the two sides read differently fails here (M7)
+    if APP_POLL.exists():                                        # and by the app's own file, field for field, where the tree holds it
+        want = json.loads(APP_POLL.read_text(encoding="utf-8"))
+        filled = ("seq", "rev", "display_digest", "tag")         # what the store fills
+        assert want["display_digest"] == APP_POLL_DIGEST
+        assert {key: value for key, value in item.items() if key not in filled} == {key: value for key, value in want.items() if key not in filled}
 
 def test_a_response_with_no_version_is_kept_by_its_contents_hash(tmp_path):
     ctx, engine, sources, spool = scene(tmp_path)

@@ -160,6 +160,9 @@ def test_the_question_read_is_paced_at_10_s_and_made_for_a_versionless_read_only
         tick_at(ctx, engine, sources, CTX_NOW + t)
         assert question_calls(sources) == reads, t
     assert ask_item(ctx, made)["state"] == "open"
+    sources.outputs[ARES] = Output("read", "Another block.", None, CTX_NOW + 4)         # the time kept, and other content: it differs too
+    tick_at(ctx, engine, sources, CTX_NOW + 50)                  # (M21: a read is never judged by its time alone)
+    assert question_calls(sources) == 3
 
 def test_a_versionless_read_that_stands_is_kept_by_its_own_time_and_read_no_more(tmp_path):
     ctx, engine, sources, spool = scene(tmp_path)
@@ -235,10 +238,11 @@ def test_what_was_declared_on_a_chat_ends_four_ways(tmp_path, how):
     assert {key: chat[key] for key in PRIOR} == prior            # derived again, nothing blocking, no deadline
     assert chat["risk"] == {"level": "routine", "rule": None, "context_word": None}      # and its own risk: the declared floor gone
 
-def test_a_message_of_johns_made_before_the_acceptance_ends_nothing_declared_on_the_chat(tmp_path):
-    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")
-    johns_message_sent(ctx, ARES, at=CTX_NOW + 3)                # made before the tick that accepted, sent before it too
-    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 20)
+@pytest.mark.parametrize("sent", [CTX_NOW + 4, CTX_NOW + 8])
+def test_a_message_of_johns_made_before_the_acceptance_ends_nothing_declared_on_the_chat(tmp_path, sent):
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")    # accepted at CTX_NOW + 5
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 3, sent=sent)     # made before the tick that accepted; sent before it too, or, still
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 20)  # in its hold at the acceptance, after it: made is what counts (M17)
     assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, made["id"])["ended_at"]) == ("declared", None)
 
 def test_a_message_the_chat_held_already_is_no_next_message_and_the_one_after_it_is(tmp_path):
@@ -299,6 +303,21 @@ def test_the_session_ended_closes_the_item(tmp_path):
     chat = get_item(ctx.db, CHAT)
     assert (chat["state"], chat["reason"]["code"], chat["shape"]) == ("resolved_elsewhere", "session_ended", "derived")
 
+@pytest.mark.parametrize("ended", ["not_listed", "stopped"])
+def test_an_item_whose_answer_is_on_its_way_is_not_closed_when_its_session_ends(tmp_path, ended):
+    sessions = ({session_id: session for session_id, session in SESSIONS.items() if session_id != ARES} if ended == "not_listed"
+                else {**SESSIONS, ARES: replace(SESSIONS[ARES], status="stopped")})
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path / "ask")
+    item = ask_item(ctx, made)                                   # its label is being typed: the item is its answer's (M18)
+    sending = put_item(ctx.db, {**item, "state": "sending", "stream": None}, CTX_NOW + 6, ctx.tag_key)
+    sources.sessions = sessions; tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert ask_item(ctx, made) == sending and verdict_of(ctx, made["id"])["ended_at"] is None     # never `Session ended` under its executor
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path / "chat", "--blocking")
+    chat = get_item(ctx.db, CHAT)                                # and a chat whose own write is on its way, the same
+    sending = put_item(ctx.db, {**chat, "state": "sending", "stream": None}, CTX_NOW + 6, ctx.tag_key)
+    sources.sessions = sessions; tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert get_item(ctx.db, CHAT) == sending and verdict_of(ctx, made["id"])["ended_at"] is None
+
 def test_a_later_declaration_of_the_session_supersedes_its_open_ask_items(tmp_path):
     for case, argv in (("as_an_item", ["--ask", "Second?", "--option", "A|Now", "--option", "B|Later"]), ("on_its_chat", ["--ask", "Second?"])):
         ctx, engine, sources, spool, made = accepted_ask(tmp_path / case)
@@ -344,10 +363,11 @@ def test_johns_own_words_close_the_item_answered_text_with_his_device_as_the_win
     assert (status, body["error"]["code"]) == (409, "already_answered") and body["error"]["reason"].startswith("Already answered on ")
     assert body["winner"] == {"by": "app", "device_id": device, "via": None, "choice": None, "at": ts(CTX_NOW + 8)}
 
-def test_a_message_from_before_the_question_closes_nothing(tmp_path):
+@pytest.mark.parametrize("sent", [CTX_NOW - 29, CTX_NOW + 4])
+def test_a_message_from_before_the_question_closes_nothing(tmp_path, sent):
     ctx, engine, sources, spool = scene(tmp_path)
-    johns_message_sent(ctx, ARES, at=CTX_NOW - 30)                           # sent before the session asked
-    made = declare(spool.path, ARGV, now=CTX_NOW)
+    johns_message_sent(ctx, ARES, at=CTX_NOW - 30, sent=sent)                # sent before the session asked, or at the instant of the
+    made = declare(spool.path, ARGV, now=CTX_NOW)                            # response that asks, which is not after it (M21)
     said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
     stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
     assert ask_item(ctx, made)["state"] == "open"

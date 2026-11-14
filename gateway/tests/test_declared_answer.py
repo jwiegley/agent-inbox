@@ -242,6 +242,13 @@ def test_a_session_whose_output_carries_no_version_gets_the_question_read_at_the
     answer(held, item3, "A")                                     # a read that proves nothing sends nothing
     assert sends(held) == [] and (receipt(held)["code"], now_item(held, item3)["state"]) == ("not_sent", "open")
 
+def test_a_context_with_no_sources_types_nothing(tmp_path):
+    ctx, made, item = declared_poll(tmp_path)
+    ctx.sources = None                                           # nothing to read the response by: no evidence that it stands (M21)
+    answer(ctx, item, "A")
+    assert sends(ctx) == [] and ctx.calls == [] and (receipt(ctx)["state"], receipt(ctx)["code"]) == ("refused", "not_sent")
+    assert (now_item(ctx, item)["state"], verdict_of(ctx, made["id"])["ended_at"]) == ("open", None)
+
 UNPROVED = {"question_held": lambda s: s.transcripts.update({ARES: {"outcome": "held", "reason": "x"}}),
             "launcher_failed": lambda s: s.transcripts.update({ARES: dict(LAUNCHER_FAILED)}),
             "output_failed": lambda s: s.outputs.update({ARES: Output("failed")}),

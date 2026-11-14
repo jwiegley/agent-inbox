@@ -307,11 +307,13 @@ def test_a_time_sensitive_declaration_beside_a_menu_is_capped_by_the_sessions_op
     made = declare_for_card(spool, now=CTX_NOW + 20); tick_at(ctx, engine, sources, CTX_NOW + 25)
     card, row = get_item(ctx.db, CARD), verdict_of(ctx, made["id"])
     assert (card["shape"], card["time_sensitive"], card["deadline"], row["capped"]) == ("declared", {"value": False, "how": None}, made["deadline"], 1)
-    logged = [e for e in events(caplog) if e["event"] in ("declare.accepted", "declare.capped") and e["id"] == made["id"]]
-    assert logged == [{**logged[0], "event": "declare.accepted", "session": ARES, "verdict": "card", "options": True,
+    logged = [{key: value for key, value in e.items() if key != "at"}        # each event whole, but its time (M15 of the review)
+              for e in events(caplog) if e["event"] in ("declare.accepted", "declare.capped") and e["id"] == made["id"]]
+    assert logged == [{"event": "declare.accepted", "id": made["id"], "session": ARES, "verdict": "card", "options": True,
                        "recommended": True, "deadline": True, "default": True, "protected": True, "time_sensitive": True},
-                      {**logged[1], "event": "declare.capped", "session": ARES}]
-    assert CARD_ASK not in caplog.text and "Permissive" not in caplog.text   # beside the events found: nothing it says is logged
+                      {"event": "declare.capped", "id": made["id"], "session": ARES}]
+    for said_by_record in (CARD_ASK, "Permissive", "nothing changes", "agentdeck_ares"):      # nothing it says is logged: no ask, no
+        assert said_by_record not in caplog.text                 # label, no consequence and no tmux session name (C8.12)
 
 def test_an_open_prose_yesno_card_from_before_the_question_stays_open_at_the_acceptance(tmp_path):
     ctx, engine, sources, spool = scene(tmp_path)

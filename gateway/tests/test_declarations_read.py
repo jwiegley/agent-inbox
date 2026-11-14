@@ -97,7 +97,7 @@ def test_the_table_names_the_thirteen_keys_in_order():
     ("a recommendation outside the letters", raw(recommended="C"), "recommended"), ("blocking as a word", raw(blocking="yes"), "blocking"),
     ("a deadline before at", raw(deadline="2026-11-12T22:20:05.411Z"), "deadline"), ("a deadline 7 days and 1 ms on", raw(deadline="2026-11-19T22:20:05.413Z"), "deadline"),
     ("a default with no deadline", raw(deadline=None), "default"), ("a default outside the letters", raw(default="C"), "default"),
-    ("protected as 1", raw(protected=1), "protected"), ("risky as null", raw(risky=None), "risky"), ("time_sensitive as a word", raw(time_sensitive="no"), "time_sensitive")])
+    ("protected as 1", raw(protected=1), "protected"), ("risky as null", raw(risky=None), "risky"), ("risky as 1", raw(risky=1), "risky"), ("time_sensitive as a word", raw(time_sensitive="no"), "time_sensitive")])
 def test_the_first_field_that_fails_is_named(what, data, expect):
     assert failure(data, ID) == expect, what
 

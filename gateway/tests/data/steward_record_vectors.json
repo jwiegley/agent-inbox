@@ -88,4 +88,8 @@
   {"what": "a record in another steward's directory", "steward": "conductor-nix-steward", "expect": "steward"}],
  "gateway": [{"what": "an empty file", "bytes": "", "expect": "json"},
   {"what": "two values", "twice": true, "expect": "json"},
-  {"what": "a line of the mark alone", "edits": [[["line"], "?"]], "expect": "line"}]}
+  {"what": "a line of the mark alone", "edits": [[["line"], "?"]], "expect": "line"},
+  {"what": "a slug of 65 characters", "edits": [[["blocks"], ["sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"]]], "expect": "blocks"},
+  {"what": "a slug of 64 characters", "edits": [[["blocks"], ["ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss"]]], "expect": null},
+  {"what": "protected as 1", "edits": [[["protected"], 1]], "expect": "protected"},
+  {"what": "a ref of 128 characters", "edits": [[["refs"], ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"]]], "expect": null}]}

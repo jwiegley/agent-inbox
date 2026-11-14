@@ -94,8 +94,10 @@ def malformed(caplog):
 
 
 def test_every_vector_of_the_stewards_helper_reads_the_same():
-    assert (len(VECTORS["edited"]), len(VECTORS["raw"]), len(VECTORS["gateway"])) == (74, 11, 3)   # as counted in Step 1
-    assert len(cases(VECTORS)) == 88
+    # The helper's own vectors as counted in Step 1, and the gateway's: its three, and four edges that no vector of
+    # the helper's held (M21 of phase 2D's review): a slug of 65 characters and of 64, `protected` as 1, a ref of 128.
+    assert (len(VECTORS["edited"]), len(VECTORS["raw"]), len(VECTORS["gateway"])) == (74, 11, 7)
+    assert len(cases(VECTORS)) == 92
     for vector in cases(VECTORS):                 # each as (what, raw bytes, q, steward title, expect)
         assert failure(vector.raw, vector.q, vector.steward) == vector.expect, vector.what
 
@@ -149,8 +151,9 @@ def test_the_reader_reads_the_records_of_the_current_topic(tmp_path):
     record_file(steward, {**numbered(5), "opened": "20261112T215959Z"})
     closed = {**numbered(6), "state": "closed", "closed": {"at": "20261112T230000Z", "how": "john", "letter": "A", "decision": "D-9"}}
     record_file(steward, closed)
+    record_file(steward, {**numbered(7), "opened": TOPIC})                       # opened at the topic's own instant: at or after it
     files = StewardReader(tmp_path).scan()["nix-steward"]
-    assert list(files.records) == ["nix-4", "nix-6"]                             # nix-5 was opened before the topic began (ruling 7)
+    assert list(files.records) == ["nix-4", "nix-6", "nix-7"]                    # nix-5 was opened before the topic began (ruling 7)
     assert (files.records["nix-4"].open, files.records["nix-6"].open) == (True, False)
     assert files.records["nix-4"].mtime == CTX_NOW                               # the file's stamp, as record_file set it
 
