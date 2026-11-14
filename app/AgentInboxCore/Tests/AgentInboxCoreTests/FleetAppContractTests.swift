@@ -107,10 +107,13 @@ import AgentInboxFixtures
         #expect(try a.outbox.all().isEmpty)
         let late = Task { await fleet.refresh() }                             // the second read is held on its way
         try await held.arrived()
+        #expect(fleet.reads.count == 4 && fleet.readsAt.count == 4)
         await a.background()
-        #expect(fleet.isEmpty)
+        // The rows' lines by themselves, and not by `isEmpty` alone, which is this test's proof of the rest (M33 of the
+        // whole-branch review).
+        #expect(fleet.isEmpty && fleet.reads.isEmpty && fleet.readsAt.isEmpty && fleet.snapshot == nil)
         held.release(); await late.value
-        #expect(fleet.isEmpty && a.fleet === fleet)
+        #expect(fleet.isEmpty && fleet.reads.isEmpty && a.fleet === fleet)
         let after = try bytes(of: directory)
         for text in Self.fleetOnly { #expect(after.range(of: Data(text.utf8)) == nil, "\(text)") }
     }

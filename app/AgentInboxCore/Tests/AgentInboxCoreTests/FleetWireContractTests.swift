@@ -273,10 +273,20 @@ import AgentInboxFixtures
             digest: StewardDigest(text: "Digest of nix-config\n", at: t, truncated: true)))
     }
 
-    /// C1.6: the store's `setMeta` takes `Codable` values, and no type of the fleet is one.
+    /// C1.6: the store's `setMeta` takes `Codable` values, and no type of the fleet is one: every struct of
+    /// `Wire/Fleet.swift`, those that carry a session's words among them (a said and a doing line, a last response, a
+    /// digest, a decision), which M33 of the whole-branch review found unlisted, and what the model and the rows make
+    /// of them. The three lists of words, `FleetStatus`, `FleetRole` and `DecisionBy`, are `WireEnum`s and hold no text.
     @Test func noTypeOfTheFleetCanBeStored() {
-        let types: [Any.Type] = [FleetResponse.self, FleetSession.self, Conductor.self, FleetTopic.self, FleetFrame.self,
-                                 SessionsRead.self, SessionDetail.self, StewardDetail.self]
-        for type in types { #expect(!(type is any Encodable.Type), "\(type)") }
+        let wire: [Any.Type] = [
+            FleetReason.self, FleetSource.self, FleetSources.self, FleetHost.self, FleetSession.self, StewardStatus.self,
+            StewardFields.self, Conductor.self, FleetTopic.self, FleetResponse.self, FleetFrame.self, SessionRead.self,
+            SessionsRead.self, LastResponse.self, SessionDetail.self, StewardMember.self, StewardDecision.self,
+            StewardDigest.self, StewardDetail.self,
+        ]
+        let shown: [Any.Type] = [FleetRow.self, ConductorRow.self, TopicRow.self, FleetSections.self,
+                                 FleetSections.HostSection.self, FleetModel.DigestState.self, FleetShown.self]
+        #expect(wire.count == 19 && Set(wire.map { "\($0)" }).count == 19)
+        for type in wire + shown { #expect(!(type is any Encodable.Type), "\(type)") }
     }
 }

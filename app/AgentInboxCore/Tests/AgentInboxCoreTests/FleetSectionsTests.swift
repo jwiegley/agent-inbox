@@ -35,6 +35,20 @@ import AgentInboxFixtures
         #expect(FleetSections.make(fullFleet()).matching("") == FleetSections.make(fullFleet()))
     }
 
+    /// M35 of the whole-branch review: the search's bounds. A conductor is kept by its topic as by its name, here by the
+    /// topic alone; a session by its title, its host and its word, and not by its reason's text.
+    @Test func theSearchReadsAConductorsTopicAndNoSessionsReason() {
+        let full = FleetSections.make(fullFleet())
+        let config = full.matching("config")
+        #expect(config.conductors.map(\.name) == ["nix-steward"] && config.topics.map(\.channel) == ["nix-config"])
+        #expect(config.needsYou.isEmpty && config.hosts.isEmpty)
+        #expect(fullFleet().sessions?.filter { $0.reason.text.contains("waiting") }.count == 2)
+        let waiting = full.matching("waiting")
+        #expect(waiting.needsYou.isEmpty && waiting.hosts.isEmpty && waiting.conductors.isEmpty && waiting.topics.isEmpty)
+        // The word is read: `Needs you` keeps both rows that `1 waiting on you` did not.
+        #expect(full.matching("needs you").needsYou.map(\.id) == [FleetIDs.ares, FleetIDs.steward])
+    }
+
     /// What the brief's two tests leave open: a host with no session, a blank query, a search by host and among the
     /// stopped, and a session that has no title.
     @Test func aHostWithNoSessionKeepsItsSectionAndASearchLeavesItOut() throws {
