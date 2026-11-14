@@ -85,16 +85,25 @@ def commits(repo: Path, since: str, upto: str, pathspecs: tuple[str, ...]) -> li
     return found
 
 
-def diff(repo: Path, since: str, upto: str, pathspecs: tuple[str, ...]) -> Diff:
+def empty_tree(repo: Path) -> str:
+    """The id of the tree that holds nothing, as `repo`'s hash names it: git knows it without holding it, and a diff
+    from it shows each file whole, as added. Nothing is written (`hash-object` without `-w`, of an empty stdin)."""
+    return git_text(repo, "hash-object", "-t", "tree", "--stdin").strip()
+
+
+def diff(repo: Path, since: str | None, upto: str, pathspecs: tuple[str, ...]) -> Diff:
     """The unified diff of `pathspecs` from `since` to `upto`, with no colour, external diff or text conversion, as a
-    review serves it (C3.2): at most DIFF_READ_MOST bytes of git's diff, sanitized whole, each code point that the
-    sanitizer removes shown in its place as ⟨U+XXXX⟩ (`sanitize.sanitize_visibly`), then cut to DIFF_CAP bytes at a
-    character's boundary; whether it was cut; and whether it is altered: whether sanitizing changed anything but its
-    line endings, masking a span or removing a code point, or git's diff ran past DIFF_READ_MOST, which is cut before
-    it is sanitized and so never read whole, or was no UTF-8, whose bytes the text cannot show. An altered review is
-    approved only at the terminal (`check_approval`): a mask can hide code between two lines that read as a key's
-    markers, or after a key word, and a removed code point makes a change of nothing but it two identical lines."""
-    done = run_git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv", since, upto, "--", *pathspecs)
+    review serves it (C3.2), and with `since` None their diff from the empty tree (`empty_tree`), each file of them
+    that `upto` holds whole, as one added: at most DIFF_READ_MOST bytes of git's diff, sanitized whole, each code
+    point that the sanitizer removes shown in its place as ⟨U+XXXX⟩ (`sanitize.sanitize_visibly`), then cut to
+    DIFF_CAP bytes at a character's boundary; whether it was cut; and whether it is altered: whether sanitizing
+    changed anything but its line endings, masking a span or removing a code point, or git's diff ran past
+    DIFF_READ_MOST, which is cut before it is sanitized and so never read whole, or was no UTF-8, whose bytes the
+    text cannot show. An altered review is approved only at the terminal (`check_approval`): a mask can hide code
+    between two lines that read as a key's markers, or after a key word, and a removed code point makes a change of
+    nothing but it two identical lines."""
+    done = run_git(repo, "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+                   empty_tree(repo) if since is None else since, upto, "--", *pathspecs)
     if done.returncode != 0:
         raise GitFailed(f"git diff exited {done.returncode}")
     data = done.stdout
@@ -119,7 +128,7 @@ def _utf8(data: bytes) -> bool:
 
 
 def check_approval(repo: Path, pathspecs: tuple[str, ...], commit: str, by: str, approved: str | None, *,
-                   listed_only: bool) -> None:
+                   listed_only: bool, whole: tuple[str, ...] = ()) -> None:
     """The checks an approval of `commit` in `repo` meets first, the router copy's (`routercopy.approve`) and a
     build's (`builds.approve_build`) alike. `by` is `terminal` or `device:<id>`, and any other is a ValueError; a
     commit not of C0.5's form is `unknown_commit`. With `listed_only`, as for the phone (C3.5), which approves only
@@ -131,7 +140,9 @@ def check_approval(repo: Path, pathspecs: tuple[str, ...], commit: str, by: str,
     superseded makes the app read the review again (the residual round's ruling on M36); and HEAD while the diff of
     any one of `pathspecs` from `approved`, each as the review serves it (`diff`), is altered, `review_altered`,
     since what the sanitizer hid or removed was never shown (the whole-branch review's finding on gitrepo.py:79, with
-    M36). The terminal, without `listed_only`, may approve any commit of C0.5's form."""
+    M36). Each of `whole`, the paths that the review shows whole since what was approved holds none of them (the
+    router copy's files that its record lacks, ruling Z3), is judged by its diff from the empty tree instead, as the
+    review serves that one. The terminal, without `listed_only`, may approve any commit of C0.5's form."""
     if by != "terminal" and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(by.removeprefix("device:"))):
         raise ValueError(f"an approval is by the terminal or by device:<id>, not {by!r}")
     if not ids.COMMIT.fullmatch(commit):
@@ -142,7 +153,7 @@ def check_approval(repo: Path, pathspecs: tuple[str, ...], commit: str, by: str,
         tip = head(repo)
         if commit != tip:
             raise GatewayError("review_stale" if commit in _since(repo, approved, tip) else "unknown_commit")
-        if any(diff(repo, approved, commit, (path,)).altered for path in pathspecs):
+        if any(diff(repo, None if path in whole else approved, commit, (path,)).altered for path in pathspecs):
             raise GatewayError("review_altered")
 
 

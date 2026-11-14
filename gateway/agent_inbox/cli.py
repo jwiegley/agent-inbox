@@ -22,7 +22,7 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, record_factor_helper_sha256
 from agent_inbox.devfleet import fakeha, fleet
 from agent_inbox.factor import factor_for, install_helper
-from agent_inbox.gitrepo import GitFailed, git_text, resolve_commit
+from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
@@ -541,10 +541,11 @@ def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, p
     sanitizer leaves it; the files changed, when the review lists files (the router copy's six); and, last, a warning
     line when a diff of the review is one the sanitizer altered (`diff_altered`), each file's when it lists files, else
     that of `pathspecs`, which the phone cannot approve, with the git command that shows it whole (the whole-branch
-    review's finding on gitrepo.py:79). Before the first approval, which has nothing to compare, `commit` itself: its
-    committer time and its subject, as the sanitizer leaves it, and, with `files_at`, each file at it with its SHA-256,
-    `missing` for one it lacks (the router copy's six), so that John sees what he approves (F15 of the whole-branch
-    review)."""
+    review's finding on gitrepo.py:79): from the approved commit, and in a line of its own from the empty tree for
+    each file that the approved copy lacks, which the review shows whole (ruling Z3). Before the first approval, which
+    has nothing to compare, `commit` itself: its committer time and its subject, as the sanitizer leaves it, and, with
+    `files_at`, each file at it with its SHA-256, `missing` for one it lacks (the router copy's six), so that John
+    sees what he approves (F15 of the whole-branch review)."""
     approved = review["approved"]
     if approved is None:
         print(f"No {noun} is approved yet.")
@@ -568,13 +569,16 @@ def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, p
         print(f"Files changed: {len(changed)}")
         for path in changed:
             print(f"  {path}")
-        altered = [entry["path"] for entry in review["files"] if entry["diff_altered"]]
+        altered = [entry for entry in review["files"] if entry["diff_altered"]]
+        whole = [entry["path"] for entry in altered if entry["approved_sha256"] is None]  # diffed from the empty tree
+        altered = [entry["path"] for entry in altered if entry["approved_sha256"] is not None]
     else:
-        altered = list(pathspecs) if review["diff_altered"] else []
-    if altered:
-        print(f"Warning: the diff of {', '.join(altered)} holds masked or invisible content, which the phone cannot "
-              f"approve: read it whole with git -C {shlex.quote(str(repo))} diff --no-ext-diff --no-textconv "
-              f"{approved['commit']} {commit} -- {' '.join(shlex.quote(path) for path in altered)}")
+        altered, whole = list(pathspecs) if review["diff_altered"] else [], []
+    for since, paths in ((approved["commit"], altered), (empty_tree(repo) if whole else None, whole)):
+        if paths:
+            print(f"Warning: the diff of {', '.join(paths)} holds masked or invisible content, which the phone cannot "
+                  f"approve: read it whole with git -C {shlex.quote(str(repo))} diff --no-ext-diff --no-textconv "
+                  f"{since} {commit} -- {' '.join(shlex.quote(path) for path in paths)}")
 
 
 def _whole(text: str) -> int:
