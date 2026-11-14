@@ -121,7 +121,7 @@ def test_halted_is_stopped_or_queued_alone():
 
 DOING_ROWS = [
     ({"background_work": {"kind": "workflow", "task": "ledger-check", "step": 3, "steps": 5, "elapsed": "6m12s"}},
-     "workflow: ledger-check · 3/5 · 6m12s"),                         # C3.7's on-screen example (ruling 20)
+     "workflow: ledger-check · 3/5 · 6m12s"),                         # hera's form, as C3.7's `doing` bullet gives it
     ({"background_work": {"kind": "workflow", "task": "ledger-check", "step": 0, "steps": 5}},
      "workflow: ledger-check · 0/5"),
     ({"background_work": {"kind": "workflow", "elapsed": "18m32s"}}, "workflow · 18m32s"),
@@ -150,7 +150,7 @@ DOING_ROWS = [
     ({"substate": "background-work", "substate_detail": "watcher Wait for CI"}, "watcher armed"),
     ({"substate": "background-work", "substate_detail": "2 watching · CI"}, "watcher armed"),
     ({"substate": "background-work", "substate_detail": "workflow ledger-check 3/5 · 6m12s"},
-     "workflow ledger-check 3/5 · 6m12s"),                            # a remote's workflow: its detail as it stands
+     "workflow ledger-check 3/5 · 6m12s"),      # C3.7's on-screen example: a remote's workflow, its detail as it stands
     ({"substate": "background-work", "substate_detail": "agent  Collect\nthe details"}, "agent Collect the details"),
     ({"substate": "background-work", "substate_detail": "tailscale-audit 2/5"}, "tailscale-audit 2/5"),
     ({"substate": "usage-limit", "substate_detail": "resets 4pm (America/Los_Angeles)"},
