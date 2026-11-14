@@ -313,6 +313,35 @@ def test_what_a_session_said_and_does_is_served_sanitized(tmp_path):            
             assert body["last_response"]["text"] == "\n  Pins ghp_⟨masked 44⟩C3d4\nmore\n"
     run(go())
 
+# F12 of the app's whole-branch review: the on-screen read's `doing` names a session's own work, so that the row of
+# a session at its prompt over a doorbell shows what it said; its detail serves the doing line either way.
+@pytest.mark.parametrize("row,code,line", [
+    ({"status": "waiting", "substate": "watching", "substate_detail": "1 watching · Wait for the build marker",
+      "background_work": {"kind": "watcher", "task": "Wait for the build marker", "source": "transcript"}},
+     "at_prompt_watcher", "watcher armed"),
+    ({"status": "waiting", "substate": "watching"}, "at_prompt_watcher", "watcher armed"),
+    ({"status": "waiting", "substate": "background-work", "background_work": {"kind": "monitor", "count": 1}},
+     "at_prompt_monitor", "monitor"),
+    ({"status": "running", "substate": "background-work", "substate_detail": "bash Ring the mail doorbell",
+      "background_work": {"kind": "bash", "task": "Ring the mail doorbell", "elapsed": "1h 2m"}},
+     "at_prompt_shell", "background shell · 1h 2m"),
+    # a turn running over a watcher: the reason says nothing of the watcher, and the row shows what was said all the same
+    ({"status": "running", "substate": "running", "background_work": {"kind": "watcher"}}, "turn_running", "watcher armed")])
+def test_the_onscreen_read_has_no_doing_line_for_a_shell_a_monitor_or_a_watcher_alone_and_the_detail_keeps_it(
+        tmp_path, row, code, line):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); d = enrol(ctx)
+    hera_lists(ctx, {"id": ARES, "title": "ares-pipeline", "tool": "claude", "group": "my-sessions", **row})
+    ctx.run = fake_runner({OUT: {"content": SAID + "\nmore", "content_version": "v", "timestamp": "2026-11-12T21:39:12Z"}}, [])
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            listed = await (await get(ctx, c, d, "/v1/sessions", f"ids={ARES}")).json()
+            assert listed["sessions"] == [{"id": ARES, "said": SAID, "said_at": "2026-11-12T21:39:12.000Z", "doing": None,
+                                           "as_of": ts(CTX_NOW)}]
+            body = await (await get(ctx, c, d, f"/v1/sessions/{ARES}")).json()
+            assert (body["session"]["reason"]["code"], body["said"], body["said_at"], body["doing"]) == (
+                code, SAID, "2026-11-12T21:39:12.000Z", line)
+    run(go())
+
 def test_a_positron_sessions_words_are_served_by_these_two_reads_alone(tmp_path):   # C1.6: two of its six calls
     # POSITRON's row with substate_detail "running tests", `session output` answering "Positron secret plan\nmore":
     # ?ids= gives said "Positron secret plan" and doing "running tests"; the detail gives last_response.text whole;

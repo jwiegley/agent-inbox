@@ -286,7 +286,7 @@ Then, from the repository's root:
    - Always-allow is never offered; were its row ever chosen, the pane would write `fleet/ALWAYS-ALLOW-CHOSEN` and keep the dialog open.
    - The steward's `dev-1`: tap `A` or `B`; the pane shows `> dev-1 A`, the steward replies `applied dev-1 A at <hh:mm>Z`, and its `DECISIONS.md` gains the line D-3, after the two the fleet seeds.
 
-6. The dashboard, one line a row. The Fleet shows hera's nineteen sessions and its `1 archived`, `dev-remote`'s two, the conductors and the three topics. What each listed fixture reads at the start, the app's word for it and its reason line:
+6. The dashboard, one line a row. The Fleet shows hera's nineteen sessions and its `1 archived`, `dev-remote`'s two, the conductors and the three topics. What each listed fixture reads at the start, the app's word for it and its reason line. A doing line that names work of the session's own stands in its row; one that names only a background shell, a monitor or a watcher is left to the session's detail, and its row shows what the session said:
 
    | Session | Reads | Its reason line, and what else it shows |
    |---|---|---|
@@ -294,7 +294,7 @@ Then, from the repository's root:
    | `dev-idle` | Idle | `at its prompt`; the row to try `dev-fleet set` on (below) |
    | `dev-running` | Working | `turn running` |
    | `dev-workflow` | Working | `background workflow running`; doing `workflow: ledger-check · 3/5 · 6m12s` |
-   | `dev-doorbell` | Idle | `at its prompt; a background shell runs`; doing `background shell`, and nothing of the shell's command line |
+   | `dev-doorbell` | Idle | `at its prompt; a background shell runs`; its row shows what it said, and its detail doing `background shell`, and nothing of the shell's command line |
    | `dev-limited` | Limited | `usage limit, resets <HH:MM>`, two hours after `up` wrote the fleet; `usage limit` alone once that time has passed |
    | `dev-auth` | Error | `authentication failed` |
    | `dev-exited` | Error | `process exited with code 137` |
@@ -307,7 +307,7 @@ Then, from the repository's root:
    | `conductor-dev-ops` | Idle | `at its prompt`; a conductor's session that is neither the director's nor a steward's |
    | `conductor-dev-quiet-steward` | Paused | `paused since <HH:MM>Z`, an hour before `up` wrote the fleet (below, "Paused is the fixture's alone") |
    | `dev-remote-workflow`, on `dev-remote` | Working | `background workflow running`; doing `workflow ledger-check 3/5 · 6m12s`, its row's detail as it stands |
-   | `dev-remote-shell`, on `dev-remote` | Idle | `at its prompt; a background shell runs`; doing `background shell` |
+   | `dev-remote-shell`, on `dev-remote` | Idle | `at its prompt; a background shell runs`; its row shows what it said, and its detail doing `background shell` |
 
    Once `dev-fleet run` (step 3) has made its first pass and the gateway's next tick has read it, `dev-stalled` reads Stale, `no pane progress since <HH:MM>`, and `dev-menu`, `dev-prose`, `dev-permission` and the steward read Needs you, `1 waiting on you`. Until then `dev-menu` and `dev-permission` read Needs you by their open menus alone, `menu open, not yet in the inbox`, and `dev-prose` reads Idle; the steward reads Needs you from the start, its STATUS saying `waiting-john=1`.
 
@@ -327,8 +327,8 @@ Then, from the repository's root:
    | `dev-idle status=starting substate=none background=none` | Working, `starting` |
    | `dev-idle status=waiting substate=background-work background=agent:Explore` | Working, `background agent running`; doing `agent: Explore` |
    | `dev-idle status=waiting substate=background-work background=teammate` | Working, `background work running`; doing `background work` |
-   | `dev-idle status=waiting substate=background-work background=monitor` | Idle, `at its prompt; a monitor runs`; doing `monitor` |
-   | `dev-idle status=waiting substate=watching background=watcher` | Idle, `at its prompt; a watcher is armed`; doing `watcher armed` |
+   | `dev-idle status=waiting substate=background-work background=monitor` | Idle, `at its prompt; a monitor runs`; its row shows what it said, and its detail doing `monitor` |
+   | `dev-idle status=waiting substate=watching background=watcher` | Idle, `at its prompt; a watcher is armed`; its row shows what it said, and its detail doing `watcher armed` |
    | `dev-idle status=waiting substate=interactive-menu background=none` | Needs you, `menu open, not yet in the inbox`, for three minutes; then its missed-menu item is in the stream, and it reads `1 waiting on you` |
    | `dev-idle status=waiting substate=idle-at-empty-prompt detail= background=none` | Idle, `at its prompt`: the row as it began |
    | `dev-idle archived=true` | the row leaves, and hera's `1 archived` becomes `2 archived`; `archived=false` brings it back |

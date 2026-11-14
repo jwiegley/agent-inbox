@@ -154,17 +154,25 @@ def test_the_whole_snapshot_and_each_detail(tmp_path):
                 assert {k: ctx.health()["sources"][k] for k in FLEET_SOURCES} == {
                     "channels": "ok", "mail_doctor": "ok", "session_output": "ok"}
 
-                # the on-screen read: an archived session is left out, and a Positron session's words are served
+                # the on-screen read: an archived session is left out, and a Positron session's words are served. A
+                # session whose only work is a background shell has no doing line there, so that its row shows what
+                # it said (F12 of the app's whole-branch review).
                 archived = fleet.session_id(cfg, "dev-archived")
-                ids = [rows[t]["id"] for t in ("dev-workflow", "dev-doorbell", "dev-remote-workflow", "dev-positron")]
+                shown = ("dev-workflow", "dev-doorbell", "dev-remote-workflow", "dev-remote-shell", "dev-positron")
+                ids = [rows[t]["id"] for t in shown]
                 seen = await get_read(ctx, c, device, "/v1/sessions", "ids=" + ",".join([*ids, archived]))
                 assert [s["id"] for s in seen["sessions"]] == ids
                 assert all(s["said"] and s["said_at"] and s["as_of"] for s in seen["sessions"])
-                assert [s["doing"] for s in seen["sessions"]] == [
-                    "workflow: ledger-check · 3/5 · 6m12s", "background shell", "workflow ledger-check 3/5 · 6m12s",
-                    None]
+                assert dict(zip(shown, (s["doing"] for s in seen["sessions"]))) == {
+                    "dev-workflow": "workflow: ledger-check · 3/5 · 6m12s", "dev-doorbell": None,
+                    "dev-remote-workflow": "workflow ledger-check 3/5 · 6m12s", "dev-remote-shell": None,
+                    "dev-positron": None}
 
-                # a session's detail
+                # a session's detail, which serves the doing line of a background shell too
+                for title in ("dev-doorbell", "dev-remote-shell"):
+                    idle = await get_read(ctx, c, device, f"/v1/sessions/{rows[title]['id']}")
+                    assert (idle["session"]["reason"]["code"], bool(idle["said"]), idle["doing"]) == (
+                        "at_prompt_shell", True, "background shell")
                 prose = await get_read(ctx, c, device, f"/v1/sessions/{rows['dev-prose']['id']}")
                 assert (prose["session"]["title"], prose["session"]["status"], prose["doing"]) == (
                     "dev-prose", "needs_you", None)

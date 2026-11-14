@@ -10,7 +10,10 @@ mail reader last read, and runs no program for it.
 
 The session reads alone start the said read (`readers.said`), so that only a session someone looks at is read: each
 names the sessions it serves to it, which reads those that are due and waits at most `said.WAIT_S` for them, and then
-serves what its cache holds, with the doing line of each session's row. They serve a Positron session's words whole,
+serves what its cache holds, with the doing line of each session's row: the detail the line whatever it names
+(`shape.fleet.doing_line`), the on-screen read the line only when it names work of the session's own, and none for a
+background shell, a monitor or a watcher alone (`shape.fleet.own_doing_line`), so that such a session's row shows
+what it said. They serve a Positron session's words whole,
 as any other's: they are two of C1.6's six calls. What a session said is stripped of its escape sequences,
 sanitized and cut once, when it is read (`readers.said.kept_of`), and served as the said read's cache holds it, its
 time only when C0.3 can carry it (`_kept`). Each read checks its request's form, then, the detail, that its session
@@ -34,8 +37,7 @@ from agent_inbox.context import Context
 from agent_inbox.ids import SESSION_ID
 from agent_inbox.limits import ReadPacer
 from agent_inbox.readers import said
-from agent_inbox.readers.catalog import Session
-from agent_inbox.shape.fleet import doing_line, response_block
+from agent_inbox.shape.fleet import doing_line, own_doing_line, response_block
 from agent_inbox.vocab import GatewayError
 
 IDS_MOST = 50  # CC-24: the ids of one `GET /v1/sessions?ids=`
@@ -51,7 +53,8 @@ def routes(ctx: Context) -> list[web.RouteDef]:
     pacer = ReadPacer()  # C3.2's fourth and fifth budgets, for as long as the app serves
 
     async def onscreen(request: web.Request) -> web.Response:
-        """C3.7 (CC-53): the said line and the doing line of the rows on screen. `ids` is given once and names 1 to
+        """C3.7 (CC-53): the said line and the doing line of the rows on screen, the doing line only where it names
+        work of the session's own (`shape.fleet.own_doing_line`). `ids` is given once and names 1 to
         IDS_MOST ids, each C0.5's session id, else `malformed`; then the device's on-screen budget. The sessions
         served are those the catalog lists that are not archived, in the order asked, each once: an id that names no
         such session is left out. They are named to the said read, which reads each at most once in `said.FLOOR_S`
@@ -66,12 +69,14 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         shown = [listed[one] for one in dict.fromkeys(wanted) if one in listed and not listed[one].archived]
         await ctx.fleet.said.ensure(shown, fresh_s=said.FLOOR_S, wait_s=said.WAIT_S)
         at = ts(ctx.clock.now())
-        rows = [{"id": session.id, **_onscreen_values(session, _kept(ctx, session.id))} for session in shown]
+        rows = [{"id": session.id, **_said_and_doing(_kept(ctx, session.id), own_doing_line(session))}
+                for session in shown]
         return json_response({"sessions": rows, "at": at})
 
     async def detail(request: web.Request) -> web.Response:
-        """C3.7 (CC-54): a session's row as the snapshot serves it, the on-screen read's four values and its whole
-        last response (`shape.fleet.response_block`). An id out of C0.5's form is `malformed`; a session the snapshot
+        """C3.7 (CC-54): a session's row as the snapshot serves it, the on-screen read's said line with its two
+        times, the doing line of its row whatever work that names (`shape.fleet.doing_line`), and its whole last
+        response (`shape.fleet.response_block`). An id out of C0.5's form is `malformed`; a session the snapshot
         does not list, an archived one included, is `session_not_listed`; then the device's detail budget. The row is
         read once, before the budget is spent, and the doing line is of that same listing. The said read reads the
         session again when its last read is `said.DETAIL_FRESH_S` old; a session on an unreachable host is not read,
@@ -86,7 +91,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         pacer.take_detail_read(request[DEVICE]["device_id"], ctx.clock.now())
         await ctx.fleet.said.ensure([session], fresh_s=said.DETAIL_FRESH_S, wait_s=said.WAIT_S)
         at, kept = ts(ctx.clock.now()), _kept(ctx, session_id)
-        values, response = _onscreen_values(session, kept), response_block(kept)
+        values, response = _said_and_doing(kept, doing_line(session)), response_block(kept)
         return json_response({"session": row, "said": values["said"], "said_at": values["said_at"],
                               "doing": values["doing"], "last_response": response, "as_of": values["as_of"], "at": at})
 
@@ -127,11 +132,12 @@ def _kept(ctx: Context, session_id: str) -> said.Said | None:
     return kept if kept is None or carried(kept.at) is not None else dataclasses.replace(kept, at=None)
 
 
-def _onscreen_values(session: Session, kept: said.Said | None) -> dict:
-    """The on-screen read's four values for `session` (C3.7), `kept` what the said read holds of it: `said`, the
-    said line of its last response, and `said_at`, that response's time, each None when it has none; `doing`, the
-    doing line of its row (C11.9); and `as_of`, when the read that `said` comes from was made, None before one."""
+def _said_and_doing(kept: said.Said | None, doing: str | None) -> dict:
+    """The four values that the on-screen read and the detail both serve of a session (C3.7), in their order, `kept`
+    what the said read holds of it: `said`, the said line of its last response, and `said_at`, that response's time,
+    each None when it has none; `doing`, the line that the call serves of the session's row (C11.9), which its caller
+    chooses; and `as_of`, when the read that `said` comes from was made, None before one."""
     return {"said": None if kept is None else kept.said,
             "said_at": None if kept is None or kept.at is None else ts(kept.at),
-            "doing": doing_line(session),
+            "doing": doing,
             "as_of": None if kept is None else ts(kept.as_of)}

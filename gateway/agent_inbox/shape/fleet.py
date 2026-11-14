@@ -12,7 +12,9 @@ define (`catalog.parse_background`). A remote's row carries no `background_work`
 
 The doing line is C11.9's, each line of it a row of `vocab.DOING`. For a shell, a monitor or a watcher it shows the
 kind and nothing else: never the task, and never the command line that a `substate_detail` holds after the kind
-(SEC-11; ruling 13).
+(SEC-11; ruling 13). A session's detail serves it (`doing_line`); the on-screen read serves it only when it names
+work of the session's own (`own_doing_line`), so that the row of a session whose only work is a shell, a monitor or
+a watcher shows what the session said (C3.7).
 
 The status word is C3.8's table, walked from its top (`word_of`): the first row whose condition holds gives the
 `status`, the `reason.code` and the `reason.text`, each text a line of `vocab.FLEET_REASONS` that quotes nothing a
@@ -133,6 +135,19 @@ def doing_line(session: Session) -> str | None:
         return DOING[_KIND_LINE[kind]]
     detail = joined_line(session.substate_detail or "", DETAIL_MOST)
     return DOING["detail"].format(detail=detail) if detail else None
+
+
+def own_doing_line(session: Session) -> str | None:
+    """The on-screen read's `doing` (C3.7): the doing line while it names work of the session's own, None when the
+    only work behind it is of IDLE_WORK, a background shell, a monitor or a watcher. Such work leaves a session at its
+    prompt, and the row's reason then names it (C3.8's `at_prompt_shell`, `at_prompt_monitor`, `at_prompt_watcher`);
+    and a session that keeps a doorbell keeps it through its turns too. A row shows `doing` over the said line, so
+    with None its row shows what the session said (F12 of the app's whole-branch review).
+
+    The kind decides, never the line's text: `doing_line` makes a line of `background shell`, `monitor` or
+    `watcher armed`, with or without an elapsed time, exactly when the session's background kind is one of
+    IDLE_WORK, and a `{detail}` that happens to read as one of the three is of no such kind and is served."""
+    return None if background_kind(session) in IDLE_WORK else doing_line(session)
 
 
 @dataclass(frozen=True)

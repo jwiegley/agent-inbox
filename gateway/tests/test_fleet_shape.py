@@ -10,7 +10,7 @@ from agent_inbox.readers.scanstate import PassResult, StateView
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape import fleet as fleet_shape
 from agent_inbox.shape.fleet import (DETAIL_MOST, IDLE_WORK, SHELL_WORD, Around, background_kind, busy, doing_line, halted,
-                                     limit_at, location, response_block, word_of)
+                                     limit_at, location, own_doing_line, response_block, word_of)
 from agent_inbox.vocab import FLEET_REASONS
 
 ARES = "0a1b2c3d-1794000000"
@@ -248,6 +248,64 @@ def test_a_monitors_and_a_watchers_task_never_reach_the_doing_line_either():
     for row in ({"substate": "watching", "substate_detail": "1 watching · " + secret},
                 {"substate": "background-work", "substate_detail": "1 watching · " + secret}):
         assert doing_line(S(**row)) == "watcher armed"
+
+# F12 of the app's whole-branch review (C3.7's on-screen read): there the doing line names a session's own work, so a
+# session whose only work is of IDLE_WORK has none, and its row shows what it said.
+IDLE_WORK_ROWS = [  # the background kind, a row of that kind, and the row's doing line
+    ("bash", {"background_work": {"kind": "bash", "task": DOORBELL}}, "background shell"),
+    ("bash", {"background_work": {"kind": "bash", "elapsed": "1h 2m"}}, "background shell · 1h 2m"),   # a line of two parts
+    ("bash", {"substate": "background-work", "substate_detail": "2 shells, 1 monitor"}, "background shell"),
+    ("shell", {"substate": "background-work", "substate_detail": "tail -f build.log"}, "background shell"),
+    ("monitor", {"background_work": {"kind": "monitor", "count": 1, "task": "1 monitor"}}, "monitor"),
+    ("monitor", {"substate": "background-work", "substate_detail": "monitor CI"}, "monitor"),
+    ("watcher", {"background_work": {"kind": "watcher", "task": "Wait for the build marker"}}, "watcher armed"),
+    ("watcher", {"substate": "background-work", "substate_detail": "watcher Wait for CI"}, "watcher armed"),
+    # a turn running over a doorbell: the row reads Working, and the watcher is still no work of the turn's
+    ("watcher", {"status": "running", "substate": "running", "background_work": {"kind": "watcher"}}, "watcher armed"),
+    ("watching", {"substate": "watching"}, "watcher armed"),
+    ("watching", {"substate": "watching", "substate_detail": "1 watching · " + DOORBELL}, "watcher armed"),
+    ("watching", {"substate": "background-work", "substate_detail": "2 watching · CI"}, "watcher armed")]
+
+@pytest.mark.parametrize("kind,row,line", IDLE_WORK_ROWS)
+def test_a_shell_a_monitor_or_a_watcher_alone_is_no_work_of_the_sessions_own(kind, row, line):
+    session = S(**row)
+    assert {kind for kind, _, _ in IDLE_WORK_ROWS} == set(IDLE_WORK)             # every kind of IDLE_WORK is among them
+    assert (background_kind(session), doing_line(session)) == (kind, line) and own_doing_line(session) is None
+
+@pytest.mark.parametrize("row,line", [
+    ({"background_work": {"kind": "workflow", "task": "ledger-check", "step": 3, "steps": 5, "elapsed": "6m12s"}},
+     "workflow: ledger-check · 3/5 · 6m12s"),
+    ({"background_work": {"kind": "workflow"}}, "workflow"),
+    ({"background_work": {"kind": "agent", "count": 3}}, "agent"),                # a count of subagents
+    ({"background_work": {"kind": "agent", "count": 2, "task": "Explore the archive", "elapsed": "2m"}},
+     "agent: Explore the archive · 2m"),
+    ({"background_work": {"kind": "teammate", "task": "x"}}, "background work"),  # a kind agent-deck does not define
+    ({"background_work": "yes"}, "background work"),
+    # the row's background work decides over a substate and a detail that name idle work
+    ({"substate": "watching", "background_work": {"kind": "workflow", "task": "landing"}}, "workflow: landing"),
+    ({"substate": "background-work", "substate_detail": "bash " + DOORBELL, "background_work": {"kind": "agent"}},
+     "agent"),
+    ({"substate": "background-work", "substate_detail": "workflow ledger-check 3/5 · 6m12s"},
+     "workflow ledger-check 3/5 · 6m12s"),                                        # a remote's workflow, by its detail
+    ({"substate": "background-work", "substate_detail": "agent Collect the details"}, "agent Collect the details"),
+    ({"substate": "background-work", "substate_detail": "tailscale-audit 2/5"}, "tailscale-audit 2/5"),   # a tool
+    ({"substate": "usage-limit", "substate_detail": "resets 4pm (America/Los_Angeles)"},
+     "resets 4pm (America/Los_Angeles)"),
+    ({"status": "running", "substate": "running", "substate_detail": "running tests"}, "running tests"),
+    # the kind decides, never the text: a detail of no idle kind that reads as one of the three lines is served
+    ({"status": "running", "substate": "running", "substate_detail": "watcher armed"}, "watcher armed"),
+    ({"status": "running", "substate": "running", "substate_detail": "background shell"}, "background shell"),
+    ({"substate_detail": "monitor"}, "monitor")])
+def test_any_other_work_is_the_sessions_own_and_its_own_doing_line_is_its_doing_line(row, line):
+    session = S(**row)
+    assert background_kind(session) not in IDLE_WORK
+    assert own_doing_line(session) == doing_line(session) == line
+
+@pytest.mark.parametrize("row", [{}, {"status": "running"}, {"substate": "running"}, {"substate": "background-work"},
+                                 {"substate": "background-work", "substate_detail": "\x00\u200b"},
+                                 {"substate": "idle-at-empty-prompt", "substate_detail": "  "}])
+def test_a_session_with_no_doing_line_has_no_own_doing_line(row):
+    assert doing_line(S(**row)) is None and own_doing_line(S(**row)) is None
 
 TZ = "America/Los_Angeles"
 T = parse_ts
