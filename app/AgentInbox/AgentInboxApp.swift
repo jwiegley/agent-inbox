@@ -33,6 +33,7 @@ struct AgentInboxApp: App {
                     .modifier(NarrowWhenAsked())
                     .modifier(StackWhenNarrowOnTheMac())
             }
+            .rootOfWindow(.stream)
             .linksToTheOpenWindowOnTheMac()
         }
         .streamWindowDefaultSize()
@@ -52,6 +53,7 @@ struct AgentInboxApp: App {
                     ChatWindowView(app: app, chatId: chatId)
                 }
             }
+            .rootOfWindow(.own)
         }
         .handlesExternalEvents(matching: [])
         // The Fleet's window, which `Open in New Window` in the Fleet's toolbar opens: no link opens one either.
@@ -59,6 +61,7 @@ struct AgentInboxApp: App {
             AppWindow(running: running) { app in
                 FleetWindowView(app: app)
             }
+            .rootOfWindow(.own)
         }
         .handlesExternalEvents(matching: [])
     }

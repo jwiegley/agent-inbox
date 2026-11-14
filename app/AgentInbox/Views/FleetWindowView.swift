@@ -5,8 +5,8 @@ import SwiftUI
 /// Mac, so that John can watch the fleet beside the stream: the Fleet at the root of a stack of its own, with the sort
 /// and the keys' selection the columns give it, and what it opens pushed over it, a session's or a steward's detail, a
 /// topic, a chat and the pane, each holding the keys while it is on top, as on the iPhone. Done, in the Fleet's toolbar
-/// here, closes the window. The window holds nothing of the fleet: its screens draw the fleet's model, which every
-/// purge of Positron text empties.
+/// here, closes the window (`closeWindow`). The window holds nothing of the fleet: its screens draw the fleet's model,
+/// which every purge of Positron text empties.
 ///
 /// What every window of its own does, it does as a chat's (`windowOfItsOwn`): it closes at a revocation, is covered
 /// while its scene is not active, and has its own keys, whose palette opens items and chats over the screen on top
@@ -18,11 +18,10 @@ struct FleetWindowView: View {
     let app: InboxApp
     /// What lies over the Fleet on the window's stack. The Fleet itself is always the stack's root.
     @State private var pushed: [Destination] = []
-    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         NavigationStack(path: $pushed) {
-            FleetView(app: app, path: path, columns: true, close: { dismissWindow() })
+            FleetView(app: app, path: path, columns: true, ownWindow: true)
                 .navigationDestination(for: Destination.self) { destination in
                     DestinationScreen(app: app, destination: destination, path: path)
                 }

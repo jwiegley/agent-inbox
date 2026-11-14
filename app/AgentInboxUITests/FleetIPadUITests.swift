@@ -122,6 +122,25 @@ final class FleetIPadUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: headers)], timeout: 60), .completed)
     }
 
+    /// A launch under a fixture begins with one window, the stream's (the ruling on the UI baseline, U1): a Fleet's
+    /// window left open on purpose, as a test that failed before its Done leaves one, is gone at the next launch, which
+    /// shows the stream and, at the sidebar's Fleet, one Fleet with no Done.
+    func testALaunchUnderAFixtureBeginsWithOneWindowWhateverWasLeftOpen() {
+        sidebar("needsYou").tap()
+        let headers = app.descendants(matching: .any).matching(identifier: "fleet-header")
+        let two = NSPredicate(format: "count == 2"), one = NSPredicate(format: "count == 1")
+        XCTAssertTrue(element("fleet-new-window").waitForExistence(timeout: 60))
+        element("fleet-new-window").tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: two, evaluatedWith: headers)], timeout: 60), .completed)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60), "the stream's window did not come back")
+        sidebar("needsYou").tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: headers)], timeout: 60), .completed)
+        XCTAssertTrue(element("fleet-new-window").exists)
+        XCTAssertFalse(app.buttons["fleet-window-done"].exists)
+    }
+
     // MARK: Beyond the brief
 
     /// The search field keeps the letters the keys use (§11): typed into it, C and O are text, which filters the list,

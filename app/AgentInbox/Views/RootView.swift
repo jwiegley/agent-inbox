@@ -546,7 +546,6 @@ struct ChatWindowView: View {
     /// The window's stack, the chat first, as on the iPhone's stream; once it no longer begins with the chat, the window
     /// closes.
     @State private var path: [Destination]
-    @Environment(\.dismissWindow) private var dismissWindow
 
     init(app: InboxApp, chatId: String) {
         self.app = app
@@ -561,10 +560,7 @@ struct ChatWindowView: View {
                     DestinationScreen(app: app, destination: destination, path: $path)
                 }
         }
-        .onChange(of: path.first) { _, first in
-            if first != .chat(chatId) { dismissWindow() }
-        }
-        .windowOfItsOwn(app) { path.append($0) }
+        .windowOfItsOwn(app, closed: path.first != .chat(chatId)) { path.append($0) }
         #if targetEnvironment(macCatalyst)
         .background(WindowSizeLimits(minimum: WindowSizeLimits.chat))
         #endif
@@ -583,31 +579,40 @@ extension View {
     /// (`ChatWindowView`) or the Fleet's (`FleetWindowView`): the one place that says what such a window does, so that
     /// each does it as the other.
     ///
-    /// The window closes at a revocation, when the app's route turns to pairing, which wipes what it shows (§13.7).
+    /// The window closes once its screen says so, `closed`, as a chat's does once John has gone on from the chat, and
+    /// at a revocation, when the app's route turns to pairing, which wipes what it shows (§13.7); and what it holds
+    /// closes it by `closeWindow`, as the Fleet's Done does. Each close is the window root's (`rootOfWindow(_:)`),
+    /// which asks the system to destroy the window's scene session and never rests on SwiftUI's `dismissWindow` alone.
     /// While its scene is not active it is covered as the main window is (`SceneCover`; C1.6, §13.13). And it has its
     /// own keys: ⌘K opens the palette on the commands of the screen the keys are in, whose items and chats open over
     /// that screen here (`push`), `?` the key map, Escape closes either, and Z or ⌘Z undoes John's latest write. The
     /// stream's screens, search, the sidebar's entries and the inspector are the main window's, and do nothing here.
-    func windowOfItsOwn(_ app: InboxApp, push: @escaping @MainActor (Destination) -> Void) -> some View {
-        modifier(WindowOfItsOwn(app: app, push: push))
+    func windowOfItsOwn(
+        _ app: InboxApp, closed: Bool = false, push: @escaping @MainActor (Destination) -> Void
+    ) -> some View {
+        modifier(WindowOfItsOwn(app: app, closed: closed, push: push))
     }
 }
 
-/// `windowOfItsOwn(_:push:)`.
+/// `windowOfItsOwn(_:closed:push:)`.
 private struct WindowOfItsOwn: ViewModifier {
     let app: InboxApp
+    let closed: Bool
     let push: @MainActor (Destination) -> Void
     /// The sheet a key opened over the window: the key map or the palette.
     @State private var keySheet: KeySheet?
     /// The window's commands, which the keys and the menu bar read as they act.
     @State private var windowCommands = WindowCommands()
-    @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.closeWindow) private var closeWindow
     @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         content
+            .onChange(of: closed) { _, closed in
+                if closed { closeWindow() }
+            }
             .onChange(of: app.route) { _, route in
-                if route == .pairing { dismissWindow() }
+                if route == .pairing { closeWindow() }
             }
             .environment(\.windowKeys, windowKeys)
             .focusedSceneValue(\.windowKeys, windowKeys)

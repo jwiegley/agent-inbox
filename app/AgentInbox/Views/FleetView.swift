@@ -54,9 +54,9 @@ struct FleetView: View {
     /// Whether the keys act on the list while it is the screen shown (§11). In the content column they do not while the
     /// detail column beside it shows an item or a chat on top, which holds them (`SplitColumns.fleetListHoldsKeys`).
     var holdsKeys = true
-    /// Closes the window, in the Fleet's own, where the toolbar shows Done in the place of `Open in New Window`; `nil`
-    /// everywhere else.
-    var close: (@MainActor () -> Void)? = nil
+    /// Whether the Fleet is the root of a window of its own, where the toolbar shows Done in the place of
+    /// `Open in New Window`, which closes that window (`closeWindow`).
+    var ownWindow = false
 
     /// This view's name for the model, which keeps each Fleet view's rows on screen apart.
     @State private var viewID = UUID()
@@ -77,6 +77,7 @@ struct FleetView: View {
     @State private var commands = ScreenCommands()
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.closeWindow) private var closeWindow
 
     /// The id of the header line, the list's first row, which the sidebar's Needs you scrolls to: the Fleet at its top.
     private static let top = "fleet-top"
@@ -414,9 +415,11 @@ struct FleetView: View {
                 .accessibilityIdentifier("fleet-sort")
             }
         }
-        if let close {
+        if ownWindow {
             ToolbarItem(placement: .topBarTrailing) {
-                Button(action: close) {
+                Button {
+                    closeWindow()
+                } label: {
                     Text(verbatim: Lines.done)
                 }
                 .accessibilityIdentifier("fleet-window-done")
