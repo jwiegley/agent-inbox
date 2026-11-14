@@ -94,17 +94,76 @@ def test_refused_with_its_question_gone_is_a_close_and_refused_in_its_run_is_not
     assert [p["op"] for p in posts[1:]] == ["notify", "clear"]
 
 
+def answered_by_its_card(ctx, item):
+    """`item` closed `answered` at the clock's time by its own answer, a card's, as the store then holds the item:
+    `Answered 1 from the iPhone`."""
+    with txn(ctx.db):
+        return put_item(ctx.db, close(get_item(ctx.db, item["id"]), "answered", "answered", ctx.clock.now(), ctx.cfg.tz,
+                                      variant=1, key="1", via="iPhone"), ctx.clock.now(), ctx.tag_key)
+
+
+def moves_to(ctx, item, answer_id, state, text):
+    """The answer `answer_id` of `item`, a card's, moved to the receipt `state` with `text` at the clock's time, on
+    the item and in its row of `answers`, as a late settle moves it (`receipts.record_receipt`)."""
+    receipt = new_receipt(state, None, text, ctx.clock.now())
+    with txn(ctx.db):
+        stored = get_item(ctx.db, item["id"])
+        put_item(ctx.db, {**stored, "answer": {**stored["answer"], "receipt": receipt}}, ctx.clock.now(), ctx.tag_key)
+        ctx.db.execute("UPDATE answers SET state = ?, receipt = ? WHERE device_id = ? AND answer_id = ?",
+                       (state, json.dumps(receipt, ensure_ascii=False), HA_DEVICE, answer_id))
+
+
 def test_an_item_closed_by_its_own_notification_sends_nothing_more(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
     item = notified(ctx)
-    with txn(ctx.db):
-        answered = close({**get_item(ctx.db, item["id"]), "answer": ha_answer("recorded")}, "answered", "answered",
-                         ctx.clock.now(), ctx.cfg.tz, variant=1, key="1", via="iPhone")
-        put_item(ctx.db, answered, ctx.clock.now(), ctx.tag_key)
+    answer_id = ha_answer_row(ctx, item, "recorded", "✓ Recorded")          # recorded and closed in the one write
+    answered_by_its_card(ctx, item)
     step(); step(30)
     assert len(posts) == 1 and {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} == {"void"}
-    assert notification(ctx.db, item["tag"])["result"] == "sent"
+    assert notification(ctx.db, item["tag"])["result"] == "sent" and lined(ctx, answer_id) == "none"
+
+
+@pytest.mark.parametrize("state, text, said", [
+    ("uncertain", "Uncertain: check the session", "Uncertain: check the session"),
+    ("unconfirmed", "⚠ Unconfirmed: check the pane", "Unconfirmed: check the pane")])
+def test_an_answer_said_uncertain_and_recorded_later_has_its_line_replaced_by_the_outcomes(tmp_path, state, text, said):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    answer_id = ha_answer_row(ctx, item, state, text)
+    step()
+    assert [p["body"] for p in posts[1:]] == [said] and notification(ctx.db, item["tag"])["result"] == "replaced"
+    ctx.clock.t = CTX_NOW + 200                                             # 14:23:30: the row settles late
+    moves_to(ctx, item, answer_id, "recorded", "✓ Recorded")
+    answered_by_its_card(ctx, item)
+    step()
+    assert [(p["op"], p.get("body")) for p in posts[2:]] == [("notify", "Answered 1 from the iPhone · 14:23"),
+                                                             ("clear", None)]
+    assert notification(ctx.db, item["tag"])["result"] == "cleared"         # the line that was false stands no longer
+    step(30); step(3600)
+    assert len(posts) == 4
+
+
+def test_an_old_recorded_answer_does_not_keep_a_later_cards_close_silent(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    ha_answer_row(ctx, item, "recorded", "✓ Recorded")
+    answered_by_its_card(ctx, item)
+    step()
+    assert len(posts) == 1                                                  # its own close: nothing more
+    with txn(ctx.db):                                                       # it comes back, its answer kept (`reopen`)
+        put_item(ctx.db, reopen(get_item(ctx.db, item["id"]), returned=True), ctx.clock.now(), ctx.tag_key)
+    step(60)
+    assert get_item(ctx.db, item["id"])["answer"]["receipt"]["state"] == "recorded"
+    with txn(ctx.db):                                                       # a later body under the tag: a re-page's
+        ctx.notifier.sender.enqueue(item["tag"], "item", ctx.clock.now(), level="passive")
+    step(60)
+    assert len(posts) == 2 and not closed_by_own(ctx.db, get_item(ctx.db, item["id"]))
+    ends(ctx, get_item(ctx.db, item["id"]), "resolved_elsewhere", "answered_in_pane", variant=1, key="2"); step()
+    assert [(p["op"], p.get("body")) for p in posts[2:]] == [("notify", "Answered in the pane: 2 · 14:22"),
+                                                             ("clear", None)]
 
 
 def test_a_summarized_item_that_closes_sends_nothing_of_its_own(tmp_path):
@@ -216,8 +275,19 @@ def test_which_closes_are_the_notifications_own(tmp_path):
     assert not closed_by_own(ctx.db, item)
     for state, own in (("recorded", True), ("applied", True), ("uncertain", False), ("refused", False),
                        ("sending", False)):
-        assert closed_by_own(ctx.db, {**item, "answer": ha_answer(state)}) is own
+        ha_answer_row(ctx, item, state)
+        assert closed_by_own(ctx.db, get_item(ctx.db, item["id"])) is own
+    assert not closed_by_own(ctx.db, {**item, "answer": ha_answer("recorded")})   # an answer `answers` has no row of
     assert not closed_by_own(ctx.db, {**item, "answer": ha_answer("recorded", by="app", device_id="7c1e2b9a40d3")})
+    answer_id = ha_answer_row(ctx, item, "recorded")
+    with txn(ctx.db):                                                       # one whose own line went out, or waits
+        ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.lined', 'receipt') WHERE answer_id = ?",
+                       (answer_id,))
+    assert not closed_by_own(ctx.db, get_item(ctx.db, item["id"]))
+    with txn(ctx.db):                                                       # and one given before the body that stands
+        ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.lined', 'none'), created_at = ? "
+                       "WHERE answer_id = ?", (notification(ctx.db, item["tag"])["last_at"] - 1, answer_id))
+    assert not closed_by_own(ctx.db, get_item(ctx.db, item["id"]))
     with txn(ctx.db):                                                       # the intake's stamp: a Mark read, a Done
         ctx.db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (ctx.clock.now(), item["id"]))
     assert closed_by_own(ctx.db, item)

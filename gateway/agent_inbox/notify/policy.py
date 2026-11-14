@@ -410,9 +410,21 @@ def closed(item: dict) -> bool:
 
 
 def closed_by_own(db: sqlite3.Connection, item: dict) -> bool:
-    """Whether the close of `item` is its own notification's (C7.9), for which nothing more is sent. It is when the
-    item's answer is one from a notification, `by` `ha`, whose receipt ended `recorded` or `applied`; when the
-    intake, whose Mark read or Done for now closed it, stamped its row's `closed_at` in closing it; and when
+    """Whether the close of `item` is its own notification's (C7.9), for which nothing more is sent. It is in three
+    cases.
+
+    The item's answer is one from the card that stands, and ended `recorded` or `applied` with no line of its own:
+    its `by` is `ha`, its receipt is in one of the two, and its row of `answers`, the pseudo device's `answer` under
+    its `answer_id`, has no line queued or sent for it, its `lined` absent or `none`, and was made at or after the
+    `notifications` row's `last_at`. The row is what tells an answer that went well from one whose line went out
+    first: an answer said `Uncertain: check the session` or `Unconfirmed: check the pane` and recorded later holds
+    that line's code, so its item's close is withdrawn as any other is: the line, true no longer, is replaced by the
+    one that says how the item closed, and then cleared. `lined` is still absent at the step of a close that came
+    with its record, since the outcomes are judged after the withdrawals. And an answer older than the body that
+    stands, one that a re-page or a fresh card has followed on an item that came back, is not that card's.
+
+    The intake, whose Mark read or Done for now closed it, stamped its row's `closed_at` in closing it.
+
     `answers` holds a reply from the card that stands whose message was sent: a row of the pseudo device, a
     `message` to the item, whose `lined` is `none` and which was made at or after the `notifications` row's
     `last_at`, so that a reply from a card since replaced, by a line or by a re-page, is none. A chat stays open
@@ -423,7 +435,12 @@ def closed_by_own(db: sqlite3.Connection, item: dict) -> bool:
     as the intake's does."""
     answer = item["answer"]
     if answer is not None and answer.get("by") == HA_DEVICE and answer["receipt"]["state"] in _OWN_ENDS:
-        return True
+        if db.execute("SELECT 1 FROM answers JOIN notifications ON notifications.tag = ? "
+                      "WHERE answers.device_id = ? AND answers.op = 'answer' AND answers.answer_id = ? "
+                      "AND COALESCE(json_extract(answers.payload, '$.lined'), ?) = ? "
+                      "AND answers.created_at >= notifications.last_at",
+                      (item["tag"], HA_DEVICE, answer["answer_id"], NO_LINE, NO_LINE)).fetchone() is not None:
+            return True
     stamped = db.execute("SELECT closed_at FROM ha_arrivals WHERE item_id = ?", (item["id"],)).fetchone()
     if stamped is not None and stamped["closed_at"] is not None:
         return True
