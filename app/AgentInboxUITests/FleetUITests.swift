@@ -19,12 +19,28 @@ final class FleetUITests: XCTestCase {
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     /// Scrolls the Fleet up until `e` is in the list: a `List` draws its rows as they come on screen.
     private func reach(_ e: XCUIElement) { for _ in 0..<6 where !e.exists { app.swipeUp() } }
+    /// Scrolls the Fleet up a quarter of the screen at a time until `e` is in the list, so that what stands just above
+    /// it is still drawn when it comes: a whole swipe may take a heading out of the list before the next one is in it.
+    private func reachSlowly(_ e: XCUIElement) {
+        for _ in 0..<20 where !e.exists {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        }
+    }
+    private func launchOnTheStream(_ fixture: String) {
+        app.launchArguments = ["-AIFixture", fixture, "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+    }
+    private func text(_ label: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch }
     static let ares = "fleet-session-0a1b2c3d-1794000000", andoria = "fleet-session-7f6e5d4c-1794002400"
     static let positron = "fleet-session-9b8a7c6d-1794005000", clio = "fleet-session-1a2b3c4d-1794000600"
     static let steward = "fleet-session-5e6f7a8b-1794003600"
 
     /// §10.1, C10.2, C3.7's sections. A heading is found by its identifier: on the iPad the sidebar's entries read
-    /// `Stewards and conductors` and `Topics` too.
+    /// `Stewards and conductors` and `Topics` too. Each heading is read while the one above it is still in the list,
+    /// and the test fails where it is not, so that the order is asserted for every pair (M37 of the dashboard's
+    /// whole-branch review).
     func testTheFleetShowsItsHeaderAndItsSectionsInOrder() {
         launch()
         XCTAssertTrue(element("fleet-header").waitForExistence(timeout: 60))
@@ -34,13 +50,21 @@ final class FleetUITests: XCTestCase {
         for (id, heading) in [("fleet-section-needsYou", "Needs you 2"), ("fleet-section-conductors", "Stewards and conductors"),
                               ("fleet-section-topics", "Topics"), ("fleet-section-host-hera", "Sessions · hera")] {
             let found = element(id)
-            reach(found); XCTAssertTrue(found.waitForExistence(timeout: 60), heading)
+            reachSlowly(found); XCTAssertTrue(found.waitForExistence(timeout: 60), heading)
             XCTAssertEqual(found.label, heading)
             // Each section stands under the one before it, read while both are in the list (a swipe moves every frame).
-            if let above, above.exists { XCTAssertGreaterThan(found.frame.minY, above.frame.minY, heading) }
+            if let above {
+                XCTAssertTrue(above.exists, "the heading above \(heading) left the list before it came")
+                XCTAssertGreaterThan(found.frame.minY, above.frame.minY, heading)
+            }
             above = found
         }
-        reach(app.staticTexts["2 archived"]); XCTAssertTrue(app.staticTexts["2 archived"].exists)   // hera's line, under its heading
+        // hera's line stands under hera's heading, and over the first of hera's rows.
+        let hera = element("fleet-section-host-hera"), archived = app.staticTexts["2 archived"]
+        reachSlowly(archived); XCTAssertTrue(archived.exists && hera.exists, "hera's line and its heading are not in the list together")
+        XCTAssertGreaterThan(archived.frame.minY, hera.frame.minY)
+        reachSlowly(element(Self.positron)); XCTAssertTrue(archived.exists && element(Self.positron).exists)
+        XCTAssertLessThan(archived.frame.minY, element(Self.positron).frame.minY)
         for text in ["Sessions · andoria-08", "Sessions · clio", "unreachable since 12:14"] {
             reach(app.staticTexts[text]); XCTAssertTrue(app.staticTexts[text].exists, text)
         }
@@ -126,9 +150,13 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Positron item"].exists && !app.navigationBars["positron-eval-harness"].exists)
     }
 
-    /// §10.5: a topic's screen, and its steward one tap on.
+    /// §10.5: a topic's screen, and its steward one tap on; a topic that no steward keeps says `No steward`.
     func testATopicShowsItsPurposeSubscribersAndSteward() {
         launch()
+        reach(element("fleet-topic-fleet")); element("fleet-topic-fleet").tap()
+        XCTAssertTrue(app.navigationBars["+fleet"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["Fleet-wide notices; every host reads them"].exists && app.staticTexts["No steward"].exists)
+        app.backOnTheStack()
         reach(element("fleet-topic-nix-config")); element("fleet-topic-nix-config").tap()
         XCTAssertTrue(app.navigationBars["+nix-config"].waitForExistence(timeout: 60))
         for text in ["Purpose", "nix-config changes, pins and host rollouts", "Subscribers listed", "ares-1", "nix-1"] {
@@ -138,9 +166,11 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
     }
 
-    /// Review Focus 4, §10.2: each of the nine words shows as its text with its reason, a status this build does not know
-    /// shows its reason alone, and the stopped sessions wait in their collapsed group.
-    func testEveryWordShowsWithItsReason() {
+    /// Review Focus 4, §10.2: each of the nine words is read with its reason in its row's label, a status this build
+    /// does not know reads its reason alone, and the stopped sessions wait in their collapsed group, whose line is at
+    /// least 44 pt tall (§15). A row is one element whose label is Core's (`FleetRow.accessibilityLabel`); what a row
+    /// draws of it is shown on a detail's head (`testAnUnreachableSessionsDetailIsGreyAndSaysAsOfWhen`).
+    func testEveryWordIsReadWithItsReason() {
         launch("fleet-words")
         XCTAssertTrue(app.staticTexts["Needs you 1"].waitForExistence(timeout: 60))
         XCTAssertTrue(element("fleet-header").label.hasSuffix("mail paused on hera · Topics unreadable: agent-mail channels failed · Mail pause unknown: agent-mail doctor failed · Last responses unreadable: agent-deck session output failed"))
@@ -163,6 +193,7 @@ final class FleetUITests: XCTestCase {
         }
         let stopped = element("fleet-stopped-hera"); reach(stopped)
         XCTAssertEqual(stopped.label, "Stopped 2 ›")
+        XCTAssertGreaterThanOrEqual(stopped.frame.height, 44)
         XCTAssertFalse(element("fleet-session-e000000a-1794100000").exists)
         stopped.tap()
         let queued = element("fleet-session-e000000b-1794100000"); reach(queued)
@@ -185,25 +216,180 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
     }
 
-    /// The search filters the Fleet by title, host and word; its field's text is John's own typing (CC-16).
-    func testSearchFiltersTheFleet() {
+    /// The search filters the Fleet by a session's title, its host and its word, each tried in turn; and its field
+    /// holds what was typed, as typed (CC-16).
+    func testSearchFiltersTheFleetByTitleHostAndWord() {
         launch()
         XCTAssertTrue(element(Self.ares).waitForExistence(timeout: 60))
         app.swipeDown()
         let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 60)); field.tap(); field.typeText("ledger")
+        XCTAssertTrue(field.waitForExistence(timeout: 60)); field.tap()
+        // By title: `ledger-semantics`, on andoria-08.
+        field.typeText("ledger")
+        XCTAssertEqual(field.value as? String, "ledger")
         XCTAssertTrue(element(Self.andoria).waitForExistence(timeout: 60))
         XCTAssertTrue(element(Self.ares).waitForNonExistence(timeout: 60))
+        // By host: `clio`, whose one session's title and word do not hold the letters.
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 6) + "clio")
+        XCTAssertTrue(element(Self.clio).waitForExistence(timeout: 60))
+        XCTAssertTrue(element(Self.andoria).waitForNonExistence(timeout: 60))
+        XCTAssertFalse(element(Self.ares).exists)
+        // By word: `Working`, the Positron session's and the remote's; no title or host holds the letters.
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "workin")
+        XCTAssertTrue(element(Self.positron).waitForExistence(timeout: 60))
+        XCTAssertTrue(element(Self.andoria).waitForExistence(timeout: 60))
+        XCTAssertTrue(element(Self.clio).waitForNonExistence(timeout: 60))
+        XCTAssertFalse(element(Self.ares).exists)
     }
 
-    /// At the largest text a row stacks and keeps its word and reason whole (§15).
-    func testAtTheLargestTextARowKeepsItsWord() throws {
+    /// At the largest text a row is drawn taller, its lines one under the other, and still reads its word and its
+    /// reason (§15). The label is Core's and reads whole however the text is drawn, so this shows the growth and not
+    /// that nothing is cut.
+    func testAtTheLargestTextARowIsDrawnTallerAndReadsItsWord() throws {
         try XCTSkipIf(onTheMac, "Dynamic Type's launch argument is not yet tried on the Mac (README, the Mac's runbook)")
         launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         let row = element(Self.ares)
         XCTAssertTrue(row.waitForExistence(timeout: 60))
         XCTAssertTrue(row.label.hasPrefix("Needs you, ares-pipeline, on hera, 1 waiting on you"))
         XCTAssertGreaterThan(row.frame.height, 88)
+    }
+
+    // MARK: What the dashboard's whole-branch review asked for
+
+    /// T10 and M9: on a dashboard gateway a steward's row opens the steward's detail and the director's row its
+    /// session's (`FleetRowTarget.of`, whose choice Core holds; this is its binding to the rows).
+    func testAStewardsRowOpensItsDetailAndTheDirectorsItsSessions() {
+        launch()
+        let steward = element("conductor-nix-steward"); reach(steward); steward.tap()
+        XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.navigationBars["nix-steward"].exists && app.buttons["steward-chat"].exists)
+        app.backOnTheStack()
+        let director = element("conductor-director"); XCTAssertTrue(director.waitForExistence(timeout: 60)); director.tap()
+        XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
+        XCTAssertEqual(app.staticTexts["session-title"].label, "conductor-director")
+        XCTAssertEqual(app.staticTexts["session-word"].label, "Idle")
+        XCTAssertTrue(app.staticTexts["Status"].waitForNonExistence(timeout: 60))
+    }
+
+    /// M9, M38 and M42: what a session's head draws, on a session whose host is unreachable: its word, its reason, its
+    /// host and its age as texts of their own, and, the listing being hours old, `as of {time}` under them; the last
+    /// response hera read before the host went says `as of` too. A fresh session's head has none
+    /// (`FleetDetailUITests.testAnItemsHeaderOpensItsSessionsDetail`).
+    func testAnUnreachableSessionsDetailIsGreyAndSaysAsOfWhen() {
+        launch()
+        reach(element(Self.clio)); element(Self.clio).tap()
+        XCTAssertTrue(app.staticTexts["session-word"].waitForExistence(timeout: 60))
+        XCTAssertEqual(app.staticTexts["session-title"].label, "pi-translate")
+        XCTAssertEqual(app.staticTexts["session-word"].label, "Unreachable")
+        XCTAssertEqual(app.staticTexts["session-reason"].label, "clio unreachable since 12:14")
+        XCTAssertEqual(app.staticTexts["session-host"].label, "clio")
+        XCTAssertEqual(app.staticTexts["session-age"].label, "2h")
+        XCTAssertEqual(app.staticTexts["session-as-of"].label, "as of 12:13")
+        XCTAssertTrue(app.staticTexts["Last response"].waitForExistence(timeout: 60))
+        XCTAssertTrue(text("Translated chapter 3.").exists)
+        // Two lines say so: the head's, and the last response's own.
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "as of 12:13")).count, 2)
+    }
+
+    /// The ruling on F5: of a Stale session's open items, its stall notice and an unread chat here, the detail draws
+    /// the notice as a panel, whose Next marks it read through the flow, with its line and Undo on the strip, and then
+    /// offers no Next; the chat is no panel, and is left to the Chat at the foot. The notice's header is the way in
+    /// (§10.7, M42).
+    func testAStaleSessionsDetailDrawsItsNoticeWhoseNextMarksItReadAndLeavesItsChatToTheFoot() {
+        launchOnTheStream("fleet-words")
+        let notice = app.row("page:e0000005e0000005e0000005e0000005")
+        XCTAssertTrue(notice.waitForExistence(timeout: 60)); notice.tap()
+        XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 60))
+        app.buttons["item-header"].tap()
+        XCTAssertTrue(app.staticTexts["session-word"].waitForExistence(timeout: 60))
+        XCTAssertEqual(app.staticTexts["session-word"].label, "Stale")
+        XCTAssertEqual(app.staticTexts["session-title"].label, "w-stale")
+        XCTAssertTrue(app.staticTexts["Open items"].waitForExistence(timeout: 60))
+        // One panel, the notice's; the chat's question is drawn nowhere, and Chat stands at the foot.
+        let questions = app.staticTexts.matching(identifier: "item-question")
+        XCTAssertEqual(questions.count, 1)
+        XCTAssertEqual(questions.firstMatch.label, "w-stale: no meaningful pane progress for 30 min")
+        XCTAssertFalse(text("Shall I restart the reindex from shard 4?").exists)
+        XCTAssertTrue(app.buttons["session-chat"].isEnabled)
+        let next = app.buttons["Next"]
+        XCTAssertTrue(next.exists); next.tap()
+        let marked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marked read")).firstMatch
+        XCTAssertTrue(marked.waitForExistence(timeout: 60))
+        XCTAssertEqual(marked.label, "Marked read · w-stale")
+        XCTAssertTrue(app.buttons["Undo"].exists)
+        XCTAssertTrue(next.waitForNonExistence(timeout: 60), "a read notice still offers Next on the detail")
+        XCTAssertTrue(app.staticTexts["session-word"].exists)
+    }
+
+    /// M42: `Last response cut at 64 KB` under a last response hera cut; and one that is not Markdown shows as it was
+    /// sent, its marks with it, where Markdown would have drawn `13:58` bold and without its asterisks.
+    func testACutLastResponseSaysSoAndAPlainOneShowsAsSent() {
+        launch("fleet-words")
+        let error = element("fleet-session-e0000002-1794100000"); reach(error); error.tap()
+        XCTAssertTrue(app.staticTexts["Last response 14:17"].waitForExistence(timeout: 60))
+        let cut = app.staticTexts["Last response cut at 64 KB"]
+        for _ in 0..<4 where !cut.exists { app.swipeTheDetail(up: true) }
+        XCTAssertTrue(cut.exists)
+        app.backOnTheStack()
+        let limited = element("fleet-session-e0000003-1794100000"); reach(limited); limited.tap()
+        XCTAssertTrue(app.staticTexts["Last response 14:16"].waitForExistence(timeout: 60))
+        XCTAssertTrue(text("Usage limit reached at **13:58**; it resets at 16:00.").waitForExistence(timeout: 60))
+        XCTAssertFalse(cut.exists)
+    }
+
+    /// M9 and M42: the detail of a session the fleet does not list says `Session not listed.`, hera's reason as it
+    /// stands, under a bar titled `Positron item`, since nothing has said which the session is (C1.6); it draws no
+    /// word, and its Pane and Chat do nothing. In the fleet of every word the poll's session is no session of the
+    /// fleet's.
+    func testTheDetailOfASessionTheFleetDoesNotListSaysSo() {
+        launchOnTheStream("fleet-words")
+        app.row("qna:2b3b5c56de32").tap()
+        XCTAssertTrue(app.buttons["item-header"].waitForExistence(timeout: 60))
+        app.buttons["item-header"].tap()
+        let line = app.staticTexts["session-line"]
+        XCTAssertTrue(line.waitForExistence(timeout: 60))
+        XCTAssertEqual(line.label, "Session not listed.")
+        XCTAssertTrue(app.navigationBars["Positron item"].exists)
+        XCTAssertFalse(app.staticTexts["session-word"].exists || app.staticTexts["session-title"].exists)
+        XCTAssertFalse(app.buttons["session-chat"].isEnabled || app.buttons["session-pane"].isEnabled)
+    }
+
+    /// M6, M9 and M42, on the steward with no session: its detail is titled by its name and reads `not running`; and
+    /// Read DIGEST.md shows each end of the ask in the Digest section, beside the button: why an ask failed, hera's
+    /// reason as it stands, with the button free again; a digest hera cut, over `DIGEST.md cut at 32 KB`; and
+    /// `No DIGEST.md` for a steward that has none. The fixture's steward serves the three in turn.
+    func testAStewardWithNoSessionShowsEachEndOfAnAskForItsDigest() {
+        launch("fleet-words")
+        let row = element("conductor-quiet-steward"); reach(row); row.tap()
+        XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.navigationBars["quiet-steward"].exists)
+        let status = app.descendants(matching: .any).matching(identifier: "steward-status").firstMatch
+        XCTAssertTrue(status.label.contains("+quiet") && status.label.contains("not running"))
+        let read = app.buttons["steward-read-digest"], failed = app.staticTexts["steward-digest-failed"]
+        let cut = app.staticTexts["DIGEST.md cut at 32 KB"], none = app.staticTexts["No DIGEST.md"]
+        XCTAssertTrue(read.waitForExistence(timeout: 60))
+        XCTAssertFalse(failed.exists || cut.exists || none.exists)
+        read.tap()
+        XCTAssertTrue(failed.waitForExistence(timeout: 60))
+        XCTAssertEqual(failed.label, "hera is restarting.")
+        XCTAssertTrue(read.isEnabled && !app.staticTexts["steward-line"].exists)
+        read.tap()
+        XCTAssertTrue(cut.waitForExistence(timeout: 60))
+        XCTAssertTrue(text("Nothing is open on +quiet.").exists && !failed.exists)
+        read.tap()
+        XCTAssertTrue(none.waitForExistence(timeout: 60))
+        XCTAssertFalse(cut.exists || failed.exists)
+    }
+
+    /// M42: Chat on a steward with no session opens nothing and says why, for 2 s over the button: there is no
+    /// session to chat with.
+    func testChatOnAStewardWithNoSessionSaysWhy() {
+        launch("fleet-words")
+        let row = element("conductor-quiet-steward"); reach(row); row.tap()
+        XCTAssertTrue(app.buttons["steward-chat"].waitForExistence(timeout: 60))
+        app.buttons["steward-chat"].tap()
+        XCTAssertTrue(app.staticTexts["Chat with this session in the pane for now."].waitForExistence(timeout: 60))
+        XCTAssertFalse(app.textFields["composer"].exists)
     }
 
     // MARK: Beyond the brief

@@ -37,6 +37,22 @@ extension XCUIApplication {
         buttons["History"].tap()
     }
 
+    /// Types `key` with `modifiers`, a command that does the same however often it is given, until `shown` shows, at most
+    /// three times. In the iOS 26.4.1 Simulator XCTest now and then types a key without its modifier, the key reaching the
+    /// app bare, with no ⌘ or ⌥ pressed before it; the command is then typed again. The one helper of every class that
+    /// types a command (M40 of the dashboard's whole-branch review).
+    @MainActor
+    func command(
+        _ key: String, _ modifiers: XCUIElement.KeyModifierFlags, until shown: XCUIElement, file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for _ in 0..<3 {
+            typeKey(key, modifierFlags: modifiers)
+            if shown.waitForExistence(timeout: 3) { return }
+        }
+        XCTFail("\(key) with \(modifiers) showed nothing", file: file, line: line)
+    }
+
     /// Back from the screen shown on an iPhone's stack, with its navigation bar's Back, the button iOS 26 identifies
     /// `BackButton`, never by its place in the bar (M50); on an iPad, nothing, since the stream stays beside the screen it
     /// opened, and the screen beside it, in the detail column.

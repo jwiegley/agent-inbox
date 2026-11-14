@@ -24,15 +24,6 @@ final class FleetIPadUITests: XCTestCase {
     }
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     private func sidebar(_ part: String) -> XCUIElement { app.staticTexts.matching(identifier: "sidebar-\(part)").firstMatch }
-    /// Types `key` with `modifiers` until `shown` shows, at most three times: in the iOS 26.4.1 Simulator XCTest now and
-    /// then types a key without its modifier (`KeyMapUITests.command(_:_:until:)`, whose copy this is).
-    private func command(_ key: String, _ modifiers: XCUIElement.KeyModifierFlags, until shown: XCUIElement) {
-        for _ in 0..<3 {
-            app.typeKey(key, modifierFlags: modifiers)
-            if shown.waitForExistence(timeout: 3) { return }
-        }
-        XCTFail("\(key) with \(modifiers) showed nothing")
-    }
     static let andoria = "fleet-session-7f6e5d4c-1794002400", positron = "fleet-session-9b8a7c6d-1794005000"
 
     func testTheSidebarsFleetGroupShowsTheFleetBesideTheDetail() {
@@ -70,29 +61,45 @@ final class FleetIPadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sessions · hera"].waitForExistence(timeout: 60))
     }
 
-    func testCommand3ShowsTheFleetAndTheKeysMoveAndOpen() {
-        command("3", .command, until: element("fleet-header"))
+    /// ⌘3 shows the Fleet, and on its list J and K move the selection, O opens the selected row, and P and C act on the
+    /// selected session (§11). Each key is shown to do its own part: the first J selects the first row, as O alone would
+    /// open it, so the second J is the one that proves J moves, and K then goes back over it (M38 of the dashboard's
+    /// whole-branch review).
+    func testCommand3ShowsTheFleetAndJKOPAndCActOnItsList() {
+        app.command("3", .command, until: element("fleet-header"))
+        let title = app.staticTexts["session-title"]
+        func titled(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+            let shows = expectation(for: NSPredicate(format: "label == %@", name), evaluatedWith: title)
+            XCTAssertEqual(XCTWaiter.wait(for: [shows], timeout: 60), .completed, name, file: file, line: line)
+        }
         // O opens, as Return does (`KeyMap`'s `open`, pinned in `KeyMapTests`): XCTest's Return reaches no app in the
-        // iOS 26.4.1 Simulator (Conventions).
-        app.typeKey("j", modifierFlags: []); app.typeKey("o", modifierFlags: [])
-        // The first row drawn is Needs you's first, ares-pipeline.
-        XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
-        XCTAssertEqual(app.staticTexts["session-title"].label, "ares-pipeline")
-        // The list keeps the keys beside a detail: the next row is Needs you's second, the steward's own session.
-        app.typeKey("j", modifierFlags: []); app.typeKey("o", modifierFlags: [])
-        let title = NSPredicate(format: "label == %@", "conductor-nix-steward")
-        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: title, evaluatedWith: app.staticTexts["session-title"])], timeout: 60), .completed)
-        // C acts on the selected session from the list.
+        // iOS 26.4.1 Simulator (Conventions). Two Js: the first row drawn, Needs you's first, then its second, the
+        // steward's own session.
+        app.typeKey("j", modifierFlags: []); app.typeKey("j", modifierFlags: []); app.typeKey("o", modifierFlags: [])
+        XCTAssertTrue(title.waitForExistence(timeout: 60))
+        titled("conductor-nix-steward")
+        // The list keeps the keys beside a detail: K goes back to Needs you's first, ares-pipeline.
+        app.typeKey("k", modifierFlags: []); app.typeKey("o", modifierFlags: [])
+        titled("ares-pipeline")
+        // P and C act on the selected session from the list. What the list opens takes the detail column in place of
+        // what it showed (`RootView.show`): the pane in place of the detail, then the chat in place of the pane, the
+        // list keeping the keys beside the pane.
+        app.typeKey("p", modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 60))
         app.typeKey("c", modifierFlags: [])
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForNonExistence(timeout: 60))
     }
 
     func testTheInspectorShowsTheSessionsWordAndLastResponse() {
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         let word = element("inspector-word")
-        command("i", [.command, .option], until: app.staticTexts["inspector-status"])
-        XCTAssertTrue(word.waitForExistence(timeout: 60))                       // after the selection has rested 1 s
+        app.command("i", [.command, .option], until: app.staticTexts["inspector-status"])
+        // The word comes once the session's detail has been read; that it waits for the selection to rest 1 s first
+        // is not shown here (the rest is the inspector's own task, `InspectorView.rest(on:)`).
+        XCTAssertTrue(word.waitForExistence(timeout: 60))
         XCTAssertTrue(word.label.contains("Needs you") && word.label.contains("1 waiting on you"))
         XCTAssertTrue(app.staticTexts["Last response 14:08"].waitForExistence(timeout: 60) && app.staticTexts["inspector-status"].exists)
     }

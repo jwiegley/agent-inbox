@@ -58,21 +58,10 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertEqual(result, .completed, "\(element) selected: \(selected)", file: file, line: line)
     }
 
-    /// Types `key` with `modifiers`, a command that does the same however often it is given, until `shown` shows, at most
-    /// three times. In the iOS 26.4.1 Simulator XCTest now and then types a key without its modifier, the key reaching the
-    /// app bare, with no ⌘ or ⌥ pressed before it; the command is then typed again.
-    private func command(_ key: String, _ modifiers: XCUIElement.KeyModifierFlags, until shown: XCUIElement) {
-        for _ in 0..<3 {
-            app.typeKey(key, modifierFlags: modifiers)
-            if shown.waitForExistence(timeout: 3) { return }
-        }
-        XCTFail("\(key) with \(modifiers) showed nothing")
-    }
-
     /// ⌘K opens the palette over where the keys are, and finds `text` in its field.
     private func palette(finding text: String) {
         let field = app.textFields["palette-field"]
-        command("k", .command, until: field)
+        app.command("k", .command, until: field)
         field.typeText(text)
     }
 
@@ -276,6 +265,23 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["session-title"].label, "ledger-semantics")
     }
 
+    /// §11's ⌘K, "any conductor", against a dashboard gateway (M42 of the dashboard's whole-branch review): the palette
+    /// finds a conductor of the fleet's snapshot by its name, under Conductors, apart from the session of the same
+    /// steward under Sessions, and opens its chat once hera holds it.
+    func testThePaletteFindsAConductorOfTheFleetAndOpensItsChat() {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        palette(finding: "nix-st")
+        XCTAssertTrue(app.buttons["palette-conductor-nix-steward"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["palette-session-5e6f7a8b-1794003600"].exists)
+        XCTAssertFalse(app.buttons["palette-conductor-director"].exists)
+        app.buttons["palette-conductor-nix-steward"].tap()
+        XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+    }
+
     /// The key map shows §11's table, and its Done closes it; here the palette's Key map opens it, as `?` does in the brief's
     /// test, since a `?` whose ⇧ XCTest leaves off is `/`, which opens the history's search.
     func testTheKeyMapShowsTheTable() {
@@ -324,9 +330,9 @@ final class KeyMapUITests: XCTestCase {
     /// ⌘2, ⌘3 and ⌘1 show the read history, the conductors and the stream, as the sidebar's entries do.
     func testCommandDigitsShowTheSidebarsEntries() {
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
-        command("2", .command, until: app.staticTexts["Today"])
-        command("3", .command, until: app.staticTexts["director"])
-        command("1", .command, until: app.staticTexts["BLOCKING 7"])
+        app.command("2", .command, until: app.staticTexts["Today"])
+        app.command("3", .command, until: app.staticTexts["director"])
+        app.command("1", .command, until: app.staticTexts["BLOCKING 7"])
     }
 
     /// ⌥⌘I shows the inspector beside the item, and hides it again.
@@ -335,7 +341,7 @@ final class KeyMapUITests: XCTestCase {
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         let status = app.staticTexts["inspector-status"]
-        command("i", [.command, .option], until: status)
+        app.command("i", [.command, .option], until: status)
         // One ⌥⌘I hides it: a second press is never typed, so that an inspector that hid only on a second would fail (M48).
         app.typeKey("i", modifierFlags: [.command, .option])
         XCTAssertTrue(status.waitForNonExistence(timeout: 60))

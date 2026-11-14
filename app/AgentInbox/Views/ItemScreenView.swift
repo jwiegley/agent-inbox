@@ -241,6 +241,7 @@ extension TypeSize {
 
 /// The context from AX3 up, where the pinned panel may fill the screen (§6.2, r2 F10). Its header line opens the session's
 /// detail as the screen's own does (§10.7), which the panel may cover: the sheet closes, and the detail opens over the item.
+/// The sheet's text is found as `context-sheet`, so that its header is told from the one of the screen under it.
 private struct ContextSheet: View {
     let screen: ItemScreen
     let openSession: (@MainActor () -> Void)?
@@ -251,6 +252,8 @@ private struct ContextSheet: View {
             ScrollView {
                 ItemText(screen: screen, openSession: closeAndOpenSession)
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("context-sheet")
             .navigationTitle(Text(verbatim: Lines.context))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

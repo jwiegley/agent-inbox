@@ -17,17 +17,17 @@ final class FleetDetailUITests: XCTestCase {
     }
     /// Opens the item of ares-pipeline, and its session's detail by the item's header. From AX3 up the pinned panel may cover
     /// the item's text, at the largest size all of it, and offers Context (§6.2): the header in reach is then the Context
-    /// sheet's. The sheet's text begins 16 pt under its bar with the header, at least 44 pt tall, so the tap is made there,
-    /// 38 pt under the bar, whichever of the two headers a query would name first.
+    /// sheet's, which is asked for inside the sheet (`context-sheet`), since the screen under it has a header of the
+    /// same name.
     private func openAresDetail() {
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.buttons["item-header"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         if app.buttons["Context"].exists {
             app.buttons["Context"].tap()
-            let bar = app.navigationBars["Context"]
-            XCTAssertTrue(bar.waitForExistence(timeout: 60))
-            bar.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1)).withOffset(CGVector(dx: 40, dy: 38)).tap()
+            let sheet = app.descendants(matching: .any).matching(identifier: "context-sheet").firstMatch
+            XCTAssertTrue(sheet.waitForExistence(timeout: 60))
+            sheet.buttons["item-header"].tap()
         } else {
             app.buttons["item-header"].tap()
         }
@@ -41,6 +41,11 @@ final class FleetDetailUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["session-reason"].label, "1 waiting on you")
         XCTAssertEqual(app.staticTexts["session-title"].label, "ares-pipeline")
         XCTAssertTrue(app.navigationBars["ares-pipeline"].exists)
+        // What the head draws beside them: the host and the age since the session's last activity; and, the listing
+        // being fresh, no `as of`.
+        XCTAssertEqual(app.staticTexts["session-host"].label, "hera")
+        XCTAssertEqual(app.staticTexts["session-age"].label, "11m")
+        XCTAssertFalse(app.staticTexts["session-as-of"].exists || app.staticTexts["session-line"].exists)
         XCTAssertTrue(app.staticTexts["Last response 14:08"].waitForExistence(timeout: 60))
         // The last response is Markdown (Task 8b): its table's cell is a text of its own, not a line of pipes.
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "session-last-response").firstMatch.exists)
@@ -49,12 +54,16 @@ final class FleetDetailUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Open items"].exists && app.buttons["option-1"].exists)
     }
 
-    /// §10.6: its open items with their answer bars; an answer shows the strip with its Undo.
+    /// §10.6: its open items with their answer bars; an answer shows the strip with its Undo. The panel then reads how
+    /// the answer stands and offers no Next: nothing follows a panel on a detail, and a button there would do nothing
+    /// (the ruling on F5 of the dashboard's whole-branch review).
     func testAnOpenItemIsAnsweredFromTheDetail() {
         openAresDetail()
         app.buttons["option-1"].tap()
         XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Undo"].exists && app.staticTexts["session-word"].exists)
+        XCTAssertTrue(app.buttons["option-1"].waitForNonExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["Next"].exists)
     }
 
     /// The detail lies over its item, on the iPhone's stack and in the iPad's detail column alike (§10.7): Back goes back to
@@ -110,8 +119,10 @@ final class FleetDetailUITests: XCTestCase {
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
     }
 
-    /// The text grows with Dynamic Type and the word stays whole (§15).
-    func testAtTheLargestTextTheWordAndReasonStayWhole() throws {
+    /// The text grows with Dynamic Type (§15): at the largest size the detail still opens, by the Context sheet's
+    /// header, reads its word and its reason, and draws the word taller than a line of the default size. A label reads
+    /// whole however its text is drawn, so this shows the growth and not that nothing is cut.
+    func testAtTheLargestTextTheDetailOpensAndItsWordIsDrawnLarger() throws {
         try XCTSkipIf(onTheMac, "Dynamic Type's launch argument is not yet tried on the Mac (README, the Mac's runbook)")
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
@@ -138,22 +149,58 @@ final class FleetDetailUITests: XCTestCase {
         let status = app.descendants(matching: .any).matching(identifier: "steward-status").firstMatch
         XCTAssertTrue(status.label.contains("tick 15 · open 6 · active 2 · last post 19m ago"))
         XCTAssertTrue(status.label.contains("Needs you") && status.label.contains("1 waiting on you") && status.label.contains("+nix-config"))
-        // In the screen's order, top to bottom, so that each swipe only goes on down.
-        for text in ["Purpose", "Open questions", "Members", "nix-1 · hera · claude", "ares-1 · andoria-08 · claude", "Decisions",
-                     "D-7 21:40Z · nix-4 A · by John", "D-6 19:05Z · by steward default"] {
+        // In the screen's order, top to bottom, so that each swipe only goes on down: the purpose's own text under its
+        // heading, and each decision's option under its line.
+        for text in ["Purpose", "Keep nix-config's pins and host rollouts agreed across the fleet (John, in this pane, 20261102T180000Z)",
+                     "Open questions", "Members", "nix-1 · hera · claude", "ares-1 · andoria-08 · claude", "Decisions",
+                     "D-7 21:40Z · nix-4 A · by John", "pin", "D-6 19:05Z · by steward default", "hold the rollout until Monday"] {
             let found = app.staticTexts[text]
             for _ in 0..<4 where !found.exists { app.swipeTheDetail(up: true) }
             XCTAssertTrue(found.exists, text)
         }
     }
 
-    /// §10.5: its open questions with their answer bars inline.
+    /// §10.5: its open questions with their answer bars inline; once answered, its panel offers no Next (F5).
     func testAStewardsOpenQuestionIsAnsweredInItsDetail() {
         openStewardDetail()
         let option = app.buttons["option-A"]
         for _ in 0..<4 where !option.exists { app.swipeTheDetail(up: true) }
         option.tap()
         XCTAssertTrue(app.staticTexts["Answered A · nix-steward"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
+        XCTAssertTrue(option.waitForNonExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["Next"].exists)
+    }
+
+    /// F6 of the dashboard's whole-branch review: a Reply sheet opened on a personal question from a detail stays open
+    /// across a purge, with the letter picked and the condition typed. The app leaves the front, which empties the
+    /// fleet's model and with it everything the detail draws of the fleet; the question's panel stays, by its id, and
+    /// its sheet with it (`InboxApp.sheetClosesAtPurge(on:)` closes a Positron item's alone).
+    func testAStewardsReplySheetKeepsItsLetterAndConditionAcrossAPurge() throws {
+        try XCTSkipIf(onTheMac, "the Mac has no Home button: its purges are the runbook's (README, rows L4 and L21)")
+        openStewardDetail()
+        let reply = app.buttons["Reply (letter, condition)"]
+        for _ in 0..<4 where !reply.isHittable { app.swipeTheDetail(up: true) }
+        reply.tap()
+        let condition = app.textFields["condition"]
+        XCTAssertTrue(condition.waitForExistence(timeout: 60))
+        let letter = app.segmentedControls.buttons["A"]
+        letter.tap()
+        condition.tap(); condition.typeText("only on hera")
+        XCTAssertEqual(condition.value as? String, "only on hera")
+        #if !targetEnvironment(macCatalyst)
+        XCUIDevice.shared.press(.home)
+        #endif
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 60) || app.wait(for: .runningBackgroundSuspended, timeout: 60))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 60))
+        XCTAssertTrue(condition.waitForExistence(timeout: 60), "the sheet closed at the purge")
+        XCTAssertEqual(condition.value as? String, "only on hera")
+        XCTAssertTrue(letter.isSelected, "the letter was lost at the purge")
+        // Under the sheet the detail, emptied at the purge, is read again.
+        XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60), "the detail was not read again")
+        // The sheet still answers: Send takes the letter and the condition to the strip.
+        app.buttons["Send"].tap()
+        XCTAssertTrue(app.staticTexts["Answered A · nix-steward"].waitForExistence(timeout: 60))
     }
 
     /// Ruling 11: the typed Digest stays as built, and DIGEST.md is read only when John asks.
@@ -161,9 +208,11 @@ final class FleetDetailUITests: XCTestCase {
         openStewardDetail()
         let read = app.buttons["steward-read-digest"]
         for _ in 0..<6 where !read.isHittable { app.swipeTheDetail(up: true) }
-        XCTAssertFalse(app.staticTexts["Two workers idle."].exists)
+        // One query for the negative and the positive: a text that only contains the words is found by both.
+        let digest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Two workers idle.'")).firstMatch
+        XCTAssertFalse(digest.exists)
         read.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Two workers idle.'")).firstMatch.waitForExistence(timeout: 60))
+        XCTAssertTrue(digest.waitForExistence(timeout: 60))
         app.buttons["steward-digest"].tap()
         XCTAssertTrue(app.staticTexts["Digest · nix-steward"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
     }
