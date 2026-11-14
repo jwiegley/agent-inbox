@@ -37,6 +37,7 @@ _JOIN = " · "  # C11.11: the options of the body's options line are joined by i
 _QUESTIONS = ("poll", "yesno")  # the kinds with options and a default line
 _GUARDED = ("risky", "protected")  # the levels whose title carries `!` and whose answers ask for the unlock
 _NONCE_STANDS = "0" * 22  # a nonce's 22 characters, for the measure of a body whose nonces are not yet issued
+_GROUP_STANDS = "0" * 16  # a session's group's 16 characters, for the measure of a replacement's line
 
 # C11.5: the reason codes whose text carries a time of its own, and so stands without the ` · {time}`.
 _OWN_TIME = frozenset({"default_applied", "done_for_now", "cleared", "not_applied"})
@@ -107,12 +108,20 @@ def compose_item(item: dict, *, level: str, key: bytes, tz: str, issue: Issue,
     return _notify(title, text, level, tag, group, url, buttons)
 
 
-def compose_replacement(item: dict, text: str, *, key: bytes) -> dict:
+def compose_replacement(item: dict, text: object, *, key: bytes) -> dict:
     """C7.2's replacement for `item`'s notification, with the line `text` (`replacement_text`, or a line C11.5 takes
     as it stands) as its body: the item's tag, group, link and title, the last empty for a Positron item, passive
-    and with no buttons."""
-    tag = item["tag"]
-    return _notify(_title(item), text, "passive", tag, group_of(item["asker"]["session_id"], key), _item_url(tag), [])
+    and with no buttons. The line is held here too (`line_or_not_sent`): whatever a caller gives, the body is one
+    the script takes, `Not sent` where the text could not stand."""
+    return _replacement(item, line_or_not_sent(item, text), group_of(item["asker"]["session_id"], key))
+
+
+def line_or_not_sent(item: dict, text: object) -> str:
+    """`text` where it can be the line of `item`'s replacement as it stands, else `Not sent` (C11.5): the one rule
+    for a replacement's line, which `replacement_text` applies to the lines it makes and the notifier to the three
+    it reads at the attempt, a receipt's text, a delivery's line and a winner's line. Nothing is cut and nothing is
+    guessed: a text that is not to be had, `None` or no string, is `Not sent` as well."""
+    return text if isinstance(text, str) and _stands(item, text) else REPLACEMENTS["not_sent"]
 
 
 def replacement_text(item: dict, code: str, tz: str, **args: object) -> str:
@@ -121,23 +130,20 @@ def replacement_text(item: dict, code: str, tz: str, **args: object) -> str:
     from the reason's `at`, the time left out where the text carries one of its own: the reason codes
     `default_applied`, `done_for_now`, `cleared` and `not_applied`, and a Positron item's `dropped`.
 
-    A line that holds a tab or a line break, or passes the body's 1,500 characters, as one may from a default it
-    quotes, is given in its Positron form (C7.2), which quotes nothing: `vocab.positron_line` for a withdrawn item
-    whose reason is one of the three codes that have one, else `Not sent`. That form's values come from the item
+    A line that holds a tab or a line break, passes the body's 1,500 characters, or makes the webhook body pass its
+    3,000 bytes (`_stands`), as one may from a default it quotes, is given in its Positron form (C7.2), which quotes
+    nothing: `vocab.positron_line` for a withdrawn item whose reason is one of the three codes that have one, else
+    `Not sent` (`line_or_not_sent`). That form's values come from the item
     alone: `{hhmm}` is the default's UTC time as `lifecycle.close` printed it in the reason's own text, read where
     the code's template has it; `{key}` is `item["answer"]["choice"]`; `{time}` is the reason's `at`. Where one of
     them is not to be had the line is `Not sent`, and nothing is guessed."""
     if code != "withdrawn":
-        text = line(REPLACEMENTS[code], tz, **args)
-        return text if _goes_as_it_stands(text) else REPLACEMENTS["not_sent"]
+        return line_or_not_sent(item, line(REPLACEMENTS[code], tz, **args))
     reason = item["reason"]
     text = reason["text"]
     if not (reason["code"] in _OWN_TIME or (item["positron"] and reason["code"] == "dropped")):
         text = line(REPLACEMENTS["withdrawn"], tz, reason=text, time=reason["at"])
-    if _goes_as_it_stands(text):
-        return text
-    form = _positron_form(item, tz)
-    return form if form is not None and _goes_as_it_stands(form) else REPLACEMENTS["not_sent"]
+    return text if _stands(item, text) else line_or_not_sent(item, _positron_form(item, tz))
 
 
 def compose_summary(key: bytes, *, n: int, host: str | None, level: str) -> dict:
@@ -266,10 +272,21 @@ def _answer_title(option: dict) -> str:
     return (bare_starred if starred else bare).format(key=key)
 
 
-def _goes_as_it_stands(text: str) -> bool:
-    """Whether a replacement's line can be its body as it stands (C7.2): one line, with no tab, of 1 to 1,500
-    characters."""
-    return 0 < len(text) <= BODY_MAX and _CONTROL.search(text) is None
+def _replacement(item: dict, text: str, group: str) -> dict:
+    """`item`'s replacement with the line `text` as its body, in `group`: C7.2's notify body, passive, no buttons."""
+    tag = item["tag"]
+    return _notify(_title(item), text, "passive", tag, group, _item_url(tag), [])
+
+
+def _stands(item: dict, text: str) -> bool:
+    """Whether the line `text` can be the body of `item`'s replacement as it stands (C7.2): one line, with no tab, of
+    1 to 1,500 characters, in a webhook body of at most 3,000 bytes, which is C7.2's one measure (`fits`) taken of
+    the replacement itself (M14 of the notifier's whole-branch review): a line within the characters may pass the
+    bytes, as a default quoted in text of two bytes a character or more does, and Home Assistant's push then fails
+    after the gateway has counted the body accepted. The group stands as 16 characters, or as `health` where the
+    item has no session, which is how long the item's own is (`model.group_of`), so the measure needs no tag key."""
+    group = _GROUP_STANDS if item["asker"]["session_id"] is not None else group_of(None, b"")
+    return _CONTROL.search(text) is None and fits(_replacement(item, text, group))
 
 
 def _positron_form(item: dict, tz: str) -> str | None:

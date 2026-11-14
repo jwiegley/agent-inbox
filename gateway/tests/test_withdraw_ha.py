@@ -328,7 +328,8 @@ def test_a_line_whose_text_cannot_be_a_body_says_not_sent(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
     item = notified(ctx)
-    for text in ("Default applied 22:25Z: one\ttwo; your 1 was not applied", "two\nlines", "x" * 1501, None):
+    # the last but one is within the body's characters and past its bytes (M14 of the whole-branch review)
+    for text in ("Default applied 22:25Z: one\ttwo; your 1 was not applied", "two\nlines", "x" * 1501, "é" * 1400, None):
         ha_answer_row(ctx, item, "not_applied", text)
         step()
     with txn(ctx.db):                                                       # a row that names an answer the store lacks
@@ -336,7 +337,7 @@ def test_a_line_whose_text_cannot_be_a_body_says_not_sent(tmp_path):
         ctx.notifier.send_line(item["tag"], "delivery", ctx.clock.now(), answer_id="none-such")
         ctx.notifier.send_line(item["tag"], "resolved", ctx.clock.now(), winner=None)
     step()
-    assert [p["body"] for p in posts[1:]] == ["Not sent"] * 7
+    assert [p["body"] for p in posts[1:]] == ["Not sent"] * 8
 
 
 def test_send_line_takes_c11_5s_codes_and_refuses_what_it_could_never_compose(tmp_path):

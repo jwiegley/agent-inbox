@@ -11,7 +11,8 @@ from agent_inbox.devfleet import hapackage
 from agent_inbox.model import option
 from agent_inbox.notify import compose
 from agent_inbox.notify.compose import (buttons_served, carries_nonce, compose_clear, compose_item,
-                                        compose_replacement, compose_summary, encode, fits, replacement_text)
+                                        compose_replacement, compose_summary, encode, fits, line_or_not_sent,
+                                        replacement_text)
 from tests.helpers import contract_blocks, make_ctx, poll
 
 KEY = bytes(range(32))
@@ -294,6 +295,55 @@ def test_a_line_that_cannot_go_as_it_stands_takes_its_positron_form_or_not_sent(
     assert replacement_text(D1(), "unconfirmed", TZ) == "Unconfirmed: check the pane"
     assert replacement_text(D1(), "changed", TZ) == "Not sent: the question changed"
     assert replacement_text(D1(), "not_sent", TZ) == "Not sent"
+
+# M14 of the notifier's whole-branch review, as ruled: a replacement's line is held to the bytes that keep the call
+# deliverable, C7.2's one measure (`fits`), and not to its 1,500 characters alone. The three texts are the review's
+# probes: a quoted default of 1,470 characters in two-byte, three-byte and four-byte text.
+def unheld(item, text):
+    """`item`'s replacement with `text` as its body whatever it is: what was posted before the line was measured."""
+    return {**compose_replacement(item, "x", key=KEY), "body": text}
+
+
+@pytest.mark.parametrize("char, size", [("é", 3203), ("€", 4673), ("😀", 6143)], ids=["2 bytes", "3 bytes", "4 bytes"])
+def test_a_line_within_the_characters_and_past_the_bytes_takes_its_positron_form_or_not_sent(char, size):
+    at = "2026-11-08T01:00:30.000Z"
+    text = "Default applied: " + char * 1470 + ", 17:00Z"
+    closed = D1(reason={"code": "default_applied", "text": text, "at": at})
+    assert len(text) <= 1500 and len(encode(unheld(closed, text))) == size and not fits(unheld(closed, text))
+    assert replacement_text(closed, "withdrawn", TZ) == "Default applied 17:00Z"   # the form that quotes nothing
+    pane = D1(reason={"code": "answered_in_pane", "text": "Answered in the pane: " + char * 1470, "at": at})
+    assert replacement_text(pane, "withdrawn", TZ) == "Not sent"                    # a code with no Positron form
+    assert replacement_text(D1(), "answered_in_pane", TZ, key=char * 1450) == "Not sent"
+    assert line_or_not_sent(D1(), char * 1470) == "Not sent"
+    made = compose_replacement(closed, text, key=KEY)                              # the composer holds it by itself
+    assert made["body"] == "Not sent" and fits(made) and hapackage.problems(json.loads(encode(made))) == []
+
+
+def test_a_replacements_line_is_measured_in_the_body_it_goes_into():
+    room = lambda item: 3000 - len(encode(unheld(item, "")))                       # the bytes left for the line
+    filled = lambda n: "é" * (n // 2) + "x" * (n % 2)                              # a line of n bytes, under 1,500 characters
+    notice = D1(kind="notice", options=[], asker={**D1()["asker"], "session_id": None})
+    for item in (D1(), notice, D1(asker={**D1()["asker"], "title": "é" * 80}), D1(positron=True)):
+        line = filled(room(item))
+        assert len(line) < 1500 and line_or_not_sent(item, line) == line
+        assert len(encode(compose_replacement(item, line, key=KEY))) == 3000       # 3,000 bytes go, and one more does not
+        assert line_or_not_sent(item, line + "x") == "Not sent"
+        assert compose_replacement(item, line + "x", key=KEY)["body"] == "Not sent"
+    # each part of the body counts: a notice's group is `health`, 10 bytes less than a session's, and its kind's
+    # label 2 more than a poll's; a Positron item's title is empty
+    assert room(notice) == room(D1()) + 10 - 2
+    assert room(D1(positron=True)) == room(D1()) + len("POLL · ares-pipeline · hera".encode())
+
+
+def test_line_or_not_sent_is_the_one_rule_for_a_replacements_line():
+    # M2 of the same review: the rule is the composer's public word, which the notifier's lines share.
+    for text in (None, 7, "", "a\tb", "two\nlines", "a\x7fb", "x" * 1501):
+        assert line_or_not_sent(D1(), text) == "Not sent"
+        assert compose_replacement(D1(), text, key=KEY)["body"] == "Not sent"       # whatever a caller gives it
+    for text in ("x", "x" * 1500, "Recorded ✓ 14:21", "Not sent"):
+        assert line_or_not_sent(D1(), text) == text and compose_replacement(D1(), text, key=KEY)["body"] == text
+    assert not hasattr(compose, "_goes_as_it_stands")
+
 
 def test_the_summary():
     made = compose_summary(KEY, n=12, host="andoria-08", level="active")

@@ -38,7 +38,7 @@ from agent_inbox.health import NOTIFIER_OFF, Notices
 from agent_inbox.logrule import log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import nonces, policy, webhook
-from agent_inbox.notify.compose import (_goes_as_it_stands, compose_clear, compose_item, compose_replacement,
+from agent_inbox.notify.compose import (compose_clear, compose_item, compose_replacement, line_or_not_sent,
                                         replacement_text)
 from agent_inbox.notify.sender import LIMIT, OUTAGE_KEY, Composed, Sender, _utc_day
 from agent_inbox.pairing import roster
@@ -318,8 +318,9 @@ class Notifier:
         The three read at the attempt are taken as they stand (C11.5): `receipt`, the `receipt.text` of the answer
         (`ha`, `args["answer_id"]`) in `answers`; `delivery`, the `delivery.line` of the message of that id in the
         item's chat; and `resolved`, the line of an answer that lost to `args["winner"]` (`Holds.resolved_line`).
-        Each goes through `replacement_text`'s rule for a body: one that is not to be had, is empty, holds a tab or
-        a line break, or passes 1,500 characters is `Not sent`, and nothing is guessed."""
+        Each goes through the composer's one rule for a replacement's line (`compose.line_or_not_sent`): one that is
+        not to be had, is empty, holds a tab or a line break, passes 1,500 characters, or makes the webhook body
+        pass its 3,000 bytes is `Not sent`, and nothing is guessed."""
         code, args = line["code"], line["args"]
         if code in REPLACEMENTS:
             if code == "withdrawn" and not (policy.closed(item) and item["reason"]):
@@ -334,7 +335,7 @@ class Notifier:
                                        "AND message_id = ?", (item["id"], args.get("answer_id"))).fetchone())
         else:
             text = self.ctx.holds.resolved_line(args.get("winner"), item["id"])
-        return text if isinstance(text, str) and _goes_as_it_stands(text) else REPLACEMENTS["not_sent"]
+        return line_or_not_sent(item, text)
 
 
 def _text_of(row: sqlite3.Row | None) -> object:
