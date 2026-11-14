@@ -63,8 +63,9 @@ def test_run_json_parses_times_out_and_hides_text():
 # test there (the kill on a timeout, what the log holds, a failed call, the precedence between listings, the loop).
 import collections, hashlib, logging, os, signal, time, types
 from agent_inbox.readers import catalog as catalog_module, run as run_module
-from agent_inbox.readers.catalog import (BACKGROUND_KEYS, BACKGROUND_KINDS, COUNT_MOST, ELAPSED, ELAPSED_MOST, KEEP,
-                                         TASK_MOST, Background, HostState, Session, parse_background, present)
+from agent_inbox.readers.catalog import (BACKGROUND_KEYS, BACKGROUND_KINDS, COUNT_MOST, DETAIL_KEPT, ELAPSED,
+                                         ELAPSED_MOST, KEEP, TASK_MOST, Background, HostState, Session,
+                                         parse_background, present)
 from agent_inbox.sanitize import sanitize
 
 T0 = 1794090000.0
@@ -549,6 +550,16 @@ def test_keep_and_the_session_fields_are_the_ones_the_contract_names():
         "viewer_activity", "parent_session_id", "background", "archived", "exit_code"]
     with pytest.raises(dataclasses.FrozenInstanceError):
         parse_session(ROWS[0], "hera", None).status = "stopped"
+
+
+# R2 of the dashboard's residual round: a row's doing line is made at each serve, on the event loop, by two sanitizer
+# passes over its `substate_detail`, so the catalog keeps no more of one than DETAIL_KEPT characters.
+@pytest.mark.parametrize("length", [0, 1, 3_999, 4_000, 4_001, 1_000_000])
+def test_a_substate_detail_is_kept_to_its_first_4000_characters_cut_as_agent_deck_gave_it(length):
+    detail = ("bash \x1b[1mmake\x1b[0m\n\ttoken=x " * (length // 24 + 1))[:length]   # nothing of it sanitized or joined
+    session = parse_session({**ROWS[0], "substate_detail": detail}, "hera", None)
+    assert DETAIL_KEPT == 4_000 and session.substate_detail == detail[:4_000]
+    assert len(session.substate_detail) == min(length, 4_000)
 
 
 def test_a_field_of_the_wrong_type_reads_as_no_value():

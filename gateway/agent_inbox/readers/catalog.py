@@ -36,6 +36,10 @@ KEEP: tuple[str, ...] = ("id", "title", "tool", "status", "substate", "substate_
 # The fields kept as text or None: the others each have a form of their own.
 _TEXT = tuple(name for name in KEEP if name not in ("id", "last_activity_at", "viewers", "background_work", "archived",
                                                     "exit_code"))
+# The most characters kept of a row's `substate_detail`, cut as agent-deck gave it, before anything else is done to
+# it: a doing line is made of it at each serve, on the event loop, and the sanitizer's cost grows with its length (R2
+# of the dashboard's residual round). What is served of one is far shorter (`shape.fleet.DETAIL_MOST`).
+DETAIL_KEPT = 4_000
 # What is read of a row's `background_work` (SEC-11), the kinds agent-deck defines (`internal/tmux/background_work.go`),
 # the most characters kept of a task (CC-24), and the form of an elapsed time (`6m12s`, `1h 2m`).
 BACKGROUND_KEYS = ("kind", "count", "task", "step", "steps", "elapsed", "source")
@@ -71,7 +75,7 @@ class Session:
     tool: str | None
     status: str | None
     substate: str | None
-    substate_detail: str | None
+    substate_detail: str | None  # its first DETAIL_KEPT characters
     group: str | None
     conductor_name: str | None
     claude_session_id: str | None
@@ -154,8 +158,8 @@ def _viewer_activity(viewers: object) -> tuple[float, ...]:
 def parse_session(row: dict, host: str, remote: str | None) -> Session:
     """One row of `list --json`, or of a remote's envelope, kept to the fields of KEEP. A field of another type than
     the one it should be reads as no value: `archived` is true only for JSON's `true`, and an `exit_code` is an
-    integer. A row that is no object, or whose id is not C0.5's session id, is a ValueError: it could not name an
-    item."""
+    integer. Of a `substate_detail` its first DETAIL_KEPT characters are kept, as they stand. A row that is no object,
+    or whose id is not C0.5's session id, is a ValueError: it could not name an item."""
     if not isinstance(row, dict):
         raise ValueError("a session row is a JSON object")
     kept = {name: row.get(name) for name in KEEP}  # the only reads of a row
@@ -163,6 +167,8 @@ def parse_session(row: dict, host: str, remote: str | None) -> Session:
     if not (isinstance(session_id, str) and SESSION_ID.fullmatch(session_id)):
         raise ValueError("a session row's id has the shape of C0.5's session id")
     exit_code = kept["exit_code"]
+    if isinstance(kept["substate_detail"], str):
+        kept["substate_detail"] = kept["substate_detail"][:DETAIL_KEPT]
     return Session(id=session_id, host=host, remote=remote, last_activity_at=parse_time(kept["last_activity_at"]),
                    viewer_activity=_viewer_activity(kept["viewers"]),
                    background=parse_background(kept["background_work"]), archived=kept["archived"] is True,
