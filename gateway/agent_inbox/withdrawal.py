@@ -536,12 +536,14 @@ class Withdrawal:
         read cleanly, its host's listing with it, so that a session that fails again with another text keeps its page
         (`Running again`; the coordinator's ruling on Task 26), and a stale steward page that the pass no longer lists,
         its check of the stewards clean (`STATUS fresh again`); and a held key's page once a new pass that read its
-        location cleanly carries its hold no more: none of the pass's `recovery_holds` is the page's hold
-        (`PassResult.holds`), whether or not `held_keys` lists the page, so that it stands through the passes that
-        carry the hold without paging it, and a `recovery_holds` out of its form, which says nothing of any hold,
-        clears none (`Hold ended`; C8.10). And a missed menu leaves as gone once another open item asks its session's
-        question (`asked_sessions`: a notice of the session's asks none, nor does an item that cannot be read), or
-        once a current listing of its host shows the session out of its menu, or not at all (`_menu_left`)."""
+        location cleanly carries its hold no more: the pass does not list the page, and none of its `recovery_holds`
+        is the page's hold (`PassResult.holds`), so that the page stands through the passes that carry the hold
+        without paging it, and through one that pages it under a key that no `recovery_holds` entry derives, the
+        scanner's own listing being the evidence that the hold stands; a `recovery_holds` out of its form, which says
+        nothing of any hold, clears none (`Hold ended`; C8.10). And a missed menu leaves as gone once another open
+        item asks its session's question (`asked_sessions`: a notice of the session's asks none, nor does an item
+        that cannot be read), or once a current listing of its host shows the session out of its menu, or not at all
+        (`_menu_left`)."""
         state = snap.state
         p = None if state is None else state.pass_result
         new = snap.state_changed and p is not None
@@ -569,7 +571,7 @@ class Withdrawal:
                       and location_clean(served, item["native"]["location"])
                       and _STEWARD_CHECK not in served.failed_locations):
                     variant = 2
-                elif (kind == "held" and new and served.holds is not None
+                elif (kind == "held" and new and item["id"] not in listed and served.holds is not None
                       and item["native"]["dedupe_key"] not in served.holds
                       and location_clean(served, item["native"]["location"])):
                     variant = 3
@@ -706,9 +708,9 @@ class Withdrawal:
     def _held_open(self, item: dict, snap: Snapshot) -> bool | None:
         """Whether the source of a marked-read item still holds its question open, or None while it cannot tell: a
         card's row still `pending` or `publishing`; a steward question that its steward's files close nothing of, its
-        ledger read; a page that the latest pass still lists, and a held key's page whose hold the latest pass's
-        `recovery_holds` still carries, listed or not, None while that pass's `recovery_holds` is out of its form
-        (C8.10); a missed menu whose session a current listing shows in its menu; and a declared question's `ask:`
+        ledger read; a page that the latest pass still lists, and a held key's page that it does not list whose hold
+        its `recovery_holds` still carries, None while that pass's `recovery_holds` is out of its form (C8.10); a
+        missed menu whose session a current listing shows in its menu; and a declared question's `ask:`
         item while its declaration stands, no read having shown its session moved on (rule 5 has judged it in this
         tick already), and hera's listing holds the session, not `stopped`, None while hera's last listing failed
         (C8.12). A row the read lacks has left the router's window, and holds nothing open. Nothing else returns."""
@@ -729,9 +731,10 @@ class Withdrawal:
             p = None if snap.state is None else snap.state.pass_result
             if p is None:
                 return None
-            if _page_kind(item) == "held":  # by its hold, which a pass carries through those that do not page it
+            listed = item["id"] in {page.item_id for page in p.pages}
+            if _page_kind(item) == "held" and not listed:  # by its hold, carried through the passes that do not page it
                 return None if p.holds is None else item["native"]["dedupe_key"] in p.holds
-            return item["id"] in {page.item_id for page in p.pages}
+            return listed
         if kind == "menu":
             host = snap.hosts.get(item["asker"]["host"])
             return None if host is None or not host.reachable else item["asker"]["session_id"] in self._first_menu_at

@@ -164,15 +164,31 @@ def test_a_changed_reason_ends_the_hold_of_the_old_page(tmp_path):
     tick_pass(engine, held_pass(held_keys=(), recovery_holds=other, timestamp=stamp(1), completed_at=stamp(1, 30)))
     assert get_item(ctx.db, old)["state"] == "cleared"
 
+def test_a_held_page_that_the_pass_lists_stands_though_no_recovery_hold_derives_its_key(tmp_path):
+    # the scanner's tail reworded in `held_keys` alone: the formula of C8.10 no longer gives the page's key (M12)
+    drifted = {**HOLD, "detail": REASON + "; answer or recover it in the pane."}
+    assert parse_pass(held_pass(held_keys=(drifted,)), TZ).pages[0].key not in parse_pass(held_pass(held_keys=(drifted,)), TZ).holds
+    ctx, engine = ticked(tmp_path, held_pass(held_keys=(drifted,)))
+    item_id = only_page(ctx)
+    assert get_item(ctx.db, item_id)["state"] == "open"    # listed by the pass that would have cleared it: it stands
+    tick_pass(engine, held_pass(held_keys=(drifted,), timestamp=stamp(1), completed_at=stamp(1, 30)))
+    assert get_item(ctx.db, item_id)["state"] == "open" and page_ids(ctx) == [item_id]
+    tick_pass(engine, held_pass(held_keys=(), timestamp=stamp(2), completed_at=stamp(2, 30)))   # listed no more, no hold its own
+    item = get_item(ctx.db, item_id)
+    assert (item["state"], item["reason"]["code"]) == ("cleared", "cleared") and item["reason"]["text"].startswith("Hold ended ")
+
 def test_a_marked_read_held_page_returns_only_while_its_hold_stands(tmp_path):
     # Rule 8's `_held_open`. A notice schedules no return (`lifecycle.mark_read`), so one is forced, as
     # tests/test_engine_withdraw.py's `marked` forces one: True while the latest pass's holds carry the page's key,
-    # False once they do not, None, the return left waiting, while `recovery_holds` is out of its form.
-    for case, holds, state in (("stands", HOLDS, "open"), ("ended", {}, "marked_read"), ("unreadable", [], "marked_read")):
+    # False once they do not, None, the return left waiting, while `recovery_holds` is out of its form. A page that the
+    # pass lists is held open by that alone, whatever its `recovery_holds` say, as rule 6 reads it (M12).
+    for case, holds, state in (("stands", HOLDS, "open"), ("ended", {}, "marked_read"), ("unreadable", [], "marked_read"),
+                               ("listed", {}, "open"), ("listed_unreadable", [], "open")):
         ctx, engine = ticked(tmp_path / case, held_pass())
         item = get_item(ctx.db, only_page(ctx))
         read, _ = mark_read(item, T0 + 6, TZ, noise=False)
         put_item(ctx.db, read, T0 + 6, ctx.tag_key); set_return_at(ctx.db, item["id"], T0 + 7)
-        tick_pass(engine, held_pass(held_keys=(), recovery_holds=holds, timestamp=stamp(1), completed_at=stamp(1, 30)))
+        tick_pass(engine, held_pass(held_keys=(HOLD,) if case.startswith("listed") else (), recovery_holds=holds,
+                                    timestamp=stamp(1), completed_at=stamp(1, 30)))
         assert get_item(ctx.db, item["id"])["state"] == state, case
         assert due_returns(ctx.db, T0 + 99) == ([item["id"]] if case == "unreadable" else []), case
