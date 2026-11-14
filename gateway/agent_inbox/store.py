@@ -22,10 +22,10 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "8"
+SCHEMA_VERSION = "9"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
-# Version 8. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 9. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
@@ -50,7 +50,13 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # `steward_lines`, the decision-89 signal's (C8.11; `agent_inbox.stewardlines`): one row for each line of a steward's
 # question that counts, by the steward, the q-id and the SHA-256 of the line, with when the gateway first read it, the
 # dedupe keys of its pages as a JSON list of at most 8, and whether it was judged missed. It holds no text, and
-# nothing prunes it: the report's days go back as far as John asks.
+# nothing prunes it: the report's days go back as far as John asks. Version 9 adds `declarations`, one row for each
+# declared question's record that the gateway has judged (C8.12; `agent_inbox.declared`), by the record's id: the
+# session it was bound to, the record's `at`, its `verdict`, `item`, `card`, `chat` or `dropped`, the `reason` of a
+# drop, the item it made or decorated, when it was judged, and for an accepted one the `record` itself as JSON, null
+# for a dropped one, whose row holds no text; then the columns that the later parts of that module fill for an
+# accepted one, null until then, `response`, `router_id`, `prior`, `winner` and `ended_at`, and `capped`, 0 unless
+# C8.12's cap took the declaration's time-sensitivity.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -107,6 +113,9 @@ CREATE TABLE ha_arrivals (item_id TEXT PRIMARY KEY, seen_at REAL NOT NULL, state
   held INTEGER NOT NULL, still_open INTEGER NOT NULL, closed_at REAL);
 CREATE TABLE steward_lines (steward TEXT NOT NULL, q TEXT NOT NULL, line_sha256 TEXT NOT NULL,
   first_read REAL NOT NULL, keys TEXT NOT NULL, missed INTEGER NOT NULL, PRIMARY KEY (steward, q, line_sha256));
+CREATE TABLE declarations (id TEXT PRIMARY KEY, session_id TEXT, at REAL NOT NULL, verdict TEXT NOT NULL,
+  reason TEXT, item_id TEXT, judged_at REAL NOT NULL, record TEXT, response TEXT, router_id TEXT,
+  capped INTEGER NOT NULL DEFAULT 0, prior TEXT, winner TEXT, ended_at REAL);
 """
 
 # What version 2 adds to a version 1 store: the rekey's two columns of `pair_codes`, as SCHEMA declares them. Task 10d
@@ -135,6 +144,8 @@ _ADDED_IN_7 = tuple(statement.strip() for statement in SCHEMA.split(";")
                     if statement.strip() and statement.split()[2] in _MADE_IN_7)
 # What version 8 adds to a version 7 store: the steward lines' table, as SCHEMA declares it (`_migrate_from_7`).
 _ADDED_IN_8 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE TABLE steward_lines" in statement)
+# What version 9 adds to a version 8 store: the declarations' table, as SCHEMA declares it (`_migrate_from_8`).
+_ADDED_IN_9 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE TABLE declarations" in statement)
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -151,6 +162,7 @@ DAY = 86400.0
 EVENTS_KEPT_S = 30 * DAY  # C2.5
 CLOSED_ITEMS_KEPT_S = 30 * DAY  # design §12.9: 30 days for item content
 AUDIT_KEPT_S = 365 * DAY  # design §12.9: one year for the audit
+DECLARATIONS_KEPT_S = 30 * DAY  # C8.12: a declaration's row is pruned 30 days after its verdict
 NONCES_KEPT_S = 600.0  # C4.3: the nonce cache keeps entries 10 minutes
 HA_NONCES_KEPT_S = 30 * DAY  # C7.5: a notification's nonce keeps its row 30 days after it expires
 
@@ -231,8 +243,9 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
     version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
     4 store to version 5 (`_migrate_from_4`), a version 5 store to version 6 (`_migrate_from_5`), a version 6 store
-    to version 7 (`_migrate_from_6`) and a version 7 store to version 8 (`_migrate_from_7`), one step after another, in
-    the transaction that reads its version; a store of any other version is refused with a RuntimeError.
+    to version 7 (`_migrate_from_6`), a version 7 store to version 8 (`_migrate_from_7`) and a version 8 store to
+    version 9 (`_migrate_from_8`), one step after another, in the transaction that reads its version; a store of any
+    other version is refused with a RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
@@ -279,6 +292,8 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
                 _migrate_from_6(db)
             if meta_get(db, "schema_version") == "7":
                 _migrate_from_7(db)
+            if meta_get(db, "schema_version") == "8":
+                _migrate_from_8(db)
         if env is not None and kept is None:
             meta_set(db, "env", env)
     if env is not None and kept not in (None, env):
@@ -376,6 +391,16 @@ def _migrate_from_7(db: sqlite3.Connection) -> None:
     for statement in _ADDED_IN_8:
         db.execute(statement)
     meta_set(db, "schema_version", "8")
+
+
+def _migrate_from_8(db: sqlite3.Connection) -> None:
+    """Bring a version 8 store to version 9, inside the caller's transaction: make the declarations' table of
+    `_ADDED_IN_9`, as SCHEMA declares it, then record version 9. The table begins empty: no record was judged before
+    the gateway read the spool (C8.12), so that a store of version 8 has none to carry over. Its other rows are kept
+    as they were."""
+    for statement in _ADDED_IN_9:
+        db.execute(statement)
+    meta_set(db, "schema_version", "9")
 
 
 def _kind_in_version_2(item: dict) -> str | None:
@@ -751,7 +776,10 @@ def prune(db: sqlite3.Connection, now: float) -> int:
     not cut (`_prune_audit`). Nonces go 600 s after they were seen. Of the notifier's rows (C7.5), the hash of a
     notification's nonce goes 30 days after the nonce expired, whatever became of its item, so that a late tap is
     `nonce_expired` or `nonce_used` for a month and `nonce_invalid` after; and a `notifications` row and an
-    `ha_arrivals` row go once the store no longer holds their item, the summary's row, which names none, staying."""
+    `ha_arrivals` row go once the store no longer holds their item, the summary's row, which names none, staying. A
+    declaration's row (C8.12) goes 30 days after its verdict, `judged_at`: a dropped one then, and an accepted one
+    only once the item that it made or decorated is no longer open (`open_items`' reading), so that the record which
+    the shaper applies to an open item, and the id that keeps its file from being read again, last as long as it."""
     with txn(db):
         deleted = db.execute("DELETE FROM items WHERE stream IS NULL AND closed_at < ? "
                              "AND state NOT IN (SELECT value FROM json_each(?))",
@@ -777,6 +805,10 @@ def prune(db: sqlite3.Connection, now: float) -> int:
         db.execute("DELETE FROM ha_nonces WHERE expires_at + ? < ?", (HA_NONCES_KEPT_S, now))
         db.execute("DELETE FROM notifications WHERE item_id IS NOT NULL AND item_id NOT IN (SELECT id FROM items)")
         db.execute("DELETE FROM ha_arrivals WHERE item_id NOT IN (SELECT id FROM items)")
+        db.execute("DELETE FROM declarations WHERE judged_at < ? AND (verdict = 'dropped' OR item_id IS NULL "
+                   "OR item_id NOT IN (SELECT id FROM items WHERE stream IS NOT NULL "
+                   "OR state IN (SELECT value FROM json_each(?))))",
+                   (now - DECLARATIONS_KEPT_S, json.dumps(IN_FLIGHT_STATES)))
     return deleted
 
 

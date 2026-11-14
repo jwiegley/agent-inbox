@@ -21,6 +21,8 @@ import time
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import closing
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -256,11 +258,12 @@ def before_native_kind(item: dict) -> dict:
 def version_2_store(path: Path, items: list[dict], now: float) -> Path:
     """A store at `path` as its schema's version 2 left it, holding `items` as the gateway wrote them then: the schema
     without the holds' two indexes that version 3 adds, the audit's that version 5 adds (Task 40c), the notifier's
-    four tables, with the nonces' two indexes, that version 7 adds (phase 2C) and the steward lines' table that
-    version 8 adds (phase 2D), and each item, and the event that announced it, without `native.kind`
-    (`before_native_kind`), stored at `now` under `make_ctx`'s tag key. Closed before it returns."""
+    four tables, with the nonces' two indexes, that version 7 adds (phase 2C), the steward lines' table that
+    version 8 adds and the declarations' that version 9 adds (phase 2D), and each item, and the event that announced
+    it, without `native.kind` (`before_native_kind`), stored at `now` under `make_ctx`'s tag key. Closed before it
+    returns."""
     later = ("CREATE INDEX holds_", "CREATE INDEX audit_op", "CREATE TABLE ha_", "CREATE INDEX ha_",
-             "CREATE TABLE notifications", "CREATE TABLE steward_lines")
+             "CREATE TABLE notifications", "CREATE TABLE steward_lines", "CREATE TABLE declarations")
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         db.row_factory = sqlite3.Row
         for statement in SCHEMA.split(";"):
@@ -1110,3 +1113,29 @@ def record_file(steward_dir: Path, record: dict, *, age_s: float = 0, now: float
     path.write_text(json.dumps(record), encoding="utf-8")
     os.utime(path, (now - age_s, now - age_s))
     return path
+
+
+# Phase 2D's declared questions (C8.12): `tools/inbox-declare` in this checkout, which only the development fleet and
+# the tests load, by its path, the name having a hyphen and no `.py` (as tools/tests/declare_fakes.py loads it).
+INBOX_DECLARE = Path(__file__).resolve().parents[2] / "tools" / "inbox-declare"
+
+
+@functools.cache
+def _inbox_declare():
+    """The tool as a module, loaded once: loading it runs nothing."""
+    loader = SourceFileLoader("inbox_declare", str(INBOX_DECLARE))
+    module = module_from_spec(spec_from_loader("inbox_declare", loader))
+    loader.exec_module(module)
+    return module
+
+
+def declare(spool: Path, argv: list[str], *, tmux_session: str = "agentdeck_ares-pipeline_0a1b2c3d",
+            now: float = CTX_NOW) -> dict:
+    """A declaration made by the tool's own code and written into `spool` as the tool writes one (C8.12): the record
+    that `build_record(argv, tmux_session, now)` makes, with a new id, which `write_record` leaves as `<id>.json`
+    there, making the spool when it is missing. `tmux_session` is ARES's in the fixture catalog, and `now` the
+    record's `at`. The record is returned. A malformed record is written by its test as bytes, never by this."""
+    tool = _inbox_declare()
+    record = tool.build_record(argv, tmux_session, now)
+    tool.write_record(record, spool)
+    return record

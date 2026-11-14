@@ -863,11 +863,11 @@ def test_a_history_read_waits_out_a_lock_held_on_the_store_as_the_stores_own_con
 
 def test_the_stores_read_only_opener_makes_no_store_and_writes_nothing(tmp_path):
     ctx = make_ctx(tmp_path)
-    with closing(open_ro(ctx.cfg.store_path)) as db:  # version 8 (amended for phase 2D)
+    with closing(open_ro(ctx.cfg.store_path)) as db:  # version 9 (amended for phase 2D)
         # amended for work/mac: version 6 adds roster_guard
         # amended for phase 2C: version 7 adds the notifier's tables
-        # amended for phase 2D: version 8 adds steward_lines
-        assert db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()["value"] == "8"
+        # amended for phase 2D: version 8 adds steward_lines, and version 9 declarations
+        assert db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()["value"] == "9"
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             db.execute("DELETE FROM items")
     with pytest.raises(sqlite3.OperationalError):
