@@ -14,7 +14,7 @@ from agent_inbox.devfleet import fake_cli, fleet, talkback
 from agent_inbox.devfleet.fixture_steward import respond
 from agent_inbox.devfleet.talkback import (LIVE, SCRIPTED, append, assistant_record, last_uuid, live_substate,
                                            read_live, scripted_reply, user_record, write_live)
-from agent_inbox.readers.stewards import StewardReader, parse_receipt, parse_status
+from agent_inbox.readers.stewards import StewardReader, parse_receipt, parse_status, stale
 from agent_inbox.sources import VERSION
 
 S = "4f1c2d3e-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
@@ -103,6 +103,26 @@ def test_the_fixture_steward_applies_once_and_writes_its_decision(tmp_path):
     assert steward.ledger.questions == ()
     assert [(item.slug, item.state) for item in steward.ledger.items] == [("dev-pin", "active")]
     assert (steward.status.waiting_john, steward.status.tick, steward.status.stamp) == (0, 15, NOW)
+
+
+def test_the_fixture_stewards_status_is_stamped_at_the_writing_and_at_dev_1s_answer_and_reads_stale_30_min_after_each(
+        tmp_path):
+    # M10 of the dashboard's whole-branch review, as the README's step 6 says it: nothing ticks dev-steward's STATUS,
+    # whose tick is 15 minutes, so it is stale (C3.7: more than two ticks old) 30 minutes after the fleet is written,
+    # while dev-1 still waits on John, and again 30 minutes after dev-1's answer restamps it with nothing waiting
+    d = steward_files(tmp_path); status = lambda: StewardReader(tmp_path).scan()["dev-steward"].status
+    written = status()
+    assert (written.stamp, written.tick, written.waiting_john) == (NOW, 15, 1)
+    assert not stale(written, NOW + 1800) and stale(written, NOW + 1801)
+    for said in ("digest", "dev-1 more", "anything else"):                       # no other message stamps it
+        respond(d, said, NOW + 600)
+    assert status() == written
+    assert respond(d, "dev-1 B", NOW + 3000) == "applied dev-1 B at 23:10Z"
+    answered_at = status()
+    assert (answered_at.stamp, answered_at.tick, answered_at.waiting_john) == (NOW + 3000, 15, 0)
+    assert not stale(answered_at, NOW + 3000 + 1800) and stale(answered_at, NOW + 3000 + 1801)
+    respond(d, "dev-1 A", NOW + 4000); respond(d, "digest", NOW + 4000)          # closed: nothing applied, no stamp
+    assert status() == answered_at
 
 
 def test_live_state_merges_into_list_show_and_output(tmp_path, capsys, monkeypatch):
@@ -283,7 +303,8 @@ def test_the_same_words_said_again_are_a_new_version_and_are_not_answered_unchan
     again = output("--if-version", first["content_version"])
     assert (again["content"], again["timestamp"]) == ("Noted.", "2026-11-07T22:20:11.134Z")  # the whole answer
     assert again["content_version"] != first["content_version"] and again == output()
-    assert output("--if-version", again["content_version"]) == {**unchanged, "content_version": again["content_version"]}
+    assert output("--if-version", again["content_version"]) == {**unchanged,
+                                                                "content_version": again["content_version"]}
     assert again["content_version"] == fake_cli.content_version("Noted.", "2026-11-07T22:20:11.134Z")
     # the version is one word of sixteen hexadecimal digits, a form the gateway keeps and sends back (`sources.VERSION`)
     assert VERSION.fullmatch(again["content_version"]) and len(again["content_version"]) == 16

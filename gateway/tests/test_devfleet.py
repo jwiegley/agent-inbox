@@ -2397,3 +2397,32 @@ def test_c4_6_says_what_the_fleet_writes_what_its_stand_in_answers_and_what_set_
     assert (code, err, out.count("\n")) == (0, "", 1) and json.loads(out) == fleet_doc(cfg)["sessions"][5]
     assert "substate" not in json.loads(out) and "substate_detail" not in json.loads(out)
     assert not {"status", "substate"} & set(talkback.read_live(cfg.state_dir, IDLE_ID))
+
+
+@needs_tmux
+def test_down_touches_no_file_and_the_next_up_writes_the_fleet_again_and_keeps_the_directors_directory(tmp_path):
+    # M11 of the dashboard's whole-branch review, as the README's step 8 says it
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
+    try:
+        fleet.up(cfg)
+        state = data_dir(cfg) / "state.json"
+        state.write_text(json.dumps({**json.loads(state.read_text()), "kept": 1}))
+        fleet.set_session(cfg, "dev-idle", {"status": "running", "substate": "running"})
+        talkback.write_live(cfg.state_dir, IDLE_ID, response="said since")
+        steward = stewards_dir(cfg) / "dev-steward"
+        assert respond(steward, "dev-1 A", time.time()).startswith("applied dev-1 A")
+        files = lambda: {path: path.read_bytes() for path in sorted((tmp_path / "fleet").rglob("*")) if path.is_file()}
+        kept = files(); director = sorted(path.name for path in data_dir(cfg).iterdir())
+        fleet.down(cfg)
+        assert files() == kept and fleet.status(cfg)["sessions"] == 0            # the server killed, and nothing else
+        assert fleet.up(cfg)["sessions"] == 5
+        # the fleet's files written again: the set, what was said since and the steward's D-3 are gone
+        assert listed(tmp_path, "dev-idle") == fleet._listed_row(fleet.LISTED[0], listed(tmp_path, "dev-idle")["last_activity_at"])
+        assert talkback.read_live(cfg.state_dir, IDLE_ID) == {}
+        assert "D-3" not in (steward / "DECISIONS.md").read_text() and "waiting-john=1" in (steward / "STATUS").read_text()
+        # the director's directory kept: its stores, and what else state.json held, the fleet's two sections seeded anew
+        assert sorted(path.name for path in data_dir(cfg).iterdir()) == director
+        assert json.loads(state.read_text())["kept"] == 1
+    finally:
+        fleet.down(cfg)
