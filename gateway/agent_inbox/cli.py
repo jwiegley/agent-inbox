@@ -873,6 +873,35 @@ def dev_fleet_reset(args: argparse.Namespace, cfg: Config) -> int:
     return _dev_fleet(reset)
 
 
+@command("dev-fleet declare", "declare a question for a fixture session, as tools/inbox-declare would from its pane, "
+         "and have the session ask it",
+         (("title",), {"help": "the fixture session, as dev-prose"}),
+         (("--menu",), {"action": "store_true",
+                        "help": "write the record alone, for the menu that dev-fleet menu then opens; before the "
+                                "title, or first after it"}),
+         (("words",), {"nargs": argparse.REMAINDER, "metavar": "ARGUMENT",
+                       "help": "inbox-declare's own arguments, as they stand: --ask TEXT, then --option "
+                               "'LETTER|LABEL[|CONSEQUENCE]' (none, or 2 to 4), --recommended LETTER, --blocking, "
+                               "--deadline N(m|h), --default LETTER, --protected, --risky, --time-sensitive"}))
+def dev_fleet_declare(args: argparse.Namespace, cfg: Config) -> int:
+    """Declare a question for the fixture session `title` (`devfleet.fleet.declare`; C4.6, C8.12): a record made by
+    the tool's own functions from the rest of the line, written into the development gateway's spool, and then the
+    session's response that asks it; with `--menu`, the record alone. The rest of the line is the tool's, as it
+    stands. `--menu` is the fleet's own flag, taken before the title, where argparse reads it, or as the first word
+    after it, which argparse leaves with the rest; anywhere later it goes to the tool, which knows no such flag.
+    Print the record's id and return 0, or say why not on stderr, the tool's own refusals among the reasons, and
+    return 1."""
+    words = list(args.words)
+    menu = args.menu or words[:1] == ["--menu"]
+    if words[:1] == ["--menu"]:
+        words = words[1:]
+
+    def declare() -> int:
+        print(fleet.declare(cfg, args.title, words, menu=menu))
+        return 0
+    return _dev_fleet(declare)
+
+
 @command("dev-fleet set", "change the fixture fleet while the app watches: a session's row, the remote's reach, or "
          "hera's mail pause",
          (("words",), {"nargs": "*", "metavar": "WORD",

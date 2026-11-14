@@ -9,8 +9,12 @@ passes it:
 - `session show --json <id>`: one of hera's sessions' rows, merged so;
 - `session output --json [--if-version <v>] <id>`: its last response, its live `response` over fleet.json's: `content`,
   `timestamp`, when it was said, the live response's `response_at`, else the time that fleet.json's `outputs` gives
-  it, and `content_version`, which names the words with that time (`content_version`); or only `{"unchanged": true}`
-  with the version when `<v>` is the version it has; `--if-version` never comes with `--pane`;
+  it, and `content_version`, which names the session's transcript, not the response (C8.12): the size and the
+  modification time of the file at the row's `transcript_path`, as agent-deck's does (`content_version`), so that
+  it moves with any record appended, a response or not, and with nothing else; or only `{"unchanged": true}` with
+  the version when `<v>` is the version it has. A session with no transcript, as every session has that the fleet
+  only lists, on hera and on its remote, and one whose file is gone, answers without the key and is never
+  `unchanged`. `--if-version` never comes with `--pane`;
 - `session output --pane --json <id>`: its pane, escape sequences and all; for a session with no pane, one whose row
   has no `tmux_session`, as every session has that the fleet only lists, its last response as the pane's text, and
   tmux is not run;
@@ -92,11 +96,18 @@ LIVE_ROW_KEYS = ("status", "substate", "last_activity_at")  # the live state mer
 FLEET_LISTS = ("sessions", "remotes", "conductors")  # fleet.json's keys that each hold a list
 
 
-def content_version(content: str, at: str) -> str:
-    """The version of a last response said at `at`, its `timestamp`: of the words with their time, as agent-deck's
-    names the state of the transcript it was read from, which every reply moves, so that the same words said again
-    are another version and a read by `--if-version` gets them whole, with their later time."""
-    return hashlib.sha256(f"{at}\n{content}".encode("utf-8")).hexdigest()[:16]
+def content_version(transcript: Path) -> str | None:
+    """The version of the session whose transcript is the file at `transcript`, in agent-deck's own form
+    (`sources.VERSION`): `v1-<the first 8 hex of the SHA-256 of the path>-<the file's size>-<its modification time
+    in ns>`. It names the transcript as it stands, not the response read from it (C8.12): any record appended moves
+    it, a hook's or the harness's own among them, and the same words said again are another version by the record
+    that says them. None where no file is there, for a session that then has no version."""
+    try:
+        stat = os.stat(transcript)
+    except OSError:
+        return None
+    path = hashlib.sha256(str(transcript).encode("utf-8")).hexdigest()[:8]
+    return f"v1-{path}-{stat.st_size}-{stat.st_mtime_ns}"
 
 
 def tmux_env(state: Path) -> dict[str, str]:
@@ -188,9 +199,13 @@ def _output(state: Path, fleet: dict, args: list[str], remote: dict | None = Non
     """`session output` with `args`, for a session of hera's, or of `remote`'s when the call came through one. A call
     that agent-deck would not take is refused before the remote is tried; a remote that is not reachable then fails
     it, whatever session it names. With `--pane`, a session that has a pane is read from it by tmux. Any other read
-    is of the session's last response: its live one, said at its `response_at`, else fleet.json's own with its time,
-    its version made of both; with `--pane`, it stands as the pane's text of a session that has none, and tmux is not
-    run."""
+    is of the session's last response: its live one, said at its `response_at`, else fleet.json's own with its time;
+    with `--pane`, it stands as the pane's text of a session that has none, and tmux is not run. Its version is its
+    transcript's (`content_version`), taken before the response is read: a reply of the stand-in's own send, and
+    the response of `fleet.declare`, is the live response before it is a record (`_talk_back`), so one that lands
+    between the two reads is read under the older version, and read again whole at the next call, and never left
+    `unchanged` under the newer one with the words it replaced. A row with no `transcript_path`, or whose file is
+    missing, answers without `content_version`, and never `unchanged`."""
     flags, session_id = _flags(args, OUTPUT_FLAGS)
     if "--json" not in flags:
         raise Refused("--json is required")
@@ -204,16 +219,16 @@ def _output(state: Path, fleet: dict, args: list[str], remote: dict | None = Non
         if done.returncode:
             raise Failed(f"the pane of {session_id} could not be captured")
         return {"success": True, "session_id": session_id, "role": "pane", "content": done.stdout}
+    version = content_version(Path(row["transcript_path"])) if row.get("transcript_path") else None
     live, written = talkback.read_live(state, session_id), fleet["outputs"][session_id]
     content = live.get("response", written["content"])
     if "--pane" in flags:
         return {"success": True, "session_id": session_id, "role": "pane", "content": content}
-    said_at = live.get("response_at", written["timestamp"])
-    version = content_version(content, said_at)
-    if flags.get("--if-version") == version:
+    if version is not None and flags.get("--if-version") == version:
         return {"success": True, "unchanged": True, "content_version": version}
     return {"success": True, "session_id": session_id, "session_title": row["title"], "role": "assistant",
-            "content": content, "content_version": version, "timestamp": said_at}
+            "content": content, **({} if version is None else {"content_version": version}),
+            "timestamp": live.get("response_at", written["timestamp"])}
 
 
 def _send(state: Path, fleet: dict, args: list[str]) -> dict:
@@ -241,7 +256,9 @@ def _send(state: Path, fleet: dict, args: list[str]) -> dict:
 
 def _talk_back(state: Path, row: dict, text: str) -> None:
     """The prompt `text`, exactly, and the session's reply to it, appended to its transcript, the reply its live
-    `response`: the steward's from its files (`fixture_steward`), any other's the next of its scripted ones."""
+    `response`: the steward's from its files (`fixture_steward`), any other's the next of its scripted ones. The
+    reply is the live response before it is a record, so that no `session output` finds the transcript's new
+    version over the response it had before (`_output`)."""
     transcript = Path(row["transcript_path"])
     now = time.time()
     if row.get("conductor_name"):
@@ -252,8 +269,8 @@ def _talk_back(state: Path, row: dict, text: str) -> None:
     prompt = talkback.user_record(text, parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)
     said = talkback.assistant_record([{"type": "text", "text": reply}], parent=prompt["uuid"], session_uuid=thread,
                                      now=now)
-    talkback.append(transcript, [prompt, said])
     talkback.write_live(state, row["id"], response=reply)
+    talkback.append(transcript, [prompt, said])
 
 
 def _answer(state: Path, fleet: dict, args: list[str]) -> object:

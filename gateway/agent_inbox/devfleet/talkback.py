@@ -67,19 +67,23 @@ def read_live(state: Path, session_id: str) -> dict:
         return {}
 
 
-def write_live(state: Path, session_id: str, **fields) -> None:
+def write_live(state: Path, session_id: str, *, said_at: float | None = None, **fields) -> None:
     """`fields`, each of LIVE_KEYS but `response_at`, merged into the session's live state, which is written whole by
     temp file and rename, mode 0600, into `<state>/fleet/live`, which `fleet.write_fleet` makes. A `response` is
-    stamped: its `response_at` is the wall clock's time now, as a transcript's record time (`_timestamp`), so that
-    whoever reads the response reads when it was said. The stamp is given by no caller: one that names it is a
-    ValueError, as a key that is no live key is, and nothing is written."""
+    stamped: its `response_at` is the wall clock's time now, or `said_at`, Unix seconds, where the caller says when
+    the response was said (`fleet.declare`, whose response follows its record by a second), as a transcript's record
+    time (`_timestamp`), so that whoever reads the response reads when it was said. The stamp itself is given by no
+    caller: one that names `response_at` is a ValueError, as a key that is no live key is, and as a `said_at` with
+    no response to stamp, and nothing is written."""
     unknown = set(fields) - set(LIVE_KEYS)
     if unknown:
         raise ValueError(f"not a live key: {', '.join(sorted(unknown))}")
     if "response_at" in fields:
         raise ValueError("response_at is stamped with a response, and given by no caller")
+    if said_at is not None and "response" not in fields:
+        raise ValueError("said_at is the time of a response, and none is given")
     if "response" in fields:
-        fields["response_at"] = _timestamp(time.time())
+        fields["response_at"] = _timestamp(time.time() if said_at is None else said_at)
     replace_text(_live(state, session_id), json.dumps({**read_live(state, session_id), **fields}))
 
 

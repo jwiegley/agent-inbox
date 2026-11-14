@@ -2032,6 +2032,7 @@ from agent_inbox.readers.catalog import Catalog
 from tests.helpers import stand_in_runner
 
 IDLE_ID, REMOTE_ID = "de0e0010-1794100000", "de0e0020-1794100000"  # dev-idle, on hera, and dev-remote-workflow
+NO_SUCH_VERSION = "v1-00000000-1-1"  # a version in agent-deck's form that no transcript of the fleet has
 UNREACHABLE = {"sessions": None, "errors": [{"remote": "dev-remote",
                                              "error": "dev-remote unreachable (development fleet)"}]}
 
@@ -2041,6 +2042,17 @@ def rewritten(cfg, change):
     doc = fleet_doc(cfg)
     change(doc)
     (cfg.state_dir / "fleet" / "fleet.json").write_text(json.dumps(doc))
+
+
+def said(cfg, title, text):
+    """The pane fixture `title` says `text`, as the stand-in's send and a pane's own answer say a reply (phase 2D,
+    Task 11): the live response, and the assistant's record that ends the turn appended to its transcript, which
+    is what moves the stand-in's `content_version`."""
+    fixture = fleet._fixture(title); transcript = fleet._transcript(cfg, fixture)
+    talkback.write_live(cfg.state_dir, fixture.id, response=text)
+    talkback.append(transcript, [talkback.assistant_record(
+        [{"type": "text", "text": text}], parent=talkback.last_uuid(transcript),
+        session_uuid=fleet._uuid(fixture, "thread"), now=time.time())])
 
 
 def test_the_catalog_reads_the_whole_fleet_through_the_stand_in(tmp_path):
@@ -2060,9 +2072,11 @@ def test_the_stand_in_answers_the_remote_the_timestamps_and_the_conductors(tmp_p
     listed = ask("remote", "sessions", "dev-remote", "--json", "--with-errors").data
     assert [row["title"] for row in listed["sessions"]] == ["dev-remote-workflow", "dev-remote-shell"] and listed["errors"] == []
     out = ask("remote", "dev-remote", "session", "output", "--json", "de0e0020-1794100000").data
-    assert out["content"] and parse_time(out["timestamp"]) is not None and out["content_version"]
-    assert ask("remote", "dev-remote", "session", "output", "--json", "--if-version", out["content_version"],
-               "de0e0020-1794100000").data == {"success": True, "unchanged": True, "content_version": out["content_version"]}
+    # amended for phase 2D, Task 11: the version is the transcript's, and a remote's session has none, so its
+    # answer carries no version and is whole whatever version is asked after
+    assert out["content"] and parse_time(out["timestamp"]) is not None and "content_version" not in out
+    assert ask("remote", "dev-remote", "session", "output", "--json", "--if-version", NO_SUCH_VERSION,
+               "de0e0020-1794100000").data == out
     assert ask("remote", "dev-remote", "session", "output", "--pane", "--json", "de0e0020-1794100000").data["role"] == "pane"
     assert parse_time(ask("session", "output", "--json", "de0e0010-1794100000").data["timestamp"]) is not None
     assert ask("session", "output", "--pane", "--json", "de0e0010-1794100000").data["content"]     # no pane: its last response
@@ -2090,7 +2104,7 @@ def test_the_stand_in_answers_the_remote_the_timestamps_and_the_conductors(tmp_p
     rewritten(cfg, lambda doc: doc["remotes"][0].update(reachable=False))
     down = ask("remote", "sessions", "dev-remote", "--json", "--with-errors")
     assert (down.code, down.data) == (0, UNREACHABLE)
-    for flags in (("--json",), ("--json", "--if-version", out["content_version"]), ("--pane", "--json")):
+    for flags in (("--json",), ("--json", "--if-version", NO_SUCH_VERSION), ("--pane", "--json")):
         gone = ask("remote", "dev-remote", "session", "output", *flags, "de0e0020-1794100000")
         assert (gone.code, gone.data, gone.stdout_len) == (1, None, 0)
     assert ask("remote", "list", "--json").data == [{"name": "dev-remote"}]  # named still
@@ -2106,12 +2120,12 @@ def test_a_call_through_a_remote_reads_that_remote_s_sessions_alone_and_a_refusa
     through = ("remote", "dev-remote", "session", "output")
     assert ask("-p", "default", "remote", "list", "--json").data == [{"name": "dev-remote"}]  # the one profile, as ever
     out = ask(*through, "--json", REMOTE_ID).data
-    assert set(out) == {"success", "session_id", "session_title", "role", "content", "content_version", "timestamp"}
+    # amended for phase 2D, Task 11: no `content_version`, a remote's session having no transcript to name
+    assert set(out) == {"success", "session_id", "session_title", "role", "content", "timestamp"}
     assert (out["session_id"], out["session_title"], out["role"]) == (REMOTE_ID, "dev-remote-workflow", "assistant")
     written = fleet_doc(cfg)["outputs"][REMOTE_ID]
     assert (out["content"], out["timestamp"]) == (written["content"], written["timestamp"])
-    assert out["content_version"] == fake_cli.content_version(written["content"], written["timestamp"])
-    assert ask(*through, "--json", "--if-version", "0" * 16, REMOTE_ID).data == out  # another version: the whole answer
+    assert ask(*through, "--json", "--if-version", NO_SUCH_VERSION, REMOTE_ID).data == out  # never unchanged: the whole answer
     pane = ask(*through, "--pane", "--json", REMOTE_ID).data  # a remote's session has no pane: its last response
     assert pane == {"success": True, "session_id": REMOTE_ID, "role": "pane", "content": written["content"]}
     # a session is its own host's: hera's is not the remote's, nor the remote's hera's
@@ -2179,7 +2193,9 @@ def test_the_stand_in_s_output_names_the_time_of_what_it_gives_and_an_unchanged_
     assert answered(capsys, "session", "output", "--json", PROSE_ID) == (0, before)
     wall = SimpleNamespace(time=lambda: 1794090010.25, strftime=time.strftime, gmtime=time.gmtime)
     monkeypatch.setattr(talkback, "time", wall)  # the wall clock at 2026-11-07T22:20:10.250Z
-    talkback.write_live(cfg.state_dir, PROSE_ID, response="said since")
+    # amended for phase 2D, Task 11: said as a fixture says anything, a record in its transcript with the live
+    # response, since the version is the transcript's and a live response alone no longer moves it
+    said(cfg, "dev-prose", "said since")
     code, after = answered(capsys, "session", "output", "--json", PROSE_ID)
     assert (after["content"], after["timestamp"]) == ("said since", "2026-11-07T22:20:10.250Z")
     assert parse_time(after["timestamp"]) == parse_ts(after["timestamp"]) == 1794090010.25  # as the catalog reads it
@@ -2207,6 +2223,193 @@ def test_the_stand_in_runner_answers_as_run_json_does_and_leaves_the_process_as_
     assert run(deck(send, stdin="Append speed most.", timeout=5)).data["message"] == "Append speed most."
     assert sent == [(PROSE_ID, "Append speed most.")]
     assert (dict(os.environ), sys.stdin, sys.stdout, sys.stderr) == kept
+
+
+# Phase 2D, Task 11: the stand-in's `content_version` is its transcript's, and `dev-fleet declare` (C4.6; C8.12).
+import re, uuid
+from agent_inbox.ids import UUID4
+from agent_inbox.readers import declarations
+from agent_inbox.sources import VERSION
+
+# Test helpers
+PROSE_TITLE = "dev-prose"
+BARE_ID = fleet.LISTED[0].id                             # a session the fleet lists and runs no pane for: it has no transcript
+
+def up_files(tmp_path, monkeypatch):
+    """The fleet's files written and no tmux started (`helpers.dev_state`), and the stand-in agent-deck pointed at them
+    as these files' other tests point it. The state directory is made where it is not there, as one under the test's
+    own `tmp_path`, which `dev_state` writes its gateway.toml into."""
+    tmp_path.mkdir(exist_ok=True)
+    cfg = dev_state(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(cfg.state_dir))
+    return cfg
+
+def output(capsys, session_id, *flags):
+    """The stand-in's `session output --json` for the session, exit 0, as JSON."""
+    code, out = answered(capsys, "session", "output", "--json", *flags, session_id)
+    assert code == 0
+    return out
+
+def transcript_of(cfg, title):
+    return fleet._transcript(cfg, fleet._fixture(title))
+
+def hook_record(transcript):
+    """A record that is no response, as a hook's or the harness's own after a turn: it only makes the file longer."""
+    return {"type": "system", "subtype": "stop_hook_summary", "uuid": str(uuid.uuid4()), "parentUuid": talkback.last_uuid(transcript)}
+
+def declared(cfg, capsys, *words):
+    """`agent-inbox --env dev dev-fleet declare <words>`: its exit code, its stdout and its stderr."""
+    code = main(["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "declare", *words])
+    out = capsys.readouterr()
+    return code, out.out.strip(), out.err
+
+def spooled(cfg):
+    """The names of whatever the development spool holds, a spool that is not there holding nothing."""
+    return sorted(path.name for path in (cfg.state_dir / "declarations").glob("*"))
+
+SHIP = ("--ask", "Ship the fixture build now?", "--option", "A|Ship", "--option", "B|Hold|nothing changes", "--recommended", "A", "--blocking")
+
+
+def test_the_stand_ins_version_is_the_transcripts_size_and_time_not_its_words(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    transcript = transcript_of(cfg, PROSE_TITLE)
+    before = output(capsys, PROSE_ID)
+    assert before["content_version"] == fake_cli.content_version(transcript) and VERSION.fullmatch(before["content_version"])
+    stat = transcript.stat()                                 # agent-deck's own form: v1-<path hash>-<size>-<mtime ns>
+    assert before["content_version"] == (
+        f"v1-{hashlib.sha256(str(transcript).encode()).hexdigest()[:8]}-{stat.st_size}-{stat.st_mtime_ns}")
+    assert output(capsys, PROSE_ID, "--if-version", before["content_version"]) == {
+        "success": True, "unchanged": True, "content_version": before["content_version"]}
+    talkback.append(transcript, [hook_record(transcript)])       # the file grows; the response does not change
+    after = output(capsys, PROSE_ID, "--if-version", before["content_version"])
+    assert (after["content"], after["timestamp"]) == (before["content"], before["timestamp"])
+    assert after["content_version"] != before["content_version"]         # the version moved under an unchanged response
+    assert after["content_version"] == fake_cli.content_version(transcript)
+    # and a response alone, with no record of it, moves nothing: the version names the transcript, not the response
+    talkback.write_live(cfg.state_dir, PROSE_ID, response="said, and no record of it")
+    assert output(capsys, PROSE_ID)["content_version"] == after["content_version"]
+
+def test_a_session_with_no_transcript_carries_no_version_and_is_never_unchanged(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    out = output(capsys, BARE_ID)
+    assert "content_version" not in out and parse_time(out["timestamp"]) is not None and isinstance(out["content"], str)
+    again = output(capsys, BARE_ID, "--if-version", "v1-00000000-1-1")
+    assert "unchanged" not in again and again == out
+    # nor does a pane fixture whose transcript file is gone: its row names a path, and no file is there to name
+    transcript = transcript_of(cfg, PROSE_TITLE); kept = output(capsys, PROSE_ID); transcript.unlink()
+    assert fake_cli.content_version(transcript) is None
+    gone = output(capsys, PROSE_ID, "--if-version", kept["content_version"])
+    assert gone == {key: value for key, value in kept.items() if key != "content_version"}
+
+def test_a_reply_is_the_live_response_before_it_is_a_record_and_the_version_is_read_before_the_response(
+        tmp_path, capsys, monkeypatch):
+    # so that no read pairs the transcript's new version with the response it had before: such an answer would be
+    # `unchanged` at every later read, and the gateway would keep the old words for good
+    cfg = up_files(tmp_path, monkeypatch); row = fleet._listed(cfg, PROSE_TITLE); live_at_the_record = []
+    append = talkback.append
+    def appended(transcript, records):
+        live_at_the_record.append(talkback.read_live(cfg.state_dir, PROSE_ID).get("response"))
+        return append(transcript, records)
+    monkeypatch.setattr(talkback, "append", appended)
+    fake_cli._talk_back(cfg.state_dir, row, "Append speed most.")       # the stand-in's send
+    fleet.declare(cfg, PROSE_TITLE, ["--ask", "Which host takes the canary?"])
+    assert live_at_the_record == [scripted_reply(PROSE_TITLE, 0),
+                                  "Declared by the development fleet.\n\nWhich host takes the canary?"]
+    monkeypatch.setattr(talkback, "append", append)
+    stat, between = fake_cli.content_version, ["Said in between."]
+    def versioned(transcript):                                         # a reply said just before the version is taken
+        if between:
+            said(cfg, PROSE_TITLE, between.pop())
+        return stat(transcript)
+    monkeypatch.setattr(fake_cli, "content_version", versioned)
+    out = output(capsys, PROSE_ID)
+    assert (out["content"], out["content_version"]) == ("Said in between.", stat(transcript_of(cfg, PROSE_TITLE)))
+
+def test_dev_fleet_declare_writes_the_tools_own_record_and_the_response_that_asks(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    before = output(capsys, PROSE_ID); transcript = transcript_of(cfg, PROSE_TITLE); held = transcript_records(cfg, PROSE_TITLE)
+    code, record_id, err = declared(cfg, capsys, PROSE_TITLE, *SHIP)
+    raw = (cfg.state_dir / "declarations" / f"{record_id}.json").read_bytes()
+    assert code == 0 and declarations.failure(raw, record_id) is None          # the gateway's own validation takes it
+    record = json.loads(raw)
+    assert record["tmux_session"] == fleet._listed(cfg, PROSE_TITLE)["tmux_session"] and record["ask"] == SHIP[1]
+    out = output(capsys, PROSE_ID)
+    assert out["content"].endswith("Ship the fixture build now?") and parse_time(out["timestamp"]) > parse_ts(record["at"])
+    assert out["content_version"] != before["content_version"]    # the transcript took the response that asks
+    # beyond the brief's: the id alone is printed; the spool is the development gateway's own, the tool's file in it
+    # and nothing else; and the response is one record more, the assistant's turn that ends, a second after the record
+    assert err == "" and spooled(cfg) == [f"{record_id}.json"] and declarations.spool_dir(cfg) == cfg.state_dir / "declarations"
+    assert [option["label"] for option in record["options"]] == ["Ship", "Hold"] and record["blocking"] is True
+    assert out["content"] == "Declared by the development fleet.\n\nShip the fixture build now?"
+    assert abs(parse_time(out["timestamp"]) - parse_ts(record["at"]) - 1.0) < 0.002
+    *earlier, last = transcript_records(cfg, PROSE_TITLE)
+    assert earlier == held and (last["type"], last["parentUuid"], last["timestamp"]) == ("assistant", held[-1]["uuid"], out["timestamp"])
+    assert last["sessionId"] == held[-1]["sessionId"] and last["message"]["stop_reason"] == "end_turn"
+    assert last["message"]["content"] == [{"type": "text", "text": out["content"]}]
+    assert transcript.stat().st_mode & 0o777 == 0o600
+
+def test_dev_fleet_declare_menu_writes_the_record_alone(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    before = output(capsys, MENU_ID)
+    code, record_id, _ = declared(cfg, capsys, "dev-menu", "--menu", "--ask", panes.MENU_QUESTION, "--deadline", "2h")
+    assert code == 0 and (cfg.state_dir / "declarations" / f"{record_id}.json").exists()
+    assert output(capsys, MENU_ID) == before                      # the session's output as it was: its menu asks, later
+    # beyond the brief's: `--menu` is the fleet's own flag before the title too, and nowhere else on the line, where
+    # the rest is the tool's as it stands, which knows no such flag
+    code, second, _ = declared(cfg, capsys, "--menu", "dev-menu", "--ask", panes.MENU_QUESTION)
+    assert code == 0 and spooled(cfg) == sorted(f"{name}.json" for name in (record_id, second))
+    code, out, err = declared(cfg, capsys, "dev-menu", "--ask", panes.MENU_QUESTION, "--menu")
+    assert (code, out) == (1, "") and "no flag of inbox-declare" in err and len(spooled(cfg)) == 2
+    assert output(capsys, MENU_ID) == before and talkback.read_live(cfg.state_dir, MENU_ID) == {}
+
+def test_dev_fleet_declare_passes_the_tools_refusals_on_and_is_refused_in_production(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path / "dev", monkeypatch)
+    code, out, err = declared(cfg, capsys, PROSE_TITLE, "--option", "A|Ship", "--option", "B|Hold")       # no `--ask`
+    assert (code, out) == (1, "") and "--ask" in err and not list((cfg.state_dir / "declarations").glob("*"))
+    code, out, err = declared(cfg, capsys, "no-such-session", *SHIP)
+    assert (code, out) == (1, "") and not list((cfg.state_dir / "declarations").glob("*"))
+    (tmp_path / "prod").mkdir(); (tmp_path / "prod" / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    assert main(["--env", "prod", "--state-dir", str(tmp_path / "prod"), "dev-fleet", "declare", PROSE_TITLE, *SHIP]) == 1
+    assert "development" in capsys.readouterr().err and not (tmp_path / "prod" / "declarations").exists()
+
+def test_declare_refuses_before_it_writes_anything_and_names_the_tool_it_cannot_find(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path / "dev", monkeypatch)
+    kept = (transcript_of(cfg, PROSE_TITLE).read_bytes(), talkback.read_live(cfg.state_dir, PROSE_ID))
+    unchanged = lambda: (transcript_of(cfg, PROSE_TITLE).read_bytes(), talkback.read_live(cfg.state_dir, PROSE_ID)) == kept
+    # a refusal of the tool's is one line that holds its clause and nothing of the arguments
+    code, out, err = declared(cfg, capsys, PROSE_TITLE, "--ask", "Ship the secret build now?", "--deadline", "soon")
+    assert (code, out) == (1, "") and err == ("inbox-declare: --deadline must be whole minutes or hours, as 90m or 2h, "
+                                              "from 1 minute to 7 days; nothing declared\n")
+    assert spooled(cfg) == [] and unchanged()
+    # a session the fleet lists and runs no pane for, on hera or on its remote, has no pane to declare from
+    for title, why in (("dev-idle", "no fixture session dev-idle"), ("dev-remote-shell", "no fixture session")):
+        with pytest.raises(fleet.FleetError, match=why):
+            fleet.declare(cfg, title, list(SHIP))
+    assert spooled(cfg) == [] and unchanged()
+    # the tool is loaded by its path in the checkout, and one that is not there is named
+    assert fleet.INBOX_DECLARE == Path(__file__).resolve().parents[2] / "tools" / "inbox-declare"
+    monkeypatch.setattr(fleet, "INBOX_DECLARE", tmp_path / "tools" / "inbox-declare")
+    with pytest.raises(fleet.FleetError, match=re.escape(str(tmp_path / "tools" / "inbox-declare"))):
+        fleet.declare(cfg, PROSE_TITLE, list(SHIP))
+    assert spooled(cfg) == [] and unchanged()
+    # production's configuration is refused before the tool is looked for or the home's spool is named
+    monkeypatch.setattr(fleet, "spool_dir", lambda cfg: pytest.fail("the spool was named"))
+    with pytest.raises(fleet.FleetError, match="development"):
+        fleet.declare(scratch_production(tmp_path / "prod"), PROSE_TITLE, list(SHIP))
+    # and a fleet that was never written has no session to declare for
+    (tmp_path / "bare").mkdir(); (tmp_path / "bare" / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    with pytest.raises(fleet.FleetError, match="not written"):
+        fleet.declare(load_config("dev", state_dir=tmp_path / "bare"), PROSE_TITLE, list(SHIP))
+    assert not (tmp_path / "bare" / "declarations").exists()
+
+def test_declare_returns_the_records_id_and_a_steward_s_declaration_is_written_for_the_gateway_to_drop(tmp_path, capsys,
+                                                                                                    monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    record_id = fleet.declare(cfg, "conductor-dev-steward", ["--ask", "Shall the pins move?"])
+    assert spooled(cfg) == [f"{record_id}.json"] and UUID4.fullmatch(record_id)
+    record = json.loads((cfg.state_dir / "declarations" / f"{record_id}.json").read_text())
+    assert record["tmux_session"] == listed(tmp_path, "conductor-dev-steward")["tmux_session"] and record["options"] == []
+    assert output(capsys, STEWARD_ID)["content"] == "Declared by the development fleet.\n\nShall the pins move?"
 
 
 # Task 13 of the dashboard plan: `dev-fleet set` (C4.6), which rewrites fleet.json whole while the app watches.
@@ -2482,10 +2685,12 @@ def test_the_gateways_said_time_moves_when_a_fixture_says_the_same_words_again(t
         ctx.clock.advance(61); run(reader.ensure([session], fresh_s=60)); kept = reader.get(POSITRON_ID)
         return kept.said, kept.at, kept.as_of == ctx.clock.now()
     assert read()[0] == "The fixture evaluation passed on every lane."
-    talkback.write_live(ctx.cfg.state_dir, POSITRON_ID, response=talkback.scripted_reply("dev-positron", 0))
+    # amended for phase 2D, Task 11: each reply said as the stand-in's send says one, a record in the transcript
+    # with the live response (`said`): the version is the transcript's, which the record moves
+    said(ctx.cfg, "dev-positron", talkback.scripted_reply("dev-positron", 0))
     assert read() == ("Noted.", 1794090010.0, True) == read()                    # read, and then unchanged
     wall.time = lambda: 1794090070.5
-    talkback.write_live(ctx.cfg.state_dir, POSITRON_ID, response=talkback.scripted_reply("dev-positron", 1))
+    said(ctx.cfg, "dev-positron", talkback.scripted_reply("dev-positron", 1))
     assert read() == ("Noted.", 1794090070.5, True)                              # the same words, said a minute later
 
 
@@ -2509,15 +2714,23 @@ def test_c4_6_says_what_the_fleet_writes_what_its_stand_in_answers_and_what_set_
     conductors = written.split("`conductors`,")[1].split("`conductors_enabled`")[0]
     assert "the director's" in conductors and "each steward's" in conductors and f"`{fleet.OPS}`'s" in conductors
     assert [c["name"] for c in doc["conductors"]] == list(fleet.CONDUCTORS) and fleet.OPS in fleet.CONDUCTORS
-    # (2) a last response's time is its live `response_at` before `outputs`' own, and its version is of both
+    # (2) a last response's time is its live `response_at` before `outputs`' own; amended for phase 2D, Task 11: its
+    # version is the transcript's, as C4.6's later bullet says, so the same words said again are another version
+    # by the record that says them, and a session with no transcript, as dev-idle, carries none
     deck = c4_6("agent-deck's stand-in")
     assert "`response_at`" in deck and "`outputs`" in deck and "another version" in deck
+    version = c4_6("The stand-in's `content_version`.")
+    assert "the size and the modification time of the session's transcript file" in version
     before = answered(capsys, "session", "output", "--json", IDLE_ID)[1]
     assert before["timestamp"] == doc["outputs"][IDLE_ID]["timestamp"]
     talkback.write_live(cfg.state_dir, IDLE_ID, response=doc["outputs"][IDLE_ID]["content"])
     after = answered(capsys, "session", "output", "--json", IDLE_ID)[1]
     assert after["timestamp"] == talkback.read_live(cfg.state_dir, IDLE_ID)["response_at"] != before["timestamp"]
-    assert after["content"] == before["content"] and after["content_version"] != before["content_version"]
+    assert after["content"] == before["content"] and "content_version" not in before and "content_version" not in after
+    first = answered(capsys, "session", "output", "--json", PROSE_ID)[1]
+    said(cfg, "dev-prose", first["content"])
+    again = answered(capsys, "session", "output", "--json", PROSE_ID)[1]
+    assert again["content"] == first["content"] and again["content_version"] != first["content_version"]
     # (3) a session with no pane, and every other call through a remote
     assert "no pane" in deck and "`tmux_session`" in deck and "any other call through a remote" in deck
     assert "tmux_session" not in doc["sessions"][5] and doc["sessions"][5]["id"] == IDLE_ID

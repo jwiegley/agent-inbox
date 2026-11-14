@@ -30,7 +30,9 @@ session it monitors; `tick` stands in for the discussion worker (`dev-tick`), th
 step 3); `register` is one `scan`, for the menu's row; `bind_discussion` binds a session a discussion through the
 copy's own `direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; `rearm_menu` opens
 a fresh menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`), the dialog in
-either of its forms (`FORMS`); `set_session`, `set_remote` and `set_mail` change the fleet while the app watches
+either of its forms (`FORMS`); `declare` declares a question for a fixture session (`dev-fleet declare`; C8.12), a
+record made by `tools/inbox-declare`'s own functions, written into the development gateway's spool, and the response
+that asks it; `set_session`, `set_remote` and `set_mail` change the fleet while the app watches
 (`dev-fleet set`, whose words `set_words` reads): a session's row and the key withheld from it, fleet.json's `holds`,
 an object of title to reason that is absent while nothing is held; the remote's reach; or the mail pause, fleet.json
 written whole each time; and `down` kills the fleet's tmux server, and nothing else.
@@ -52,7 +54,10 @@ from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
+from types import ModuleType
 from zoneinfo import ZoneInfo
 
 from agent_inbox.clock import ts
@@ -60,6 +65,7 @@ from agent_inbox.config import Config, ensure_state_dir, replace_file
 from agent_inbox.devfleet import fake_cli, panes, talkback
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.launch import call_launcher, data_dir, development_env
+from agent_inbox.readers.declarations import spool_dir
 from agent_inbox.readers.run import run_json
 from agent_inbox.routercopy import CopyInfo, current, verify
 from agent_inbox.sources import STATE_FILE, stewards_dir
@@ -89,6 +95,10 @@ SCAN_S = 60.0  # the fleet's loop: a scan every minute, as the scanner's pass (C
 TICK_S = 5.0  # and a tick every 5 s, as the discussion worker's
 # What tmux says when no server runs on the fleet's socket: none listens on it, or the socket is not there.
 _NO_SERVER = ("no server running on", "(No such file or directory)")
+# `tools/inbox-declare`, by its path in the checkout (C8.12): `declare` loads it, and no production module does.
+INBOX_DECLARE = Path(__file__).resolve().parents[3] / "tools" / "inbox-declare"
+DECLARED_LEAD = "Declared by the development fleet.\n\n"  # what the response that asks says before the ask
+DECLARED_AFTER_S = 1.0  # that response is said this long after its record's `at`
 
 
 class FleetError(Exception):
@@ -505,6 +515,54 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
         raise FleetError(f"tmux could not start {title} again: "
                          f"{respawned.stderr.strip() or f'exit {respawned.returncode}'}")
     _wait_drawn(cfg, (fixture,))
+
+
+def declare(cfg: Config, title: str, argv: list[str], *, menu: bool = False) -> str:
+    """A question declared for the fixture session `title`, as the session would declare it from its pane by running
+    `tools/inbox-declare` with the arguments `argv` (`dev-fleet declare`; C4.6, C8.12): the record that the tool's
+    own `build_record` makes of them, its `tmux_session` the fixture's and its `at` the time now, written by the
+    tool's own `write_record` into the development gateway's spool (`readers.declarations.spool_dir`). The record's
+    id.
+
+    Then the session asks: the response DECLARED_LEAD and the record's ask, said DECLARED_AFTER_S after the record's
+    `at`, is made the session's live response with that time and appended to its transcript as the assistant's turn
+    that ends, as the stand-in's `session send` says a reply, the live response first (`fake_cli._talk_back`). The
+    record is in the spool before the session asks, as a declaring session's is. With `menu`, the record alone is
+    written, and nothing of the session changes: its question is the menu that `rearm_menu` opens after it.
+
+    Nothing is written for a production configuration, a title that is no pane fixture's, a fleet that is not
+    written, a tool that is not at INBOX_DECLARE, which the error names, or arguments that the tool refuses, whose
+    clause the error carries as the tool's own line does: each is a FleetError."""
+    _development(cfg)
+    fixture = _fixture(title)
+    row = _listed(cfg, title)
+    tool = _inbox_declare()
+    now = time.time()
+    try:
+        record = tool.build_record(argv, row["tmux_session"], now)
+        tool.write_record(record, spool_dir(cfg))
+    except tool.Refused as refused:
+        raise FleetError(f"inbox-declare: {refused}; nothing declared") from None
+    if not menu:
+        text = DECLARED_LEAD + record["ask"]
+        transcript = _transcript(cfg, fixture)
+        said = talkback.assistant_record([{"type": "text", "text": text}], parent=talkback.last_uuid(transcript),
+                                         session_uuid=row["claude_session_id"], now=now + DECLARED_AFTER_S)
+        talkback.write_live(cfg.state_dir, fixture.id, response=text, said_at=now + DECLARED_AFTER_S)
+        talkback.append(transcript, [said])
+    return record["id"]
+
+
+def _inbox_declare() -> ModuleType:
+    """`tools/inbox-declare` as a module, loaded by its path, INBOX_DECLARE, the name having a hyphen and no `.py`
+    (C8.12): loading it runs nothing. A FleetError that names the path where the file is not there, as in a gateway
+    that does not run from a checkout."""
+    if not INBOX_DECLARE.is_file():
+        raise FleetError(f"{INBOX_DECLARE} is not there: dev-fleet declare runs the tool from the checkout")
+    loader = SourceFileLoader("inbox_declare", str(INBOX_DECLARE))
+    module = module_from_spec(spec_from_loader("inbox_declare", loader))
+    loader.exec_module(module)
+    return module
 
 
 def set_session(cfg: Config, title: str, changes: dict[str, str], *, hold: str | None = None) -> dict:
