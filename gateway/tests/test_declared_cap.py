@@ -4,7 +4,6 @@ declarations"; G-20; the coordinator's ruling 11): while an open item of a sessi
 its `ask:` item or its chat, a further declaration of that session that states it is taken without it, everything
 else as declared, a superseding one included; open is in the unread stream, or `held`, `sending` or
 `awaiting_confirmation`; and it is judged at the acceptance, before that acceptance ends anything."""
-import json
 import logging
 
 import pytest
@@ -13,7 +12,7 @@ from agent_inbox.clock import ts
 from agent_inbox.declared import capped
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.model import blank_item
-from agent_inbox.store import get_item, meta_get, put_item
+from agent_inbox.store import get_item, put_item
 from tests.helpers import CTX_NOW, ha_due, make_ctx
 
 # Test helpers
@@ -99,10 +98,10 @@ def test_a_capped_declaration_that_blocks_nothing_is_no_arrival_of_its_chat(tmp_
     ctx, posts, engine, sources = notifier_scene(tmp_path)
     spool, chat_id = sources.spool(), f"chat:{ARES}"
     accept(ctx, engine, sources, spool, ["--ask", "Which host first?", "--time-sensitive"], 0)
-    assert arrivals(ctx, chat_id) == [] and json.loads(meta_get(ctx.db, "ha_arriving_again")) == [chat_id]   # within the cap: an arrival
+    assert arrivals(ctx, chat_id) == [("waiting", False)]       # within the cap: an arrival
     ha_due(ctx)
     assert arrivals(ctx, chat_id) == [("settled", False)] and [p["op"] for p in posts] == ["notify"]
     two = accept(ctx, engine, sources, spool, ["--ask", "And then which?", "--time-sensitive"], 2)
     chat = get_item(ctx.db, chat_id)                             # capped, and it blocks nothing: the chat notifies no more (C7.8)
     assert (chat["time_sensitive"], chat["blocking"]["value"], verdict_of(ctx, two["id"])["capped"]) == (NOT, False, 1)
-    assert arrivals(ctx, chat_id) == [("settled", False)] and meta_get(ctx.db, "ha_arriving_again") is None
+    assert arrivals(ctx, chat_id) == [("settled", False)]       # no arrival: its row is left settled

@@ -23,7 +23,7 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.declarations import from_json
 from agent_inbox.shape.declared import PRIOR, decorate_chat, overlay, own_risk, undecorate
 from agent_inbox.shape.risk import find_action
-from agent_inbox.store import events_after, get_item, meta_get, newest_message, put_item, put_message, txn
+from agent_inbox.store import events_after, get_item, newest_message, put_item, put_message, txn
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, blocking_chat, ha_ctx, ha_due, ha_step, open_ids
 
@@ -66,6 +66,10 @@ def arrivals(ctx, item_id=CHAT):
     """The notifier's rows for the item: each one's state and whether its close was dealt with."""
     return [(row["state"], row["closed_at"] is not None)
             for row in ctx.db.execute("SELECT state, closed_at FROM ha_arrivals WHERE item_id = ?", (item_id,))]
+
+def seen_at(ctx, item_id=CHAT):
+    """When the notifier's row for the item says it arrived."""
+    return ctx.db.execute("SELECT seen_at FROM ha_arrivals WHERE item_id = ?", (item_id,)).fetchone()["seen_at"]
 
 def notifier_scene(tmp_path, sessions=SESSIONS):
     """A context whose notifier is on and the posts it records, with an engine over a FakeSources as `scene` has it."""
@@ -155,9 +159,9 @@ def test_each_declaration_that_makes_a_chat_notify_is_an_arrival_of_its_own(tmp_
         t = CTX_NOW + 100 * n
         declare(sources.spool().path, [*CANARY, "--blocking"], now=t)
         said(sources, SAID, at=t + 4, version=f"v{n}", request=f"r{n}", message=f"m{n}"); tick_at(ctx, engine, sources, t + 5)
-        assert ctx.db.execute("SELECT COUNT(*) FROM ha_arrivals WHERE item_id = ?", (CHAT,)).fetchone()[0] == 0   # an arrival again
+        assert arrivals(ctx) == [("waiting", False)] and seen_at(ctx) == t + 5     # an arrival again, from the acceptance
         ha_due(ctx)                                              # 20 s on: it falls due, and is posted under the chat's tag
-        assert len(notified()) == n + 1
+        assert len(notified()) == n + 1 and arrivals(ctx) == [("settled", False)]
 
 def test_a_time_sensitive_declaration_is_an_arrival_too(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
@@ -167,7 +171,7 @@ def test_a_time_sensitive_declaration_is_an_arrival_too(tmp_path):
     said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5); ha_due(ctx)
     declare(sources.spool().path, [*CANARY, "--time-sensitive"], now=CTX_NOW + 100)      # and again for one that blocks nothing
     said(sources, SAID, at=CTX_NOW + 104, version="v2", request="r2", message="m2"); tick_at(ctx, engine, sources, CTX_NOW + 105)
-    assert ctx.db.execute("SELECT COUNT(*) FROM ha_arrivals WHERE item_id = ?", (CHAT,)).fetchone()[0] == 0
+    assert arrivals(ctx) == [("waiting", False)]
     ha_due(ctx)
     chat = get_item(ctx.db, CHAT)
     assert (chat["blocking"], chat["time_sensitive"]) == (PLAIN, {"value": True, "how": "declared"})
@@ -191,9 +195,9 @@ def test_a_second_declaration_whose_page_came_first_is_an_arrival_though_nothing
     said(sources, "Noted.\n\n" + NEXT, at=asked_at, version="v2", request="r2", message="m2")
     tick_at(ctx, engine, sources, t + 5)                         # the second is accepted: it says what the first said, and adds
     assert verdict_of(ctx, second["id"])["verdict"] == "chat" and get_item(ctx.db, CHAT) == before     # no message: the chat is as it was
-    assert arrivals(ctx) == [] and json.loads(meta_get(ctx.db, "ha_arriving_again")) == [CHAT]
+    assert arrivals(ctx) == [("waiting", False)] and seen_at(ctx) == t + 5   # its row kept, and waiting again in that transaction
     ha_due(ctx)                                                  # and it arrives all the same, 20 s on, under the chat's tag
-    assert len(notified()) == shown + 1 and arrivals(ctx) == [("settled", False)] and meta_get(ctx.db, "ha_arriving_again") is None
+    assert len(notified()) == shown + 1 and arrivals(ctx) == [("settled", False)]
     ha_due(ctx)
     assert len(notified()) == shown + 1                          # once
     sent, t = len(posts), ctx.clock.t
@@ -201,24 +205,33 @@ def test_a_second_declaration_whose_page_came_first_is_an_arrival_though_nothing
     ha_due(ctx)                                                  # the chat closes: its card is withdrawn, the line and then the clear
     assert [(p["op"], p.get("tag")) for p in posts[sent:]] == [("notify", tag), ("clear", tag)] and arrivals(ctx) == [("settled", True)]
 
-def test_arrive_again_is_read_at_the_next_step_whatever_changed(tmp_path):
+def test_arrive_again_sets_the_items_row_back_to_waiting_whatever_changed(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     chat = blocking_chat(ctx)
     ha_due(ctx)
     assert [p["tag"] for p in posts if p["op"] == "notify"] == [chat["tag"]] and arrivals(ctx) == [("settled", False)]
-    gone = "chat:" + "f" * 8 + "-1794000000"                     # an item that the store does not hold
+    gone, t = "chat:" + "f" * 8 + "-1794000000", ctx.clock.t      # an item that the store does not hold
     with txn(ctx.db):
-        arrive_again(ctx.db, gone)
-    assert json.loads(meta_get(ctx.db, "ha_arriving_again")) == [gone] and arrivals(ctx) == [("settled", False)]
+        arrive_again(ctx.db, gone, t)
+        ctx.db.execute("UPDATE ha_arrivals SET held = 1 WHERE item_id = ?", (CHAT,))     # as presence once held it back
+    assert arrivals(ctx, gone) == [] and arrivals(ctx) == [("settled", False)]     # takes no row, and touches no other's
     with txn(ctx.db):                                            # nothing of the chat is written: no step would read it again
-        arrive_again(ctx.db, CHAT); arrive_again(ctx.db, CHAT)
-    assert json.loads(meta_get(ctx.db, "ha_arriving_again")) == [CHAT] and arrivals(ctx) == []   # each id once, of items held, and its own
-    ha_step(ctx)
-    assert arrivals(ctx) == [("waiting", False)] and meta_get(ctx.db, "ha_arriving_again") is None and arrivals(ctx, gone) == []
-    ha_step(ctx, 19)
-    assert len(posts) == 1                                       # its 20 s run from that step
+        arrive_again(ctx.db, CHAT, t + 1); arrive_again(ctx.db, CHAT, t + 1)
+    row = ctx.db.execute("SELECT state, seen_at, held FROM ha_arrivals WHERE item_id = ?", (CHAT,)).fetchall()
+    assert [tuple(r) for r in row] == [("waiting", t + 1, 0)]    # its one row, kept: waiting from that moment, held back no more
+    ha_step(ctx, 20)
+    assert len(posts) == 1                                       # its 20 s run from the acceptance, not from the notifier's last step
     ha_step(ctx, 1)
     assert [p["tag"] for p in posts if p["op"] == "notify"] == [chat["tag"]] * 2 and arrivals(ctx) == [("settled", False)]
+
+def test_an_item_with_no_row_takes_one_that_waits(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)                                    # stored, and no step of the notifier since
+    with txn(ctx.db):
+        arrive_again(ctx.db, CHAT, ctx.clock.t)
+    assert arrivals(ctx) == [("waiting", False)] and seen_at(ctx) == ctx.clock.t
+    ha_due(ctx)
+    assert [p["tag"] for p in posts if p["op"] == "notify"] == [chat["tag"]]     # once: the step's own noting made no second row
 
 def test_an_item_that_left_the_stream_before_the_next_step_has_its_row_and_its_card_withdrawn(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
@@ -226,20 +239,33 @@ def test_an_item_that_left_the_stream_before_the_next_step_has_its_row_and_its_c
     ha_due(ctx)
     sent, t = len(posts), ctx.clock.t
     with txn(ctx.db):                                            # to arrive again, and closed before the notifier's next step
-        arrive_again(ctx.db, CHAT)
+        arrive_again(ctx.db, CHAT, t)
         put_item(ctx.db, close(chat, "done_for_now", "done_for_now", t, ctx.cfg.tz), t, ctx.tag_key)
+    assert arrivals(ctx) == [("waiting", False)]                 # the close finds its row
     ha_due(ctx)                                                  # it does not arrive, and the card that stood is withdrawn
     assert [(p["op"], p.get("tag")) for p in posts[sent:]] == [("notify", chat["tag"]), ("clear", chat["tag"])]
-    assert arrivals(ctx) == [("settled", True)] and meta_get(ctx.db, "ha_arriving_again") is None
+    assert arrivals(ctx) == [("settled", True)]
+
+def test_a_close_from_the_items_own_card_before_the_next_step_keeps_its_stamp(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    sent, t = len(posts), ctx.clock.t
+    with txn(ctx.db):                                            # to arrive again; then Done for now from its own card, which
+        arrive_again(ctx.db, CHAT, t)                            # stamps the close as dealt with, as the intake does
+        put_item(ctx.db, close(chat, "done_for_now", "done_for_now", t, ctx.cfg.tz), t, ctx.tag_key)
+        assert ctx.db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (t, CHAT)).rowcount == 1
+    ha_due(ctx)                                                  # the stamp was not lost with the row: nothing is withdrawn again
+    assert posts[sent:] == [] and arrivals(ctx) == [("settled", True)]
 
 def test_an_item_that_was_to_arrive_again_is_settled_by_a_turning_on(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     chat = blocking_chat(ctx)
     with txn(ctx.db):
-        arrive_again(ctx.db, CHAT)
+        arrive_again(ctx.db, CHAT, ctx.clock.t)
         ctx.db.execute("DELETE FROM meta WHERE key = 'ha_on_since'")       # the notifier was off since
     ha_due(ctx); ha_step(ctx, 30)
-    assert posts == [] and arrivals(ctx) == [("settled", False)] and meta_get(ctx.db, "ha_arriving_again") is None
+    assert posts == [] and arrivals(ctx) == [("settled", False)]
     assert get_item(ctx.db, CHAT)["notified"] is None and chat["stream"] == "blocking"
 
 def test_a_declaration_that_says_neither_is_no_arrival(tmp_path):

@@ -794,8 +794,9 @@ class Declared:
         the newest (`shape.declared.undecorate` says what holds after it is not). The chat is
         written by the engine's one write (`_store`), which decorates it by the new row, the cap that the row keeps
         with it. Where the declaration makes the chat notify, saying `--blocking`, or `--time-sensitive` within the
-        cap, the chat arrives again for the notifier (`notify.policy.arrive_again`; C7.8), also where the write
-        changed nothing of it, as where the page came first to a chat that carried the same already. One that says
+        cap, the chat arrives again for the notifier, its row there set back to waiting in this transaction and
+        never removed (`notify.policy.arrive_again`; C7.8), also where the write changed nothing of it, as where the
+        page came first to a chat that carried the same already. One that says
         `--time-sensitive` alone and is capped makes the chat notify nothing, and is no arrival."""
         db, chat_id = self.ctx.db, f"chat:{session.id}"
         chat = before = get_item(db, chat_id)
@@ -818,7 +819,7 @@ class Declared:
         if message is not None:
             put_message(db, message, now, f"{_DECLARED_KEY}{declaration.id}", written["positron"])
         if declaration.blocking or (declaration.time_sensitive and not capped_now):
-            arrive_again(db, chat_id)
+            arrive_again(db, chat_id, now)
 
     def _supersede_prose_cards(self, session_id: str, since: float, now: float) -> None:
         """Each `qna:` item of source `prose-yesno` of the session `session_id` whose current router row was
