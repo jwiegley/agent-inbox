@@ -772,7 +772,9 @@ def stand_in_runner(cfg: Config) -> Callable[..., Awaitable[RunResult]]:
 
 
 # The director's commit that the dialog's end-to-end tests run on (Task 14 of the dialog plan): R1 and R2's, or the
-# director plan's R6 and R8 commit, by its full id.
+# director plan's R6 and R8 commit, by its full id. From the whole-branch review of phase 2D on, every hera-marked run
+# names the tip of the director's line as recomposed on AR1, 10abc17e705dd4bc5f71e6e306f693fd80843f75 (its landing
+# candidate, 8290d01db22c49694a8d664bab8556f4bcebaad0, skips the No, then chat paths).
 DIALOG_COMMIT_ENV = "AGENT_INBOX_DIALOG_COMMIT"
 
 
