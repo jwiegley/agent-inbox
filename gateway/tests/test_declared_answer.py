@@ -15,11 +15,13 @@ import pytest
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor
+from agent_inbox.executors import conductor, steward
 from agent_inbox.lifecycle import close
 from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED
+from agent_inbox.executors.declared import settle_cut_off
 from agent_inbox.receipts import line_receipt, record_receipt, with_receipt
+from agent_inbox.server import startup
 from agent_inbox.sources import Output
 from agent_inbox.store import get_item, put_item, txn
 from tests.fakes import FakeSources
@@ -34,6 +36,10 @@ from tests.test_declared_chat import CHAT
 from tests.test_declared_leave import GONE, READS, johns_message_sent, stood
 from tests.test_declared_leave import no_evidence_failed  # noqa: F401  (autouse here too: no evidence of this file fails)
 from tests.test_ha_dispatch import press, tapped             # a card's button, and its tap awaited to its task's end
+from tests.test_steward_answers import cut_off               # an executor at work cancelled, as a shutdown would
+
+# The tests whose executor is made to fail, each with the events that say so (`tests.test_declared_accept`'s guard).
+FAILED = {"test_an_answer_from_a_notification_whose_executor_fails_is_settled_at_once": ["ha.dispatch_failed"]}
 
 IDENTITY = {"session": ARES, "tool": "claude"}
 SENT = {"success": True, "tagged": False, "submitted": True}
@@ -422,6 +428,121 @@ def test_an_answer_from_a_notification_goes_the_same_way_not_held(tmp_path):
     assert (now_item(ctx, item)["state"], receipt(ctx)["state"], receipt(ctx)["text"]) == ("answered", "recorded", "✓ Recorded")
     row = ctx.db.execute("SELECT op, prompt, item_id, device_id, hold_id, state FROM conductor_sends").fetchone()
     assert tuple(row) == ("answer", "Hold", item["id"], "ha", None, "sent")  # the pseudo device's write, by the same route
+
+# The parked finding of Task 10: an answer whose executor is cut off, by a stop, a crash or its task's cancellation,
+# left its item `sending` for good. It is settled from the direct route's own row of the send, and never sent again.
+
+def blocked_at(ctx, where, started):
+    """`accept_poll`'s runner, but that a call of `where`, the launcher's `identity` or agent-deck's `send`, is
+    recorded and then never answered: `started` is set once it is there, for the test to cut its executor off."""
+    answers = answering(ctx.calls, identity=IDENTITY)
+
+    async def runner(argv, *, stdin=None, timeout, env=None):
+        if ("send" if "send" in argv else argv[-1]) == where:
+            ctx.calls.append((list(argv), stdin))
+            started.set()
+            await asyncio.Event().wait()
+        return await answers(argv, stdin=stdin, timeout=timeout, env=env)
+    return runner
+
+async def cut_off_at(ctx, item, where):
+    """The held answer of `ctx.answer_id` applied at CTX_NOW + 4 and its executor cut off at `where`
+    (`blocked_at`), a tick of the engine having found it at work first: the send's row as that leaves it."""
+    started = asyncio.Event()
+    ctx.run = blocked_at(ctx, where, started)
+    applying = asyncio.create_task(ctx.holds.tick(CTX_NOW + 4))
+    await started.wait()
+    ctx.clock.t = ctx.sources.now = CTX_NOW + 5
+    await ctx.engine.tick()
+    assert (now_item(ctx, item)["state"], receipt(ctx)["text"]) == ("sending", "Sending A")       # its executor's still
+    await cut_off(applying)
+    return ctx.db.execute("SELECT send_id, state, baseline FROM conductor_sends").fetchone()
+
+@pytest.mark.parametrize("by", ["tick", "restart"])
+@pytest.mark.parametrize("where, state, code, text, item_state", [
+    ("identity", "refused", "not_sent", "Not sent", "open"),                          # before its baseline: nothing was typed
+    ("send", "uncertain", None, "Uncertain: check the session", "uncertain")])        # agent-deck called: it cannot be known
+def test_an_answer_whose_executor_is_cut_off_is_settled_from_its_sends_row_and_never_sent_again(tmp_path, by, where, state, code,
+                                                                                                text, item_state):
+    ctx, made, item = declared_poll(tmp_path)
+    assert answer(ctx, item, "A", hold_ms=3000, settle=False)[0] == 202
+
+    async def go():
+        row = await cut_off_at(ctx, item, where)
+        linked = json.loads(ctx.db.execute("SELECT payload FROM answers WHERE answer_id = ?", (ctx.answer_id,)).fetchone()["payload"])
+        assert (row["state"], row["baseline"] is None, linked["send_id"]) == ("sending", where == "identity", row["send_id"])
+        ctx.clock.t = ctx.sources.now = CTX_NOW + 10
+        if by == "restart":                                      # a new process awaits no send: its start settles what the stop left
+            conductor._FLIGHTS.clear()
+            assert (await startup(ctx))["sends_settled"] == 1
+        else:                                                    # within the run, the engine's tick does
+            await ctx.engine.tick()
+    run(go())
+    after = now_item(ctx, item)
+    assert (receipt(ctx)["state"], receipt(ctx)["code"], receipt(ctx)["text"]) == (state, code, text) and after["answer"]["receipt"] == receipt(ctx)
+    assert (after["state"], after["stream"]) == (item_state, "blocking")             # back in its run, or in it uncertain
+    assert ctx.db.execute("SELECT state FROM conductor_sends").fetchone()["state"] == ("refused" if where == "identity" else "uncertain")
+    typed = len(sends(ctx))                                      # the one call that was cut off, or none
+    assert typed == (1 if where == "send" else 0)
+    ctx.run = answering(ctx.calls, identity=IDENTITY)
+    for t in (20, 40, 700):
+        ctx.clock.t = ctx.sources.now = CTX_NOW + t
+        run(ctx.engine.tick())
+    run(Engine(ctx, ctx.sources).tick())
+    assert len(sends(ctx)) == typed and now_item(ctx, item)["state"] == item_state   # never sent again, by a tick or a new start
+    if item_state == "open":
+        assert (after["reason"], verdict_of(ctx, made["id"])["ended_at"]) == (None, None)        # its question stands: answered again,
+        assert answer(ctx, now_item(ctx, item), "B")[0] == 202                                    # it is typed once
+        assert sends(ctx) == [(SEND_ARGV, "Hold")] and now_item(ctx, item)["state"] == "answered"
+    else:
+        assert after["reason"]["text"] == text and verdict_of(ctx, made["id"])["ended_at"] is not None
+        assert answer(ctx, now_item(ctx, item), "B")[0] == 409   # the answer whose outcome is unknown holds it (C3.1)
+
+@pytest.mark.parametrize("row, state", [(None, "refused"), ("refused", "refused"), ("uncertain", "uncertain"), ("sent", "uncertain"),
+                                        ("replied", "uncertain"), ("held", "uncertain"), ("sending", None)])
+def test_a_cut_off_answer_is_settled_by_what_its_sends_row_says(tmp_path, row, state):
+    ctx, made, item = declared_poll(tmp_path)
+    answer(ctx, item, "A", hold_ms=3000, settle=False)
+
+    async def go():
+        sent = await cut_off_at(ctx, item, "identity")
+        with txn(ctx.db):
+            if row is None:                                      # cut off before its send's row was written
+                ctx.db.execute("DELETE FROM conductor_sends")
+            else:
+                ctx.db.execute("UPDATE conductor_sends SET state = ?", (row,))
+        if row == "sending":                                     # a send that this process still awaits is the route's
+            conductor._FLIGHTS[sent["send_id"]].awaited = True
+        steward._SENDING[(ctx.device, ctx.answer_id)] = ctx.clock.monotonic()        # while an executor of this process holds it,
+        assert settle_cut_off(ctx, now_item(ctx, item), CTX_NOW + 10) is None        # within its bound, it is the executor's
+        assert now_item(ctx, item)["state"] == "sending" and receipt(ctx)["state"] == "sending"
+        del steward._SENDING[(ctx.device, ctx.answer_id)]
+        return settle_cut_off(ctx, now_item(ctx, item), CTX_NOW + 10)
+    assert run(go()) == state
+    after = now_item(ctx, item)
+    assert after["state"] == {"refused": "open", "uncertain": "uncertain", None: "sending"}[state]
+    assert receipt(ctx)["state"] == (state or "sending") and after["answer"]["receipt"] == receipt(ctx)
+    assert settle_cut_off(ctx, after, CTX_NOW + 11) is None      # settled once: an item no longer `sending` is left as it is
+    conductor._FLIGHTS.clear()
+
+def test_an_answer_from_a_notification_whose_executor_fails_is_settled_at_once(tmp_path):
+    ctx, posts = ha_ctx(tmp_path / "state")
+    made, item = accept_poll(ctx, tmp_path)
+    ha_due(ctx)
+    body = posts[-1]
+
+    async def failing(session, known):
+        raise RuntimeError("the read failed")
+    ctx.sources.output = failing                                 # the check under the lock raises: nothing was typed
+
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await tapped(ctx, c, press(body, "B"))
+    ctx.answer_id = run(go())
+    after = now_item(ctx, item)                                  # settled by the intake's own settle of a failed task, within the run
+    assert sends(ctx) == [] and (receipt(ctx)["state"], receipt(ctx)["code"], receipt(ctx)["text"]) == ("refused", "not_sent", "Not sent")
+    assert (after["state"], after["stream"], after["reason"], verdict_of(ctx, made["id"])["ended_at"]) == ("open", "blocking", None, None)
+    assert tuple(ctx.db.execute("SELECT state, baseline FROM conductor_sends").fetchone()) == ("refused", None)
 
 def test_the_audit_records_it_as_any_answer_and_holds_no_label(tmp_path):
     ctx, made, item = declared_poll(tmp_path)

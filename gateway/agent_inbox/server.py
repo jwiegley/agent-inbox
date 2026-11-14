@@ -18,7 +18,8 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    message that it carried with it; then each card left `sending` from its router row
    (`executors.router.settle_cut_off`), and each held Chat that closed its card answered, now or before the stop, with
    its chat still to open on the question (`api.dialog.sweep_recorded`); each steward answer whose executor was cut off
-   from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); each message of John's still
+   from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); each declared poll's answer whose
+   executor was cut off from its send's row alone (`executors.declared.settle_cut_off`); each message of John's still
    `sending` from its route's record (`_settle_messages`); and last each answer from a notification that was accepted
    and never handed to its executor, its row of `answers` still `accepted`, which no owner's record names, refused
    `Not sent`, its item back in its run where it is still `sending` (`api.ha.settle_unsent`; the coordinator's ruling
@@ -80,7 +81,7 @@ from agent_inbox.clock import Clock
 from agent_inbox.config import Config, StatePaths, ensure_state_dir, load_tag_key, load_webhook
 from agent_inbox.context import Context
 from agent_inbox.engine import Engine
-from agent_inbox.executors import conductor, discussion, router, steward
+from agent_inbox.executors import conductor, declared, discussion, router, steward
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.health import Health
@@ -242,6 +243,7 @@ async def startup(ctx: Context) -> dict:
     cut_off = conductor.settle_cut_off(ctx, now)
     await _settle_cards(ctx, now)
     await _settle_steward_answers(ctx, now)
+    _settle_declared_answers(ctx, now)
     await _settle_messages(ctx, now)
     _settle_unsent(ctx, now)
     sends_settled = len(in_flight - _in_flight(ctx))
@@ -374,6 +376,20 @@ async def _settle_steward_answers(ctx: Context, now: float) -> None:
                 ctx.raise_notice(notice[0], **notice[1])
             except Exception as error:
                 log_event("steward.notice_failed", check=notice[0], error=type(error).__name__.lower())
+
+
+def _settle_declared_answers(ctx: Context, now: float) -> None:
+    """Each declared poll's answer still `sending` whose executor the stop cut off, settled from its send's row,
+    which the conductor route's settle has settled first (`executors.declared.settle_cut_off`; C8.12; the
+    coordinator's ruling on Task 10's parked finding): `Not sent`, its item back `open` in its run, where nothing
+    was typed, and `Uncertain: check the session` where that cannot be known; never sent again. An answer from a
+    notification that was never handed to its executor, its row still `accepted`, is left for the intake's settle
+    (`_settle_unsent`). One that cannot be settled is logged, and keeps no other from its settle."""
+    for item in _sending(ctx, "ask:"):
+        try:
+            declared.settle_cut_off(ctx, item, now)
+        except Exception as error:
+            log_event("startup.settle_failed", item=item["id"], error=type(error).__name__.lower())
 
 
 async def _settle_messages(ctx: Context, now: float) -> None:

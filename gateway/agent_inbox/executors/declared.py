@@ -44,6 +44,20 @@ The send's row of `conductor_sends`, its `conductor-send` record and its reply a
 reply joins the session's chat only where the store holds one. The label is neither logged nor recorded: the
 record names the item, the hold, the device, and the send's state and code.
 
+An answer whose executor is cut off (§4.7, UX-16; the coordinator's ruling on Task 10's parked finding), by a stop, a
+crash, its task's cancellation or a failure, would keep its item and its row of `answers` `sending` for good, since
+only the executor's own write ends them, and the question would be out of the stream with `Sending {key}` and refuse
+every new answer. So the executor does as the steward's does. While it runs it holds the answer as this process's
+(the steward executor's `_SENDING`, its bound and its `_at_work`); and just before the send it keeps the send's id on
+the answer's row (`_link`), under which the direct route writes the send's row before anything is awaited. An answer
+that no executor of this process holds any more is then settled from that row, the direct route's own record of the
+send (`settle_cut_off`): at the gateway's start, at each tick of the engine, and at once where a notification's task
+failed (`api.ha._settle_failed`). No id kept, no row under it, or a row `refused`: nothing was typed, `Not sent`, the
+item back `open` in its run with its declaration standing. Any other row, one cut off after its baseline and one whose
+send was made among them: whether the label was typed for the question cannot be known, `Uncertain: check the
+session`, the item `uncertain`. A row still `sending` is the route's to settle first, and is left to it while
+agent-deck is called for it. Nothing is ever sent again.
+
 An answer from a notification (C7.3, C7.7) is the pseudo device's write, handed over with `ha` as its device, under
 which its row of `answers` stands; typed and submitted, it closes its item with C1.5's `Answered {key} from the
 {via}`."""
@@ -54,13 +68,17 @@ from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.declared import end, johns_words, standing, stands
 from agent_inbox.executors.conductor import send
-# The steward executor's reading of an answer that is still to be sent, its row of `answers` still `sending`, so that
-# the two executors that type an answer by the direct route have one copy of it.
-from agent_inbox.executors.steward import _unsettled
+from agent_inbox.executors.conductor import settle_cut_off as settle_sends_cut_off
+# The steward executor's own, so that the two executors that type an answer by the direct route have one copy of each:
+# its reading of an answer that is still to be sent, its row of `answers` still `sending` (`_unsettled`); the answers
+# that an executor of this process is sending, and for how long one holds its answer (`_SENDING`, `_at_work`); the
+# send's id kept on the answer's row before the send (`_link`); and the reading of that link (`_linked_send`).
+from agent_inbox.executors.steward import _SENDING, _at_work, _link, _linked_send, _unsettled
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
-from agent_inbox.receipts import HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
+from agent_inbox.receipts import (HA_DEVICE, as_write, holds_answer, line_receipt, new_receipt, record_receipt,
+                                  with_receipt)
 from agent_inbox.shape import escapes
 from agent_inbox.store import get_item, put_item, txn
 from agent_inbox.vocab import VIA_WORDS
@@ -77,7 +95,20 @@ async def send_declared_answer(ctx: Context, item: dict, answer: dict) -> dict:
     hold's `hold_id`), to the session that asked: the chosen option's label typed by the direct route, once, while
     the question still stands (see the module's docstring). It returns the receipt that the answer then has, the
     one that its row of `answers` holds: `recorded`; `uncertain`; `refused`, `changed` or `not_sent`; or `dropped`,
-    `resolved`, where John's own words came first. `item` is the item as the applier stored it, `sending`."""
+    `resolved`, where John's own words came first. `item` is the item as the applier stored it, `sending`. While it
+    runs the answer is this process's (`_SENDING`), which the settle of a cut-off answer passes over
+    (`settle_cut_off`)."""
+    sending = (answer["device_id"], answer["answer_id"])
+    _SENDING[sending] = ctx.clock.monotonic()
+    try:
+        return await _send_answer(ctx, item, answer)
+    finally:  # however it ends: an answer that it left `sending` is `settle_cut_off`'s
+        _SENDING.pop(sending, None)
+
+
+async def _send_answer(ctx: Context, item: dict, answer: dict) -> dict:
+    """`send_declared_answer`'s work: the session and the label, then the send, its id kept on the answer's row
+    before it is made (`_link`), and the outcome written."""
     session_id = item["asker"]["session_id"]
     session = None if ctx.catalog is None or session_id is None else ctx.catalog.session(session_id)
     label = next((option["label"] for option in item["options"] or () if option["key"] == answer["choice"]), None)
@@ -101,12 +132,63 @@ async def send_declared_answer(ctx: Context, item: dict, answer: dict) -> dict:
         still = await stands(ctx, ctx.sources, row, current, now=ctx.clock.now(), read_at=None, shortcut=False)
         return None if still else "not_sent" if still is None else "changed"
 
+    send_id = _link(ctx.db, answer)  # nothing is awaited from here to the send's own row
+    if send_id is None:  # settled meanwhile, its executor held past its bound: nothing is typed
+        log_event("declared.settled_elsewhere", target=item["id"], answer=answer["answer_id"])
+        return _kept(ctx.db, answer["device_id"], answer["answer_id"])
     sent = await send(ctx, session, label, chat_id=f"chat:{session.id}", op="answer", item_id=item["id"],
-                      device_id=answer["device_id"], hold_id=answer.get("hold_id"),
+                      device_id=answer["device_id"], hold_id=answer.get("hold_id"), send_id=send_id,
                       wanted=lambda db: _unsettled(db, answer), before=check)
     if words:
         return _write(ctx, item["id"], answer, _IN_WORDS, ctx.clock.now(), winner=words[0])
     return _write(ctx, item["id"], answer, _outcome(sent["state"], sent["code"]), ctx.clock.now())
+
+
+def settle_cut_off(ctx: Context, item: dict, now: float) -> str | None:
+    """Settle at `now` the answer that the declared poll `item` holds, `sending` with its row of `answers`, when no
+    executor of this process holds it (`_at_work`), its executor cut off; and return the state of the receipt that
+    the answer's row then holds, None where nothing was settled (see the module's docstring; C8.12).
+
+    It is settled from its send's row of `conductor_sends`, the one whose id the executor kept on the answer's row
+    (`_link`), and by nothing else: no id kept, or no row under it, or a row `refused`, is `Not sent`, nothing having
+    been typed, the item back `open` in its run and its declaration standing; any other row, `uncertain`, `sent`,
+    `replied` or `held`, is `Uncertain: check the session`, the item `uncertain`, since the row does not say whether
+    the label was typed and submitted for the question or queued for another turn. A row still `sending` is first
+    settled by the direct route's own settle of the sends that no process awaits
+    (`executors.conductor.settle_cut_off`), which the engine's tick and the start run before this in any case; one
+    that this process still awaits stays `sending`, and its answer is left as it is. Each outcome is written as the
+    executor writes its own (`_write`), and nothing is sent.
+
+    None, writing nothing: for an item not `sending` or holding no answer; an answer that an executor of this
+    process still holds; one whose row of `answers` is not `sending`, an answer from a notification still
+    `accepted` among them, which is the intake's (`api.ha.settle_unsent`); and one whose send agent-deck is called
+    for now, or that this process still awaits."""
+    own, db = item["answer"], ctx.db
+    answer = None if own is None else as_write(own)  # as its executor was handed it: the pseudo device's, or its own
+    if answer is None or item["state"] != "sending" or _at_work(ctx, answer):
+        return None
+    linked = _linked_send(ctx, answer)
+    if linked is None or linked[2]:  # no row still `sending`; or agent-deck is called for it: what it types is the send's
+        return None
+    send_id = linked[1]
+    made = _send_state(db, send_id, item["id"])
+    if made == "sending":
+        settle_sends_cut_off(ctx, now)
+        made = _send_state(db, send_id, item["id"])
+        if made == "sending":
+            return None
+    outcome = _NOT_SENT if made in (None, "refused") else _UNCERTAIN
+    log_event("declared.cut_off", target=item["id"], answer=answer["answer_id"], outcome=outcome)
+    return _write(ctx, item["id"], answer, outcome, now)["state"]
+
+
+def _send_state(db: sqlite3.Connection, send_id: str | None, item_id: str) -> str | None:
+    """The state of the row of `conductor_sends` that carries an answer to `item_id` under the id `send_id`; None
+    for no id, and for an id that no such row stands under, the send never begun."""
+    row = None if send_id is None else db.execute(
+        "SELECT state FROM conductor_sends WHERE send_id = ? AND item_id = ? AND op = 'answer'",
+        (send_id, item_id)).fetchone()
+    return None if row is None else row["state"]
 
 
 def _outcome(state: str, code: str | None) -> str:

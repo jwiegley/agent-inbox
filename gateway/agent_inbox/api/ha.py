@@ -84,7 +84,7 @@ from agent_inbox.api.app import json_body, json_response, listener_of
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
-from agent_inbox.executors import conductor, router
+from agent_inbox.executors import conductor, declared, router
 from agent_inbox.executors.discussion import SENDING_LINE, delivery, ha_event, turn_key
 from agent_inbox.ids import TAG, new_uuid
 from agent_inbox.lifecycle import close, stream_of
@@ -522,13 +522,20 @@ async def _settle_failed(ctx: Context, item_id: str, answer_id: str) -> bool:
       of the answer, the item stays `sending` for the engine's rule 1, which reads the same row.
     - A steward's, its row `sending`: nothing here. The engine's tick settles it from its steward's lines and its
       send's row, `Not sent` where no send was made (`steward.settle_cut_off`), its executor no longer at work.
+    - A declared poll's, its row `sending`: the declared executor's settle of an answer cut off
+      (`declared.settle_cut_off`), from its send's row alone: `Not sent`, the item back `open`, where nothing was
+      typed, and `Uncertain` where that cannot be known. One whose send this process still awaits stays `sending`,
+      for the engine's tick, which makes the same settle.
     - An item that no longer holds the answer in `sending`: nothing, since it was settled meanwhile."""
     now = ctx.clock.now()
     if _refuse_unsent(ctx, item_id, answer_id, now):
         return True
     item = get_item(ctx.db, item_id)
-    if (item is None or not item_id.startswith("qna:") or item["state"] != "sending"
-            or not holds_answer(item, HA_DEVICE, answer_id)):
+    if item is None or item["state"] != "sending" or not holds_answer(item, HA_DEVICE, answer_id):
+        return False
+    if item_id.startswith("ask:"):
+        return declared.settle_cut_off(ctx, item, now) is not None
+    if not item_id.startswith("qna:"):
         return False
     return await router.settle_cut_off(ctx, item, now)
 
