@@ -149,7 +149,8 @@ def test_the_whole_snapshot_and_each_detail(tmp_path):
                 assert quiet["paused_since"]
                 assert body["conductors"][1]["steward"]["open_questions"] == ["stq:dev-steward:dev-1"]
                 assert [(t["channel"], t["posts_7d"], t["steward"]) for t in body["topics"]] == [
-                    ("fleet", 3, None), ("dev-fleet", 12, "dev-steward"), ("dev-quiet", 0, "dev-quiet-steward")]
+                    ("dev-fleet", 12, "dev-steward"), ("dev-quiet", 0, "dev-quiet-steward"), ("fleet", 3, None)]
+                assert body["topics"][0]["subscribers"] == ["dev-steward", "dev-worker"]
                 assert {k: ctx.health()["sources"][k] for k in FLEET_SOURCES} == {
                     "channels": "ok", "mail_doctor": "ok", "session_output": "ok"}
 

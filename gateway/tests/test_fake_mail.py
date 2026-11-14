@@ -17,9 +17,9 @@ def test_the_stand_ins_text_is_read_as_agent_mails(tmp_path):
     assert lines[-1] == "bound name none; host hera; watch backend poll; mailbox on NFS: not checked"
     channels, cut = parse_channels(text)
     assert cut is False and [(c.name, c.purpose, c.posts_7d, c.subscribers) for c in channels] == [
-        ("fleet", "Fleet-wide notices; every host reads them", 3, ()),
-        ("dev-fleet", "The fixture fleet's pins", 12, ("dev-worker", "dev-steward")), ("dev-quiet", "A topic nobody posts on", 0, ())]
-    assert channels[0].last_post is not None and channels[2].last_post is None
+        ("dev-fleet", "The fixture fleet's pins", 12, ("dev-steward", "dev-worker")),
+        ("dev-quiet", "A topic nobody posts on", 0, ()), ("fleet", "Fleet-wide notices; every host reads them", 3, ())]
+    assert channels[0].last_post is not None and channels[1].last_post is None
     quiet, paused = (fake_mail.doctor_text({"paused": p}, tmp_path / "fleet.json") for p in (False, True))
     assert (parse_doctor(quiet[0]), quiet[1], parse_doctor(paused[0]), paused[1]) == (False, 0, True, 1)
     assert paused[0].splitlines()[1] == f"finding: paused: {tmp_path / 'fleet.json'} exists, so this host sends nothing and rings no doorbell"
@@ -56,11 +56,11 @@ def fleet_doc(cfg):
 def test_the_channels_text_is_agent_mails_line_for_line_and_the_doctors_two_texts_are_whole(tmp_path):
     assert fake_mail.channels_text(fleet.MAIL, "hera") == (
         "agent-mail: 3 channel(s)\n"
+        "+dev-fleet: The fixture fleet's pins; 12 post(s) in 7 days; last post 20261112T184803Z; "
+        "subscribers listed: dev-steward, dev-worker\n"
+        "+dev-quiet: A topic nobody posts on; 0 post(s) in 7 days; last post none; subscribers listed: none\n"
         "+fleet: Fleet-wide notices; every host reads them; 3 post(s) in 7 days; last post 20261112T184803Z; "
         "subscribers listed: none\n"
-        "+dev-fleet: The fixture fleet's pins; 12 post(s) in 7 days; last post 20261112T184803Z; "
-        "subscribers listed: dev-worker, dev-steward\n"
-        "+dev-quiet: A topic nobody posts on; 0 post(s) in 7 days; last post none; subscribers listed: none\n"
         "known sessions (approximate; member records are written by peers): none\n"
         "bound name none; host hera; watch backend poll; mailbox on NFS: not checked\n")
     none = fake_mail.channels_text({"channels": [], "paused": False}, "other")
@@ -74,21 +74,27 @@ def test_the_channels_text_is_agent_mails_line_for_line_and_the_doctors_two_text
 
 def test_the_fleet_writes_its_mail_with_the_stamp_of_the_writing_and_leaves_the_constant_as_it_is(tmp_path):
     assert fleet.MAIL == {"channels": [
-        {"name": "fleet", "purpose": "Fleet-wide notices; every host reads them", "posts_7d": 3,
-         "last_post": "20261112T184803Z", "subscribers": []},
         {"name": "dev-fleet", "purpose": "The fixture fleet's pins", "posts_7d": 12, "last_post": "20261112T184803Z",
-         "subscribers": ["dev-worker", "dev-steward"]},
+         "subscribers": ["dev-steward", "dev-worker"]},
         {"name": "dev-quiet", "purpose": "A topic nobody posts on", "posts_7d": 0, "last_post": None,
-         "subscribers": []}], "paused": False}
+         "subscribers": []},
+        {"name": "fleet", "purpose": "Fleet-wide notices; every host reads them", "posts_7d": 3,
+         "last_post": "20261112T184803Z", "subscribers": []}], "paused": False}
+    # M12 of the dashboard's whole-branch review: in the order agent-mail prints them, the channels by name and each
+    # one's subscribers by name (its `list_channels`), so that the fleet shows no order production never gives
+    names = [channel["name"] for channel in fleet.MAIL["channels"]]
+    assert names == sorted(names) and len(names) == 3
+    assert all(channel["subscribers"] == sorted(channel["subscribers"]) for channel in fleet.MAIL["channels"])
+    assert len(fleet.MAIL["channels"][0]["subscribers"]) == 2                      # one with two, so the order shows
     kept = json.dumps(fleet.MAIL)
     cfg = dev_state(tmp_path); doc = fleet_doc(cfg); mail = doc["mail"]
     (written,) = {row["last_activity_at"] for row in doc["sessions"]}                # `2026-11-13T05:10:00Z`
     stamp = written.replace("-", "").replace(":", "")                                # the same second, as a steward's stamp
-    assert [c["last_post"] for c in mail["channels"]] == [stamp, stamp, None] and mail["paused"] is False
+    assert [c["last_post"] for c in mail["channels"]] == [stamp, None, stamp] and mail["paused"] is False
     unstamped = lambda m: [{**c, "last_post": None} for c in m["channels"]]
     assert unstamped(mail) == unstamped(fleet.MAIL) and json.dumps(fleet.MAIL) == kept
     channels, cut = parse_channels(fake_mail.channels_text(mail, "hera"))
-    assert cut is False and [c.last_post is not None for c in channels] == [True, True, False]
+    assert cut is False and [c.last_post is not None for c in channels] == [True, False, True]
 
 def test_the_stand_in_answers_nothing_from_a_state_that_is_not_the_fleets(tmp_path, monkeypatch, capsys):
     cfg = dev_state(tmp_path); path = cfg.state_dir / "fleet" / "fleet.json"; whole = path.read_text()
@@ -151,7 +157,7 @@ def test_the_gateways_mail_reader_reads_the_topics_and_the_pause_through_the_wra
     assert calls == [([str(DEV_AGENT_MAIL), call], 15, {"TMUX_TMPDIR": str(tmp_path / "tmux"), "TMUX": ""})
                      for call in ("channels", "doctor")]
     assert [(c.name, c.posts_7d, c.subscribers) for c in mail.channels()] == [
-        ("fleet", 3, ()), ("dev-fleet", 12, ("dev-worker", "dev-steward")), ("dev-quiet", 0, ())]
+        ("dev-fleet", 12, ("dev-steward", "dev-worker")), ("dev-quiet", 0, ()), ("fleet", 3, ())]
     assert (mail.truncated(), mail.paused(), mail.channels_status(CTX_NOW), mail.doctor_status(CTX_NOW)) == (
         False, False, "ok", "ok")
     fleet.set_mail(ctx.cfg, paused=True); run(mail.refresh_doctor())

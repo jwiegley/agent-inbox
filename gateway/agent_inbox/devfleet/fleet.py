@@ -184,15 +184,16 @@ REMOTE_LISTED = (
     Listed("dev-remote-shell", "de0e0021-1794100000", "waiting", "background-work", detail="1 shell"),
 )
 
-# What agent-mail's stand-in answers from, fleet.json's `mail` (C4.6): the topics, a channel's `last_post` a steward's
-# stamp, as agent-mail prints one, or None; and whether hera's mail is paused. `write_fleet` writes the stamp of the
-# writing in place of each of the two stamps here.
+# What agent-mail's stand-in answers from, fleet.json's `mail` (C4.6): the topics, in the order agent-mail prints them,
+# the channels by name and each one's subscribers by name, which the stand-in prints as they stand; a channel's
+# `last_post` a steward's stamp, as agent-mail prints one, or None; and whether hera's mail is paused. `write_fleet`
+# writes the stamp of the writing in place of each of the two stamps here.
 MAIL = {"channels": [
-    {"name": "fleet", "purpose": "Fleet-wide notices; every host reads them", "posts_7d": 3,
-     "last_post": "20261112T184803Z", "subscribers": []},
     {"name": "dev-fleet", "purpose": "The fixture fleet's pins", "posts_7d": 12, "last_post": "20261112T184803Z",
-     "subscribers": ["dev-worker", "dev-steward"]},
-    {"name": "dev-quiet", "purpose": "A topic nobody posts on", "posts_7d": 0, "last_post": None, "subscribers": []}],
+     "subscribers": ["dev-steward", "dev-worker"]},
+    {"name": "dev-quiet", "purpose": "A topic nobody posts on", "posts_7d": 0, "last_post": None, "subscribers": []},
+    {"name": "fleet", "purpose": "Fleet-wide notices; every host reads them", "posts_7d": 3,
+     "last_post": "20261112T184803Z", "subscribers": []}],
     "paused": False}
 # What `dev-fleet set` changes of a session's row, by the key it takes for each (`set_session`).
 SESSION_KEYS = ("status", "substate", "detail", "background", "archived")

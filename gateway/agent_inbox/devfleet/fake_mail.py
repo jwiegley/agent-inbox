@@ -36,9 +36,10 @@ class Refused(Exception):
 
 def channels_text(mail: dict, host: str) -> str:
     """`agent-mail channels`' text with no name (C3.7), made from `mail`'s channels: the first line with their count;
-    a line for each, in their order, its `last_post` a steward's stamp or `none` and its subscribers `none` when it
-    lists none; the known sessions line; and last the line of the binding, the host, the watch backend and the
-    mailbox's file system, as agent-mail prints them for a caller with no name on `host`."""
+    a line for each, in their order, which the fleet keeps as agent-mail's own, by name (`fleet.MAIL`), its
+    `last_post` a steward's stamp or `none` and its subscribers, in their order too, `none` when it lists none; the
+    known sessions line; and last the line of the binding, the host, the watch backend and the mailbox's file system,
+    as agent-mail prints them for a caller with no name on `host`."""
     channels = mail["channels"]
     lines = [f"agent-mail: {len(channels)} channel(s)"]
     lines += [f"+{channel['name']}: {channel['purpose']}; {channel['posts_7d']} post(s) in 7 days; last post "
