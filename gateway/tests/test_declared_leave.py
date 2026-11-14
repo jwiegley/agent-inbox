@@ -12,6 +12,7 @@ from dataclasses import replace
 import pytest
 
 from agent_inbox import declared
+from agent_inbox.api.writes import _apply_unread
 from agent_inbox.clock import ts
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.lifecycle import close, mark_read, stream_of
@@ -22,7 +23,7 @@ from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.shape.declared import PRIOR
 from agent_inbox.sources import Output
 from agent_inbox.store import due_returns, get_item, newest_message, put_item, put_message, set_return_at, txn
-from tests.helpers import CTX_NOW, enrol
+from tests.helpers import CTX_NOW, enrol, run
 
 # Test helpers
 from tests.test_declared_accept import (ARES, ARGV, BODY, SESSIONS, accepted_ask, declare, events, message_count, moved,
@@ -32,6 +33,8 @@ from tests.test_declared_chat import AT_PROMPT, CANARY, CHAT, PLAIN, SAID, accep
 from tests.test_transcript_watch import answer_call, answer_receipt
 
 GONE = dict(outcome="pending")                         # a `question` read that shows the session at work on something new
+NEEDS_PANE = {"enabled": False, "via": None, "reason": "Needs the pane for now"}       # C1.2: an escape present and disabled
+SESSIONS_CHAT = {"enabled": True, "via": "conductor", "reason": None}                  # the session's chat, by the direct route
 READS = ("output", "identity", "question")
 FAILS = "test_the_close_for_johns_message_and_the_drop_of_its_hold_are_one_transaction"    # the one test whose evidence is made to fail
 
@@ -475,6 +478,12 @@ def test_mark_read_returns_after_4_hours_only_while_the_declared_question_still_
     tick_at(ctx, engine, sources, at - 1); assert ask_item(ctx, made)["state"] == "marked_read"
     tick_at(ctx, engine, sources, at); item = ask_item(ctx, made)
     assert (item["state"], item["marks"]["returned"], item["stream"]) == ("open", True, "blocking")     # back, once
+    assert (item["escapes"]["reply"], item["escapes"]["chat"]) == (None, NEEDS_PANE)   # no Reply, ever (C1.2); its Chat fails closed
+    tick_at(ctx, engine, sources, at + 5); item = ask_item(ctx, made)                  # until the next tick shapes it again (F4)
+    assert item["escapes"] == {"reply": None, "chat": SESSIONS_CHAT, "more": None, "drop": None}
+    rev = item["rev"]
+    tick_at(ctx, engine, sources, at + 10)
+    assert ask_item(ctx, made)["rev"] == rev                     # written only when it differs
 
     ctx, engine, sources, made, at = marked(tmp_path / "moved")
     moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 30)
@@ -487,3 +496,34 @@ def test_mark_read_returns_after_4_hours_only_while_the_declared_question_still_
     sources.hosts = {"hera": HostState(False, at - 5, CTX_NOW)}
     tick_at(ctx, engine, sources, at)
     assert due_returns(ctx.db, at + 1) == ["ask:" + made["id"]]              # it waits for a listing
+
+def test_an_ask_item_marked_unread_has_no_reply_and_its_sessions_chat_again(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)
+    stood(sources)
+    before = ask_item(ctx, made)["escapes"]
+    assert before == {"reply": None, "chat": SESSIONS_CHAT, "more": None, "drop": None}
+    read, at = mark_read(ask_item(ctx, made), CTX_NOW + 6, ctx.cfg.tz, noise=False)
+    put_item(ctx.db, read, CTX_NOW + 6, ctx.tag_key); set_return_at(ctx.db, read["id"], at)
+    ctx.clock.t = CTX_NOW + 8
+    run(_apply_unread(ctx, {"target": read["id"]}))             # Mark unread from the history, its hold fallen due
+    item = ask_item(ctx, made)
+    assert (item["state"], item["escapes"]["reply"], item["escapes"]["chat"]) == ("open", None, NEEDS_PANE)
+    sources.hosts = {"hera": HostState(False, CTX_NOW + 9, CTX_NOW)}
+    tick_at(ctx, engine, sources, CTX_NOW + 10)                  # while hera's listing failed nothing is judged: it stays disabled
+    assert ask_item(ctx, made)["escapes"]["chat"] == NEEDS_PANE
+    sources.hosts = {"hera": HostState(True, 0.0, CTX_NOW + 14)}
+    tick_at(ctx, engine, sources, CTX_NOW + 15)
+    assert ask_item(ctx, made)["escapes"] == before and ask_item(ctx, made)["state"] == "open"
+
+def test_an_open_ask_items_chat_follows_its_sessions_binding(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    stood(sources)
+    engine._bound_sessions = frozenset({ARES})                   # as a tick whose discussions bind the session's chat reads it
+    engine._read_reach = lambda snap: None
+    tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert ask_item(ctx, made)["escapes"]["chat"] == {"enabled": True, "via": "discussion", "reason": None}
+    held = {**ask_item(ctx, made), "state": "held", "stream": None}
+    put_item(ctx.db, held, CTX_NOW + 11, ctx.tag_key)            # an item not `open` keeps the escapes it has
+    engine._bound_sessions = frozenset()
+    tick_at(ctx, engine, sources, CTX_NOW + 15)
+    assert ask_item(ctx, made)["escapes"]["chat"]["via"] == "discussion"

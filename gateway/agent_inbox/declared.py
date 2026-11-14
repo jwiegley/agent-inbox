@@ -133,6 +133,7 @@ from agent_inbox.readers.scanstate import HERA, Page
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.declared import PRIOR, answers_to, holds_ask, own_risk, shape_ask, undecorate
+from agent_inbox.shape.escapes import session_chat_escape
 from agent_inbox.shape.pages import prose_message
 from agent_inbox.sources import Output, Snapshot, Sources
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, newest_message, put_message, txn
@@ -891,6 +892,7 @@ class Declared:
           `resolved_elsewhere`, `refused` out of the stream or `uncertain` among them: the declaration ends, and
           nothing is closed;
         - the item is `sending` or `awaiting_confirmation`, its answer's: nothing, and the declaration stands;
+        - an `open` item is first served its own escapes again (`_ask_escapes`), which closes nothing;
         - John's own words (`johns_words`), for an item `open`, or `held` under a hold still pending
           (`_hold_pending`): closed `answered`, `answered_text`, at the send's time, with his message as the winner,
           which the ending keeps; the listeners drop the hold as the close tells them, in the same transaction;
@@ -906,6 +908,8 @@ class Declared:
             return None
         if item["state"] in _ANSWERS:
             return None
+        if item["state"] == "open":
+            item = self._ask_escapes(item, now)
         if item["state"] == "open" or (item["state"] == "held" and _hold_pending(db, item["id"])):
             winner = johns_words(db, row)
             if winner is not None:
@@ -924,6 +928,20 @@ class Declared:
         if item is None or stood is None or not (_closable(item) or item["state"] == "marked_read"):
             return None
         return self._ask_leaves(stood, item, "resolved_in_session", now)
+
+    def _ask_escapes(self, item: dict, now: float) -> dict:
+        """`item`, an `open` `ask:` item whose declaration stands, with the escapes that C8.12's table gives it,
+        written where they differ from those it has, and the item as it then is: no Reply, and its Chat its
+        session's chat, unheld, by this tick's catalog and bindings (`_reach`; `shape.escapes.session_chat_escape`).
+        An `ask:` item is shaped once, at its acceptance, and nothing shapes it again, so this is what gives one
+        that came back into its run, by Mark read's return or by Mark unread, its Chat again, which the return left
+        present and disabled (`shape.escapes.reopened_escapes`; C1.2), and what makes an open item's Chat follow its
+        session's binding. While hera's last listing failed no declaration is judged, and the Chat stays as it is."""
+        wanted = {**item["escapes"], "reply": None, "chat": session_chat_escape(**self._reach(item))}
+        if wanted == item["escapes"]:
+            return item
+        with txn(self.ctx.db):
+            return self._store({**item, "escapes": wanted}, item, now)
 
     def _ask_leaves(self, row: sqlite3.Row, item: dict, code: str, now: float) -> dict | None:
         """The `ask:` item `item` of the declaration `row` leaves on its session's own evidence, for the reason

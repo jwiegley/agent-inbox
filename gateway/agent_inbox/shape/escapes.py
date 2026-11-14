@@ -157,12 +157,16 @@ def reopened_escapes(item: dict) -> dict:
     until its shaper gives it its own again. A chat, and an item with no Chat, keep theirs, as `closed_escapes` left
     them. A router card takes its form's escapes with no route to carry them, `card_escapes` with no capability, no join
     and its row not pending: no Reply for a permission dialog or a prose yes/no, else Reply and Chat present and
-    disabled. Any other item has Reply and Chat present and disabled, which a missed menu's and a pane modal page's
-    always are. The engine's next tick re-shapes a card, a steward question and a page whose source still holds it
-    open; it never re-shapes an open missed menu, whose escapes these are."""
+    disabled. A declared question's `ask:` item never has a Reply (C1.2, C8.12): its Reply stays None and its Chat is
+    present and disabled, until the next tick that judges its declaration serves it as its session's chat again
+    (`declared.Declared._ask_evidence`). Any other item has Reply and Chat present and disabled, which a missed
+    menu's and a pane modal page's always are. The engine's next tick re-shapes a card, a steward question and a page
+    whose source still holds it open; it never re-shapes an open missed menu, whose escapes these are."""
     escapes = dict(item["escapes"])
     if item["chat"] is not None or escapes["chat"] is None:
         return escapes
+    if item["id"].startswith("ask:"):
+        return {**escapes, "reply": None, "chat": _off()}
     if item["id"].startswith("qna:"):
         shaped = card_escapes(item["source"], {"options": {}}, joined=False, multi_select=False, tool=None,
                               listed=False, bound=False, caps=NONE, row_pending=False)
