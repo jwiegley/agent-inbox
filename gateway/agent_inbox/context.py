@@ -14,11 +14,12 @@ from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import Turn
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.readers.run import RunResult, TextResult, run_json, run_text
 from agent_inbox.routercopy import CopyGuard
 
 if TYPE_CHECKING:  # the engine and the holds take a context, so their modules are imported only for the annotations
     from agent_inbox.engine import Engine
+    from agent_inbox.fleet import FleetCollector
     from agent_inbox.health import Health
     from agent_inbox.holds import Holds
     from agent_inbox.sources import Sources
@@ -42,6 +43,7 @@ class Context:
     health: Callable[[], dict] = lambda: {}
     keepalive_s: float = 15.0  # C2.4: a stream with nothing to send sends a comment line this often
     run: Callable[..., Awaitable[RunResult]] = run_json  # the subprocess runner that every call path uses (§12.2)
+    run_text: Callable[..., Awaitable[TextResult]] = run_text  # the same runner for agent-mail's two calls (C3.7)
     holds: Holds | None = None  # the undo holds (§6.6): placed by the writes, applied as they fall due
     locks: SessionLocks = field(default_factory=SessionLocks)  # one write at a time for each session (§12.2 item 5)
     # The router's row by its id, read off the event loop, for the router executor's waits and settles (C8.2); None
@@ -54,6 +56,9 @@ class Context:
     # The engine's sources, which whoever makes the engine (Task 38) gives the context too: the fleet reads the
     # stewards' files through them (CC-22; the coordinator's ruling on Task 28). None reads no steward's files.
     sources: Sources | None = None
+    # The fleet collector (§12.2 item 8; C3.7): the snapshot `GET /v1/fleet` serves and its `fleet_rev`, which the
+    # engine feeds at the end of each tick. None feeds none; `api.app.build_app` gives a context without one its own.
+    fleet: FleetCollector | None = None
     # The gateway's notices (§8.1, C11.8): `raise_notice(check, **args)` raises the notice of `check` with the arguments
     # of its ask, as the settle of a steward's answer raises `not-applied` with `q_id` and `key` (Task 35, UX-4). A
     # no-op until `attach_health` gives the live one.

@@ -2,21 +2,27 @@
 import io
 import json
 import subprocess
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from agent_inbox.clock import parse_ts
 from agent_inbox.config import load_config
-from agent_inbox.devfleet import fake_cli, fleet
+from agent_inbox.devfleet import fake_cli, fleet, talkback
 from agent_inbox.devfleet.fixture_steward import respond
 from agent_inbox.devfleet.talkback import (LIVE, SCRIPTED, append, assistant_record, last_uuid, live_substate,
                                            read_live, scripted_reply, user_record, write_live)
-from agent_inbox.readers.stewards import StewardReader, parse_receipt, parse_status
+from agent_inbox.readers.stewards import StewardReader, parse_receipt, parse_status, stale
+from agent_inbox.sources import VERSION
 
 S = "4f1c2d3e-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
 NOW = 1794090010.0  # 2026-11-07T22:20:10Z
-MENU_ID, PROSE_ID, STEWARD_ID, _ = (fixture.id for fixture in fleet.FLEET)  # amended for Task 12: dev-permission
-DECISION = ("D-1 20261107T222010Z dev-1 A pin 24.11 | by: John, in my session (pane, Discord or app, not "
+# amended for Task 12: dev-permission; and for Task 12a of the dashboard plan: dev-positron, and dev-1's decision the
+# third, after the two that the fleet seeds
+MENU_ID, PROSE_ID, STEWARD_ID, _, _ = (fixture.id for fixture in fleet.FLEET)
+DECISION = ("D-3 20261107T222010Z dev-1 A pin 24.11 | by: John, in my session (pane, Discord or app, not "
             "distinguishable) | post: - | mail: -\n")
 
 
@@ -85,17 +91,38 @@ def test_a_user_and_an_assistant_record_chain_and_end_the_turn(tmp_path):
 
 def test_the_fixture_steward_applies_once_and_writes_its_decision(tmp_path):
     d = steward_files(tmp_path)  # fleet._steward_files written
+    seeded = (d / "DECISIONS.md").read_text()
     assert respond(d, "dev-1 A", NOW) == "applied dev-1 A at 22:20Z"
-    assert (d / "DECISIONS.md").read_text() == DECISION
+    assert (d / "DECISIONS.md").read_text() == seeded + DECISION  # its last line
     assert "| dev-1 |" not in (d / "LEDGER.md").read_text() and "waiting-john=0" in (d / "STATUS").read_text()
-    assert respond(d, "dev-1 B", NOW) == "closed dev-1 D-1, nothing applied"
-    assert (d / "DECISIONS.md").read_text() == DECISION  # nothing applied
+    assert respond(d, "dev-1 B", NOW) == "closed dev-1 D-3, nothing applied"
+    assert (d / "DECISIONS.md").read_text() == seeded + DECISION  # nothing applied
     steward = StewardReader(tmp_path).scan()["dev-steward"]  # the gateway's own reader agrees
-    assert steward.decisions[0].q_id == "dev-1" and steward.decisions[0].who_kind == "john"
-    assert (steward.decisions[0].letter, steward.decisions[0].option) == ("A", "pin 24.11")
+    assert steward.decisions[-1].q_id == "dev-1" and steward.decisions[-1].who_kind == "john"
+    assert (steward.decisions[-1].letter, steward.decisions[-1].option) == ("A", "pin 24.11")
     assert steward.ledger.questions == ()
     assert [(item.slug, item.state) for item in steward.ledger.items] == [("dev-pin", "active")]
     assert (steward.status.waiting_john, steward.status.tick, steward.status.stamp) == (0, 15, NOW)
+
+
+def test_the_fixture_stewards_status_is_stamped_at_the_writing_and_at_dev_1s_answer_and_reads_stale_30_min_after_each(
+        tmp_path):
+    # M10 of the dashboard's whole-branch review, as the README's step 6 says it: nothing ticks dev-steward's STATUS,
+    # whose tick is 15 minutes, so it is stale (C3.7: more than two ticks old) 30 minutes after the fleet is written,
+    # while dev-1 still waits on John, and again 30 minutes after dev-1's answer restamps it with nothing waiting
+    d = steward_files(tmp_path); status = lambda: StewardReader(tmp_path).scan()["dev-steward"].status
+    written = status()
+    assert (written.stamp, written.tick, written.waiting_john) == (NOW, 15, 1)
+    assert not stale(written, NOW + 1800) and stale(written, NOW + 1801)
+    for said in ("digest", "dev-1 more", "anything else"):                       # no other message stamps it
+        respond(d, said, NOW + 600)
+    assert status() == written
+    assert respond(d, "dev-1 B", NOW + 3000) == "applied dev-1 B at 23:10Z"
+    answered_at = status()
+    assert (answered_at.stamp, answered_at.tick, answered_at.waiting_john) == (NOW + 3000, 15, 0)
+    assert not stale(answered_at, NOW + 3000 + 1800) and stale(answered_at, NOW + 3000 + 1801)
+    respond(d, "dev-1 A", NOW + 4000); respond(d, "digest", NOW + 4000)          # closed: nothing applied, no stamp
+    assert status() == answered_at
 
 
 def test_live_state_merges_into_list_show_and_output(tmp_path, capsys, monkeypatch):
@@ -113,13 +140,16 @@ def test_live_state_merges_into_list_show_and_output(tmp_path, capsys, monkeypat
     assert answered(capsys, "-p", "default", "session", "show", "--json", MENU_ID) == (0, row)
     code, output = answered(capsys, "session", "output", "--json", MENU_ID)
     assert output["content"] == "RECORDED 2" and output["content_version"] != before["content_version"]
-    assert output["content_version"] == fake_cli.content_version("RECORDED 2")
+    assert output["content_version"] == fake_cli.content_version("RECORDED 2", output["timestamp"])
     assert answered(capsys, "session", "output", "--json", "--if-version", output["content_version"], MENU_ID) == (
         0, {"success": True, "unchanged": True, "content_version": output["content_version"]})
     # a merge keeps what it does not name, and another session reads its own row still
     write_live(tmp_path, MENU_ID, last_activity_at="2026-11-07T22:21:00Z")
-    assert read_live(tmp_path, MENU_ID) == {"substate": "idle-at-empty-prompt", "status": "waiting",
-                                            "response": "RECORDED 2", "last_activity_at": "2026-11-07T22:21:00Z"}
+    # amended for Task 12b of the dashboard plan: a response is stamped with its time, which a merge keeps too
+    live = read_live(tmp_path, MENU_ID)
+    assert parse_ts(live.pop("response_at")) > 0 and live == {
+        "substate": "idle-at-empty-prompt", "status": "waiting", "response": "RECORDED 2",
+        "last_activity_at": "2026-11-07T22:21:00Z"}
     assert answered(capsys, "session", "show", "--json", PROSE_ID) == (0, listed(tmp_path, "dev-prose"))
     live = tmp_path / LIVE / f"{MENU_ID}.json"
     assert live.stat().st_mode & 0o777 == 0o600 and [path.name for path in live.parent.iterdir()] == [live.name]
@@ -162,7 +192,8 @@ def test_a_send_types_appends_the_prompt_and_its_scripted_reply_and_sets_the_liv
         before[-1]["uuid"], row["claude_session_id"], "Append speed most.")
     assert said["parentUuid"] == user["uuid"] and said["message"]["stop_reason"] == "end_turn"
     assert said["message"]["content"] == [{"type": "text", "text": scripted_reply("dev-prose", 0)}]
-    assert read_live(tmp_path, PROSE_ID) == {"response": scripted_reply("dev-prose", 0)}
+    live = read_live(tmp_path, PROSE_ID)  # amended for Task 12b of the dashboard plan: the reply's time with it
+    assert parse_ts(live.pop("response_at")) > 0 and live == {"response": scripted_reply("dev-prose", 0)}
     assert answered(capsys, "session", "output", "--json", PROSE_ID)[1]["content"] == scripted_reply("dev-prose", 0)
     # the next send takes the next line, and the second ends with a question, for the chips
     send(capsys, monkeypatch, PROSE_ID, "And durability?")
@@ -179,7 +210,8 @@ def test_a_send_to_the_steward_is_answered_in_its_grammar_and_applied(tmp_path, 
     said = records(listed(tmp_path, "conductor-dev-steward")["transcript_path"])[-1]["message"]["content"][0]["text"]
     assert parse_receipt(said)[:3] == ("applied", "dev-1", "B")
     steward = StewardReader(tmp_path / "fleet/conductor").scan()["dev-steward"]
-    assert [(d.n, d.q_id, d.letter, d.option) for d in steward.decisions] == [(1, "dev-1", "B", "follow unstable")]
+    last = steward.decisions[-1]  # amended for Task 12a of the dashboard plan: after the two seeded ones
+    assert (last.n, last.q_id, last.letter, last.option) == (3, "dev-1", "B", "follow unstable")
     assert read_live(tmp_path, STEWARD_ID)["response"] == said
     assert cfg.state_dir / "fleet/conductor" == tmp_path / "fleet/conductor"
 
@@ -195,7 +227,7 @@ def test_the_fixture_steward_s_other_answers(tmp_path):
     assert respond(d, "dev-1 c", NOW) == "Noted: dev-1 c."  # no option C
     assert {name: (d / name).read_text() for name in kept} == kept  # none of them writes
     assert respond(d, "Dev-1 a, if the lock builds", NOW) == "applied dev-1 A at 22:20Z"  # a condition, any case
-    assert respond(d, "digest", NOW) == "Digest: one item, dev-pin, is settled by D-1."
+    assert respond(d, "digest", NOW) == "Digest: one item, dev-pin, is settled by D-3."
     assert parse_status((d / "STATUS").read_text()).waiting_john == 0
 
 
@@ -203,7 +235,8 @@ def test_the_fixture_steward_drops_its_question(tmp_path):
     d = steward_files(tmp_path)
     assert respond(d, "dev-1 drop", NOW) == "dropped dev-1: dev-pin follows its default."
     steward = StewardReader(tmp_path).scan()["dev-steward"]
-    assert steward.ledger.questions == () and steward.decisions == ()
+    # amended for Task 12a of the dashboard plan: the two seeded decisions stand, and a drop adds none
+    assert steward.ledger.questions == () and [decision.n for decision in steward.decisions] == [1, 2]
     assert [(item.slug, item.state) for item in steward.ledger.items] == [("dev-pin", "waiting-john")]
 
 
@@ -225,3 +258,77 @@ def test_write_live_refuses_a_key_that_is_no_live_key_and_writes_nothing(tmp_pat
     with pytest.raises(ValueError, match="not a session id"):
         write_live(tmp_path, "../fleet", substate="idle-at-empty-prompt")
     assert sorted(path.name for path in (tmp_path / LIVE).iterdir()) == [f"{MENU_ID}.json"]
+
+
+# Task 12b of the dashboard plan: a response's time, and the sessions with no pane.
+
+def test_a_response_is_stamped_with_the_wall_clock_s_time_and_no_caller_gives_the_stamp(tmp_path, monkeypatch):
+    dev(tmp_path)
+    assert "response_at" in talkback.LIVE_KEYS
+    wall = SimpleNamespace(time=lambda: NOW + 0.25, strftime=time.strftime, gmtime=time.gmtime)
+    monkeypatch.setattr(talkback, "time", wall)
+    write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")  # no response, no stamp
+    assert read_live(tmp_path, MENU_ID) == {"substate": "idle-at-empty-prompt"}
+    write_live(tmp_path, MENU_ID, response="RECORDED 2")
+    said = {"substate": "idle-at-empty-prompt", "response": "RECORDED 2", "response_at": "2026-11-07T22:20:10.250Z"}
+    assert read_live(tmp_path, MENU_ID) == said  # a transcript's record time, as `user_record` stamps one
+    assert said["response_at"] == user_record("x", parent=None, session_uuid=S, now=NOW + 0.25)["timestamp"]
+    wall.time = lambda: NOW + 60
+    write_live(tmp_path, MENU_ID, status="waiting")  # a merge that names no response keeps its time
+    assert read_live(tmp_path, MENU_ID) == {**said, "status": "waiting"}
+    with pytest.raises(ValueError, match="response_at"):  # the stamp is write_live's own, with a response or without
+        write_live(tmp_path, MENU_ID, response_at="2026-11-07T00:00:00.000Z")
+    with pytest.raises(ValueError, match="response_at"):
+        write_live(tmp_path, MENU_ID, response="RECORDED 3", response_at="2026-11-07T00:00:00.000Z")
+    assert read_live(tmp_path, MENU_ID) == {**said, "status": "waiting"}  # and nothing was written
+    write_live(tmp_path, MENU_ID, response="RECORDED 2")  # the same words said again are said at the later time
+    assert read_live(tmp_path, MENU_ID)["response_at"] == "2026-11-07T22:21:10.000Z"
+
+
+def test_the_same_words_said_again_are_a_new_version_and_are_not_answered_unchanged(tmp_path, capsys, monkeypatch):
+    # M9 of the dashboard's whole-branch review: agent-deck's version names the transcript's state, which every reply
+    # moves; a version of the words alone left `Noted.` said twice `unchanged`, and the gateway's said time at the first
+    dev(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    wall = SimpleNamespace(time=lambda: NOW, strftime=time.strftime, gmtime=time.gmtime)
+    monkeypatch.setattr(talkback, "time", wall)
+    output = lambda *flags: answered(capsys, "session", "output", "--json", *flags, MENU_ID)[1]
+    write_live(tmp_path, MENU_ID, response="Noted.")
+    first = output()
+    assert (first["content"], first["timestamp"]) == ("Noted.", "2026-11-07T22:20:10.000Z")
+    unchanged = {"success": True, "unchanged": True, "content_version": first["content_version"]}
+    assert output("--if-version", first["content_version"]) == unchanged
+    wall.time = lambda: NOW + 1.134
+    write_live(tmp_path, MENU_ID, response="Noted.")
+    again = output("--if-version", first["content_version"])
+    assert (again["content"], again["timestamp"]) == ("Noted.", "2026-11-07T22:20:11.134Z")  # the whole answer
+    assert again["content_version"] != first["content_version"] and again == output()
+    assert output("--if-version", again["content_version"]) == {**unchanged,
+                                                                "content_version": again["content_version"]}
+    assert again["content_version"] == fake_cli.content_version("Noted.", "2026-11-07T22:20:11.134Z")
+    # the version is one word of sixteen hexadecimal digits, a form the gateway keeps and sends back (`sources.VERSION`)
+    assert VERSION.fullmatch(again["content_version"]) and len(again["content_version"]) == 16
+    # a live state that names no response leaves the version as it is
+    write_live(tmp_path, MENU_ID, status="waiting")
+    assert output()["content_version"] == again["content_version"]
+
+
+def test_a_send_to_a_session_with_no_pane_is_refused_before_anything_is_read_or_typed(tmp_path, capsys, monkeypatch):
+    dev(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    calls = typing_recorded(monkeypatch)
+    idle = listed(tmp_path, "dev-idle")
+    assert "tmux_session" not in idle
+    class Unread:
+        @property
+        def buffer(self):
+            raise AssertionError("the message was read")
+    monkeypatch.setattr("sys.stdin", Unread())
+    argv = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--no-wait", "--require-input-prompt", "--"]
+    assert fake_cli.main([*argv, idle["id"]]) == 2
+    said = capsys.readouterr()
+    assert said.out == "" and "has no pane" in said.err
+    # a menu its row says is open changes nothing: with no pane there are no keys for it to refuse, and no answer
+    write_live(tmp_path, idle["id"], substate="interactive-menu")
+    assert answered(capsys, *argv, idle["id"]) == (2, None)
+    assert calls == [] and read_live(tmp_path, idle["id"]) == {"substate": "interactive-menu"}  # and nothing said

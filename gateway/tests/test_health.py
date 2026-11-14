@@ -483,7 +483,8 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
                                "hosts_failed": []}
     assert snap["hosts"] == [] and snap["sources"] == {
         "router_store": "unreadable", "discussion_store": "unreadable", "state_json": "unreadable",
-        "catalog": "unreadable", "stewards": "unreadable"}
+        "catalog": "unreadable", "stewards": "unreadable",
+        "channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}   # the dashboard's Task 9
     assert snap["writes"] == {"enabled": True, "kill_switch": False, "breaker": UNTRIPPED, "paused": []}
     assert snap["router_copy"] == ApprovedCopy().status() and snap["notifier"] == NOTIFIER_OFF
     # Task 2 of the dialog plan: make_ctx's copy carries the slice-1 copy's markers, R1 and R2 (C8.9)
@@ -510,12 +511,42 @@ def test_the_snapshot_reads_the_scanner_the_sources_and_the_hosts(tmp_path):
     assert got["scanner"] == {"last_pass_at": "2026-11-07T22:20:05.000Z", "last_pass_ok": False, "silent_s": 120,
                               "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"]}
     assert got["sources"] == {"router_store": "locked", "discussion_store": "ok", "state_json": "stale",
-                              "catalog": "ok", "stewards": "unreadable"}
+                              "catalog": "ok", "stewards": "unreadable",
+                              "channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}
     assert got["hosts"] == [
         {"host": "hera", "reachable": True, "since": ts(T0), "open_items": 0, "blocking_items": 0},
         {"host": "clio", "reachable": False, "since": ts(T0 - 60), "open_items": 2, "blocking_items": 1}]
     check(h, T0 + 135, stewards={"nix-steward": nix})
     assert h.snapshot(T0 + 135)["sources"]["stewards"] == "ok" and floats(h.snapshot(T0 + 135)) == []
+
+
+# The fleet's three sources (C10.1; the dashboard's Task 9), after `stewards` and in the vocabulary's order.
+
+from agent_inbox.readers.run import RunResult, TextResult
+from agent_inbox.vocab import FLEET_SOURCES
+from tests.helpers import CHANNELS_TEXT, fake_text_runner
+
+def test_the_fleets_three_sources_follow_their_readers(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); h = Health(ctx); replies = {"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}
+    ctx.run_text = fake_text_runner(replies, [])
+    assert list(h.snapshot(T0)["sources"]) == ["router_store", "discussion_store", "state_json", "catalog", "stewards",
+                                               "channels", "mail_doctor", "session_output"]
+    run(ctx.fleet.mail.refresh_channels()); run(ctx.fleet.mail.refresh_doctor())
+    now = ctx.clock.now(); sources = lambda t: {k: h.snapshot(t)["sources"][k] for k in FLEET_SOURCES}
+    assert sources(now) == {"channels": "ok", "mail_doctor": "ok", "session_output": "ok"}
+    assert sources(now + 181) == {"channels": "stale", "mail_doctor": "ok", "session_output": "ok"}
+    replies["doctor"] = TextResult(2, "", False); run(ctx.fleet.mail.refresh_doctor())
+    assert sources(now)["mail_doctor"] == "unreadable"
+    ctx.fleet = None; assert sources(now) == {"channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}
+
+def test_session_output_is_unreadable_while_heras_last_three_reads_failed(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); h = Health(ctx)
+    ctx.run = fake_runner({("session", "output"): RunResult(1, None, 0, "0" * 64, False)}, [])
+    hera = list(ctx.catalog.sessions().values())
+    run(ctx.fleet.said.ensure(hera, fresh_s=60.0))                              # three sessions of hera's, each read failing
+    assert len(hera) == 3 and h.snapshot(T0)["sources"]["session_output"] == "unreadable"
+    assert list(h.snapshot(T0)["sources"])[-3:] == list(FLEET_SOURCES)
+    run(ctx.fleet.said.aclose())
 
 
 def test_the_snapshot_reports_the_switches_the_executors_and_the_builds(tmp_path):

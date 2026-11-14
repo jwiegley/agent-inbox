@@ -268,8 +268,9 @@ class Engine(Withdrawal):
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
         (`_settle_steward_answers`); then John's discussion messages left `sending` (`_settle_messages`); then the
         rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then the sweep of the held Chats
-        that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); and last the
-        gateway's health checks (`_check_health`). Every write of the tick, a matched reply's, a settle's and a
+        that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); then the
+        gateway's health checks (`_check_health`); and last the snapshot fed to the fleet collector (`_feed_fleet`),
+        once every item of the tick is written. Every write of the tick, a matched reply's, a settle's and a
         notice's included, moves the head, so `tick` wakes the streams for it."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
@@ -298,6 +299,7 @@ class Engine(Withdrawal):
         await self._withdraw(snap)
         await self._sweep_held_chats(snap.now)
         await self._check_health(snap)
+        self._feed_fleet(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
 
     def _follow_chats(self, snap: Snapshot) -> None:
@@ -346,6 +348,18 @@ class Engine(Withdrawal):
             await self.ctx.health_checks.evaluate(snap, snap.now)
         except Exception as error:
             log_event("engine.health_failed", error=type(error).__name__.lower())
+
+    def _feed_fleet(self, snap: Snapshot) -> None:
+        """The tick's snapshot fed to the fleet collector, when the context has one (`fleet.FleetCollector.feed`): its
+        stewards' files and its scanner state, from which, with the catalog and the items as the tick left them, the
+        collector builds C3.7's snapshot again (ruling 23 of phase 2B), at the clock's time as the tick ends, not at
+        the snapshot's, when it began. A failure is logged by its class, and the tick ends as it would."""
+        if self.ctx.fleet is None:
+            return
+        try:
+            self.ctx.fleet.feed(snap)
+        except Exception as error:
+            log_event("engine.fleet_failed", error=type(error).__name__.lower())
 
     def _first_start(self, snap: Snapshot) -> None:
         """The first start's end (§12.11; the coordinator's ruling on Task 25): once each of the router's store, the

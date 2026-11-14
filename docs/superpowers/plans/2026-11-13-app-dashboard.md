@@ -2068,7 +2068,7 @@ Kept for the coordinator's session. It runs once the gateway's dashboard plan ha
 | 1 | Inbox, the Fleet button | `Fleet`; the header `Live · synced {n} s ago · hera {n} · remotes {n}`; Needs you first, then Stewards and conductors, Topics, Sessions by host, `Stopped {n} ›` closed |
 | 2 | Each of the fleet's sessions against C4.6's list | each of the nine words with the reason C3.8 gives its row; `queued` under Stopped with `queued; starts when its group has room`; the archived one absent and counted in `{n} archived` |
 | 3 | A row left on screen for a minute | its `said {time} "…"` or `doing: …` line; the gateway's log shows `session output` for the rows on screen alone, each at most once a minute |
-| 4 | `dev-fleet set dev-menu status=running substate=running` while the Fleet shows | the row turns Working `turn running` within about 10 s (the frame, then the read), with no pull |
+| 4 | `dev-fleet set dev-idle status=running substate=running` while the Fleet shows (`dev-idle`, since `dev-menu` holds an open poll and Needs you precedes Working) | the row turns Working `turn running` within about 15 s (hera's next listing, the engine's next tick, the frame, then the read), with no pull |
 | 5 | `dev-fleet set --remote dev-remote reachable=false` | its sessions Unreachable, greyed, `as of {time}`; the header's `dev-remote unreachable {age}`; `reachable=true` brings them back |
 | 6 | `dev-fleet set --mail paused=true` | within 5 minutes the header's `mail paused on hera` |
 | 7 | The Fleet left open and untouched for 3 minutes | ages advance; nothing greys while the gateway answers; stop `serve`: at 90 s every value greys and the header reads `as of {time}`; start it again: the first frame's lower revision brings a fresh snapshot |

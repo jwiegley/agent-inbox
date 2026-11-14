@@ -1,8 +1,9 @@
 """The fixture steward's answers (Task 11; the coordinator's ruling 9 of phase 2): what the development fleet's steward,
 `conductor-dev-steward`, replies to a message, in steward/CLAUDE.md's grammar, and what it writes to its files, as
 `fleet._steward_files` laid them out, so that the gateway's steward reader and receipt parser read it as a real one.
-Its one question is dev-1, whose options are A, `pin 24.11`, and B, `follow unstable`. It uses the standard library
-alone."""
+Its one question is dev-1, whose options are A, `pin 24.11`, and B, `follow unstable`. Its decision of dev-1 takes the
+number after the highest that DECISIONS.md holds, which the fleet writes with two decisions already in it, and dev-1 is
+decided once a line of that file names it as its question. It uses the standard library alone."""
 import re
 import time
 from pathlib import Path
@@ -21,24 +22,27 @@ _LETTER = re.compile(rf"{Q_ID}\s+([ab])(?:[^a-z0-9].*)?", re.IGNORECASE | re.DOT
 _MORE = re.compile(rf"{Q_ID}\s+more", re.IGNORECASE)
 _DROP = re.compile(rf"{Q_ID}\s+drop", re.IGNORECASE)
 _DIGEST = re.compile("digest", re.IGNORECASE)
-_DECIDED = re.compile(r"^D-1 ", re.MULTILINE)  # a D-1 line in DECISIONS.md
+_NUMBER = re.compile(r"^D-([0-9]+) ", re.MULTILINE)  # a decision's line in DECISIONS.md, by its number
+# dev-1's own line there: `D-<n> <UTC> dev-1 ...`, the question its third word (steward/CLAUDE.md section 11)
+_DECIDED = re.compile(rf"^D-([0-9]+) \S+ {Q_ID} ", re.MULTILINE)
 _WAITING = re.compile(r"\bwaiting-john=[0-9]+")
 
 
 def respond(steward_dir: Path, text: str, now: float) -> str:
     """The steward's reply to `text` at `now`, with what the reply says it did written to its files in `steward_dir`:
-    a letter of dev-1 applied once, and closed with nothing applied after its D-1 line exists; `more`, `digest` and
-    anything else answered and nothing written; `drop` the question's row removed."""
+    a letter of dev-1 applied once, and closed with nothing applied once a line of DECISIONS.md names dev-1 as its
+    question, by that line's number; `more`, `digest` and anything else answered and nothing written; `drop` the
+    question's row removed."""
     said = text.strip()
-    decided = _DECIDED.search((steward_dir / "DECISIONS.md").read_text(encoding="utf-8")) is not None
+    decided = _DECIDED.search((steward_dir / "DECISIONS.md").read_text(encoding="utf-8"))
     if m := _LETTER.fullmatch(said):
         if decided:
-            return f"closed {Q_ID} D-1, nothing applied"
+            return f"closed {Q_ID} D-{decided[1]}, nothing applied"
         return _apply(steward_dir, m[1].upper(), now)
     if _MORE.fullmatch(said):
         return f"{Q_ID}: pinning 24.11 freezes the fixture lock; following unstable moves it weekly."
     if _DIGEST.fullmatch(said):
-        return f"Digest: one item, {ITEM}, " + ("is settled by D-1." if decided else f"waits on {Q_ID}.")
+        return f"Digest: one item, {ITEM}, " + (f"is settled by D-{decided[1]}." if decided else f"waits on {Q_ID}.")
     if _DROP.fullmatch(said):
         _rewrite_ledger(steward_dir, item_state=None)
         return f"dropped {Q_ID}: {ITEM} follows its default."
@@ -46,11 +50,14 @@ def respond(steward_dir: Path, text: str, now: float) -> str:
 
 
 def _apply(steward_dir: Path, letter: str, now: float) -> str:
-    """The letter applied: its D-1 line appended to DECISIONS.md, the question's row removed and the item active, and
-    STATUS restamped with nothing waiting on John."""
+    """The letter applied: its line appended to DECISIONS.md, numbered after the highest `D-<n>` the file holds (D-1
+    over a file that holds none), the question's row removed and the item active, and STATUS restamped with nothing
+    waiting on John."""
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
-    with (steward_dir / "DECISIONS.md").open("a", encoding="utf-8") as f:
-        f.write(f"D-1 {stamp} {Q_ID} {letter} {OPTIONS[letter]} | by: {JOHN} | post: - | mail: -\n")
+    decisions = steward_dir / "DECISIONS.md"
+    n = max((int(number) for number in _NUMBER.findall(decisions.read_text(encoding="utf-8"))), default=0) + 1
+    with decisions.open("a", encoding="utf-8") as f:
+        f.write(f"D-{n} {stamp} {Q_ID} {letter} {OPTIONS[letter]} | by: {JOHN} | post: - | mail: -\n")
     _rewrite_ledger(steward_dir, item_state="active")
     status = steward_dir / "STATUS"
     first, _, rest = status.read_text(encoding="utf-8").partition("\n")
