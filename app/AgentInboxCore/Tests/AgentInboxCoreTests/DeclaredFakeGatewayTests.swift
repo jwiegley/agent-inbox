@@ -361,4 +361,92 @@ import AgentInboxFixtures
             #expect(try await latest(c, DeclaredIDs.held)?.state == .cleared)
         }
     }
+
+    /// M11 of phase 2D's whole-branch review: what was declared on a chat ends in each of C8.12's four cases ("What was
+    /// declared stands while the declared question does"), John's next message sent, the agent's next message joined,
+    /// the chat out of the stream, and the session's last response no longer the one that asked; and the risk that
+    /// stood on the declared floor goes with it, as hera's `undecorate` puts back the chat's own.
+    @Test func aChatsDeclarationEndsInEachOfC812sFourCasesAndItsDeclaredRiskWithIt() async throws {
+        let session = "d5e6f7a8-1794050000"
+        let routine = Risk(level: .routine, rule: nil, contextWord: nil)
+        let derived = { (chat: Item?) in
+            chat?.shape == "derived" && chat?.blocking == Blocking(value: false, how: nil, blocks: nil)
+                && chat?.timeSensitive == TimeSensitive(value: false, how: nil) && chat?.deadline == nil
+        }
+        /// A fake whose declared chat has the risk `level` under `rule`, emitted as hera would serve it.
+        func setup(_ level: RiskLevel, _ rule: String) async throws -> (FakeGateway, GatewayClient, TestClock) {
+            let (fake, c, clock) = self.setup()
+            let chat = String(decoding: Fixtures.data("declared-chat"), as: UTF8.self)
+                .replacingOccurrences(of: #""seq": 1004, "rev": 1"#, with: #""seq": 1007, "rev": 2"#)
+                .replacingOccurrences(of: #""risk": {"level": "routine", "rule": null"#,
+                                      with: #""risk": {"level": "\#(level.rawValue)", "rule": "\#(rule)""#)
+            fake.emit(#"{"seq": 1007, "at": "2026-11-07T22:20:05.000Z", "type": "item", "data": \#(chat)}"#)
+            let served = try await latest(c, DeclaredIDs.chat)
+            #expect(served?.risk == Risk(level: level, rule: rule, contextWord: nil) && served?.shape == "declared")
+            #expect(served?.stream == .blocking && served?.rev == 2)
+            return (fake, c, clock)
+        }
+        do {
+            // John's next message in the chat is sent.
+            let (fake, c, clock) = try await setup(.protected, "declared-protected")
+            _ = try await c.call(.postMessage(chatId: DeclaredIDs.chat, body: message("Ninety, as last quarter.")))
+            #expect(try await latest(c, DeclaredIDs.chat)?.risk.rule == "declared-protected")   // in its hold, nothing ended
+            advance(fake, clock, 3)
+            let chat = try await latest(c, DeclaredIDs.chat)
+            #expect(derived(chat) && chat?.state == .open && chat?.stream == .rest && chat?.risk == routine)
+        }
+        do {
+            // The agent's next message joins it.
+            let (fake, c, _) = try await setup(.risky, "declared-risky")
+            fake.sessionReplies(session, text: "Noted.")
+            let chat = try await latest(c, DeclaredIDs.chat)
+            #expect(derived(chat) && chat?.state == .open && chat?.stream == .rest && chat?.risk == routine)
+        }
+        do {
+            // The chat leaves the stream, by Done for now: the declaration stands through the hold, an Undo ends nothing,
+            // and the chat put down is derived, so that a turn that said nothing brings it back into the rest.
+            let (fake, c, clock) = try await setup(.protected, "declared-protected")
+            let undone = try await c.call(.done(chatId: DeclaredIDs.chat, body: HoldBody(holdMs: 3000)))
+            let inHold = try await latest(c, DeclaredIDs.chat)
+            #expect(inHold?.state == .held && inHold?.shape == "declared" && inHold?.risk.rule == "declared-protected")
+            _ = try await c.call(.cancelHold(id: undone.holdId))
+            let back = try await latest(c, DeclaredIDs.chat)
+            #expect(back?.state == .open && back?.stream == .blocking && back?.shape == "declared")
+            #expect(back?.blocking == Blocking(value: true, how: "declared", blocks: nil) && back?.risk.rule == "declared-protected")
+            _ = try await c.call(.done(chatId: DeclaredIDs.chat, body: HoldBody(holdMs: 3000)))
+            advance(fake, clock, 3)
+            let done = try await latest(c, DeclaredIDs.chat)
+            #expect(derived(done) && done?.state == .doneForNow && done?.stream == nil && done?.risk == routine)
+            #expect(words(done?.reason) == "done_for_now: Done for now 14:20")
+            fake.sessionReplies(session, text: nil)
+            let again = try await latest(c, DeclaredIDs.chat)
+            #expect(derived(again) && again?.state == .open && again?.stream == .rest && again?.risk == routine)
+        }
+        do {
+            // The session's last response is no longer the one that asked: the chat leaves as a chat does, `Answered in
+            // the pane`, and comes back, derived, with the session's next message.
+            let (fake, c, _) = try await setup(.protected, "declared-protected")
+            fake.withdraws(DeclaredIDs.chat, .resolvedInSession)
+            let left = try await latest(c, DeclaredIDs.chat)
+            #expect(derived(left) && left?.state == .resolvedElsewhere && left?.stream == nil && left?.risk == routine)
+            #expect(words(left?.reason) == "answered_in_pane: Answered in the pane")
+            fake.sessionReplies(session, text: "The next thing.")
+            let again = try await latest(c, DeclaredIDs.chat)
+            #expect(derived(again) && again?.state == .open && again?.stream == .rest && again?.reason == nil)
+        }
+        do {
+            // A risk under a rule of the chat's own is the chat's own, and stays when the declaration ends.
+            let (fake, c, _) = try await setup(.protected, "vocab:git push")
+            fake.sessionReplies(session, text: "Noted.")
+            let chat = try await latest(c, DeclaredIDs.chat)
+            #expect(derived(chat) && chat?.risk == Risk(level: .protected, rule: "vocab:git push", contextWord: nil))
+        }
+        do {
+            // A card that a declaration decorates is no chat: its close leaves what was declared on it as it is.
+            let (fake, c, _) = self.setup()
+            fake.withdraws(DeclaredIDs.menu, .answeredInPane)
+            let menu = try await latest(c, DeclaredIDs.menu)
+            #expect(menu?.shape == "declared" && menu?.risk.rule == "declared-risky" && menu?.timeSensitive.value == true)
+        }
+    }
 }

@@ -78,7 +78,9 @@ import Foundation
 ///   `answered` with `Answered (text)`, the hold then dropped with `Not sent: already answered on {device name}` (C8.12;
 ///   `closeOnEvidence`), and its winner then this device with no choice; one `uncertain`, `refused`, marked read or
 ///   closed is left as it is. And it ends the declaration of a chat whose `shape` is `declared`: `derived`, nothing
-///   blocking, nothing time-sensitive, no deadline, in the `rest` run where it was in the blocking one (`undeclared`).
+///   blocking, nothing time-sensitive, no deadline, in the `rest` run where it was in the blocking one, and a risk
+///   that stood on the declared floor routine again (`undeclared`), as the agent's next message, a Done for now
+///   that takes effect and a withdrawal of the chat end it too, C8.12's four cases.
 ///   The discussion route's `saved` closes and ends nothing. 409 `already_answered` while a held Chat on an item of the
 ///   chat's session is under way, and a message already in its hold then is sent nothing: its hold is dropped and it
 ///   reads `Not sent`. The text is checked as hera checks it: `empty_text`, `text_too_long`, `confirm_command` whatever
@@ -235,7 +237,7 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
     /// (`nil`); each of John's messages that waited for a reply, sent by the direct route or typed by the router, turns
     /// `replied`; and the chat is John's turn, back in its run if it was done for now, asking `ask` with `quickReplies` as
     /// its chips. A message that joins ends the declaration of a chat whose `shape` is `declared`, as a message of John's
-    /// that is sent does (C8.12). A session with no stored chat changes nothing.
+    /// that is sent does (C8.12); a turn that said nothing ends none. A session with no stored chat changes nothing.
     public func sessionReplies(_ session: String, text: String?, ask: String? = nil, quickReplies: [String] = []) {
         lock.withLock { gateway.sessionReplies(session, text: text, ask: ask, quickReplies: quickReplies) }
     }
@@ -403,8 +405,8 @@ public enum DeclaredAnswerOutcome: Equatable, Sendable {
 public enum Withdrawal: Equatable, Sendable {
     /// Rule 7, the transcript watch: `resolved_elsewhere`, `Answered in the pane`; the winner the pane, with no choice.
     case answeredInPane
-    /// Rule 5, a declared question's session moved on (C8.12): `resolved_elsewhere`, `Resolved in the session`; no winner
-    /// is known.
+    /// Rule 5, a declared question's session moved on (C8.12): `resolved_elsewhere`, `Resolved in the session`, or for
+    /// a chat `Answered in the pane`, its declaration ended; no winner is known.
     case resolvedInSession
     /// Rule 6, a held page's hold ended (C8.10): `cleared`, `Hold ended {time}`, the time in hera's zone.
     case holdEnded
@@ -2152,9 +2154,10 @@ private struct Gateway {
                 markRead(target, reasonJSON("marked_read", "Marked read", at: at), at: at)
             }
         case .done:
+            // A chat out of the stream carries its declaration no longer (C8.12), which hera's next tick takes off.
             let line = "Done for now \(Lines.hm(at.date, Self.zone))"
             changeItem(hold.target, at: at) {
-                $0.setting("state", .string("done_for_now")).setting("stream", .null)
+                Self.undeclared($0).setting("state", .string("done_for_now")).setting("stream", .null)
                     .setting("reason", reasonJSON("done_for_now", line, at: at))
             }
         case .message(let chatId, let messageId):
@@ -2272,14 +2275,23 @@ private struct Gateway {
         if chat["shape"]?.stringValue == "declared" { changeItem(chatId, at: at, Self.undeclared) }
     }
 
-    /// `chat` with its declaration ended (C8.12 "What was declared stands while the declared question does"): `derived`
-    /// again, nothing blocking, nothing time-sensitive and no deadline, in the `rest` run where it was in the blocking
-    /// one. A chat that carries no declaration is as it was.
+    /// `chat` with its declaration ended (C8.12 "What was declared stands while the declared question does"; hera's
+    /// `shape.declared.undecorate`): `derived` again, nothing blocking, nothing time-sensitive and no deadline, in the
+    /// `rest` run where it was in the blocking one. Its risk is the chat's own again: one that stood on the declared
+    /// floor, its rule `declared-protected` or `declared-risky`, is routine with no rule, which stands for hera's
+    /// reading of the chat's ask by C1.2's rules, of which the fake has none; one under a rule of the chat's own
+    /// stays, as does the context's word. The four endings call it: John's message sent (`johnsMessageSent`), the
+    /// agent's next message joined (`sessionReplies`), the chat out of the stream (`apply`'s Done for now, `withdraws`)
+    /// and the session moved on (`withdraws`). A chat that carries no declaration is as it was, and so is an item
+    /// that is no chat: a card's decoration lasts while its router row does.
     private static func undeclared(_ chat: JSONValue) -> JSONValue {
-        guard chat["shape"]?.stringValue == "declared" else { return chat }
-        let out = chat.setting("shape", .string("derived"))
+        guard chat["chat"]?.isNull == false, chat["shape"]?.stringValue == "declared" else { return chat }
+        var out = chat.setting("shape", .string("derived"))
             .setting("blocking", obj(["value": .bool(false), "how": .null, "blocks": .null]))
             .setting("time_sensitive", obj(["value": .bool(false), "how": .null])).setting("deadline", .null)
+        if ["declared-protected", "declared-risky"].contains(chat["risk"]?["rule"]?.stringValue ?? "") {
+            out = out.setting(["risk", "level"], .string("routine")).setting(["risk", "rule"], .null)
+        }
         return chat["stream"]?.stringValue == "blocking" ? out.setting("stream", .string("rest")) : out
     }
 
@@ -2340,7 +2352,9 @@ private struct Gateway {
 
     /// The gateway withdraws `itemId` on its own evidence, now (`FakeGateway.withdraws`; C1.8's rules 5, 6 and 7): the
     /// item `resolved_elsewhere` with C1.5's reason, its winner the pane's (rule 7) or one not known (rule 5), each with
-    /// no choice and `at` now; or `cleared`, `Hold ended {time}` in hera's zone, with no winner (rule 6).
+    /// no choice and `at` now; or `cleared`, `Hold ended {time}` in hera's zone, with no winner (rule 6). A chat that
+    /// rule 5 takes out of the stream leaves as a chat does, `Answered in the pane` (C8.12 "The session moved on";
+    /// hera's `_chat_leaves`), and a chat that leaves either way carries its declaration no longer (`undeclared`).
     mutating func withdraws(_ itemId: String, _ how: Withdrawal) {
         guard let item = snapshot(itemId),
               item["stream"]?.isNull == false || (item["state"]?.stringValue == "held" && isHeldByPendingHold(itemId))
@@ -2352,11 +2366,14 @@ private struct Gateway {
         switch how {
         case .answeredInPane:
             closeOnEvidence(itemId, winner: winner("pane"), at: at) {
-                Self.closed($0, "resolved_elsewhere", reasonJSON("answered_in_pane", "Answered in the pane", at: at))
+                Self.closed(Self.undeclared($0), "resolved_elsewhere",
+                            reasonJSON("answered_in_pane", "Answered in the pane", at: at))
             }
         case .resolvedInSession:
+            let reason = item["chat"]?.isNull == false ? reasonJSON("answered_in_pane", "Answered in the pane", at: at)
+                : reasonJSON("resolved_in_session", "Resolved in the session", at: at)
             closeOnEvidence(itemId, winner: winner("unknown"), at: at) {
-                Self.closed($0, "resolved_elsewhere", reasonJSON("resolved_in_session", "Resolved in the session", at: at))
+                Self.closed(Self.undeclared($0), "resolved_elsewhere", reason)
             }
         case .holdEnded:
             let line = "Hold ended \(Lines.hm(at.date, Self.zone))"
