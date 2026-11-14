@@ -37,9 +37,15 @@ _TABLE_HEADER = re.compile(r"[ \t]*\[")
 HA_KEYS = ("ha_host", "ha_secret_sha256", "ha_user_id", "ha_watch_id", "ha_iphone")
 HA_OPTIONS = ("ha_webhook_pin", "ha_webhook_http")
 _HA_USER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
-# C7.6's form of the webhook's address, whole: scheme, host, port, path. The host is a name or an IPv4 address.
-_WEBHOOK = re.compile(r"(https?)://([A-Za-z0-9][A-Za-z0-9.-]{0,252})(?::([1-9][0-9]{0,4}))?"
+# C7.6's form of the webhook's address, whole: scheme, host, port, path. The host is a name or an IPv4 address, held
+# to what the call can encode (F1 of the notifier's whole-branch review): it begins with a letter or a digit, and is
+# labels of 1 to 63 characters with a dot between each two, none before the first and none after the last, 253
+# characters at most. Python's codec refuses a name with an empty label or a longer one at every post
+# (`webhook._connect`), so the start refuses it once. `parse_webhook` holds the length and a host that ends in digits.
+_WEBHOOK = re.compile(r"(https?)://((?!-)[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*)(?::([1-9][0-9]{0,4}))?"
                       r"(/api/webhook/[A-Za-z0-9_-]{16,128})")
+_HOST_MAX = 253
+_DIGITS = re.compile(r"[0-9]+")
 _WEBHOOK_OUT_OF_FORM = "the webhook's address is not of the form http(s)://host[:port]/api/webhook/<id>"
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 # Where plain http may go (C7.6): a private address of the home LAN, and for the development gateway hera's loopback.
@@ -372,7 +378,12 @@ def parse_webhook(text: str) -> Webhook:
     """The webhook's address `text` in its parts, when it has C7.6's form: `http` or `https`, a host, an optional
     port (else 80 or 443), and the path `/api/webhook/<id>`, with nothing else. One final line break, and then the
     spaces and tabs around the line, are stripped before the form is judged; anything else is judged as it stands.
-    Whatever is wrong, the ValueError says the same words and never the text, since the text may hold the id."""
+    Whatever is wrong, the ValueError says the same words and never the text, since the text may hold the id.
+
+    The host is one the call can encode: at most 253 characters of letters, digits, `-` and `.`, beginning with a
+    letter or a digit, each label between its dots 1 to 63 characters, so no empty label and no final dot. One whose
+    last label is all digits is an IPv4 address and must be one in full, four numbers of 0 to 255 with no leading
+    zero: `999.999.999.999` and `10.1` are neither a name nor an address."""
     line = text.removesuffix("\n").removesuffix("\r").strip(" \t")
     found = _WEBHOOK.fullmatch(line)
     if found is None:
@@ -380,7 +391,18 @@ def parse_webhook(text: str) -> Webhook:
     scheme, host, port, path = found.groups()
     if port is not None and int(port) > 65535:  # the pattern takes 1 to 99999
         raise ValueError(_WEBHOOK_OUT_OF_FORM)
+    if len(host) > _HOST_MAX or (_DIGITS.fullmatch(host.rpartition(".")[2]) and not _ipv4(host)):
+        raise ValueError(_WEBHOOK_OUT_OF_FORM)
     return Webhook(scheme=scheme, host=host, port=int(port) if port else _DEFAULT_PORTS[scheme], path=path)
+
+
+def _ipv4(host: str) -> bool:
+    """Whether `host` is an IPv4 address written in full, as `ipaddress` reads one."""
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return True
 
 
 def _keychain_webhook(run) -> str:

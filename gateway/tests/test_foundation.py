@@ -1,4 +1,5 @@
-import asyncio, dataclasses, fcntl, hashlib, io, json, logging, os, re, runpy, stat, subprocess, sys, time, tomllib, types
+import asyncio, dataclasses, fcntl, hashlib, io, json, logging, os, re, runpy, stat, subprocess, sys, time, tomllib
+import traceback, types
 from contextlib import closing
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -768,7 +769,11 @@ def test_the_webhooks_form_at_its_edges():
     assert repr(hook) == "Webhook(scheme='https', host='ha.example-home.net', port=443)" and "x" * 16 not in str(hook)
     assert parse_webhook("http://h:1" + tail).port == 1 and parse_webhook("http://h:65535" + tail).port == 65535
     assert len(parse_webhook("https://h/api/webhook/" + "x" * 128).path) == len("/api/webhook/") + 128
-    assert parse_webhook("https://" + "h" * 253 + tail).host == "h" * 253
+    # the host (F1 of the notifier's whole-branch review): labels of 1 to 63 characters, 253 in all
+    longest = ".".join(["h" * 63] * 3 + ["h" * 61])
+    assert len(longest) == 253 and parse_webhook("https://" + longest + tail).host == longest
+    for host in ("h" * 63, "h-h.example", "h-.x", "7.example", "1a.2b", "0.0.0.0", "255.255.255.255", "10.0.0.5"):
+        assert parse_webhook("https://" + host + tail).host == host
     with pytest.raises(dataclasses.FrozenInstanceError):
         hook.port = 80
     # what is stripped: spaces and tabs around the line, and one final line break; anything else is judged as it stands
@@ -780,10 +785,22 @@ def test_the_webhooks_form_at_its_edges():
                 "https://h:080" + tail, "https://h:+80" + tail, "https://h:8a" + tail, "https://[::1]" + tail,
                 "https://h/x/.." + tail, "https://h/" + tail, "https://h/API/webhook/" + "x" * 16,
                 "https://h/api/webhook/" + "x" * 15 + "%78", "https://h/api/webhook/" + "x" * 15 + "\u00e9",
-                "https://h\u00e9" + tail, "https://-h" + tail, "https://h_h" + tail, "https://" + "h" * 254 + tail):
+                "https://h\u00e9" + tail, "https://-h" + tail, "https://h_h" + tail, "https://" + "h" * 254 + tail,
+                "https://" + longest + "h" + tail,                           # 254 characters in labels that would do
+                # what the call cannot encode: an empty label, or one of 64 characters
+                "https://h..h" + tail, "https://ha..home.lan" + tail, "https://192.168..1.20" + tail,
+                "https://.h" + tail, "https://" + "a" * 64 + ".lan" + tail, "https://h." + "a" * 64 + tail,
+                # a final dot
+                "https://h." + tail, "https://ha.home.lan." + tail, "https://1.2.3.4." + tail,
+                # a last label of digits makes the host an IPv4 address, which is then one in range and in full
+                "https://999.999.999.999" + tail, "https://256.1.1.1" + tail, "https://1.2.3.256" + tail,
+                "https://10.1" + tail, "https://010.0.0.1" + tail, "https://1.2.3" + tail,
+                "https://1.2.3.4.5" + tail, "https://7" + tail, "https://ha.7" + tail,
+                "http://999.999.999.999" + tail, "http://h..h" + tail):
         with pytest.raises(ValueError) as refused:
             parse_webhook(bad)
         assert str(refused.value) == OUT_OF_FORM and refused.value.__cause__ is None
+        assert "999" not in "".join(traceback.format_exception(refused.value))   # an address's own error is not chained
 
 
 def test_production_reads_the_webhook_from_the_keychain_and_development_from_its_file(tmp_path):
@@ -833,8 +850,8 @@ def test_a_transport_that_c7_6_refuses_stops_the_start(tmp_path, address, extra,
     ("http://172.15.255.255", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
     ("http://192.169.0.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
     ("http://11.0.0.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
-    ("http://10.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),             # no IPv4 literal: a name
-    ("http://010.0.0.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://ha.lan", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),           # no IPv4 literal: a name
+    ("http://10.1.lan", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
     ("http://8.8.8.8", "ha_webhook_http = true\n", "dev", "ha_webhook_http"),           # development's public is public
     ("http://192.168.1.20:8123", "", "dev", "ha_webhook_http"),
     ("https://192.168.1.20:8123", "ha_webhook_http = true\n", "dev", "ha_webhook_http")])
