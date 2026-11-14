@@ -819,7 +819,8 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
         fleet.down(cfg)
     (copy,) = cfg.router_copy_dir.iterdir()  # the copy keeps its own files, and no bytecode beside them
     # amended in Task 13 of the dashboard plan, for the conductor's HEAD as it stands since 86965ae (A15), which holds
-    # the two optional files: the copy's files are the six and each optional one its commit holds (`copy_files`)
+    # the two optional files: the copy's files are the six and each optional one its commit holds (`copy_files`);
+    # heartbeat_wake.py with them since 041c845, whose direct_threads imports it
     with closing(open_store(cfg.store_path, cfg.env)) as db:
         held = copy_files(current(db, cfg))
     assert set(COPY_FILES) <= set(held) and sorted(path.name for path in (copy / "director").iterdir()) == sorted(held)

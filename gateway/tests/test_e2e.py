@@ -14,6 +14,7 @@ from agent_inbox.launch import data_dir
 from agent_inbox.clock import ts
 from agent_inbox.devfleet.talkback import scripted_reply
 from tests.helpers import run, client_for, signed, enrol, dev_config, nothing_posted, settled
+from tests.helpers import DIALOG_COMMIT_ENV, copy_imports_outside_it
 # The live checks' own, below the brief's three tests
 import os, shutil
 from agent_inbox.clock import Clock
@@ -81,6 +82,19 @@ def skip_unless_r1r2(cfg):
     if "principal" not in (director / "discord_qna.py").read_text() or \
             "def submit_main" not in (director / "direct_threads.py").read_text():
         pytest.skip("R1 and R2 are not yet in the approved router copy")
+
+def test_the_copy_holds_every_director_module_its_files_import():
+    """At the commits these tests take the copy from, the conductor's HEAD and the dialog paths' commit when
+    AGENT_INBOX_DIALOG_COMMIT names one, no file of the copy imports a module of the director's that the copy does
+    not take (`copy_imports_outside_it`, from git objects alone): at 041c845 `direct_threads.py` began to import
+    `heartbeat_wake`, which the copy then lacked, and every launcher's run of that copy ended at the import."""
+    if not (CONDUCTOR / ".git").exists():
+        pytest.skip("needs hera's conductor")
+    commits = {"the conductor's HEAD": head()}
+    if os.environ.get(DIALOG_COMMIT_ENV):
+        commits[DIALOG_COMMIT_ENV] = os.environ[DIALOG_COMMIT_ENV]
+    for what, commit in commits.items():
+        assert copy_imports_outside_it(CONDUCTOR, commit) == [], f"{what}, {commit}"
 
 def test_copy_and_live_tree_share_one_store(tmp_path):
     if not ((CONDUCTOR / ".git").exists() and (CONDUCTOR / "venv/bin/python3").exists()):

@@ -1,4 +1,5 @@
 """Helpers the test modules share. Each name is added by the task that first needs it and reused, never redefined."""
+import ast
 import asyncio
 import atexit
 import base64
@@ -18,6 +19,7 @@ import tempfile
 import textwrap
 import threading
 import time
+import warnings
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import closing
@@ -35,7 +37,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
-from agent_inbox import copycaps
+from agent_inbox import copycaps, routercopy
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
 from agent_inbox.config import Config, HaConfig, load_config, parse_webhook
@@ -43,6 +45,7 @@ from agent_inbox.context import Context
 from agent_inbox.devfleet import fake_cli, fleet
 from agent_inbox.executors.discussion import delivery, turn_key
 from agent_inbox.fleet import FleetCollector
+from agent_inbox.gitrepo import run_git
 from agent_inbox.holds import Holds
 from agent_inbox.ids import new_token, new_uuid
 from agent_inbox.launch import LAUNCHER, data_dir
@@ -785,6 +788,47 @@ def dialog_config(tmp_path: Path) -> tuple[Config, copycaps.Capabilities]:
         fleet.down(cfg)
         raise
     return cfg, caps
+
+
+def copy_imports_outside_it(repo: Path, commit: str) -> list[tuple[str, str]]:
+    """Each import of the router copy's files at `commit` that the copy cannot serve: (the copied file, the module),
+    in the order of the copy's files, for every `import X` and `from X import` anywhere in a file of the copy whose
+    `X`, by its first name, is a module of the director's at that commit, `director/X.py` or a directory
+    `director/X`, and is not itself among the copy's files, the six and each optional one the commit holds
+    (`routercopy.COPY_FILES`, `OPTIONAL_COPY_FILES`). The launcher puts the copy's `director/` first on `sys.path`
+    and nothing else of the director's (C8.7), so each such import ends the copy at its first line, as
+    `import heartbeat_wake` did at 041c845. Everything is read from `repo`'s git objects, by `git ls-tree` and
+    `git show` alone, and nothing of its working tree; a relative import names no module of the directory, which is
+    no package, and a module named only in a string, as `importlib.import_module` takes one, is not read."""
+    def git(*args: str) -> bytes:
+        done = run_git(repo, *args)
+        assert done.returncode == 0, f"git {args[0]} failed at {commit}: {done.stderr.decode(errors='replace')}"
+        return done.stdout
+
+    files, modules = set(), set()  # the director's files, and its modules by the name an import takes
+    for line in git("ls-tree", commit, "director/").decode().splitlines():  # <mode> <type> <id>\t<path>
+        entry, path = line.split("\t", 1)
+        name = path.removeprefix("director/")
+        if entry.split()[1] == "tree":
+            modules.add(name)
+        elif name.endswith(".py"):
+            files.add(name)
+            modules.add(name.removesuffix(".py"))
+    copied = [name for name in routercopy.COPY_FILES + routercopy.OPTIONAL_COPY_FILES if name in files]
+    held = {name.removesuffix(".py") for name in copied}
+    outside = []
+    for name in copied:
+        with warnings.catch_warnings():  # the director's source may warn, of an escape say, which -W error raises
+            warnings.simplefilter("ignore")
+            tree = ast.parse(git("show", f"{commit}:director/{name}"), filename=name)
+        named = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                named += [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                named.append(node.module.split(".")[0])
+        outside += [(name, module) for module in dict.fromkeys(named) if module in modules and module not in held]
+    return outside
 
 
 def nothing_posted(cfg: Config) -> None:

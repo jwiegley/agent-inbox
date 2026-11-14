@@ -1180,7 +1180,7 @@ def test_vendor_takes_the_optional_files_the_commit_holds(tmp_path, store):
     assert copy_files(info) == (*COPY_FILES, "command_judge.py")
     assert info.sha256["command_judge.py"] == hashlib.sha256(b"JUDGMENT_LOG = None\n").hexdigest()
     assert sorted(path.name for path in (info.dir / "director").iterdir()) == sorted(copy_files(info))
-    assert OPTIONAL_COPY_FILES == ("command_judge.py", "turn_reader.py")
+    assert OPTIONAL_COPY_FILES[:2] == ("command_judge.py", "turn_reader.py")  # amended: heartbeat_wake.py is the third
     without = vendor(cfg.conductor_dir, a, tmp_path / "router")
     assert set(without.sha256) == set(COPY_FILES) and copy_files(without) == COPY_FILES and verify(without)
 
@@ -1195,7 +1195,7 @@ def test_verify_refuses_an_optional_file_added_beside_the_hashed_ones(tmp_path, 
     assert not verify(info)
     (info.dir / "director" / "command_judge.py").unlink()  # a hashed optional file gone
     assert not verify(info)
-    assert not verify(CopyInfo(info.commit, info.dir, {**info.sha256, "uuid.py": "0" * 64}))  # not one of the eight
+    assert not verify(CopyInfo(info.commit, info.dir, {**info.sha256, "uuid.py": "0" * 64}))  # not one of the nine
 
 def test_a_review_lists_the_optional_files_the_copy_or_head_holds(tmp_path, store):
     db, cfg, a, b = setup(tmp_path, store)
@@ -1236,3 +1236,115 @@ def test_an_approval_through_the_real_launcher_keeps_the_copys_markers(tmp_path,
     copy = CopyGuard(store, cfg, Switches(store, cfg))
     assert copy.status()["capabilities"] == {"r1": True, "r2": True, "r6": True, "r8": False,
                                              "no_then_chat": False}
+
+
+# The copy takes heartbeat_wake.py too wherever the approved commit holds it (C8.7; the coordinator's ruling of
+# 2026-11-14): the director's direct_threads imports it since 041c845, and a copy of that commit without it ended at
+# its first import. A copy approved before, whose record lacks the file, stays the copy it was.
+
+from tests.helpers import copy_imports_outside_it
+
+WAKE = "def unready(shown):\n    return None\n"
+
+def with_heartbeat_wake(repo):
+    """A commit of `repo` adding director/heartbeat_wake.py beside the six, direct_threads.py importing it; its id."""
+    (repo / "director" / "heartbeat_wake.py").write_text(WAKE)
+    (repo / "director" / "direct_threads.py").write_text("import heartbeat_wake\n")
+    git(repo, "add", "director/heartbeat_wake.py"); git(repo, "commit", "-q", "-am", "a reply waits by the wake's rule")
+    return git(repo, "rev-parse", "HEAD")
+
+def test_vendor_takes_heartbeat_wake_where_the_commit_holds_it(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    commit = with_heartbeat_wake(cfg.conductor_dir)
+    info = vendor(cfg.conductor_dir, commit, tmp_path / "router")
+    assert set(info.sha256) == set(COPY_FILES) | {"heartbeat_wake.py"} and verify(info)
+    assert copy_files(info) == (*COPY_FILES, "heartbeat_wake.py")
+    assert info.sha256["heartbeat_wake.py"] == hashlib.sha256(WAKE.encode()).hexdigest()
+    assert (info.dir / "director" / "heartbeat_wake.py").read_text() == WAKE
+    assert sorted(path.name for path in (info.dir / "director").iterdir()) == sorted(copy_files(info))
+    (info.dir / "director" / "heartbeat_wake.py").write_text("edited\n")  # hashed with the rest
+    assert not verify(info)
+    without = vendor(cfg.conductor_dir, b, tmp_path / "router")  # a commit that lacks it is taken as before
+    assert set(without.sha256) == set(COPY_FILES) and copy_files(without) == COPY_FILES and verify(without)
+    (without.dir / "director" / "heartbeat_wake.py").write_text(WAKE)  # and one planted beside its files is drift
+    assert not verify(without)
+    # all three optional files, in the lists' order
+    with_command_judge(cfg.conductor_dir)
+    (cfg.conductor_dir / "director" / "turn_reader.py").write_text("# A15's reader\n")
+    git(cfg.conductor_dir, "add", "director/turn_reader.py"); git(cfg.conductor_dir, "commit", "-q", "-m", "A15")
+    every = vendor(cfg.conductor_dir, git(cfg.conductor_dir, "rev-parse", "HEAD"), tmp_path / "router")
+    assert copy_files(every) == (*COPY_FILES, "command_judge.py", "turn_reader.py", "heartbeat_wake.py")
+    assert OPTIONAL_COPY_FILES == ("command_judge.py", "turn_reader.py", "heartbeat_wake.py") and verify(every)
+
+def test_heartbeat_wake_is_reviewed_and_watched_for_drift_with_the_rest(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    copy, switches = guard(db, cfg, copy_schema(tmp_path))
+    approve(db, cfg, b, "terminal", T0, listed_only=False)
+    added = with_heartbeat_wake(cfg.conductor_dir)
+    assert "director/heartbeat_wake.py" in routercopy.PATHSPECS
+    review = router_status(db, cfg)
+    assert [entry["path"] for entry in review["files"]] == [f"director/{name}" for name in COPY_FILES] + [
+        "director/heartbeat_wake.py"]
+    wake = files_of(review)["director/heartbeat_wake.py"]
+    assert (wake["approved_sha256"], wake["head_sha256"]) == (None, hashlib.sha256(WAKE.encode()).hexdigest())
+    assert "+def unready(shown):" in wake["diff"]
+    assert list(routercopy._hashes(cfg.conductor_dir, added)) == [*COPY_FILES, "heartbeat_wake.py"]
+    approve(db, cfg, added, "terminal", T0 + 1, listed_only=False)
+    assert set(current(db, cfg).sha256) == set(COPY_FILES) | {"heartbeat_wake.py"} and copy.check_files(T0 + 2)
+    # a commit that changes heartbeat_wake.py alone is one of the review's, and a file changed
+    (cfg.conductor_dir / "director" / "heartbeat_wake.py").write_text(WAKE + "INTERVAL = 900\n")
+    git(cfg.conductor_dir, "commit", "-q", "-am", "the wake's interval")
+    head = git(cfg.conductor_dir, "rev-parse", "HEAD")
+    review = router_status(db, cfg)
+    assert [entry["commit"] for entry in review["commits"]] == [head]
+    assert "+INTERVAL = 900" in files_of(review)["director/heartbeat_wake.py"]["diff"]
+    live_stores(cfg, r2=True)
+    run(copy.check_stores(T0 + 3))
+    assert (copy.status()["commits_since"], copy.status()["files_changed"]) == (1, 1) and paused(switches) == []
+    # and an edit of the copy's own is drift, which holds both store paths
+    (current(db, cfg).dir / "director" / "heartbeat_wake.py").write_text("edited\n")
+    assert copy.check_files(T0 + 4) is False and paused(switches) == ["router", "discussion"]
+    assert router_status(db, cfg)["drift"]["files"] is True
+
+def test_a_copy_approved_before_heartbeat_wake_joined_stays_valid(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    copy, switches = guard(db, cfg, copy_schema(tmp_path))
+    commit = with_heartbeat_wake(cfg.conductor_dir)
+    approve(db, cfg, commit, "terminal", T0, listed_only=False)
+    # the copy as an approval made it while the list ended at turn_reader.py: the six, in the record and on disk,
+    # of a commit that holds heartbeat_wake.py
+    record = current_record(db)
+    record["sha256"] = {name: record["sha256"][name] for name in COPY_FILES}
+    meta_set(db, "router_copy", json.dumps(record)); db.commit()
+    (cfg.router_copy_dir / commit / "director" / "heartbeat_wake.py").unlink()
+    old = current(db, cfg)
+    assert set(old.sha256) == set(COPY_FILES) and copy_files(old) == COPY_FILES and verify(old)
+    assert copy.check_files(T0 + 1) is True
+    live_stores(cfg, r2=True)
+    run(copy.check_stores(T0 + 2))
+    assert paused(switches) == [] and copy.status()["drift"] is False
+    review = router_status(db, cfg)
+    assert review["drift"] == {"files": False, "stores": False} and review["commits"] == []
+    # the review says what the copy lacks: the file is the head's and not the copy's
+    wake = files_of(review)["director/heartbeat_wake.py"]
+    assert (wake["approved_sha256"], wake["head_sha256"]) == (None, hashlib.sha256(WAKE.encode()).hexdigest())
+    # taken again at the same commit, as the terminal may once the copy has drifted, it holds the file
+    (old.dir / "director" / "discord_qna.py").write_text("tampered\n")
+    approve(db, cfg, commit, "terminal", T0 + 3, listed_only=False)
+    assert copy_files(current(db, cfg)) == (*COPY_FILES, "heartbeat_wake.py") and verify(current(db, cfg))
+
+def test_the_import_check_names_each_director_module_the_copy_lacks(tmp_path, store):
+    db, cfg, a, b = setup(tmp_path, store)
+    repo = cfg.conductor_dir
+    assert copy_imports_outside_it(repo, b) == []
+    assert copy_imports_outside_it(repo, with_heartbeat_wake(repo)) == []  # the 041c845 case: the copy holds it now
+    (repo / "director" / "scheduled_continue.py").write_text("# the director's, and none of the copy's\n")
+    (repo / "director" / "wakes").mkdir(); (repo / "director" / "wakes" / "__init__.py").write_text("")
+    (repo / "director" / "discord_qna.py").write_text(
+        "import json, os.path\nimport notify_discord\nfrom . import nothing\n"
+        "def late():\n    import scheduled_continue as s, absent_everywhere\n    from wakes.rule import unready\n")
+    (repo / "director" / "heartbeat_wake.py").write_text("from scheduled_continue import main\n" + WAKE)
+    git(repo, "add", "."); git(repo, "commit", "-q", "-m", "imports the copy cannot serve")
+    assert copy_imports_outside_it(repo, git(repo, "rev-parse", "HEAD")) == [
+        ("discord_qna.py", "scheduled_continue"), ("discord_qna.py", "wakes"),
+        ("heartbeat_wake.py", "scheduled_continue")]

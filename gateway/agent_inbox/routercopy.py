@@ -3,10 +3,10 @@ director that the gateway types through, vendored from git objects at a commit J
 tree; the review of what the director has committed since; the approval of a refresh; and the guard that pauses
 writes on drift.
 
-`approve` takes a commit's six files, and `command_judge.py` and `turn_reader.py` where it holds them, out of the
-conductor's repository (`vendor`) into `<state>/router/<commit>/director/`, then records the approval in one
-transaction: in the audit, `router-approve` with the commit, who approved it and the files' SHA-256, and in
-`meta.router_copy`, which `current` reads back, with the copy's capabilities (C8.9, `copycaps`):
+`approve` takes a commit's six files, and `command_judge.py`, `turn_reader.py` and `heartbeat_wake.py` where it holds
+them, out of the conductor's repository (`vendor`) into `<state>/router/<commit>/director/`, then records the
+approval in one transaction: in the audit, `router-approve` with the commit, who approved it and the files' SHA-256,
+and in `meta.router_copy`, which `current` reads back, with the copy's capabilities (C8.9, `copycaps`):
 
     {"commit": "<40 hex>", "sha256": {"discord_qna.py": "<64 hex>", ...}, "approved_at": "<C0.3 timestamp>",
      "approved_by": "terminal" | "device:<id>", "audit_seq": <n>,
@@ -59,8 +59,11 @@ from agent_inbox.vocab import GatewayError
 COPY_FILES = ("discord_qna.py", "notify_discord.py", "direct_threads.py", "thread_transcript.py", "monitor_sessions.py",
               "pi_goal_context.py")
 # The copy's too wherever the approved commit holds them (C8.7): J7's discord_qna imports the first, A15's
-# monitor_sessions the second.
-OPTIONAL_COPY_FILES = ("command_judge.py", "turn_reader.py")
+# monitor_sessions the second, and AR1's direct_threads the third (041c845), of which it calls `unready` alone. A
+# file joins this list when a file of the copy first imports it (the hera test of the copy's imports, in test_e2e),
+# and a copy approved before it joined, whose record lacks it, stays the copy it was: `verify` and `copy_files` read
+# the names that the record holds.
+OPTIONAL_COPY_FILES = ("command_judge.py", "turn_reader.py", "heartbeat_wake.py")
 PATHSPECS = tuple(f"director/{name}" for name in COPY_FILES + OPTIONAL_COPY_FILES)
 SCHEMA_TIMEOUT_S = 30  # the launcher's `schema`, which makes two scratch stores
 # The store each write path writes through the copy (C8.7): C10.1's name of the path is the launcher's `schema` key.
