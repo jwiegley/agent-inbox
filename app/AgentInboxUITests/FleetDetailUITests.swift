@@ -172,6 +172,25 @@ final class FleetDetailUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Next"].exists)
     }
 
+    /// RR1 of the first runs on the development gateway: the steward's answer given inline is `Sent` when its hold
+    /// ends and `✓ Applied` once the steward's turn has come, and the strip says so on the detail, where John gave it.
+    /// The launch has the fixture's gateway tick (`-AIFixtureTicks`), so that the hold falls due and the steward
+    /// applies the letter; the app's clock stays frozen, so the line stays on the strip once it is there.
+    func testAStewardsInlineAnswerReadsAppliedOnceTheStewardHasAppliedIt() {
+        app.terminate()
+        app.launchArguments += ["-AIFixtureTicks", "YES"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        openStewardDetail()
+        let option = app.buttons["option-A"]
+        for _ in 0..<4 where !option.exists { app.swipeTheDetail(up: true) }
+        option.tap()
+        XCTAssertTrue(app.staticTexts["✓ Applied"].waitForExistence(timeout: 120))
+        XCTAssertFalse(app.buttons["Undo"].exists)
+        XCTAssertTrue(option.waitForNonExistence(timeout: 60))
+        XCTAssertFalse(app.buttons["Next"].exists)
+    }
+
     /// F6 of the dashboard's whole-branch review: a Reply sheet opened on a personal question from a detail stays open
     /// across a purge, with the letter picked and the condition typed. The app leaves the front, which empties the
     /// fleet's model and with it everything the detail draws of the fleet; the question's panel stays, by its id, and

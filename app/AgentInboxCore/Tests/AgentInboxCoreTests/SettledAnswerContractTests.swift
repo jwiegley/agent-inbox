@@ -157,6 +157,52 @@ import AgentInboxFixtures
         #expect(try await c.call(.answer(itemId: question, body: body)).receipt?.state == .applied)
     }
 
+    /// The ruling on RR1: an answer John gave on this device shows its receipt's line when it settles, a steward's
+    /// `✓ Applied` as a card's `✓ Recorded`: on the strip, for 2 s, in the confirmed tone, wherever he is by then. The
+    /// bar reads the gateway's lines throughout, the same on the item screen, pinned in the steward's chat and on its
+    /// detail: `Sending A`, the receipt's `Sent · …` while the steward has not applied it, then the reason the item
+    /// closed on.
+    @Test func aStewardsAppliedAnswerShowsOnTheStripAsACardsRecordedDoes() async throws {
+        let w = try await world()
+        let read = try stored(w, question)
+        #expect(isHeld(await w.flow.answer(read, key: "A", condition: nil, path: .screen)))
+        #expect(w.flow.strip?.text == "Answered A · nix-steward · Undo" && w.flow.strip?.undoable == true)
+
+        // The hold ends: the letter is typed, and the steward has yet to apply it.
+        await advance(w, 3)
+        try await declaredUntil { w.flow.sending.isEmpty }
+        #expect(w.flow.strip?.text == sentLine && w.flow.strip?.tone == .neutral && w.flow.strip?.undoable == false)
+        let sent = try stored(w, question)
+        #expect(sent.state == .sending && sent.answer?.receipt.state == .sent)
+        #expect(bar(sent, read: read, in: w) == .resolved(line: sentLine))
+        // The line's 2 s pass, and nothing stands on the strip while the steward works.
+        w.clock.advance(2); w.flow.tick(now: w.clock.now)
+        #expect(w.flow.strip == nil)
+
+        // The steward's turn: the receipt is `applied`, and the strip says so, once.
+        await advance(w, 5)
+        try await until(w, question) { $0.state == .answered }
+        try await declaredUntil { w.flow.strip != nil }
+        #expect(w.flow.strip?.text == "✓ Applied" && w.flow.strip?.tone == .success && w.flow.strip?.undoable == false)
+        #expect(w.flow.strip?.target == question)
+        let applied = try stored(w, question)
+        #expect(applied.answer?.receipt.state == .applied && applied.reason?.text == "Answered A · 10 s")
+
+        // The bar, wherever the question is drawn: the line it closed on, with Next in a chat and none on a detail.
+        let closed = AnswerBar.resolved(line: "Answered A · 10 s")
+        #expect(bar(applied, read: read, in: w) == closed)
+        let pinned = ChatModel.pinned(open: [], drawn: [read], stored: [applied])
+        #expect(pinned.map(\.id) == [question] && bar(pinned[0], read: read, in: w) == closed)
+        #expect(DetailPanels.drawn([applied]).map(\.id) == [question])
+        #expect(DetailPanels.next(on: closed, onDetail: true) == nil && DetailPanels.next(on: closed, onDetail: false) == .hosts)
+
+        // The line goes after its 2 s and does not come back with a later sync of the same item.
+        w.clock.advance(2); w.flow.tick(now: w.clock.now)
+        #expect(w.flow.strip == nil)
+        await advance(w, 30)
+        #expect(w.flow.strip == nil)
+    }
+
     /// A sync that brings the applied receipt at once, the app having been away while the steward worked, shows the one
     /// line: `✓ Applied`.
     @Test func anAnswerAppliedBeforeTheAppLooksShowsAppliedAlone() async throws {
@@ -171,6 +217,32 @@ import AgentInboxFixtures
         w.clock.advance(2); w.flow.tick(now: w.clock.now)
         await advance(w, 30)
         #expect(w.flow.strip == nil)
+    }
+
+    /// The steward's default won after John's letter was typed (§12.4 B, step 4): the receipt's own line shows as it
+    /// settles, in no confirmed tone, and the question is back in its run.
+    @Test func anAnswerSentThatADefaultOvertookShowsItsLine() async throws {
+        let w = try await world()
+        let read = try stored(w, question)
+        #expect(isHeld(await w.flow.answer(read, key: "A", condition: nil, path: .screen)))
+        await advance(w, 3)
+        try await declaredUntil { w.flow.sending.isEmpty }
+        let sent = try stored(w, question)
+        w.clock.advance(2); w.flow.tick(now: w.clock.now)
+        let line = "Default applied 17:00Z: hold; your A was not applied"
+        let own = try #require(sent.answer)
+        try await emit(w, at: "2026-11-07T22:20:12.000Z") { item in
+            item["state"] = "not_applied"; item["stream"] = "blocking"
+            item["reason"] = ["code": "not_applied", "text": line, "at": "2026-11-07T22:20:12.000Z"]
+            var answer = self.answer(by: "app", device: own.deviceId, via: nil, path: "screen",
+                                     receipt: ["state": "not_applied", "code": NSNull(), "text": line, "at": "2026-11-07T22:20:12.000Z"])
+            answer["answer_id"] = own.answerId
+            item["answer"] = answer
+        }
+        try await until(w, question) { $0.state == .notApplied }
+        try await declaredUntil { w.flow.strip != nil }
+        #expect(w.flow.strip?.text == line && w.flow.strip?.tone == .neutral)
+        #expect(bar(try stored(w, question), read: read, in: w) == .settled(line: line))
     }
 
     /// The ruling's other half: an answer given from a notification, or on another device, shows the winner's line on

@@ -1078,7 +1078,8 @@ public final class InboxApp {
     /// stored snapshot of every item it marks as sending, changed or not, in the stream or out of it, so that an Undo that
     /// waits for a sync learns its fate (rulings on Task 23's lost Undo, Task 25b), of every item it keeps a sheet draft
     /// for, so that a draft whose Reply hera took though its call was lost goes (C3.3), and of every item it watches
-    /// (`AnswerFlow.itemsToWatch`), so that a lost Chat about this hera took is learned (S6), with `serverTime`, the `server_time`
+    /// (`AnswerFlow.itemsToWatch`), so that a lost Chat about this hera took is learned (S6) and a steward's applied
+    /// receipt shows once its turn has come (RR1), with `serverTime`, the `server_time`
     /// of the sync page the change applied when that page reached hera's head, `nil` for any other (`SyncChange.serverTime`;
     /// ruling on Task 25b's I-2, Task 30b), and `holds`, with the same `serverTime`, by which a write other than an answer
     /// whose Undo waits learns that hera holds nothing of it (ruling on F23); then the models of the chats closed whose holds
