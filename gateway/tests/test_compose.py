@@ -356,12 +356,75 @@ def test_the_summary():
     assert compose_summary(KEY, n=2, host=None, level="passive")["body"] == "2 blocking items"
     assert compose_summary(KEY, n=1, host=None, level="passive")["body"] == "1 blocking item"
 
+# M13 of the notifier's whole-branch review, as ruled: the script takes an answer button's key of `[1-9][0-9]?|[A-Z]`
+# and a title of at most 100 characters with no control (C7.2). An item with an option's key or a host outside
+# those gets Later and Open, and never a body the script refuses, which would never reach the phone.
+OFF_KEYS = ("0", "100", "a", "01", "1 ", "", "é", "AA", "1\n")
+OFF_HOSTS = ("h" * 101, "a\tb", "a\nb", "h" * 94)                     # the last: `POLL · ` and 94 characters are 101
+
+
+@pytest.mark.parametrize("key", OFF_KEYS)
+def test_an_option_whose_key_the_script_would_refuse_gives_later_and_open(key):
+    issue = counter()
+    item = D1(options=[option("1", "o1"), option(key, "odd")])
+    made = compose_item(item, level="active", key=KEY, tz=TZ, issue=issue, later=lambda: "L" * 22)
+    assert shown(made) == [LATER, OPEN] and issue.calls == []          # no answer button, and so no nonce
+    if "\n" not in key:                                                # the item's own text stays, where it fits
+        assert made["body"].split("\n")[1] == f"1 o1 · {key} odd" and made["title"] == "POLL · ares-pipeline · hera"
+    assert hapackage.problems(json.loads(encode(made))) == []
+    guarded = body(D1(kind="yesno", risk=RISKY, options=[option("1", "Yes"), option(key, "No")]))
+    assert shown(guarded) == [LATER, OPEN]
+    # a key that is no button's is no matter: a disabled option is in the body alone
+    off = body(D1(options=[option("1", "o1"), option(key, "odd", enabled=False)]))
+    assert shown(off) == [LATER, ("answer", "1 o1", False, False), OPEN]
+    assert hapackage.problems(json.loads(encode(off))) == []
+
+
+def test_the_keys_the_script_takes_are_the_ids_own():
+    for key in ("1", "9", "10", "99", "A", "Z"):
+        made = body(D1(options=[option(key, "o")]))
+        assert shown(made) == [LATER, ("answer", f"{key} o", False, False), OPEN] and ids.OPTION_KEY.fullmatch(key)
+        assert hapackage.problems(json.loads(encode(made))) == []
+
+
+@pytest.mark.parametrize("host", OFF_HOSTS)
+@pytest.mark.parametrize("over", [{}, {"risk": RISKY}, {"kind": "notice", "options": []}, {"kind": "chat", "options": []},
+                                  {"asker_title": None}],
+                         ids=["a poll", "a risky poll", "a notice", "a chat", "untitled"])
+def test_a_host_that_cannot_stand_in_a_title_gives_the_kind_alone_with_later_and_open(host, over):
+    over = dict(over)
+    asker = {**D1()["asker"], "host": host, **({"title": over.pop("asker_title")} if "asker_title" in over else {})}
+    item = D1(asker=asker, **over)
+    issue = counter()
+    made = compose_item(item, level="active", key=KEY, tz=TZ, issue=issue, later=lambda: "L" * 22)
+    kind = {"poll": "POLL", "notice": "NOTICE", "chat": "CHAT"}[item["kind"]]
+    assert made["title"] == kind and shown(made) == [LATER, OPEN] and issue.calls == []
+    assert made["body"].split("\n")[0] == D1()["ask"]                  # the item's own text stays
+    assert hapackage.problems(json.loads(encode(made))) == []
+    replaced = compose_replacement(item, "Not sent", key=KEY)          # a replacement's title is the same one
+    assert replaced["title"] == kind and hapackage.problems(json.loads(encode(replaced))) == []
+
+
+def test_a_host_of_the_titles_last_character_keeps_its_title_and_its_buttons():
+    made = body(D1(asker={**D1()["asker"], "host": "h" * 93, "title": None}))      # `POLL · ` and 93 are 100
+    assert made["title"] == "POLL · " + "h" * 93 and len(made["title"]) == 100 and len(shown(made)) == 4
+    long = body(D1(asker={**D1()["asker"], "host": "h" * 93}))                     # with its title it would pass
+    assert long["title"] == "POLL · " + "h" * 93 and len(shown(long)) == 4
+    risky = body(D1(risk=RISKY, asker={**D1()["asker"], "host": "h" * 91, "title": None}))
+    assert risky["title"] == "POLL ! · " + "h" * 91 and len(risky["title"]) == 100
+    assert body(D1(risk=RISKY, asker={**D1()["asker"], "host": "h" * 92, "title": None}))["title"] == "POLL"
+    assert body(D1(positron=True, asker={**D1()["asker"], "host": "h" * 200}))["title"] == ""   # never read
+
+
 def test_every_composed_body_passes_the_packages_own_template():
     bodies = [body(item) for item, _ in ROWS]
     bodies += [body(D1(positron=True)), body(D1(ask="x" * 1500)), compose_summary(KEY, n=3, host=None, level="active"),
                compose_clear("2805c8d5d9dfcc11"), compose_replacement(D1(), "Not sent", key=KEY),
                body(D1(asker={**D1()["asker"], "title": "t" * 120})),
                body(D1(options=[option("1", "a\nb"), option("2", "x" * 40)]))]
+    bodies += [body(D1(options=[option("1", "o1"), option(key, "odd")])) for key in OFF_KEYS]
+    bodies += [body(D1(asker={**D1()["asker"], "host": host})) for host in OFF_HOSTS]
+    bodies += [compose_replacement(D1(asker={**D1()["asker"], "host": host}), "x\ty", key=KEY) for host in OFF_HOSTS]
     for made in bodies:
         assert hapackage.problems(json.loads(encode(made))) == [], made["title"]
     assert hapackage.problems({**bodies[0], "extra": 1}) == ["keys"]

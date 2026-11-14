@@ -189,16 +189,36 @@ def _guarded(item: dict) -> bool:
 def _title(item: dict) -> str:
     """The row's title (C7.2): the kind label, `!` after it for a risky or protected item, the asker's title and the
     host. The asker's title is left out when it has none, and when the title would then pass 100 characters or hold
-    a tab or a line break. A Positron item's title is empty."""
+    a tab or a line break. A Positron item's title is empty.
+
+    Where the title cannot name the host either (`_names_its_host`), it is the kind label alone, C11.11's own word,
+    so that no title the script refuses is ever sent; such an item's card has Later and Open (`_row`)."""
     if item["positron"]:
         return ""
     titled, titled_guarded, untitled, untitled_guarded = NOTIFICATION["title"]
     kind, asker, guarded = KIND_LABELS[item["kind"]], item["asker"], _guarded(item)
+    if not _names_its_host(item):
+        return kind
     if asker["title"]:
         whole = (titled_guarded if guarded else titled).format(kind=kind, title=asker["title"], host=asker["host"])
-        if len(whole) <= TITLE_MAX and _CONTROL.search(whole) is None:
+        if _a_title(whole):
             return whole
     return (untitled_guarded if guarded else untitled).format(kind=kind, host=asker["host"])
+
+
+def _a_title(text: str) -> bool:
+    """Whether the script takes `text` as a title (C7.2): at most 100 characters, none of them a control."""
+    return len(text) <= TITLE_MAX and _CONTROL.search(text) is None
+
+
+def _names_its_host(item: dict) -> bool:
+    """Whether the title of `item`, which is not Positron's, can name its host: whether its shortest form with the
+    host, the one without the asker's title, is a title the script takes. A host name is not the composer's to
+    trust (M13 of the notifier's whole-branch review): one of some 90 characters or more, or with a tab or a line
+    break in it, would make the script refuse the whole body, and the item would never reach the phone."""
+    untitled, untitled_guarded = NOTIFICATION["title"][2:]
+    return _a_title((untitled_guarded if _guarded(item) else untitled).format(kind=KIND_LABELS[item["kind"]],
+                                                                             host=item["asker"]["host"]))
 
 
 def _body(item: dict, tz: str) -> str:
@@ -237,10 +257,17 @@ def _default_line(item: dict, tz: str) -> str:
 def _row(item: dict) -> list[_Button]:
     """The item's buttons, in order, by the first row of C7.2's table that fits it. "Options" are the enabled ones,
     which alone become answer buttons, and a recommended option counts only while it is enabled. An answer to a risky
-    or protected item asks for the unlock and is destructive."""
+    or protected item asks for the unlock and is destructive.
+
+    The first row, Later and Open, is also that of an item whose card the script would refuse for what the composer
+    does not choose (M13 of the notifier's whole-branch review, as ruled): a question with an enabled option whose
+    key is not an option key (`ids.OPTION_KEY`, the one form the script takes in a button's id), since its button
+    could not be sent, and any item whose title cannot name its host (`_title`)."""
     kind = item["kind"]
     enabled = [option for option in item["options"] or [] if option["enabled"]]
-    if item["positron"] or item["marks"]["needs_pane"] or (kind in _QUESTIONS and not enabled):
+    keyed = all(isinstance(option["key"], str) and ids.OPTION_KEY.fullmatch(option["key"]) for option in enabled)
+    if (item["positron"] or item["marks"]["needs_pane"] or (kind in _QUESTIONS and not (enabled and keyed))
+            or not _names_its_host(item)):
         return [_LATER, _OPEN]
     if kind == "notice":
         return [_READ, _OPEN]
