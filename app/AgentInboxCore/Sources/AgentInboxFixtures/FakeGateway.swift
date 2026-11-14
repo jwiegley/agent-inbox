@@ -41,7 +41,11 @@ import Foundation
 /// event `cancelled`.
 /// - `POST /v1/items/{id}/answer`: 202 held, and the item `held` with `stream` null. The same `answer_id` and body again is 202
 ///   `replayed`; another `answer_id` on a held item is 409 `already_answered`. When the hold is due, the item is `sending`
-///   with C11.2's `Sending {key}`, then `answered` with `✓ Recorded`. A declared poll's, an `ask:` item's, whose label
+///   with C11.2's `Sending {key}`, then `answered` with `✓ Recorded`, or as the router refused it where a test says so
+///   (`nextAnswerRefused`; C8.2's table), `box_open` leaving it `open` again. A steward's question's, a `stq:` item's,
+///   stays `sending` with the receipt `sent`, `Sent · the steward applies it at its next turn`, and the next
+///   `advance` after it, the engine's next tick, in which the steward's turn has come, closes it `answered`, `Answered
+///   {key} · {secs} s`, with the receipt `applied`, `✓ Applied` (§12.4 B, C1.2). A declared poll's, an `ask:` item's, whose label
 ///   goes by the direct route, then ends as `nextDeclaredAnswerOutcome` says (`DeclaredAnswerOutcome`; C8.12's table):
 ///   `answered` so; `uncertain` in its run with `Uncertain: check the session`; back `open` in its run with no reason
 ///   and the receipt `refused`, `not_sent`, `Not sent`; or `refused` out of the stream, the receipt `refused`, `changed`,
@@ -204,6 +208,14 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
         lock.withLock { gateway.sendOutcome = outcome }
     }
 
+    /// Has the router refuse the next plain answer to a card whose hold falls due, as `refusal` says (C8.2's table):
+    /// the receipt and the item as a Reply's or a held Chat's refusal leaves them (`RouterRefusal`), `boxOpen` leaving
+    /// the card `open` again. After it, `recorded` again. An answer to a declared poll or to a steward's question,
+    /// neither of which the router carries, takes none of it.
+    public func nextAnswerRefused(_ refusal: RouterRefusal) {
+        lock.withLock { gateway.answerRefusal = refusal }
+    }
+
     /// Sets what the direct route does with the next `ask:` item's answer whose hold falls due, the send of the chosen
     /// option's label (C8.12's table); after it, `recorded` again. An answer to any other item takes none of it.
     public func nextDeclaredAnswerOutcome(_ outcome: DeclaredAnswerOutcome) {
@@ -363,6 +375,11 @@ public enum RouterRefusal: Equatable, Sendable {
     /// `claimed`, another answer holding the row, in the pane with the option `key`, or unknown (`nil`): the receipt's
     /// text the winner's line, and the item following the row, `resolved_elsewhere`, `Answered in the pane`.
     case claimed(key: String?)
+    /// `box_open`, AR1's guard on the app path (C8.2 step 9): pi-ask-user's box or Pi's input form is open in the
+    /// session, over the question. The receipt's line is `Not sent: a box is open in the session; answer it there
+    /// first`, and the item is `open` again in its run with no reason, its row `pending` still. Every op can end so,
+    /// a card's plain answer among them (`FakeGateway.nextAnswerRefused`).
+    case boxOpen
 }
 
 /// What a send of the direct route ends as (C8.6, C2.2, C11.4; hera's `executors.conductor.delivery_of`).
@@ -563,6 +580,11 @@ private struct Gateway {
     var sendOutcome = SendOutcome.sent
     /// What the direct route does with the next `ask:` item's answer whose hold falls due.
     var declaredOutcome = DeclaredAnswerOutcome.recorded
+    /// How the router refuses the next plain answer to a card whose hold falls due; `nil` records it.
+    var answerRefusal: RouterRefusal?
+    /// The answers typed into a steward's session that it has not applied yet, by the `stq:` item's id: the hold that
+    /// placed each, its letter and its tap. The engine's next tick has the steward apply them (`tick`).
+    var stewardSent: [String: (holdId: String, key: String, given: WireTime)] = [:]
     /// The winner of each item that closed on outside evidence without its own answer, by item id (`closeOnEvidence`):
     /// what a later answer's 409 names, whatever answer the item still carries (C3.1, C1.8, C8.12), for as long as the
     /// item stays out of the stream: one that comes back into its run, by a write of the fake's or an event a test
@@ -955,9 +977,11 @@ private struct Gateway {
     }
 
     /// The engine's tick, at `time`: each item back in its run since the last one is shaped again, taking the escapes it
-    /// had before its close (C1.2), in an `item` event; and each stored chat follows the catalog's row of its session
-    /// (`followCatalog`; CC-9).
+    /// had before its close (C1.2), in an `item` event; each stored chat follows the catalog's row of its session
+    /// (`followCatalog`; CC-9); and each answer typed into a steward's session since the last one is applied, the
+    /// steward's turn having come (`stewardApplies`).
     private mutating func tick(at time: WireTime) {
+        stewardApplies(at: time)
         for id in awaitingShape.sorted() {
             awaitingShape.remove(id)
             guard let escapes = escapesBeforeClose.removeValue(forKey: id),
@@ -967,6 +991,26 @@ private struct Gateway {
         }
         for chat in snapshots where chat["chat"]?.isNull == false {
             if let id = chat["id"]?.stringValue, id.hasPrefix("chat:") { followCatalog(id, at: time) }
+        }
+    }
+
+    /// The steward applies each answer typed into its session (§12.4 B, step 4, C1.2; hera's `executors.steward.settle`,
+    /// `_applied`): the item, `sending` still under that answer, closes `answered`, its reason C1.5's `Answered {key} ·
+    /// {secs} s`, counted from the tap, and the answer's receipt is `applied`, `✓ Applied`. One that is no longer so,
+    /// closed meanwhile or answered again, is left as it is.
+    private mutating func stewardApplies(at time: WireTime) {
+        for id in stewardSent.keys.sorted() {
+            guard let sent = stewardSent.removeValue(forKey: id), let item = snapshot(id),
+                  item["state"]?.stringValue == "sending", item["answer"]?["receipt"]?["state"]?.stringValue == "sent",
+                  item["answer"]?["answer_id"]?.stringValue == holds[sent.holdId]?.answerId
+            else { continue }
+            let secs = max(0, Int(((Double(time.millis - sent.given.millis)) / 1000).rounded()))
+            let receipt = receiptJSON("applied", text: "✓ Applied", at: time)
+            changeItem(id, at: time) {
+                Self.closed($0, "answered", reasonJSON("answered", "Answered \(sent.key) · \(secs) s", at: time))
+                    .setting(["answer", "receipt"], receipt)
+            }
+            holds[sent.holdId]?.settled = receipt
         }
     }
 
@@ -2113,8 +2157,10 @@ private struct Gateway {
 
     /// Takes the hold `id` effect, at its due time (C2.3), in hera's order (F25): the `hold` event `applied` first, as
     /// `Holds._begin` announces it before the applier runs; then an answer's item `sending`, with C11.2's `Sending {key}`, as
-    /// `_apply_answer` sets it before its executor, and `answered` with `✓ Recorded`, or, for an `ask:` item, as the send
-    /// of its label ends (`nextDeclaredAnswerOutcome`; C8.12's table); a message `sending`, as `_apply_message`
+    /// `_apply_answer` sets it before its executor, and `answered` with `✓ Recorded`, or as the router refused it
+    /// (`nextAnswerRefused`); for an `ask:` item, as the send of its label ends (`nextDeclaredAnswerOutcome`; C8.12's
+    /// table); for a steward's question, `sending` still with the receipt `sent`, until the engine's next tick has the
+    /// steward apply it (`stewardApplies`); a message `sending`, as `_apply_message`
     /// sets it, and then `saved` on the discussion route (M24) or as the direct route's send ends (`sendDirect`), unless a
     /// held Chat on its session is under way, when it is sent nothing (`beginSend`); a Reply's and a held Chat's item as
     /// the router's outcome leaves it (`settleText`); and the items of every other write as their appliers leave them.
@@ -2133,6 +2179,30 @@ private struct Gateway {
                 $0.setting("state", .string("sending")).setting("stream", .null)
                     .setting(["answer", "receipt"], receiptJSON("sending", text: sending, at: at))
                     .setting(["answer", "hold_id"], .null).setting(["answer", "due_at"], .null)
+            }
+            if hold.target.hasPrefix("stq:") {
+                // A steward's question (§12.4 B, C1.2): the letter is typed into the steward's session, and the receipt is
+                // `sent`, the item `sending` still, until the steward applies it at its next turn (`tick`).
+                let receipt = receiptJSON("sent", text: Self.sentToSteward, at: at)
+                changeItem(hold.target, at: at) { $0.setting(["answer", "receipt"], receipt) }
+                holds[id]?.settled = receipt
+                stewardSent[hold.target] = (id, key, given)
+                break
+            }
+            if !hold.target.hasPrefix("ask:"), let refusal = answerRefusal {
+                // The router refused the card's plain answer (C8.2's table), which only this hold takes.
+                answerRefusal = nil
+                let refused = refusalWrite(refusal, at: at)
+                let inRun = ["open", "uncertain", "refused"].contains(refused.state)
+                changeItem(hold.target, at: at) { item in
+                    var out = item.setting("state", .string(refused.state))
+                        .setting("stream", inRun ? .string(Self.run(of: item)) : .null)
+                        .setting("reason", refused.reason).setting(["answer", "receipt"], refused.receipt)
+                    for (mark, value) in refused.marks { out = out.setting(["marks", mark], value) }
+                    return out
+                }
+                holds[id]?.settled = refused.receipt
+                break
             }
             let secs = max(0, Int(((Double(at.millis - given.millis)) / 1000).rounded()))
             // An `ask:` item's label goes by the direct route, and its send ends as the test set it (C8.12's table), which
@@ -2440,7 +2510,7 @@ private struct Gateway {
     private mutating func write(_ outcome: TextOutcome, of hold: HoldRecord, at: WireTime) {
         var state = "refused", marks: [(String, JSONValue)] = []
         var reason = reasonJSON("refused", "Changed or answered in the pane; nothing sent", at: at)
-        let receipt: JSONValue
+        var receipt: JSONValue
         switch outcome {
         case .recorded, .recordedNotTyped, .recordedNoBaseline:
             state = "answered"
@@ -2467,25 +2537,8 @@ private struct Gateway {
             state = "resolved_elsewhere"
             reason = reasonJSON("question_gone", "Question gone", at: at)
             receipt = receiptJSON("refused", code: "not_sent", text: "Not sent", at: at)
-        case .refused(.claimed(let key)):
-            state = "resolved_elsewhere"
-            reason = reasonJSON("answered_in_pane", key.map { "Answered in the pane: \($0)" } ?? "Answered in the pane", at: at)
-            let winner = obj(["by": .string("pane"), "choice": str(key)])
-            receipt = receiptJSON("refused", code: "claimed",
-                                  text: key == nil ? "Already answered in the pane" : winnerLine(winner, default: nil), at: at)
-        case .refused(.changed):
-            receipt = receiptJSON("refused", code: "changed", text: Self.changedLine, at: at)
-        case .refused(.noTextPath):
-            receipt = receiptJSON("refused", code: "changed", text: Self.changedLine, at: at)
-            marks = [("rereading", .bool(true))]
-        case .refused(.sessionChanged):
-            receipt = receiptJSON("refused", code: "session_changed", text: "Changed in the pane: re-reading", at: at)
-            marks = [("rereading", .bool(true))]
-        case .refused(.labelMismatch):
-            receipt = receiptJSON("refused", code: "label_mismatch", text: Self.labelsDiffer, at: at)
-            marks = [("needs_pane", .string(Self.labelsDiffer))]
-        case .refused(.alwaysAllow):
-            receipt = receiptJSON("refused", code: "not_sent", text: "Not sent", at: at)
+        case .refused(let refusal):
+            (state, reason, receipt, marks) = refusalWrite(refusal, at: at)
         }
         let inRun = ["open", "uncertain", "refused"].contains(state)
         changeItem(hold.target, at: at) { item in
@@ -2497,8 +2550,47 @@ private struct Gateway {
         holds[hold.id]?.settled = receipt
     }
 
+    /// What a refusal of the router's leaves of the item it refused, and the receipt (C8.2's table, C8.8's; hera's
+    /// `executors.router.OUTCOMES`), for every op, a plain answer among them: another answer's claim leaves the item
+    /// to follow the row, `resolved_elsewhere`, `Answered in the pane`; an open box leaves it `open` again with no
+    /// reason, its row `pending` still; and any other leaves it `refused`, with the reason `refused` and the mark its
+    /// code sets, `rereading` or the labels' `needs_pane`.
+    private func refusalWrite(
+        _ refusal: RouterRefusal, at: WireTime
+    ) -> (state: String, reason: JSONValue, receipt: JSONValue, marks: [(String, JSONValue)]) {
+        let refused = reasonJSON("refused", "Changed or answered in the pane; nothing sent", at: at)
+        switch refusal {
+        case .claimed(let key):
+            let reason = reasonJSON(
+                "answered_in_pane", key.map { "Answered in the pane: \($0)" } ?? "Answered in the pane", at: at)
+            let winner = obj(["by": .string("pane"), "choice": str(key)])
+            let text = key == nil ? "Already answered in the pane" : winnerLine(winner, default: nil)
+            return ("resolved_elsewhere", reason, receiptJSON("refused", code: "claimed", text: text, at: at), [])
+        case .boxOpen:
+            return ("open", .null, receiptJSON("refused", code: "box_open", text: Self.boxOpenLine, at: at), [])
+        case .changed:
+            return ("refused", refused, receiptJSON("refused", code: "changed", text: Self.changedLine, at: at), [])
+        case .noTextPath:
+            return ("refused", refused, receiptJSON("refused", code: "changed", text: Self.changedLine, at: at),
+                    [("rereading", .bool(true))])
+        case .sessionChanged:
+            return ("refused", refused,
+                    receiptJSON("refused", code: "session_changed", text: "Changed in the pane: re-reading", at: at),
+                    [("rereading", .bool(true))])
+        case .labelMismatch:
+            return ("refused", refused, receiptJSON("refused", code: "label_mismatch", text: Self.labelsDiffer, at: at),
+                    [("needs_pane", .string(Self.labelsDiffer))])
+        case .alwaysAllow:
+            return ("refused", refused, receiptJSON("refused", code: "not_sent", text: "Not sent", at: at), [])
+        }
+    }
+
     /// C11.2's line of a receipt `refused` with `changed`.
     private static let changedLine = "That question changed or was answered locally. No input sent."
+    /// C11.2's line of a receipt `refused` with `box_open`.
+    private static let boxOpenLine = "Not sent: a box is open in the session; answer it there first"
+    /// C11.2's line of a receipt `sent`, a steward's answer typed and not yet applied.
+    private static let sentToSteward = "Sent · the steward applies it at its next turn"
     /// C1.5's line of the reason `uncertain`, and C11.2's of the receipt `uncertain`.
     private static let uncertainLine = "Uncertain: check the session"
 
