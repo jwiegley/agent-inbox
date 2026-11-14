@@ -79,6 +79,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox.clock import is_timestamp, ts
 from agent_inbox.context import Context
+from agent_inbox.declared import standing, winner_of
 from agent_inbox.executors.conductor import apply_typed, conductor_session, new_chat, open_chat, session_chat
 # Two helpers are taken from their own modules, so that each has one copy, public there (the coordinator's ruling on
 # Tasks 30c and 31, in 35c): the router executor's read of a row off the event loop (`read_router_row`), and
@@ -395,9 +396,10 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
                 now: float) -> str | None:
     """§12.7 checks 5 to 8 of `given` on `item`, and the condition as it will be typed, sanitized (§7.4), or None.
 
-    The item (5): `not_found`; held, being sent or decided, a card marked read whose router row has left `pending` and
-    a steward question marked read whose steward's files close it included (`_taken`), `already_answered` with the
-    winner (`_already_answered`); a kind but poll and yes/no, `not_answerable`; a needs-pane mark, `labels_differ`
+    The item (5): `not_found`; held, being sent or decided, a card marked read whose router row has left `pending`, a
+    steward question marked read whose steward's files close it and a declared question's `ask:` item marked read
+    whose declaration has ended included (`_taken`), `already_answered` with the winner (`_already_answered`); a kind
+    but poll and yes/no, `not_answerable`; a needs-pane mark, `labels_differ`
     when it is the labels' line, else `needs_pane`, but `invalid_choice` for a choice that is none of the item's
     options, so that a permission dialog's always-allow key, which the card never serves, is refused as no option
     (C1.2); a steward question whose steward has not read S2 and S3, or whose files were not read,
@@ -414,7 +416,7 @@ def _check_item(ctx: Context, item: dict | None, given: dict, row: RouterRow | N
     if item is None:
         raise GatewayError("not_found")
     row = _row_of(item, row)
-    if _taken(item, row, files, now):
+    if _taken(item, row, files, now, db=ctx.db):
         raise _already_answered(ctx.db, item, row, files, now)
     if item["kind"] not in _ANSWERABLE:
         raise GatewayError("not_answerable")
@@ -456,12 +458,15 @@ def _row_of(item: dict, row: RouterRow | None) -> RouterRow | None:
     return row if row is None or row.id == item["native"]["router_id"] else None
 
 
-def _taken(item: dict, row: RouterRow | None, files: StewardFiles | None, now: float) -> bool:
+def _taken(item: dict, row: RouterRow | None, files: StewardFiles | None, now: float, *,
+           db: sqlite3.Connection | None = None) -> bool:
     """Whether an answer other than this one has the item (§4.9: one answer wins): one that the item holds under way or
     that decided it, another that decided it, or, for an item marked read, which stays answerable from the history
     while its question is open (§4.7), one that its source says closed it: a card's router row no longer `pending` or
-    `publishing` (the ruling carried to Task 31), or a steward's files that close the question (`steward_outcome`). A
-    source that was not read says nothing, and the owner's own check decides after the hold (§12.7 check 9)."""
+    `publishing` (the ruling carried to Task 31), a steward's files that close the question (`steward_outcome`), or,
+    for a declared question's `ask:` item, read in the store `db`, a declaration that stands on it no longer
+    (`declared.standing`), its session having moved on, ended or asked again (C8.12). A source that was not read, the
+    store not given among them, says nothing, and the owner's own check decides after the hold (§12.7 check 9)."""
     state = item["state"]
     if state in _OWN_ANSWER or state in _DECIDED_ELSEWHERE:
         return True
@@ -469,6 +474,8 @@ def _taken(item: dict, row: RouterRow | None, files: StewardFiles | None, now: f
         return False
     if row is not None:
         return row.status not in OPEN_ROWS
+    if db is not None and item["id"].startswith("ask:"):
+        return standing(db, item["id"]) is None
     return files is not None and steward_outcome(item, files, now) is not None
 
 
@@ -494,10 +501,16 @@ def _winner(db: sqlite3.Connection, item: dict, row: RouterRow | None, files: St
     (`_closed_in_pane`), the pane, with no choice, at the time of that reason, judged before its row is read, so that
     the item keeps its winner whatever its row has become since (C1.8, "The row after it"); a Reply and a Chat on a
     menu winning with no choice, the row they chose being no option of the card (`_winning_choice`); and an unknown
-    winner, with no choice, where neither is read or names one, at the time of the item's reason."""
+    winner, with no choice, where neither is read or names one, at the time of the item's reason. A declared
+    question's `ask:` item that a message of John's closed, in his own words, has the winner that its declaration
+    kept (`declared.winner_of`; C8.12): his device, or a notification with its via, no choice, at the send, and never
+    an answer that the item still holds, which that close dropped; one that left by its session's own evidence has
+    the unknown winner."""
     holding = _write_holding(db, item)
     if holding is not None:
         return holding
+    if item["id"].startswith("ask:") and (words := winner_of(db, item)) is not None:
+        return words
     answer = item["answer"]
     if item["state"] in _OWN_ANSWER and answer is not None:
         named, at = answer, answer["given_at"]

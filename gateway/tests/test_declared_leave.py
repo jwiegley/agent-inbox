@@ -1,0 +1,390 @@
+# gateway/tests/test_declared_leave.py
+"""How a declared question leaves when John does not answer it in the app (phase 2D, Task 9; contracts C1.8's rules 5
+and 8, C3.1, C8.12; G-20): the session moved on, as one paced `question` read proves it; the session ended; the
+session asked again; or John answered in his own words, which closes the item with his message as its winner and
+drops a pending hold in the close's own transaction. A read that proves nothing leaves the item; what was declared on
+a chat ends with the declared question; and Mark read returns an `ask:` item only while its question still stands."""
+import json
+import logging
+import uuid
+from dataclasses import replace
+
+import pytest
+
+from agent_inbox import declared
+from agent_inbox.clock import ts
+from agent_inbox.executors.discussion import delivery
+from agent_inbox.lifecycle import close, mark_read, stream_of
+from agent_inbox.model import blank_message
+from agent_inbox.readers.catalog import HostState
+from agent_inbox.readers.transcripts import LAUNCHER_FAILED
+from agent_inbox.receipts import HA_DEVICE
+from agent_inbox.shape.declared import PRIOR
+from agent_inbox.sources import Output
+from agent_inbox.store import due_returns, get_item, newest_message, put_item, put_message, set_return_at, txn
+from tests.helpers import CTX_NOW, enrol
+
+# Test helpers
+from tests.test_declared_accept import (ARES, ARGV, BODY, SESSIONS, accepted_ask, declare, events, message_count, moved,
+                                        page_pass, question_calls, said, scene, tick_at, verdict_of)
+from tests.test_declared_accept import no_judging_failed  # noqa: F401  (autouse here too: no judging of this file fails)
+from tests.test_declared_chat import AT_PROMPT, CANARY, CHAT, PLAIN, SAID, accepted_chat
+from tests.test_transcript_watch import answer_call, answer_receipt
+
+GONE = dict(outcome="pending")                         # a `question` read that shows the session at work on something new
+READS = ("output", "identity", "question")
+FAILS = "test_the_close_for_johns_message_and_the_drop_of_its_hold_are_one_transaction"    # the one test whose evidence is made to fail
+
+@pytest.fixture(autouse=True)
+def no_evidence_failed(request, caplog):
+    """Each declaration is judged in a guard of its own, which would hide an evidence that raised, and the item would
+    only seem to stay: every test of this file but FAILS ends with no `withdraw.failed` in its log."""
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    yield
+    logged = [json.loads(r.getMessage()) for r in caplog.get_records("call") if r.name == "agent_inbox"]
+    assert request.node.name == FAILS or [e for e in logged if e["event"] == "withdraw.failed"] == []
+
+def ask_item(ctx, made):
+    return get_item(ctx.db, "ask:" + made["id"])
+
+def stood(sources, version="v1"):
+    """`session output` answers `unchanged` for the version kept: the response stands, and no other read is made."""
+    sources.outputs[ARES] = Output("unchanged", version=version)
+
+def johns_message_sent(ctx, session_id, at, *, device="7c1e2b9a40d3", via=None):
+    """A message of John's in the session's chat, made at `at` and sent a second later, as the chats' call and a route
+    leave one: `from` john, `via` `app` with its `device_id` `device`, its delivery `sent` with its `sent_at`; or,
+    with a `via`, a reply from a notification as the intake leaves one (C7.7), `via` `ha` with no device, and its row
+    of `answers` under the pseudo device, which keeps `via`, `iphone` or `watch`, in its payload. The device."""
+    chat_id, message_id = f"chat:{session_id}", str(uuid.uuid4())
+    message = {**blank_message(chat_id, message_id, "john", ts(at)), "text": "Hold it until Monday.",
+               "via": "app" if via is None else "ha", "device_id": device, "delivery": {**delivery("sent", None), "sent_at": ts(at + 1)}}
+    with txn(ctx.db):
+        put_message(ctx.db, message, at + 1, "john:" + message_id, False)
+        if via is not None:
+            ctx.db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, payload, "
+                           "signature, created_at) VALUES (?, ?, 'message', ?, ?, NULL, 'sent', '{}', ?, NULL, ?)",
+                           (HA_DEVICE, message_id, chat_id, "0" * 64, json.dumps({"route": "conductor", "via": via}), at))
+    return device
+
+def in_flight(ctx, state):
+    """A send of the gateway's direct route to ARES in `state`, as a row of `conductor_sends`."""
+    with txn(ctx.db):
+        ctx.db.execute("INSERT OR REPLACE INTO conductor_sends (send_id, session_id, chat_id, op, prompt, state, created_at) "
+                       "VALUES ('5d2c8e1f-6b10-4c1d-8b8e-0f8e5a529a77', ?, ?, 'message', 'x', ?, ?)", (ARES, CHAT, state, CTX_NOW + 6))
+
+def held_answer(ctx, made, device, answer_id="0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"):
+    """An answer of `device`'s placed on the `ask:` item, its hold of 10 s still waiting: the answer's id."""
+    assert answer_call(ctx, "ask:" + made["id"], "A", hold_ms=10000, device=device, answer_id=answer_id)[0] == 202
+    assert ask_item(ctx, made)["state"] == "held"
+    return answer_id
+
+def hold_state(ctx, answer_id):
+    return ctx.db.execute("SELECT state FROM holds WHERE answer_id = ?", (answer_id,)).fetchone()["state"]
+
+
+def test_unchanged_says_the_response_stands_and_costs_no_question_read(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    before = question_calls(sources)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 20)
+    assert ask_item(ctx, made)["state"] == "open" and question_calls(sources) == before
+    assert [call for call in sources.calls if call[0] == "output"][-1] == ("output", ARES, "v1")     # asked after by the version kept
+
+def test_a_moved_version_under_the_same_response_withdraws_nothing(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    said(sources, BODY, at=CTX_NOW + 4, version="v2", request="r1", message="m1")        # a hook's record moved the transcript
+    tick_at(ctx, engine, sources, CTX_NOW + 20)
+    assert ask_item(ctx, made)["state"] == "open"
+    assert json.loads(verdict_of(ctx, made["id"])["response"])["content_version"] == "v2"   # kept, so the next tick reads unchanged
+    tick_at(ctx, engine, sources, CTX_NOW + 25)
+    assert [call for call in sources.calls if call[0] == "output"][-1] == ("output", ARES, "v2")
+
+@pytest.mark.parametrize("read", [dict(outcome="pending"), dict(outcome="completed", request_id="r2", message_id="m9", body="x"),
+                                  dict(outcome="completed", request_id="r1", message_id="m2", body="x")])
+def test_a_session_that_moved_on_resolves_the_item_in_the_session(tmp_path, read):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    moved(sources, read); tick_at(ctx, engine, sources, CTX_NOW + 20)
+    item = ask_item(ctx, made)
+    assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == ("resolved_elsewhere", "resolved_in_session", "Resolved in the session")
+    assert (item["reason"]["at"], verdict_of(ctx, made["id"])["ended_at"]) == (ts(CTX_NOW + 20), CTX_NOW + 20)
+
+@pytest.mark.parametrize("read", [dict(outcome="held", reason="x"), dict(LAUNCHER_FAILED), dict(outcome="completed"), None])
+def test_a_read_that_proves_nothing_leaves_the_item(tmp_path, read):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    if read is None:
+        sources.outputs[ARES] = Output("failed")                 # a failed `session output`
+    else:
+        moved(sources, read)
+    tick_at(ctx, engine, sources, CTX_NOW + 20)
+    assert ask_item(ctx, made)["state"] == "open" and verdict_of(ctx, made["id"])["ended_at"] is None
+
+def test_the_question_read_is_paced_at_10_s_and_made_for_a_versionless_read_only_when_it_differs(tmp_path):
+    ctx, engine, sources, spool = scene(tmp_path)
+    made = declare(spool.path, ARGV, now=CTX_NOW)
+    said(sources, BODY, at=CTX_NOW + 4, version=None); tick_at(ctx, engine, sources, CTX_NOW + 5)   # a Pi session's read: no version
+    sources.calls.clear()
+    for t in (10, 15, 20, 25):
+        tick_at(ctx, engine, sources, CTX_NOW + t)
+    assert question_calls(sources) == 0                          # the same content and time: the response stands, unread
+    sources.transcripts[ARES] = dict(outcome="held", reason="x")
+    sources.outputs[ARES] = Output("read", "Another block.", None, CTX_NOW + 26)        # it differs: one read, then the pace
+    for t, reads in ((30, 1), (35, 1), (39, 1), (40, 2)):
+        tick_at(ctx, engine, sources, CTX_NOW + t)
+        assert question_calls(sources) == reads, t
+    assert ask_item(ctx, made)["state"] == "open"
+
+def test_no_leaving_while_a_send_of_the_gateways_to_the_session_is_in_flight(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    in_flight(ctx, "sent"); moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 20)
+    assert ask_item(ctx, made)["state"] == "open"                # most likely the reply that the send awaits
+    in_flight(ctx, "replied"); tick_at(ctx, engine, sources, CTX_NOW + 30)
+    assert ask_item(ctx, made)["reason"]["code"] == "resolved_in_session"
+
+def test_a_declared_chat_whose_session_moved_on_is_answered_in_the_pane_and_comes_back_derived(tmp_path):
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")
+    moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 20)
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["reason"]["text"]) == ("resolved_elsewhere", "Answered in the pane")
+    assert (chat["shape"], chat["blocking"], chat["time_sensitive"]["value"], chat["deadline"]) == ("derived", PLAIN, False, None)
+    assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 20
+
+@pytest.mark.parametrize("how", ["johns_message_sent", "the_agents_next_message", "done_for_now", "session_moved_on"])
+def test_what_was_declared_on_a_chat_ends_four_ways(tmp_path, how):
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking", "--risky", "--deadline", "1h")
+    prior = json.loads(verdict_of(ctx, made["id"])["prior"])
+    stood(sources)                                               # the response stands, but for the last case
+    if how == "johns_message_sent":
+        johns_message_sent(ctx, ARES, at=CTX_NOW + 8)
+    elif how == "the_agents_next_message":
+        put_message(ctx.db, {**blank_message(CHAT, None, "agent", ts(CTX_NOW + 8)), "text": "On it."}, CTX_NOW + 8, "reply:send:test", False)
+    elif how == "done_for_now":
+        chat = get_item(ctx.db, CHAT)
+        put_item(ctx.db, close(chat, "done_for_now", "done_for_now", CTX_NOW + 8, ctx.cfg.tz), CTX_NOW + 8, ctx.tag_key)
+    else:
+        moved(sources, GONE)
+    tick_at(ctx, engine, sources, CTX_NOW + 20)
+    chat = get_item(ctx.db, CHAT)
+    assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 20
+    assert {key: chat[key] for key in PRIOR} == prior            # derived again, nothing blocking, no deadline, the risk it had before
+
+def test_a_message_of_johns_made_before_the_acceptance_ends_nothing_declared_on_the_chat(tmp_path):
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 3)                # made before the tick that accepted, sent before it too
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 20)
+    assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, made["id"])["ended_at"]) == ("declared", None)
+
+def test_a_message_the_chat_held_already_is_no_next_message_and_the_one_after_it_is(tmp_path):
+    ctx, engine, sources, spool, first = accepted_chat(tmp_path, "--blocking")
+    reply = {**blank_message(CHAT, None, "agent", ts(CTX_NOW + 30)), "text": "A reply the direct route matched."}
+    put_message(ctx.db, reply, CTX_NOW + 30, "reply:send:test", False)       # stamped when the gateway read it, no tick since
+    second = declare(spool.path, ["--ask", "And which one after that?", "--blocking"], now=CTX_NOW + 20)
+    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    tick_at(ctx, engine, sources, CTX_NOW + 35)                  # its response is older than that message, and joins behind it
+    stood(sources, "v2"); tick_at(ctx, engine, sources, CTX_NOW + 40)
+    assert newest_message(ctx.db, CHAT, "agent")[0] == "reply:send:test"
+    assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, second["id"])["ended_at"]) == ("declared", None)
+    put_message(ctx.db, {**blank_message(CHAT, None, "agent", ts(CTX_NOW + 41)), "text": "On it."}, CTX_NOW + 41, "reply:send:next", False)
+    tick_at(ctx, engine, sources, CTX_NOW + 45)                  # the agent's next message: what was declared ends
+    assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, second["id"])["ended_at"]) == ("derived", CTX_NOW + 45)
+
+def test_a_page_that_came_first_stands_as_the_declared_message_until_the_next_questions_page(tmp_path):
+    ctx, engine, sources, spool = scene(tmp_path, sessions=AT_PROMPT)
+    made = declare(spool.path, [*CANARY, "--blocking"], now=CTX_NOW)
+    page_pass(sources, where="local/ares-pipeline", question=CANARY[1], at=CTX_NOW + 5)
+    tick_at(ctx, engine, sources, CTX_NOW + 6)                   # the scanner's page of the question comes first (CC-9)
+    sources.state_changed = False
+    said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 11)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 16)
+    assert message_count(ctx, CHAT, "agent") == 1                # the page is the declared message: nothing has joined since
+    assert (get_item(ctx.db, CHAT)["shape"], verdict_of(ctx, made["id"])["ended_at"]) == ("declared", None)
+    page_pass(sources, where="local/ares-pipeline", question="Shall I drain the second one too?", at=CTX_NOW + 20)
+    tick_at(ctx, engine, sources, CTX_NOW + 21)                  # the session's next question, paged: the agent's next message
+    chat = get_item(ctx.db, CHAT)
+    assert message_count(ctx, CHAT, "agent") == 2 and (chat["state"], chat["shape"], chat["blocking"]) == ("open", "derived", PLAIN)
+    assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 21
+
+def test_a_second_declaration_on_a_chat_leaves_it_derived_when_it_ends(tmp_path):
+    ctx, engine, sources, spool, first = accepted_chat(tmp_path, "--blocking")
+    second = declare(spool.path, ["--ask", "And which one after that?", "--blocking"], now=CTX_NOW + 20)
+    said(sources, "Noted.\n\nAnd which one after that?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    tick_at(ctx, engine, sources, CTX_NOW + 25)
+    assert get_item(ctx.db, CHAT)["blocking"] == {"value": True, "how": "declared", "blocks": None}
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 30); stood(sources, "v2")
+    tick_at(ctx, engine, sources, CTX_NOW + 35)
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["shape"], chat["blocking"]) == ("derived", PLAIN)           # no declaration stands: it blocks nothing and rings nothing
+    assert (verdict_of(ctx, first["id"])["ended_at"], verdict_of(ctx, second["id"])["ended_at"]) == (CTX_NOW + 25, CTX_NOW + 35)
+
+def test_the_session_ended_closes_the_item(tmp_path):
+    gone = {session_id: session for session_id, session in SESSIONS.items() if session_id != ARES}
+    for case, sessions in (("not_listed", gone), ("stopped", {**SESSIONS, ARES: replace(SESSIONS[ARES], status="stopped")})):
+        ctx, engine, sources, spool, made = accepted_ask(tmp_path / case)
+        sources.sessions = sessions; tick_at(ctx, engine, sources, CTX_NOW + 10)
+        item = ask_item(ctx, made)
+        assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == ("resolved_elsewhere", "session_ended", "Session ended"), case
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path / "listing_failed")
+    sources.sessions, sources.hosts = {}, {"hera": HostState(False, CTX_NOW + 6, CTX_NOW)}
+    tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert ask_item(ctx, made)["state"] == "open"                # a listing that failed is no evidence
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path / "chat", "--blocking")
+    sources.sessions = gone; tick_at(ctx, engine, sources, CTX_NOW + 10)
+    chat = get_item(ctx.db, CHAT)
+    assert (chat["state"], chat["reason"]["code"], chat["shape"]) == ("resolved_elsewhere", "session_ended", "derived")
+
+def test_a_later_declaration_of_the_session_supersedes_its_open_ask_items(tmp_path):
+    for case, argv in (("as_an_item", ["--ask", "Second?", "--option", "A|Now", "--option", "B|Later"]), ("on_its_chat", ["--ask", "Second?"])):
+        ctx, engine, sources, spool, made = accepted_ask(tmp_path / case)
+        second = declare(spool.path, argv, now=CTX_NOW + 20)
+        said(sources, "So.\n\nSecond?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+        tick_at(ctx, engine, sources, CTX_NOW + 25)
+        first = ask_item(ctx, made)
+        assert (first["state"], first["reason"]["code"], first["reason"]["text"]) == ("resolved_elsewhere", "superseded", "Superseded"), case
+        assert (verdict_of(ctx, made["id"])["ended_at"], verdict_of(ctx, second["id"])["ended_at"]) == (CTX_NOW + 25, None), case
+
+def test_a_later_declaration_leaves_a_marked_read_item_marked_read_and_ends_its_declaration(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    read, at = mark_read(ask_item(ctx, made), CTX_NOW + 6, ctx.cfg.tz, noise=False)
+    put_item(ctx.db, read, CTX_NOW + 6, ctx.tag_key); set_return_at(ctx.db, read["id"], at)
+    declare(spool.path, ["--ask", "Second?"], now=CTX_NOW + 20)
+    said(sources, "So.\n\nSecond?", at=CTX_NOW + 24, version="v2", request="r2", message="m2")
+    tick_at(ctx, engine, sources, CTX_NOW + 25)
+    first = ask_item(ctx, made)
+    assert (first["state"], first["reason"]["code"], verdict_of(ctx, made["id"])["ended_at"]) == ("marked_read", "marked_read", CTX_NOW + 25)
+
+@pytest.mark.parametrize("state", ["uncertain", "sending"])
+def test_an_uncertain_item_stays_uncertain_when_its_session_moves_on(tmp_path, state):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    item = ask_item(ctx, made)                                   # its answer's label may have been typed, or is being typed
+    put_item(ctx.db, {**item, "state": state, "stream": stream_of({**item, "state": state})}, CTX_NOW + 6, ctx.tag_key)
+    moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 20)
+    assert (ask_item(ctx, made)["state"], ask_item(ctx, made)["reason"]) == (state, None)       # it is its answer's, never closed here
+    ended = verdict_of(ctx, made["id"])["ended_at"]
+    assert ended == (CTX_NOW + 20 if state == "uncertain" else None)         # an uncertain one is read no more; a sending one's stands
+    if state == "uncertain":
+        seen = len(sources.calls); tick_at(ctx, engine, sources, CTX_NOW + 40)
+        assert not {call[0] for call in sources.calls[seen:]} & set(READS)
+
+def test_johns_own_words_close_the_item_answered_text_with_his_device_as_the_winner(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)
+    device = enrol(ctx)
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 7, device=device)             # a message of his to the session, its delivery `sent`
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    item = ask_item(ctx, made)
+    assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == ("answered", "answered_text", "Answered (text)")
+    assert item["reason"]["at"] == ts(CTX_NOW + 8)                           # the send's time
+    status, body = answer_call(ctx, item["id"], "A", device=device)
+    assert (status, body["error"]["code"]) == (409, "already_answered") and body["error"]["reason"].startswith("Already answered on ")
+    assert body["winner"] == {"by": "app", "device_id": device, "via": None, "choice": None, "at": ts(CTX_NOW + 8)}
+
+def test_a_message_from_before_the_question_closes_nothing(tmp_path):
+    ctx, engine, sources, spool = scene(tmp_path)
+    johns_message_sent(ctx, ARES, at=CTX_NOW - 30)                           # sent before the session asked
+    made = declare(spool.path, ARGV, now=CTX_NOW)
+    said(sources, BODY, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert ask_item(ctx, made)["state"] == "open"
+
+@pytest.mark.parametrize("via, state", [("app", "in_hold"), ("app", "sending"), ("app", "held_uncertain"), ("discord", "sent")])
+def test_a_message_not_yet_sent_or_not_from_the_app_or_a_notification_closes_nothing(tmp_path, via, state):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    message = {**blank_message(CHAT, str(uuid.uuid4()), "john", ts(CTX_NOW + 7)), "text": "Hold it.", "via": via,
+               "device_id": "7c1e2b9a40d3" if via == "app" else None,
+               "delivery": {**delivery(state, None), "sent_at": ts(CTX_NOW + 8) if state == "sent" else None}}
+    put_message(ctx.db, message, CTX_NOW + 7, "john:test", False)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)  # in its hold, on its way, perhaps not landed; or by Discord,
+    assert ask_item(ctx, made)["state"] == "open" and verdict_of(ctx, made["id"])["ended_at"] is None    # which names no winner
+
+def test_a_reply_from_a_notification_wins_as_ha_with_its_via(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 7, device=None, via="iphone")
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    status, body = answer_call(ctx, "ask:" + made["id"], "A")
+    assert (status, body["error"]["reason"]) == (409, "Already answered from a notification.")
+    assert (body["winner"]["by"], body["winner"]["device_id"], body["winner"]["via"], body["winner"]["choice"]) == ("ha", None, "iphone", None)
+
+def test_an_item_that_left_with_no_winner_reads_already_answered_in_the_pane_and_drops_a_hold_as_not_sent(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)
+    ctx.holds.attach(engine); device = enrol(ctx)
+    answer_id = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+    assert answer_call(ctx, "ask:" + made["id"], "A", hold_ms=10000, device=device, answer_id=answer_id)[0] == 202
+    assert ask_item(ctx, made)["state"] == "held"                # an answer placed, its hold still waiting
+    moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 20)
+    receipt = answer_receipt(ctx, answer_id)
+    assert (receipt["state"], receipt["text"]) == ("dropped", "Not sent")    # no winner is known: the line alone
+    status, body = answer_call(ctx, "ask:" + made["id"], "A", device=device)
+    assert (status, body["winner"]["by"], body["winner"]["choice"], body["error"]["reason"]) == (409, "unknown", None, "Already answered in the pane.")
+    assert body["winner"]["at"] == ts(CTX_NOW + 20)              # the time of the item's reason
+
+def test_johns_message_closes_a_held_item_and_drops_its_hold_as_already_answered_on_his_device(tmp_path):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)
+    ctx.holds.attach(engine); device = enrol(ctx)
+    answer_id = held_answer(ctx, made, device)
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 7, device=device)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    item, receipt = ask_item(ctx, made), answer_receipt(ctx, answer_id)
+    assert (item["state"], item["reason"]["code"], hold_state(ctx, answer_id)) == ("answered", "answered_text", "dropped")
+    assert (receipt["state"], receipt["code"], receipt["text"]) == ("dropped", "resolved", "Not sent: already answered on iPhone")
+    status, body = answer_call(ctx, item["id"], "B", device=device)          # his words won, not the answer that the item still holds
+    assert (status, body["winner"]) == (409, {"by": "app", "device_id": device, "via": None, "choice": None, "at": ts(CTX_NOW + 8)})
+
+def test_the_close_for_johns_message_and_the_drop_of_its_hold_are_one_transaction(tmp_path, monkeypatch, caplog):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)
+    ctx.holds.attach(engine); device = enrol(ctx)
+    answer_id = held_answer(ctx, made, device)
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 7, device=device)
+    stood(sources)
+
+    def failing(*args, **kwargs):
+        raise RuntimeError("the transaction's last write")
+    monkeypatch.setattr(declared, "end", failing)                # the close and the drop are written, then the ending fails
+    tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert [e["item"] for e in events(caplog) if e["event"] == "withdraw.failed"] == ["ask:" + made["id"]]
+    assert (ask_item(ctx, made)["state"], hold_state(ctx, answer_id), answer_receipt(ctx, answer_id)["state"]) == ("held", "held", "held")
+    assert verdict_of(ctx, made["id"])["ended_at"] is None       # nothing of it stands: neither the close nor the drop
+    monkeypatch.undo()
+    tick_at(ctx, engine, sources, CTX_NOW + 15)
+    assert (ask_item(ctx, made)["state"], hold_state(ctx, answer_id)) == ("answered", "dropped")
+    assert answer_receipt(ctx, answer_id)["text"] == "Not sent: already answered on iPhone"
+    assert (verdict_of(ctx, made["id"])["ended_at"], json.loads(verdict_of(ctx, made["id"])["winner"])["device_id"]) == (CTX_NOW + 15, device)
+
+@pytest.mark.parametrize("state", ["refused", "marked_read"])
+def test_johns_message_leaves_a_refused_and_a_marked_read_item_to_the_sessions_own_evidence(tmp_path, state):
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    item = ask_item(ctx, made)
+    if state == "refused":                                       # refused in its run: its question still open
+        put_item(ctx.db, {**item, "state": "refused"}, CTX_NOW + 6, ctx.tag_key)
+    else:
+        put_item(ctx.db, mark_read(item, CTX_NOW + 6, ctx.cfg.tz, noise=False)[0], CTX_NOW + 6, ctx.tag_key)
+    johns_message_sent(ctx, ARES, at=CTX_NOW + 7)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    assert (ask_item(ctx, made)["state"], verdict_of(ctx, made["id"])["ended_at"]) == (state, None)
+    moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 20)        # the session's own evidence closes the one, ends the other
+    assert ask_item(ctx, made)["state"] == ("resolved_elsewhere" if state == "refused" else "marked_read")
+    assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 20
+
+def test_mark_read_returns_after_4_hours_only_while_the_declared_question_still_stands(tmp_path):
+    def marked(tmp):
+        ctx, engine, sources, spool, made = accepted_ask(tmp, fleet=True)
+        stood(sources)
+        read, at = mark_read(ask_item(ctx, made), CTX_NOW + 6, ctx.cfg.tz, noise=False)
+        put_item(ctx.db, read, CTX_NOW + 6, ctx.tag_key); set_return_at(ctx.db, read["id"], at)
+        tick_at(ctx, engine, sources, CTX_NOW + 10)
+        assert verdict_of(ctx, made["id"])["ended_at"] is None   # Mark read ends nothing: the declaration stands, and is read on
+        return ctx, engine, sources, made, at
+
+    ctx, engine, sources, made, at = marked(tmp_path / "stands")
+    tick_at(ctx, engine, sources, at - 1); assert ask_item(ctx, made)["state"] == "marked_read"
+    tick_at(ctx, engine, sources, at); item = ask_item(ctx, made)
+    assert (item["state"], item["marks"]["returned"], item["stream"]) == ("open", True, "blocking")     # back, once
+
+    ctx, engine, sources, made, at = marked(tmp_path / "moved")
+    moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 30)
+    assert ask_item(ctx, made)["state"] == "marked_read" and verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 30
+    assert answer_call(ctx, "ask:" + made["id"], "A")[0] == 409              # from the history: taken, its question gone
+    tick_at(ctx, engine, sources, at)
+    assert ask_item(ctx, made)["state"] == "marked_read" and due_returns(ctx.db, at + 1) == []   # the return is spent
+
+    ctx, engine, sources, made, at = marked(tmp_path / "listing_failed")
+    sources.hosts = {"hera": HostState(False, at - 5, CTX_NOW)}
+    tick_at(ctx, engine, sources, at)
+    assert due_returns(ctx.db, at + 1) == ["ask:" + made["id"]]              # it waits for a listing

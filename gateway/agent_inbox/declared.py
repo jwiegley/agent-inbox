@@ -67,6 +67,38 @@ scanner's own sight of the same question makes nothing more:
 - at an `ask:` item's acceptance, the chat whose newest agent message is that question's page, come first
   (`_page_came_first`), leaves the stream `superseded` (`Declared._supersede_chat`).
 
+**How a declared question leaves** when John does not answer it in the app (`Declared._declared_evidence`; C8.12;
+C1.8's rule 5, its second half), once a tick, in withdrawal's order, for each declaration that stands as an `ask:`
+item or on a chat. While hera's last listing failed nothing of it is judged, and no session is read.
+- **What ends a declaration with nothing closed.** Its item gone from the store; an `ask:` item that its own answer
+  or other evidence closed; and one left `uncertain`, whose label may have been typed: nothing more is read of the
+  session for it, and it stays until John marks it read. An item `sending` or `awaiting_confirmation` is its
+  answer's: it is never closed here, and its declaration stands meanwhile.
+- **John's own words** (`johns_words`): his newest message in the session's chat, once its delivery says it was sent.
+  Sent after the question's `since`, it closes each `ask:` item of the session that is `open`, or `held` under a hold
+  still pending, as `answered`, `answered_text`, at the send's time, with his message as C3.1's winner, which the
+  row keeps (`end`, `winner_of`); the hold is dropped in the close's own transaction, by the engine's listeners,
+  with that winner's line. An item `refused` or marked read is left to the session's own evidence. Made after the
+  acceptance, it ends what was declared on the chat, which stays where it is, `derived` again.
+- **A chat's decoration ends** too when the agent's next message has joined it, its newest being no longer the
+  declared one, nor the page that came first, nor one that the chat held already (`_said_more`), and when the chat
+  has left the stream: its fields are put back (`_undecorated`).
+- **The session ended**: hera's listing no longer holds it, or holds it `stopped`: `resolved_elsewhere`,
+  `session_ended`, a declared chat undecorated.
+- **The session moved on** (`stands`): `session output` is read at each tick by the version that the row keeps, and
+  `unchanged` says that the response stands. Any other answer proves nothing by itself: one `question` read, at most
+  once in QUESTION_PACE_S for a session, then says whether the response that asked is still the session's last,
+  and a versionless read prompts it only when its time or its content differs from those kept. Once the session
+  has moved on, and while no send of the gateway's to it is in flight, an `ask:` item leaves `resolved_elsewhere`,
+  `resolved_in_session`, and a declared chat `resolved_elsewhere`, `answered_in_pane`, undecorated.
+- **The session asked again**: at an acceptance, as an `ask:` item or on the chat, every other `ask:` item of the
+  session leaves `resolved_elsewhere`, `superseded` (`Declared._supersede_asks`), after the cap was judged.
+- **Which items the closes apply to**: one that is `open`, `held`, or `refused` in its run, as rule 7's do
+  (`_closable`). A `marked_read` item's declaration stands and is read on, so that Mark read ends nothing; where
+  the session's evidence would close an open item, a `marked_read` one stays so and its declaration ends, which
+  spends its return (rule 8) and makes a later answer from the history taken. No winner is known for any close but
+  John's own words.
+
 Nothing a declaration says is logged: `declare.dropped` carries the record's id, the reason, one of DROP_REASONS, and
 for `malformed` the field, one of `readers.declarations.FAILURES`, never a name or a value that the record chose; and
 `declare.accepted` the record's id, its session's id, the verdict, and the names of what the record states
@@ -74,12 +106,14 @@ for `malformed` the field, one of `readers.declarations.FAILURES`, never a name 
 import copy
 import hashlib
 import json
+import re
 import sqlite3
 from dataclasses import dataclass
 
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import _with_reply, empty, following, made_chat
+from agent_inbox.executors.discussion import stored_message
 from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
@@ -88,12 +122,13 @@ from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.declarations import FAILURES, FILES_A_TICK, Declaration, Spool, parse
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import HERA, Page
+from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.declared import PRIOR, answers_to, holds_ask, own_risk, shape_ask, undecorate
 from agent_inbox.shape.pages import prose_message
-from agent_inbox.sources import Output, Snapshot
+from agent_inbox.sources import Output, Snapshot, Sources
 from agent_inbox.store import IN_FLIGHT_STATES, get_item, newest_message, put_message, txn
-from agent_inbox.withdrawal import _BROUGHT_BACK, is_open
+from agent_inbox.withdrawal import _BROUGHT_BACK, is_open, send_in_flight
 
 AHEAD_S = 60.0  # a record whose `at` is more than this ahead of the gateway's clock is expired
 WAIT_S = 600.0  # a record waits this long from its `at` for its session to ask, and is expired after
@@ -103,6 +138,11 @@ _PROSE_KEY = "prose:"  # the source key of a prose question's page in its chat, 
 _DECLARED_KEY = "declared:"  # the source key of the response that a declaration made its chat's message, before its id
 _MENU, _PROSE_YESNO = "menu", "prose-yesno"  # the card sources (C1.3): what decides a record, what one wait supersedes
 _SUPERSEDED = ("open", "held")  # the states a prose yes/no card is closed from, with `refused` in its run, as rule 7's
+_ANSWERS = ("sending", "awaiting_confirmation")  # the states of an item that is its answer's: never closed here
+# C2.2's delivery states of a message of John's that was sent, each with its `sent_at`: on its way to a reply, replied
+# to, and sent with no reply matched. One held uncertain may not have landed, and proves nothing.
+_SENT = ("sent", "replied", "held_no_reply")
+_GATEWAY_MESSAGE = re.compile(r"m-([0-9]+)")  # C2.2: the id of a message the gateway made, with its first event's seq
 DROP_REASONS = ("malformed", "expired", "unbound", "conductor", "too_many", "not_asked")  # C8.12's, in its order
 
 
@@ -124,6 +164,18 @@ def end(db: sqlite3.Connection, declaration_id: str, now: float, *, winner: dict
     (`standing`). `winner` is C3.1's winner of the item where its close names one, kept as JSON; None for none."""
     db.execute("UPDATE declarations SET ended_at = ?, winner = ? WHERE id = ?",
                (now, None if winner is None else json.dumps(winner, ensure_ascii=False), declaration_id))
+
+
+def winner_of(db: sqlite3.Connection, item: dict) -> dict | None:
+    """C3.1's winner of `item`, an `ask:` item that a message of John's closed, `answered` with the reason
+    `answered_text` (C8.12): the winner that the item's declaration kept when that close ended it (`end`), his
+    device's or a notification's, with no choice, at the send. None for an item that left any other way, whose
+    winner is not known, and for one that its own answer decided."""
+    if (item["reason"] or {}).get("code") != "answered_text":
+        return None
+    row = db.execute("SELECT winner FROM declarations WHERE item_id = ? AND verdict = 'item' AND winner IS NOT NULL",
+                     (item["id"],)).fetchone()
+    return None if row is None else json.loads(row["winner"])
 
 
 def capped(db: sqlite3.Connection, session_id: str) -> bool:
@@ -288,10 +340,151 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def johns_words(db: sqlite3.Connection, row: sqlite3.Row) -> dict | None:
+    """C3.1's winner where John has answered the declared question of `row`, a declaration's row, in his own words
+    (C8.12), and None where he has not: the one test for it, the tick's and the answer's.
+
+    His words are his newest message in the session's chat (`store.newest_message`), from the app or from a
+    notification, whichever route carries it, once its delivery has left `in_hold` and `sending` and says that it
+    was sent (`_SENT`, with its `sent_at`). For a declaration with an `ask:` item it counts when it was sent after
+    the question's `since`, the timestamp of the response that asked; for one on a chat, when it was made after the
+    acceptance, as John's next message in the chat. The winner is `by` `app` with the message's device, for a
+    message `via` `app`; or, for a reply from a notification, a message `via` `ha` (C7.7), `by` `ha` with no device
+    and the via, `iphone` or `watch`, that its write's row of `answers` keeps under the pseudo device, None where
+    the row keeps none; no choice; `at` the send, the message's `delivery.sent_at`. A message of his that came any
+    other way, by Discord or typed in the pane, names no winner that C8.12 gives, and is left to the session's own
+    evidence."""
+    newest = newest_message(db, f"chat:{row['session_id']}", "john")
+    if newest is None:
+        return None
+    message = newest[1]
+    sent = message["delivery"] or {}
+    if message["via"] not in ("app", "ha") or sent.get("state") not in _SENT or sent.get("sent_at") is None:
+        return None
+    if row["verdict"] == "chat":
+        if parse_ts(message["at"]) <= row["judged_at"]:
+            return None
+    elif parse_ts(sent["sent_at"]) <= json.loads(row["response"])["timestamp"]:
+        return None
+    if message["via"] == "app":
+        return {"by": "app", "device_id": message["device_id"], "via": None, "choice": None, "at": sent["sent_at"]}
+    write = db.execute("SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.via') END AS via "
+                       "FROM answers WHERE device_id = ? AND answer_id = ?",
+                       (HA_DEVICE, message["message_id"])).fetchone()
+    via = None if write is None else write["via"]
+    return {"by": "ha", "device_id": None, "via": via if isinstance(via, str) else None, "choice": None,
+            "at": sent["sent_at"]}
+
+
+async def stands(ctx: Context, sources: Sources, row: sqlite3.Row, session: Session, *, now: float,
+                 read_at: dict[str, float] | None) -> bool | None:
+    """Whether the response that asked the declared question of `row`, an accepted declaration's row, is still the
+    last of `session` (C8.12, "The session moved on"): True, it stands; False, the session has moved on; None,
+    nothing proved. It reads no clock: `now` is the caller's time for the pace, and `read_at` the pace itself, each
+    session's last `question` read by its id, which the caller keeps; None for no pace.
+
+    `session output` is read by the `content_version` that the row keeps (`Sources.output`). `unchanged` says that
+    the response stands. A read that `failed`, or that is `unconfirmed`, proves nothing. Any other answer proves
+    nothing by itself, since the version moves with any record appended to the transcript: where the read carries
+    no version, as a Pi session's, the response stands while its timestamp and the SHA-256 of its content are those
+    that the row keeps; otherwise the session's identity and one `question` read are taken, with a `read_at` at most
+    once in QUESTION_PACE_S for the session, an identity that could not be had counting as the read made, and None
+    is the answer of a call that the pace holds back. By that read (`reading`): `completed` with the row's
+    `request_id` and `message_id`, the response stands, and the `session output` read that prompted it is then the
+    one kept, the row's `response` taking its `content_version`, or the hash of its content where it has none, so
+    that the next read is `unchanged` again; `pending`, or `completed` with another request or another message, the
+    session has moved on; anything else proves nothing."""
+    kept = json.loads(row["response"])
+    out = await sources.output(session, kept["content_version"])
+    if out.outcome == "unchanged":
+        return True
+    if out.outcome != "read":
+        return None
+    content_sha256 = _sha256(out.content or "") if out.version is None else None
+    if out.version is None and (out.timestamp, content_sha256) == (kept["timestamp"], kept["content_sha256"]):
+        return True
+    if read_at is not None:
+        last = read_at.get(session.id)
+        if last is not None and now - last < QUESTION_PACE_S:
+            return None
+        read_at[session.id] = now
+    identity = await sources.identity(session)
+    if identity is None:
+        return None
+    read = reading(await sources.question(identity, session.tool))
+    if read.kind == "pending":
+        return False
+    if read.kind != "completed":
+        return None
+    if (read.request_id, read.message_id) != (kept["request_id"], kept["message_id"]):
+        return False
+    known = {**kept, "content_version": out.version, "content_sha256": content_sha256}
+    if known != kept:
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE declarations SET response = ? WHERE id = ?",
+                           (json.dumps(known, ensure_ascii=False), row["id"]))
+    return True
+
+
+def _closable(item: dict) -> bool:
+    """Whether `item` is in a state that the evidence of this module closes it from, as rule 7 closes a card (C1.8):
+    `open`, `held`, or `refused` in its run."""
+    return item["state"] in _SUPERSEDED or (item["state"] == "refused" and item["stream"] is not None)
+
+
+def _hold_pending(db: sqlite3.Connection, item_id: str) -> bool:
+    """Whether a hold that names the item `item_id`, as its target or among a batch's, is still pending."""
+    return db.execute("SELECT 1 FROM holds WHERE state = 'held' AND (target = ? OR EXISTS (SELECT 1 FROM "
+                      "json_each(holds.targets) WHERE value = ?)) LIMIT 1", (item_id, item_id)).fetchone() is not None
+
+
+def _said_more(db: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    """Whether the agent's next message has joined the chat of `row`, a declaration that stands on that chat, since
+    its acceptance (C8.12: what was declared ends "when the agent's next message joins it"): the chat's newest agent
+    message is neither the declared one nor one that the chat held already when the declared one joined.
+
+    The declared message is the response that the acceptance stored under `declared:<the record's id>`. It may have
+    joined behind a newer message, one that the gateway stamped when it read it (`_with_response`), which is no
+    next message: a message joined after the declared one when its first event did, the seq that the id of a
+    message of the gateway's keeps (`_first_seq`), and one whose id keeps none proves nothing. Where the scanner's
+    page of the question came first, no response was stored, and the declared message is that page, the chat's
+    newest at the acceptance: a prose question's page read from the response's timestamp on (`_page_came_first`)
+    and no later than the acceptance; any other newest message has joined since. A chat with no agent message
+    proves nothing."""
+    newest = newest_message(db, row["item_id"], "agent")
+    if newest is None:
+        return False
+    source_key, message = newest
+    declared = stored_message(db, f"{_DECLARED_KEY}{row['id']}")
+    if declared is None:
+        return not (_page_came_first(newest, json.loads(row["response"])["timestamp"])
+                    and parse_ts(message["at"]) <= row["judged_at"])
+    if source_key == f"{_DECLARED_KEY}{row['id']}":
+        return False
+    joined, since = _first_seq(message), _first_seq(declared)
+    return joined is not None and since is not None and joined > since
+
+
+def _first_seq(message: dict) -> int | None:
+    """The seq of the first event of `message`, a chat message that the gateway made, which its id keeps for good
+    (C2.2: `m-` and that seq); None for a message under any other id."""
+    found = _GATEWAY_MESSAGE.fullmatch(message["message_id"])
+    return None if found is None else int(found[1])
+
+
+def _undecorated(chat: dict, row: sqlite3.Row) -> dict:
+    """`chat` with the decoration of `row`, the declaration that stood on it, taken off, as a copy: the fields of
+    PRIOR by the row's `prior` (`undecorate`), but the risk, which is the chat's own as the chat now stands
+    (`shape.declared.own_risk`), since `prior` kept the risk of the message that was the newest at the acceptance,
+    and another may be the newest by now."""
+    return {**undecorate(chat, json.loads(row["prior"])), "risk": own_risk(chat)}
+
+
 class Declared:
-    """The judging of the declared questions that wait, mixed into the engine as its private methods, as `Withdrawal`
-    is. It uses the engine's context and sources, its `_store`, its `_bound` and its `_close`. What it keeps between
-    ticks (`_declared_begin`) is in memory and costs nothing to lose but a read."""
+    """The judging of the declared questions that wait, and of those accepted the evidence by which they leave
+    (`_declared_evidence`), mixed into the engine as its private methods, as `Withdrawal` is. It uses the engine's
+    context and sources, its `_store`, its `_bound` and its `_close`. What it keeps between ticks
+    (`_declared_begin`) is in memory and costs nothing to lose but a read."""
 
     def _declared_begin(self) -> None:
         """What is kept between ticks, made empty: each session's last response as a `read` gave it, by which the next
@@ -474,7 +667,9 @@ class Declared:
         router's own sight of the question, come first, leaves (C8.12, "One wait, one row"): each prose yes/no card
         of the session from a router row created at or after the response's timestamp
         (`_supersede_prose_cards`), and, for an `ask:` item, the chat whose newest agent message is the
-        question's page (`_supersede_chat`). Then its file is removed, and
+        question's page (`_supersede_chat`). And every other `ask:` item of the session leaves, superseded: the
+        session asked again (`_supersede_asks`), after the cap was judged (C8.12, "When it is judged"). Then its
+        file is removed, and
         `declare.accepted` logged with the record's id, the session's, the verdict and the names of what it states,
         and after it `declare.capped`, with the record's id and the session's, where the cap took its
         time-sensitivity. A record already judged keeps the verdict it has: its file is removed again, and nothing
@@ -497,6 +692,7 @@ class Declared:
                 self._accept_chat(declaration, session, out, read, response, now, capped_now)
             if first:
                 self._supersede_prose_cards(session.id, out.timestamp, now)
+                self._supersede_asks(session.id, f"ask:{declaration.id}", now)
         spool.remove(declaration.id)
         if first:
             log_event("declare.accepted", id=declaration.id, session=session.id, verdict=verdict,
@@ -582,6 +778,144 @@ class Declared:
         if (chat is not None and chat["stream"] is not None
                 and _page_came_first(newest_message(self.ctx.db, chat_id, "agent"), since)):
             self._close(chat, "resolved_elsewhere", "superseded", now, None)
+
+    def _supersede_asks(self, session_id: str, accepted: str | None, now: float) -> None:
+        """In an acceptance's transaction, once its cap is judged: the session `session_id` asked again, so every
+        `ask:` item of it but `accepted`, the one that this acceptance made, None for one on the chat, leaves
+        (C8.12, "The session asked again"). One that is `open`, `held`, or `refused` in its run (`_closable`)
+        closes `resolved_elsewhere`, `superseded`, with no winner, and its declaration ends; one marked read stays
+        so, and its declaration ends, so that it returns no more. Any other is left as it is: one whose answer is
+        on its way is its answer's, and the tick's evidence ends the rest."""
+        db = self.ctx.db
+        for item in _session_items(db, "ask:", session_id):
+            if item["id"] == accepted or not (_closable(item) or item["state"] == "marked_read"):
+                continue
+            if _closable(item):
+                self._close(item, "resolved_elsewhere", "superseded", now, None)
+            stood = standing(db, item["id"])
+            if stood is not None:
+                end(db, stood["id"], now)
+
+    async def _declared_evidence(self, snap: Snapshot) -> list[dict]:
+        """C1.8's rule 5, its second half (C8.12, "How a declared question leaves"): each declaration that stands
+        as an `ask:` item or on a chat, the oldest first, judged by the tick's snapshot, every time of it
+        `snap.now`: ended, and its item closed, where John answered in his own words, where its session ended, and
+        where its session moved on (`_ask_evidence`, `_declared_chat_evidence`). It returns the items it wrote, as
+        each rule of withdrawal does. A card's decoration is not judged here: it lasts while its card's router row
+        is the one it matched. While hera's last listing failed nothing is judged, and no session is read. Each
+        declaration is judged in a guard of its own, which logs `withdraw.failed` with its item's id."""
+        hera = snap.hosts.get(HERA)
+        if hera is None or not hera.reachable:
+            return []
+        rows = self.ctx.db.execute("SELECT * FROM declarations WHERE verdict IN ('item', 'chat') AND ended_at IS NULL "
+                                   "ORDER BY judged_at, rowid").fetchall()
+        written = []
+        for row in rows:
+            try:
+                judge = self._ask_evidence if row["verdict"] == "item" else self._declared_chat_evidence
+                wrote = await judge(row, snap)
+                if wrote is not None:
+                    written.append(wrote)
+            except Exception as error:  # one declaration that cannot be judged is not the others'
+                log_event("withdraw.failed", item=row["item_id"], error=type(error).__name__.lower())
+        return written
+
+    async def _ask_evidence(self, row: sqlite3.Row, snap: Snapshot) -> dict | None:
+        """One tick's evidence for `row`, a declaration that stands with its `ask:` item: the item as written where
+        it closed, else None. The first of these:
+        - the item is gone from the store, or in a state that neither stands nor is closed from, `answered`,
+          `resolved_elsewhere`, `refused` out of the stream or `uncertain` among them: the declaration ends, and
+          nothing is closed;
+        - the item is `sending` or `awaiting_confirmation`, its answer's: nothing, and the declaration stands;
+        - John's own words (`johns_words`), for an item `open`, or `held` under a hold still pending
+          (`_hold_pending`): closed `answered`, `answered_text`, at the send's time, with his message as the winner,
+          which the ending keeps; the listeners drop the hold as the close tells them, in the same transaction;
+        - the session ended, hera's listing lacking it or holding it `stopped`: `session_ended` (`_ask_leaves`);
+        - the session moved on (`stands`, paced by the engine's `_question_at`), with no send of the gateway's to
+          it in flight (`withdrawal.send_in_flight`): `resolved_in_session`. The read is awaited, so the item and
+          its declaration are read again from the store after it, and nothing is closed unless both still stand."""
+        db, now = self.ctx.db, snap.now
+        item = get_item(db, row["item_id"])
+        if item is None or not (_closable(item) or item["state"] in (*_ANSWERS, "marked_read")):
+            with txn(db):
+                end(db, row["id"], now)
+            return None
+        if item["state"] in _ANSWERS:
+            return None
+        if item["state"] == "open" or (item["state"] == "held" and _hold_pending(db, item["id"])):
+            winner = johns_words(db, row)
+            if winner is not None:
+                with txn(db):
+                    closed = self._close(item, "answered", "answered_text", parse_ts(winner["at"]), winner)
+                    end(db, row["id"], now, winner=winner)
+                return closed
+        session = snap.sessions.get(row["session_id"])
+        if session is None or session.status == "stopped":
+            return self._ask_leaves(row, item, "session_ended", now)
+        still = await stands(self.ctx, self.sources, row, session, now=now, read_at=self._question_at)
+        if still is not False or send_in_flight(db, row["session_id"]):
+            return None
+        item, stood = get_item(db, row["item_id"]), standing(db, row["item_id"])
+        if item is None or stood is None or not (_closable(item) or item["state"] == "marked_read"):
+            return None
+        return self._ask_leaves(stood, item, "resolved_in_session", now)
+
+    def _ask_leaves(self, row: sqlite3.Row, item: dict, code: str, now: float) -> dict | None:
+        """The `ask:` item `item` of the declaration `row` leaves on its session's own evidence, for the reason
+        `code`, in one transaction: closed `resolved_elsewhere` with no winner, and its declaration ended; but an
+        item marked read stays so, and only its declaration ends, which spends its return and makes a later answer
+        from the history taken. The item as written, None for one marked read."""
+        with txn(self.ctx.db):
+            closed = None
+            if item["state"] != "marked_read":
+                closed = self._close(item, "resolved_elsewhere", code, now, None)
+            end(self.ctx.db, row["id"], now)
+        return closed
+
+    async def _declared_chat_evidence(self, row: sqlite3.Row, snap: Snapshot) -> dict | None:
+        """One tick's evidence for `row`, a declaration that stands on its session's chat: the chat as written where
+        it changed, else None. The first of these:
+        - the chat is gone from the store: the declaration ends;
+        - the declared question is the chat's no longer: the chat has left the stream, neither in it nor held
+          under a write of John's still pending (`withdrawal.is_open`); John's next message in it was sent
+          (`johns_words`); or the agent's next message has joined it (`_said_more`). The
+          declaration ends and the chat, where it is, is `derived` again (`_undecorated`);
+        - the chat's own write is on its way, `sending`: nothing, and the declaration stands;
+        - the session ended: the chat leaves the stream `resolved_elsewhere`, `session_ended`, undecorated
+          (`_chat_leaves`);
+        - the session moved on (`stands`), with no send of the gateway's to it in flight: `resolved_elsewhere`,
+          `answered_in_pane`, undecorated, the chat and its declaration read again after the read."""
+        db, now = self.ctx.db, snap.now
+        chat = get_item(db, row["item_id"])
+        if chat is None:
+            with txn(db):
+                end(db, row["id"], now)
+            return None
+        if not is_open(chat) or johns_words(db, row) is not None or _said_more(db, row):
+            with txn(db):
+                end(db, row["id"], now)
+                return self._store(_undecorated(chat, row), chat, now)
+        if chat["state"] in _ANSWERS:
+            return None
+        session = snap.sessions.get(row["session_id"])
+        if session is None or session.status == "stopped":
+            return self._chat_leaves(row, chat, "session_ended", now)
+        still = await stands(self.ctx, self.sources, row, session, now=now, read_at=self._question_at)
+        if still is not False or send_in_flight(db, row["session_id"]):
+            return None
+        chat, stood = get_item(db, row["item_id"]), standing(db, row["item_id"])
+        if chat is None or stood is None or stood["id"] != row["id"] or not _closable(chat):
+            return None
+        return self._chat_leaves(stood, chat, "answered_in_pane", now)
+
+    def _chat_leaves(self, row: sqlite3.Row, chat: dict, code: str, now: float) -> dict:
+        """The chat `chat`, which the declaration `row` stands on, leaves the stream `resolved_elsewhere` for the
+        reason `code`, with no winner, in one transaction: the declaration ended first, so that the engine's write
+        decorates the chat no more, and the chat closed as it is with the decoration off (`_undecorated`). It comes
+        back with the session's next agent message (§7.3). The chat as written."""
+        with txn(self.ctx.db):
+            end(self.ctx.db, row["id"], now)
+            return self._close(_undecorated(chat, row), "resolved_elsewhere", code, now, None)
 
     def _takes_page(self, page: Page, session_id: str, snap: Snapshot) -> bool:
         """Whether a declared question of the session `session_id` takes `page`, a prose question's page of that

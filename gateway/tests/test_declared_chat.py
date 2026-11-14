@@ -19,6 +19,7 @@ from agent_inbox.executors.conductor import REPLY_KEY
 from agent_inbox.lifecycle import close
 from agent_inbox.model import blank_message
 from agent_inbox.notify.policy import arrive_again
+from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.declarations import from_json
 from agent_inbox.shape.declared import PRIOR, decorate_chat, overlay, own_risk, undecorate
 from agent_inbox.shape.risk import find_action
@@ -43,6 +44,7 @@ PUSH = "Shall I push the ingest fix to origin/main now?"         # an ask that t
 PUSH_RISK = {"level": "protected", "rule": "vocab:" + find_action(PUSH), "context_word": None}     # C1.2's rules over it
 ROUTINE = {"level": "routine", "rule": None, "context_word": None}
 NEXT = "And which one after that?"
+HERA_DOWN = {"hera": HostState(False, CTX_NOW, CTX_NOW)}         # hera's last listing failed: no declaration is judged, none leaves
 
 def accepted_chat(tmp_path, *flags):
     """A declaration with no options and `flags`, declared at CTX_NOW, said at CTX_NOW + 4 and accepted by a tick at
@@ -181,7 +183,9 @@ def test_a_second_declaration_whose_page_came_first_is_an_arrival_though_nothing
     t = ctx.clock.t
     second = declare(sources.spool().path, ["--ask", NEXT, "--blocking"], now=t + 20)
     page_pass(sources, where="local/ares-pipeline", question=NEXT, at=t + 25)
-    tick_at(ctx, engine, sources, t + 26); ha_due(ctx)           # the page comes first: the changed chat's fresh card (C7.8)
+    sources.hosts = dict(HERA_DOWN)                              # hera's listing failed at this tick, so nothing is judged of the
+    tick_at(ctx, engine, sources, t + 26); ha_due(ctx)           # first, which the page, the agent's next message, would else have
+    sources.hosts = dict(HERA_UP)                                # ended (Task 9). The page comes first: the changed chat's fresh card (C7.8)
     asked_at, t, before, shown = t + 24, ctx.clock.t, get_item(ctx.db, CHAT), len(notified())
     sources.state_changed = False
     said(sources, "Noted.\n\n" + NEXT, at=asked_at, version="v2", request="r2", message="m2")
@@ -284,7 +288,9 @@ def test_a_second_declaration_whose_page_came_first_keeps_the_paged_questions_ri
     said(sources, SAID, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
     second = declare(spool.path, ["--ask", PUSH, "--blocking"], now=CTX_NOW + 20)
     page_pass(sources, where="local/ares-pipeline", question=PUSH, at=CTX_NOW + 25)
-    tick_at(ctx, engine, sources, CTX_NOW + 26)                  # the second question's page, folded while the first stands
+    sources.hosts = dict(HERA_DOWN)                              # hera's listing failed at this tick: nothing is judged of the first,
+    tick_at(ctx, engine, sources, CTX_NOW + 26)                  # which the page, the agent's next message, would else have ended (Task
+    sources.hosts = dict(HERA_UP)                                # 9). The second question's page, folded while the first stands
     paged = get_item(ctx.db, CHAT)                               # protected by the vocabulary; the first's floor names its own rule
     assert paged["risk"] == {**PUSH_RISK, "rule": "declared-protected" if "--protected" in first_says else PUSH_RISK["rule"]}
     assert (own_risk(paged), paged["ask"], verdict_of(ctx, second["id"])) == (PUSH_RISK, PUSH, None)

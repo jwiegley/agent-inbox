@@ -12,7 +12,9 @@ are private methods of the engine, each named for its row of §4.8, given the sn
 3. `_question_gone`: a new pass that read a question's location cleanly and found no question there (§4.8), and so a
    prose question's chat, with no send of the gateway's to its session in flight (CC-9).
 4. `_steward_evidence`: a DECISIONS.md line that names a steward's q-id, its ledger row gone, or its topic closed.
-5. `_chat_evidence`: a human request the gateway did not send, and an agent's new message (§7.3).
+5. `_chat_evidence`: a human request the gateway did not send, and an agent's new message (§7.3); and then
+   `_declared_evidence`, the engine's other mixin's (`declared.Declared`): a declared question whose session has
+   moved on, ended or asked again, or that John answered in his own words (C8.12).
 6. `_notices_clear`: a stall, an error or a stale steward STATUS that cleared, a held key whose hold ended (C8.10),
    and a missed menu that left (§8.3).
 7. `_transcript_watch`: a Claude card whose call a `question` read of its session no longer shows pending, while its
@@ -20,9 +22,10 @@ are private methods of the engine, each named for its row of §4.8, given the sn
 8. `_returns`: Mark read's return, once (§4.7).
 
 A session ends only by rule 1; an ended session's questions and pages leave by rule 3 on a clean pass and its missed
-menu by rule 6 (§4.8, §16.1, §16.2). Every item that leaves `open`, `held` or `sending` on such evidence is told to the
-engine's listeners with C3.1's winner, every key of it present, when the router's row or a DECISIONS.md line names
-one, the pane's when rule 7 closed it (`pane_winner`), and with None otherwise.
+menu by rule 6 (§4.8, §16.1, §16.2), and its declared question by rule 5 on hera's listing. Every item that leaves
+`open`, `held` or `sending` on such evidence is told to the engine's listeners with C3.1's winner, every key of it
+present, when the router's row or a DECISIONS.md line names one, the pane's when rule 7 closed it (`pane_winner`),
+John's message's when his own words closed a declared question (`declared.johns_words`), and with None otherwise.
 """
 import copy
 import dataclasses
@@ -42,7 +45,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import ACTIVE, Discussion, Turn
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.readers.scanstate import PassResult, host_of, location_clean
+from agent_inbox.readers.scanstate import HERA, PassResult, host_of, location_clean
 from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles, parse_receipt
 from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt, writer_of
 from agent_inbox.sanitize import sanitize, strip_ansi
@@ -94,7 +97,8 @@ class Withdrawal:
     engine's `_cards` too, for the time of a card's join read. What the rules keep between ticks is in memory and
     costs nothing to lose but a timer's start: when each row was first seen in a timed status, when each chat was last
     read, and, for each card that rule 7 watches, when its transcript was last read and whether its session's leaving
-    its menu will read it again."""
+    its menu will read it again. Rule 5's second half is the engine's other mixin's (`declared.Declared`), which
+    `_withdraw` calls in its place."""
 
     def __init__(self) -> None:
         self._row_first_seen: dict[tuple[str, str], float] = {}  # by (row id, status), for the two timed statuses
@@ -127,14 +131,16 @@ class Withdrawal:
         return {"listed": session_id is not None and session_id in self._listed, "bound": self._bound(session_id)}
 
     async def _withdraw(self, snap: Snapshot) -> None:
-        """The rules, in their order (§4.8, C1.8); the cards that registration noted are done with once rule 5 has
-        run."""
+        """The rules, in their order (§4.8, C1.8); the cards that registration noted are done with once rule 5's
+        first half has run, and its second, the declared questions' (`declared.Declared._declared_evidence`, which
+        the engine mixes in beside this class), follows it."""
         self._router_left_pending(snap)
         self._superseded_with_continuity(snap)
         self._question_gone(snap)
         self._steward_evidence(snap)
         await self._chat_evidence(snap)
         self._new_cards = []
+        await self._declared_evidence(snap)
         self._notices_clear(snap)
         await self._transcript_watch(snap)
         self._returns(snap)
@@ -693,8 +699,10 @@ class Withdrawal:
         card's row still `pending` or `publishing`; a steward question that its steward's files close nothing of, its
         ledger read; a page that the latest pass still lists, and a held key's page whose hold the latest pass's
         `recovery_holds` still carries, listed or not, None while that pass's `recovery_holds` is out of its form
-        (C8.10); a missed menu whose session a current listing shows in its menu. A row the read lacks has left the
-        router's window, and holds nothing open. Nothing else returns."""
+        (C8.10); a missed menu whose session a current listing shows in its menu; and a declared question's `ask:`
+        item while its declaration stands, no read having shown its session moved on (rule 5 has judged it in this
+        tick already), and hera's listing holds the session, not `stopped`, None while hera's last listing failed
+        (C8.12). A row the read lacks has left the router's window, and holds nothing open. Nothing else returns."""
         kind = item["id"].partition(":")[0]
         if kind == "qna":
             if snap.router_rows is None:
@@ -718,6 +726,14 @@ class Withdrawal:
         if kind == "menu":
             host = snap.hosts.get(item["asker"]["host"])
             return None if host is None or not host.reachable else item["asker"]["session_id"] in self._first_menu_at
+        if kind == "ask":
+            from agent_inbox.declared import standing  # the engine's other mixin's module, which imports this one
+            hera = snap.hosts.get(HERA)
+            if hera is None or not hera.reachable:
+                return None
+            session = snap.sessions.get(item["asker"]["session_id"])
+            return (standing(self.ctx.db, item["id"]) is not None and session is not None
+                    and session.status != "stopped")
         return False
 
 

@@ -11,7 +11,7 @@ import pytest
 
 from agent_inbox.clock import ts
 from agent_inbox.declared import capped
-from agent_inbox.lifecycle import mark_read, stream_of
+from agent_inbox.lifecycle import stream_of
 from agent_inbox.model import blank_item
 from agent_inbox.store import get_item, meta_get, put_item
 from tests.helpers import CTX_NOW, ha_due, make_ctx
@@ -48,14 +48,14 @@ def test_the_cap_takes_a_second_time_sensitive_declaration_without_it(tmp_path, 
     one = accept(ctx, engine, sources, spool, ["--ask", "First?", *TS], 0)
     two = accept(ctx, engine, sources, spool, ["--ask", "Second?", *TS], 1)
     first, second = (get_item(ctx.db, "ask:" + record["id"]) for record in (one, two))
-    assert first["time_sensitive"] == DECLARED and first["state"] == "open"
+    assert first["time_sensitive"] == DECLARED                   # the second's acceptance superseded it (Task 9), after the cap was judged
+    assert (first["state"], first["reason"]["code"]) == ("resolved_elsewhere", "superseded")
     assert second["time_sensitive"] == NOT and second["blocking"] == {"value": True, "how": "declared", "blocks": None}   # everything else as declared
     assert (verdict_of(ctx, one["id"])["capped"], verdict_of(ctx, two["id"])["capped"]) == (0, 1)
     assert [(e["id"], e["session"]) for e in events(caplog) if e["event"] == "declare.capped"] == [(two["id"], ARES)]
-    read, _ = mark_read(first, CTX_NOW + 30, ctx.cfg.tz, noise=False)
-    put_item(ctx.db, read, CTX_NOW + 30, ctx.tag_key)            # marked read: it counts no more
-    three = accept(ctx, engine, sources, spool, ["--ask", "Third?", *TS], 2)
+    three = accept(ctx, engine, sources, spool, ["--ask", "Third?", *TS], 2)     # the first closed, the second not time-sensitive
     assert get_item(ctx.db, "ask:" + three["id"])["time_sensitive"] == DECLARED
+    assert get_item(ctx.db, "ask:" + two["id"])["time_sensitive"] == NOT
 
 @pytest.mark.parametrize("state, counts", [("open", True), ("uncertain", True), ("held", True), ("sending", True),
                                            ("awaiting_confirmation", True), ("marked_read", False), ("answered", False),
