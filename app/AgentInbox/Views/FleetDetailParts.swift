@@ -101,8 +101,8 @@ struct AtEachTick<Content: View>: View {
 
 /// `Last response {time}` over a session's last response (§10.6), as its detail serves it, `detail`: through `MarkdownView`
 /// when hera says it is Markdown, else as sent; `Last response cut at 64 KB` under a text hera cut; and, while the read
-/// behind it is too old or the snapshot is (`FleetModel.lastResponseIsGrey`), `as of {time}` from that read, with the text
-/// in the secondary colour. A session that hera read and that has said nothing reads `No last response`; one whose last
+/// behind it is too old or the snapshot is, `as of {time}` from that read (`FleetModel.lastResponseAsOf`), with the text
+/// in the secondary colour, which never says so alone (§15). A session that hera read and that has said nothing reads `No last response`; one whose last
 /// response hera has not read yet shows nothing here (`SessionDetail.showsNoLastResponse`), and the model reads its
 /// detail again soon. The session's detail draws it, and the iPad's inspector for the session of the selected item
 /// (§11); the text is found by `identifier`, each screen's own.
@@ -131,9 +131,10 @@ struct LastResponseView: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(identifier)
             AtEachTick(fleet: fleet) {
-                let grey = fleet.lastResponseIsGrey(sessionId, now: app.now())
+                let asOf = fleet.lastResponseAsOf(sessionId, now: app.now())
+                let grey = asOf != nil
                 DetailSection(Lines.lastResponse(at: response.at.map { Lines.hm($0.date, app.timeZone) })) {
-                    if grey, let asOf = detail.asOf {
+                    if let asOf {
                         Text(verbatim: Lines.asOf(Lines.hm(asOf.date, app.timeZone)))
                             .font(Theme.meta)
                             .foregroundStyle(Theme.secondary)
@@ -156,18 +157,40 @@ struct LastResponseView: View {
 }
 
 extension View {
-    /// Keeps `items` the open items `ids` names, a session's open items or a steward's open questions as the fleet lists
-    /// them, as the store holds them: read as the screen appears, when the list changes, and at each of the app's updates,
-    /// each of which follows every change to the items; never again at each drawing.
-    func readsOpenItems(_ ids: [String], of app: InboxApp, into items: Binding<[Item]>) -> some View {
-        onChange(of: OpenItemsSource(ids: ids, updates: app.updates), initial: true) { _, source in
-            items.wrappedValue = app.items(ids: source.ids)
+    /// Keeps `items` the open items a detail draws as panels (`DetailPanels`): those `listed` names, a session's open
+    /// items or a steward's open questions as the fleet's model lists them (`FleetModel.openItems(of:)`), as the store
+    /// holds them, a `chat:` item left out. They are read as the screen appears, when the list changes, and at each of
+    /// the app's updates, each of which follows every change to the items; never again at each drawing.
+    ///
+    /// While the model cannot say what the detail lists, `listed` `nil`, as from each purge of Positron text until the
+    /// fleet is read again, the detail keeps the ids it drew last, and still reads their items from the store. The ids
+    /// are of stored items and carry nothing of the fleet's, whose own words all go blank at the purge (C1.6, §13.13).
+    /// So the panels stay, and a sheet open on a personal question with them (F6 of the dashboard's whole-branch
+    /// review); a list the model does give, an empty one too, replaces them.
+    func readsOpenItems(_ listed: [String]?, of app: InboxApp, into items: Binding<[Item]>) -> some View {
+        modifier(OpenItemsReading(listed: listed, app: app, items: items))
+    }
+}
+
+/// `readsOpenItems(_:of:into:)`.
+private struct OpenItemsReading: ViewModifier {
+    let listed: [String]?
+    let app: InboxApp
+    @Binding var items: [Item]
+    /// The ids the detail last knew it lists: ids of stored items alone, kept while the model cannot say.
+    @State private var ids: [String] = []
+
+    func body(content: Content) -> some View {
+        content.onChange(of: OpenItemsSource(listed: listed, updates: app.updates), initial: true) { _, source in
+            ids = DetailPanels.ids(held: ids, listed: source.listed)
+            items = DetailPanels.drawn(app.items(ids: ids))
         }
     }
 }
 
-/// What a detail's open items are read again on: the ids the fleet lists, and the app's updates.
+/// What a detail's open items are read again on: the ids the fleet lists, `nil` while it cannot say, and the app's
+/// updates.
 private struct OpenItemsSource: Equatable {
-    let ids: [String]
+    let listed: [String]?
     let updates: Int
 }

@@ -14,8 +14,10 @@ struct AnswerBarActions {
     /// Opens the session's pane; `nil` leaves the Pane button disabled.
     var pane: (@MainActor () -> Void)?
     var notAQuestion: @MainActor () -> Void = {}
-    /// Next on a bar whose answers have settled or whose item has left the stream (§6.8).
-    var next: @MainActor () -> Void = {}
+    /// Next on a bar whose answers have settled or whose item has left the stream (§6.8); `nil` where nothing follows
+    /// the panel, as on a session's or a steward's detail, whose bar then shows its line alone
+    /// (`DetailPanels.next(on:onDetail:)`).
+    var next: (@MainActor () -> Void)?
     /// A notice's Next, which marks it read before the pass goes on (§8.3).
     var noticeNext: @MainActor () -> Void = {}
     /// Takes the version the item changed to (§6.8).
@@ -120,7 +122,9 @@ struct AnswerBarView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: line)
                     .font(.subheadline)
-                primary(Lines.next, action: actions.next)
+                if let next = actions.next {
+                    primary(Lines.next, action: next)
+                }
             }
         case .changed:
             primary(Lines.changedShowNewVersion, action: actions.showNewVersion)

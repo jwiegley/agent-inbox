@@ -77,12 +77,12 @@ struct InspectorView: View {
         return app.stream.rows.first { $0.id == itemId } ?? app.items(ids: [itemId]).first
     }
 
-    /// The session `id` as the fleet has it, its detail's copy before the snapshot's, while the fleet serves the sessions;
-    /// `nil` against an older gateway, before the fleet is read, and for a session it does not list, when the inspector
-    /// is as it was.
+    /// The session `id` as the fleet has it, the snapshot's row before its detail's copy (`FleetModel.shownSession`),
+    /// while the fleet serves the sessions; `nil` against an older gateway, before the fleet is read, and for a session
+    /// it does not list, when the inspector is as it was.
     private func listed(_ id: String) -> FleetSession? {
         guard let fleet = app.fleet, fleet.servesSessions else { return nil }
-        return fleet.sessionDetails[id]?.session ?? fleet.session(id)
+        return fleet.shownSession(id)
     }
 
     /// Notes that the selection has rested on the session `id` once it has stayed there for `restsFor`; a selection that
@@ -130,13 +130,10 @@ private struct InspectorSession: View {
         }
     }
 
-    /// The session's row as the Fleet shows it (`FleetRow`), for its word, its reason and its grey; `nil` while no snapshot
-    /// is held to judge them by.
+    /// The session's row as its detail's head shows it (`FleetModel.detailRow`), for its word, its reason and its grey;
+    /// `nil` while no snapshot is held to judge them by.
     private var row: FleetRow? {
-        guard let clock = fleet.clock(now: app.now()) else { return nil }
-        return FleetRow.make(
-            session: session, host: fleet.snapshot?.hosts?.first { $0.host == session.host }, read: nil, readAt: nil,
-            clock: clock, timeZone: app.timeZone)
+        fleet.detailRow(of: session.id, now: app.now(), timeZone: app.timeZone)
     }
 
     /// The word, none for a status this build does not know, over the reason, and `as of {time}` while they are grey.

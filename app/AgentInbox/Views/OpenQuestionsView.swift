@@ -10,7 +10,9 @@ import SwiftUI
 /// (`InboxApp.local`), a Positron question with its text once fetched, and is answered with path `screen`. A question that
 /// changes while John reads it keeps the version he read, its text still, under `Changed · Show new version`, until he takes
 /// the new one (§6.8). `collapsed`, as a chat's are while John writes, each shows its question's line and its bar
-/// (`PinnedPanelView`). Next on a bar is the host's, `next`.
+/// (`PinnedPanelView`). What Next does on a bar is `DetailPanels.next(on:onDetail:)`'s to say: a notice's marks it read
+/// through the flow (§8.3), wherever it shows; a bar whose answer has settled, or whose question has left the stream, has
+/// the chat's own Next, `next`, above a chat's composer, and none on a detail, where nothing follows the panel.
 ///
 /// Reply and Chat go where `EscapeAction` says (§6.4, §6.9, C3.3). In a chat, whose id is `ownChat`, the bar keeps Chat only
 /// where Chat is held, Chat about this or No, then chat, since any other Chat would only open the chat John is in; a chat
@@ -21,7 +23,9 @@ import SwiftUI
 /// The whole copies of the Positron questions are held here, in memory only, and fetched only while the window shows
 /// Positron text (`InboxApp.showsPositronText(at:)`). When the app leaves the front, idles or the Mac's screen locks, they
 /// go, and a sheet on a Positron question closes (`forgetsPositronText`; C1.6, §13.13); they are fetched again once the
-/// window shows Positron text again.
+/// window shows Positron text again, and after every purge that found it still in front (`InboxApp.positronPurges`). A
+/// detail keeps the view across its purges (`readsOpenItems`), so that a sheet on a personal question stays open, with
+/// what John typed into it (`InboxApp.sheetClosesAtPurge(on:)`).
 struct OpenQuestionsView: View {
     let app: InboxApp
     /// The questions, as the store holds them.
@@ -33,7 +37,8 @@ struct OpenQuestionsView: View {
     var ownChat: String? = nil
     /// Whether each question shows only its line and its bar.
     var collapsed = false
-    /// What Next does on a bar whose answers have settled or whose question has left the stream (§6.8).
+    /// What Next does above a chat's composer on a bar whose answers have settled or whose question has left the
+    /// stream (§6.8); a detail's bars offer none.
     var next: @MainActor () -> Void = {}
 
     @Environment(\.scenePhase) private var scenePhase
@@ -64,7 +69,9 @@ struct OpenQuestionsView: View {
             replySheet(request)
         }
         .sensoryFeedback(.impact(weight: .light), trigger: answers)
-        .task(id: WholeLoad(positron, inFront: inFront && app.showsPositronText(at: scenePhase), live: isLive)) {
+        .task(id: WholeLoad(
+            positron, inFront: inFront && app.showsPositronText(at: scenePhase), live: isLive, purges: app.positronPurges)
+        ) {
             await loadWhole(positron, drawn: items)
         }
         // Each question as drawn is the version shown, unless its display digest differs from the one John read.
@@ -94,7 +101,8 @@ struct OpenQuestionsView: View {
             size: TypeSize(typeSize), local: app.local, connection: app.connection)
         return PinnedPanelView(
             screen: shown.content, bar: pinned(shown.bar, of: item), hasDeadline: shown.item.deadline != nil,
-            notice: noticeOn == item.id ? notice.text : nil, actions: pinnedActions(item), swiped: { _ in },
+            notice: noticeOn == item.id ? notice.text : nil, actions: pinnedActions(item, bar: shown.bar),
+            swiped: { _ in },
             collapsed: collapsed, offlineLine: shown.offlineLine)
     }
 
@@ -121,18 +129,23 @@ struct OpenQuestionsView: View {
         if let request = replying, app.sheetClosesAtPurge(on: request.item) { replying = nil }
     }
 
-    /// What the loading of the Positron questions follows: their ids and stored `rev`s, the app in front, and hera heard.
+    /// What the loading of the Positron questions follows: their ids and stored `rev`s, the app in front, hera heard, and
+    /// the app's purges of Positron text. A purge that finds the window still in front leaves everything else as it was,
+    /// and the copies it dropped would then stay withheld (T8 of the dashboard's whole-branch review), on a detail and
+    /// in a chat alike.
     private struct WholeLoad: Equatable {
         let ids: [String]
         let revs: [Int]
         let inFront: Bool
         let live: Bool
+        let purges: Int
 
-        init(_ items: [Item], inFront: Bool, live: Bool) {
+        init(_ items: [Item], inFront: Bool, live: Bool, purges: Int) {
             ids = items.map(\.id)
             revs = items.map(\.rev)
             self.inFront = inFront
             self.live = live
+            self.purges = purges
         }
     }
 
@@ -155,17 +168,24 @@ struct OpenQuestionsView: View {
 
     // MARK: What John does
 
-    /// What a question's bar does.
-    private func pinnedActions(_ item: Item) -> AnswerBarActions {
-        AnswerBarActions(
+    /// What a question's bar, `bar`, does. Its Next is as `DetailPanels.next(on:onDetail:)` decides: a notice's marks it
+    /// read, a write through the flow whose line and Undo the strip shows (§8.3); a settled or resolved bar has the
+    /// chat's `next` above a chat's composer and none on a detail, which then draws no button.
+    private func pinnedActions(_ item: Item, bar: AnswerBar) -> AnswerBarActions {
+        var actions = AnswerBarActions(
             answer: { option in answer(item, key: option.key, condition: nil) },
             reply: { reply(on: item) },
             chat: { chat(on: item) },
             more: { write(.more, on: item) },
             pane: openPane(of: item),
             notAQuestion: { write(.noise, on: item) },
-            next: next,
             showNewVersion: { copies.takeNewVersion(item) })
+        switch DetailPanels.next(on: bar, onDetail: ownChat == nil) {
+        case .markRead?: actions.noticeNext = { write(.read, on: item) }
+        case .hosts?: actions.next = next
+        case nil: break
+        }
+        return actions
     }
 
     /// Reply on a question, `item`, as `EscapeAction.reply(for:)` decides it (§6.4, §6.9): a steward's letter sheet, the
@@ -238,7 +258,8 @@ struct OpenQuestionsView: View {
         Task { _ = await flow.answer(item, key: key, condition: condition, path: .screen) }
     }
 
-    /// A write through the flow: a steward question's More, or Not a question (§6.10).
+    /// A write through the flow: a steward question's More, Not a question (§6.10), or a notice's Next, which marks it
+    /// read (§8.3).
     private func write(_ op: WriteOp, on item: Item) {
         guard let flow = app.flow else { return }
         Task { _ = await flow.write(op, item: item) }

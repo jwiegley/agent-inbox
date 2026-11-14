@@ -12,15 +12,16 @@ import SwiftUI
 /// (`fleetListHoldsKeys`), so that one screen holds them.
 ///
 /// The screen is a fleet view (`showsFleet`), and it draws the fleet's model and holds nothing of the fleet itself: the
-/// session as its detail serves it, else as the snapshot lists it (`FleetRow`), and the model's line, why the detail's
-/// last read failed, as it stands. What is as of a listing or a read too old is grey and says `as of {time}` (C3.7), and
-/// the ages and the grey follow the model's ticks. The model is emptied at every purge of Positron text (C1.6, §13.13),
-/// which leaves the screen with nothing until it is read again; only the open items' whole copies are held elsewhere,
-/// by `OpenQuestionsView`, which forgets them itself.
+/// session as the snapshot lists it, else as its detail last served it (`FleetModel.shownSession`), and the model's
+/// line, why the detail's last read failed, as it stands (`FleetModel.shownLine`). What is as of a listing or a read too
+/// old is grey and says `as of {time}` (C3.7), and the ages and the grey follow the model's ticks. The model is emptied
+/// at every purge of Positron text (C1.6, §13.13), which leaves the screen with nothing of the fleet's until it is read
+/// again. The open items' panels stay meanwhile, by their ids alone (`readsOpenItems`), so that a sheet open on a
+/// personal item is not closed under John; their whole copies are `OpenQuestionsView`'s, which forgets them itself.
 ///
 /// The navigation bar's title is the session's, but `Positron item` for a Positron session, and until the fleet has said
-/// which it is, since iPadOS hands a scene's title to the system (C1.6); the content shows the title whole. Every text of
-/// hera's shows as it stands, and every other is a `Lines` member (C11.0).
+/// which it is, since iPadOS hands a scene's title to the system (C1.6; `FleetModel.detailTitle`); the content shows the
+/// title whole. Every text of hera's shows as it stands, and every other is a `Lines` member (C11.0).
 struct SessionDetailView: View {
     let app: InboxApp
     let sessionId: String
@@ -41,28 +42,30 @@ struct SessionDetailView: View {
     var body: some View {
         let fleet = app.fleet
         let detail = fleet?.sessionDetails[sessionId]
-        let session = detail?.session ?? fleet?.session(sessionId)
+        // The snapshot's row before the detail's own copy, which is as of the detail's read (`shownSession`).
+        let session = fleet?.shownSession(sessionId)
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if let fleet, let session {
+                if let fleet, session != nil {
                     AtEachTick(fleet: fleet) {
-                        if let row = row(of: session, in: fleet) {
+                        if let row = row(in: fleet) {
                             head(row)
                         }
                     }
                     .padding(.horizontal)
                 }
-                if let line = fleet.flatMap(modelLine) {
+                if let line = fleet?.shownLine(of: .session(sessionId)) {
                     Text(verbatim: line)
                         .font(.footnote)
                         .padding(.horizontal)
+                        .accessibilityIdentifier("session-line")
                 }
-                if let fleet, let session, let doing = detail?.doing {
+                if let fleet, session != nil, let doing = detail?.doing {
                     AtEachTick(fleet: fleet) {
                         DetailSection(Lines.doingHeading) {
                             Text(verbatim: doing)
                                 .font(.body)
-                                .foregroundStyle(row(of: session, in: fleet)?.grey == true ? Theme.secondary : .primary)
+                                .foregroundStyle(row(in: fleet)?.grey == true ? Theme.secondary : .primary)
                                 .accessibilityIdentifier("session-doing")
                         }
                     }
@@ -90,10 +93,10 @@ struct SessionDetailView: View {
                 .padding(.horizontal)
         }
         .safeAreaBar(edge: .bottom) { foot(session) }
-        .navigationTitle(Text(verbatim: title(of: session)))
+        .navigationTitle(Text(verbatim: FleetModel.detailTitle(of: .session(sessionId), in: fleet)))
         .navigationBarTitleDisplayMode(.inline)
         .showsFleet(app, .session(sessionId))
-        .readsOpenItems(session?.openItems ?? [], of: app, into: $openItems)
+        .readsOpenItems(fleet?.openItems(of: .session(sessionId)), of: app, into: $openItems)
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: false),
             front: holdsKeys, active: holdsKeys, screen: KeyResponder(commands) { keyCommand($0, on: session) })
@@ -101,13 +104,10 @@ struct SessionDetailView: View {
 
     // MARK: What it draws
 
-    /// The session's row as the Fleet shows it (`FleetRow`), without the on-screen read's line, since the detail shows what
-    /// the session does under its own heading; `nil` while no snapshot is held to count its age from.
-    private func row(of session: FleetSession, in fleet: FleetModel) -> FleetRow? {
-        guard let clock = fleet.clock(now: app.now()) else { return nil }
-        return FleetRow.make(
-            session: session, host: fleet.snapshot?.hosts?.first { $0.host == session.host }, read: nil, readAt: nil,
-            clock: clock, timeZone: app.timeZone)
+    /// The session's row as the Fleet shows it (`FleetModel.detailRow`), without the on-screen read's line, since the
+    /// detail shows what the session does under its own heading; `nil` while no snapshot is held to count its age from.
+    private func row(in fleet: FleetModel) -> FleetRow? {
+        fleet.detailRow(of: sessionId, now: app.now(), timeZone: app.timeZone)
     }
 
     /// The title, whole, a Positron session's too (C1.6); the host, the role's mark and the age; the word, none for a
@@ -141,6 +141,7 @@ struct SessionDetailView: View {
                 Text(verbatim: asOf)
                     .font(Theme.meta)
                     .foregroundStyle(Theme.secondary)
+                    .accessibilityIdentifier("session-as-of")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -150,25 +151,14 @@ struct SessionDetailView: View {
     @ViewBuilder
     private func marks(_ row: FleetRow) -> some View {
         Text(verbatim: row.host)
+            .accessibilityIdentifier("session-host")
         if let role = row.roleMark {
             Text(verbatim: role)
         }
         if let age = row.age {
             Text(verbatim: age)
+                .accessibilityIdentifier("session-age")
         }
-    }
-
-    /// The navigation bar's title: the session's, its id when it has none, as its row's is (`FleetRow`); and `Positron item`
-    /// for a Positron session, and until the fleet has said which the session is (C1.6).
-    private func title(of session: FleetSession?) -> String {
-        guard let session, !session.positron else { return Lines.positronItem }
-        return session.title ?? session.id
-    }
-
-    /// The model's line for this detail, why its last read failed, hera's reason or the offline line as it stands; and,
-    /// while no snapshot is held, as after a purge, why the snapshot's read failed, since no detail is read without one.
-    private func modelLine(_ fleet: FleetModel) -> String? {
-        fleet.detailLines[.session(sessionId)] ?? (fleet.snapshot == nil ? fleet.line : nil)
     }
 
     /// Pinned at the foot (`DetailFoot`): a line shown for 2 s, then Pane and Chat, each at least 44 pt tall (§15), which

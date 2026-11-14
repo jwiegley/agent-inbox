@@ -1,9 +1,11 @@
 {
   "fleet": "fleet-every-word",
   "events": [
-    {"seq": 1001, "item": "c17-poll"}
+    {"seq": 1001, "item": "c17-poll"},
+    {"seq": 1002, "item": "fleet-notice-stall"},
+    {"seq": 1003, "item": "fleet-chat"}
   ],
-  "counts": {"unread": 1, "blocking": 1, "rest": 0, "badge": 1, "check": 0, "unreachable": {}},
+  "counts": {"unread": 3, "blocking": 1, "rest": 2, "badge": 1, "check": 0, "unreachable": {}},
   "health": {
     "at": "2026-11-07T22:20:05.000Z",
     "gateway": {"env": "dev", "commit": "9d1f3a5c7e0b2d4f6a8c0e1b3d5f7a9c1e3b5d7f", "started_at": "2026-11-07T15:00:00.000Z"},

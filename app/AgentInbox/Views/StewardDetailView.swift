@@ -13,16 +13,18 @@ import SwiftUI
 /// the Fleet's list (`fleetListHoldsKeys`), so that one screen holds them.
 ///
 /// The screen is a fleet view (`showsFleet`), and it draws the fleet's model and holds nothing of the fleet itself: the
-/// steward's Conductor as the snapshot lists it, else as its detail serves it, the detail's members and decisions, the
-/// digest John asked for, and the model's line, why the detail's last read failed, as it stands. What is as of a read of the
-/// stewards' files too old is grey and says `as of {time}` (C3.7), and the STATUS line's age and the grey follow the
-/// model's ticks. The model is emptied at every purge of Positron text (C1.6, §13.13), which leaves the screen with
-/// nothing, DIGEST.md's text included, until it is read again; only the open questions' whole copies are held elsewhere,
-/// by `OpenQuestionsView`, which forgets them itself.
+/// steward's Conductor as the snapshot lists it, else as its detail serves it (`FleetModel.shownConductor`), the
+/// detail's members and decisions, the digest John asked for, and the model's line, why the detail's last read failed,
+/// or the snapshot's while none is held, as it stands (`FleetModel.shownLine`). What is as of a read of the stewards'
+/// files too old is grey and says `as of {time}` (C3.7), and the STATUS line's age and the grey follow the model's
+/// ticks. The model is emptied at every purge of Positron text (C1.6, §13.13), which leaves the screen with nothing of
+/// the fleet's, DIGEST.md's text included, until it is read again. The open questions' panels stay meanwhile, by their
+/// ids alone (`readsOpenItems`), so that a Reply sheet open on a personal question keeps its letter and its condition;
+/// their whole copies are `OpenQuestionsView`'s, which forgets them itself.
 ///
 /// The navigation bar's title is the steward's name, but `Positron item` for a steward whose session is a Positron one,
-/// and while the fleet holds no snapshot to say whether it is, since iPadOS hands a scene's title to the system (C1.6).
-/// Every text of hera's shows as it stands, and every other is a `Lines` member (C11.0).
+/// and while the fleet holds no snapshot to say whether it is, since iPadOS hands a scene's title to the system (C1.6;
+/// `FleetModel.detailTitle`). Every text of hera's shows as it stands, and every other is a `Lines` member (C11.0).
 struct StewardDetailView: View {
     let app: InboxApp
     let name: String
@@ -43,7 +45,7 @@ struct StewardDetailView: View {
     var body: some View {
         let fleet = app.fleet
         let detail = fleet?.stewardDetails[name]
-        let conductor = fleet?.conductor(name) ?? detail?.conductor
+        let conductor = fleet?.shownConductor(name)
         let session = conductor?.sessionId.flatMap { fleet?.session($0) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -55,10 +57,11 @@ struct StewardDetailView: View {
                     }
                     .padding(.horizontal)
                 }
-                if let line = fleet?.detailLines[.steward(name)] {
+                if let line = fleet?.shownLine(of: .steward(name)) {
                     Text(verbatim: line)
                         .font(.footnote)
                         .padding(.horizontal)
+                        .accessibilityIdentifier("steward-line")
                 }
                 if let fleet, let conductor, let purpose = conductor.steward?.purpose {
                     AtEachTick(fleet: fleet) {
@@ -102,10 +105,10 @@ struct StewardDetailView: View {
                 .padding(.horizontal)
         }
         .safeAreaBar(edge: .bottom) { foot(conductor, positron: session?.positron == true) }
-        .navigationTitle(Text(verbatim: title(of: session, in: fleet)))
+        .navigationTitle(Text(verbatim: FleetModel.detailTitle(of: .steward(name), in: fleet)))
         .navigationBarTitleDisplayMode(.inline)
         .showsFleet(app, .steward(name))
-        .readsOpenItems(conductor?.steward?.openQuestions ?? [], of: app, into: $openQuestions)
+        .readsOpenItems(fleet?.openItems(of: .steward(name)), of: app, into: $openQuestions)
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: false),
             front: holdsKeys, active: holdsKeys,
@@ -159,13 +162,6 @@ struct StewardDetailView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: row.accessibilityLabel))
         .accessibilityIdentifier("steward-status")
-    }
-
-    /// The navigation bar's title: the steward's name; and `Positron item` for a steward whose session, `session`, is a
-    /// Positron one, and while the fleet holds no snapshot to say whether it is (C1.6).
-    private func title(of session: FleetSession?, in fleet: FleetModel?) -> String {
-        guard fleet?.snapshot != nil, session?.positron != true else { return Lines.positronItem }
-        return name
     }
 
     /// TOPIC.md's members, each cell as written: `nix-1 · hera · claude`.

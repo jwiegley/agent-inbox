@@ -39,7 +39,8 @@ import AgentInboxFixtures
     /// G-M22 (2) and M27 of the dashboard's reviews: the fleet of every word holds rows the gateway can serve. A Conductor
     /// with no session has its name as `title` and the gateway's own name as `host` (the gateway's `_conductor`); a
     /// steward's session reads Paused only with its Conductor's `paused_since` (C3.8 row 5), which names no session while
-    /// `conductor status` has conductors off; a Stale session has its stall notice among its open items (C3.8 row 6); and
+    /// `conductor status` has conductors off; a Stale session has its stall notice among its open items (C3.8 row 6), here
+    /// before an unread chat of its own (the ruling on F5 of the dashboard's whole-branch review); and
     /// no session was active after its host's last listing, in this fleet or in C3.7's example.
     @Test func theFleetOfEveryWordIsOneTheGatewayServes() throws {
         let w = try WireCoding.decoder.decode(FleetResponse.self, from: Fixtures.data("fleet-every-word"))
@@ -50,7 +51,9 @@ import AgentInboxFixtures
         #expect(paused.role == .steward && paused.conductor == quiet.name && paused.reason.text == "paused since 21:00Z")
         #expect(quiet.steward?.pausedSince == time("2026-11-07T21:00:00.000Z") && quiet.steward?.status != nil && quiet.steward?.stale == false)
         let stale = try #require(w.sessions?.first { $0.status == .stale })
-        #expect(stale.reason.code == "no_progress" && stale.openItems.count == 1 && stale.openItems[0].hasPrefix("page:"))
+        // Its open items in hera's order, by `since`: the stall notice, then its unread chat, which its `chat_id` names.
+        #expect(stale.reason.code == "no_progress" && stale.openItems.count == 2 && stale.openItems[0].hasPrefix("page:"))
+        #expect(stale.openItems[1] == "chat:\(stale.id)" && stale.chatId == stale.openItems[1])
         #expect(stale.openItems.allSatisfy { Ids.isItemId($0) })
         for fleet in [w, try full] {
             for session in fleet.sessions ?? [] {

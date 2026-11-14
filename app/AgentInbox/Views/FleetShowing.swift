@@ -96,8 +96,7 @@ enum FleetOpening {
                 line.show(refusal, sleep: app.sleep)
             }
         }
-        guard fleet.servesSessions, let destination = destination(of: item, in: fleet), path.wrappedValue.last == asking
-        else { return }
+        guard let destination = destination(of: item, in: fleet), path.wrappedValue.last == asking else { return }
         path.wrappedValue.append(destination)
     }
 
@@ -135,14 +134,14 @@ enum FleetOpening {
         }
     }
 
-    /// Where the header of `item` leads: an item whose `asker.steward` names a Conductor of the fleet's leads to that
-    /// steward's detail, whether or not the steward has a session, and any other item to the detail of its
-    /// `asker.sessionId`'s session; `nil` for an item that names neither.
+    /// Where the header of `item` leads, as the model decides it (`FleetModel.detail(askedBy:)`): its steward's detail,
+    /// else its session's; `nil` for an item that names neither, and against an older gateway.
     @MainActor
     private static func destination(of item: Item, in fleet: FleetModel) -> Destination? {
-        if let steward = item.asker.steward, fleet.conductor(steward) != nil {
-            return .steward(steward)
+        switch fleet.detail(askedBy: item) {
+        case .steward(let name)?: .steward(name)
+        case .session(let id)?: .session(id)
+        case .fleet?, .topic?, nil: nil
         }
-        return item.asker.sessionId.map(Destination.session)
     }
 }
