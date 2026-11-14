@@ -75,8 +75,12 @@ import AgentInboxFixtures
         let rows = FleetKeyRows(FleetSections.make(fleet), sort: .host, openGroups: [])
         #expect(rows.rows.filter { $0 == .session(FleetIDs.director) }.count == 1)
         #expect(rows.rows.count == Set(rows.rows).count)
+        // The walk is bounded: a J that wrapped at the last row would otherwise never end (M36 of the whole-branch review).
         var selected: FleetRowTarget?, walked: [FleetRowTarget] = []
-        while let next = rows.target(.next, from: selected) { walked.append(next); selected = next }
+        for _ in 0...rows.rows.count {
+            guard let next = rows.target(.next, from: selected) else { break }
+            walked.append(next); selected = next
+        }
         #expect(walked == rows.rows)
     }
 

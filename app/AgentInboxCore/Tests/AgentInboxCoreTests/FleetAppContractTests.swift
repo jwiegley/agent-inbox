@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 import AgentInboxCore
 import AgentInboxFixtures
@@ -49,15 +50,16 @@ import AgentInboxFixtures
     /// A foreground whose live loop has opened the stream, so that the loop makes no request until the stream ends.
     func inFrontAndFollowing(_ app: InboxApp, _ fake: FakeGateway) async throws {
         await app.foreground()
-        try await until { !requests(fake, to: "/v1/stream").isEmpty }
+        try await until("the live loop to open the stream") { !requests(fake, to: "/v1/stream").isEmpty }
     }
 
     /// Waits, 2 ms at a time and for at most 60 s, until `ready` holds, for what the app does in a task of its own. The bound
-    /// only ends a test that would hang; under load a shorter one failed tests falsely (F27).
-    func until(_ ready: () throws -> Bool) async throws {
+    /// only ends a test that would hang; under load a shorter one failed tests falsely (F27). `what` names what is waited
+    /// for, so that a regression reads as what did not happen and not as a bare timeout (M36 of the whole-branch review).
+    func until(_ what: String, _ ready: () throws -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(60)
         while try !ready() {
-            try #require(ContinuousClock.now < deadline, "waited 60 s")
+            try #require(ContinuousClock.now < deadline, "waited 60 s for \(what)")
             try await Task.sleep(for: .milliseconds(2))
         }
     }
@@ -78,7 +80,7 @@ import AgentInboxFixtures
         await fleet.show(.fleet); #expect(fleet.snapshot?.fleetRev == 12)
         f.setFleet(String(decoding: Fixtures.data("fleet-full"), as: UTF8.self).replacingOccurrences(of: #""fleet_rev": 12"#, with: #""fleet_rev": 13"#))
         f.emitFleetFrame()
-        try await until { fleet.snapshot?.fleetRev == 13 }
+        try await until("the fleet frame to bring revision 13") { fleet.snapshot?.fleetRev == 13 }
         #expect(try a.store.cursor() == cursor)
         guard case .fleet = try StreamFrames.decode(SSEMessage(id: nil, event: "fleet", data: #"{"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}"#))
         else { Issue.record("not a fleet frame"); return }
@@ -133,7 +135,7 @@ import AgentInboxFixtures
         func reads() -> Int { f.requests.filter { $0.path == "/v1/fleet" }.count }
         let first = reads()
         await a.background(); await a.foreground()
-        try await until { reads() > first && !fleet.isEmpty }             // the front's read, and the reconnection's with it or after
+        try await until("the front's read of the snapshot") { reads() > first && !fleet.isEmpty }             // the front's read, and the reconnection's with it or after
     }
 
     @Test func aRevocationLeavesNoFleet() async throws {
@@ -142,6 +144,75 @@ import AgentInboxFixtures
         f.script("GET", "/v1/sync", status: 401, json: #"{"error": {"code": "device_revoked", "reason": "This device was revoked.", "args": {}, "retry_after_s": null}}"#)
         await a.syncRequested()
         #expect(a.fleet == nil && fleet.isEmpty && a.route == .pairing)
+    }
+
+    /// M22 of the whole-branch review, and K2 of M34: a pairing with another gateway ends the pairing in force as a
+    /// revocation does. Nothing of the gateway the device leaves goes to the next one (ruling F7): the fleet's model of
+    /// the old connection is emptied and let go, a read of it on its way keeps nothing, and the new pairing's model
+    /// starts empty. And the new model is ticked: the task of the old model's reads, here held on its way across the
+    /// pairing, is no longer the app's to wait behind, so the new Fleet has its 30 s read.
+    @Test(.timeLimit(.minutes(3))) func aPairingWithAnotherGatewayLeavesNoFleetAndTheNewOneIsTicked() async throws {
+        let clock = TestClock(), ticks = Ticks(), polls = Sleeper(), f = fake { clock.now }
+        let held = Holding(f, holding: "/v1/fleet", after: 1, accepting: true)
+        let lan = HostPort(host: "192.168.1.10", port: 7444), wg = HostPort(host: "10.100.0.1", port: 7444)
+        let p = Platform(
+            secrets: MemorySecretStore(), keyFactory: SoftwareKeyFactory(), transport: { _ in held }, badge: Recorder(),
+            protector: NoProtection(), storeDirectory: nil, build: BuildReport(commit: "dev", profileExpiresAt: nil),
+            deviceName: "Simulator", model: "iPhone17,1", os: "26.4", platformName: "simulator", env: .dev,
+            biometryState: { nil }, now: { clock.now }, timeZone: .gmt,
+            // The app's ticks are the test's to step; a pairing's 2 s polls pass at once, and every other wait ends. So
+            // does the 1 s that the live loop of the pairing that ended asks for once it is cancelled, which would
+            // take the tick's place in `ticks` and leave the app's ticks waiting for good.
+            sleep: { duration in
+                if duration == .seconds(1), !Task.isCancelled { try await ticks.sleep() } else { try await polls.sleep(duration) }
+            })
+        let a = try InboxApp(platform: p)
+        try a.store.setMeta(.pairing, Pairing(
+            gateway: "hera", env: .dev, lan: lan, wg: wg, pin: String(repeating: "a", count: 64), deviceId: "aaaaaaaaaaaa",
+            name: "Simulator", keysEnrolled: true))
+        await a.launched()
+        try await inFrontAndFollowing(a, f)
+        try await ticks.sleeping()
+        let old = try #require(a.fleet)
+        await old.show(.fleet); old.rowsShown([FleetIDs.ares], by: fleetViewA)   // the first read goes through
+        clock.advance(30); try await ticks.step()
+        try await held.arrived()                                              // the tick's read of the snapshot is held on its way
+        #expect(!old.isEmpty && requests(f, to: "/v1/fleet").count == 2)
+
+        // vector P1's pin, the one the fake's comparison code covers: another gateway than the kept pairing's.
+        let invite = try #require(URL(string: "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305"))
+        let flow = PairingFlow(app: a, probe: ProbeLog(reaches: true, fake: f))
+        await flow.handle(invite)
+        f.confirmPairing()
+        await flow.awaitConfirmation()
+        #expect(flow.step == .paired && a.pairing?.pin.hasPrefix("2b985bad") == true)
+        let new = try #require(a.fleet)
+        #expect(new !== old && old.isEmpty && old.snapshot == nil && old.reads.isEmpty && new.isEmpty && new.ticks == 0)
+        held.release()                                                        // the old model's read comes back
+        await new.show(.fleet)
+        #expect(old.isEmpty && new.snapshot?.fleetRev == 12 && requests(f, to: "/v1/fleet").count == 3)
+        // The new model's own 30 s read, by the app's tick.
+        clock.advance(30); try await ticks.step()
+        try await until("a tick to read the new pairing's fleet") { requests(f, to: "/v1/fleet").count == 4 }
+        #expect(new.ticks > 0 && old.isEmpty && a.fleet === new)
+        await a.background()
+    }
+
+    /// K1 of M34: a purge of Positron text empties the fleet first, before anything of the purge waits, so that the
+    /// fleet's text is gone as soon as the purge begins. The test's own task holds the main actor until the purge first
+    /// waits; a task queued behind it runs only then, and the fleet is seen emptied before that task has run.
+    @Test func aPurgeEmptiesTheFleetBeforeItWaitsForAnything() async throws {
+        let f = fake(), a = try await launched(platform(f))
+        try await inFrontAndFollowing(a, f)
+        let fleet = try #require(a.fleet)
+        await fleet.show(.fleet); #expect(!fleet.isEmpty)
+        let turn = Turn()
+        withObservationTracking { _ = fleet.snapshot } onChange: {
+            MainActor.assumeIsolated { turn.passedAtEmptying = turn.passed }
+        }
+        Task { @MainActor in turn.passed = true }
+        await a.background()
+        #expect(fleet.isEmpty && turn.passed && turn.passedAtEmptying == false)
     }
 
     /// The Fleet's header begins as the freshness line does: with hera's refusal only while the connection is not live.
@@ -174,10 +245,11 @@ import AgentInboxFixtures
         await a.networkChanged()
         #expect(a.freshness.hasPrefix(stale) && fleet.snapshot?.fleetRev == 12)
         f.emit(#"{"seq": 1003, "at": "2026-11-07T22:20:06.000Z", "type": "fleet2", "data": {}}"#)
-        try await until { a.freshness.hasPrefix("Live · synced 0 s ago") }    // applied while the fleet's read is still held
+        // Applied while the fleet's read is still held.
+        try await until("the stream's event to be applied past a held fleet read") { a.freshness.hasPrefix("Live · synced 0 s ago") }
         #expect(fleet.snapshot?.fleetRev == 12)
         held.release()
-        try await until { fleet.snapshot?.fleetRev == 13 }
+        try await until("the released read to bring revision 13") { fleet.snapshot?.fleetRev == 13 }
     }
 
     // What the brief's tests leave open of the Produces block.
@@ -214,7 +286,7 @@ import AgentInboxFixtures
         await a.networkChanged()
         #expect(a.refusalLine != nil && requests(f, to: "/v1/fleet").count == first)
         await a.networkChanged()
-        try await until { requests(f, to: "/v1/fleet").count == first + 1 }
+        try await until("the reconnection's read of the snapshot") { requests(f, to: "/v1/fleet").count == first + 1 }
     }
 
     /// The app's own tick carries the fleet's (C2.4): a quiet fleet is read again 30 s after its last read. A read hera is
@@ -243,7 +315,7 @@ import AgentInboxFixtures
         #expect(fleet.ticks == 6 && fleet.clock(now: clock.now)?.old == true)
         #expect(requests(f, to: "/v1/fleet").count == 2 && fleet.readAt == fleetT0)
         held.release()
-        try await until { fleet.readAt == clock.now }
+        try await until("the released read to be kept") { fleet.readAt == clock.now }
         clock.advance(1); try await ticks.step()
         #expect(fleet.ticks == 7 && fleet.clock(now: clock.now)?.old == false)
         await a.background()
@@ -286,4 +358,11 @@ extension FleetAppContractTests {
         let after = try bytes(of: directory)
         for text in Self.fleetOnly { #expect(after.range(of: Data(text.utf8)) == nil, "\(text)") }
     }
+}
+
+/// Whether the main actor has been given up since a test queued a task behind itself, and whether it had been when the
+/// fleet was emptied (`aPurgeEmptiesTheFleetBeforeItWaitsForAnything`).
+@MainActor private final class Turn {
+    var passed = false
+    var passedAtEmptying: Bool?
 }
