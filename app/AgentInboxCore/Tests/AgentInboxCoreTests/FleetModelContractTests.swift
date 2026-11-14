@@ -341,6 +341,34 @@ extension FleetModelContractTests {
         clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).count == 4)
     }
 
+    /// R11 of the fix wave's residual round, from the gateway's review of its on-screen read: a Fleet row takes its
+    /// doing line from the on-screen read alone, and never from a session's detail the model holds. The detail's
+    /// `doing` is the doing line whatever its kind (C3.7, C11.9), a watcher's among them, which the on-screen read
+    /// leaves out: the steward's session, at its doorbell, reads what it said on its row while its detail, held beside
+    /// it, says `watcher armed`. And a row the on-screen read has not served yet shows no line, whatever a detail holds.
+    @Test func aFleetRowTakesItsDoingLineFromTheOnScreenReadAloneAndNeverFromADetail() async throws {
+        let (fake, m, clock) = setup()
+        func row(_ id: String) throws -> FleetRow {
+            let session = try #require(m.session(id))
+            return try #require(m.fleetRow(of: session, now: clock.now, timeZone: losAngeles))
+        }
+        await m.show(.fleet); await m.show(.session(FleetIDs.steward)); await m.show(.session(FleetIDs.andoria))
+        #expect(m.sessionDetails[FleetIDs.steward]?.doing == "watcher armed" && m.sessionDetails[FleetIDs.andoria]?.doing != nil)
+        #expect(asks(fake).isEmpty && m.reads.isEmpty)
+        #expect(try row(FleetIDs.steward).last == nil && row(FleetIDs.andoria).last == nil, "a detail's line came onto a row")
+        m.rowsShown([FleetIDs.steward, FleetIDs.andoria], by: fleetViewA); await m.tick(now: clock.now)
+        let said = #"said 14:11 "Asked nix-4 on +nix-config; waiting for the answer.""#
+        #expect(m.reads[FleetIDs.steward]?.doing == nil && m.sessionDetails[FleetIDs.steward]?.doing == "watcher armed")
+        #expect(try row(FleetIDs.steward).last == said && row(FleetIDs.andoria).last == "doing: workflow ledger-check 3/5 · 6m12s")
+        // The details are read again at their 30 s, the rows with them: the row still reads the on-screen read's line.
+        clock.advance(30); await m.tick(now: clock.now)
+        #expect(fake.requests.filter { $0.path == "/v1/sessions/\(FleetIDs.steward)" }.count == 2 && asks(fake).count == 2)
+        #expect(try row(FleetIDs.steward).last == said && !row(FleetIDs.steward).accessibilityLabel.contains("doing:"))
+        // The row is the snapshot's row under the snapshot's clock: without one there is none.
+        let session = try #require(m.session(FleetIDs.steward))
+        m.forget(); #expect(m.fleetRow(of: session, now: clock.now, timeZone: losAngeles) == nil)
+    }
+
     /// F3 of the whole-branch review: while the asks for the rows fail and the snapshot is still read, the lines the model
     /// keeps (as the test above pins) are drawn grey once their read is more than 90 s behind the snapshot, a doing line
     /// and a said line alike, and not before. The fake's fleet follows its clock here (M5, M23), so each 30 s read

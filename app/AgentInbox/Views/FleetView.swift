@@ -255,16 +255,14 @@ struct FleetView: View {
         "fleet-section-host-\(host)"
     }
 
-    /// A session's row (`FleetRow`), with what the on-screen read last served of it, which opens the session's detail.
+    /// A session's row (`FleetModel.fleetRow`), with what the on-screen read last served of it and nothing of a detail,
+    /// which opens the session's detail.
     /// The row is made again at each tick, by the clock then. The model hears of the row as it comes on screen and as
     /// it goes. A session whose row moves to another section is a row of its own there, which may come before the old
     /// one goes: each is counted, so that the session stays told while one of them is on screen (`FleetRowsOnScreen`).
     private func sessionRow(_ session: FleetSession, showsHost: Bool, in fleet: FleetModel) -> some View {
         AtEachTick(fleet: fleet) {
-            if let clock = fleet.clock(now: app.now()) {
-                let row = FleetRow.make(
-                    session: session, host: fleet.snapshot?.hosts?.first { $0.host == session.host },
-                    read: fleet.reads[session.id], readAt: fleet.readsAt[session.id], clock: clock, timeZone: app.timeZone)
+            if let row = fleet.fleetRow(of: session, now: app.now(), timeZone: app.timeZone) {
                 FleetSessionRowView(row: row, showsHost: showsHost) { open(.session(session.id)) }
             }
         }

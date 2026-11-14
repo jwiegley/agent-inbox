@@ -261,7 +261,7 @@ import AgentInboxFixtures
     /// The row's last line is grey as the value it shows is: a doing line with its host's listing, a said line with the read
     /// that served it, and either once the snapshot is old.
     @Test func theLastLineGreysWithItsOwnSource() {
-        let doing = SessionRead(id: FleetIDs.clio, said: nil, saidAt: nil, doing: "watcher armed", asOf: fleet.at)
+        let doing = SessionRead(id: FleetIDs.clio, said: nil, saidAt: nil, doing: "agent: translate chapter 4", asOf: fleet.at)
         #expect(row(5, read: doing, readAt: fleet.at).lastGrey && !row(4, read: doing, readAt: fleet.at).lastGrey)
         let said = SessionRead(id: FleetIDs.ares, said: "Done.", saidAt: nil, doing: nil, asOf: t("2026-11-07T22:17:04.000Z"))
         #expect(row(0, read: said, readAt: fleet.at).lastGrey && !row(0, read: said, readAt: fleet.at).grey)
@@ -325,9 +325,9 @@ import AgentInboxFixtures
         let undated = SessionRead(id: FleetIDs.ares, said: "Done.", saidAt: nil, doing: nil, asOf: nil)
         #expect(row(0, read: undated, readAt: past).lastAsOf == "as of 14:18" && row(0, read: undated, readAt: fleet.at).lastAsOf == nil)
         #expect(row(0, read: undated, readAt: fleet.at, clock: clock(ran: 91)).lastAsOf == nil)
-        let doing = SessionRead(id: FleetIDs.andoria, said: nil, saidAt: nil, doing: "watcher armed", asOf: nil)
+        let doing = SessionRead(id: FleetIDs.andoria, said: nil, saidAt: nil, doing: "agent: check the ledger", asOf: nil)
         let held = row(4, read: doing, readAt: past)
-        #expect(held.lastGrey && !held.grey && held.lastAsOf == "as of 14:18" && held.accessibilityLabel.hasSuffix("doing: watcher armed. as of 14:18"))
+        #expect(held.lastGrey && !held.grey && held.lastAsOf == "as of 14:18" && held.accessibilityLabel.hasSuffix("doing: agent: check the ledger. as of 14:18"))
         // A doing line grey only as its row is has the row's `as of` and none of its own.
         let listed = row(5, read: doing, readAt: fleet.at)
         #expect(listed.lastGrey && listed.lastAsOf == nil && listed.asOf == "as of 12:13")

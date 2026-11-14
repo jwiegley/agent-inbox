@@ -147,6 +147,21 @@ public final class FleetModel {
         return FleetClock(at: snapshot.at, readAt: readAt, now: now)
     }
 
+    /// The row of `session`, one the snapshot lists, as the Fleet's list draws it (`FleetRow`), at `now` by the device's
+    /// clock; `nil` while no snapshot is held to count its age from.
+    ///
+    /// Its last line is the on-screen read's alone, `reads` with `readsAt`: what that read named the session's own work,
+    /// else what the session said. A session's detail that the model holds gives the row nothing: its `doing` is the
+    /// doing line whatever its kind (C3.7), a watcher's, a monitor's or a background shell's among them, which the
+    /// on-screen read leaves out so that such a row reads what the session said (C11.9), and it is as of another read.
+    /// The detail shows it under its own heading (`detailDoing(of:now:timeZone:)`).
+    public func fleetRow(of session: FleetSession, now: Date, timeZone: TimeZone) -> FleetRow? {
+        guard let clock = clock(now: now) else { return nil }
+        return FleetRow.make(
+            session: session, host: host(session.host), read: reads[session.id], readAt: readsAt[session.id], clock: clock,
+            timeZone: timeZone)
+    }
+
     // MARK: What is shown
 
     /// A fleet view is shown.
