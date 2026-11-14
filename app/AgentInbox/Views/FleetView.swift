@@ -354,16 +354,10 @@ struct FleetView: View {
         }
     }
 
-    /// Opens the chat with `conductor` over this screen, once hera holds it (`FleetModel.openChat(session:)`); else the
-    /// model's line says why, on the list.
+    /// Opens the chat with `conductor` over this screen, once hera holds it (`openChat(with:positron:)`). An older
+    /// gateway lists no session, so none is known to be Positron's.
     private func openChat(with conductor: Conductor) {
-        guard let fleet = app.fleet, !opening, isShown else { return }
-        opening = true
-        Task {
-            let chatId = await fleet.openChat(session: conductor.sessionId)
-            opening = false
-            if let chatId, isShown { path.append(.chat(chatId)) }
-        }
+        openChat(with: conductor.sessionId, positron: false)?()
     }
 
     /// The steward's Digest (`POST /v1/stewards/{name}/digest`): held, with no item, its line and Undo on the strip.
@@ -458,7 +452,7 @@ struct FleetView: View {
             return { open(row) }
         case .chat:
             guard let session = keyed.session(selected).flatMap(fleet.session) else { return nil }
-            return { openChat(with: session, in: fleet) }
+            return openChat(with: session.id, positron: session.positron)
         case .pane:
             guard let session = keyed.session(selected).flatMap(fleet.session) else { return nil }
             return {
@@ -470,19 +464,14 @@ struct FleetView: View {
         }
     }
 
-    /// C on the selected row's `session` (§7.8, C3.4): asks hera for its chat, whatever chat the fleet names for it, and
-    /// opens it as a detail's Chat does (`FleetOpening.chat`): over the Fleet in its own window and in the detail column
-    /// on the iPad, titled `Positron item` until it loads for a Positron session. Else the model's line says why, on the
-    /// list.
-    private func openChat(with session: FleetSession, in fleet: FleetModel) {
-        guard isShown, !opening else { return }
-        opening = true
-        Task {
-            let chatId = await fleet.openChat(session: session.id)
-            opening = false
-            guard let chatId, isShown else { return }
-            ChatOpening.push(.chat(chatId), heldOn: nil, positron: session.positron, app: app, path: $path)
-        }
+    /// What opens the chat of the session `sessionId` from the Fleet (§7.8, C3.4), as Chat does on a detail
+    /// (`FleetOpening.chat`), by C on the selected session's row and by a conductor's row against an older gateway: it
+    /// asks hera for the session's chat, whatever chat the fleet names for it, and opens it over the Fleet, in its own
+    /// window and on the iPhone, and in the detail column on the iPad, titled `Positron item` until it loads for a
+    /// Positron session, `positron`. Else the model's line says why, on the list, which draws that line itself.
+    private func openChat(with sessionId: String?, positron: Bool) -> (@MainActor () -> Void)? {
+        FleetOpening.chat(
+            with: sessionId, positron: positron, from: .fleet, app: app, path: $path, opening: $opening, line: nil)
     }
 
     /// Scrolls the list to the part the sidebar asked for, once the sections are drawn: the list's top for Needs you,
