@@ -558,8 +558,28 @@ def test_keep_and_the_session_fields_are_the_ones_the_contract_names():
 def test_a_substate_detail_is_kept_to_its_first_4000_characters_cut_as_agent_deck_gave_it(length):
     detail = ("bash \x1b[1mmake\x1b[0m\n\ttoken=x " * (length // 24 + 1))[:length]   # nothing of it sanitized or joined
     session = parse_session({**ROWS[0], "substate_detail": detail}, "hera", None)
-    assert DETAIL_KEPT == 4_000 and session.substate_detail == detail[:4_000]
-    assert len(session.substate_detail) == min(length, 4_000)
+    assert DETAIL_KEPT == 4_000 and detail[:4_000].startswith(session.substate_detail)
+    # a detail that fits is kept whole; a longer one loses at most the word that the cut fell in
+    assert session.substate_detail == detail if length <= 4_000 else 4_000 - 24 < len(session.substate_detail) <= 4_000
+
+
+def test_a_word_that_the_cut_of_a_substate_detail_falls_in_is_dropped_whole():
+    # the sanitizer reads what is kept: a credential cut after a few characters of its value would be too short for it
+    # to know, and those characters would be served in a live line (shape.chats), so no word is kept in part
+    secret = "hunter2hunter2hunter2abc"
+    for lead in ("--password ", "token=", "export API_KEY="):
+        for kept_of_value in (0, 1, 3, 8):
+            head = "make all " * 500
+            head = head[:DETAIL_KEPT - len(lead) - kept_of_value]
+            head = head[:-1] + " " if not head.endswith(" ") else head
+            detail = head + lead + secret + " && ./run"
+            got = parse_session({**ROWS[0], "substate_detail": detail}, "hera", None).substate_detail
+            assert len(got) <= DETAIL_KEPT and detail.startswith(got)
+            assert not any(got.endswith(lead.rstrip() + secret[:n]) or got.endswith(secret[:n]) for n in range(1, len(secret)))
+    whole = "a" * 3_990 + " tail"          # the cut falls at a word's end: nothing is dropped
+    assert parse_session({**ROWS[0], "substate_detail": whole + " " + "b" * 50}, "hera", None).substate_detail == whole
+    blob = "c" * 5_000                      # no white space at all: its first 4,000 characters stand
+    assert parse_session({**ROWS[0], "substate_detail": blob}, "hera", None).substate_detail == blob[:DETAIL_KEPT]
 
 
 def test_a_field_of_the_wrong_type_reads_as_no_value():

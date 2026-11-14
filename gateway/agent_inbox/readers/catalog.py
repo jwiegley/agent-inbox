@@ -75,7 +75,7 @@ class Session:
     tool: str | None
     status: str | None
     substate: str | None
-    substate_detail: str | None  # its first DETAIL_KEPT characters
+    substate_detail: str | None  # its first DETAIL_KEPT characters, less a word cut in part
     group: str | None
     conductor_name: str | None
     claude_session_id: str | None
@@ -155,10 +155,24 @@ def _viewer_activity(viewers: object) -> tuple[float, ...]:
     return tuple(t for t in times if t is not None)
 
 
+def _detail(value: object) -> object:
+    """A row's `substate_detail` as it is kept: whole when it is no longer than DETAIL_KEPT characters, else its first
+    DETAIL_KEPT less the word that the cut fell in, so that no word is kept in part: a credential cut after a few
+    characters of its value is too short for the sanitizer to know, and what is kept is what the sanitizer reads. A
+    detail with no white space before the cut keeps its first DETAIL_KEPT characters; anything but text is as it was."""
+    if not isinstance(value, str) or len(value) <= DETAIL_KEPT:
+        return value
+    head = value[:DETAIL_KEPT]
+    if value[DETAIL_KEPT].isspace() or head[-1].isspace():
+        return head
+    cut = re.search(r"\s\S*\Z", head)
+    return head if cut is None else head[:cut.start()]
+
+
 def parse_session(row: dict, host: str, remote: str | None) -> Session:
     """One row of `list --json`, or of a remote's envelope, kept to the fields of KEEP. A field of another type than
     the one it should be reads as no value: `archived` is true only for JSON's `true`, and an `exit_code` is an
-    integer. Of a `substate_detail` its first DETAIL_KEPT characters are kept, as they stand. A row that is no object,
+    integer. Of a `substate_detail` its first DETAIL_KEPT characters are kept, less a word cut in part (`_detail`). A row that is no object,
     or whose id is not C0.5's session id, is a ValueError: it could not name an item."""
     if not isinstance(row, dict):
         raise ValueError("a session row is a JSON object")
@@ -167,8 +181,7 @@ def parse_session(row: dict, host: str, remote: str | None) -> Session:
     if not (isinstance(session_id, str) and SESSION_ID.fullmatch(session_id)):
         raise ValueError("a session row's id has the shape of C0.5's session id")
     exit_code = kept["exit_code"]
-    if isinstance(kept["substate_detail"], str):
-        kept["substate_detail"] = kept["substate_detail"][:DETAIL_KEPT]
+    kept["substate_detail"] = _detail(kept["substate_detail"])
     return Session(id=session_id, host=host, remote=remote, last_activity_at=parse_time(kept["last_activity_at"]),
                    viewer_activity=_viewer_activity(kept["viewers"]),
                    background=parse_background(kept["background_work"]), archived=kept["archived"] is True,
