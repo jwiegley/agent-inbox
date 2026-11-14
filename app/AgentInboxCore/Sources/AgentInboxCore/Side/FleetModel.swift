@@ -197,7 +197,7 @@ public final class FleetModel {
 
     /// The Fleet view `view` has the rows of the sessions `ids` on screen, in screen order; `[]` when it has none, which
     /// drops that view's rows alone. Two Fleet views can show at once (the iPad's content column and the Fleet's own
-    /// window), so each view's rows are kept under its own name. The next `tick(now:)` asks for what is due of them.
+    /// window), so each view's rows are kept under its own name. The next `readDue(now:)` asks for what is due of them.
     public func rowsShown(_ ids: [String], by view: UUID) {
         let place = rowsByView.firstIndex { $0.view == view }
         switch (place, ids.isEmpty) {

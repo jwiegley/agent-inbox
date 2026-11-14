@@ -240,8 +240,8 @@ public final class InboxApp {
     @ObservationIgnored private var live: Task<Void, Never>?
     @ObservationIgnored private var ticking: Task<Void, Never>?
     @ObservationIgnored private var flushing: Task<Void, Never>?
-    /// The fleet's tick on its way (`tick()`), which may wait for a read of the snapshot: no tick starts another until it has
-    /// ended.
+    /// The fleet's reads on their way (`tick()`), which may wait on hera for the snapshot, a detail or the rows' lines: no
+    /// tick starts them again until they have ended. The fleet's clock moves at every tick meanwhile.
     @ObservationIgnored private var fleetTicking: Task<Void, Never>?
     @ObservationIgnored private var syncing: [UUID: Task<SyncOutcome, Never>] = [:]
     /// The token of the stored pairing, which every call of it carries; closed once `revoked()` begins.
