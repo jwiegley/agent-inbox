@@ -329,9 +329,10 @@ public enum FleetHeader {
     /// `as of {time}`, from the snapshot's `at`, while the device read it more than 90 s ago; the scanner's silence, as the
     /// freshness line has it; `{host} {n}` for the first host, hera, and the sessions it lists; `remotes {n}`, the other
     /// hosts' summed, while there is one; `{host} unreachable {age}` for each host whose listing fails, since its `since`;
-    /// `mail paused on {host}`; and the failure line of each of the fleet's readers that the health snapshot calls
-    /// `unreadable` (`HealthLines.fleetSourceFailure`). `clock` is `nil` when no snapshot's read is there to count from,
-    /// which leaves the ages out.
+    /// `mail paused on {host}`, which reads `mail paused on {host} as of {time}` while the read behind it is old
+    /// (`mailPaused(_:in:old:timeZone:)`); and the failure line of each of the fleet's readers that the health snapshot
+    /// calls `unreadable` (`HealthLines.fleetSourceFailure`). `clock` is `nil` when no snapshot's read is there to count
+    /// from, which leaves the ages out.
     public static func segments(
         connection: ConnectionState, refusal: String?, snapshot: FleetResponse?, health: Health?, clock: FleetClock?,
         timeZone: TimeZone, now: Date
@@ -358,9 +359,22 @@ public enum FleetHeader {
             segments.append(Lines.hostUnreachable(host.host, age: age))
         }
         for host in hosts where host.mailPaused == true {
-            segments.append(Lines.mailPaused(on: host.host))
+            segments.append(mailPaused(host.host, in: snapshot, old: clock?.old == true, timeZone: timeZone))
         }
         segments += readers.compactMap { HealthLines.fleetSourceFailure($0, state: health?.sources?[$0]) }
         return segments
+    }
+
+    /// The segment for `host`, whose `mail_paused` is true. A Host's `mail_paused` is as of `sources.mail_doctor` (C3.7):
+    /// while that source is grey against the snapshot's `at` (`FleetGrey.isGrey`), or the snapshot itself is `old`, the
+    /// segment says since when, `mail paused on {host} as of {time}`, `{time}` from the doctor's `as_of`. With no `as_of`
+    /// to give, the segment stands as it is: the gateway serves no pause before a good read, so that state is no
+    /// gateway's.
+    private static func mailPaused(_ host: String, in snapshot: FleetResponse, old: Bool, timeZone: TimeZone) -> String {
+        let doctor = snapshot.sources?.mailDoctor
+        guard let asOf = doctor?.asOf,
+              old || FleetGrey.isGrey(asOf: asOf, periodS: doctor?.periodS ?? 0, at: snapshot.at)
+        else { return Lines.mailPaused(on: host) }
+        return Lines.mailPaused(on: host, asOf: Lines.hm(asOf.date, timeZone))
     }
 }

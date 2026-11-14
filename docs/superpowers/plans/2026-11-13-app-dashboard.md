@@ -2104,6 +2104,7 @@ These extend the slice-1 and phase 2A appendices, which stay as they are. Each m
 | `{host} {n}` | `fleetHostCount(_:_:)` | C11.10, C10.2 |
 | `remotes {n}` | `fleetRemotes(_:)` | C11.10, C10.2 |
 | `mail paused on {host}` | `mailPaused(on:)` | C11.10, C10.2 |
+| `mail paused on {host} as of {time}`, while `sources.mail_doctor` is grey against the snapshot's `at` or the snapshot is old, `{time}` from the doctor's `as_of` | `mailPaused(on:asOf:)` | C3.7's grey for a Host's `mail_paused` (the fix wave's ruling on F15) |
 | `Topics unreadable: agent-mail channels failed`, `Mail pause unknown: agent-mail doctor failed`, `Last responses unreadable: agent-deck session output failed` | `fleetSourceFailed(_:)`, by `channels`, `mail_doctor`, `session_output` | C11.10, C10.2 |
 | `Needs you {n}` | `needsYou(_:)` | C11.10 |
 | `Stewards and conductors` (the section and the sidebar's entry) | `stewardsAndConductors` | C11.10 |

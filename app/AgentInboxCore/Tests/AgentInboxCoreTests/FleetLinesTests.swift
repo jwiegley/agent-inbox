@@ -16,6 +16,7 @@ import AgentInboxCore
     @Test func theHeadersAndTheSectionsLines() {
         #expect(Lines.fleetHostCount("hera", 43) == "hera 43" && Lines.fleetRemotes(13) == "remotes 13")
         #expect(Lines.mailPaused(on: "hera") == "mail paused on hera")
+        #expect(Lines.mailPaused(on: "hera", asOf: "14:05") == "mail paused on hera as of 14:05")
         #expect(Lines.fleetSourceFailed("channels") == "Topics unreadable: agent-mail channels failed")
         #expect(Lines.fleetSourceFailed("mail_doctor") == "Mail pause unknown: agent-mail doctor failed")
         #expect(Lines.fleetSourceFailed("session_output") == "Last responses unreadable: agent-deck session output failed")

@@ -101,6 +101,66 @@ import AgentInboxFixtures
                                      clock: clock(), timeZone: losAngeles, now: fleetT0).first == "This device was revoked.")
     }
 
+    /// F15 of the whole-branch review, ruled: a Host's `mail_paused` is as of `sources.mail_doctor` (C3.7's table, three
+    /// periods of 300 s). While that read is grey against the snapshot's `at`, or the snapshot is old, the segment says
+    /// since when; with no `as_of` it stands as it is. The doctor not having run for a quarter of an hour without a
+    /// failure, which health calls `stale` and gives no line, is the state that had no sign.
+    @Test func theHeadersMailPauseSaysSinceWhenWhileItsReadIsOld() {
+        func header(doctor: FleetSource?, sources: Bool = true, clock c: FleetClock? = nil, health: Health? = nil) -> [String] {
+            var paused = fleet; paused.hosts![0].mailPaused = true
+            paused.sources = sources ? FleetSources(conductors: fleet.sources?.conductors, stewards: fleet.sources?.stewards,
+                                                    channels: fleet.sources?.channels, mailDoctor: doctor) : nil
+            return FleetHeader.segments(connection: .live(lastHeard: fleetT0), refusal: nil, snapshot: paused, health: health,
+                                        clock: c ?? clock(), timeZone: losAngeles, now: fleetT0)
+        }
+        func doctor(_ asOf: String?) -> FleetSource { FleetSource(periodS: 300, asOf: asOf.map(t), truncated: nil) }
+        let before = ["Live · synced 0 s ago", "hera 4", "remotes 2", "clio unreachable 2h"]
+        #expect(header(doctor: fleet.sources?.mailDoctor) == before + ["mail paused on hera"])
+        #expect(header(doctor: doctor("2026-11-07T22:05:05.000Z")) == before + ["mail paused on hera"])           // three periods to the second
+        #expect(header(doctor: doctor("2026-11-07T22:05:04.000Z")) == before + ["mail paused on hera as of 14:05"])
+        var health = Fixtures.streamBasicHealth
+        for state in ["ok", "stale"] {
+            health.sources = ["mail_doctor": state]
+            #expect(header(doctor: doctor("2026-11-07T20:00:00.000Z"), health: health) == before + ["mail paused on hera as of 12:00"], "\(state)")
+        }
+        // An old snapshot greys it as every value, as of the doctor's read.
+        #expect(header(doctor: fleet.sources?.mailDoctor, clock: clock(ran: 91))
+            == ["Live · synced 0 s ago", "as of 14:20", "hera 4", "remotes 2", "clio unreachable 2h", "mail paused on hera as of 14:17"])
+        // No `as_of` to give, and a snapshot without the source or without its sources: the segment as it is.
+        #expect(header(doctor: doctor(nil)) == before + ["mail paused on hera"] && header(doctor: nil) == before + ["mail paused on hera"])
+        #expect(header(doctor: nil, sources: false, clock: clock(ran: 91)).last == "mail paused on hera")
+        // A doctor that fails keeps its failure line beside the mark, as C10.2 has it.
+        health.sources = ["mail_doctor": "unreadable"]
+        #expect(header(doctor: doctor("2026-11-07T22:05:04.000Z"), health: health)
+            == before + ["mail paused on hera as of 14:05", "Mail pause unknown: agent-mail doctor failed"])
+    }
+
+    /// G-W4 of the gateway's review: in the first moments after a start the snapshot lists hera alone, not yet listed,
+    /// `reachable` false, `as_of` null, no session, `since` the gateway's start. The header reads it by C10.2 as it stands:
+    /// hera with no session and unreachable for the seconds since that start, an age that says how new the state is, with
+    /// no remotes and nothing of mail, whose `mail_paused` is null before the doctor's first good read.
+    @Test func theHeaderInTheFirstMomentsAfterAStart() throws {
+        let json = #"""
+            {"fleet_rev": 1, "at": "2026-11-07T22:20:05.000Z",
+             "sources": {"conductors": {"period_s": 30, "as_of": null}, "stewards": {"period_s": 10, "as_of": null},
+                         "channels": {"period_s": 60, "as_of": null}, "mail_doctor": {"period_s": 300, "as_of": null}},
+             "hosts": [{"host": "hera", "reachable": false, "since": "2026-11-07T22:20:01.000Z", "as_of": null,
+                        "period_s": 10, "listed": 0, "archived": 0, "mail_paused": null}],
+             "sessions": [], "conductors": [], "topics": []}
+            """#
+        let first = try WireCoding.decoder.decode(FleetResponse.self, from: Data(json.utf8))
+        #expect(first.hosts?.count == 1 && first.hosts?[0].asOf == nil && first.sessions == [])
+        func header(ran: TimeInterval) -> [String] {
+            FleetHeader.segments(connection: .live(lastHeard: fleetT0 + ran), refusal: nil, snapshot: first, health: nil,
+                                 clock: FleetClock(at: first.at, readAt: fleetT0, now: fleetT0 + ran), timeZone: losAngeles, now: fleetT0 + ran)
+        }
+        #expect(header(ran: 0) == ["Live · synced 0 s ago", "hera 0", "hera unreachable now"])
+        #expect(header(ran: 80) == ["Live · synced 0 s ago", "hera 0", "hera unreachable 1m"])
+        let sections = FleetSections.make(first)
+        #expect(sections.hosts.count == 1 && sections.others.isEmpty && sections.needsYou.isEmpty)
+        #expect(HostLine.make(first.hosts![0], timeZone: losAngeles) == "unreachable since 14:20")
+    }
+
     /// C10.1, C10.2: a source of the health snapshot has a failure line only while it is one of the fleet's three readers
     /// and reads `unreadable`. The header's last segments are these lines, and the health view shows each under its source.
     @Test func aFleetSourceHasItsFailureLineOnlyWhileItIsUnreadable() {

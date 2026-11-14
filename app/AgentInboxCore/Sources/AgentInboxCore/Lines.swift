@@ -1344,6 +1344,12 @@ public enum Lines {
         "mail paused on \(host)"
     }
 
+    /// The same segment while the read behind it is old (C3.7's grey for a Host's `mail_paused`): `mail paused on hera as
+    /// of 14:05`. `time` is the `{time}` of C11.0, from `hm`, of `sources.mail_doctor`'s `as_of`.
+    public static func mailPaused(on host: String, asOf time: String) -> String {
+        "mail paused on \(host) as of \(time)"
+    }
+
     /// The failure line of one of the fleet's three readers, by its name in the health snapshot's `sources` (C10.1, C10.2):
     /// `channels`, `mail_doctor` or `session_output`. `nil` for any other source, which has no line here.
     public static func fleetSourceFailed(_ source: String) -> String? {
