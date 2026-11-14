@@ -894,7 +894,7 @@ agent-mail's pause file is per host and unsynced, and it stops only that host's 
 
 ### 10.3 The last thing said or did
 
-Each row shows one line, the doing line while the session does something it names, else the said line (the drafter's call):
+Each row shows one line, the doing line while the session does work of its own that it names, else the said line (the drafter's call); a background shell, a monitor or a watcher alone is no such work and is not shown in the row, which then shows the said line, while the session's detail shows it (contracts C3.7, C11.9):
 - **said**: the first line of the session's last response, from `agent-deck session output --json --if-version`, read only for the rows on someone's screen (§10.7). The version check keeps polling cheap, and a JSON read leaves no "result read" record (u2 F14);
 - **doing**: `substate_detail` or `background_work`, sanitized and cut short; for a shell, a monitor or a watcher only its kind, never its task or command line (SEC-11);
 - **for a steward**: STATUS's fields and last post (its newest decisions, the D-n, the q-id, the letter and who decided, show in its detail);
@@ -1112,7 +1112,7 @@ The drafter's call (d1, d2, d3, with P-F12 and P-F15). Everything is JSON over H
 | `POST /v1/builds/approve` | Approve the review's head for hera's refresh to install, signed with `sig` on his unlocked phone (§14.3) | `commit` → 200 |
 | `POST /v1/refresh` | Ask hera to re-sign and reinstall this device's build, sent at home when 3 days or fewer remain (§14.3) | → 202 |
 | `GET /v1/fleet` | The dashboard's snapshot: hosts, sessions with their status words, conductors and stewards, topics, and each source's refresh period | → snapshot, under a revision |
-| `GET /v1/sessions?ids=` | The said and doing lines of the rows on screen; asking is the only signal of which rows are shown | → each session's said line, its time and its doing line |
+| `GET /v1/sessions?ids=` | The said and doing lines of the rows on screen; asking is the only signal of which rows are shown | → each session's said line, its time and its doing line, which is none for a background shell, a monitor or a watcher alone (§10.3) |
 | `GET /v1/sessions/<id>` | A session's detail | → its row, its doing line and its whole last response |
 | `GET /v1/sessions/<id>/pane` | The read-only pane, masked | → text, `captured_at` |
 | `GET /v1/stewards/<name>` | A steward's detail, and its DIGEST.md on request | → its STATUS, members, newest decisions and digest |

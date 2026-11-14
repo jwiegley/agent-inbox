@@ -20,9 +20,9 @@ from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, record_factor_helper_sha256
-from agent_inbox.devfleet import fleet
+from agent_inbox.devfleet import fakeha, fleet
 from agent_inbox.factor import factor_for, install_helper
-from agent_inbox.gitrepo import GitFailed, git_text, resolve_commit
+from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
@@ -541,10 +541,11 @@ def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, p
     sanitizer leaves it; the files changed, when the review lists files (the router copy's six); and, last, a warning
     line when a diff of the review is one the sanitizer altered (`diff_altered`), each file's when it lists files, else
     that of `pathspecs`, which the phone cannot approve, with the git command that shows it whole (the whole-branch
-    review's finding on gitrepo.py:79). Before the first approval, which has nothing to compare, `commit` itself: its
-    committer time and its subject, as the sanitizer leaves it, and, with `files_at`, each file at it with its SHA-256,
-    `missing` for one it lacks (the router copy's six), so that John sees what he approves (F15 of the whole-branch
-    review)."""
+    review's finding on gitrepo.py:79): from the approved commit, and in a line of its own from the empty tree for
+    each file that the approved copy lacks, which the review shows whole (ruling Z3). Before the first approval, which
+    has nothing to compare, `commit` itself: its committer time and its subject, as the sanitizer leaves it, and, with
+    `files_at`, each file at it with its SHA-256, `missing` for one it lacks (the router copy's six), so that John
+    sees what he approves (F15 of the whole-branch review)."""
     approved = review["approved"]
     if approved is None:
         print(f"No {noun} is approved yet.")
@@ -568,13 +569,16 @@ def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, p
         print(f"Files changed: {len(changed)}")
         for path in changed:
             print(f"  {path}")
-        altered = [entry["path"] for entry in review["files"] if entry["diff_altered"]]
+        altered = [entry for entry in review["files"] if entry["diff_altered"]]
+        whole = [entry["path"] for entry in altered if entry["approved_sha256"] is None]  # diffed from the empty tree
+        altered = [entry["path"] for entry in altered if entry["approved_sha256"] is not None]
     else:
-        altered = list(pathspecs) if review["diff_altered"] else []
-    if altered:
-        print(f"Warning: the diff of {', '.join(altered)} holds masked or invisible content, which the phone cannot "
-              f"approve: read it whole with git -C {shlex.quote(str(repo))} diff --no-ext-diff --no-textconv "
-              f"{approved['commit']} {commit} -- {' '.join(shlex.quote(path) for path in altered)}")
+        altered, whole = list(pathspecs) if review["diff_altered"] else [], []
+    for since, paths in ((approved["commit"], altered), (empty_tree(repo) if whole else None, whole)):
+        if paths:
+            print(f"Warning: the diff of {', '.join(paths)} holds masked or invisible content, which the phone cannot "
+                  f"approve: read it whole with git -C {shlex.quote(str(repo))} diff --no-ext-diff --no-textconv "
+                  f"{since} {commit} -- {' '.join(shlex.quote(path) for path in paths)}")
 
 
 def _whole(text: str) -> int:
@@ -587,8 +591,8 @@ def _whole(text: str) -> int:
 
 def _copy_files(repo: Path, commit: str) -> dict[str, str | None]:
     """The router copy's six files at `commit`, each by its path, `director/<name>`, with its SHA-256, None for one the
-    commit lacks, and each optional file it holds, `command_judge.py` and `turn_reader.py` (`routercopy._hashes`), as
-    the first approve-router shows them."""
+    commit lacks, and each optional file it holds, `command_judge.py`, `turn_reader.py` and `heartbeat_wake.py`
+    (`routercopy._hashes`), as the first approve-router shows them."""
     return {f"director/{name}": digest for name, digest in _hashes(repo, commit).items()}
 
 
@@ -920,6 +924,93 @@ def dev_fleet_set(args: argparse.Namespace, cfg: Config) -> int:
     written as one line of JSON, the row, `{"session", "hold"}` for a line with `hold=`, `{"name", "reachable"}` or
     `{"paused"}`, and return 0, or say why not on stderr and return 1."""
     return _dev_fleet(lambda: _print_json(fleet.set_words(cfg, args.words, remote=args.remote, mail=args.mail)))
+
+
+@command("dev-fleet ha", "serve the fixture fleet's fake Home Assistant in the foreground until Ctrl-C, after printing "
+         "the lines gateway.toml takes for it")
+def dev_fleet_ha(args: argparse.Namespace, cfg: Config) -> int:
+    """The fleet's fake Home Assistant (`devfleet.fakeha`; C4.6), in a terminal of its own: its two files made in the
+    state directory where they are absent, the six lines that gateway.toml takes printed, and its webhook served on
+    127.0.0.1:7445 until Ctrl-C. Return 0 then. Without jinja2, PyYAML or the package file, say so on stderr, with
+    nothing made, printed or served, and return 1; where the port is taken, say so after the lines and return 1."""
+    def ha() -> int:
+        fakeha.ready(cfg)
+        print("\n".join(fakeha.toml_lines(cfg)), flush=True)
+        with suppress(KeyboardInterrupt):
+            asyncio.run(fakeha.serve(cfg))
+        return 0
+    return _dev_fleet(ha)
+
+
+@command("dev-fleet tap", "tap a button of a notification on the fake Home Assistant's phone, or with no tag list what "
+         "stands there",
+         (("words",), {"nargs": "*", "metavar": "WORD",
+                       "help": "the notification's tag, then its button: an option key, reply, read, done, later or "
+                               "open; neither, to list the notifications that stand"}),
+         (("--text",), {"metavar": "TEXT", "help": "the reply's text, the tap's reply_text"}),
+         (("--watch",), {"action": "store_true",
+                         "help": "tap on the Watch, dev-watch, where the iPhone is the default"}),
+         (("--unlocked",), {"action": "store_true",
+                            "help": "the phone is unlocked: a button that asks for it is not run without"}),
+         (("--stale",), {"action": "store_true",
+                         "help": "tap the button in the newest recorded body under the tag that carried it, though "
+                                 "it stands no more"}),
+         (("--action",), {"metavar": "ID", "help": "post this action identifier as it stands, forged or malformed"}),
+         (("--user",), {"metavar": "ID", "help": "another user's id, where devuser is the default"}),
+         (("--no-user",), {"action": "store_true", "help": "no user: an event that no user's device fired"}),
+         (("--secret",), {"metavar": "TEXT", "help": "another header secret than the fake's own"}),
+         (("--report",), {"metavar": "KIND", "choices": fakeha.REPORT_KINDS,
+                          "help": "tap nothing and post a report of this kind instead: rate_limited, notify_failed or "
+                                  "invalid_call"}),
+         (("--detail",), {"metavar": "TEXT", "help": "with --report, the report's detail"}))
+def dev_fleet_tap(args: argparse.Namespace, cfg: Config) -> int:
+    """A tap on the fake Home Assistant's phone (`devfleet.fakeha.tap`; C4.6), which needs no running `dev-fleet ha`.
+    - With no words, print each notification that stands as one line of JSON, `{"tag", "level", "title", "body",
+      "buttons": [{"button", "title", "auth"}]}`, `button` the word a tap takes, and return 0.
+    - With a tag and a button, tap it. `open` prints its link and `later` is dropped: neither posts, and both return
+      0. A button that asks for the unlock, without `--unlocked`, prints `needs unlock` on stderr and returns 1,
+      nothing posted. Any other is posted to the development gateway, and the status, the response's body and the
+      automation's own line, null where it has none, are printed as one line of JSON, `{"status", "response",
+      "fallback"}`: return 0 for a 202, and 1 otherwise.
+    - With `--report`, post that report (`devfleet.fakeha.report`), print `{"status"}`, and return 0 for a 200, and 1
+      otherwise.
+    Whatever else the fake refuses is said on stderr, and the return is 1; production's configuration is refused
+    before the words are looked at."""
+    def tap() -> int:
+        fleet._development(cfg)
+        if args.report is not None:
+            if args.words:
+                raise fleet.FleetError("dev-fleet tap --report taps nothing: give it no tag and no button")
+            status = asyncio.run(fakeha.report(cfg, args.report, args.detail or ""))
+            print(json.dumps({"status": status or None}))
+            return 0 if status == 200 else 1
+        if args.detail is not None:
+            raise fleet.FleetError("dev-fleet tap: --detail goes with --report")
+        if not args.words:
+            for tag, shown in fakeha.standing(cfg).items():
+                buttons = [{"button": fakeha.button_name(button), "title": button["title"], "auth": button["auth"]}
+                           for button in shown["buttons"]]
+                print(json.dumps({"tag": tag, "level": shown["level"], "title": shown["title"], "body": shown["body"],
+                                  "buttons": buttons}))
+            return 0
+        if len(args.words) != 2:
+            raise fleet.FleetError("dev-fleet tap takes a tag and a button, or neither to list what stands")
+        if args.user is not None and args.no_user:
+            raise fleet.FleetError("dev-fleet tap takes --user or --no-user, not both")
+        tag, button = args.words
+        user = None if args.no_user else fakeha.USER if args.user is None else args.user
+        opened = None
+        if button == "open" and args.action is None:
+            opened = fakeha.button_of(cfg, tag, button, stale=args.stale)["uri"]
+        status, response, fallback = asyncio.run(fakeha.tap(
+            cfg, tag, button, text=args.text, watch=args.watch, unlocked=args.unlocked, stale=args.stale,
+            action=args.action, user=user, secret=args.secret))
+        if opened is not None:
+            print(opened)
+            return 0
+        print(json.dumps({"status": status, "response": response, "fallback": fallback}))
+        return 0 if status in (0, 202) else 1
+    return _dev_fleet(tap)
 
 
 @command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")

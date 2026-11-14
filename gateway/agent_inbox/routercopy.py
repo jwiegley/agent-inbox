@@ -3,17 +3,19 @@ director that the gateway types through, vendored from git objects at a commit J
 tree; the review of what the director has committed since; the approval of a refresh; and the guard that pauses
 writes on drift.
 
-`approve` takes a commit's six files, and `command_judge.py` and `turn_reader.py` where it holds them, out of the
-conductor's repository (`vendor`) into `<state>/router/<commit>/director/`, then records the approval in one
-transaction: in the audit, `router-approve` with the commit, who approved it and the files' SHA-256, and in
-`meta.router_copy`, which `current` reads back, with the copy's capabilities (C8.9, `copycaps`):
+`approve` takes a commit's six files, and `command_judge.py`, `turn_reader.py` and `heartbeat_wake.py` where it holds
+them, out of the conductor's repository (`vendor`) into `<state>/router/<commit>/director/`, then records the
+approval in one transaction: in the audit, `router-approve` with the commit, who approved it and the files' SHA-256,
+and in `meta.router_copy`, which `current` reads back, with the copy's capabilities (C8.9, `copycaps`):
 
     {"commit": "<40 hex>", "sha256": {"discord_qna.py": "<64 hex>", ...}, "approved_at": "<C0.3 timestamp>",
      "approved_by": "terminal" | "device:<id>", "audit_seq": <n>,
      "capabilities": {"r1": <bool>, "r2": <bool>, "r6": <bool>, "r8": <bool>, "no_then_chat": <bool>}}
 
 A director's commit pauses nothing: answers go on through the approved copy, and `router_status` lists the commits
-since it, with each file's diff, for John's review (C3.2). He approves the refresh from his phone, which may approve
+since it, with each file's diff, for John's review (C3.2): from the approved commit for a file the copy holds, and
+the whole file, its diff from the empty tree, for one the copy's record lacks (`_unheld`), so that no approval takes
+a file into the copy whose text the review did not show. He approves the refresh from his phone, which may approve
 only the HEAD that the review shows, and only while no file's diff is one the sanitizer altered, or at the terminal
 (`agent-inbox approve-router`), which may approve any.
 
@@ -59,8 +61,11 @@ from agent_inbox.vocab import GatewayError
 COPY_FILES = ("discord_qna.py", "notify_discord.py", "direct_threads.py", "thread_transcript.py", "monitor_sessions.py",
               "pi_goal_context.py")
 # The copy's too wherever the approved commit holds them (C8.7): J7's discord_qna imports the first, A15's
-# monitor_sessions the second.
-OPTIONAL_COPY_FILES = ("command_judge.py", "turn_reader.py")
+# monitor_sessions the second, and AR1's direct_threads the third (041c845), of which it calls `unready` alone. A
+# file joins this list when a file of the copy first imports it (the hera test of the copy's imports, in test_e2e),
+# and a copy approved before it joined, whose record lacks it, stays the copy it was: `verify` and `copy_files` read
+# the names that the record holds.
+OPTIONAL_COPY_FILES = ("command_judge.py", "turn_reader.py", "heartbeat_wake.py")
 PATHSPECS = tuple(f"director/{name}" for name in COPY_FILES + OPTIONAL_COPY_FILES)
 SCHEMA_TIMEOUT_S = 30  # the launcher's `schema`, which makes two scratch stores
 # The store each write path writes through the copy (C8.7): C10.1's name of the path is the launcher's `schema` key.
@@ -81,6 +86,14 @@ class CopyInfo:
 def copy_files(info: CopyInfo) -> tuple[str, ...]:
     """The files that the copy's hashes cover, in the order of COPY_FILES and then OPTIONAL_COPY_FILES."""
     return tuple(name for name in COPY_FILES + OPTIONAL_COPY_FILES if name in info.sha256)
+
+
+def _unheld(sha256: dict[str, str]) -> tuple[str, ...]:
+    """The files of the copy's lists that a copy with the hashes `sha256` lacks, by name: an optional file its commit
+    lacked, or one that joined the list after the copy was approved, though its commit holds it. A review shows each
+    of them that its head holds whole, from the empty tree, not by the commits since the approved one, which may
+    show a part of it or nothing (ruling Z3)."""
+    return tuple(name for name in COPY_FILES + OPTIONAL_COPY_FILES if name not in sha256)
 
 
 def vendor(conductor_dir: Path, commit: str, dest_root: Path) -> CopyInfo:
@@ -168,7 +181,8 @@ def schema_drift(expected: dict[str, list], live: dict[str, list]) -> list[str]:
 def router_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = None) -> dict:
     """C3.2's `GET /v1/router` body: the approved copy; the conductor's HEAD; the commits since the copy that change
     any of its files, newest first; each file that the copy or HEAD holds, the six and those of OPTIONAL_COPY_FILES,
-    with its SHA-256 in the copy and at HEAD, null where one lacks it, and its diff, capped at
+    with its SHA-256 in the copy and at HEAD, null where one lacks it, and its diff, from the approved commit, or
+    from the empty tree, the file whole, where the copy's record lacks it (`_unheld`), capped at
     `gitrepo.DIFF_CAP`, and whether the sanitizer altered that diff, `diff_altered` (`gitrepo.diff`); and the drift,
     of the files by `verify` and of the stores by the guard's last reading of them against this copy (a store not read
     against it yet shows none, though its path is held until it is). The commits' subjects and the diffs are the
@@ -184,11 +198,12 @@ def router_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = Non
     stores = any(_readings(db, record["commit"]).values())  # a store not read against this copy shows no drift yet
     since, target = record["commit"], tip if upto is None else upto
     hashes = _hashes(cfg.conductor_dir, target)
+    unheld = _unheld(record["sha256"])
     files = []
     for name in COPY_FILES + OPTIONAL_COPY_FILES:
-        if name not in record["sha256"] and name not in hashes:
+        if name in unheld and name not in hashes:
             continue
-        reviewed = diff(cfg.conductor_dir, since, target, (f"director/{name}",))
+        reviewed = diff(cfg.conductor_dir, None if name in unheld else since, target, (f"director/{name}",))
         files.append({"path": f"director/{name}", "approved_sha256": record["sha256"].get(name),
                       "head_sha256": hashes.get(name), "diff": reviewed.text, "diff_truncated": reviewed.truncated,
                       "diff_altered": reviewed.altered})
@@ -211,10 +226,10 @@ def approve(db: sqlite3.Connection, cfg: Config, commit: str, by: str, now: floa
     Refused, in this order: a commit not of C0.5's form, `unknown_commit`; with `listed_only`, as for the phone, any
     commit before the first approval, which is the terminal's (§16.0), and a commit that is neither the conductor's
     HEAD nor one since the approved one, the copy's, `unknown_commit`; any commit since it that is not HEAD, whatever
-    paths it changes, `review_stale`; and HEAD while a file's diff from the copy is one the sanitizer altered,
-    `review_altered`; the approved commit while its files still match their hashes, `already_approved` (a copy that
-    drifted is taken again); then `vendor`'s `unknown_commit`. The first checks are a build's too
-    (`gitrepo.check_approval`)."""
+    paths it changes, `review_stale`; and HEAD while a file's diff from the copy, or the whole of a file that the
+    copy's record lacks, is one the sanitizer altered, `review_altered`; the approved commit while its files still
+    match their hashes, `already_approved` (a copy that drifted is taken again); then `vendor`'s `unknown_commit`.
+    The first checks are a build's too (`gitrepo.check_approval`)."""
     info, intact, caps = _checked_copy(cfg, current(db, cfg), commit, by, listed_only=listed_only)
     return _record_approval(db, cfg, commit, by, now, info, intact, caps, request_sig)
 
@@ -240,7 +255,8 @@ def _checked_copy(cfg: Config, approved: CopyInfo | None, commit: str, by: str, 
     a read that failed, which the approval records as unread, for the engine to make again. It reads no
     store, so that the phone's approval runs it, git and the launcher with it, in a thread (`approve_async`)."""
     check_approval(cfg.conductor_dir, PATHSPECS, commit, by, None if approved is None else approved.commit,
-                   listed_only=listed_only)
+                   listed_only=listed_only,
+                   whole=() if approved is None else tuple(f"director/{name}" for name in _unheld(approved.sha256)))
     if approved is not None and approved.commit == commit and verify(approved):
         raise GatewayError("already_approved")
     info = vendor(cfg.conductor_dir, commit, cfg.router_copy_dir)

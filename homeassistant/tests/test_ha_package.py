@@ -54,6 +54,8 @@ ACTION_VECTORS = (  # C7.5: (identifier, valid for the script, valid for the ans
     ("AINBOX:2805c8d5d9dfcc11:1:IQ1fYFGJ1gIYLRsnaQhxhg", True, True),
     ("AINBOX:2805c8d5d9dfcc11:A:IQ1fYFGJ1gIYLRsnaQhxhg", True, True),
     ("AINBOX:2805c8d5d9dfcc11:reply:IQ1fYFGJ1gIYLRsnaQhxhg", True, True),
+    ("AINBOX:2805c8d5d9dfcc11:read:IQ1fYFGJ1gIYLRsnaQhxhg", True, True),   # C7.2's two other kinds that the automation
+    ("AINBOX:2805c8d5d9dfcc11:done:IQ1fYFGJ1gIYLRsnaQhxhg", True, True),   # keeps (C7.3), beside C7.5's own table
     ("AINBOX:2805c8d5d9dfcc11:later:IQ1fYFGJ1gIYLRsnaQhxhg", True, False),
     ("AINBOX:2805C8D5D9DFCC11:1:IQ1fYFGJ1gIYLRsnaQhxhg", False, False),
     ("AINBOX:2805c8d5d9dfcc11:yes:IQ1fYFGJ1gIYLRsnaQhxhg", False, False),
@@ -116,6 +118,13 @@ class StructureTests(unittest.TestCase):
         automation = AUTOMATIONS["agent_inbox_answer"]
         self.assertEqual(automation["triggers"], [{"trigger": "event", "event_type": "mobile_app_notification_action"}])
         self.assertIn("regex_match(answer_action_re)", automation["conditions"][0]["value_template"])
+        # The whole condition and the reading of `notified`, word for word: these run without jinja2 too, and the
+        # gateway's fake Home Assistant renders neither (README.md, "Tests").
+        self.assertEqual(automation["conditions"], [{"condition": "template", "value_template": (
+            "{{ trigger.event.data.action is string and trigger.event.data.action | regex_match(answer_action_re) }}")}])
+        self.assertEqual(list(automation["actions"][1]["variables"]), ["status", "notified", "fallback"])
+        self.assertEqual(automation["actions"][1]["variables"]["notified"],
+                         "{{ status is not none and result.content is mapping and result.content.notified is true }}")
         call = automation["actions"][0]
         self.assertEqual((call["action"], call["response_variable"], call["continue_on_error"]),
                          ("rest_command.agent_inbox_answer", "result", True))
@@ -296,6 +305,54 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(self.render(actions[2]["then"][0]["data"], scope),
                          {"message": "Not sent: hera did not answer",
                           "data": {"tag": TAG, "push": {"interruption-level": "passive", "sound": "none"}}})
+
+    def test_the_answer_automation_keeps_what_its_condition_says(self):
+        # C7.3: an identifier of the inbox's is kept, Mark read and Done for now among them; Later, any other
+        # notification's action and an action that is no string are dropped. A template condition holds when its
+        # render is `true`.
+        automation = AUTOMATIONS["agent_inbox_answer"]
+        (condition,) = automation["conditions"]
+        nonce = "IQ1fYFGJ1gIYLRsnaQhxhg"
+        for action, kept in ((f"AINBOX:{TAG}:read:{nonce}", True), (f"AINBOX:{TAG}:done:{nonce}", True),
+                             (f"AINBOX:{TAG}:1:{nonce}", True), (f"AINBOX:{TAG}:reply:{nonce}", True),
+                             (f"AINBOX:{TAG}:later:{nonce}", False), ("ID_CHECK", False),
+                             (f"AINBOX:{TAG}:read:{nonce}\n", False), (42, False), (None, False),
+                             ({"action": f"AINBOX:{TAG}:read:{nonce}"}, False)):
+            with self.subTest(action=action):
+                scope = {**automation["variables"], "trigger": {"event": {"data": {"action": action}}}}
+                self.assertIs(self.render(condition["value_template"], scope), kept)
+        with self.subTest(action="absent"):
+            scope = {**automation["variables"], "trigger": {"event": {"data": {}}}}
+            self.assertIs(self.render(condition["value_template"], scope), False)
+
+    def test_the_fallback_step_reads_notified_as_c7_3_says(self):
+        # C7.3's table: the automation's own line for a response, and none where hera said `"notified": true`, which
+        # only the JSON `true` of a JSON object is. `result` is what `rest_command` gives with `response_variable`;
+        # an action that failed leaves it undefined (`continue_on_error`).
+        did_not_answer, refused = "Not sent: hera did not answer", "Not sent: hera refused the answer"
+        actions = AUTOMATIONS["agent_inbox_answer"]["actions"]
+        trigger = {"event": {"data": {"action": f"AINBOX:{TAG}:1:IQ1fYFGJ1gIYLRsnaQhxhg"}}}
+        for result, line in (({"status": 403, "content": {"error": {"code": "ha_user"}, "notified": False}}, refused),
+                             ({"status": 409, "content": {"error": {"code": "nonce_used"}, "notified": True}}, None),
+                             ({"status": 202, "content": {"status": "accepted", "notified": False}}, None),
+                             ({"status": 503, "content": {"error": {"code": "writes_disabled"}, "notified": True}}, None),
+                             ({"status": 503, "content": {"notified": "true"}}, did_not_answer),
+                             ({"status": 429, "content": {"notified": 1}}, refused),
+                             ({"status": 404, "content": {"error": {"code": "not_found"}}}, refused),
+                             ({"status": 500, "content": '{"notified": true}'}, did_not_answer),
+                             ({"status": 200, "content": ""}, None),
+                             ({"status": None, "content": {"notified": True}}, did_not_answer),
+                             (None, did_not_answer)):
+            with self.subTest(result=result):
+                given = {"trigger": trigger} if result is None else {"trigger": trigger, "result": result}
+                scope = self.variables(actions[1]["variables"], given)
+                self.assertEqual(scope["fallback"], line or "")
+                (sends,) = actions[2]["if"]
+                self.assertIs(self.render(sends["value_template"], scope), line is not None)
+                if line:
+                    self.assertEqual(self.render(actions[2]["then"][0]["data"], scope),
+                                     {"message": line, "data": {"tag": TAG, "push": {"interruption-level": "passive",
+                                                                                     "sound": "none"}}})
 
 
 if __name__ == "__main__":
