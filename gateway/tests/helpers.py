@@ -854,8 +854,9 @@ NIX = "5e6f7a8b-1794003600"
 def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, list[dict]]:
     """A context whose notifier is on, and the list its posts are recorded in: `make_ctx` in `env` with the fixture
     fleet; an enrolled iPhone (`enrol`); a configuration whose `ha` names it, with the test secret's hash, a webhook
-    over plain http and `over` applied; the store's `ha_on_since` a second before CTX_NOW, so that the notifier was
-    on before anything the test stores; and `ctx.notifier`, a Notifier whose `post` appends each body it is given,
+    over plain http and `over` applied; the store's `ha_on_since` a second before CTX_NOW and its `ha_on_device` the
+    iPhone that the configuration names, so that the notifier was on, with that iPhone, before anything the test
+    stores; and `ctx.notifier`, a Notifier whose `post` appends each body it is given,
     decoded, to the list and accepts it. Nothing is posted anywhere: a test that wants a failure gives
     `ctx.notifier.sender.post` a coroutine of its own.
 
@@ -870,6 +871,7 @@ def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, l
     ctx.cfg = dataclasses.replace(ctx.cfg, ha=dataclasses.replace(ha, **over))
     with txn(ctx.db):
         meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))
+        meta_set(ctx.db, "ha_on_device", ctx.cfg.ha.iphone)
     posts: list[dict] = []
 
     async def record(body: bytes) -> None:

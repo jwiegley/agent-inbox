@@ -113,7 +113,7 @@ class Notifier:
             self._upkeep(now)
             return
         try:
-            policy.turn_on(db, now)
+            policy.turn_on(self.ctx, now)
             policy.note_hosts_down(self.ctx, now)
             policy.note_arrivals(db, now)
             policy.fall_due(self.ctx, self.sender, now)
@@ -216,8 +216,13 @@ class Notifier:
             Notices(self.ctx).open(_LIMIT, now, n=n)
 
     def at_start(self, now: float) -> None:
-        """What a start does with the queue it finds: the sender's (`Sender.at_start`, C7.9)."""
-        self.sender.at_start(now)
+        """What a start does with the queue it finds: the sender's (`Sender.at_start`, C7.9), and only where the
+        notifier is on as the last run left it, on with the same iPhone (`policy.on_with`). While it is off nothing
+        is taken up. And where the last run ended with it off, or on with another iPhone, its first step is a turning
+        on, which drops what the queue holds (`policy.turn_on`; C7.8): no `ha-unsent` is raised and no outage opened
+        for rows that will never be posted (F4 of the whole-branch review)."""
+        if self.on() and policy.on_with(self.ctx.db, self.ctx.cfg.ha.iphone):
+            self.sender.at_start(now)
 
     def health(self, now: float) -> dict:
         """C10.1's `notifier` at `now`: off, whatever the upkeep holds open, while the notifier is not on; else

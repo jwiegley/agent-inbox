@@ -22,9 +22,12 @@ from agent_inbox.notify.notifier import Notifier
 from agent_inbox.notify.policy import (DEBOUNCE_S, HEALTH_ONLY_GAP_S, PLACES, PRESENCE_S, RETURN_S, SUMMARY_GAP_S,
                                        WINDOW_S, concerned, level_of, present, take_place)
 from agent_inbox.notify.webhook import NotAccepted
+from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
+from agent_inbox.receipts import new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, notification, put_item, txn
-from tests.helpers import ARES, NIX, contract_blocks, ha_burst, ha_ctx, ha_due, ha_step, poll, run, until
+from tests.helpers import (ARES, NIX, blocking_chat, contract_blocks, enrol, ha_answer_row, ha_burst, ha_ctx, ha_due,
+                           ha_reply_row, ha_step, poll, run, until)
 
 D1 = json.loads(contract_blocks("1.7")[0])
 
@@ -1227,3 +1230,227 @@ def test_a_fresh_notification_takes_no_place_and_opens_no_window(tmp_path):
                                                                               "taken": 1}}
     reword(ctx, item["id"], "Neither, or both?"); leave(ctx, item["id"]); step()
     assert queue(ctx) == [] and "dropped" not in [result for _, result, _ in records(ctx)]   # out of the stream: none
+
+
+# The fix wave of the whole-branch review, F4: the one rule at the turning on (C7.8; rulings-2c.md, 16), a test for
+# each clause of it, and the standing cards by the iPhone the notifier was last on with. The notifier is off between
+# two runs as production has it: the iPhone revoked, or a run that ended with it off (`policy.turn_off`, which a start
+# without the keys calls), and then a new Notifier over the same store, with its start and its steps.
+
+WEEK = 7 * 86400.0
+
+
+def restart(ctx, posts):
+    """The gateway started again over `ctx`'s store, as the notifier sees it: a new Notifier whose posts are accepted
+    into `posts`, its start run at the clock's time (`Notifier.at_start`), and no step yet."""
+    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=accept_into(posts))
+    ctx.notifier.at_start(ctx.clock.now())
+    return ctx.notifier
+
+
+def new_iphone(ctx):
+    """The iPhone that gateway.toml names revoked from the terminal, as a lost phone is (C7.7), and another one
+    enrolled and named in its place: the new device's id."""
+    old = ctx.cfg.ha.iphone
+    revoke_device(ctx.db, old, "terminal", ctx.clock.now(), ha_iphone=old)
+    ha_step(ctx)                                                            # the notifier is off
+    new = enrol(ctx, 3, 4)
+    assert new != old and ctx.db.execute("SELECT platform FROM devices WHERE device_id = ?", (new,)).fetchone()[0] == "ios"
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=new))
+    return new
+
+
+def closed_at(ctx, item):
+    return ctx.db.execute("SELECT closed_at FROM ha_arrivals WHERE item_id = ?", (item["id"],)).fetchone()[0]
+
+
+def test_the_iphone_the_notifier_is_on_with_is_kept_and_outlasts_its_turning_off(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    with txn(ctx.db):
+        ctx.db.execute("DELETE FROM meta WHERE key IN ('ha_on_since', 'ha_on_device')")   # never on before
+    ha_step(ctx)
+    assert meta_get(ctx.db, "ha_on_device") == ctx.cfg.ha.iphone and meta_get(ctx.db, "ha_on_since") is not None
+    policy.turn_off(ctx.db)
+    assert meta_get(ctx.db, "ha_on_device") == ctx.cfg.ha.iphone and meta_get(ctx.db, "ha_on_since") is None
+    before = writes(ctx)
+    ha_step(ctx); ha_step(ctx, 1)                                           # on again; then on already: nothing written
+    assert policy.on_with(ctx.db, ctx.cfg.ha.iphone) and not policy.on_with(ctx.db, "0123456789ab")
+    assert writes(ctx)[:2] == before[:2]
+
+
+def test_turning_on_drops_what_the_queue_held_and_audits_each_row(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    ctx.notifier.sender.post = refuse
+    (card,) = ha_burst(ctx, 1); notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    ha_due(ctx)                                                             # a card and a notice's, each refused
+    assert queue(ctx) == [("item", card["tag"], "active"), ("item", notice["tag"], "time-sensitive")]
+    assert nonce_states(ctx, card["tag"]) == {"unused": 3}                  # its one attempt's
+    policy.turn_off(ctx.db)                                                 # the run ends with the notifier off
+    ctx.clock.t += WEEK
+    restart(ctx, posts)
+    assert get_item(ctx.db, "pipe:ha-unsent:1") is None and not ctx.notifier.sender.outage()   # the start took up none
+    ha_step(ctx); ha_step(ctx, 30); ha_step(ctx, 3600)
+    assert posts == [] and queue(ctx) == []
+    assert records(ctx) == [(card["tag"], "dropped", 0), (notice["tag"], "dropped", 0)]
+    assert get_item(ctx.db, card["id"])["notified"] is None                 # dropped, and joined to no summary
+    assert nonce_states(ctx, card["tag"]) == {"void": 3}                    # the body that may have reached the phone
+    assert get_item(ctx.db, "pipe:ha-unsent:1") is None and ctx.notifier.health(ctx.clock.now())["state"] == "ok"
+
+
+def test_a_start_takes_up_the_queue_only_while_the_notifier_is_on_and_was(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    ctx.notifier.sender.post = refuse
+    (card,) = ha_burst(ctx, 1); ha_due(ctx)
+    before = [tuple(row) for row in ctx.notifier.sender.queued()]
+    iphone = ctx.cfg.ha.iphone
+
+    def untouched():
+        return ([tuple(row) for row in ctx.notifier.sender.queued()] == before
+                and get_item(ctx.db, "pipe:ha-unsent:1") is None and not ctx.notifier.sender.outage())
+
+    ctx.clock.t += 60
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE devices SET state = 'pending' WHERE device_id = ?", (iphone,))
+    restart(ctx, posts)
+    assert not ctx.notifier.on() and untouched()                            # off: nothing
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE devices SET state = 'active' WHERE device_id = ?", (iphone,))
+    policy.turn_off(ctx.db)
+    restart(ctx, posts)
+    assert ctx.notifier.on() and untouched()                                # on, where the last run ended off: nothing
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_on_since", repr(ctx.clock.now() - 1)); meta_set(ctx.db, "ha_on_device", "0123456789ab")
+    restart(ctx, posts)
+    assert untouched()                                                      # on with another iPhone than the last: nothing
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_on_device", iphone)
+    restart(ctx, posts)                                                     # on, as the last run ended: C7.9's start
+    assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == "Gateway restarted with 1 unsent notifications"
+    assert ctx.notifier.sender.outage() and queue(ctx) == [("summary", SUMMARY_TAG, None)]
+
+
+def test_turning_on_brings_the_marks_up_so_that_a_turn_while_off_is_no_repage(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    (item,) = ha_burst(ctx, 1); ha_due(ctx)
+    policy.turn_off(ctx.db)
+    ctx.clock.t += WEEK
+    mark_still_open(ctx, item["id"])                                        # the steward's mark turns while off
+    restart(ctx, posts)
+    ha_step(ctx); ha_step(ctx, 60)
+    assert len(posts) == 1 and queue(ctx) == []
+    assert ctx.db.execute("SELECT still_open FROM ha_arrivals").fetchone()[0] == 1
+    mark_still_open(ctx, item["id"], marked=False); ha_step(ctx, 200)
+    mark_still_open(ctx, item["id"]); ha_step(ctx)                          # the next turn of the mark, on: its re-page
+    assert cards(posts)[1:] == [(item["tag"], "active")]
+
+
+def test_turning_on_forgets_an_owed_summary_and_the_windows(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    ha_burst(ctx, 1); ha_due(ctx)                                           # a window, its first place taken
+    day_count(ctx, 450)
+    ha_burst(ctx, 1, start=10); ha_due(ctx)                                 # a summary goes at once
+    ha_burst(ctx, 1, start=20); ha_due(ctx)                                 # and the next is owed
+    assert meta_get(ctx.db, "ha_summary_owed") is not None and meta_get(ctx.db, "ha_windows") is not None
+    n = len(posts)
+    policy.turn_off(ctx.db)
+    restart(ctx, posts)
+    ha_step(ctx)
+    assert meta_get(ctx.db, "ha_summary_owed") is None and meta_get(ctx.db, "ha_windows") is None
+    ha_step(ctx, 3600); ha_step(ctx, 3600)
+    assert len(posts) == n                                                  # the hour's end posts nothing for it
+
+
+def test_turning_on_marks_the_unlined_answers_of_a_card_as_having_no_line(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    (item,) = ha_burst(ctx, 1); ha_due(ctx)
+    chat = blocking_chat(ctx, session=NIX); ha_due(ctx)
+    on_its_way = ha_answer_row(ctx, item, "sending", "Sending 1")
+    reply = ha_reply_row(ctx, chat, "sending", "Sending")
+    ha_step(ctx)
+    n = len(posts)
+    policy.turn_off(ctx.db)
+    receipt = new_receipt("uncertain", None, "Uncertain: check the session", ctx.clock.now())
+    with txn(ctx.db):                                                       # while off, the answer ends unsaid
+        ctx.db.execute("UPDATE answers SET state = 'uncertain', receipt = ? WHERE answer_id = ?",
+                       (json.dumps(receipt), on_its_way))
+    restart(ctx, posts)
+    ha_step(ctx); ha_step(ctx, 60)
+    lined = {row["answer_id"]: json.loads(row["payload"]).get("lined")
+             for row in ctx.db.execute("SELECT answer_id, payload FROM answers WHERE device_id = 'ha'")}
+    assert lined == {on_its_way: "none", reply: "none"} and len(posts) == n and queue(ctx) == []
+
+
+def test_turning_on_stamps_the_close_of_an_item_with_no_card_standing_and_voids_its_nonces(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    items = ha_burst(ctx, 6); ha_due(ctx)                                   # five cards and one that joined the summary
+    joined = get_item(ctx.db, ctx.db.execute("SELECT item_id FROM notifications WHERE result = 'summarized'").fetchone()[0])
+    failed = items[0]
+    with txn(ctx.db):                                                       # and one whose body the script refused
+        ctx.db.execute("UPDATE notifications SET result = 'failed' WHERE tag = ?", (failed["tag"],))
+    policy.turn_off(ctx.db)
+    leave(ctx, joined["id"]); leave(ctx, failed["id"])                      # both close while off
+    ctx.clock.t += WEEK
+    policy.turn_on(ctx, ctx.clock.now())                                    # the turning on's own transaction
+    assert closed_at(ctx, joined) == closed_at(ctx, failed) == ctx.clock.now()
+    assert nonce_states(ctx, failed["tag"]) == {"void": 3}
+    assert [closed_at(ctx, item) for item in items[1:5]] == [None] * 4      # an open item's close is yet to come
+    assert nonce_states(ctx, items[1]["tag"]) == {"unused": 3}
+
+
+def test_on_the_same_iphone_the_standing_cards_stand_and_are_withdrawn_and_refreshed_as_usual(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    closes, changes, stays = ha_burst(ctx, 3); ha_due(ctx)
+    n = len(posts)
+    policy.turn_off(ctx.db)                                                 # the keys taken out, and later put back
+    ctx.clock.t += WEEK
+    leave(ctx, closes["id"])
+    changed = reword(ctx, changes["id"], "Both, or neither?")
+    restart(ctx, posts)
+    ha_step(ctx)
+    assert [(p["op"], p["tag"], p.get("level")) for p in posts[n:]] == [
+        ("notify", changes["tag"], "passive"), ("notify", closes["tag"], "passive"), ("clear", closes["tag"], None)]
+    assert posts[n]["body"].startswith("Both, or neither?") and posts[n + 1]["body"].startswith("Answered in the pane")
+    assert [notification(ctx.db, item["tag"])["result"] for item in (closes, changes, stays)] == ["cleared", "sent", "sent"]
+    assert notification(ctx.db, changes["tag"])["display_digest"] == changed["display_digest"]
+    assert nonce_states(ctx, stays["tag"]) == {"unused": 3}                 # its card stands, its buttons work
+    ha_step(ctx, 60)
+    leave(ctx, stays["id"]); ha_step(ctx)                                   # and its later close is withdrawn as any is
+    assert [(p["op"], p["tag"]) for p in posts[n + 3:]] == [("notify", stays["tag"]), ("clear", stays["tag"])]
+
+
+@pytest.mark.parametrize("revoked", [True, False])
+def test_on_another_iphone_every_standing_row_is_ended_with_no_body_sent(tmp_path, revoked):
+    ctx, posts = ha_ctx(tmp_path)
+    closes, marked, changes, stays = ha_burst(ctx, 4)
+    more = ha_burst(ctx, 2, start=100); ha_due(ctx)                         # five cards, and one summary for the sixth
+    lined = closes
+    ha_answer_row(ctx, lined, "uncertain", "Uncertain: check the session"); ha_step(ctx)   # one card is a line now
+    assert notification(ctx.db, lined["tag"])["result"] == "replaced"
+    assert notification(ctx.db, SUMMARY_TAG)["result"] == "sent"
+    n, old = len(posts), ctx.cfg.ha.iphone
+    if revoked:
+        new = new_iphone(ctx)                                               # the phone lost: revoked, and a new one named
+    else:                                                                   # or gateway.toml names another, with no word
+        new = enrol(ctx, 3, 4)
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE devices SET platform = 'ios' WHERE device_id = ?", (new,))
+        ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=new))
+    ctx.clock.t += WEEK
+    leave(ctx, closes["id"]); mark_still_open(ctx, marked["id"]); reword(ctx, changes["id"], "Both, or neither?")
+    restart(ctx, posts)
+    ha_step(ctx)
+    on = ctx.clock.now()
+    ha_step(ctx, 30); ha_step(ctx, 3600)
+    assert len(posts) == n and queue(ctx) == []                             # nothing for a phone that never had them
+    rows = {row["tag"]: (row["result"], row["cleared_at"]) for row in ctx.db.execute("SELECT * FROM notifications")}
+    stood = [item["tag"] for item in (closes, marked, changes, stays, more[0])] + [SUMMARY_TAG]
+    assert {tag: rows[tag] for tag in stood} == {tag: ("cleared", on) for tag in stood}
+    assert rows[more[1]["tag"]] == ("summarized", None)                     # no card of its own: its row is as it was
+    assert get_item(ctx.db, stays["id"])["notified"]["result"] == "cleared"   # each change to a row is its item's
+    assert {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} <= {"void", "used"}
+    assert closed_at(ctx, closes) == on and meta_get(ctx.db, "ha_on_device") == new
+    assert ctx.notifier.sender.sent_today(ctx.clock.now()) == 0
+    (fresh,) = ha_burst(ctx, 1, session=NIX, start=0xaaa); ha_due(ctx)      # what arrives now is the new phone's
+    assert cards(posts[n:]) == [(fresh["tag"], "active")]
+    leave(ctx, stays["id"]); ha_step(ctx)
+    assert len(posts) == n + 1                                              # and an ended card's close sends nothing

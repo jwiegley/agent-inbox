@@ -23,9 +23,11 @@ where the outcome sends no line.
 
 The rest of what it remembers is under keys of `meta`. The moment the notifier last turned on is `ha_on_since`,
 absent while it is off: whatever was in the stream at that moment, with a row or without one, is settled then and
-never falls due. The windows still open are `ha_windows`. `ha_summary_owed` is there while the mode `health_only`
-has held a summary back. And `ha_hosts_down` names the hosts the notifier has seen unreachable, which the catalog
-alone cannot tell from the hosts it has only just tried for the first time.
+never falls due, and whatever the time off left to be acted on is settled with it (`turn_on`). The iPhone it was
+last on with is `ha_on_device`, kept while it is off, by which a turning on tells the phone that has the cards
+already sent from one that never had them. The windows still open are `ha_windows`. `ha_summary_owed` is there
+while the mode `health_only` has held a summary back. And `ha_hosts_down` names the hosts the notifier has seen
+unreachable, which the catalog alone cannot tell from the hosts it has only just tried for the first time.
 
 An item that joins the summary is told from the others by its `notifications` row, whose `result` is `summarized`:
 the summary counts those of them that are still in the unread stream, each time its body is made. The summary's own
@@ -40,6 +42,7 @@ from agent_inbox.health import Notices
 from agent_inbox.model import group_of, summary_tag, tag_of
 from agent_inbox.notify import nonces
 from agent_inbox.notify.compose import carries_nonce, compose_summary
+from agent_inbox.notify.sender import drop_queue
 from agent_inbox.readers import catalog
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import get_item, meta_get, meta_set, notification, set_notified, txn
@@ -57,6 +60,9 @@ HEALTH_ONLY_GAP_S = 3600.0  # C7.8: in the mode `health_only` the summary is pos
 RETURN_S = 180.0  # C7.8: after an outage ends, the items it concerned still join the summary for this long
 
 ON_SINCE_KEY = "ha_on_since"  # meta: the moment the notifier last turned on (C7.8), absent while it is off
+# meta: the device id of the iPhone the notifier was last on with (C7.7), kept while it is off and absent only in a
+# store it has never been on in.
+ON_DEVICE_KEY = "ha_on_device"
 # meta: the windows still open (C7.8), `{"<group>": {"opened_at": <the moment it opened>, "taken": <its places
 # taken>}}`.
 WINDOWS_KEY = "ha_windows"
@@ -143,24 +149,87 @@ def concerned(ctx: Context, item: dict, now: float) -> bool:
 
 def turn_off(db: sqlite3.Connection) -> None:
     """The notifier is off: the moment it was on is forgotten, in a transaction of its own, so that the next time it
-    is on it turns on afresh (C7.8). Nothing is written while that moment is forgotten already."""
+    is on it turns on afresh (C7.8). The iPhone it was on with is kept (`meta.ha_on_device`). Nothing is written
+    while that moment is forgotten already."""
     if meta_get(db, ON_SINCE_KEY) is not None:
         with txn(db):
             db.execute("DELETE FROM meta WHERE key = ?", (ON_SINCE_KEY,))
 
 
-def turn_on(db: sqlite3.Connection, now: float) -> None:
-    """The notifier is on at `now`. Where it was off before, that moment is kept and, in the same transaction, what
-    waited meanwhile is settled, so that none of it falls due (C7.8, §12.11): every row still `waiting`, and every
-    item now in the unread stream that has no row, which takes one that is `settled`. Nothing is written while the
-    notifier was on already."""
-    if meta_get(db, ON_SINCE_KEY) is not None:
+def on_with(db: sqlite3.Connection, iphone: str) -> bool:
+    """Whether the store has the notifier on, and on with `iphone`: it was on when it last stepped, with the device
+    that gateway.toml now names. Where it does not, the notifier's next step that is on is a turning on."""
+    return meta_get(db, ON_SINCE_KEY) is not None and meta_get(db, ON_DEVICE_KEY) == iphone
+
+
+def turn_on(ctx: Context, now: float) -> None:
+    """The notifier is on at `now`, with the iPhone that gateway.toml names. Nothing is written while it was on
+    already, with that iPhone (`on_with`). Where it was off before, or on with another device, this is a turning on:
+    the moment and the iPhone are kept and, in the same transaction, everything that the time off left to be acted
+    on is settled, so that the first step posts nothing for it (C7.8, §12.11; rulings-2c.md, 16; F4 of the
+    whole-branch review). One rule, whatever the notifier was off for:
+
+    - every row still `waiting` is `settled`, and every item now in the unread stream that has no row takes one
+      that is `settled`: none of them falls due;
+    - what the queue holds is dropped unposted, each row a `dropped` record (`drop_unposted`): nothing wanted before
+      the turning on is posted after it;
+    - each row's `still_open` is brought up to its item's mark, so that a mark that turned meanwhile is no re-page;
+    - a summary that was owed, and the windows, are forgotten;
+    - each answer and each reply from a card whose outcome has not been dealt with is marked as sending no line
+      (`lined` `none`): what an answer came to meanwhile is not said now;
+    - and the close of each item that closed with no card of its own standing is stamped as dealt with, its unused
+      nonces voided (C7.5), as the withdrawal would.
+
+    The cards that stand, the `notifications` rows whose `result` is `sent` or `replaced`, the summary's among
+    them, go by the iPhone (the coordinator's ruling on F4). On the iPhone the notifier was last on with, they are
+    on that phone: their rows stand, and the steps withdraw each when its item closes, one that closed meanwhile at
+    the first of them, and refresh one whose item changed, as they would have. On another iPhone, which never had
+    them, every one of those rows is ended with no body sent, before the closes are stamped: its `result` is
+    `cleared` and its `cleared_at` this moment, its item's `notified` with it, and every unused nonce is voided, so
+    that nothing is withdrawn from, refreshed on or cleared from a phone that shows none of it. A store that has
+    never had the notifier on names no last iPhone, and no card stands in it."""
+    db, iphone = ctx.db, ctx.cfg.ha.iphone
+    if on_with(db, iphone):
         return
+    last = meta_get(db, ON_DEVICE_KEY)
     with txn(db):
         meta_set(db, ON_SINCE_KEY, repr(now))
+        meta_set(db, ON_DEVICE_KEY, iphone)
         db.execute("UPDATE ha_arrivals SET state = 'settled' WHERE state = 'waiting'")
         for item in _unseen(db):
             _note(db, item, now, "settled")
+        drop_unposted(db, now)
+        db.execute("UPDATE ha_arrivals SET still_open = (SELECT COALESCE(json_extract(items.data, "
+                   "'$.marks.still_open'), 0) FROM items WHERE items.id = ha_arrivals.item_id) "
+                   "WHERE item_id IN (SELECT id FROM items)")
+        db.execute("DELETE FROM meta WHERE key IN (?, ?)", (OWED_KEY, WINDOWS_KEY))
+        db.execute("UPDATE answers SET payload = json_set(payload, '$.lined', ?) WHERE device_id = ? "
+                   "AND op IN ('answer', 'message') AND json_extract(payload, '$.lined') IS NULL",
+                   (NO_LINE, HA_DEVICE))
+        if last is not None and last != iphone:
+            for row in db.execute("SELECT tag FROM notifications WHERE result IN (?, ?)", _CARD_MAY_STAND).fetchall():
+                set_notified(db, row["tag"], None, now, ctx.tag_key, result="cleared", cleared_at=now)
+            nonces.void_all(db)
+        unstamped = db.execute(
+            "SELECT items.data FROM ha_arrivals JOIN items ON items.id = ha_arrivals.item_id "
+            "WHERE items.stream IS NULL AND ha_arrivals.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM notifications "
+            "WHERE notifications.item_id = items.id AND notifications.result IN (?, ?))", _CARD_MAY_STAND).fetchall()
+        for item in (json.loads(row["data"]) for row in unstamped):
+            if closed(item):
+                nonces.void_item(db, item["id"])
+                db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item["id"]))
+
+
+def drop_unposted(db: sqlite3.Connection, now: float) -> None:
+    """Drop everything the queue holds, unposted, in the caller's transaction, each row one `ha-notify` record with
+    the result `dropped` (`sender.drop_queue`; C7.7), and void the unused nonces under the tag of each first
+    notification among them, an `item` row under whose tag no body was ever accepted: an attempt of it that was
+    posted and never recorded as accepted may be on the phone, and no `notifications` row would lead a close to its
+    nonces (C7.5). The nonces of a card that stands are left to that card."""
+    for row in drop_queue(db, now):
+        stands = notification(db, row["tag"])
+        if row["what"] == "item" and (stands is None or stands["count"] == 0):
+            nonces.void_tag(db, row["tag"])
 
 
 def note_hosts_down(ctx: Context, now: float) -> None:
