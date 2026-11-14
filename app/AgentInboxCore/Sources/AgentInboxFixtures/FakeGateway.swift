@@ -942,13 +942,16 @@ private struct Gateway {
 
     /// The escapes of `item` back in its run after a close gave it a closed item's (hera's `escapes.reopened_escapes`):
     /// an item with no Chat keeps them; a router card takes its form's with no route to carry them, no Reply for a
-    /// permission dialog or a prose yes/no, else Reply and Chat present and disabled; any other item has both present
-    /// and disabled.
+    /// permission dialog or a prose yes/no, else Reply and Chat present and disabled; a declared question's `ask:`
+    /// item, which never has a Reply, keeps none, its Chat present and disabled until the tick serves it as its
+    /// session's chat again (C1.2; F4 of phase 2D's whole-branch review); any other item has both present and
+    /// disabled.
     private static func reopenedEscapes(_ item: JSONValue) -> JSONValue {
         guard let escapes = item["escapes"], escapes["chat"]?.isNull == false else { return item["escapes"] ?? .null }
-        let card = item["id"]?.stringValue?.hasPrefix("qna:") == true
+        let id = item["id"]?.stringValue ?? ""
         let textByChat = ["permission", "prose-yesno"].contains(item["source"]?.stringValue ?? "")
-        return escapes.setting("reply", card && textByChat ? .null : off).setting("chat", off)
+        let noReply = id.hasPrefix("ask:") || (id.hasPrefix("qna:") && textByChat)
+        return escapes.setting("reply", noReply ? .null : off).setting("chat", off)
     }
 
     /// The engine's tick, at `time`: each item back in its run since the last one is shaped again, taking the escapes it

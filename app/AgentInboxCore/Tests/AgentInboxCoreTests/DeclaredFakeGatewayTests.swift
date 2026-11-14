@@ -551,4 +551,25 @@ import AgentInboxFixtures
         #expect(again?.status == 409 && again?.body.error.code == "already_answered")
         #expect(again?.body.winner?.at == done?.reason?.at && done?.state == .doneForNow)
     }
+
+    /// What hera serves since this wave's F4 (C1.2): a declared poll that comes back into its run, here by Mark unread,
+    /// has no Reply to take back, so its `reply` stays `null`; its Chat is present and disabled until the next tick,
+    /// which serves it as its session's chat again.
+    @Test func aDeclaredPollThatComesBackHasNoReplyAndItsChatAgainAtTheNextTick() async throws {
+        let (fake, c, clock) = setup()
+        let chat = Escape(enabled: true, via: .conductor, reason: nil)
+        _ = try await c.call(.read(itemId: DeclaredIDs.poll, body: ReadBody(read: true, reason: "read", holdMs: 3000)))
+        advance(fake, clock, 3)
+        let read = try await latest(c, DeclaredIDs.poll)
+        #expect(read?.state == .markedRead && read?.escapes.reply == nil && read?.escapes.chat == chat)
+        _ = try await c.call(.read(itemId: DeclaredIDs.poll, body: ReadBody(read: false, reason: nil, holdMs: 3000)))
+        advance(fake, clock, 3)
+        let back = try await latest(c, DeclaredIDs.poll)
+        #expect(back?.state == .open && back?.stream == .blocking)
+        #expect(back?.escapes.reply == nil)
+        #expect(back?.escapes.chat == Escape(enabled: false, via: nil, reason: "Needs the pane for now"))
+        advance(fake, clock, 1)
+        let shaped = try await latest(c, DeclaredIDs.poll)
+        #expect(shaped?.state == .open && shaped?.escapes.reply == nil && shaped?.escapes.chat == chat)
+    }
 }
