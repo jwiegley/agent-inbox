@@ -54,7 +54,7 @@ Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-
 | `ha_secret_sha256` | none | the SHA-256 of Home Assistant's secret, 64 characters of lowercase hex. The gateway keeps the hash and never the secret |
 | `ha_user_id` | none | John's Home Assistant user id: 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `_` and `-` |
 | `ha_watch_id` | none | the Watch's `sourceDeviceID`: at most 64 characters, none of them a control character; the empty string where no Watch is told apart |
-| `ha_iphone` | none | the device id that John's iPhone has in the roster |
+| `ha_iphone` | none | the device id that John's iPhone has in the roster, as `agent-inbox devices` prints it (below, "Pairing a device") |
 | `ha_webhook_pin` | none | optional: the SHA-256 of the SubjectPublicKeyInfo of Home Assistant's certificate, 64 characters of lowercase hex, formed as the app's pin of hera is |
 | `ha_webhook_http` | `false` | optional, `true` or `false`: `true` says in so many words that the webhook is called over plain `http` |
 
@@ -206,7 +206,7 @@ Each device is paired at hera's screen, once the agent serves (`server.started` 
 
 5. After a face is added to Face ID on a device, or Face ID is reset, the app says "Face ID changed: re-pair to approve or revoke devices", and `gateway/bin/agent-inbox pair --name iPhone --rekey <device id>`, with hera's factor, registers its new roster key (§13.3).
 
-A device's id is twelve lowercase hexadecimal digits: `sqlite3 -readonly ~/.local/share/agent-inbox/inbox.sqlite3 'select device_id, name, state from devices'` lists them. So does `gateway/bin/agent-inbox devices`, which changes nothing and prints one line a device, revoked ones included, as `<device id>  <state>  <platform>  <name>`; `ha_iphone` in `gateway.toml` takes the id it prints for the iPhone.
+A device's id is twelve lowercase hexadecimal digits: `sqlite3 -readonly ~/.local/share/agent-inbox/inbox.sqlite3 'select device_id, name, state from devices'` lists them. So does `gateway/bin/agent-inbox devices`, which writes nothing to the roster or the audit and prints one line a device, revoked ones included, as `<device id>  <state>  <platform>  <name>`; `ha_iphone` in `gateway.toml` takes the id it prints for the iPhone. It reads no `gateway.toml`, so it runs before `ha_iphone` is written, whatever the other `ha_` keys hold; where the state directory has no store it makes none, says `agent-inbox: no store at <path>` and exits 2.
 
 A device's first sync after its install from Xcode raises the notice "Installed build matches no approved commit", its context `iPhone reports build dev`: the build Xcode installed is no commit John approved. It is expected, and stays until John marks it read; once the refresh script installs the first approved commit (`tools/README.md`, step 5), the device reports that commit and raises no other.
 
@@ -214,13 +214,124 @@ A device's first sync after its install from Xcode raises the notice "Installed 
 
 In this order (the design's §13.8):
 
-1. Revoke it, from the other device with Face ID, or at hera, which needs no factor: `gateway/bin/agent-inbox revoke <device id>`. Its signatures are refused at once, and its outbox is void.
-2. Remove it from Home Assistant, once Home Assistant carries the notifications (slice 2), so that its Lock Screen and its Watch can answer nothing more.
+1. Revoke it, from the other device with Face ID, or at hera, which needs no factor: `gateway/bin/agent-inbox revoke <device id>`. Its signatures are refused at once, and its outbox is void. When it is the iPhone that `ha_iphone` names, the transaction that revokes it also voids every unused nonce of every notification's buttons and drops what the notifier's queue holds, and the notifier is off from then: nothing more is sent to that phone, a clear included, and each tap of a card still on its Lock Screen or its Watch is refused, `ha_device`. An answer that the gateway accepted before the revocation takes its outcome. The notifier stays off until `ha_iphone` names a new phone and the gateway is restarted (below, "Losing the iPhone"), and the nonces issued before stay void. The revocation of any other device touches no nonce and nothing of the queue.
+2. Remove it from Home Assistant: delete its mobile app device there, which ends its notifications, so that its Lock Screen and its Watch can answer nothing more. hera refuses each of its taps from step 1 on, but sends that phone nothing more, so the cards it had keep their buttons until Home Assistant forgets the device.
 3. `gateway/bin/agent-inbox disable` at hera, which refuses every write until `gateway/bin/agent-inbox enable`, once John is sure. It reads no `gateway.toml`. Where the command cannot run, the switch is any file at its path, and is set by hand, unrecorded: `touch ~/.local/share/agent-inbox/WRITES-DISABLED`; `enable` clears it, with its record.
 4. Erase it with Find My, which destroys its keys.
 5. Remove its peer from the WireGuard configuration.
 
 A lost iPad is never notified, so step 1 is enough for it.
+
+## Notifications through Home Assistant
+
+The app cannot notify by itself: a free personal team has no push of its own, and nothing wakes the app when a question arrives (the design's §9.1). So the gateway posts each item that may interrupt John to a webhook of his Home Assistant, whose companion app notifies his iPhone. A tap on a notification's button comes back from Home Assistant to hera's `POST /v1/ha/answer`, and the package's failure reports to `POST /v1/ha/report`, both on the LAN listener alone (the design's §9, §14.1 and §14.2; the contracts' C7). What notifies is a blocking poll or yes/no, a steward's question among them, and a time-sensitive notice of the gateway's own; everything else waits in the app. An answer given from a notification is recorded under the pseudo device `ha`, with the iPhone's id beside it in the audit, and never under an enrolled device (C7.7).
+
+It is off until `gateway.toml` holds the five keys `ha_host`, `ha_secret_sha256`, `ha_user_id`, `ha_watch_id` and `ha_iphone` (above, "State and `gateway.toml`"). Until then nothing is composed, queued or posted, no nonce is issued, the health snapshot's `notifier.state` is `off`, and `/v1/ha/*` answers 404. Everything in this section is John's own act, at Home Assistant, on his devices or at hera: the build ran none of its commands, and no session runs one for him.
+
+### What John does first
+
+Each is his own act, in this order.
+
+1. **The Home Assistant package**: steps 1 to 8 of `homeassistant/README.md`, on Home Assistant's host. They end with the script tried by hand, which needs no gateway.
+2. **The six by-hand tests** of the design's §16.2, from Home Assistant's own service calls, with no gateway. They show what the companion app does where Home Assistant does not document it, and so what the gateway may stand on:
+
+   | The test | What it settles in the gateway |
+   |---|---|
+   | Text input on the Watch for a Home Assistant notification | whether a reply typed on the Watch arrives as `reply_text`, which the intake's reply path requires (C7.3). No notification carries Reply before phase 2D, so nothing waits on it yet |
+   | A background button tapped while Home Assistant is unreachable: dropped, or delivered late | what a late tap meets. The gateway sets nothing by it: it takes a tap only while its nonce is unused and under 24 hours old and its item open and unchanged, and any other gets `Not sent` under the item's tag (C7.5) |
+   | Double Tap on a notification whose first button is a nondestructive Later and whose answers are destructive, and what an `authenticationRequired` button does on the Watch | the order of the buttons the gateway sends (C7.2): Later first on a risky or protected item and on one with no recommendation, so that a double tap only dismisses, and the recommended answer first on a routine item that has one. The gateway cannot see the unlock: it marks a risky or protected answer's button `destructive` and `authenticationRequired`, takes such an answer only on a nonce issued for a button so marked, and iOS is what asks |
+   | A custom-scheme `uri` opening the app from the Lock Screen, and what it does on the Watch | Open, and a plain tap on the notification: the link `agentinbox://item/<tag>`, or `agentinbox://stream` on the summary, which the gateway puts in every notification. Nothing comes back to the gateway from either |
+   | Local Push on a home SSID, and the relay's fallback after 10 s | what the day's count means. The gateway cannot tell which notification went by Local Push, so it counts every body that Home Assistant accepts against the relay's 500 a day, and narrows what it sends from 300 and from 450 (below, "When it fails") |
+   | Time-sensitive notifications breaking through his actual Focus modes, and active ones waiting behind them | the levels the gateway sends: `time-sensitive` for its own health notices, and `active`, then `passive`, for blocking items, so that his Focus modes stay his quiet hours (the design's §9.6). Nothing in the gateway is set by it |
+
+   The events of these tests also show the two ids that `gateway.toml` takes, John's `user_id` and the Watch's `sourceDeviceID` (the package's step 9). Where a test shows something other than the package and the contracts assume, other event fields than `sourceDeviceID` and `sourceDeviceName`, no `reply_text` on the Watch, or another log name for a failed notify, the package changes first (`homeassistant/README.md`, "Tests"), and the gateway follows in two places: `ha_watch_id` and C7.4's reading of a report.
+
+### The two weeks of figures
+
+The design's §16.2 ships notifications once those tests pass and John has two weeks of figures on the waits at idle prose questions (its §17, decision 4). The figures come from `gateway/bin/agent-inbox report`, which reads the store and writes nothing: its line `Waits at idle prose questions` gives how many ended, their median and their 90th percentile, and how many still wait, over the last 14 days, or over `--days N`, and `--json` prints the whole report as one line. The gate is John's to keep or to waive (the coordinator's ruling of 2026-11-13), and the build did not wait for it: the notifier is built whole, and stays off until he writes its configuration.
+
+### What John configures
+
+Five keys of `gateway.toml`, set together, the webhook's address in hera's login keychain, and the transport. Read the iPhone's id first: `agent-inbox devices` reads no `gateway.toml`, while a `gateway.toml` that holds some of the five keys and not all is refused, by the gateway and by every command that reads it.
+
+| Key | Where its value comes from |
+|---|---|
+| `ha_host` | Home Assistant's IPv4 address on the home LAN: the address from which hera sees its calls come. A call from any other address is refused, `ha_source` |
+| `ha_secret_sha256` | the `sha256` command of the package's step 9 (`homeassistant/README.md`), run on Home Assistant's host at a prompt that does not echo: 64 characters of lowercase hex. The secret itself never comes to hera |
+| `ha_user_id` | John's user id in Home Assistant, from his Home Assistant profile. It is the `user_id` in the context of the event that the package's step 9 shows for a tap of his, which is what the gateway compares: a tap by any other user is refused, `ha_user` |
+| `ha_watch_id` | the Watch's `sourceDeviceID`, from the by-hand tests and the package's step 9; or `""`, with which no answer is recorded as the Watch's |
+| `ha_iphone` | the iPhone's device id, twelve lowercase hexadecimal digits, as `gateway/bin/agent-inbox devices` prints it (above, "Pairing a device"); `agent-inbox pair` printed the same id, as `paired <device id>`. The notifier works only while that device is an active one of platform `ios` |
+
+**The webhook's address** is no key of `gateway.toml`, since the id in it is a bearer secret. It is a generic-password item of hera's login keychain, which John makes by typing the address himself:
+
+```sh
+security add-generic-password -s agent-inbox-ha-webhook -a agent-inbox -T /usr/bin/security -w
+```
+
+`-w` comes last and takes nothing, so that `security` asks for the address at a prompt and it enters no shell history: `https://<Home Assistant's host>:8123/api/webhook/<agent_inbox_webhook_id>`, the id as Home Assistant's `secrets.yaml` holds it (the package's step 2). `-T /usr/bin/security` puts that program on the item's access list, as the tag key's is, so that the gateway reads the item under launchd with no prompt: once, at its start, by `/usr/bin/security find-generic-password -s agent-inbox-ha-webhook -w`, and only while `gateway.toml` holds the five keys. The same command with `-U` changes it. The address is `http` or `https`, a host, an optional port and the path `/api/webhook/<id>`, the id 16 to 128 characters of letters, digits, `_` and `-`, and nothing else: no user, no query and no fragment. It is never written to a log or to the audit, and hera holds neither Home Assistant's secret nor any token of it.
+
+**The transport** is John's choice, made by the address's scheme and the two optional keys:
+
+| The choice | In `gateway.toml` | What the gateway does |
+|---|---|---|
+| `https`, pinned | `ha_webhook_pin = "<64 lowercase hex>"` | reads Home Assistant's certificate once the TLS handshake is done and before it writes the request, and goes on only when the SHA-256 of that certificate's SubjectPublicKeyInfo is the pin, so that the webhook's id never reaches a server whose key is not the pinned one. It checks nothing else of the certificate: no chain, no name and no date. This is the choice for a certificate that Home Assistant signed itself or that a private authority signed |
+| `https`, verified | neither key | verifies the certificate, for the address's host name, against the certificate authorities that Python's default context loads in the gateway's own environment under launchd, which are not the login keychain's. Whether that environment gives Python the authority that signed Home Assistant's certificate is John's to check before he relies on it; a private authority takes the pin |
+| `http` | `ha_webhook_http = true` | posts with no TLS, and only to an IPv4 address in 10/8, 172.16/12 or 192.168/16 |
+
+The pin is the SHA-256 of the key, formed as the app's pin of hera is, and this prints it, 64 characters of lowercase hex, for the certificate that answers at Home Assistant's address:
+
+```sh
+openssl s_client -connect <Home Assistant's host>:8123 </dev/null 2>/dev/null | openssl x509 -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
+```
+
+Run from hera it pins whatever answered there, so compare it with the same line's last four commands run on Home Assistant's host over its own certificate file (`openssl x509 -pubkey -noout -in <the certificate>`, then the rest). A certificate renewed on the same key keeps its pin; a new key takes a new pin and a restart, and until then every post is refused before the request is written.
+
+**The risk of `http`**, in so many words: the webhook's id is a bearer secret, and with `ha_webhook_http = true` it and every nonce cross the LAN in the clear, with the whole text of every notification. Whoever can read the traffic between hera and Home Assistant then reads each question John is asked, can post to the webhook, which puts a notification of their own making on his phone through the fixed script, and holds each button's nonce, which the gateway still takes only with Home Assistant's secret, from `ha_host`, for John's user. Choose it only where Home Assistant serves no TLS and the LAN between the two hosts is one John trusts as he trusts the hosts.
+
+An `http` address without `ha_webhook_http = true`, with a pin, or to any other host, a name among them, and an `https` address with `ha_webhook_http = true`, each stop the gateway's start.
+
+### Turning it on
+
+1. With the iPhone paired, the keychain item made and the keys written, restart the gateway, at hera's screen: `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`. It reads `gateway.toml` and the keychain item once, at its start. Check that the keychain asks nothing on hera's screen for the new item, as at the first start (above, "Setting up hera", step 5): a prompt is answered with Always Allow, and the gateway restarted again, since the read is given 30 s and no more.
+2. Check that it started: `gateway.log` shows `server.started`. A `gateway.toml` that is refused, and an address that cannot be read, is out of its form, or whose transport is refused, stop the whole gateway and not the notifier alone: `gateway.log` shows `server.failed`, `launchd.log` the sentence, which names the rule and the key and never the address, launchd tries again every 10 s, and the app finds hera unreachable meanwhile.
+3. The health snapshot's `notifier` then reads `"state": "ok"`, with `sent_today`, `limit` 500 and `mode` `normal`; the app's health view shows the snapshot. It reads `off` while the device that `ha_iphone` names is not an active one of platform `ios`: `/v1/ha/*` is then served, an answer is refused `ha_device` and a report is taken, and the notifier turns on by itself once that device is active.
+4. What was already in the stream never notifies, the open health notices among them: only an item that the store first holds in the stream after the notifier turned on. So the first card is the next blocking question's, 20 s after it arrives, the debounce, and later while John is at its session or has touched the app within the last 60 s, which is presence. A time-sensitive notice waits its 20 s too, and is never held back for presence.
+
+### When it fails
+
+Nothing about it is silent. The gateway raises four notices, all time-sensitive, which the app shows in the stream:
+
+| The notice | When, and how it ends |
+|---|---|
+| `Notifications down: Home Assistant unreachable since {time}` | a post has gone unaccepted through 120 s, the gateway trying again after 5, 10, 20 and 40 s and then every 60 s; or the package reported a failed notify within the last 10 minutes, which it does for every warning and error of the companion app's notify module, the inbox's or not. It is the one notice never sent to Home Assistant, which cannot carry word of its own failure. It clears by itself, `Running again {time}`, once neither holds: a post was accepted or nothing is left queued, and the 10 minutes have passed. The blocking items that fell due meanwhile arrive as one summary |
+| `Home Assistant's limit: {n} of 500 today` | the package reported that the relay's rate limit was met. One a UTC day; it stays until John reads it |
+| `Notification answer refused: {secret, host or user}` | a call to `/v1/ha/*` carried a wrong secret, came from another address than `ha_host`, or, with both right, named another user than `ha_user_id`: the one sign of a forged call. One notice for the episode, which ends after 24 hours without such a call; it stays until John reads it. Three calls to `/v1/ha/answer` refused for the secret or the host within 10 minutes trip the breaker, its cause `ha-refused`, and every write then waits for John's reset from the app |
+| `Gateway restarted with {n} unsent notifications` | a start found notifications still queued. The first notifications of blocking items among them arrive as one summary, and the rest are posted as they stand; it stays until John reads it |
+
+The app's freshness line says it too, in three segments, from the health snapshot's `notifier` (C10.2):
+
+- `Notifications down since {time}`, while `notifier.state` is `down`;
+- `Notifications limited to summaries: {n} of {limit} today`, from 300 bodies accepted in a UTC day: a burst then gets one notification of its own, and the rest join the summary;
+- `Notifications limited to health notices: {n} of {limit} today`, from 450: no blocking item gets a notification of its own, and one summary goes at most once an hour, while the time-sensitive notices go on.
+
+On the phone, a tap that hera refused or could not take ends in a passive line under the item's tag with no buttons: the gateway's own, as `Not sent`, `Not sent: the question changed` or `Not sent: answers paused on hera`, or the answer automation's `Not sent: hera did not answer` and `Not sent: hera refused the answer`, where hera gave no answer or refused before it could say a line itself.
+
+`gateway.log` names each failure by its event and never by any text, nonce or address: `ha.post_failed`, with the tag, what was posted and the cause, `timeout`, `connect`, `tls`, `pin`, `status` or `reply`; `ha.refused`, a call with a wrong secret, by its listener; `ha.report` and `ha.invalid_call`, a body the script refused, by the names of its fields; and `notifier.step_failed`, a fault of the gateway's own. A call that carried the right secret is in the audit instead, taken or refused, as `ha-answer` with its verdict, and so is each body that Home Assistant accepted or that was dropped unposted, as `ha-notify`.
+
+### Losing the iPhone
+
+Revoking the iPhone is the first step of "When a device is lost" (above), and it stops the notifier: every unused nonce is voided, the queue is dropped, nothing more is sent, and each tap of a card that the lost phone still shows is refused, `ha_device`. A new iPhone is brought in by these acts, in this order:
+
+1. pair it (above, "Pairing a device"), and read its id from `gateway/bin/agent-inbox devices`;
+2. in Home Assistant's `secrets.yaml`, name the new phone's notify action as `agent_inbox_notify_action`, and restart Home Assistant (the package's steps 2 and 7);
+3. put the new id in `gateway.toml` as `ha_iphone`, and the Watch's `sourceDeviceID` as `ha_watch_id` where that changed;
+4. restart the gateway.
+
+That start is a turning on, as the first was: nothing that was already in the stream notifies, the nonces issued before stay void, and the cards that went to the lost phone are ended in the store with nothing sent for them.
+
+### Turning it off
+
+Remove every `ha_` key from `gateway.toml`, the two optional ones with the five, since some without the others are refused, and restart the gateway. Nothing is then composed, queued or posted, and `/v1/ha/*` answers 404. That start clears an open `Notifications down` notice, settles an open limit or refusal episode, each notice left for John to read, and drops what the queue holds. It sends nothing to the phone, a clear included: the cards on it stay as they are, and a tap of an answer on one ends in the automation's `Not sent: hera refused the answer`. The keychain item may stay, since nothing reads it without the keys. The store stays at the version this build gave it (below, "Rolling back").
 
 ## Rolling back
 
@@ -233,6 +344,8 @@ Rolling back is stopping the gateway (§12.11), so that it stays stopped. `launc
 Each leaves the state directory as it is: the store, the paired devices, the approved router copy and the TLS identity, so that a gateway resumed serves the same devices through the same copy; meanwhile the devices find hera unreachable. To resume, the reverse: `launchctl enable gui/$(id -u)/org.newartisans.agent-inbox`, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.newartisans.agent-inbox.plist`, with the plist copied back first if it was removed (step 5 above), then `gateway/bin/agent-inbox enable` once the gateway has started.
 
 Discord goes on as before throughout. R1 and R2 change Discord's own paths too, so they roll back by their own reverts, with John's word before the reload. R6 and R8 revert together, the same way: until John approves a commit without them the gateway goes on running the copy he approved, and from then on it serves `Needs the pane for now` on every Reply, Chat from a card and one-time answer (C8.9).
+
+**The store's step to version 7 is one-way.** The first command of this build that opens a store of version 6, `serve` among them, adds the notifier's four tables to it, `ha_nonces`, `notifications`, `ha_queue` and `ha_arrivals`, whether or not `gateway.toml` holds the notifier's keys, and keeps every row it had. Nothing takes it back: a gateway of an earlier build refuses the store, `the store has schema version 7; this gateway reads version 6`, and removing the `ha_` keys does not change its version. So rolling back is stopping this gateway, as above, and never running an earlier build on its state directory. Whoever means to return to an earlier build copies `inbox.sqlite3` aside before this build first opens it, with the gateway stopped, and with `inbox.sqlite3-wal` and `inbox.sqlite3-shm` where they stand beside it; what the gateway then does is not in that copy.
 
 ## Serving
 
@@ -251,7 +364,7 @@ It then drops the devices and rekeys still pending 10 minutes after their reques
 
 Each of the two listeners is bound on its own. One whose address hera does not hold at the start, WireGuard's while its tunnel is down at login, is logged as `server.listener_failed`, with the listener's name, `wg`, and the error, and tried again every 30 s, each try logged, until it binds and logs `server.listening`; the other serves meanwhile, so that the phone still reaches hera at home. A start at which neither address can be bound fails at once, before it settles anything, with `server.failed`, and launchd starts it again 10 s later. Once both are up, `gateway.log` shows `server.listening` for `lan` and for `wg`, and `lsof -nP -iTCP:7443 -sTCP:LISTEN` lists the two addresses.
 
-While it serves, the engine ticks every 5 s; agent-deck is read every 10 s for hera's sessions, every 60 s for each remote's and every 30 s for the conductors; agent-mail is read every 60 s for the topics (`agent-mail channels`) and every 5 minutes for hera's mail pause (`agent-mail doctor`), those two command lines and no other, a read that fails leaving each as its last good read had it while health's `sources.channels` or `sources.mail_doctor` says `unreadable`; each hold is applied at its due time; the refresh results are read, and the pending devices dropped, every minute; and the log is compacted and the store pruned every hour. SIGTERM, which `launchctl bootout` sends, stops it, and so does Ctrl-C at a terminal: it stops listening first and ends the open event streams, within 2 s; gives a request still at work 5 s, then cancels it and gives it 5 s more to end; then gives its loops 35 s: a discussion submit, whose R2 is given 25 s, ends within them, and so does a call to R1 or to agent-deck that finishes within them, though each is given 90 s; one still at work then is cut off, to be settled at the next start. From the stop on, no hold is begun: one that falls due, a hold of 0 among them, stays held, and the next start drops it, `Not sent: gateway restarted`. These bounds come to 47 s, within the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills the gateway. A gateway that cannot start, or stops on a fault, writes `server.failed` to `gateway.log`, by the fault's class alone, and then one line to stderr, which under launchd is `launchd.log`, saying what the fault was; and launchd starts it again. A fault that leaves no log to write, as a state directory that cannot be made, is that line alone, and so is a second `serve`'s refusal (above).
+While it serves, the engine ticks every 5 s; agent-deck is read every 10 s for hera's sessions, every 60 s for each remote's and every 30 s for the conductors; agent-mail is read every 60 s for the topics (`agent-mail channels`) and every 5 minutes for hera's mail pause (`agent-mail doctor`), those two command lines and no other, a read that fails leaving each as its last good read had it while health's `sources.channels` or `sources.mail_doctor` says `unreadable`; each hold is applied at its due time; the refresh results are read, and the pending devices dropped, every minute; where `gateway.toml` holds the notifier's keys, the notifier steps every second and at each change the gateway announces, and the answer intake looks every 5 s for an answer or a reply accepted from a notification whose hand-over failed or never began, and settles it from its owner's record, `Not sent` where nothing was typed and `Uncertain` where that cannot be known (above, "Notifications through Home Assistant"); and the log is compacted and the store pruned every hour. SIGTERM, which `launchctl bootout` sends, stops it, and so does Ctrl-C at a terminal: it stops listening first and ends the open event streams, within 2 s; gives a request still at work 5 s, then cancels it and gives it 5 s more to end; then gives its loops 35 s: a discussion submit, whose R2 is given 25 s, ends within them, and so does a call to R1 or to agent-deck that finishes within them, though each is given 90 s; one still at work then is cut off, to be settled at the next start. The tasks that carry the answers accepted from notifications are given the same 35 s beside the loops, and one cut off is logged as `server.cut_off` with its answer's id and settled at the next start too. From the stop on, no hold is begun: one that falls due, a hold of 0 among them, stays held, and the next start drops it, `Not sent: gateway restarted`. These bounds come to 47 s, within the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills the gateway. A gateway that cannot start, or stops on a fault, writes `server.failed` to `gateway.log`, by the fault's class alone, and then one line to stderr, which under launchd is `launchd.log`, saying what the fault was; and launchd starts it again. A fault that leaves no log to write, as a state directory that cannot be made, is that line alone, and so is a second `serve`'s refusal (above).
 
 ## The development gateway
 
@@ -350,3 +463,52 @@ Five things stand for John to decide or confirm:
 - **`agent_mail` in production** names the agent-mail command that the LaunchAgent can find: the default, `agent-mail`, is looked up on the `PATH` the plist gives the agent, as `agent-deck` is, and a command that is not on it is named in `gateway.toml` by its full path. While none is found the Fleet shows no topics and no mail pause, and health says `unreadable` for `sources.channels` and `sources.mail_doctor`.
 
 `approve-router` approves the conductor's HEAD unless it is given a commit. A copy without R1 and R2 serves the fixture menu's card, but an answer to it cannot be recorded, nor a chat message saved, until a commit that carries them is approved; the steward's question is answered through the stand-in by the conductor route, and needs only an approved copy.
+
+### The fake Home Assistant
+
+The fleet carries a Home Assistant of its own (the contracts' C4.6), so that the notifier, the answer intake and every line the phone would show run on the development gateway with nothing of John's Home Assistant, his devices or the keychain. It is two commands, each refused by a production configuration, exit 1 with the reason on stderr, as every `dev-fleet` command is:
+
+- `gateway/bin/agent-inbox --env dev dev-fleet ha`, in a terminal of its own until Ctrl-C, serves the fake's webhook at `http://127.0.0.1:7445/api/webhook/<id>`. It reads each body by the package's own rules, the script's template of `homeassistant/packages/agent_inbox.yaml` rendered with jinja2 and PyYAML (above, "Set up and test"), so that a body the fake takes is one the script takes. It answers 200 whatever the result, as Home Assistant's webhook does, and for a body the script would refuse it shows nothing and posts the script's `invalid_call` report to the gateway.
+- `gateway/bin/agent-inbox --env dev dev-fleet tap` taps a button on the fake's phone: it posts to the development gateway's `/v1/ha/answer`, on its LAN listener, what the package's answer automation would post. It reads the fake's record and needs no running `dev-fleet ha`.
+
+**Its two files** are in the state directory, each mode 0600, made at `dev-fleet ha`'s first start and kept from then on, through a `dev-fleet reset` too:
+
+- `ha-secret`, the header secret that its taps and reports carry. The gateway never reads it: it holds the hash alone, as production does.
+- `ha-webhook-url`, the fake's webhook address with a random id, which the development gateway reads at its own start, where production reads the keychain.
+
+What the fake took and what was tapped is its record, `fleet/ha/calls.jsonl` under the state directory, one line for each call, tap and report. The phone is read from it: the notification that stands under a tag is the newest one the script took, until a clear for the tag or a tap of one of its buttons other than Open. The record holds nonces, as Home Assistant itself does, and `dev-fleet reset` removes it.
+
+**The six lines.** At each start `dev-fleet ha` prints what `gateway.toml` takes for it:
+
+```toml
+ha_host = "127.0.0.1"
+ha_secret_sha256 = "<the SHA-256 of ha-secret, 64 lowercase hex>"
+ha_user_id = "devuser"
+ha_watch_id = "dev-watch"
+ha_webhook_http = true
+ha_iphone = "<the paired iPhone's device id>"
+```
+
+Run it once before the gateway is started with them, since it makes `ha-webhook-url`, without which a gateway that has them does not start. Then put the six into `~/.local/share/agent-inbox-dev/gateway.toml`, the last with the id that `gateway/bin/agent-inbox --env dev devices` prints for the paired Simulator, which stands for the iPhone in development; as printed, that line is a placeholder, and `gateway.toml` is refused with it. Then start the development gateway again (step 4). The first card needs a question that arrives after that start, since what was already in the stream never notifies: `dev-fleet menu dev-menu` or `dev-fleet menu dev-permission` (step 7), then the loop's next scan. An answer from a card goes through the approved copy's R1 as the app's does, so the copy is one that carries R1 (step 2).
+
+**How a tap is made.** With no arguments, `dev-fleet tap` lists the notifications that stand, one line of JSON each: the tag, the level, the title, the body, and each button by the word a tap takes. `dev-fleet tap <tag> <button>` taps one, `<button>` an option's key, `read`, `later` or `open`, and `reply`, with `--text <text>`, or `done` for the day a notification carries them. `later` is dropped, as the automation drops it, and `open` prints its link: neither posts. Any other is posted with the secret from `ha-secret`, as the user `devuser` on the device `dev-iphone`, and the command prints the status, the response and `fallback`, the line that the answer automation would then send of itself, `Not sent: hera did not answer` or `Not sent: hera refused the answer`, which stands under the tag from then on. It exits 0 for a 202, for `later`, for `open` and for a listing, and 1 otherwise, the refusals it was run to show among them.
+
+A blocking card goes 20 s after its question arrives, and waits while the app is in front and was touched within the last 60 s, which is presence: put the Simulator's app in the background, or leave it untouched for a minute.
+
+| Flag | What it is for |
+|---|---|
+| `--unlocked` | the phone is unlocked. A button that asks for the unlock, as a risky or protected answer's does, is not run without it: `needs unlock` on stderr, nothing posted, exit 1. The tap without it and the tap with it are the two steps of a risky answer |
+| `--stale` | taps the button in the newest recorded body under the tag that carried it, though a replacement, a clear or an earlier tap has since removed it: a late tap, a replay, `nonce_used`, or a voided nonce, `nonce_invalid` |
+| `--watch` | taps on the Watch, `dev-watch`, so that the answer is recorded as the Watch's |
+| `--action <identifier>` | posts that identifier as it stands, forged or malformed, whatever stands under the tag: `ha_action`, or `unknown_tag` |
+| `--user <id>`, `--no-user` | another user's id, or none, as an event that no user's device fired carries: `ha_user` |
+| `--secret <text>` | another header secret than the fake's: `ha_secret`. Three within 10 minutes trip the breaker, which John then resets from the app |
+| `--report <kind>`, with `--detail <text>` | taps nothing and takes no tag: it posts the package's failure report to `/v1/ha/report`. `rate_limited` with a detail that holds `rate limit` shows the limit's notice; `notify_failed`, or `rate_limited` with any other detail, shows `Notifications down` for 10 minutes; `invalid_call` raises no notice. It prints the status, and exits 0 for a 200 |
+
+**Home Assistant unreachable** is `dev-fleet ha` stopped: the gateway's posts then fail, after 120 s of them the app shows `Notifications down`, and when `dev-fleet ha` runs again the blocking questions asked meanwhile arrive as one summary. A wrong source host is shown by a `gateway.toml` whose `ha_host` is another address than `127.0.0.1`, and a restart: every tap is then `ha_source`.
+
+**What the running fleet cannot show** runs in the gateway's tests alone (`tests/test_e2e_ha.py`, `tests/test_ha_intake.py`, `tests/test_policy.py` and `tests/test_compose.py`):
+
+- Reply and Done for now. No notification of this phase carries either: a chat notifies only once it is blocking, which nothing sets on a chat before the director's R7, and no card carries Reply. The intake's `reply` and `done` paths run through the fake's own validation, record and tap in the tests, from a stored chat whose blocking mark the test sets.
+- `nonce_expired`, which takes a clock a day on.
+- A changed item, a burst past five, a blocking Positron item and an item that does not fit. `dev-fleet menu` opens questions on `dev-menu` and `dev-permission` alone, each with its fixed words, and `dev-positron` asks nothing.

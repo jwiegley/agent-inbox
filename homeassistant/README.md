@@ -210,19 +210,22 @@ The failure report's names. `agent_inbox_notify_failures` listens for the script
 
 ### 9. What hera then needs
 
-The gateway's own setup takes these four things, and its slice 2 setup says where each goes. The secret itself is not one of them: hera keeps only its hash, so that reading hera's files replays nothing (C7.3; design §13.12).
+The gateway's own setup takes five keys of its `gateway.toml` and one item of hera's login keychain (C7.6), and the gateway's README, "Notifications through Home Assistant", says how each is written and how the notifier is then turned on. The five keys are set together: with none of them the notifier is off, and with some and not all the gateway refuses to start. The secret itself is not among them: hera keeps only its hash, so that reading hera's files replays nothing (C7.3; design §13.12).
 
-1. **The webhook's address**: `https://<Home Assistant's LAN host>:8123/api/webhook/<agent_inbox_webhook_id>`, or `http://` on the LAN when Home Assistant serves no TLS. It goes into hera's login keychain, and it is a secret, since it carries the id. The gateway reads it once at start through `/usr/bin/security find-generic-password -w`, so the item is stored with `/usr/bin/security` on its access list, as the tag key is (design §18; gateway plan, setup).
-2. **The secret's SHA-256**, as 64 hexadecimal digits, like every digest the contracts store (C6.5, C7.5). Make it on Home Assistant's host, at a prompt that does not echo, and carry only the hash to hera:
+1. **`ha_host`**: Home Assistant's IPv4 address on the home LAN, the address from which hera sees this package's calls come. The gateway takes an answer and a report from that address alone (design §12.7, check H2).
+2. **`ha_secret_sha256`**: the SHA-256 of `agent_inbox_secret`, as 64 lowercase hexadecimal digits, like every digest the contracts store (C6.5, C7.5). Make it on Home Assistant's host, at a prompt that does not echo, and carry only the hash to hera:
 
    ```sh
    python3 -c 'import getpass, hashlib; print(hashlib.sha256(getpass.getpass("agent_inbox_secret: ").encode()).hexdigest())'
    ```
 
-3. **John's Home Assistant user id**, the `user_id` of an event's context. The gateway refuses every other user (design §12.7, check H3).
-4. **The Watch's device id**, the `sourceDeviceID` of an action tapped on the Watch. The gateway records `watch` for that id and `iphone` for any other (CC-35).
+3. **`ha_user_id`**: John's Home Assistant user id, the `user_id` of an event's context. The gateway refuses every other user (design §12.7, check H3).
+4. **`ha_watch_id`**: the Watch's device id, the `sourceDeviceID` of an action tapped on the Watch, or the empty string where no Watch is told apart. The gateway records `watch` for that id and `iphone` for any other (CC-35).
+5. **`ha_iphone`**: the id that John's iPhone has in the gateway's roster, which `agent-inbox devices` prints at hera. It is hera's own and nothing of Home Assistant's: the notifier works only while that device is an active one, and the answers given from a notification spend its rate (C7.7).
 
-Developer tools > Events shows both ids. Listen to `mobile_app_notification_action`, send this notification from Developer tools > Actions (with the iPhone's name in place of `<iphone>`), and tap its button, once on the iPhone and once on the Watch:
+**The keychain item** holds the webhook's address: `https://<Home Assistant's LAN host>:8123/api/webhook/<agent_inbox_webhook_id>`, or `http://` on the LAN when Home Assistant serves no TLS. It is a secret, since it carries the id, so it is no key of `gateway.toml`: it is the generic-password item of hera's login keychain whose service is `agent-inbox-ha-webhook`, which the gateway reads once at its start through `/usr/bin/security find-generic-password -s agent-inbox-ha-webhook -w`, and which is therefore stored with `/usr/bin/security` on its access list, as the tag key is (C7.6; design §18). How the call travels is chosen there too, by two optional keys: `ha_webhook_pin`, the pin of this host's certificate for `https`, and `ha_webhook_http = true`, which plain `http` takes, with the risk that the gateway's README states.
+
+Developer tools > Events shows the user id and the Watch's id. Listen to `mobile_app_notification_action`, send this notification from Developer tools > Actions (with the iPhone's name in place of `<iphone>`), and tap its button, once on the iPhone and once on the Watch:
 
 ```yaml
 action: notify.mobile_app_<iphone>
@@ -245,3 +248,5 @@ cd /Users/johnw/src/sys/agent-inbox && /etc/profiles/per-user/johnw/bin/python3 
 They need only Python and PyYAML. They hold the patterns to C7.2's field table and C7.5's vectors, and they check the package's structure: the webhook is local-only and POST-only, the answer automation's fields and its two fallback lines, no stored traces and queued runs where nonces pass, the secrets match `secrets.example.yaml`, and no address or `verify_ssl: false` sits in the package. They also pin how values travel: each answer field rendered with `to_json` and read back with `from_json`, the report's tag the same way, and each notify call's data as one mapping template.
 
 When jinja2 can be imported, four more tests run the package's templates in jinja2, with a stand-in for Home Assistant's reading of rendered values, and check that `42`, `1.50`, `True`, `None`, `-0`, ` 42 ` and a tag of sixteen digits arrive as the strings they were. Without jinja2 they are skipped. Step 8 runs the templates in Home Assistant itself.
+
+**The package is unchanged in phase 2C** (H-1), the phase that builds the gateway's notifier and its answer intake, and the by-hand tests of design §16.2 are John's own, which no build runs. If they show other event fields than `sourceDeviceID` and `sourceDeviceName`, no `reply_text` for text typed on the Watch, or another log name for a failed notify, two things of the package are what change, the answer automation, `agent_inbox_answer`, and the notify-failures automation, `agent_inbox_notify_failures`, with the vectors of `homeassistant/tests/test_ha_package.py`. Two places of the gateway then follow: `ha_watch_id`, by which it tells the Watch's answers apart, and C7.4's reading of a report, which takes `rate_limited` for the relay's limit only when its detail names the rate limit. The gateway's own tests render this package's templates as well, for its development fleet's fake Home Assistant (the gateway's README, "The fake Home Assistant"), so a change here is run against them too.
