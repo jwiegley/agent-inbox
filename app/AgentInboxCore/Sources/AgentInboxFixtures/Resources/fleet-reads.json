@@ -36,6 +36,13 @@
       "last_response": {"text": "Asked nix-4 on +nix-config; waiting for the answer.\n\nares-1 and nix-1 hold their rollouts until it comes.",
                         "format": "markdown", "at": "2026-11-07T22:11:00.000Z", "truncated": false}
     },
+    "e0000001-1794100000": {
+      "said": null,
+      "said_at": null,
+      "doing": "agent: read the menu",
+      "last_response": null,
+      "as_of": null
+    },
     "e0000002-1794100000": {
       "said": "The login failed twice.",
       "said_at": "2026-11-07T22:17:00.000Z",

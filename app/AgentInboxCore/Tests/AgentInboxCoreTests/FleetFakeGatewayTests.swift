@@ -123,6 +123,10 @@ import AgentInboxFixtures
         #expect(try await words.call(.session(id: idle)).doing == "watcher armed")
         // A session at work that hera has not read yet: its doing line, which is its row's, and nothing said (G-M5).
         #expect(lines[1] == SessionRead(id: working, said: nil, saidAt: nil, doing: "agent: review the migration", asOf: nil))
+        // And the first row of that fleet, which a UI test reads on its first screen (R4 of the fix wave's residual round).
+        let needs = "e0000001-1794100000"
+        #expect(try await words.call(.sessions(ids: [needs])).sessions
+            == [SessionRead(id: needs, said: nil, saidAt: nil, doing: "agent: read the menu", asOf: nil)])
     }
 
     /// M9 and M42 of the whole-branch review: the fleet of every word serves what no other fixture did, each as hera

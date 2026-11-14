@@ -94,6 +94,18 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(element(Self.clio).label.hasSuffix("as of 12:13"))
     }
 
+    /// G4 of the fix wave's re-review, ruled as R4: a row draws and speaks what its session is doing, its own work, as
+    /// `doing: {line}` after its word, its reason and its age (§15). In the fleet of every word the first row, Needs
+    /// you's, has an agent at work behind its open menu, and hera has not read what it said: its row is on the first
+    /// screen, whose rows fixture mode asks for once (Conventions).
+    func testARowReadsWhatItsSessionIsDoing() {
+        launch("fleet-words")
+        let row = element("fleet-session-e0000001-1794100000")
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        let spoken = NSPredicate(format: "label == %@", "Needs you, w-needs, on hera, menu open, not yet in the inbox, 2 minutes ago. doing: agent: read the menu")
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: spoken, evaluatedWith: row)], timeout: 60), .completed, row.label)
+    }
+
     /// The ruling on F12: a session whose only background work is a watcher, a monitor or a shell shows what it said on
     /// its row, and its detail keeps both, the watcher under Doing and its last response.
     func testASessionAtItsWatcherShowsWhatItSaidAndItsDetailKeepsBoth() {
