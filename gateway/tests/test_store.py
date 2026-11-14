@@ -1015,6 +1015,51 @@ def test_set_notified_refuses_a_new_row_without_a_result_and_a_field_that_is_no_
         "tag": "52594a91128aeb51", "item_id": None, "level": "passive", "buttons": "[]", "first_at": 30.0,
         "last_at": None, "count": 0, "result": "summarized", "cleared_at": None, "display_digest": None}
 
+# The coordinator's ruling on Task 2 (the notifier's ledger, "Rulings on Tasks 1 to 12"): a row's item is the row's own.
+def two_notified(store, key):
+    """Two polls stored, the first with its `notifications` row, `sent`: both as stored."""
+    with txn(store):
+        first = put_item(store, {**blank_item("qna:2b3b5c56de32", "poll", "menu"), "since": ts(1.0)}, 1.0, key)
+        other = put_item(store, {**blank_item("qna:aaaaaaaaaaaa", "poll", "menu"), "since": ts(1.0)}, 1.0, key)
+        set_notified(store, first["tag"], first["id"], 30.0, key, result="sent", count=1, last_at=30.0)
+    return first, other
+
+def test_set_notified_with_a_tag_alone_writes_the_rows_own_item(store):
+    key = bytes(range(32))
+    first, other = two_notified(store, key)
+    with txn(store):
+        set_notified(store, first["tag"], None, 31.0, key, result="replaced", count=2, last_at=31.0)
+    served = get_item(store, first["id"])["notified"]
+    assert (served["result"], served["count"], served["last_at"]) == ("replaced", 2, ts(31.0))   # none left stale
+    assert notification(store, first["tag"])["item_id"] == first["id"]
+
+def test_set_notified_refuses_an_item_that_is_not_the_rows(store):
+    key = bytes(range(32))
+    first, other = two_notified(store, key)
+    with pytest.raises(ValueError, match="a tag is its item's for good"), txn(store):
+        set_notified(store, first["tag"], other["id"], 31.0, key, result="cleared", cleared_at=31.0)
+    assert notification(store, first["tag"])["result"] == "sent"
+    assert get_item(store, other["id"])["notified"] is None and get_item(store, first["id"])["notified"]["result"] == "sent"
+    with txn(store):                                                                     # the summary's row names none
+        set_notified(store, "52594a91128aeb51", None, 31.0, key, result="sent", count=1, last_at=31.0)
+    with pytest.raises(ValueError, match="a tag is its item's for good"), txn(store):
+        set_notified(store, "52594a91128aeb51", other["id"], 32.0, key, result="cleared", cleared_at=32.0)
+    assert get_item(store, other["id"])["notified"] is None
+
+def test_set_notified_refuses_an_item_whose_tag_is_another(store):
+    key = bytes(range(32))
+    first, other = two_notified(store, key)
+    with pytest.raises(ValueError, match="no tag of the item"), txn(store):               # a new row, the wrong tag
+        set_notified(store, "0123456789abcdef", other["id"], 31.0, key, result="sent", count=1, last_at=31.0)
+    assert notification(store, "0123456789abcdef") is None and get_item(store, other["id"])["notified"] is None
+    with txn(store):                                                # a row left under a tag that is not its item's
+        store.execute("INSERT INTO notifications (tag, item_id, buttons, count, result) VALUES "
+                      "('0123456789abcdef', ?, '[]', 1, 'sent')", (other["id"],))
+    with pytest.raises(ValueError, match="no tag of the item"), txn(store):
+        set_notified(store, "0123456789abcdef", other["id"], 32.0, key, result="cleared", cleared_at=32.0)
+    assert get_item(store, other["id"])["notified"] is None
+    assert notification(store, "0123456789abcdef")["result"] == "sent"
+
 def test_prune_drops_a_nonce_thirty_days_after_it_expires(store):
     with txn(store):
         store.execute("INSERT INTO ha_nonces VALUES ('a', 'qna:2b3b5c56de32', 't', '1', 'answer', 0, 0, 'd', 0, 86400, "

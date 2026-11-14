@@ -830,16 +830,27 @@ def set_notified(db: sqlite3.Connection, tag: str, item_id: str | None, now: flo
     times as Unix seconds and `buttons` a list; a column not named keeps what the row has, and in a new row is null,
     but `buttons`, `[]`, and `count`, 0. A row has a `result`, so a new row made without one is a ValueError, as is
     a field that is no such column. A new row takes `item_id`, None for the summary's, and a row keeps the one it was
-    made with, since a tag is its item's for good (C7.1).
+    made with, since a tag is its item's for good (C7.1): for a row that stands, `item_id` is that item's or None,
+    and any other is a ValueError. So is an `item_id`, the row's own or a new row's, that names an item the store
+    holds under another tag. Nothing is written by a call that is refused.
 
-    When `item_id` names an item the store holds, that item is written (`put_item`, at `now`, its tag by `tag_key`)
+    When the row's item is one the store holds, that item is written (`put_item`, at `now`, its tag by `tag_key`)
     with `notified` the row's seven fields, the times as C0.3's timestamps: so each change to the seven is a change
-    to the item, one `rev` and one event, and a change to `display_digest` alone is none."""
+    to the item, one `rev` and one event, and a change to `display_digest` alone is none. It is the row's own item
+    that is written, whatever the caller gave: a caller that gives the tag alone leaves no item's `notified` stale
+    (the coordinator's ruling on the notifier's Task 2)."""
     unknown = sorted(fields.keys() - {*NOTIFIED_FIELDS, "display_digest"})
     if unknown:
         raise ValueError(f"no column of a notification's row: {', '.join(unknown)}")
     with txn(db):
         row = notification(db, tag)
+        if row is not None:
+            if item_id is not None and item_id != row["item_id"]:
+                raise ValueError("a tag is its item's for good: the row of this tag is another item's, or no item's")
+            item_id = row["item_id"]
+        item = None if item_id is None else get_item(db, item_id)
+        if item is not None and item["tag"] != tag:
+            raise ValueError("no tag of the item it is given for")
         kept = {"item_id": item_id, "level": None, "buttons": "[]", "first_at": None, "last_at": None, "count": 0,
                 "result": None, "cleared_at": None, "display_digest": None} if row is None else dict(row)
         values = {**kept, **fields, "tag": tag}
@@ -850,7 +861,6 @@ def set_notified(db: sqlite3.Connection, tag: str, item_id: str | None, now: flo
         db.execute("INSERT OR REPLACE INTO notifications (tag, item_id, level, buttons, first_at, last_at, count, "
                    "result, cleared_at, display_digest) VALUES (:tag, :item_id, :level, :buttons, :first_at, :last_at, "
                    ":count, :result, :cleared_at, :display_digest)", values)
-        item = None if item_id is None else get_item(db, item_id)
         if item is not None:
             notified = {name: values[name] for name in NOTIFIED_FIELDS}
             notified["buttons"] = json.loads(values["buttons"])
