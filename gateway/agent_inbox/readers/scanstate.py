@@ -151,6 +151,14 @@ def location_clean(p: PassResult, where: str) -> bool:
         failed == where or failed.startswith(where + "/") for failed in p.failed_locations)
 
 
+def location_read(p: PassResult, where: str) -> bool:
+    """Whether the pass monitored the session at `where` and read it cleanly: `where` is among the locations the pass
+    names a session for (`session_ids`), and `location_clean`. For a reader that takes the pass's silence about a
+    location as evidence that nothing was there to page, as the decision-89 signal does (C8.11): a pass that never
+    looked at the location says nothing of it, though it recorded no error there."""
+    return where in p.session_ids and location_clean(p, where)
+
+
 def _objects(raw: dict, name: str, *, required: bool = True) -> list[dict]:
     """The list of JSON objects that `raw` holds under `name`; a ValueError where it holds anything else, or nothing and
     `required`. The scanner starts a pass with every list but `steward_alerts` and `held_keys`, which it reads with

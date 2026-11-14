@@ -5,7 +5,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfoNotFoundError
 import pytest
 from agent_inbox.readers.scanstate import (dedupe_key, parse_pass, parse_view, host_clean, host_of, location_clean,
-                                           names_a_session, Receipt, StateReader, StateView)
+                                           location_read, names_a_session, Receipt, StateReader, StateView)
 
 TZ = "America/Los_Angeles"
 RAW = json.loads((Path(__file__).parent / "fixtures/state_pass.json").read_text())
@@ -172,6 +172,14 @@ def test_a_location_is_clean_unless_it_or_something_under_it_failed():
     assert location_clean(p, "local/ares") and location_clean(p, "local/ares-pipeline-2")  # names that only start alike
     assert not location_clean(p, "clio/ares") and location_clean(p, "clio/other")
     assert host_clean(p, "clio") and host_clean(p, "hera") and location_clean(p, "andoria-08/glm-5.2")
+
+def test_a_location_is_read_only_when_the_pass_monitored_it_and_read_it_cleanly():
+    p = parse_pass(with_pass(), TZ)                        # the fixture pass, which names three sessions
+    assert sorted(p.session_ids) == ["andoria-08/glm-5.2", "local/ares-pipeline", "local/conductor-nix-steward"]
+    assert location_read(p, "local/conductor-nix-steward") and location_read(p, "local/ares-pipeline")
+    assert location_clean(p, "local/conductor-ares-steward") and not location_read(p, "local/conductor-ares-steward")
+    failed = parse_pass(with_pass(errors=[error("local/conductor-nix-steward/direct-capture", "x")]), TZ)
+    assert "local/conductor-nix-steward" in failed.session_ids and not location_read(failed, "local/conductor-nix-steward")
 
 def test_hera_failing_leaves_none_of_its_locations_clean():
     p = parse_pass(with_pass(**{**NO_PAGES, "errors": [error("local_scan", "boom")]}), TZ)

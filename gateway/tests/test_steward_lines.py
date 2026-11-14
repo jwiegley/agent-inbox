@@ -2,8 +2,9 @@
 """The decision-89 signal (phase 2D, Task 5; contracts C8.11's "The decision-89 signal"; G-21): for each steward that
 has read S1, each line that the gateway first read in an open, fresh record is a row of `steward_lines` that holds no
 text; a page of the line adds its dedupe key, at most 8; a line with no page 600 s after its first read, once a pass
-begun since has read the steward's location cleanly, is missed, and stays so; and `agent-inbox report`, and nothing
-else, gives the counts."""
+begun since has read the steward's location cleanly, its record still read open, is missed, and stays so; a line whose
+record closes before it is paged or judged is counted no more; and `agent-inbox report`, and nothing else, gives the
+counts."""
 import hashlib
 import json
 import logging
@@ -42,19 +43,22 @@ def scene(tmp_path, *, version=2, age_s=0, state="open"):
     ctx.reader, ctx.passed = StewardReader(tmp_path), set()
     return ctx
 
-def a_pass(now, pages=(), *, pass_started=None, clean=True, where=WHERE, kind="question"):
+def a_pass(now, pages=(), *, pass_started=None, clean=True, where=WHERE, kind="question", monitored=True):
     """The scanner's state holding a pass begun at `pass_started`, `now - 30` unless given, that holds `pages`, each
-    `(detail, key)`, of `kind` at `where`. With `clean` false the pass has an error at the steward's own location."""
+    `(detail, key)`, of `kind` at `where`. With `clean` false the pass has an error at the steward's own location; with
+    `monitored` false it did not monitor that location at all, its `session_ids` naming another."""
     started = now - 30 if pass_started is None else pass_started
     made = tuple(Page(key, "page:" + key[:32], where, "hera", kind, detail, NIX, None, None) for detail, key in pages)
     p = PassResult(started, started + 20, made, frozenset(), frozenset() if clean else frozenset({WHERE}),
-                   frozenset(), {WHERE: NIX})
+                   frozenset(), {WHERE if monitored else WHERE + "-2": NIX})
     return StateView(1, p, {}, {})
 
-def tick(ctx, now, pages=(), **how):
-    """`observe` over a snapshot at `now`: the steward's files as they stand, and the pass of `a_pass`."""
-    observe(ctx.db, FakeSources(now=now, stewards=ctx.reader.scan(), state=a_pass(now, pages, **how)).snapshot_now(),
-            ctx.passed)
+def tick(ctx, now, pages=(), *, stewards=None, **how):
+    """`observe` over a snapshot at `now`: the steward's files as they stand, or `stewards`, and the pass of `a_pass`."""
+    read = ctx.reader.scan() if stewards is None else stewards
+    observe(ctx.db, FakeSources(now=now, stewards=read, state=a_pass(now, pages, **how)).snapshot_now(), ctx.passed)
+
+NONE = {"stewards": 0, "lines": 0, "missed": 0, "paged_twice": 0, "undecided": 0}
 
 def rows(ctx):
     return ctx.db.execute("SELECT * FROM steward_lines ORDER BY first_read").fetchall()
@@ -106,10 +110,54 @@ def test_a_file_120_s_old_still_counts(tmp_path):
     ctx = scene(tmp_path, age_s=120); tick(ctx, T0)
     assert report(ctx.db, 0)["lines"] == 1
 
-def test_a_line_with_a_row_keeps_it_when_its_record_closes_or_ages(tmp_path):
+def test_a_line_with_a_row_keeps_it_when_its_file_ages(tmp_path):
     ctx = scene(tmp_path); tick(ctx, T0)
-    record_file(ctx.steward, {**EXAMPLE, **CLOSED}, now=T0 + 60); tick(ctx, T0 + 60); tick(ctx, T0 + 300)
+    tick(ctx, T0 + 300)                                                      # its file 300 s old by now, its record open
     assert [(r["first_read"], r["missed"]) for r in rows(ctx)] == [(T0, 0)] and ctx.passed == set()
+
+def test_a_line_answered_before_it_was_paged_or_judged_is_counted_no_more(tmp_path):
+    ctx = scene(tmp_path); tick(ctx, T0)
+    assert report(ctx.db, 0)["undecided"] == 1
+    record_file(ctx.steward, {**EXAMPLE, **CLOSED}, now=T0 + 20)             # John answered it in the app, the pane never paged
+    tick(ctx, T0 + 20)
+    assert rows(ctx) == [] and report(ctx.db, 0) == NONE                     # never the scanner's miss (C8.11; M1)
+    assert ctx.passed == {("nix-steward", "nix-4", hashlib.sha256(LINE.encode()).hexdigest())}
+    tick(ctx, T0 + 60); tick(ctx, T0 + 700)                                  # clean passes since, and no page in them
+    assert rows(ctx) == [] and report(ctx.db, 0) == NONE
+    ctx.passed.clear(); tick(ctx, T0 + 760)                                  # nor after a restart: it is met closed
+    assert rows(ctx) == []
+
+def test_a_line_answered_between_a_clean_pass_and_its_600_s_is_counted_no_more(tmp_path):
+    ctx = scene(tmp_path); tick(ctx, T0); tick(ctx, T0 + 300)                # a clean pass begun since, its 600 s not yet over
+    record_file(ctx.steward, {**EXAMPLE, **CLOSED}, now=T0 + 400); tick(ctx, T0 + 400); tick(ctx, T0 + 600)
+    assert rows(ctx) == [] and report(ctx.db, 0) == NONE
+
+def test_a_line_paged_or_judged_missed_keeps_its_row_when_its_record_closes(tmp_path):
+    ctx = scene(tmp_path / "paged"); tick(ctx, T0, pages=[(LINE, "k1")])
+    record_file(ctx.steward, {**EXAMPLE, **CLOSED}, now=T0 + 60); tick(ctx, T0 + 60); tick(ctx, T0 + 700)
+    assert [(r["first_read"], json.loads(r["keys"]), r["missed"]) for r in rows(ctx)] == [(T0, ["k1"], 0)]
+    ctx = scene(tmp_path / "missed"); tick(ctx, T0); tick(ctx, T0 + 600)
+    record_file(ctx.steward, {**EXAMPLE, **CLOSED}, now=T0 + 660); tick(ctx, T0 + 660); tick(ctx, T0 + 700)
+    assert [(r["first_read"], r["keys"], r["missed"]) for r in rows(ctx)] == [(T0, "[]", 1)] and ctx.passed == set()
+    ctx = scene(tmp_path / "both"); tick(ctx, T0)                            # its first page in the tick that reads it closed
+    record_file(ctx.steward, {**EXAMPLE, **CLOSED}, now=T0 + 60); tick(ctx, T0 + 60, pages=[(LINE, "k1")])
+    assert [(json.loads(r["keys"]), r["missed"]) for r in rows(ctx)] == [(["k1"], 0)]
+
+def test_a_line_is_judged_missed_only_in_a_tick_that_reads_its_record_open(tmp_path):
+    ctx = scene(tmp_path); tick(ctx, T0)
+    tick(ctx, T0 + 600, stewards={})                                         # the steward's files not read in this tick
+    assert report(ctx.db, 0)["undecided"] == 1
+    kept = (ctx.steward / "questions" / "nix-4.json").read_bytes()
+    (ctx.steward / "questions" / "nix-4.json").unlink(); tick(ctx, T0 + 605)  # its record not among them: no evidence
+    assert report(ctx.db, 0)["undecided"] == 1 and len(rows(ctx)) == 1       # neither missed nor answered
+    (ctx.steward / "questions" / "nix-4.json").write_bytes(kept); tick(ctx, T0 + 610)
+    assert report(ctx.db, 0) == {"stewards": 1, "lines": 1, "missed": 1, "paged_twice": 0, "undecided": 0}
+
+def test_closing_the_record_of_another_question_or_steward_drops_nothing(tmp_path):
+    ctx = scene(tmp_path); tick(ctx, T0)
+    record_file(ctx.steward, {**EXAMPLE, "q": "nix-5", "line": LINE.replace("nix-4", "nix-5"), **CLOSED}, now=T0 + 20)
+    tick(ctx, T0 + 20)
+    assert [r["q"] for r in rows(ctx)] == ["nix-4"] and report(ctx.db, 0)["undecided"] == 1
 
 def test_a_page_of_the_line_is_found_by_its_text_stripped_and_trimmed(tmp_path):
     ctx = scene(tmp_path); tick(ctx, T0)
@@ -133,6 +181,7 @@ def test_missed_needs_600_s_and_a_clean_pass_begun_after_the_first_read(tmp_path
     tick(ctx, T0 + 600, pass_started=T0 - 5); assert report(ctx.db, 0)["undecided"] == 1        # the pass began before the read
     tick(ctx, T0 + 600, pass_started=T0); assert report(ctx.db, 0)["undecided"] == 1            # and one begun at it, not after
     tick(ctx, T0 + 600, clean=False); assert report(ctx.db, 0)["undecided"] == 1               # the location not read cleanly
+    tick(ctx, T0 + 600, monitored=False); assert report(ctx.db, 0)["undecided"] == 1           # nor monitored at all by the pass
     tick(ctx, T0 + 600); assert report(ctx.db, 0) == {"stewards": 1, "lines": 1, "missed": 1, "paged_twice": 0, "undecided": 0}
     tick(ctx, T0 + 660, pages=[(LINE, "k1")]); assert report(ctx.db, 0)["missed"] == 1          # judged missed, it stays so (ruling 12)
 
