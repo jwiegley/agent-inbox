@@ -1495,7 +1495,7 @@ public final class AnswerFlow {
     private var lastHealth: Health?
 
     /// The scopes `entry` is in: itself, its item's host and session, and the write path that carries it, router for a
-    /// router card, conductor for a steward question, and its route's for a chat (C10.1).
+    /// router card, conductor for a steward question and for a declared poll (C3.3), and its route's for a chat (C10.1).
     private func scopes(of entry: OutboxEntry) -> Set<FlushScope> {
         let item = try? outbox.store.item(id: entry.target)
         var scopes: Set<FlushScope> = [.entry(entry.id)]
@@ -1508,7 +1508,7 @@ public final class AnswerFlow {
     /// The write path (`writes.paused[].path`) an entry to `target` takes, `nil` when the device cannot tell.
     private static func path(of target: String, item: Item?) -> String? {
         if target.hasPrefix("qna:") { return "router" }
-        if target.hasPrefix("stq:") { return "conductor" }
+        if target.hasPrefix("stq:") || target.hasPrefix("ask:") { return "conductor" }
         switch item?.chat?.route {
         case .discussion?: return "discussion"
         case .conductor?: return "conductor"

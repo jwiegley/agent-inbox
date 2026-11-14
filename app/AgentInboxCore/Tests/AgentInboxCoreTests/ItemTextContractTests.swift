@@ -181,7 +181,7 @@ import AgentInboxFixtures
             (.pipeline, .notice, "since 14:08"),
             (.page, .poll, ""),
             (.page, "survey", ""),
-            (.declared, .poll, ""),
+            (.declared, .poll, "Waiting at a prompt for 11 min · Claude · my-sessions"),
             ("mystery", .poll, ""),
         ]
         for row in table {
