@@ -36,6 +36,13 @@ chat's own for the agent message that is its newest at the acceptance, the respo
 never the first declaration's, which was for another message (`shape.declared.own_risk`). A declaration that makes
 the chat notify is an arrival of its own (`notify.policy.arrive_again`), whether or not it changed the chat.
 
+**The cap** (`capped`; C8.12, "The cap on time-sensitive declarations"; the coordinator's ruling 11): at most one open
+item of a session is time-sensitive by declaration. Each acceptance judges it first in its transaction, against the
+store as it then stands, before it ends or supersedes anything, so that a declaration that ends the session's
+time-sensitive one is itself taken without it. A capped declaration is taken as it states in everything else: its
+row keeps `capped`, by which its `ask:` item was shaped and its chat is decorated at every later write
+(`shape.declared.overlay`), and `declare.capped` is logged with the record's id and its session's.
+
 Nothing a declaration says is logged: `declare.dropped` carries the record's id, the reason, one of DROP_REASONS, and
 for `malformed` the field, one of `readers.declarations.FAILURES`, never a name or a value that the record chose; and
 `declare.accepted` the record's id, its session's id, the verdict, and the names of what the record states
@@ -59,7 +66,7 @@ from agent_inbox.readers.scanstate import HERA
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.declared import PRIOR, holds_ask, own_risk, shape_ask, undecorate
 from agent_inbox.sources import Output, Snapshot
-from agent_inbox.store import get_item, newest_message, put_message, txn
+from agent_inbox.store import IN_FLIGHT_STATES, get_item, newest_message, put_message, txn
 from agent_inbox.withdrawal import _BROUGHT_BACK
 
 AHEAD_S = 60.0  # a record whose `at` is more than this ahead of the gateway's clock is expired
@@ -89,6 +96,21 @@ def end(db: sqlite3.Connection, declaration_id: str, now: float, *, winner: dict
     (`standing`). `winner` is C3.1's winner of the item where its close names one, kept as JSON; None for none."""
     db.execute("UPDATE declarations SET ended_at = ?, winner = ? WHERE id = ?",
                (now, None if winner is None else json.dumps(winner, ensure_ascii=False), declaration_id))
+
+
+def capped(db: sqlite3.Connection, session_id: str) -> bool:
+    """Whether C8.12's cap takes the time-sensitivity of a declaration of the session `session_id` accepted now: an
+    open item of the session is time-sensitive by declaration, its `time_sensitive.how` `declared`, which only an
+    `ask:` item, a decorated card and the session's chat have. Open is C8.12's "Which items count as open", as
+    `store.open_items` reads it: in the unread stream, or out of it `held`, `sending` or `awaiting_confirmation`. An
+    item marked read does not count, nor one that left the stream any other way, nor one whose time-sensitivity no
+    declaration gave. It is asked only for a declaration that states `--time-sensitive`, and is the one place that
+    judges the cap, the one to change should the ruling be reversed (the coordinator's ruling 11)."""
+    return db.execute(
+        "SELECT 1 FROM items WHERE session_id = ? "
+        "AND (stream IS NOT NULL OR state IN (SELECT value FROM json_each(?))) "
+        "AND CASE WHEN json_valid(data) THEN json_extract(data, '$.time_sensitive.how') END = 'declared' LIMIT 1",
+        (session_id, json.dumps(IN_FLIGHT_STATES))).fetchone() is not None
 
 
 def _judged_among(db: sqlite3.Connection, record_ids: list[str]) -> set[str]:
@@ -310,34 +332,43 @@ class Declared:
         transaction its row, the verdict with the session, the item, when it was judged, the record
         (`Declaration.as_json`) and what the response was known by, its timestamp, its request and its message, its
         `content_version`, and the SHA-256 of its content only where the read carried no version; and what it makes.
-        With options that is its `ask:` item (`shape_ask`), the verdict `item`, taken as it states, uncapped; with
-        none it is its session's chat (`_accept_chat`), the verdict `chat`. Then its file is removed, and
-        `declare.accepted` logged with the record's id, the session's, the verdict and the names of what it states.
-        A record already judged keeps the verdict it has: its file is removed again, and nothing is written or
-        logged."""
+        The cap is judged first in that transaction (`capped`), for a declaration that states `--time-sensitive`,
+        against the session's items as the store then holds them, before anything of this acceptance is written,
+        and the row keeps it. With options the declaration makes its `ask:` item (`shape_ask`), the verdict `item`;
+        with none it is its session's chat's (`_accept_chat`), the verdict `chat`; each without its time-sensitivity
+        where the cap takes it, and as it states in everything else. Then its file is removed, and
+        `declare.accepted` logged with the record's id, the session's, the verdict and the names of what it states,
+        and after it `declare.capped`, with the record's id and the session's, where the cap took its
+        time-sensitivity. A record already judged keeps the verdict it has: its file is removed again, and nothing
+        is written or logged."""
         response = {"timestamp": out.timestamp, "request_id": read.request_id, "message_id": read.message_id,
                     "content_version": out.version,
                     "content_sha256": _sha256(out.content) if out.version is None else None}
         verdict = "item" if declaration.options else "chat"
         with txn(self.ctx.db):
             first = not judged(self.ctx.db, declaration.id)
+            capped_now = first and declaration.time_sensitive and capped(self.ctx.db, session.id)
             if first and declaration.options:
                 item = shape_ask(declaration, session=session, since=out.timestamp, body=read.body,
                                  positron_hosts=self.ctx.cfg.positron_hosts, bound=self._bound(session.id),
-                                 capped=False)
-                _keep(self.ctx.db, declaration, session, verdict, item["id"], now, response)
+                                 capped=capped_now)
+                _keep(self.ctx.db, declaration, session, verdict, item["id"], now, response, capped=capped_now)
                 self._store(item, None, now)
             elif first:
-                self._accept_chat(declaration, session, out, read, response, now)
+                self._accept_chat(declaration, session, out, read, response, now, capped_now)
         spool.remove(declaration.id)
         if first:
             log_event("declare.accepted", id=declaration.id, session=session.id, verdict=verdict,
                       **dict.fromkeys(declaration.stated(), True))
+        if capped_now:
+            log_event("declare.capped", id=declaration.id, session=session.id)
 
     def _accept_chat(self, declaration: Declaration, session: Session, out: Output, read: Reading, response: dict,
-                     now: float) -> None:
+                     now: float, capped_now: bool) -> None:
         """In `_accept`'s transaction: `declaration`, which has no options, made its session's chat's (C8.12, "Prose
-        with no options").
+        with no options"). `capped_now` is the cap as `_accept` judged it, before anything here: with it the chat is
+        decorated without the declaration's time-sensitivity, though the declaration whose time-sensitivity capped
+        it is the one that this ends.
 
         The chat is the stored `chat:<session>` as the catalog's row of its session now has it
         (`executors.conductor.following`), or, where the store holds none, one made now as a call's is
@@ -359,10 +390,11 @@ class Declared:
         so that no acceptance lowers the risk that the chat's own rules give its newest message (C8.12: raised,
         never lowered), and ending this declaration by that `prior` puts back no less while that message is still
         the newest (`shape.declared.undecorate` says what holds after it is not). The chat is
-        written by the engine's one write (`_store`), which decorates it by the new row. Where the declaration says
-        `--blocking` or `--time-sensitive`, the chat arrives again for the notifier (`notify.policy.arrive_again`;
-        C7.8), also where the write changed nothing of it, as where the page came first to a chat that carried the
-        same already. The declaration is taken as it states, uncapped."""
+        written by the engine's one write (`_store`), which decorates it by the new row, the cap that the row keeps
+        with it. Where the declaration makes the chat notify, saying `--blocking`, or `--time-sensitive` within the
+        cap, the chat arrives again for the notifier (`notify.policy.arrive_again`; C7.8), also where the write
+        changed nothing of it, as where the page came first to a chat that carried the same already. One that says
+        `--time-sensitive` alone and is capped makes the chat notify nothing, and is no arrival."""
         db, chat_id = self.ctx.db, f"chat:{session.id}"
         chat = before = get_item(db, chat_id)
         if chat is None:
@@ -378,24 +410,27 @@ class Declared:
             message = blank_message(chat_id, None, "agent", ts(out.timestamp))
             message.update(text=sanitize(read.body), format="markdown", ask=declaration.ask)
             chat = _with_response(chat, message)
-        _keep(db, declaration, session, "chat", chat_id, now, response, prior={key: chat[key] for key in PRIOR})
+        _keep(db, declaration, session, "chat", chat_id, now, response, capped=capped_now,
+              prior={key: chat[key] for key in PRIOR})
         written = self._store(chat, before, now)
         if message is not None:
             put_message(db, message, now, f"{_DECLARED_KEY}{declaration.id}", written["positron"])
-        if declaration.blocking or declaration.time_sensitive:
+        if declaration.blocking or (declaration.time_sensitive and not capped_now):
             arrive_again(db, chat_id)
 
 
 def _keep(db: sqlite3.Connection, declaration: Declaration, session: Session, verdict: str, item_id: str, now: float,
-          response: dict, *, prior: dict | None = None) -> None:
+          response: dict, *, capped: bool, prior: dict | None = None) -> None:
     """In the caller's transaction: the row of `declaration`, accepted at `now` with `verdict`, `item`, `card` or
     `chat`: its session, its own `at`, the item it made or decorated, the record (`Declaration.as_json`), what the
-    response that asked was known by (`response`), and for a chat what stood on it before (`prior`), each as JSON."""
-    db.execute("INSERT INTO declarations (id, session_id, at, verdict, item_id, judged_at, record, response, prior) "
-               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    response that asked was known by (`response`), and for a chat what stood on it before (`prior`), each as JSON;
+    and `capped`, whether the cap took its time-sensitivity at the acceptance, which every later decoration by this
+    row reads (`shape.declared.overlay`)."""
+    db.execute("INSERT INTO declarations (id, session_id, at, verdict, item_id, judged_at, record, response, capped, "
+               "prior) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                (declaration.id, session.id, declaration.at, verdict, item_id, now,
                 json.dumps(declaration.as_json(), ensure_ascii=False), json.dumps(response, ensure_ascii=False),
-                None if prior is None else json.dumps(prior, ensure_ascii=False)))
+                int(capped), None if prior is None else json.dumps(prior, ensure_ascii=False)))
 
 
 def _page_came_first(newest: tuple[str, dict] | None, asked_at: float) -> bool:
