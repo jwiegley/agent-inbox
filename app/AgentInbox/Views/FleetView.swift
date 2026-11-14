@@ -112,10 +112,7 @@ struct FleetView: View {
                         .foregroundStyle(Theme.secondary)
                         .accessibilityIdentifier("fleet-idle")
                 }
-                if let line = fleet?.line {
-                    Text(verbatim: line)
-                        .font(.footnote)
-                }
+                FleetOwnLine(app: app, fleet: fleet)
                 if let fleet, let sections {
                     if fleet.servesSessions {
                         served(sections, in: fleet)
@@ -566,14 +563,37 @@ private struct FleetHeaderLine: View {
 
     var body: some View {
         let _ = fleet?.ticks
-        let segments = FleetHeader.segments(
-            connection: app.connection, refusal: app.refusalLine, snapshot: fleet?.snapshot, health: app.health,
-            clock: fleet?.clock(now: app.now()), timeZone: app.timeZone, now: app.now())
-        Text(verbatim: FreshnessLine.text(segments))
+        Text(verbatim: FreshnessLine.text(Self.segments(app: app, fleet: fleet)))
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("fleet-header")
+    }
+
+    /// The header's segments now (`FleetHeader.segments`), from the app's connection and health and `fleet`'s snapshot.
+    @MainActor
+    static func segments(app: InboxApp, fleet: FleetModel?) -> [String] {
+        FleetHeader.segments(
+            connection: app.connection, refusal: app.refusalLine, snapshot: fleet?.snapshot, health: app.health,
+            clock: fleet?.clock(now: app.now()), timeZone: app.timeZone, now: app.now())
+    }
+}
+
+/// The model's own line under the header (`fleet-line`): why the fleet's last read or a chat's opening failed, drawn
+/// only where it says more than the header already does (`FleetHeader.ownLine`), so that the offline line the header
+/// begins with is not read a second time under it. It reads the model's ticks, as the header does, so that the two
+/// stay in step.
+private struct FleetOwnLine: View {
+    let app: InboxApp
+    let fleet: FleetModel?
+
+    var body: some View {
+        let _ = fleet?.ticks
+        if let line = FleetHeader.ownLine(fleet?.line, under: FleetHeaderLine.segments(app: app, fleet: fleet)) {
+            Text(verbatim: line)
+                .font(.footnote)
+                .accessibilityIdentifier("fleet-line")
+        }
     }
 }
 

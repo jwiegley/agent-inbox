@@ -510,6 +510,29 @@ import AgentInboxFixtures
             == ["Offline · last synced 14:20", "hera 4", "remotes 2", "clio unreachable"])
     }
 
+    /// RR5 of the first runs on the development gateway: while offline the Fleet showed the freshness line's words a
+    /// second time under its header. The list shows the model's own line (`FleetModel.line`) only where it says more
+    /// than the header already does: not the offline line under a header whose first segment is that line, nor hera's
+    /// refusal under a header that carries it.
+    @Test func theListShowsTheModelsLineOnlyWhereTheHeaderDoesNotSayIt() {
+        func header(_ connection: ConnectionState, refusal: String? = nil) -> [String] {
+            FleetHeader.segments(connection: connection, refusal: refusal, snapshot: fleet, health: nil, clock: clock(),
+                                 timeZone: losAngeles, now: fleetT0)
+        }
+        let offline = header(.offline(lastSynced: fleetT0))
+        #expect(offline.first == "Offline · last synced 14:20")
+        #expect(FleetHeader.ownLine("Offline · last synced 14:20", under: offline) == nil)
+        // A line the header does not carry stands: a chat that could not be opened, and the offline line of a read
+        // that got no answer while the header still reads Live, or names another time.
+        #expect(FleetHeader.ownLine("Chat with this session in the pane for now.", under: offline) == "Chat with this session in the pane for now.")
+        #expect(FleetHeader.ownLine("Offline · last synced 14:20", under: header(.live(lastHeard: fleetT0))) == "Offline · last synced 14:20")
+        #expect(FleetHeader.ownLine("Offline · last synced 14:19", under: offline) == "Offline · last synced 14:19")
+        // hera's refusal is the header's first segment while it stands, and is said once.
+        let refused = header(.live(lastHeard: fleetT0), refusal: "This device was revoked.")
+        #expect(refused.first == "This device was revoked." && FleetHeader.ownLine("This device was revoked.", under: refused) == nil)
+        #expect(FleetHeader.ownLine(nil, under: offline) == nil && FleetHeader.ownLine("Offline", under: []) == "Offline")
+    }
+
     /// A scanner's silence below five minutes, and one the gateway has not measured, add nothing.
     @Test func theHeadersScannerSegmentIsTheFreshnessLines() {
         var health = Fixtures.streamBasicHealth

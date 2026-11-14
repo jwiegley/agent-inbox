@@ -418,6 +418,17 @@ public enum FleetHeader {
         return segments
     }
 
+    /// The model's own line (`FleetModel.line`) as the Fleet's list draws it under the header whose segments are
+    /// `segments`: `line`, but `nil` where the header already says it, word for word, as one of its segments. The line
+    /// of a read that got no answer is the connection's offline line, which is the header's first segment while the
+    /// connection is offline, and hera's refusal is that segment while it stands: said once, in the header (RR5 of the
+    /// first runs on the development gateway). Any other line, a chat that could not be opened, a refusal the header
+    /// does not carry, or the offline line under a header that still reads Live, stands.
+    public static func ownLine(_ line: String?, under segments: [String]) -> String? {
+        guard let line, !segments.contains(line) else { return nil }
+        return line
+    }
+
     /// The segment for `host`, whose `mail_paused` is true. A Host's `mail_paused` is as of `sources.mail_doctor` (C3.7):
     /// while that source is grey against the snapshot's `at` (`FleetGrey.isGrey`), or the snapshot itself is `old`, the
     /// segment says since when, `mail paused on {host} as of {time}`, `{time}` from the doctor's `as_of`. With no `as_of`
