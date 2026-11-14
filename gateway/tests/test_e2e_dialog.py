@@ -387,7 +387,7 @@ def test_a_message_within_20_s_of_the_discussion_s_opening_is_held_by_the_line_a
         john = by(ctx, chat_id, "john")[-1]
         delivery = john["delivery"]
         assert (john["message_id"], delivery["state"], delivery["line"], delivery["resend"]) == (
-            message_id, "held_unsent", "Held: the session changed; nothing sent", True)
+            message_id, "held_unsent", "Held: nothing sent", True)
         # nothing was typed, the hold's words are no message of the chat, and the chat is still the discussion's
         assert not [prompt for prompt in prompts(cfg, "dev-prose") if "Append speed most." in prompt]
         assert [m["text"] for m in by(ctx, chat_id, "agent")] == [panes.PROSE]
@@ -443,7 +443,7 @@ def test_a_second_message_within_20_s_of_the_reply_it_follows_is_held_and_nothin
             "current message could be shown. Check this session locally."), turn.result
         delivery = by(ctx, chat_id, "john")[-1]["delivery"]
         assert (delivery["state"], delivery["line"], delivery["resend"]) == (
-            "held_unsent", "Held: the session changed; nothing sent", True)
+            "held_unsent", "Held: nothing sent", True)
         assert not [prompt for prompt in prompts(cfg, "dev-prose") if "And the index?" in prompt]
         assert by(ctx, chat_id, "agent")[-1]["text"] == scripted_reply("dev-prose", 0)
         nothing_posted(cfg)

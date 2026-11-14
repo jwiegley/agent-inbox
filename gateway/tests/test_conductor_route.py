@@ -520,8 +520,8 @@ def test_a_sent_message_reads_sent_until_its_reply_and_the_chat_waits_on_the_age
 @pytest.mark.parametrize("fields,state,line,resend,code", [
     ({"status": "stopped"}, "session_stopped", "Session stopped 14:20; your message was not sent", False,
      "session_stopped"),
-    ({"status": "error"}, "held_unsent", "Held: the session changed; nothing sent", True, "session_changed"),
-    ({"id": "0f0f0f0f-1794000000"}, "held_unsent", "Held: the session changed; nothing sent", True, "session_changed")])
+    ({"status": "error"}, "held_unsent", "Held: nothing sent", True, "session_changed"),
+    ({"id": "0f0f0f0f-1794000000"}, "held_unsent", "Held: nothing sent", True, "session_changed")])
 def test_a_message_whose_session_stopped_during_its_hold_is_held_unsent_with_send_again(tmp_path, fields, state, line,
                                                                                         resend, code):
     ctx, d = setup(tmp_path)
@@ -2541,7 +2541,7 @@ def test_a_session_on_another_host_at_the_recheck_is_held_unsent(tmp_path):
     assert ctx.catalog.session(WORKER).host == "andoria-08"  # the catalog now lists it under andoria-08
     got = run(send_message(ctx, chat, message))
     assert (got["state"], got["line"], got["resend"]) == (
-        "held_unsent", "Held: the session changed; nothing sent", True)
+        "held_unsent", "Held: nothing sent", True)
     assert ctx.calls == []
     assert [(r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [("refused", "session_changed")]
 
@@ -2560,7 +2560,7 @@ def test_a_conductors_chat_still_requires_its_conductor(tmp_path):
     chat, message = worker_chat(ctx, d, SID, conductor="nix-steward")  # the steward's chat, for its conductor
     run(relisted(ctx, conductor_name="ares-steward"))  # hera's row, but now another conductor's
     got = run(send_message(ctx, chat, message))
-    assert (got["state"], got["line"]) == ("held_unsent", "Held: the session changed; nothing sent")
+    assert (got["state"], got["line"]) == ("held_unsent", "Held: nothing sent")
     assert ctx.calls == []
     run(clashed(ctx))  # a remote's row laid over the steward's id
     got = run(send_message(ctx, chat, johns_message(ctx, d, chat, OTHER_MID)))
@@ -2650,7 +2650,7 @@ def test_delivery_of_reads_each_outcome_as_its_line():
     assert shown("refused", "menu") == (
         "held_unsent", "Not sent: a menu or a draft is open in the session", True, "menu")
     assert shown("refused", "session_changed") == (
-        "held_unsent", "Held: the session changed; nothing sent", True, "session_changed")
+        "held_unsent", "Held: nothing sent", True, "session_changed")
     assert shown("refused", "session_stopped") == (
         "session_stopped", "Session stopped 14:20; your message was not sent", False, "session_stopped")
     assert shown("refused", "not_sent") == ("refused", "Not sent", False, "not_sent")

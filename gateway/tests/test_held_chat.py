@@ -1468,7 +1468,7 @@ def test_restart_settles_an_orphaned_no_then_chat_message_held_unsent(tmp_path, 
     run(startup(ctx))
     delivery = john_message(ctx, d)["delivery"]
     assert (delivery["state"], delivery["line"], delivery["resend"]) == (
-        "held_unsent", "Held: the session changed; nothing sent", True)
+        "held_unsent", "Held: nothing sent", True)
     assert ctx.programs.agent_deck_sends() == []
     assert "startup.message_unrouted" not in caplog.text
     assert answers_receipt(ctx, d) == ("chat", {**answers_receipt(ctx, d)[1], "state": "recorded"})

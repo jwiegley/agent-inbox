@@ -36,7 +36,7 @@ def test_ask_and_quick_replies():
     (turn("e", "received", created=NOW - 130), "not_picked_up", "Not yet picked up: check the bridge"),
     (turn("e", "submitting"), "sending", "Sending"),
     (turn("e", "waiting", sent_at=1794090005.0), "sent", "Sent 14:20:05"),
-    (turn("e", "held", hold="not-sent"), "held_unsent", "Held: the session changed; nothing sent"),
+    (turn("e", "held", hold="not-sent"), "held_unsent", "Held: nothing sent"),
     (turn("e", "held", hold="uncertain"), "held_uncertain", "Held: input may have landed; check the session"),
     (turn("e", "held", hold="no-reply"), "held_no_reply", "Held: no reply yet; check the session"),
     (turn("e", "done", result="Done."), "replied", None)])
@@ -172,7 +172,7 @@ def test_a_delivery_has_every_key_and_no_float():
 
 
 @pytest.mark.parametrize("hold,state,line", [
-    ("not-sent", "held_unsent", "Held: the session changed; nothing sent"),
+    ("not-sent", "held_unsent", "Held: nothing sent"),
     ("uncertain", "held_uncertain", "Held: input may have landed; check the session"),
     ("no-reply", "held_no_reply", "Held: no reply yet; check the session"),
     (None, "held_uncertain", "Held: input may have landed; check the session"),  # a turn held before R2 has no hold

@@ -847,7 +847,7 @@ def test_a_positron_chats_message_is_stored_whole_and_announced_withheld(tmp_pat
 def held_unsent(ctx, d, resend=True):
     (stored,) = johns(ctx)
     put_message(ctx.db, {**stored, "delivery": {**stored["delivery"], "state": "held_unsent", "resend": resend,
-                                                "line": "Held: the session changed; nothing sent"}},
+                                                "line": "Held: nothing sent"}},
                 float(NOW), f"turn:app:{d}:{MID}", False)
 
 def resend(c, d, payload, mid=MID, chat_id=CHAT):

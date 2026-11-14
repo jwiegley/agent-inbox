@@ -659,7 +659,7 @@ What John sees under his message, mapped to the discussion code's own states and
 | Not picked up within 2 minutes | "Not yet picked up: check the bridge" | the health line shows it too |
 | Sent | "Sent 14:20:05" | correlated within an hour of the send (R2) |
 | No completion within an hour of the send | "Held: no reply yet; check the session" | no resend; the gateway goes on reading the transcript from the turn's baseline, read-only, so a later completion still joins the chat (§7.5) |
-| The session restarted or changed conversation | "Held: the session changed; nothing sent" | §7.7 |
+| A turn held before anything was typed: the session restarted or changed conversation, or the director's line refused the reply as handed over too early or as put to a message the inbox does not show | "Held: nothing sent", with Send again | §7.7; the line names no cause, since the hold's reason is read nowhere |
 | The send's outcome is ambiguous | "Held: input may have landed; check the session" | never resent |
 | The session stops or errors while a turn is saved or sent | "Session stopped 14:40; your message was not sent", or "… sent; no reply". The chat leaves the stream with "Session ended", the unsent text kept as a draft | the discussion code holds a turn whose session fails validation; nothing is resent (UX-9) |
 | John answered the question in the pane | the question closes, and the chat leaves the stream as "Answered in the pane" | §7.3; UX-2 |

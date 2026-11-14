@@ -222,7 +222,7 @@ DELIVERY: dict[tuple[str, str | None], str] = {
     ("sent", "conductor-remote-unproven"): "Sent; no reply matched yet · outcome may be unconfirmed",
     ("sent", "queued"): "Queued; the session is working",
     ("sent", "queued-remote-unproven"): "Queued; the session is working · outcome may be unconfirmed",
-    ("held_unsent", None): "Held: the session changed; nothing sent",
+    ("held_unsent", None): "Held: nothing sent",
     ("held_unsent", "working"): "Not sent: the session is working",
     ("held_unsent", "menu"): "Not sent: a menu or a draft is open in the session",
     ("held_uncertain", None): "Held: input may have landed; check the session",

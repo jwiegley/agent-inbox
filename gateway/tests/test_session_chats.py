@@ -439,7 +439,7 @@ def test_send_again_on_a_discussion_chat_goes_by_the_direct_route(tmp_path):
     chat_id = f"chat:{BOUND}"
     chat = get_item(ctx.db, chat_id)
     original = {**blank_message_of(chat_id, ORIGINAL, d), "text": ORIGINAL_TEXT, "binding": DISC}
-    original["delivery"].update(state="held_unsent", line="Held: the session changed; nothing sent", resend=True)
+    original["delivery"].update(state="held_unsent", line="Held: nothing sent", resend=True)
     with txn(ctx.db):
         put_message(ctx.db, original, NOW, f"turn:app:{d}:{ORIGINAL}", chat["positron"])
     ((status, _),) = calls(ctx, d, (resend_path(chat_id), AGAIN), tick=NOW + 4)
@@ -480,7 +480,7 @@ def held_turn(ctx, d):
     run(engine.tick())
     offered = message(ctx, ORIGINAL)["delivery"]
     assert (offered["state"], offered["line"], offered["resend"]) == (
-        "held_unsent", "Held: the session changed; nothing sent", True)
+        "held_unsent", "Held: nothing sent", True)
     return engine, f"chat:{BOUND}"
 
 

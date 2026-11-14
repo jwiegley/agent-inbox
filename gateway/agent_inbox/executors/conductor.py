@@ -700,7 +700,7 @@ def settle_cut_off_message(ctx: Context, chat_id: str, message: dict, now: float
     sent`, on the message and its row of `answers`, the chat's turn and its `parked` following, and the
     `conductor-send` record, its code `cut_off`, naming the write's op, its hold and the device, the message's writer
     (`receipts.writer_of`), and no send. A No, then chat's, whose row of `answers` is the held Chat's (op `chat`), is
-    held with Send again, `held_unsent`, `Held: the session changed; nothing sent`, on the message alone, since the
+    held with Send again, `held_unsent`, `Held: nothing sent`, on the message alone, since the
     dialog it answered has closed and John's text was never typed (C3.3). A message no longer `sending` is left as it
     is."""
     key, writer = turn_key(event_of(ctx.db, message)), writer_of(message)

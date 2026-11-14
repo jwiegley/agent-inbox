@@ -239,7 +239,7 @@ def test_a_reply_that_was_sent_keeps_its_chats_close_silent_however_many_steps_p
 
 
 @pytest.mark.parametrize("state, line, said", [
-    ("held_unsent", "Held: the session changed; nothing sent", True),
+    ("held_unsent", "Held: nothing sent", True),
     ("held_uncertain", "Held: input may have landed; check the session", True),
     ("held_no_reply", "Held: no reply yet; check the session", True),
     ("session_stopped", "Session stopped 14:20; your message was not sent", True),

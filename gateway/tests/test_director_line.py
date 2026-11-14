@@ -221,7 +221,7 @@ def test_a_turn_the_line_holds_before_any_send_reads_held_unsent_with_send_again
     assert (held["from"], held["text"], held["message_id"]) == ("john", "Rebuild it now.", app_event(1).split(":")[2])
     assert (held["delivery"]["state"], held["delivery"]["line"], held["delivery"]["resend"]) == (
         "held_unsent", DELIVERY[("held_unsent", None)], True)
-    assert held["delivery"]["line"] == "Held: the session changed; nothing sent" and held["delivery"]["sent_at"] is None
+    assert held["delivery"]["line"] == "Held: nothing sent" and held["delivery"]["sent_at"] is None
     # the hold's result is no reply of the agent's: the chat ends with the answer to the turn before, whose ask and
     # time the item keeps, and the message posted to Discord after the hold is in no message
     assert list(by_key) == [f"disc:{DISCUSSION}", f"turn:{app_event(0)}", f"reply:{app_event(0)}",
