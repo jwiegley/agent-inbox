@@ -201,11 +201,12 @@ def _output(state: Path, fleet: dict, args: list[str], remote: dict | None = Non
     it, whatever session it names. With `--pane`, a session that has a pane is read from it by tmux. Any other read
     is of the session's last response: its live one, said at its `response_at`, else fleet.json's own with its time;
     with `--pane`, it stands as the pane's text of a session that has none, and tmux is not run. Its version is its
-    transcript's (`content_version`), taken before the response is read: a reply of the stand-in's own send, and
-    the response of `fleet.declare`, is the live response before it is a record (`_talk_back`), so one that lands
-    between the two reads is read under the older version, and read again whole at the next call, and never left
-    `unchanged` under the newer one with the words it replaced. A row with no `transcript_path`, or whose file is
-    missing, answers without `content_version`, and never `unchanged`."""
+    transcript's (`content_version`), taken before the response is read: a reply of the stand-in's own send, the
+    response of `fleet.declare` and a pane's own answer to its menu or dialog (`panes._answer`), the three that say
+    a response, are each the live response before they are a record (`_talk_back`), so one that lands between the
+    two reads is read under the older version, and read again whole at the next call, and never left `unchanged`
+    under the newer one with the words it replaced. A row with no `transcript_path`, or whose file is missing,
+    answers without `content_version`, and never `unchanged`."""
     flags, session_id = _flags(args, OUTPUT_FLAGS)
     if "--json" not in flags:
         raise Refused("--json is required")

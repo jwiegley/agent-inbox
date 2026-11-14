@@ -2325,6 +2325,45 @@ def test_a_reply_is_the_live_response_before_it_is_a_record_and_the_version_is_r
     out = output(capsys, PROSE_ID)
     assert (out["content"], out["content_version"]) == ("Said in between.", stat(transcript_of(cfg, PROSE_TITLE)))
 
+def test_a_panes_own_answer_is_the_live_response_before_it_is_a_record_and_idle_only_after_it(
+        tmp_path, capsys, monkeypatch):
+    # the fleet's third writer of a response (`panes._answer`: a menu or a dialog answered at its pane), in the order
+    # the other two hold, so that a `session output` that falls inside the answer never pairs the transcript's new
+    # version with the words the answer replaced; and the session is idle only once its record is there
+    cfg = up_files(tmp_path, monkeypatch); state = cfg.state_dir; reply = "Using Strict (Recommended) for the evaluation."
+    append, seen = talkback.append, []
+    def watched(session_id, held):
+        """`talkback.append` made to note the session as it stands at the record and just after it: its live response
+        and substate with the version read then, then its live substate with a read that holds the version `held`."""
+        def appended(transcript, records):
+            live = talkback.read_live(state, session_id)
+            seen.append((live.get("response"), live.get("substate"), output(capsys, session_id)["content_version"]))
+            append(transcript, records)
+            seen.append((talkback.read_live(state, session_id).get("substate"), output(capsys, session_id, "--if-version", held)))
+        monkeypatch.setattr(talkback, "append", appended)
+    before = output(capsys, MENU_ID); transcript = transcript_of(cfg, "dev-menu")
+    assert talkback.read_live(state, MENU_ID) == {} and len(panes.open_calls(transcript)) == 1
+    watched(MENU_ID, before["content_version"])
+    assert panes._answer(state, "dev-menu", "answered", reply=reply) == reply
+    at_the_record, (substate, between) = seen; seen.clear()
+    # at the record the reply is the live response already, read under the older version, and the menu not yet idle
+    assert at_the_record == (reply, None, before["content_version"])
+    # between the record and the idle state it is read whole under the new version, never `unchanged` with the old words
+    assert substate is None and "unchanged" not in between and between["content"] == reply != before["content"]
+    assert between["content_version"] == fake_cli.content_version(transcript) != before["content_version"]
+    live = talkback.read_live(state, MENU_ID)
+    assert (live["substate"], live["response"], live["response_at"]) == (panes.IDLE, reply, between["timestamp"])
+    assert panes.open_calls(transcript) == [] and output(capsys, MENU_ID, "--if-version", between["content_version"]) == {
+        "success": True, "unchanged": True, "content_version": between["content_version"]}
+    # a rejection with no reply says nothing new: its records alone, then idle, the last response the one it had
+    was = output(capsys, PERMISSION_ID); transcript = transcript_of(cfg, "dev-permission")
+    watched(PERMISSION_ID, was["content_version"])
+    assert panes._answer(state, "dev-permission", panes.REJECTED + panes.REJECTED_STOP, rejected=True) == was["content"]
+    at_the_record, (substate, between) = seen
+    assert at_the_record == (None, None, was["content_version"]) and substate is None
+    assert between == {**was, "content_version": fake_cli.content_version(transcript)} != was
+    assert talkback.read_live(state, PERMISSION_ID) == {"substate": panes.IDLE} and panes.open_calls(transcript) == []
+
 def test_dev_fleet_declare_writes_the_tools_own_record_and_the_response_that_asks(tmp_path, capsys, monkeypatch):
     cfg = up_files(tmp_path, monkeypatch)
     before = output(capsys, PROSE_ID); transcript = transcript_of(cfg, PROSE_TITLE); held = transcript_records(cfg, PROSE_TITLE)

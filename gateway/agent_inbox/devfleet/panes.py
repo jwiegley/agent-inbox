@@ -21,8 +21,9 @@ agree. As a script it uses the standard library alone, and `talkback` from its o
   router's check of what it typed fails and its clearing of the draft can be seen (C8.8's `draft_mismatch`).
 - Each answer is the call's tool_result in the session's transcript, then Claude's turn where there is one; the
   session's live state (`talkback`) is then idle at an empty prompt with that turn as its last response, and the pane a
-  composer. A menu or dialog whose transcript holds no open call, as one that `fleet.up` starts again once it has
-  answered, is a composer below its last response from the start.
+  composer. The turn is the live response before it is a record, and the session idle only after it (`_answer`). A
+  menu or dialog whose transcript holds no open call, as one that `fleet.up` starts again once it has answered, is a
+  composer below its last response from the start.
 - `prose` and `steward` draw a Claude session at an empty composer, below its last response: at first a prose
   question, PROSE, for dev-prose; a report that asks nothing, POSITRON, for dev-positron, the fleet's one session in
   the Positron group; or the steward's question line, STEWARD. Each line typed into the composer is shown above it
@@ -255,7 +256,13 @@ def _asks(state: Path, title: str) -> bool:
 def _answer(state: Path, title: str, result: str, *, rejected: bool = False, reply: str | None = None) -> str:
     """The session's open call answered by the tool_result `result`, then Claude's `reply` ending its turn, or, with
     none and the call rejected, the interruption Claude records; the session's live state then idle at an empty prompt,
-    `reply` its last response. Its last response now."""
+    `reply` its last response. Its last response now.
+
+    In three writes, in this order: `reply` made the live response, the records appended, the live substate made
+    idle. The reply is the live response before it is a record, as the stand-in's own send says one
+    (`fake_cli._talk_back`), since the stand-in's `content_version` is the transcript's: a `session output` that fell
+    between a record and its response would carry the new version with the words the answer replaced, and be
+    `unchanged` at every read after it. And the session is idle only once its transcript holds the call's answer."""
     row = _row(state, title)
     transcript, thread, now = Path(row["transcript_path"]), row["claude_session_id"], time.time()
     block = {"type": "tool_result", "tool_use_id": open_calls(transcript)[-1], "content": result}
@@ -268,12 +275,11 @@ def _answer(state: Path, title: str, result: str, *, rejected: bool = False, rep
     elif rejected:
         records.append(talkback.user_record([{"type": "text", "text": INTERRUPTED}], parent=records[-1]["uuid"],
                                             session_uuid=thread, now=now))
+    if reply is not None:
+        talkback.write_live(state, row["id"], response=reply)
     talkback.append(transcript, records)
-    if reply is None:
-        talkback.write_live(state, row["id"], substate=IDLE)
-        return _last_response(state, row)
-    talkback.write_live(state, row["id"], substate=IDLE, response=reply)
-    return reply
+    talkback.write_live(state, row["id"], substate=IDLE)
+    return _last_response(state, row) if reply is None else reply
 
 
 def menu(state: Path, title: str) -> None:
