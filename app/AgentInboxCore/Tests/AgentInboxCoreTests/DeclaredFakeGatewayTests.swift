@@ -261,6 +261,74 @@ import AgentInboxFixtures
         }
     }
 
+    /// M22 of phase 2D's whole-branch review: the parts of C8.12's sentence that the fake follows as hera does and that
+    /// no test held. A message of John's closes a poll that is `open` or `held` under a pending hold and no other
+    /// (ruling 17: one `uncertain` or marked read is left for the session's own evidence); a message that a working
+    /// session queued was sent, and closes it too; and the outcome set for a declared poll's answer is taken by an
+    /// `ask:` item's answer alone.
+    @Test func aMessageOfJohnsLeavesAnUncertainAndAMarkedReadPollAndAQueuedOneClosesAnOpenOne() async throws {
+        let said = "Hold it until the release is tagged."
+        /// Sends `said` in the poll's session's chat, opened already as `chatId`, and returns the message as sent.
+        func say(_ fake: FakeGateway, _ c: GatewayClient, _ clock: TestClock, in chatId: String) async throws -> ChatMessage? {
+            let body = message(said)
+            _ = try await c.call(.postMessage(chatId: chatId, body: body))
+            advance(fake, clock, 3)
+            return try await c.call(.messages(chatId: chatId)).messages.compactMap(\.value).first { $0.messageId == body.messageId }
+        }
+        do {
+            let (fake, c, clock) = setup()
+            let opened = try await c.call(.chatFromItem(itemId: DeclaredIDs.poll))
+            fake.nextDeclaredAnswerOutcome(.uncertain)
+            _ = try await c.call(.answer(itemId: DeclaredIDs.poll, body: answer(DeclaredIDs.poll, "B", clock)))
+            advance(fake, clock, 3)
+            let uncertain = try await latest(c, DeclaredIDs.poll)
+            #expect(uncertain?.state == .uncertain && uncertain?.stream == .blocking)
+            #expect(try await say(fake, c, clock, in: opened.chatId)?.delivery?.state == .sent)
+            #expect(try await latest(c, DeclaredIDs.poll) == uncertain)
+        }
+        do {
+            let (fake, c, clock) = setup()
+            let opened = try await c.call(.chatFromItem(itemId: DeclaredIDs.poll))
+            _ = try await c.call(.read(itemId: DeclaredIDs.poll, body: ReadBody(read: true, reason: "read", holdMs: 3000)))
+            advance(fake, clock, 3)
+            let read = try await latest(c, DeclaredIDs.poll)
+            #expect(read?.state == .markedRead && read?.stream == nil && words(read?.reason) == "marked_read: Marked read")
+            #expect(try await say(fake, c, clock, in: opened.chatId)?.delivery?.state == .sent)
+            #expect(try await latest(c, DeclaredIDs.poll) == read)
+        }
+        do {
+            let (fake, c, clock) = setup()
+            let opened = try await c.call(.chatFromItem(itemId: DeclaredIDs.poll))
+            fake.nextSendOutcome(.queued)
+            let queued = try await say(fake, c, clock, in: opened.chatId)
+            #expect(queued?.delivery?.state == .sent && queued?.delivery?.line == "Queued; the session is working")
+            let poll = try await latest(c, DeclaredIDs.poll)
+            #expect(poll?.state == .answered && poll?.stream == nil && words(poll?.reason) == "answered_text: Answered (text)")
+        }
+        do {
+            // A send that was not made closes nothing.
+            let (fake, c, clock) = setup()
+            let opened = try await c.call(.chatFromItem(itemId: DeclaredIDs.poll))
+            fake.nextSendOutcome(.notSentWorking)
+            #expect(try await say(fake, c, clock, in: opened.chatId)?.delivery?.state == .heldUnsent)
+            let poll = try await latest(c, DeclaredIDs.poll)
+            #expect(poll?.state == .open && poll?.stream == .blocking)
+        }
+        do {
+            // The outcome set for a declared poll's answer waits for one: a card's answer is recorded and spends none.
+            let (fake, c, clock) = setup()
+            fake.nextDeclaredAnswerOutcome(.changed)
+            _ = try await c.call(.answer(itemId: DeclaredIDs.menu, body: answer(DeclaredIDs.menu, "2", clock)))
+            advance(fake, clock, 3)
+            let menu = try await latest(c, DeclaredIDs.menu)
+            #expect(menu?.state == .answered && words(menu?.answer?.receipt) == "recorded nil: ✓ Recorded")
+            _ = try await c.call(.answer(itemId: DeclaredIDs.routine, body: answer(DeclaredIDs.routine, "B", clock)))
+            advance(fake, clock, 3)
+            let routine = try await latest(c, DeclaredIDs.routine)
+            #expect(routine?.state == .refused && routine?.stream == nil && routine?.answer?.receipt.code == "changed")
+        }
+    }
+
     @Test func aWithdrawalClosesTheItemDropsItsHoldAndNamesItsWinner() async throws {
         do {
             // Rule 7 on the decorated card, an answer in its hold.
