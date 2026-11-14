@@ -598,10 +598,14 @@ class Withdrawal:
         A card is watched while C1.8's rule 7 applies to it by this tick's snapshot: a `qna:` item whose join named
         its call, `open`, `held`, or `refused` in its run (`_watchable`), its current row `pending` or `publishing` in
         a router store that was read, and its host's last listing got. A card `sending` or `awaiting_confirmation` is
-        its executor's and rule 1's. For each watched card two things are kept, by its item's id, and dropped once it
-        is watched no more: the time of its last read, begun at its join's own read where the engine keeps one
-        (`_cards`), else at the tick that first sees it; and whether its trigger is armed, as it is at the card's
-        first sight and again whenever the listing shows its session in its menu.
+        its executor's and rule 1's. For each watched card two things are kept, by its item's id: the time of its
+        last read, begun at its join's own read where the engine keeps one (`_cards`), else at the tick that first
+        sees it; and whether its trigger is armed, as it is at the card's first sight and again whenever the listing
+        shows its session in its menu. Both are dropped once the card is watched no more: its item no longer one the
+        rule applies to, or its row gone from `pending` and `publishing`, or from the store, by a store that was
+        read. A tick that cannot judge the card, the router store unread or its host's listing not got, reads
+        nothing of it and keeps both as they are, so that the 60 s and the one trigger hold through a flap of either
+        (the coordinator's ruling on Task 2's parked finding).
 
         A card's read is due when its trigger fires, the listing showing its session out of its menu while the
         trigger is armed, or once WATCH_S has passed since its last read. Of the cards due, WATCH_READS are read, the
@@ -617,7 +621,12 @@ class Withdrawal:
                 if not _watchable(item):
                     continue
                 row, host = rows.get(item["native"]["router_id"]), snap.hosts.get(item["asker"]["host"])
-                if row is None or row.status not in OPEN_ROWS or host is None or not host.reachable:
+                if snap.router_rows is not None and (row is None or row.status not in OPEN_ROWS):
+                    continue  # the store was read, and holds its question open no more: watched no more
+                if snap.router_rows is None or host is None or not host.reachable:
+                    for kept, was in ((read_at, self._watch_read_at), (armed, self._watch_armed)):
+                        if item["id"] in was:  # not judged in this tick: what the watch keeps of it stays
+                            kept[item["id"]] = was[item["id"]]
                     continue
                 card = self._cards.get(row.id)
                 joined_at = card.read_at if card is not None and card.transcript is not None else snap.now

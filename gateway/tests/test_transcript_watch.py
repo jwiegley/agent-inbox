@@ -33,6 +33,7 @@ CARD = "qna:2b3b5c56de32"
 CALL = TRANSCRIPT["pending_questions"][0]
 TOOL = CALL["tool_use_id"]
 ANSWERED = {**TRANSCRIPT, "outcome": "completed", "pending_questions": []}
+NEXT = {**CALL, "tool_use_id": "toolu_01NextCa11OfTheSameSessi0n"}   # the session's next call, the card's answered
 
 def listed(sessions, session_id, substate):
     return {**sessions, session_id: dataclasses.replace(sessions[session_id], substate=substate)}
@@ -156,12 +157,71 @@ def test_a_read_that_no_longer_shows_the_call_withdraws_the_card(tmp_path):
     assert (item["state"], item["stream"]) == ("resolved_elsewhere", None)
     assert item["reason"] == {"code": "answered_in_pane", "text": "Answered in the pane", "at": ts(T0 + 60)}   # no option named (ruling 6)
 
+def test_another_call_pending_in_its_place_withdraws_the_card(tmp_path):
+    ctx, engine, sources = watch(tmp_path)
+    at(ctx, sources, T0 + 60, transcript={**TRANSCRIPT, "pending_questions": [NEXT]}); run(engine.tick())
+    item = get_item(ctx.db, CARD)                        # the session asked its next question: the card's own call is answered
+    assert (item["state"], item["reason"]["code"]) == ("resolved_elsewhere", "answered_in_pane")
+
+@pytest.mark.parametrize("pending", [[NEXT, CALL], [CALL, NEXT]])
+def test_its_call_pending_among_others_withdraws_nothing(tmp_path, pending):
+    ctx, engine, sources = watch(tmp_path)
+    at(ctx, sources, T0 + 60, transcript={**TRANSCRIPT, "pending_questions": pending}); run(engine.tick())
+    assert (get_item(ctx.db, CARD)["state"], question_calls(sources)) == ("open", 1)
+
 def test_nothing_is_read_before_60_s_and_then_once_in_60_s(tmp_path):
     ctx, engine, sources = watch(tmp_path)
     for t, reads in ((T0 + 5, 0), (T0 + 55, 0), (T0 + 60, 1), (T0 + 65, 1), (T0 + 115, 1), (T0 + 120, 2)):
         at(ctx, sources, t)
         run(engine.tick())
         assert question_calls(sources) == reads          # counted from the join's own read at T0
+
+def test_the_60_s_are_counted_from_the_joins_own_read_though_the_watch_first_saw_the_card_later(tmp_path):
+    ctx = make_ctx(tmp_path)                             # the card registered, its join read at T0, while hera's listing had failed
+    sources = FakeSources(now=T0, router_rows=[RouterRow(**ROW)], sessions=dict(SESSIONS), question=TRANSCRIPT,
+                          hosts={"hera": HostState(False, T0, None)}, stewards={})
+    engine = Engine(ctx, sources); run(engine.tick())
+    assert get_item(ctx.db, CARD)["native"]["tool_use_id"] == TOOL and question_calls(sources) == 1   # the join's read, no other
+    sources.calls.clear()
+    for t, reads in ((T0 + 30, 0), (T0 + 59, 0), (T0 + 60, 1), (T0 + 90, 1), (T0 + 119, 1), (T0 + 120, 2)):
+        at(ctx, sources, t, hosts={"hera": HostState(True, T0 + 30, t)})   # first watched at T0+30, the session in its menu
+        run(engine.tick())
+        assert question_calls(sources) == reads, t       # T0+60, not 60 s from the watch's first sight of it
+
+FLAPS = {"router_unread": {"router_rows": None}, "host_down": {"hosts": {"hera": HostState(False, T0 + 65, T0 + 60)}},
+         "host_unlisted": {"hosts": {}}}
+
+@pytest.mark.parametrize("flap", sorted(FLAPS))
+def test_a_tick_that_cannot_judge_a_card_keeps_its_last_read(tmp_path, flap):
+    ctx, engine, sources = watch(tmp_path)
+    at(ctx, sources, T0 + 60); run(engine.tick())        # read once, the call still pending
+    good = {"router_rows": sources.router_rows, "hosts": sources.hosts}
+    at(ctx, sources, T0 + 65, **FLAPS[flap]); run(engine.tick())   # the store unread, or hera's listing not got: no judging
+    for t, reads in ((T0 + 70, 1), (T0 + 119, 1), (T0 + 120, 2)):
+        at(ctx, sources, t, **good); run(engine.tick())
+        assert question_calls(sources) == reads, t       # 60 s from the read at T0+60, not from the join's at T0
+
+@pytest.mark.parametrize("flap", sorted(FLAPS))
+def test_a_spent_trigger_stays_spent_through_a_tick_that_cannot_judge_its_card(tmp_path, flap):
+    ctx, engine, sources = watch(tmp_path, substate="interactive-menu")
+    at(ctx, sources, T0 + 10, substate="waiting"); run(engine.tick())   # out of its menu: read once, the call still pending
+    good = {"router_rows": sources.router_rows, "hosts": sources.hosts}
+    at(ctx, sources, T0 + 15, **FLAPS[flap]); run(engine.tick())
+    at(ctx, sources, T0 + 20, **good); run(engine.tick())               # never back in its menu meanwhile
+    assert question_calls(sources) == 1
+    at(ctx, sources, T0 + 25, substate="interactive-menu"); run(engine.tick())
+    at(ctx, sources, T0 + 30, substate="waiting"); run(engine.tick())   # back in it and out again: the next trigger
+    assert question_calls(sources) == 2
+
+def test_a_card_that_is_watched_no_more_keeps_nothing_of_its_watch(tmp_path):
+    ctx, engine, sources = watch(tmp_path)
+    at(ctx, sources, T0 + 60); run(engine.tick())        # read once
+    open_item = get_item(ctx.db, CARD)
+    put_item(ctx.db, {**open_item, "state": "sending", "stream": None}, T0 + 65, ctx.tag_key)   # its answer's, not the watch's
+    at(ctx, sources, T0 + 65); run(engine.tick())
+    put_item(ctx.db, {**get_item(ctx.db, CARD), "state": "open", "stream": open_item["stream"]}, T0 + 70, ctx.tag_key)
+    at(ctx, sources, T0 + 70); run(engine.tick())        # watched afresh: counted from its join's read again
+    assert question_calls(sources) == 2
 
 def test_the_session_leaving_its_menu_is_the_trigger(tmp_path):
     ctx, engine, sources = watch(tmp_path, substate="interactive-menu")
@@ -190,6 +250,16 @@ def test_at_most_four_reads_start_in_a_tick_the_longest_unread_first(tmp_path):
     assert [call[1]["session"] for call in sources.calls if call[0] == "question"] == SESSIONS_OF[:4]
     at(ctx, sources, T0 + 105); run(engine.tick())
     assert [call[1]["session"] for call in sources.calls if call[0] == "question"][4:] == SESSIONS_OF[4:]
+
+def test_the_cards_due_are_read_longest_unread_first_whatever_the_stores_order(tmp_path):
+    ctx, engine, sources = watch_many(tmp_path, 6)
+    read = lambda: [call[1]["session"] for call in sources.calls if call[0] == "question"]
+    at(ctx, sources, T0 + 61); run(engine.tick())       # the two joined at T0 and T0+1 are due, and read
+    assert read() == SESSIONS_OF[:2]
+    at(ctx, sources, T0 + 125); run(engine.tick())      # all six are due; the store's first two were read last
+    assert read()[2:] == SESSIONS_OF[2:]
+    at(ctx, sources, T0 + 130); run(engine.tick())
+    assert read()[6:] == SESSIONS_OF[:2]
 
 def test_a_trigger_the_cap_left_unread_is_read_at_the_next_tick(tmp_path):
     ctx, engine, sources = watch_many(tmp_path, 6)
