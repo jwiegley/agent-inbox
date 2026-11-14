@@ -2348,3 +2348,52 @@ def test_the_gateways_said_time_moves_when_a_fixture_says_the_same_words_again(t
     wall.time = lambda: 1794090070.5
     talkback.write_live(ctx.cfg.state_dir, POSITRON_ID, response=talkback.scripted_reply("dev-positron", 1))
     assert read() == ("Noted.", 1794090070.5, True)                              # the same words, said a minute later
+
+
+from tests.helpers import CONTRACTS
+
+
+def c4_6(bullet):
+    """The one bullet of the contracts' C4.6 that begins `- **<bullet>`, as written, on its one line."""
+    section = CONTRACTS.read_text(encoding="utf-8").split("\n### 4.6 ")[1].split("\n## ")[0]
+    (line,) = [line for line in section.splitlines() if line.startswith(f"- **{bullet}")]
+    return line
+
+
+def test_c4_6_says_what_the_fleet_writes_what_its_stand_in_answers_and_what_set_takes(tmp_path, capsys, monkeypatch):
+    # M13 of the dashboard's whole-branch review: four sentences of C4.6 trailed the build. Each is read here, by the
+    # build's own names, beside the behaviour it states.
+    cfg = dev_state(tmp_path); doc = fleet_doc(cfg); monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    # (1) fleet.json: every key it holds, and the conductors, dev-ops's among them
+    written = c4_6("`fleet.json`")
+    assert all(f"`{key}`" in written for key in doc) and len(doc) == 6
+    conductors = written.split("`conductors`,")[1].split("`conductors_enabled`")[0]
+    assert "the director's" in conductors and "each steward's" in conductors and f"`{fleet.OPS}`'s" in conductors
+    assert [c["name"] for c in doc["conductors"]] == list(fleet.CONDUCTORS) and fleet.OPS in fleet.CONDUCTORS
+    # (2) a last response's time is its live `response_at` before `outputs`' own, and its version is of both
+    deck = c4_6("agent-deck's stand-in")
+    assert "`response_at`" in deck and "`outputs`" in deck and "another version" in deck
+    before = answered(capsys, "session", "output", "--json", IDLE_ID)[1]
+    assert before["timestamp"] == doc["outputs"][IDLE_ID]["timestamp"]
+    talkback.write_live(cfg.state_dir, IDLE_ID, response=doc["outputs"][IDLE_ID]["content"])
+    after = answered(capsys, "session", "output", "--json", IDLE_ID)[1]
+    assert after["timestamp"] == talkback.read_live(cfg.state_dir, IDLE_ID)["response_at"] != before["timestamp"]
+    assert after["content"] == before["content"] and after["content_version"] != before["content_version"]
+    # (3) a session with no pane, and every other call through a remote
+    assert "no pane" in deck and "`tmux_session`" in deck and "any other call through a remote" in deck
+    assert "tmux_session" not in doc["sessions"][5] and doc["sessions"][5]["id"] == IDLE_ID
+    assert answered(capsys, "session", "output", "--pane", "--json", IDLE_ID)[1]["content"] == after["content"]
+    send = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--", IDLE_ID]
+    assert answered(capsys, *send) == (2, "")
+    for through in (["session", "show", "--json", REMOTE_ID], ["list", "--json"], ["session", "send", "--json", REMOTE_ID]):
+        assert answered(capsys, "remote", "dev-remote", *through) == (2, "")
+    # (4) `dev-fleet set`: every key it takes, one or more, its two words for none, and what it prints and clears
+    sets = c4_6("`agent-inbox --env dev dev-fleet set`")
+    assert all(f"`{key}=<" in sets for key in fleet.SESSION_KEYS) and "one assignment or more" in sets
+    assert "`none`" in sets and "empty" in sets and "one line of JSON" in sets and "live `status` and `substate`" in sets
+    talkback.write_live(cfg.state_dir, IDLE_ID, status="running", substate="running")
+    assert set_cli(tmp_path, capsys, "dev-idle")[0] == 1                           # no assignment: refused
+    code, out, err = set_cli(tmp_path, capsys, "dev-idle", "substate=none", "detail=")
+    assert (code, err, out.count("\n")) == (0, "", 1) and json.loads(out) == fleet_doc(cfg)["sessions"][5]
+    assert "substate" not in json.loads(out) and "substate_detail" not in json.loads(out)
+    assert not {"status", "substate"} & set(talkback.read_live(cfg.state_dir, IDLE_ID))
