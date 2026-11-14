@@ -20,8 +20,10 @@ public enum FreshnessLine {
     /// second so that a line cut short keeps it (ruling on F2: the app posts no notification, and an alarm nobody sees is no
     /// alarm). Then: `Answers paused on hera` when `writes.enabled` is false; `Scanner silent {n} min: the stream may be
     /// incomplete` from `scanner.silent_s` of 300; `{host} unreachable {age}` for each `hosts[]` entry that is not reachable,
-    /// in the gateway's order; `Notifications down since {HH:mm}` when `notifier.state` is `down`; `Build expires in {n} days`
-    /// when `buildDaysLeft` is 3 or fewer; and `{n} to check` when `counts.check` is above 0.
+    /// in the gateway's order; `Notifications down since {HH:mm}` when `notifier.state` is `down`; `Notifications limited to
+    /// summaries: {n} of {limit} today`, or `to health notices`, when `notifier.state` is `ok` and `notifier.mode` is
+    /// `summaries` or `health_only` (CC-66); `Build expires in {n} days` when `buildDaysLeft` is 3 or fewer; and `{n} to check`
+    /// when `counts.check` is above 0.
     ///
     /// A `health` or `counts` the device has not received yet adds nothing: a section the gateway left out says nothing about
     /// itself. Times are `HH:mm` in `timeZone`.
@@ -38,7 +40,8 @@ public enum FreshnessLine {
     /// What a segment says, so that a caller finds a segment by what it is, never by its text (ruling on Task 30's freshness
     /// line, Task 30b).
     enum SegmentKind: Equatable {
-        case connection, alarms, answersPaused, scannerSilent, hostUnreachable, notificationsDown, buildExpires, toCheck
+        case connection, alarms, answersPaused, scannerSilent, hostUnreachable, notificationsDown, notificationsLimited,
+             buildExpires, toCheck
     }
 
     /// A segment of the line and what it says.
@@ -72,6 +75,10 @@ public enum FreshnessLine {
         if let notifier = health?.notifier, notifier.state == "down" {
             let since = notifier.since.map { Lines.hm($0.date, timeZone) }
             segments.append(Segment(kind: .notificationsDown, text: Lines.notificationsDown(since: since)))
+        }
+        if let notifier = health?.notifier, notifier.state == "ok",
+           let text = Lines.notificationsLimited(mode: notifier.mode, sent: notifier.sentToday, limit: notifier.limit) {
+            segments.append(Segment(kind: .notificationsLimited, text: text))
         }
         if let days = buildDaysLeft, days <= buildExpiryDays {
             segments.append(Segment(kind: .buildExpires, text: Lines.freshnessBuildExpires(days: days)))

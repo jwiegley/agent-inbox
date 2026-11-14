@@ -659,6 +659,18 @@ public enum Lines {
         return "Notifications down since \(since)"
     }
 
+    /// The segment for a notifier that is `ok` and that the day's count has put in a limited mode (C10.2; CC-66; the modes
+    /// are C7.8's): `Notifications limited to summaries: {n} of {limit} today` for the mode `summaries`, `Notifications
+    /// limited to health notices: {n} of {limit} today` for `health_only`. `sent` is `notifier.sent_today` and `limit`
+    /// `notifier.limit`. `nil` for any other mode, `normal` among them, which has no segment.
+    public static func notificationsLimited(mode: String, sent: Int, limit: Int) -> String? {
+        switch mode {
+        case "summaries": "Notifications limited to summaries: \(sent) of \(limit) today"
+        case "health_only": "Notifications limited to health notices: \(sent) of \(limit) today"
+        default: nil
+        }
+    }
+
     /// The segment for a build with 3 days or fewer left, `Build expires in 2 days` (C10.2), and `Build expires in 1 day` on
     /// the last day. The health view's `buildExpires(days:)` is the same fact in C11.7's words.
     public static func freshnessBuildExpires(days: Int) -> String {
