@@ -89,17 +89,22 @@ public enum SplitColumns {
         /// where the list holds them. On a stack the screen comes off the end of its path, which the stack follows.
         /// In the columns side by side, the detail column's own screen has nothing under it; one pushed over another
         /// there is popped by its own `dismiss`, since that column's stack does not follow a path cut under a pushed
-        /// screen (iOS 26.4.1 Simulator). In a narrow window's collapsed columns, the detail column's own screen
-        /// comes off its path, which gives the front back to the list; for a screen pushed over another there
-        /// neither way was found to work in that Simulator, a `dismiss` going back to the list past the screen
-        /// under it and a cut path leaving the stack as it was, so Escape does nothing there, and Back is the
-        /// navigation bar's.
+        /// screen (iOS 26.4.1 Simulator).
+        ///
+        /// In a narrow window's collapsed columns Escape does nothing at any depth, and Back is the navigation
+        /// bar's. For a screen pushed over another there neither way was found to work in that Simulator, a
+        /// `dismiss` going back to the list past the screen under it and a cut path leaving the stack as it was.
+        /// The detail column's own screen, over the list, should come off its path, which gives the front back to
+        /// the list, as Review's emptied path does; but its only trials, through the palette's Back, went back
+        /// three times and once left the Fleet out of reach for 60 s, and a real Escape there is unseen. Nothing
+        /// untried ships as a key's behaviour: it stays `nil` until runbook row D43 has been run on a device, and
+        /// is then one case to put back, `.collapsed` at depth 1 (G10 of the fix wave's re-review, ruled).
         public func escapeGoesBack(depth: Int) -> Back? {
             guard !listHolds else { return nil }
             switch shape {
             case .stack: return .cutPath
             case .columns: return depth > 1 ? .dismiss : nil
-            case .collapsed: return depth == 1 ? .cutPath : nil
+            case .collapsed: return nil
             }
         }
     }

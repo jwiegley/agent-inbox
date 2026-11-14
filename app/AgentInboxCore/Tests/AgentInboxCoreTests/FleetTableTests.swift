@@ -179,13 +179,19 @@ import AgentInboxFixtures
     /// Escape is Back on a session's detail, a steward's and a topic while something lies under them in a stack (M11 of
     /// the whole-branch review), and never where the list beside it holds the keys. On the iPhone and in a window of
     /// its own the screen comes off its path, at any depth. In the columns only a screen pushed over another goes back,
-    /// by its own dismiss. In a narrow window the column's own screen comes off its path, and for one pushed over
-    /// another Escape does nothing, no way back having worked there.
+    /// by its own dismiss. In a narrow window, whose columns are collapsed, Escape does nothing at any depth (G10 of
+    /// the fix wave's re-review, ruled as R9): pushed over another screen no way back worked in the Simulator, and over
+    /// the list the one that should has no passing trial, so it waits for runbook row D43 on a device.
     @Test func escapeIsBackFromADetailWhileSomethingLiesUnderItInAStack() {
         let stack = SplitColumns.Keys.stack
         #expect(stack.escapeGoesBack(depth: 1) == .cutPath && stack.escapeGoesBack(depth: 2) == .cutPath)
-        let narrow = SplitColumns.keys(list: .fleet, top: .topic, compact: true)
-        #expect(narrow.escapeGoesBack(depth: 1) == .cutPath && narrow.escapeGoesBack(depth: 2) == nil)
+        for list in SplitColumns.ListScreen.allCases {
+            for top in [SplitColumns.DetailTop.session(FleetIDs.ares), .steward("nix-steward"), .topic] {
+                let narrow = SplitColumns.keys(list: list, top: top, compact: true)
+                #expect(!narrow.listHolds && narrow.shape == .collapsed, "\(list) \(top)")
+                for depth in 1...3 { #expect(narrow.escapeGoesBack(depth: depth) == nil, "\(list) \(top) \(depth)") }
+            }
+        }
         // In front of a narrow window the list holds the keys, and no detail is there to leave.
         #expect(SplitColumns.keys(list: .fleet, top: .none, compact: true).escapeGoesBack(depth: 1) == nil)
         // Beside the history the detail holds its own keys: the column's own screen has nothing under it.
