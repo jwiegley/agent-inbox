@@ -44,7 +44,9 @@ import Foundation
 ///   with C11.2's `Sending {key}`, then `answered` with `✓ Recorded`. A declared poll's, an `ask:` item's, whose label
 ///   goes by the direct route, then ends as `nextDeclaredAnswerOutcome` says (`DeclaredAnswerOutcome`; C8.12's table):
 ///   `answered` so; `uncertain` in its run with `Uncertain: check the session`; back `open` in its run with no reason
-///   and the receipt `refused`, `not_sent`, `Not sent`; or `refused` out of the stream, the receipt `refused`, `changed`.
+///   and the receipt `refused`, `not_sent`, `Not sent`; or `refused` out of the stream, the receipt `refused`, `changed`,
+///   its question gone, after which a later answer to it is 409 `already_answered` with a winner not known, `Already
+///   answered in the pane.`, and nothing is held (`taken`).
 /// - `POST /v1/items/{id}/reply` and `POST /v1/items/{id}/chat` with a `message_id`, the held Chat: refused in hera's order
 ///   (C3.3), the digest checked against the item's, the text against its field's placeholder and, on a card of a steward's
 ///   own session, the steward's grammar, and the row's mark read for the answer's `choice`; an id is bound to its call, and
@@ -392,7 +394,8 @@ public enum DeclaredAnswerOutcome: Equatable, Sendable {
     /// Nothing typed: the receipt `refused`, `not_sent`, `Not sent`; the item back `open` in its run, with no reason.
     case notSent
     /// The response that asked changed: the receipt `refused`, `changed`, `That question changed or was answered locally.
-    /// No input sent.`; the item `refused`, its question gone, out of the stream, with the reason `refused`.
+    /// No input sent.`; the item `refused`, its question gone, out of the stream, with the reason `refused`. A later
+    /// answer to it is then 409 `already_answered`, its winner not known, and takes no outcome.
     case changed
 }
 
@@ -1978,10 +1981,16 @@ private struct Gateway {
     private static let ownAnswer = ["held", "sending", "answered", "awaiting_confirmation", "uncertain"]
     private static let decidedElsewhere = ["not_applied", "resolved_elsewhere", "answered_on_discord", "defaulted", "policy"]
 
-    /// Whether another write holds `item` or it is decided (hera's `_taken`, its source unread).
+    /// Whether another write holds `item` or it is decided (hera's `_taken`, its source unread). A declared question's
+    /// `ask:` item `refused` out of the stream is decided too: its own answer's check closed it, its question gone
+    /// (C8.12's `changed` row), which ended its declaration, and hera takes such an item once no declaration stands on
+    /// it, so that no later answer is held, sent `changed` again, or by an Undo put back `open` for good (F3 and M6 of
+    /// phase 2D's whole-branch review). Its winner is not known (`alreadyAnswered`). The fake keeps no declarations:
+    /// the state says it, since only that close leaves an `ask:` item so.
     private func taken(_ item: JSONValue) -> Bool {
         let state = item["state"]?.stringValue ?? ""
-        return Self.ownAnswer.contains(state) || Self.decidedElsewhere.contains(state)
+        if Self.ownAnswer.contains(state) || Self.decidedElsewhere.contains(state) { return true }
+        return item["id"]?.stringValue?.hasPrefix("ask:") == true && state == "refused" && item["stream"]?.isNull != false
     }
 
     /// C3.1's 409 for a taken `item` (hera's `_already_answered`): its winner beside it, and as args its choice, the item's

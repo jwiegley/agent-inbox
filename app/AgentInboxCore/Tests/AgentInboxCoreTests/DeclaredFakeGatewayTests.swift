@@ -167,6 +167,21 @@ import AgentInboxFixtures
                     try await c.call(.answer(itemId: DeclaredIDs.routine, body: answer(DeclaredIDs.routine, "B", clock)))
                 }
                 #expect(second?.status == 409 && second?.body.error.code == "already_answered")
+            case .changed:
+                // Its question gone, the item is decided with no winner known, as hera's `_taken` reads an `ask:` item
+                // `refused` out of the stream on which no declaration stands (C8.12; F3, M6): a later answer, from
+                // another screen or the outbox, is refused, holds nothing and leaves the item as it is.
+                let head = try await sync(c).head
+                let second = await refused {
+                    try await c.call(.answer(itemId: DeclaredIDs.routine, body: answer(DeclaredIDs.routine, "A", clock)))
+                }
+                #expect(summary(second) == "409 already_answered Already answered in the pane.")
+                let winner = second?.body.winner
+                #expect(winner?.by == .unknown && winner?.deviceId == nil && winner?.via == nil && winner?.choice == nil)
+                #expect(winner?.at == after?.reason?.at && winner?.at == WireTime(date: clock.now))
+                advance(fake, clock, 3)
+                #expect(try await sync(c).head == head)
+                #expect(try await latest(c, DeclaredIDs.routine) == after)
             default:
                 break
             }
