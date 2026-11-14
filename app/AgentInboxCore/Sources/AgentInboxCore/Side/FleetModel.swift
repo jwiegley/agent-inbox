@@ -23,7 +23,8 @@ public enum FleetShown: Hashable, Sendable {
 /// ages and the grey stay true on a quiet fleet. While none is shown nothing of a frame is kept.
 ///
 /// The rows' lines are asked for only while the Fleet itself is shown and the snapshot serves the sessions: when the set
-/// of rows on screen changes, at most once every 2 s, and again 30 s after the last ask (`FleetVisible`).
+/// of rows on screen changes, or a snapshot read changes one of them, at most once every 2 s, and again 30 s after the
+/// last ask, or 10 s after one that was not served (`FleetVisible`).
 ///
 /// The fleet serves every title whole, a Positron session's included, the on-screen read every session's said line and
 /// doing text, and the details a last response, the members, the decisions and a digest, so they live in this model, in
@@ -351,7 +352,8 @@ public final class FleetModel {
 
     /// One `GET /v1/fleet`. Its reply is kept only in the epoch the read began in: after a `forget()` it changes nothing.
     /// A refusal shows hera's reason and a call with no answer that could be read the offline line, and each leaves the
-    /// snapshot as it was. A snapshot that is kept is one the shown sessions' details are still to be held against.
+    /// snapshot as it was. A snapshot that is kept is one the shown sessions' details are still to be held against, and
+    /// one that changes a row on screen makes the rows' next ask due at its 2 s pace (`changesARowOnScreen(_:)`).
     private func read() async {
         let began = epoch
         lastReadBegan = now()
@@ -364,6 +366,7 @@ public final class FleetModel {
         guard epoch == began else { return }
         switch reply {
         case .success(let read):
+            if changesARowOnScreen(read) { visible.rowsChanged() }
             snapshot = read
             readAt = now()
             line = nil
@@ -377,6 +380,18 @@ public final class FleetModel {
 
     // MARK: The on-screen read
 
+    /// Whether `read`, a snapshot just read, lists a session whose row is on screen with another content than the held
+    /// snapshot does, its ages apart (`FleetSession.sameContent(as:)`): the lines last served for that row are then of
+    /// the row as it was, and are asked for again without waiting out the 30 s. A row that comes or goes changes the
+    /// set the views tell, which is asked for by itself.
+    private func changesARowOnScreen(_ read: FleetResponse) -> Bool {
+        guard let held = snapshot?.sessions, let new = read.sessions else { return false }
+        let onScreen = Set(rowsOnScreen)
+        guard !onScreen.isEmpty else { return false }
+        let before = Dictionary(held.filter { onScreen.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return new.contains { session in before[session.id].map { !$0.sameContent(as: session) } ?? false }
+    }
+
     /// Asks for the lines of the rows on screen (`GET /v1/sessions?ids=`, C3.7) when `FleetVisible` says an ask is due at
     /// `now`: only while the Fleet itself is shown, the snapshot serves the sessions and `mayRead()` holds, and never while
     /// another ask is on its way. A tick that asks for none starts no pace.
@@ -384,7 +399,9 @@ public final class FleetModel {
     /// The reply is kept only in the epoch the ask began in. What it serves replaces those sessions' lines, with its `at`.
     /// A 429 waits its `retry_after_s` and changes nothing. A 404 `not_found` is an older gateway's answer (C3.7 "An older
     /// gateway"): the snapshot is read again, and no line is shown for it. Any other failure leaves the lines as they
-    /// were, a 429 that names no wait included, and none of them touches `line`: the rows are asked for again at the pace.
+    /// were, a 429 that names no wait included, and none of them touches `line`. An ask that got no answer, a 5xx or a
+    /// 429 with no wait is made again 10 s later while the rows stay on screen (`FleetVisible.notServed()`); after any
+    /// other refusal, and a reply that cannot be read, the rows are asked for again at their 30 s.
     private func askForRows(now: Date) async {
         guard isShown(.fleet), servesSessions, !asking, mayRead() else { return }
         guard let ids = visible.due(visible: rowsOnScreen, now: now) else { return }
@@ -410,9 +427,15 @@ public final class FleetModel {
         case .failure(GatewayError.refused(429, let refusal)):
             if let wait = refusal.error.retryAfterS {
                 visible.rateLimited(for: TimeInterval(wait), at: self.now())
+            } else {
+                visible.notServed()
             }
         case .failure(GatewayError.refused(404, let refusal)) where refusal.error.code == "not_found":
             await refresh()
+        case .failure(GatewayError.refused(let status, _)) where (500...599).contains(status):
+            visible.notServed()
+        case .failure(GatewayError.transport):
+            visible.notServed()
         case .failure:
             break
         }

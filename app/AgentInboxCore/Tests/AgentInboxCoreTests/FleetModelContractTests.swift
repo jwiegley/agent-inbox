@@ -245,30 +245,76 @@ extension FleetModelContractTests {
         clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake) == ["ids=\(FleetIDs.ares)"])
     }
 
-    /// Any failure but a 429 and a 404 `not_found` leaves the lines, and the model's own line, as they were, and the rows
-    /// are asked for again at the 30 s. So does a 404 that says something else, a 429 that names no wait, and a call
-    /// that gets no answer.
-    @Test func anyOtherFailureLeavesTheLinesAsTheyWere() async {
-        let (fake, m, clock) = setup()
-        await m.show(.fleet); m.rowsShown([FleetIDs.ares], by: fleetViewA); await m.tick(now: clock.now)
-        let lines = m.reads, times = m.readsAt; #expect(lines[FleetIDs.ares]?.said != nil)
-        for (status, code) in [(503, "unavailable"), (404, "session_not_listed"), (429, "rate_limited")] {
-            fake.script("GET", "/v1/sessions", status: status, json: #"{"error": {"code": "\#(code)", "reason": "Refused.", "args": {}, "retry_after_s": null}}"#)
-        }
-        m.rowsShown([FleetIDs.ares, FleetIDs.andoria], by: fleetViewA)
-        for ask in 2...4 {
+    /// Any failure but a 429 and a 404 `not_found` leaves the lines, and the model's own line, as they were. So does a 404
+    /// that says something else, a 429 that names no wait, and a call that gets no answer.
+    ///
+    /// T16 of the whole-branch review, ruled: an ask that got no answer, a 5xx or a 429 with no wait is made again 10 s
+    /// later while the rows stay on screen; any other refusal, and a reply that cannot be read, waits the 30 s.
+    @Test func anyOtherFailureLeavesTheLinesAsTheyWereAndAnAskNotServedIsMadeAgainInTenSeconds() async {
+        let refused: [(status: Int, code: String, again: TimeInterval)] = [
+            (503, "unavailable", 10), (500, "internal", 10), (429, "rate_limited", 10), (404, "session_not_listed", 30), (400, "malformed", 30),
+        ]
+        // The last two: a call that gets no answer, and a 200 that is no on-screen read.
+        for index in 0..<(refused.count + 2) {
+            let (fake, m, clock) = setup()
+            await m.show(.fleet); m.rowsShown([FleetIDs.ares], by: fleetViewA); await m.tick(now: clock.now)
+            let lines = m.reads, times = m.readsAt; #expect(lines[FleetIDs.ares]?.said != nil)
+            let again: TimeInterval
+            var seen = 2                                             // the asks the fake has seen once the failing one is made
+            if index < refused.count {
+                let (status, code, wait) = refused[index]
+                fake.script("GET", "/v1/sessions", status: status, json: #"{"error": {"code": "\#(code)", "reason": "Refused.", "args": {}, "retry_after_s": null}}"#)
+                again = wait
+            } else if index == refused.count {
+                fake.fail(.lan, with: .notConnected, times: 1); fake.fail(.wg, with: .notConnected, times: 1)
+                again = 10
+                seen = 1                                             // it never reaches the gateway
+            } else {
+                fake.script("GET", "/v1/sessions", status: 200, json: #"{"sessions": "none"}"#)
+                again = 30
+            }
+            m.rowsShown([FleetIDs.ares, FleetIDs.andoria], by: fleetViewA)
             let snapshots = reads(fake)
             clock.advance(2); await m.tick(now: clock.now)          // the ask that fails, which brings no read of the snapshot
-            #expect(asks(fake).count == ask && reads(fake) == snapshots)
-            clock.advance(28); await m.tick(now: clock.now)         // the same rows, 28 s after it: only the snapshot's own 30 s
-            #expect(asks(fake).count == ask && reads(fake) == snapshots + 1 && m.reads == lines && m.readsAt == times && m.line == nil)
+            #expect(asks(fake).count == seen && reads(fake) == snapshots && m.reads == lines && m.readsAt == times && m.line == nil, "\(index)")
+            clock.advance(again - 1); await m.tick(now: clock.now)  // the same rows, a second before they are due again
+            #expect(asks(fake).count == seen && m.reads == lines && m.readsAt == times && m.line == nil, "\(index)")
+            clock.advance(1); await m.tick(now: clock.now)
+            #expect(asks(fake).count == seen + 1 && m.reads[FleetIDs.andoria]?.doing != nil && m.readsAt[FleetIDs.ares] == WireTime(date: clock.now), "\(index)")
+            clock.advance(29); await m.tick(now: clock.now); #expect(asks(fake).count == seen + 1, "\(index)")   // served: the 30 s again
+            clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).count == seen + 2 && m.line == nil, "\(index)")
         }
-        let snapshots = reads(fake)
-        fake.fail(.lan, with: .notConnected, times: 1); fake.fail(.wg, with: .notConnected, times: 1)
-        clock.advance(2); await m.tick(now: clock.now)              // the rows' ask alone, and it gets no answer
-        #expect(m.reads == lines && m.readsAt == times && m.line == nil && reads(fake) == snapshots)
-        clock.advance(30); await m.tick(now: clock.now)
-        #expect(m.reads[FleetIDs.andoria]?.doing != nil && m.readsAt[FleetIDs.ares] == WireTime(date: clock.now))
+    }
+
+    /// M26 of the whole-branch review: a read of the snapshot that changes a row on screen, its word here, has the rows
+    /// asked for again at the 2 s pace, so that the row's doing line does not outlive its word by up to 30 s. A read
+    /// that changes only a row's ages, or a row that is not on screen, asks for nothing before the 30 s.
+    @Test func aSnapshotThatChangesARowOnScreenAsksForTheRowsAgain() async {
+        let (fake, m, clock) = setup()
+        await m.show(.fleet); m.rowsShown([FleetIDs.andoria], by: fleetViewA); await m.tick(now: clock.now)
+        #expect(asks(fake).count == 1 && m.reads[FleetIDs.andoria]?.doing != nil)
+        let json = String(decoding: Fixtures.data("fleet-full"), as: UTF8.self)
+        // Only ages, and the revision: nothing to ask for.
+        fake.setFleet(fleetJSON(movedBy: 3).replacingOccurrences(of: #""fleet_rev": 12"#, with: #""fleet_rev": 13"#))
+        clock.advance(3); await m.frame(FleetFrame(fleetRev: 13, at: WireTime(date: clock.now))); await m.tick(now: clock.now)
+        #expect(m.snapshot?.fleetRev == 13 && asks(fake).count == 1)
+        // ares-pipeline and the steward's session change, neither on screen.
+        fake.setFleet(json.replacingOccurrences(of: #""status": "needs_you", "reason": {"code": "waiting_on_you", "text": "1 waiting on you"}"#,
+            with: #""status": "working", "reason": {"code": "turn_running", "text": "turn running"}"#))
+        clock.advance(3); await m.refresh(); await m.tick(now: clock.now)
+        #expect(m.session(FleetIDs.ares)?.status == .working && asks(fake).count == 1)
+        // andoria's own row goes idle: asked for at the tick, 6 s after the last ask.
+        let idle = json.replacingOccurrences(of: #""status": "working", "reason": {"code": "background_workflow", "text": "background workflow running"}"#,
+            with: #""status": "idle", "reason": {"code": "at_prompt", "text": "at its prompt"}"#)
+        #expect(idle != json)
+        fake.setFleet(idle); await m.refresh()
+        #expect(m.session(FleetIDs.andoria)?.status == .idle && asks(fake).count == 1)
+        await m.tick(now: clock.now); #expect(asks(fake).count == 2)
+        // A change that comes within 2 s of an ask waits for the pace, and is asked for once.
+        fake.setFleet(json); clock.advance(1); await m.refresh(); await m.tick(now: clock.now); #expect(asks(fake).count == 2)
+        clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).count == 3)
+        clock.advance(29); await m.tick(now: clock.now); #expect(asks(fake).count == 3)
+        clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).count == 4)
     }
 
     /// F3 of the whole-branch review: while the asks for the rows fail and the snapshot is still read, the lines the model

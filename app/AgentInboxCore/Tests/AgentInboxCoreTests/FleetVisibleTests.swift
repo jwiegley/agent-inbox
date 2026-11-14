@@ -44,6 +44,37 @@ import AgentInboxCore
         #expect(v.due(visible: [a, b], now: t + 8.9) == nil && v.due(visible: [a, b], now: t + 9) == [a, b])
     }
 
+    /// M26 of the whole-branch review: a snapshot read that changed a row on screen makes the same rows due at the 2 s
+    /// pace, once; served, they are due at the 30 s again.
+    @Test func aChangedRowMakesTheSameRowsDueAtTheTwoSeconds() {
+        var v = FleetVisible(); let t = fleetT0
+        v.rowsChanged(); #expect(v.due(visible: [], now: t) == nil && v.due(visible: [a, b], now: t) == [a, b])
+        v.rowsChanged()
+        #expect(v.due(visible: [a, b], now: t + 1.9) == nil && v.due(visible: [a, b], now: t + 2) == [a, b])
+        #expect(v.due(visible: [a, b], now: t + 31.9) == nil && v.due(visible: [a, b], now: t + 32) == [a, b])
+        // A 429's wait holds it like any other ask.
+        v.rateLimited(for: 7, at: t + 32); v.rowsChanged()
+        #expect(v.due(visible: [a, b], now: t + 38.9) == nil && v.due(visible: [a, b], now: t + 39) == [a, b])
+    }
+
+    /// T16 of the whole-branch review, ruled: an ask that was not served and named no wait is made again 10 s after it,
+    /// not at the 2 s and not at the 30 s, once; a served ask is followed at the 30 s.
+    @Test func anAskThatWasNotServedIsMadeAgainTenSecondsLater() {
+        var v = FleetVisible(); let t = fleetT0
+        #expect(v.due(visible: [a, b], now: t) == [a, b])
+        v.notServed()
+        #expect(v.due(visible: [a, b], now: t + 2) == nil && v.due(visible: [a, b], now: t + 9.9) == nil)
+        #expect(v.due(visible: [a, b], now: t + 10) == [a, b])
+        #expect(v.due(visible: [a, b], now: t + 20) == nil && v.due(visible: [a, b], now: t + 39.9) == nil && v.due(visible: [a, b], now: t + 40) == [a, b])
+        // Not served again and again: every 10 s, and at once after a clock set back; with no row on screen, never.
+        v.notServed(); #expect(v.due(visible: [a, b], now: t + 50) == [a, b])
+        v.notServed(); #expect(v.due(visible: [], now: t + 60) == nil && v.due(visible: [a, b], now: t - 600) == [a, b])
+        // Another set of rows meanwhile is asked for at its own 2 s.
+        v.notServed(); #expect(v.due(visible: [a, c], now: t - 598) == [a, c])
+        // A purge forgets it.
+        v.notServed(); v.reset(); #expect(v.due(visible: [a], now: t) == [a] && v.due(visible: [a], now: t + 10) == nil)
+    }
+
     /// A call that gives no ids starts no pace, and the rows past the fiftieth are not part of the set that is asked.
     @Test func onlyAnAskStartsThePaceAndOnlyTheFirstFiftyAreTheSet() {
         var v = FleetVisible(); let t = fleetT0
