@@ -1507,8 +1507,8 @@ def test_a_step_judges_only_the_items_that_changed_since_the_one_before(tmp_path
     mark_still_open(ctx, item["id"])                                        # a mark turns, and the gateway restarts
     ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post)
     assert ctx.notifier.judged == 0                                         # a new notifier has judged nothing yet
-    ha_step(ctx)
-    assert cards(posts)[-1] == (item["tag"], "active") and len(cards(posts)) == 3   # the re-page, all the same
+    ha_step(ctx)                                                            # the re-page all the same, in the place
+    assert cards(posts)[1:] == [(quiet["tag"], "active"), (item["tag"], "passive")]   # after the other item's card
     policy.repage(ctx, ctx.notifier.sender, ctx.clock.now(), after=ctx.notifier.judged)   # nothing since: no row read
     assert len(posts) == 3 and queue(ctx) == []
 
