@@ -203,6 +203,61 @@ def test_a_session_whose_host_the_catalog_does_not_name_is_not_read(tmp_path):
     run(reader.ensure([gone], fresh_s=FLOOR_S))
     assert calls == [] and reader.get(ARES) is None and reader.in_flight() == 0 == reader.queued()
 
+# R3 of the dashboard's residual round: a session the catalog does not list, or lists archived, is not read at all,
+# and the floor of one that a call names is not dropped by that call.
+
+def listed_fleet(ctx, n=2):
+    """Make the context's catalog one whose `list` is answered from the listing given back, which a test changes and
+    reads again (`refresh_local`): `n` sessions on hera, the first two ARES and NIX, in the rows given back."""
+    row = json.loads((FIXTURES / "catalog_list.json").read_text())[0]
+    rows = [{**row, "id": one} for one in (ARES, NIX, *(f"{0x3000 + i:08x}-1794000000" for i in range(n - 2)))]
+    listing = {("list",): list(rows), ("remote", "list"): []}
+    ctx.catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner(listing, [])); run(ctx.catalog.refresh_local())
+    return listing, rows
+
+def test_a_session_the_catalog_does_not_list_or_lists_archived_is_not_read(tmp_path):
+    ctx = make_ctx(tmp_path); calls = []; ctx.run = fake_runner({OUT: REPLY}, calls); reader = SaidReader(ctx)
+    listing, rows = listed_fleet(ctx); ares, nix = ctx.catalog.session(ARES), ctx.catalog.session(NIX)
+    listing[("list",)] = [{**rows[0], "archived": True}]; run(ctx.catalog.refresh_local())   # ARES archived, NIX gone
+    async def go():
+        for _ in range(5):                                             # as it stood: a read at every call, 0 s apart
+            await reader.ensure([ares, nix], fresh_s=FLOOR_S)
+        assert calls == [] and reader.in_flight() == 0 == reader.queued()
+        assert reader.get(ARES) is None and reader.get(NIX) is None
+    run(go())
+
+def test_the_floor_of_a_session_no_longer_listed_is_kept_by_the_call_that_names_it(tmp_path):
+    ctx = make_ctx(tmp_path); calls = []; ctx.run = fake_runner({OUT: REPLY}, calls); reader = SaidReader(ctx)
+    listing, rows = listed_fleet(ctx); ares = ctx.catalog.session(ARES)
+    async def go():
+        await reader.ensure([ares], fresh_s=FLOOR_S); assert len(calls) == 1 and reader.get(ARES)
+        listing[("list",)] = rows[1:]; await ctx.catalog.refresh_local()
+        ctx.clock.advance(10); await reader.ensure([ares], fresh_s=FLOOR_S)
+        assert len(calls) == 1 and reader.get(ARES) is None            # not read; its entry dropped, its floor kept
+        listing[("list",)] = rows; await ctx.catalog.refresh_local()
+        ctx.clock.advance(10); await reader.ensure([ares], fresh_s=FLOOR_S); assert len(calls) == 1   # 20 s after its read
+        ctx.clock.advance(40); await reader.ensure([ares], fresh_s=FLOOR_S)
+        assert [argv[1:] for argv, _ in calls] == [["session", "output", "--json", ARES]] * 2   # at its floor, and whole
+    run(go())
+
+def test_a_queued_read_whose_session_left_the_listing_or_was_archived_meanwhile_is_not_made(tmp_path):
+    ctx = make_ctx(tmp_path); release = asyncio.Event(); calls = []
+    listing, rows = listed_fleet(ctx, n=10); ten = [ctx.catalog.session(r["id"]) for r in rows]
+    async def hung(argv, *, stdin=None, timeout, env=None):
+        calls.append(argv[-1]); await release.wait()
+        return RunResult(0, {"content": "late"}, 1, "0" * 64, False)
+    ctx.run = hung; reader = SaidReader(ctx)
+    async def go():
+        await reader.ensure(ten, fresh_s=FLOOR_S, wait_s=0.01); assert len(calls) == HERA_AT_ONCE and reader.queued() == 2
+        unlisted = dataclasses.replace(ten[0], id="ffffffff-1794000000")
+        await reader.ensure([unlisted], fresh_s=FLOOR_S, wait_s=0.01); assert reader.queued() == 2   # one not listed takes no turn
+        listing[("list",)] = [*rows[:8], {**rows[8], "archived": True}]; await ctx.catalog.refresh_local()
+        release.set(); await until(lambda: reader.in_flight() == 0 == reader.queued(), timeout=60)
+        assert calls == [s.id for s in ten[:8]] and all(reader.get(s.id) is None for s in ten[8:])
+        listing[("list",)] = rows; await ctx.catalog.refresh_local()
+        await reader.ensure(ten, fresh_s=FLOOR_S, wait_s=60); assert calls[8:] == [s.id for s in ten[8:]]   # no floor left of it
+    run(go())
+
 def test_a_runner_that_raises_is_a_failed_read_and_leaves_no_read_behind(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); reader = SaidReader(ctx)

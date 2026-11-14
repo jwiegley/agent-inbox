@@ -8,8 +8,8 @@ by `--if-version`, which agent-deck answers from a stat alone while the transcri
 the one reader of that call, which the engine shares). At most REMOTE_AT_ONCE reads of remotes' sessions and
 HERA_AT_ONCE of hera's run at once: a read that is due while its kind is at its cap waits its turn behind those asked
 for before it, so that every row of a screen that stands still is read in turn (the whole-branch review's F1). A
-session on a host whose last listing failed is not read; and `ensure` waits at most its `wait_s` for the reads of the
-sessions it names, which then finish into the cache.
+session on a host whose last listing failed is not read, nor is one that the catalog does not list, or lists archived;
+and `ensure` waits at most its `wait_s` for the reads of the sessions it names, which then finish into the cache.
 
 What is kept of a response is what is served of it (`kept_of`; §12.2 item 2, CC-24): its said line and its text,
 stripped of its escape sequences, sanitized and cut to RESPONSE_MOST, made once, when it is read, off the event
@@ -100,21 +100,25 @@ class SaidReader:
         M1); a read still waiting or running then is left to finish into the cache, and `get` gives what the cache
         holds meanwhile.
 
-        A session is due a read unless its host's last listing was not got, a read of it is already asked for, or
-        its last read began under `fresh_s` ago. A read that is due is queued: it runs at once while fewer reads of
-        its kind, a remote's or hera's, run than their cap, and else when its turn comes, in the order asked.
+        A session is due a read unless the catalog does not list it, or lists it archived (`_listed`), its host's
+        last listing was not got, a read of it is already asked for, or its last read began under `fresh_s` ago. A
+        read that is due is queued: it runs at once while fewer reads of its kind, a remote's or hera's, run than
+        their cap, and else when its turn comes, in the order asked.
 
         First, the entries of the sessions that the catalog no longer lists, or lists archived, are dropped, with
-        their floors (`_forget`)."""
+        the floors of those among them that this call does not name (`_forget`)."""
         catalog = self._ctx.catalog
         hosts = {} if catalog is None else catalog.hosts()
-        self._forget({} if catalog is None else catalog.sessions())
+        listed = {} if catalog is None else catalog.sessions()
+        sessions = list(sessions)
+        self._forget(listed, {session.id for session in sessions})
         now = self._ctx.clock.monotonic()
         asked: dict[str, asyncio.Task[None]] = {}
         for session in sessions:
             task = self._reads.get(session.id)
             began = self._began.get(session.id)
-            if task is None and _reachable(hosts, session) and (began is None or now - began >= fresh_s):
+            read = _listed(listed, session.id) and _reachable(hosts, session)
+            if task is None and read and (began is None or now - began >= fresh_s):
                 task = self._reads[session.id] = asyncio.create_task(self._turn(session))
                 task.add_done_callback(lambda done, session_id=session.id: self._ended(session_id, done))
             if task is not None:
@@ -122,14 +126,15 @@ class SaidReader:
         if asked:
             await asyncio.wait(asked.values(), timeout=wait_s)
 
-    def _forget(self, listed: dict[str, Session]) -> None:
+    def _forget(self, listed: dict[str, Session], named: set[str]) -> None:
         """Drop what is kept of each session that `listed`, the catalog's sessions, no longer names, or names
-        archived: its entry, and its floor unless a read of it is still asked for. A listing that failed leaves the
-        catalog's sessions as they were, so it drops none."""
-        for session_id in [one for one in self._cache if one not in listed or listed[one].archived]:
+        archived: its entry, and its floor unless a read of it is still asked for or the call names it (`named`, the
+        ids of its sessions), so that no caller that goes on naming such a session can have it read at every call. A
+        listing that failed leaves the catalog's sessions as they were, so it drops none."""
+        for session_id in [one for one in self._cache if not _listed(listed, one)]:
             del self._cache[session_id]
         for session_id in [one for one in self._began
-                           if (one not in listed or listed[one].archived) and one not in self._reads]:
+                           if not _listed(listed, one) and one not in self._reads and one not in named]:
             del self._began[session_id]
 
     def _ended(self, session_id: str, task: asyncio.Task[None]) -> None:
@@ -147,10 +152,12 @@ class SaidReader:
     async def _turn(self, session: Session) -> None:
         """Wait for the session's turn under its kind's cap, then read it. Its floor counts from here, where the
         read begins to run, not from when it was asked for, so that a read held back is not also floored for the
-        time it waited. A session whose host's listing failed while it waited is not read."""
+        time it waited. A session whose host's listing failed while it waited is not read, nor is one that left the
+        catalog's listing, or was archived, meanwhile."""
         async with self._gate(session.remote is not None):
             catalog = self._ctx.catalog
-            if catalog is None or not _reachable(catalog.hosts(), session):
+            if (catalog is None or not _listed(catalog.sessions(), session.id)
+                    or not _reachable(catalog.hosts(), session)):
                 return
             self._began[session.id] = self._ctx.clock.monotonic()
             self._running.add(session.id)
@@ -215,6 +222,12 @@ class SaidReader:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def _listed(listed: dict[str, Session], session_id: str) -> bool:
+    """Whether `listed`, the catalog's sessions, names the session, and not as archived."""
+    session = listed.get(session_id)
+    return session is not None and not session.archived
 
 
 def _reachable(hosts: dict[str, HostState], session: Session) -> bool:
