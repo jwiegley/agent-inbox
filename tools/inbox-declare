@@ -1,0 +1,431 @@
+#!/usr/bin/env python3
+"""inbox-declare: a session declares the question it is about to ask John (contracts C8.12).
+
+A session runs it just before it asks. It names the ask, the options with the one it recommends,
+whether other work waits, and a deadline with the option it then takes; the tool makes one record
+of them for the gateway to read.
+
+read_arguments checks the command line, each text by the record's bounds, and build_record makes
+the record from it. find_session says whose declaration it is: the tmux session of the first of the
+caller's ancestors that is a pane's process. spool_dir says where the records go, and write_record
+writes one there as the file <id>.json. main is the program: it does these in that order, prints the
+record's id, and gives each failure its exit status and its one line. Loading this file runs nothing.
+"""
+from __future__ import annotations
+
+# os, subprocess and uuid as modules, and Path by its name: the tests patch them through this module.
+import json
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+import uuid
+from collections.abc import Mapping
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+KEYS = ("v", "id", "at", "tmux_session", "ask", "options", "recommended", "blocking",
+        "deadline", "default", "protected", "risky", "time_sensitive")
+SPOOL_ENV = "AGENT_INBOX_DECLARE_DIR"
+MAX_BYTES = 8192
+UUID4 = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+VALUE_FLAGS = ("--ask", "--option", "--recommended", "--deadline", "--default")
+PLAIN_FLAGS = ("--blocking", "--protected", "--risky", "--time-sensitive")
+LETTERS = "ABCD"
+MAX_DEADLINE_MINUTES = 7 * 24 * 60
+EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+TMUX_ARGV = ["tmux", "list-panes", "-a", "-F", "#{pane_pid} #{session_name}"]
+PS_ARGV = ["ps", "-A", "-o", "pid=", "-o", "ppid="]
+TOOL_TIMEOUT_S = 10
+
+
+class Refused(ValueError):
+    """What exit 2 reports. str() of it is the clause the tool prints, and holds no value given."""
+
+
+def one_line(text: str) -> bool:
+    """Whether text is one line (C8.12): no line break, no tab and no other control character.
+
+    False for any character of the general categories Cc and Cs, a lone surrogate among them, and
+    for the line and paragraph separators, U+2028 and U+2029.
+    """
+    return not any(c in "\u2028\u2029" or unicodedata.category(c) in ("Cc", "Cs") for c in text)
+
+
+def read_arguments(argv: list[str]) -> dict | None:
+    """The command line as checked fields; None when --help stands where a flag may.
+
+    A value is taken as it stands: `--flag=VALUE` gives the value, and after `--flag` the next
+    argument is the value, whatever it is. The first failure is the one raised: the walk's, left
+    to right, then the record table's order.
+    """
+    given = {}
+    option_values = []
+    place = 0
+    while place < len(argv):
+        flag, equals, value = argv[place].partition("=")
+        place += 1
+        if flag == "--help":
+            if equals:
+                raise Refused("--help takes no value")
+            return None
+        if flag not in VALUE_FLAGS and flag not in PLAIN_FLAGS:
+            raise Refused("argument %d is no flag of inbox-declare" % place)
+        if flag in given:
+            raise Refused("%s is given twice" % flag)
+        if flag in PLAIN_FLAGS:
+            if equals:
+                raise Refused("%s takes no value" % flag)
+            given[flag] = True
+            continue
+        if not equals:
+            if place == len(argv):
+                raise Refused("%s needs a value" % flag)
+            value = argv[place]
+            place += 1
+        if flag == "--option":
+            option_values.append(value)
+        else:
+            given[flag] = value
+
+    if "--ask" not in given:
+        raise Refused("--ask is required")
+    ask = given["--ask"]
+    if not (1 <= len(ask) <= 500 and one_line(ask) and ask.strip()):
+        raise Refused("--ask must be one line of 1 to 500 characters, not white space alone")
+
+    if len(option_values) not in (0, 2, 3, 4):
+        raise Refused("--option must be given not at all, or 2 to 4 times")
+    options = []
+    for n, value in enumerate(option_values, 1):
+        letter = LETTERS[n - 1]
+        parts = value.split("|", 2)
+        if len(parts) < 2 or parts[0] != letter:
+            raise Refused("--option %d must begin with the letter %s and a bar" % (n, letter))
+        label = parts[1]
+        consequence = parts[2] if len(parts) == 3 else None
+        if not (1 <= len(label) <= 80 and one_line(label) and label.strip()):
+            raise Refused("--option %d: its label must be one line of 1 to 80 characters, not white space alone" % n)
+        if label.strip()[0] in "!/":
+            raise Refused("--option %d: its label must not begin with ! or /" % n)
+        if consequence is not None and not (1 <= len(consequence) <= 200 and one_line(consequence)):
+            raise Refused("--option %d: its consequence must be one line of 1 to 200 characters" % n)
+        if any(" ".join(label.split()) == " ".join(option["label"].split()) for option in options):
+            raise Refused("--option %d: its label repeats another option's" % n)
+        options.append({"letter": letter, "label": label, "consequence": consequence})
+    letters = [option["letter"] for option in options]
+
+    recommended = given.get("--recommended")
+    if recommended is not None and recommended not in letters:
+        raise Refused("--recommended must be one of the options' letters")
+
+    deadline_minutes = None
+    if "--deadline" in given:
+        match = re.fullmatch(r"([1-9][0-9]{0,4})([mh])", given["--deadline"])
+        minutes = int(match.group(1)) * (60 if match.group(2) == "h" else 1) if match else 0
+        if not 1 <= minutes <= MAX_DEADLINE_MINUTES:
+            raise Refused("--deadline must be whole minutes or hours, as 90m or 2h, from 1 minute to 7 days")
+        deadline_minutes = minutes
+
+    default = given.get("--default")
+    if default is not None:
+        if deadline_minutes is None:
+            raise Refused("--default is given only with --deadline")
+        if default not in letters:
+            raise Refused("--default must be one of the options' letters")
+
+    return {"ask": ask, "options": options, "recommended": recommended,
+            "blocking": "--blocking" in given, "deadline_minutes": deadline_minutes, "default": default,
+            "protected": "--protected" in given, "risky": "--risky" in given,
+            "time_sensitive": "--time-sensitive" in given}
+
+
+def _stamp(ms: int) -> str:
+    """Milliseconds since the epoch as a C0.3 timestamp: UTC, three fractional digits and Z."""
+    return (EPOCH + timedelta(milliseconds=ms)).replace(tzinfo=None).isoformat(timespec="milliseconds") + "Z"
+
+
+def build_record(argv: list[str], tmux_session: str, now: datetime | float) -> dict:
+    """The record of C8.12 for this command line, with a new id.
+
+    `now` is an aware datetime, truncated to the millisecond, or Unix seconds, rounded to it. Raises
+    Refused for what exit 2 reports, --help and a tmux_session out of its bounds among it, and
+    TypeError for a datetime with no zone.
+    """
+    if not (isinstance(tmux_session, str) and 1 <= len(tmux_session) <= 128 and one_line(tmux_session)):
+        raise Refused("the tmux session's name is out of its bounds")
+    fields = read_arguments(argv)
+    if fields is None:
+        raise Refused("--help makes no record")
+    return _record(fields, tmux_session, now)
+
+
+def _record(fields: dict, tmux_session: str, now: datetime | float) -> dict:
+    """The record for read_arguments' fields, with a new id; build_record says what `now` is."""
+    if isinstance(now, datetime):
+        at_ms = (now - EPOCH) // timedelta(milliseconds=1)
+    else:
+        at_ms = round(now * 1000)
+    minutes = fields["deadline_minutes"]
+    return {"v": 1, "id": str(uuid.uuid4()), "at": _stamp(at_ms), "tmux_session": tmux_session,
+            "ask": fields["ask"], "options": fields["options"], "recommended": fields["recommended"],
+            "blocking": fields["blocking"], "deadline": None if minutes is None else _stamp(at_ms + minutes * 60000),
+            "default": fields["default"], "protected": fields["protected"], "risky": fields["risky"],
+            "time_sensitive": fields["time_sensitive"]}
+
+
+def spool_dir(env: Mapping[str, str], home: Path) -> Path:
+    """Where the records go (C8.12): env's AGENT_INBOX_DECLARE_DIR, or the spool under home.
+
+    The home must be an absolute path, with the variable or without it: under any other the spool
+    would lie in the caller's working directory. The variable counts when it is set and not empty,
+    and must then be an absolute path too. What is not one raises OSError. No other variable is read.
+    """
+    if not home.is_absolute():
+        raise OSError("the home is not an absolute path")
+    given = env.get(SPOOL_ENV)
+    if not given:
+        return home / ".local" / "state" / "agent-inbox" / "declarations"
+    if not os.path.isabs(given):
+        raise OSError("%s is not an absolute path" % SPOOL_ENV)
+    return Path(given)
+
+
+def write_record(record: dict, spool: str | os.PathLike) -> Path:
+    """Write record into spool as <id>.json, mode 0600, and return that path (C8.12).
+
+    The file is json.dumps(record, ensure_ascii=False) and a line feed, in UTF-8. It is written
+    whole as .<id>.json.tmp in the spool, synced, and renamed into place. The spool and each
+    missing parent are made with mode 0700, whatever the umask; a directory already there, or made
+    by another declarer meanwhile, is left as it is. Raises ValueError when the id is no lowercase
+    UUID v4 or a text cannot be UTF-8, Refused when the file would be over MAX_BYTES, and OSError
+    when the spool cannot be made or written. The first two make nothing, and after any of them the
+    spool holds no file of this call.
+    """
+    record_id = record.get("id")
+    if not (isinstance(record_id, str) and re.fullmatch(UUID4, record_id)):
+        raise ValueError("the record's id is no lowercase UUID v4")
+    data = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
+    if len(data) > MAX_BYTES:
+        raise Refused("the record is over 8 KiB")
+
+    spool = Path(spool)
+    missing = []
+    for directory in (spool, *spool.parents):
+        if directory.exists():
+            break
+        missing.append(directory)
+    for directory in reversed(missing):
+        try:
+            os.mkdir(directory, 0o700)
+        except FileExistsError:
+            # Another declarer made it since the look: it is there, and is left as it is. What is
+            # there and is no directory fails the next step, as an OSError.
+            continue
+        os.chmod(directory, 0o700)
+
+    final = spool / (record_id + ".json")
+    tmp = spool / ("." + record_id + ".json.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+            rest = data
+            while rest:
+                rest = rest[os.write(fd, rest):]
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, final)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return final
+
+
+def pane_sessions(text: str) -> dict[int, str | None]:
+    """Each pane's process and its session's name, from the output of TMUX_ARGV.
+
+    A line is 1 to 10 ASCII digits, one space and a name that is not empty; any other line is
+    passed over, a run of digits longer than int() takes among them. The text is split at line
+    feeds alone, so that a name holding any other break stays whole and fails one_line. A process
+    listed under two different names is given as None: it is nobody's.
+    """
+    panes = {}
+    for line in text.split("\n"):
+        match = re.fullmatch(r"([0-9]{1,10}) (.+)", line, flags=re.S)
+        if not match:
+            continue
+        pid, name = int(match.group(1)), match.group(2)
+        panes[pid] = name if panes.get(pid, name) == name else None
+    return panes
+
+
+def process_table(text: str) -> dict[int, int]:
+    """Each process and its parent, from the output of PS_ARGV.
+
+    A line is two runs of 1 to 10 ASCII digits, with white space before, between and after them
+    and nothing else; any other line is passed over.
+    """
+    parents = {}
+    for line in text.split("\n"):
+        match = re.fullmatch(r"\s*([0-9]{1,10})\s+([0-9]{1,10})\s*", line)
+        if match:
+            parents[int(match.group(1))] = int(match.group(2))
+    return parents
+
+
+def session_of(pid: int, parents: dict[int, int], panes: dict[int, str | None]) -> str | None:
+    """The session of the first of pid and its ancestors that is a pane's process (C8.12, SEC-4).
+
+    None when the ancestry ends, or comes round on itself, before a pane's process is met, and
+    when that process is listed under two names.
+    """
+    seen = set()
+    while pid > 0 and pid not in seen:
+        if pid in panes:
+            return panes[pid]
+        if pid not in parents:
+            return None
+        seen.add(pid)
+        pid = parents[pid]
+    return None
+
+
+def ask_tool(argv: list[str]) -> str | None:
+    """The command's stdout; None when it could not be run, ran past TOOL_TIMEOUT_S, or failed.
+
+    It runs with this process's own environment, so that tmux finds its server as any client in
+    the pane does, with no input, and with its stderr dropped. Bytes that are not UTF-8 come back
+    as lone surrogates, which one_line refuses, so that no other line is lost with them.
+    """
+    try:
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, timeout=TOOL_TIMEOUT_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    return done.stdout.decode("utf-8", errors="surrogateescape")
+
+
+def find_session(ppid: int, ask=ask_tool) -> str | None:
+    """The record's tmux_session for a tool whose parent is ppid; None when it has none (exit 3).
+
+    tmux is asked for its panes, then ps for the process table. None when either could not be
+    asked (a table that could not be read is not an empty one: ppid may be the pane's own
+    process), when no ancestor is a pane's process, and when the session's name is not one line
+    of 1 to 128 characters.
+    """
+    panes_text = ask(TMUX_ARGV)
+    if panes_text is None:
+        return None
+    table_text = ask(PS_ARGV)
+    if table_text is None:
+        return None
+    name = session_of(ppid, process_table(table_text), pane_sessions(panes_text))
+    if name is not None and 1 <= len(name) <= 128 and one_line(name):
+        return name
+    return None
+
+
+HELP = """\
+Declare the shape of the question you are about to ask John. Run it just before you ask, then end
+your reply with the ask, word for word.
+
+inbox-declare --ask TEXT [--option 'LETTER|LABEL[|CONSEQUENCE]']... [--recommended LETTER]
+              [--blocking] [--deadline N(m|h)] [--default LETTER]
+              [--protected] [--risky] [--time-sensitive]
+
+  --ask TEXT            required: the question, word for word as you are about to write it; one
+                        line of 1 to 500 characters
+  --option 'LETTER|LABEL[|CONSEQUENCE]'
+                        an option: give none, or 2 to 4 with the letters from A in order. LABEL
+                        is what John sees: one line of 1 to 80 characters, not beginning with !
+                        or /. CONSEQUENCE is what choosing it brings about: one line of 1 to 200
+                        characters
+  --recommended LETTER  the option you recommend
+  --blocking            other work waits on the answer
+  --deadline N(m|h)     when you will act alone, from now: N minutes or hours, from 1 minute to
+                        7 days
+  --default LETTER      the option you will then take; given only with --deadline
+  --protected           the answer authorizes a protected action: a push, publish, activation or
+                        switch, deletion, history rewrite, spending, scope change, or a touch on
+                        another session's files
+  --risky               the answer authorizes a risky action
+  --time-sensitive      the question is time-sensitive
+  --help                print this and exit
+
+With no --option, the question is one that John answers in his own words.
+
+It prints the declaration's id and exits 0. Exit 2: an argument is missing, repeated or out of
+its bounds. Exit 3: it was not run from a tmux pane. Exit 4: the spool could not be written. On
+exits 2, 3 and 4 nothing is declared: ask your question all the same.
+"""
+
+
+def _say(stream, text: str) -> None:
+    """Write text to stream and flush it, so that a stream that cannot take it fails here.
+
+    Left to the interpreter's end, that failure is status 120 and lines of the interpreter's own.
+    Such a stream is closed before the failure is raised, so that the text is not tried again then.
+    """
+    try:
+        stream.write(text)
+        stream.flush()
+    except Exception:
+        try:
+            stream.close()
+        except Exception:
+            pass
+        raise
+
+
+def main(argv=None, *, env=None, home=None, ppid=None, ask=ask_tool, now=None, stdout=None, stderr=None) -> int:
+    """Run the tool and return its exit status (C8.12).
+
+    0: the record is written, and stdout is its id; --help prints HELP, asks nothing and writes
+    nothing. 2: an argument is refused, and stderr names it. 3: the caller descends from no tmux
+    pane. 4: the spool could not be written, which is also what an account with no home, or with
+    one that is no absolute path, gets. 1: a failure nobody foresaw, as one line and never a
+    traceback, which could carry an argument's text; a stdout that cannot take the id is one, and
+    the record then stands, written before it. Each None is the process's own: its arguments,
+    its environment, its home, its parent, its clock and its two streams. The arguments are checked
+    before tmux is asked, and the home is read only when the record is ready to be written.
+    """
+    stdout = sys.stdout if stdout is None else stdout
+    stderr = sys.stderr if stderr is None else stderr
+    try:
+        try:
+            fields = read_arguments(sys.argv[1:] if argv is None else argv)
+            if fields is None:
+                _say(stdout, HELP)
+                return 0
+            tmux_session = find_session(os.getppid() if ppid is None else ppid, ask)
+            if tmux_session is None:
+                stderr.write("inbox-declare: not in a tmux pane; nothing declared\n")
+                return 3
+            record = _record(fields, tmux_session, datetime.now(timezone.utc) if now is None else now)
+            try:
+                if home is None:
+                    try:
+                        home = Path.home()
+                    except (KeyError, RuntimeError) as none_found:   # KeyError is Python 3.9's
+                        raise OSError("the account has no home to be found") from none_found
+                write_record(record, spool_dir(os.environ if env is None else env, home))
+            except OSError:
+                stderr.write("inbox-declare: cannot write the spool; nothing declared\n")
+                return 4
+        except Refused as refused:
+            stderr.write("inbox-declare: %s; nothing declared\n" % refused)
+            return 2
+        _say(stdout, record["id"] + "\n")
+        return 0
+    except Exception:
+        stderr.write("inbox-declare: failed unexpectedly\n")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
