@@ -564,7 +564,9 @@ private struct Gateway {
     /// What the direct route does with the next `ask:` item's answer whose hold falls due.
     var declaredOutcome = DeclaredAnswerOutcome.recorded
     /// The winner of each item that closed on outside evidence without its own answer, by item id (`closeOnEvidence`):
-    /// what a later answer's 409 names, whatever answer the item still carries (C3.1, C1.8, C8.12).
+    /// what a later answer's 409 names, whatever answer the item still carries (C3.1, C1.8, C8.12), for as long as the
+    /// item stays out of the stream: one that comes back into its run, by a write of the fake's or an event a test
+    /// emits, has it no longer (`add`).
     var winners: [String: JSONValue] = [:]
     /// The chats whose recorded held Chat waits for the session's next turn, its continuation poll (C3.3), by chat id.
     var continuations: Set<String> = []
@@ -859,7 +861,13 @@ private struct Gateway {
 
     // MARK: The log
 
+    /// Appends `event` to the log and pushes it to every open stream. An item that the event carries in the stream
+    /// again is no longer the close's that kept a winner for it (`winners`): the winner goes, so that a later 409 names
+    /// whoever decides the item from here on, as hera names a winner from the item as it stands (`_winner`).
     private mutating func add(_ event: LoggedEvent) {
+        if event.type == "item", event.data["stream"]?.isNull == false, let id = event.data["id"]?.stringValue {
+            winners[id] = nil
+        }
         log.append(event)
         push(event.frame)
     }

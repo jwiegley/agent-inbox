@@ -517,4 +517,38 @@ import AgentInboxFixtures
             #expect(menu?.shape == "declared" && menu?.risk.rule == "declared-risky" && menu?.timeSensitive.value == true)
         }
     }
+
+    /// The app stream's ledger, Task 1 ("the fake's kept winner is never cleared"): the winner that the fake keeps for
+    /// an item closed on outside evidence goes when the item is in its run again, as hera names a winner from the item
+    /// as it stands (`_winner`) and never from a close that is over.
+    @Test func aKeptWinnerGoesWhenItsItemComesBack() async throws {
+        let (fake, c, clock) = setup()
+        fake.withdraws(DeclaredIDs.menu, .answeredInPane)
+        let first = await refused { try await c.call(.answer(itemId: DeclaredIDs.menu, body: answer(DeclaredIDs.menu, "2", clock))) }
+        #expect(summary(first) == "409 already_answered Already answered in the pane.")
+        // The card is in its run again, as hera's engine stores one whose source shows it open once more.
+        let head = try await sync(c).head
+        let card = String(decoding: Fixtures.data("declared-menu"), as: UTF8.self)
+            .replacingOccurrences(of: #""seq": 1042, "rev": 1"#, with: #""seq": \#(head + 1), "rev": 9"#)
+        fake.emit(#"{"seq": \#(head + 1), "at": "2026-11-07T22:20:05.000Z", "type": "item", "data": \#(card)}"#)
+        let back = try await latest(c, DeclaredIDs.menu)
+        #expect(back?.state == .open && back?.stream == .blocking && back?.rev == 9)
+        _ = try await c.call(.answer(itemId: DeclaredIDs.menu, body: answer(DeclaredIDs.menu, "2", clock)))
+        advance(fake, clock, 3)
+        #expect(try await latest(c, DeclaredIDs.menu)?.state == .answered)
+        let later = await refused { try await c.call(.answer(itemId: DeclaredIDs.menu, body: answer(DeclaredIDs.menu, "1", clock))) }
+        #expect(summary(later) == "409 already_answered Already answered on iPhone: 2.")
+        #expect(later?.body.winner?.by == .app && later?.body.winner?.deviceId == "7c1e2b9a40d3" && later?.body.winner?.choice == "2")
+
+        // The same for an item that a write of the fake's own brings back: a chat withdrawn, back with its session's
+        // next message and put down by Done for now, is no longer the withdrawal's.
+        fake.withdraws(DeclaredIDs.chat, .resolvedInSession)
+        fake.sessionReplies("d5e6f7a8-1794050000", text: "The next thing.")
+        _ = try await c.call(.done(chatId: DeclaredIDs.chat, body: HoldBody(holdMs: 3000)))
+        advance(fake, clock, 3)
+        let done = try await latest(c, DeclaredIDs.chat)
+        let again = await refused { try await c.call(.done(chatId: DeclaredIDs.chat, body: HoldBody(holdMs: 3000))) }
+        #expect(again?.status == 409 && again?.body.error.code == "already_answered")
+        #expect(again?.body.winner?.at == done?.reason?.at && done?.state == .doneForNow)
+    }
 }
