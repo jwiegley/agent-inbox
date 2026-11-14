@@ -578,6 +578,31 @@ extension FleetDetailContractTests {
         #expect(digestAsks(fake) == 3 && m.digests.isEmpty)
     }
 
+    /// R10 of the fix wave's residual round, from an iPad failure nobody explained (a steward's detail that showed no
+    /// Status for 60 s after a purge): a read of the snapshot, or of a detail, that was on its way at a purge and that
+    /// the purge's new epoch drops is due at once when the app may read again, and not at its 30 s. The clock here
+    /// stands still, as fixture mode's does, where a read left not due would never be made again.
+    @Test func aReadAPurgeDropsIsDueAtTheNextTickUnderAClockThatStandsStill() async throws {
+        for path in ["/v1/fleet", stewardPath] {
+            let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now }), may = MayRead()
+            may.read = true
+            let held = Holding(fake, holding: path, after: 1, accepting: true), m = fleetModel(held, clock) { may.read }
+            await m.show(.steward("nix-steward"))
+            #expect(m.snapshot != nil && m.stewardDetails["nix-steward"] != nil, "\(path)")
+            let reading = Task { path == stewardPath ? await m.loadSteward("nix-steward") : await m.refresh() }
+            try await held.arrived()
+            may.read = false; m.forget()                              // the purge, as the app leaves the front
+            held.release(); await reading.value
+            #expect(m.isEmpty && m.isShown(.steward("nix-steward")), "\(path)")
+            let snapshots = count(fake, "/v1/fleet"), details = count(fake, stewardPath)
+            await m.tick(now: clock.now); #expect(m.isEmpty && count(fake, "/v1/fleet") == snapshots, "\(path)")
+            may.read = true                                           // back in front, at the same instant
+            await m.tick(now: clock.now)
+            #expect(count(fake, "/v1/fleet") == snapshots + 1 && count(fake, stewardPath) == details + 1, "\(path)")
+            #expect(m.snapshot != nil && m.stewardDetails["nix-steward"] != nil && m.line == nil && m.detailLines.isEmpty, "\(path)")
+        }
+    }
+
     /// A purge forgets a digest's wait with the digest. John's next ask, still on its way when the old wait would have
     /// ended, is then not made a second time beside itself.
     @Test func aPurgeForgetsADigestsWaitSoThatTheNextAskIsNotDoubled() async throws {
