@@ -214,7 +214,8 @@ def test_what_was_declared_on_a_chat_ends_four_ways(tmp_path, how):
     tick_at(ctx, engine, sources, CTX_NOW + 20)
     chat = get_item(ctx.db, CHAT)
     assert verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 20
-    assert {key: chat[key] for key in PRIOR} == prior            # derived again, nothing blocking, no deadline, the risk it had before
+    assert {key: chat[key] for key in PRIOR} == prior            # derived again, nothing blocking, no deadline
+    assert chat["risk"] == {"level": "routine", "rule": None, "context_word": None}      # and its own risk: the declared floor gone
 
 def test_a_message_of_johns_made_before_the_acceptance_ends_nothing_declared_on_the_chat(tmp_path):
     ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")

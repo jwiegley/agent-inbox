@@ -23,6 +23,7 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.declarations import from_json
 from agent_inbox.shape.declared import PRIOR, decorate_chat, overlay, own_risk, undecorate
 from agent_inbox.shape.risk import find_action
+from agent_inbox.sources import Output
 from agent_inbox.store import events_after, get_item, newest_message, put_item, put_message, txn
 from tests.fakes import FakeSources
 from tests.helpers import CTX_NOW, blocking_chat, ha_ctx, ha_due, ha_step, open_ids
@@ -297,15 +298,15 @@ def test_a_second_declaration_keeps_the_risk_of_its_own_question_as_what_stood_b
     said(sources, "It passes.\n\n" + PUSH, at=CTX_NOW + 24, version="v2", request="r2", message="m2")
     tick_at(ctx, engine, sources, CTX_NOW + 25)
     one, two = priors(ctx, first, second)
-    assert (one["risk"], two["risk"]) == (ROUTINE, PUSH_RISK)    # each row keeps the risk of its own message
-    assert {key: two[key] for key in PRIOR if key != "risk"} == {key: one[key] for key in PRIOR if key != "risk"}
+    assert "risk" not in one and "risk" not in two and one == two            # no row keeps a risk: it is never put back
     chat = get_item(ctx.db, CHAT)
     assert (chat["risk"], chat["ask"], undecorate(chat, two)["risk"]) == (PUSH_RISK, PUSH, PUSH_RISK)    # ended, no lower
     third = declare(spool.path, ["--ask", NEXT, "--risky"], now=CTX_NOW + 40)       # and a routine one after it
     said(sources, "Pushed.\n\n" + NEXT, at=CTX_NOW + 44, version="v3", request="r3", message="m3")
     tick_at(ctx, engine, sources, CTX_NOW + 45)
-    assert priors(ctx, third)[0]["risk"] == ROUTINE              # is not kept protected by the question before it
-    assert get_item(ctx.db, CHAT)["risk"] == {"level": "risky", "rule": "declared-risky", "context_word": None}
+    chat = get_item(ctx.db, CHAT)                                # is not kept protected by the question before it
+    assert chat["risk"] == {"level": "risky", "rule": "declared-risky", "context_word": None}
+    assert undecorate(chat, priors(ctx, third)[0])["risk"] == ROUTINE        # and, ended, is routine by its own rules
 
 @pytest.mark.parametrize("first_says", [("--blocking",), ("--blocking", "--protected")])
 def test_a_second_declaration_whose_page_came_first_keeps_the_paged_questions_risk(tmp_path, first_says):
@@ -326,7 +327,7 @@ def test_a_second_declaration_whose_page_came_first_keeps_the_paged_questions_ri
     one, two = priors(ctx, first, second)
     assert (verdict_of(ctx, first["id"])["ended_at"], standing(ctx.db, CHAT)["id"]) == (CTX_NOW + 31, second["id"])
     assert message_count(ctx, CHAT, "agent") == 2 and newest_message(ctx.db, CHAT, "agent")[1]["format"] == "pane"   # no message added
-    assert (one["risk"], two["risk"]) == (ROUTINE, PUSH_RISK)    # the first's was the canary's: it is not put back over the page's
+    assert "risk" not in one and "risk" not in two               # the first's was the canary's: nothing keeps it to put back
     for t in (31, 36, 41):                                       # at the acceptance, and through the engine's next ticks
         tick_at(ctx, engine, sources, CTX_NOW + t)
         chat = get_item(ctx.db, CHAT)
@@ -351,7 +352,8 @@ def test_a_response_that_joins_behind_a_newer_message_keeps_that_messages_risk(t
     one, two = priors(ctx, first, second)
     chat = get_item(ctx.db, CHAT)
     assert message_count(ctx, CHAT, "agent") == 3 and newest_message(ctx.db, CHAT, "agent")[0] == REPLY_KEY + "test"
-    assert (one["risk"], two["risk"], chat["risk"], chat["ask"]) == (ROUTINE, PUSH_RISK, PUSH_RISK, PUSH)   # its newest message's own
+    assert (chat["risk"], chat["ask"], undecorate(chat, two)["risk"]) == (PUSH_RISK, PUSH, PUSH_RISK)   # its newest message's own
+    assert "risk" not in one and "risk" not in two
     assert (chat["shape"], chat["blocking"], standing(ctx.db, CHAT)["id"]) == ("declared", BLOCKS, second["id"])
 
 def test_own_risk_is_the_chats_under_whatever_floor_stands_on_it(tmp_path):
@@ -365,6 +367,23 @@ def test_own_risk_is_the_chats_under_whatever_floor_stands_on_it(tmp_path):
     for flags, level in ((("--protected",), "protected"), (("--risky",), "risky")):          # and a routine chat's, raised
         decorated = decorate_chat({**plain, "risk": {**ROUTINE, "context_word": "push"}}, record(tmp_path, *flags), capped=False)
         assert decorated["risk"]["level"] == level and own_risk(decorated) == {**ROUTINE, "context_word": "push"}
+
+def test_no_risk_is_kept_in_prior_and_none_that_a_row_holds_is_put_back(tmp_path):
+    ctx, engine, sources, spool = scene(tmp_path)                # the ruling on Task 7b's parked finding: risk only rises
+    made = declare(spool.path, ["--ask", PUSH, "--blocking"], now=CTX_NOW)
+    said(sources, "It passes.\n\n" + PUSH, at=CTX_NOW + 4); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    chat, prior = get_item(ctx.db, CHAT), priors(ctx, made)[0]
+    assert "risk" not in PRIOR and set(prior) == set(PRIOR) and chat["risk"] == PUSH_RISK
+    stale = {**prior, "risk": dict(ROUTINE)}                     # a row written before this, its snapshot of another message's risk
+    assert undecorate(chat, stale)["risk"] == PUSH_RISK          # is not put back over the chat's own for the message it shows
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE declarations SET prior = ? WHERE id = ?", (json.dumps(stale), made["id"]))
+    put_message(ctx.db, {**blank_message(CHAT, None, "agent", ts(CTX_NOW + 8)), "text": "On it."}, CTX_NOW + 8, "reply:send:test", False)
+    sources.outputs[ARES] = Output("unchanged", version="v1"); tick_at(ctx, engine, sources, CTX_NOW + 10)
+    chat = get_item(ctx.db, CHAT)                                # the declaration ended by the agent's next message
+    assert (chat["shape"], chat["risk"]) == ("derived", PUSH_RISK)           # undecorated, and no lower than its own rules give
+    floored = decorate_chat({**chat, "ask": CANARY[1], "risk": dict(ROUTINE)}, record(tmp_path, "--protected"), capped=False)
+    assert floored["risk"]["rule"] == "declared-protected" and undecorate(floored, prior)["risk"] == ROUTINE   # a floor goes with its declaration
 
 def test_a_second_declaration_carries_only_what_it_declares(tmp_path):
     ctx, engine, sources, spool, first = accepted_chat(tmp_path, "--blocking", "--risky", "--deadline", "1h", "--time-sensitive")
@@ -383,7 +402,7 @@ def test_what_stood_before_is_the_chats_own_risk_for_the_declared_message(tmp_pa
     own = {"level": "protected", "rule": "vocab:" + find_action(PUSH), "context_word": None}
     chat = get_item(ctx.db, CHAT)
     assert chat["risk"] == own                                   # a higher level of the chat's own stands, with its own rule
-    assert json.loads(verdict_of(ctx, made["id"])["prior"])["risk"] == own       # and ending the declaration lowers nothing
+    assert undecorate(chat, priors(ctx, made)[0])["risk"] == own                 # and ending the declaration lowers nothing
 
 def test_a_chat_done_for_now_comes_back_with_the_declared_question(tmp_path):
     ctx, engine, sources, spool, first = accepted_chat(tmp_path)

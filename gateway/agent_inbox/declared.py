@@ -36,12 +36,13 @@ session has moved on.
 **One with no options is its session's chat's** (`Declared._accept_chat`; C8.12, "Prose with no options"): the chat
 takes the response as the agent's next message, unless the scanner's page of the question came first and is the
 chat's newest already, and from then on carries what was declared (`shape.declared.decorate_chat`), which the engine
-puts on at every write of the chat (`Engine._store`, by `standing`). The row keeps what the decoration changes as it
-stood before it (`prior`), which is taken once, at the acceptance, from the chat with nothing declared on it: a
-second declaration on a chat that still carries one ends the first (`end`) and takes the chat with the first's
-decoration off, so that what is put back is never a declared chat's fields. The risk that the row keeps is the
-chat's own for the agent message that is its newest at the acceptance, the response or the page that came first, and
-never the first declaration's, which was for another message (`shape.declared.own_risk`). A declaration that makes
+puts on at every write of the chat (`Engine._store`, by `standing`). The row keeps what the decoration sets as it
+stood before it (`prior`, the fields of `shape.declared.PRIOR`), which is taken once, at the acceptance, from the
+chat with nothing declared on it: a second declaration on a chat that still carries one ends the first (`end`) and
+takes the chat with the first's decoration off, so that what is put back is never a declared chat's fields. No row
+keeps a risk (the coordinator's ruling on Task 7b): a decoration only raises the chat's risk, and wherever one is
+taken off the risk is the chat's own for the agent message that is then its newest, read from the chat as it stands
+(`shape.declared.undecorate`, `own_risk`), so that no ending can lower it. A declaration that makes
 the chat notify is an arrival of its own (`notify.policy.arrive_again`), whether or not it changed the chat.
 
 **The cap** (`capped`; C8.12, "The cap on time-sensitive declarations"; the coordinator's ruling 11): at most one open
@@ -132,7 +133,7 @@ from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.scanstate import HERA, Page
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.sanitize import sanitize
-from agent_inbox.shape.declared import PRIOR, answers_to, holds_ask, own_risk, shape_ask, undecorate
+from agent_inbox.shape.declared import PRIOR, answers_to, holds_ask, shape_ask, undecorate
 from agent_inbox.shape.escapes import session_chat_escape
 from agent_inbox.shape.pages import prose_message
 from agent_inbox.sources import Output, Snapshot, Sources
@@ -533,10 +534,8 @@ def _first_seq(message: dict) -> int | None:
 
 def _undecorated(chat: dict, row: sqlite3.Row) -> dict:
     """`chat` with the decoration of `row`, the declaration that stood on it, taken off, as a copy: the fields of
-    PRIOR by the row's `prior` (`undecorate`), but the risk, which is the chat's own as the chat now stands
-    (`shape.declared.own_risk`), since `prior` kept the risk of the message that was the newest at the acceptance,
-    and another may be the newest by now."""
-    return {**undecorate(chat, json.loads(row["prior"])), "risk": own_risk(chat)}
+    PRIOR by the row's `prior`, and the risk the chat's own as the chat now stands (`shape.declared.undecorate`)."""
+    return undecorate(chat, json.loads(row["prior"]))
 
 
 class Declared:
@@ -776,22 +775,21 @@ class Declared:
         (`executors.conductor.following`), or, where the store holds none, one made now as a call's is
         (`made_chat`, `empty`), by the direct route until the tick's discussions shape it. A declaration that still
         stands on it (`standing`) is ended first (`end`), and its decoration taken off: the fields of PRIOR by its
-        own `prior` (`undecorate`), but the risk, which is the chat's own as the chat now stands
-        (`shape.declared.own_risk`), since the `prior` of the first kept the risk of the message that was the newest
-        at its own acceptance, and another may be the newest by now. Then the response joins the chat as the agent's
+        own `prior`, and the risk the chat's own as the chat now stands, since another message may be the newest by
+        now than at the first's acceptance (`undecorate`). Then the response joins the chat as the agent's
         message (`_with_response`), stored under `declared:<the record's id>`: its text the `question` read's body,
         sanitized as every text of a session's is (C0.4), in Markdown, its ask the declared ask, at the response's
         timestamp. None is added where the scanner's page of the question came first (`_page_came_first`): that
         page is the declared message, and the chat stays as the page left it.
 
         The row is the verdict `chat` with the chat's id and, as `prior`, the fields of PRIOR as the chat then has
-        them, nothing declared on it. So the risk kept is the chat's own for its newest agent message, in each of
-        the three cases: the response's, read by `_with_response`, where the response joins as the newest; the
-        page's, as its fold left it, where the page came first; and that of a message newer than the response, as
-        its maker left it, where the response joins behind it. The declaration adds its floor to that and no more,
-        so that no acceptance lowers the risk that the chat's own rules give its newest message (C8.12: raised,
-        never lowered), and ending this declaration by that `prior` puts back no less while that message is still
-        the newest (`shape.declared.undecorate` says what holds after it is not). The chat is
+        them, nothing declared on it; the risk is none of them. The chat's risk at this point is its own for its
+        newest agent message, in each of the three cases: the response's, read by `_with_response`, where the
+        response joins as the newest; the page's, as its fold left it, where the page came first; and that of a
+        message newer than the response, as its maker left it, where the response joins behind it. The declaration
+        adds its floor to that and no more, so that no acceptance lowers the risk that the chat's own rules give
+        its newest message (C8.12: raised, never lowered), and ending this declaration reads the chat's own again
+        for the message that is then its newest (`shape.declared.undecorate`). The chat is
         written by the engine's one write (`_store`), which decorates it by the new row, the cap that the row keeps
         with it. Where the declaration makes the chat notify, saying `--blocking`, or `--time-sensitive` within the
         cap, the chat arrives again for the notifier, its row there set back to waiting in this transaction and
@@ -806,7 +804,7 @@ class Declared:
             chat = following(chat, session, None, positron_hosts=self.ctx.cfg.positron_hosts)
         stands = standing(db, chat_id)
         if stands is not None:
-            chat = {**undecorate(chat, json.loads(stands["prior"])), "risk": own_risk(chat)}
+            chat = undecorate(chat, json.loads(stands["prior"]))
             end(db, stands["id"], now)
         message = None
         if not _page_came_first(newest_message(db, chat_id, "agent"), out.timestamp):
