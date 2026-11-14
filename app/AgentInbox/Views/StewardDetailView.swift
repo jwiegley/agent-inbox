@@ -8,9 +8,10 @@ import SwiftUI
 /// shows and undoes like any other (`WriteOp.digest`, C3.4), whose answer comes in the steward's chat. Read DIGEST.md
 /// asks hera for the file's text, which is read only then (`FleetModel.readDigest(_:)`), and shows it as Markdown. Pinned
 /// at the foot is Chat, which opens the chat hera holds for the steward's session by the direct route (§7.8;
-/// `FleetModel.openChat(session:)`), or says for 2 s why it could not. The key C does the same (§11), in the iPad's detail
-/// column too, where the detail lies over the question it was opened from; beside the Fleet there it leaves the keys to
-/// the Fleet's list (`fleetListHoldsKeys`), so that one screen holds them.
+/// `FleetModel.openChat(session:)`), or says for 2 s why it could not. The key C does the same (§11), and Escape goes
+/// back while something lies under the detail in a stack. In the iPad's columns, beside the stream or the Fleet, the
+/// detail leaves the keys to that list, whose C comes to this steward all the same (`columnKeys`,
+/// `FleetOpening.keyCommand`), so that one screen holds them.
 ///
 /// The screen is a fleet view (`showsFleet`), and it draws the fleet's model and holds nothing of the fleet itself: the
 /// steward's Conductor as the snapshot lists it, else as its detail serves it (`FleetModel.shownConductor`), the
@@ -39,14 +40,18 @@ struct StewardDetailView: View {
     @State private var opening = false
     /// The screen's commands, which its keys and the menu bar read as they act (§11).
     @State private var commands = ScreenCommands()
-    /// Whether the Fleet's list beside the detail holds the keys, which the detail then leaves to it.
-    @Environment(\.fleetListHoldsKeys) private var listHoldsKeys
+    /// Who holds the keys in the window: where the list beside the detail does, the detail leaves them to it.
+    @Environment(\.columnKeys) private var keys
+    /// Pops the detail off the stack it was pushed on (`goBack(by:)`).
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let fleet = app.fleet
         let detail = fleet?.stewardDetails[name]
         let conductor = fleet?.shownConductor(name)
         let session = conductor?.sessionId.flatMap { fleet?.session($0) }
+        // What Chat opens, and C with it; `nil` until the fleet has listed the steward.
+        let target = fleet?.keyTarget(of: .steward(name))
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let fleet, let conductor {
@@ -104,7 +109,7 @@ struct StewardDetailView: View {
             StripView(app: app)
                 .padding(.horizontal)
         }
-        .safeAreaBar(edge: .bottom) { foot(conductor, positron: session?.positron == true) }
+        .safeAreaBar(edge: .bottom) { foot(target) }
         .navigationTitle(Text(verbatim: FleetModel.detailTitle(of: .steward(name), in: fleet)))
         .navigationBarTitleDisplayMode(.inline)
         .showsFleet(app, .steward(name))
@@ -112,7 +117,7 @@ struct StewardDetailView: View {
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: false),
             front: holdsKeys, active: holdsKeys,
-            screen: KeyResponder(commands) { keyCommand($0, on: conductor, positron: session?.positron == true) })
+            screen: KeyResponder(commands) { keyCommand($0, on: target) })
     }
 
     // MARK: What it draws
@@ -255,9 +260,9 @@ struct StewardDetailView: View {
 
     /// Pinned at the foot (`DetailFoot`): a line shown for 2 s, then Chat (`steward-chat`), at least 44 pt tall (§15),
     /// which does nothing until the fleet has listed the steward.
-    private func foot(_ conductor: Conductor?, positron: Bool) -> some View {
+    private func foot(_ target: FleetKeyTarget?) -> some View {
         DetailFoot(notice: notice) {
-            DetailChatButton(identifier: "steward-chat", chat: openChat(with: conductor, positron: positron))
+            DetailChatButton(identifier: "steward-chat", chat: openChat(with: target))
         }
     }
 
@@ -268,10 +273,10 @@ struct StewardDetailView: View {
         path.last == .steward(name)
     }
 
-    /// Whether the keys act on the detail (§11): while it is the screen shown, but beside the Fleet's list in the iPad's
-    /// columns, which holds them there.
+    /// Whether the keys act on the detail (§11): while it is the screen shown, but beside the stream or the Fleet in
+    /// the iPad's columns, whose list holds them there (`SplitColumns.keys`).
     private var holdsKeys: Bool {
-        isShown && !listHoldsKeys
+        isShown && !keys.listHolds
     }
 
     /// The steward's Digest (`POST /v1/stewards/{name}/digest`, C3.4), as slice 1 built it: held, with no item, its line
@@ -285,19 +290,31 @@ struct StewardDetailView: View {
     /// session, whatever chat the fleet names for it, and opens it over the detail while the detail is still the screen
     /// shown, titled `Positron item` until it loads for a Positron session; or shows for 2 s why hera did not open one,
     /// hera's reason or the offline line, and for a steward with no session that it has none to chat with. `nil` until
-    /// the fleet has listed the steward.
-    private func openChat(with conductor: Conductor?, positron: Bool) -> (@MainActor () -> Void)? {
-        guard let conductor else { return nil }
+    /// the fleet has listed the steward (`FleetModel.keyTarget`).
+    private func openChat(with target: FleetKeyTarget?) -> (@MainActor () -> Void)? {
+        guard let target else { return nil }
         return FleetOpening.chat(
-            with: conductor.sessionId, positron: positron, from: .steward(name), app: app, path: $path,
+            with: target.chatSession, positron: target.positron, from: .steward(name), app: app, path: $path,
             opening: $opening, line: notice)
     }
 
-    /// What the keys do on the detail (§11): C is Chat. Everything else is the window's.
-    private func keyCommand(_ action: KeyAction, on conductor: Conductor?, positron: Bool) -> (@MainActor () -> Void)? {
+    /// What the keys do on the detail (§11): C is Chat, and Escape goes back while something lies under the detail in
+    /// a stack (`SplitColumns.Keys.escapeGoesBack`). Everything else is the window's.
+    private func keyCommand(_ action: KeyAction, on target: FleetKeyTarget?) -> (@MainActor () -> Void)? {
         switch action {
-        case .chat: openChat(with: conductor, positron: positron)
+        case .chat: openChat(with: target)
+        case .escape: isShown ? keys.escapeGoesBack(depth: path.count).map { back in { goBack(by: back) } } : nil
         default: nil
+        }
+    }
+
+    /// Goes back from the detail to the screen under it, as Core says it does where it is (`SplitColumns.Back`): on a
+    /// stack by coming off the end of its path, and pushed over another screen in the iPad's columns by its own
+    /// `dismiss`, as a chat goes back there (`ChatView.goBack()`).
+    private func goBack(by back: SplitColumns.Back) {
+        switch back {
+        case .dismiss: dismiss()
+        case .cutPath: path.removeLast()
         }
     }
 }

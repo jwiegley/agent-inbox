@@ -40,6 +40,10 @@ struct StreamView: View {
     /// The item or chat the iPad's detail column shows beside the stream, whose row is the list's selection; `nil` on the
     /// iPhone, whose stream is alone on its screen, and on the iPad while the detail shows none.
     let shown: String?
+    /// The detail column beside the stream in the iPad's columns, as the keys take it (§11): whether the stream holds
+    /// the keys, and the session or the steward on top there that its C and P go to. `nil` on the iPhone, whose stream
+    /// holds them while nothing lies over it.
+    var beside: DetailBeside? = nil
     @Environment(Touches.self) private var touches
     @Environment(\.scenePhase) private var scenePhase
 
@@ -63,6 +67,9 @@ struct StreamView: View {
     @State private var notice = TransientLine()
     /// The stream's commands, which its keys and the menu bar read as they act (§11).
     @State private var commands = ScreenCommands()
+    /// Whether a chat is being opened by C for the session or the steward the detail column shows, so that a second C
+    /// opens nothing more.
+    @State private var opening = false
     /// The row the stream last opened, and when, by the device's own clock, which a double tap's second open is told by.
     @State private var lastOpened: OpenedRow?
     #if DEBUG
@@ -129,10 +136,11 @@ struct StreamView: View {
         .onChange(of: path) { endPicking() }
         .forgetsPositronText(app, forgetPositronText)
         .task(id: app.showsPositronText(at: scenePhase)) { await followPositronText() }
-        // The keys act on the stream while it is in front and, on the iPad, the detail beside it shows no item or chat.
+        // The keys act on the stream while it is in front and, in the iPad's columns, no item or chat is on top of the
+        // detail column beside it: one screen holds the keys (`SplitColumns.keys`).
         .takesKeys(
             in: KeyContext(listFocused: true, itemFocused: false, textFieldActive: false, armed: false), front: path.isEmpty,
-            active: path.isEmpty && shown == nil, screen: KeyResponder(commands, keyCommand))
+            active: path.isEmpty && (beside?.keys.listHolds ?? true), screen: KeyResponder(commands, keyCommand))
     }
 
     // MARK: What the screen draws
@@ -518,12 +526,17 @@ struct StreamView: View {
     /// What the keys do in the stream: J or ↓, and K or ↑, open the row after, or before, the selected one, the row the
     /// iPad's detail shows, and with none selected the first row; Return or O opens the selected row, or the first; each
     /// opens as a tap opens it, beside the stream on the iPad and over it on the iPhone, where the item's screen takes the
-    /// keys. While notices are picked they open nothing, and Escape ends the pick. Everything else is the window's.
+    /// keys. While notices are picked they open nothing, and Escape ends the pick. In the iPad's columns, beside a
+    /// session's detail or a steward's on top of the detail column, C and P are that detail's Chat and Pane, over it
+    /// (`FleetOpening.keyCommand`), and a chat hera does not open says why under the freshness line. Everything else is
+    /// the window's.
     private func keyCommand(_ action: KeyAction) -> (@MainActor () -> Void)? {
         switch action {
         case .next, .previous, .open:
             guard !picking, let item = keyTarget(action) else { return nil }
             return { open(item) }
+        case .chat, .pane:
+            return FleetOpening.keyCommand(action, beside: beside, app: app, opening: $opening, line: notice)
         case .escape:
             return picking ? endPicking : nil
         default:

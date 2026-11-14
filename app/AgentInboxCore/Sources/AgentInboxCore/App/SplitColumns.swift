@@ -3,7 +3,8 @@ import Foundation
 /// What the iPad's three columns need of a window's width (§11): the sidebar's least and the content column's, as the split
 /// gives them, and a detail column wide enough to read an item in. A Mac window narrower than that shows the phone's stack
 /// with the stream in front, as an iPad's narrow window does, since Catalyst keeps a regular width class at every width.
-/// And how the detail column's stack takes the window's path, and what the stream beside it keeps selected.
+/// And who holds the keys in the columns, how the detail column's stack takes the window's path, and what the stream
+/// beside it keeps selected.
 public enum SplitColumns {
     /// The sidebar's least width, in points.
     public static let sidebar = 180.0
@@ -30,14 +31,109 @@ public enum SplitColumns {
         detailInFront && detailEmpty
     }
 
-    /// Whether the Fleet's list, in the content column, holds the keys (§11), so that one screen of the window does:
-    /// while the content column shows the Fleet, `showsFleet`, and the detail column beside it no item or chat on top,
-    /// `itemOrChatOnTop`, each of which holds them itself; a session's or a steward's detail there leaves them to the
-    /// list. In a narrow window, `compact`, whose columns are one stack, the list holds them only while no screen lies
-    /// over it, `detailEmpty`, and the screen in front holds its own, as on the phone.
-    public static func fleetListHoldsKeys(showsFleet: Bool, compact: Bool, detailEmpty: Bool, itemOrChatOnTop: Bool) -> Bool {
-        guard showsFleet else { return false }
-        return compact ? detailEmpty : !itemOrChatOnTop
+    // MARK: The keys (§11)
+
+    /// The screen the content column shows, as the keys take it: the stream and the Fleet's table are lists the keys
+    /// move over; the history takes none.
+    public enum ListScreen: Sendable, CaseIterable {
+        case stream, fleet, history
+    }
+
+    /// The screen on top of the detail column, as the keys take it: none while the column is empty; an item's pager or
+    /// a chat; a session's detail, by the session's id, or a steward's, by the steward's name; a topic; or any other
+    /// screen, as the pane, the health view, the settings or a review.
+    public enum DetailTop: Hashable, Sendable {
+        case none, item, chat
+        case session(String), steward(String)
+        case topic, other
+    }
+
+    /// How a window lays its screens out, as going back from one of them takes it: a stack, the iPhone's and a
+    /// window's of its own; the columns side by side; or the columns collapsed into one stack, in a narrow window.
+    public enum Shape: Sendable {
+        case stack, columns, collapsed
+    }
+
+    /// How a screen goes back to the one under it.
+    public enum Back: Sendable {
+        /// By the screen's own `dismiss`, which pops it off the detail column's stack.
+        case dismiss
+        /// By taking the screen off the end of its path.
+        case cutPath
+    }
+
+    /// Who holds the keys in a window (§11), so that one screen of it does.
+    public struct Keys: Equatable, Sendable {
+        /// Whether the list of the content column holds the keys. Else the screen on top of the detail column does,
+        /// where it takes any, and on a stack the screen on top of the stack.
+        public let listHolds: Bool
+        /// The session or the steward whose detail is on top of the detail column while the list holds the keys: the
+        /// list's C and P go to it. `nil` while the list does not hold them, and while no such detail is on top.
+        public let target: FleetShown?
+        /// How the window lays its screens out.
+        public let shape: Shape
+
+        public init(listHolds: Bool, target: FleetShown?, shape: Shape) {
+            self.listHolds = listHolds
+            self.target = target
+            self.shape = shape
+        }
+
+        /// The keys on a stack, the iPhone's and a window's of its own: the screen on top holds them.
+        public static let stack = Keys(listHolds: false, target: nil, shape: .stack)
+
+        /// How Escape goes back from a session's detail, a steward's or a topic that is the screen on top, the
+        /// `depth`th of its path (§11's Esc row); `nil` where Escape is not Back there.
+        ///
+        /// It is Back while the screen holds the keys and something lies under it in a stack, so never in the columns
+        /// where the list holds them. On a stack the screen comes off the end of its path, which the stack follows.
+        /// In the columns side by side, the detail column's own screen has nothing under it; one pushed over another
+        /// there is popped by its own `dismiss`, since that column's stack does not follow a path cut under a pushed
+        /// screen (iOS 26.4.1 Simulator). In a narrow window's collapsed columns, the detail column's own screen
+        /// comes off its path, which gives the front back to the list; for a screen pushed over another there
+        /// neither way was found to work in that Simulator, a `dismiss` going back to the list past the screen
+        /// under it and a cut path leaving the stack as it was, so Escape does nothing there, and Back is the
+        /// navigation bar's.
+        public func escapeGoesBack(depth: Int) -> Back? {
+            guard !listHolds else { return nil }
+            switch shape {
+            case .stack: return .cutPath
+            case .columns: return depth > 1 ? .dismiss : nil
+            case .collapsed: return depth == 1 ? .cutPath : nil
+            }
+        }
+    }
+
+    /// Who holds the keys in the columns (§11), by the screen on top of the detail column, `top`, beside the content
+    /// column's `list`.
+    ///
+    /// An item's pager or a chat on top holds them itself. Under any other screen there, a session's detail, a
+    /// steward's, a topic, the pane, and with the column empty, the list beside it holds them: J, K, Return and O act
+    /// on the list, and C and P go to the session or the steward whose detail is on top, beside the stream as beside
+    /// the Fleet. Beside the history, which takes no keys, the screen on top holds its own. In a narrow window,
+    /// `compact`, whose columns are one stack, the list holds them only while no screen lies over it, and the screen
+    /// in front holds its own, as on the phone.
+    public static func keys(list: ListScreen, top: DetailTop, compact: Bool) -> Keys {
+        if compact {
+            return Keys(listHolds: top == .none, target: nil, shape: .collapsed)
+        }
+        switch (list, top) {
+        case (.history, _), (_, .item), (_, .chat):
+            return Keys(listHolds: false, target: nil, shape: .columns)
+        case (_, .session(let id)):
+            return Keys(listHolds: true, target: .session(id), shape: .columns)
+        case (_, .steward(let name)):
+            return Keys(listHolds: true, target: .steward(name), shape: .columns)
+        case (_, .none), (_, .topic), (_, .other):
+            return Keys(listHolds: true, target: nil, shape: .columns)
+        }
+    }
+
+    /// Whether a chat that a key of the list asked hera for still arrives once hera has answered (§11): only if the
+    /// detail column still shows on top what it showed when the key was pressed, `asked`, so that a chat asked beside
+    /// one screen never comes over another that John has opened meanwhile.
+    public static func chatArrives<Destination: Equatable>(asked: Destination?, shown: Destination?) -> Bool {
+        asked == shown
     }
 
     // MARK: The detail column's stack

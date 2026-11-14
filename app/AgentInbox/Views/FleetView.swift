@@ -25,9 +25,10 @@ enum FleetPart: Hashable {
 /// a menu in its toolbar sorts the sessions under the hosts by host, the sections above, or by status or last activity,
 /// then one run with no heading, each row with its host and the stopped ones among them (`FleetSections.run`); the row
 /// whose screen the detail column shows stays selected; and the keys move that selection and act on it, J or ↓ and K
-/// or ↑ over the rows drawn, Return or O to open the selected row, C and P for the chat and the pane of the selected
-/// session's row (`FleetKeyRows`), while the list holds the keys (`holdsKeys`). `Open in New Window`, beside the sort,
-/// opens the Fleet in a window of its own (`FleetWindowView`) where the device has windows, and there Done closes it.
+/// or ↑ over the rows drawn, Return or O to open the selected row, C and P for the chat and the pane of the session or
+/// the steward the detail column shows on top, else of the selected session's row (`FleetKeyRows`), while the list
+/// holds the keys (`beside`). `Open in New Window`, beside the sort, opens the Fleet in a window of its own
+/// (`FleetWindowView`) where the device has windows, and there Done closes it.
 ///
 /// The screen is a fleet view (`showsFleet`), and it draws the fleet's model and holds nothing of the fleet itself. Which
 /// session stands where is `FleetSections`', what each row shows `FleetRow`'s, `ConductorRow`'s and `TopicRow`'s, and
@@ -53,9 +54,11 @@ struct FleetView: View {
     /// content column and in its own window. The view is told, since it may not ask UIKit for the idiom, and the content
     /// column's size class is no sign of an iPad. The iPhone's stack leaves it `false`.
     var columns = false
-    /// Whether the keys act on the list while it is the screen shown (§11). In the content column they do not while the
-    /// detail column beside it shows an item or a chat on top, which holds them (`SplitColumns.fleetListHoldsKeys`).
-    var holdsKeys = true
+    /// The detail column beside the Fleet in the iPad's columns, as the keys take it (§11): whether the list holds
+    /// the keys, which it does not while an item or a chat is on top there (`SplitColumns.keys`), and the session or
+    /// the steward on top there that C and P go to. `nil` on the iPhone and in the Fleet's own window, where the list
+    /// holds the keys while it is the screen shown.
+    var beside: DetailBeside? = nil
     /// Whether the Fleet is the root of a window of its own, where the toolbar shows Done in the place of
     /// `Open in New Window`, which closes that window (`closeWindow`).
     var ownWindow = false
@@ -166,6 +169,12 @@ struct FleetView: View {
             onScreen.rows.shown = false
             tell()
         }
+    }
+
+    /// Whether the keys act on the list while it is the screen shown (§11): in the iPad's columns, by the columns' one
+    /// decision (`SplitColumns.keys`); on the iPhone and in the Fleet's own window, always.
+    private var holdsKeys: Bool {
+        beside?.keys.listHolds ?? true
     }
 
     // MARK: What the list shows
@@ -460,9 +469,11 @@ struct FleetView: View {
 
     /// What the keys do in the Fleet's table, among the rows `keyed` (`FleetKeyRows`): J or ↓, and K or ↑, select the
     /// row after, or before, the selected one, and with none selected the first; Return or O opens the selected row, or
-    /// the first, as a tap opens it; C opens the chat, and P the pane, of the selected session's row. Everything else is
-    /// the window's, the search among it (`/`, ⌘F). The iPhone's Fleet and an older gateway's list, with no rows
-    /// `keyed`, do none of these.
+    /// the first, as a tap opens it; C opens the chat, and P the pane, of what `FleetKeyRows.chatAndPane` says: the
+    /// session or the steward whose detail the detail column shows on top, over that detail, as its own Chat and Pane
+    /// do (`FleetOpening.keyCommand`); and with neither there the selected session's row, in the detail column on the
+    /// iPad and over the Fleet in its own window. Everything else is the window's, the search among it (`/`, ⌘F). The
+    /// iPhone's Fleet and an older gateway's list, with no rows `keyed`, do none of these.
     private func keyCommand(
         _ action: KeyAction, among keyed: FleetKeyRows?, in fleet: FleetModel?
     ) -> (@MainActor () -> Void)? {
@@ -474,14 +485,18 @@ struct FleetView: View {
         case .open:
             guard let row = keyed.target(action, from: selected) else { return nil }
             return { open(row) }
-        case .chat:
-            guard let session = keyed.session(selected).flatMap(fleet.session) else { return nil }
-            return openChat(with: session.id, positron: session.positron)
-        case .pane:
-            guard let session = keyed.session(selected).flatMap(fleet.session) else { return nil }
+        case .chat, .pane:
+            let shown = beside?.keys.target
+            guard let what = keyed.chatAndPane(selected: selected, shown: shown) else { return nil }
+            if what == shown {
+                return FleetOpening.keyCommand(action, beside: beside, app: app, opening: $opening, line: nil)
+            }
+            guard let target = fleet.keyTarget(of: what) else { return nil }
+            if action == .chat { return openChat(with: target.chatSession, positron: target.positron) }
+            guard let pane = target.pane else { return nil }
             return {
                 guard isShown else { return }
-                path.append(.pane(PaneSession(sessionId: session.id, host: session.host)))
+                path.append(.pane(pane))
             }
         default:
             return nil
@@ -492,10 +507,12 @@ struct FleetView: View {
     /// (`FleetOpening.chat`), by C on the selected session's row and by a conductor's row against an older gateway: it
     /// asks hera for the session's chat, whatever chat the fleet names for it, and opens it over the Fleet, in its own
     /// window and on the iPhone, and in the detail column on the iPad, titled `Positron item` until it loads for a
-    /// Positron session, `positron`. Else the model's line says why, on the list, which draws that line itself.
+    /// Positron session, `positron`. Else the model's line says why, on the list, which draws that line itself. On the
+    /// iPad the chat arrives only if the detail column still shows what it showed when it was asked for (`beside`).
     private func openChat(with sessionId: String?, positron: Bool) -> (@MainActor () -> Void)? {
         FleetOpening.chat(
-            with: sessionId, positron: positron, from: .fleet, app: app, path: $path, opening: $opening, line: nil)
+            with: sessionId, positron: positron, from: .fleet, app: app, path: $path, opening: $opening, line: nil,
+            beside: beside?.path)
     }
 
     /// Scrolls the list to the part the sidebar asked for, once the sections are drawn: the list's top for Needs you,
@@ -588,14 +605,6 @@ extension FleetRowTarget {
         default: return nil
         }
     }
-}
-
-extension EnvironmentValues {
-    /// Whether the Fleet's list, in the content column beside this screen, holds the keys (§11), which `RootView` says
-    /// of the iPad's detail column (`SplitColumns.fleetListHoldsKeys`): a session's or a steward's detail there then
-    /// leaves the keys to the list, so that one screen holds them. On the iPhone's stack and in the Fleet's own window
-    /// it is `false`, and the detail on top holds them.
-    @Entry var fleetListHoldsKeys = false
 }
 
 /// What the Fleet's scroll follows: the part the sidebar asked for, and whether the sections are drawn, since a part asked

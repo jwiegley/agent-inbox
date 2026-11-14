@@ -46,6 +46,8 @@ struct ItemPagerView: View {
     /// Told each item the pager shows, as it comes, `nil` once the pass has ended: on the iPad, the list selects its row.
     let showing: @MainActor (_ id: String?) -> Void
 
+    /// Who holds the keys in the window (`SplitColumns.keys`; §11).
+    @Environment(\.columnKeys) private var keys
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -107,7 +109,7 @@ struct ItemPagerView: View {
             }
             .takesKeys(
                 in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: armedKey != nil),
-                front: path.last == .item(first), active: path.last == .item(first),
+                front: holdsKeys, active: holdsKeys,
                 screen: KeyResponder(commands) { keyCommand($0, on: screen, armedKey: armedKey, in: walk) })
             // A shake of the window while the pager is in front is its Undo, which goes back to the item (§6.6, F1).
             .background(ShakeTaker(active: path.last == .item(first)) { app.undoCommand(then: returnAfterUndo) })
@@ -594,6 +596,12 @@ struct ItemPagerView: View {
     }
 
     // MARK: The keys (§11)
+
+    /// Whether the keys act on the pager: while it is the screen on top, where the columns' one decision leaves them
+    /// to it (`SplitColumns.keys`), as it does whenever an item is on top.
+    private var holdsKeys: Bool {
+        path.last == .item(first) && !keys.listHolds
+    }
 
     /// The screen of the item shown, `item`, as its view lays it out (`ShownScreen`), which the keys answer from.
     private func shownScreen(of item: Item?) -> ShownScreen? {

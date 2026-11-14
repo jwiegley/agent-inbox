@@ -263,6 +263,21 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-title"].label, "ledger-semantics")
+        // F7 of the dashboard's whole-branch review: the palette leaves the session's detail beside the Inbox, and one
+        // screen holds the keys there, the stream. The detail is drawn again, last, by Back from its pane; C is then
+        // its session's chat, over it, and J, once Back has shown the detail again, opens the stream's first row.
+        let back = app.navigationBars.buttons["BackButton"].firstMatch
+        app.buttons["session-pane"].tap()
+        XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
+        back.tap()
+        XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
+        app.typeKey("c", modifierFlags: [])
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        back.tap()
+        XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
+        app.typeKey("j", modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
+        waitUntil(app.row("qna:2b3b5c56de32"), selected: true)
     }
 
     /// §11's ⌘K, "any conductor", against a dashboard gateway (M42 of the dashboard's whole-branch review): the palette

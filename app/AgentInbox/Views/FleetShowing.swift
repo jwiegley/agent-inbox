@@ -111,26 +111,62 @@ enum FleetOpening {
     ///
     /// It acts only while `screen` is the screen shown, `path`'s last, and pushes the chat only if it still is once hera
     /// has answered, as when John did not go Back meanwhile. `opening`, the screen's own, holds while hera is asked, so
-    /// that a second ask opens nothing more.
+    /// that a second ask opens nothing more. A list of the iPad's content column is always its own path's last, so it
+    /// names the detail column's path, `beside`: its chat arrives only if that column still shows on top what it
+    /// showed when the chat was asked for (`SplitColumns.chatArrives`), and never over a detail opened meanwhile.
     @MainActor
     static func chat(
         with sessionId: String?, positron: Bool, from screen: Destination, app: InboxApp, path: Binding<[Destination]>,
-        opening: Binding<Bool>, line: TransientLine?
+        opening: Binding<Bool>, line: TransientLine?, beside: Binding<[Destination]>? = nil
     ) -> (@MainActor () -> Void)? {
         guard let fleet = app.fleet else { return nil }
         return {
             guard path.wrappedValue.last == screen, !opening.wrappedValue else { return }
             opening.wrappedValue = true
+            let asked = beside?.wrappedValue.last
             Task {
                 let chatId = await fleet.openChat(session: sessionId)
                 opening.wrappedValue = false
                 if let chatId {
                     guard path.wrappedValue.last == screen else { return }
+                    if let beside, !SplitColumns.chatArrives(asked: asked, shown: beside.wrappedValue.last) { return }
                     ChatOpening.push(.chat(chatId), heldOn: nil, positron: positron, app: app, path: path)
                 } else if let line, let refusal = fleet.line {
                     line.show(refusal, sleep: app.sleep)
                 }
             }
+        }
+    }
+
+    /// What C, `.chat`, and P, `.pane`, do from a list of the content column that holds the keys (§11), for the
+    /// session or the steward whose detail the detail column shows on top (`SplitColumns.Keys.target`): what that
+    /// detail's own Chat and Pane do (`FleetModel.keyTarget(of:)`), over the detail, on the column's path. A chat that
+    /// hera does not open says why on `line` for 2 s, the list's own, since the list holds the keys. `nil` for any
+    /// other action, with no such detail on top, until the fleet has listed it, and for a steward's pane.
+    @MainActor
+    static func keyCommand(
+        _ action: KeyAction, beside: DetailBeside?, app: InboxApp, opening: Binding<Bool>, line: TransientLine?
+    ) -> (@MainActor () -> Void)? {
+        guard let beside, let what = beside.keys.target, let target = app.fleet?.keyTarget(of: what) else { return nil }
+        let screen: Destination
+        switch what {
+        case .session(let id): screen = .session(id)
+        case .steward(let name): screen = .steward(name)
+        case .fleet, .topic: return nil
+        }
+        switch action {
+        case .chat:
+            return chat(
+                with: target.chatSession, positron: target.positron, from: screen, app: app, path: beside.path,
+                opening: opening, line: line)
+        case .pane:
+            guard let pane = target.pane else { return nil }
+            return {
+                guard beside.path.wrappedValue.last == screen else { return }
+                beside.path.wrappedValue.append(.pane(pane))
+            }
+        default:
+            return nil
         }
     }
 

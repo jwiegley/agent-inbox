@@ -6,10 +6,9 @@ import SwiftUI
 /// open items, each with its answer bar (`OpenQuestionsView`); and its whole last response, as Markdown when hera says it
 /// is, with its time. Pinned at the foot are Pane, the session's pane, read-only (§6.9), and Chat, which opens the chat
 /// hera holds for the session by the direct route (§7.8; `FleetModel.openChat(session:)`), or says for 2 s why it could
-/// not. The keys P and C do the same (§11), in the iPad's detail column too, where the detail lies over its item, whose row
-/// stays the selection of the stream beside it, so that the stream leaves the keys to the screen on top there. Beside the
-/// Fleet in that column it leaves the keys to the Fleet's list, whose C and P act on the row selected there
-/// (`fleetListHoldsKeys`), so that one screen holds them.
+/// not. The keys P and C do the same (§11), and Escape goes back while something lies under the detail in a stack. In
+/// the iPad's columns, beside the stream or the Fleet, the detail leaves the keys to that list, whose C and P come to
+/// this session all the same (`columnKeys`, `FleetOpening.keyCommand`), so that one screen holds them.
 ///
 /// The screen is a fleet view (`showsFleet`), and it draws the fleet's model and holds nothing of the fleet itself: the
 /// session as the snapshot lists it, else as its detail last served it (`FleetModel.shownSession`), and the model's
@@ -36,14 +35,18 @@ struct SessionDetailView: View {
     @State private var opening = false
     /// The screen's commands, which its keys and the menu bar read as they act (§11).
     @State private var commands = ScreenCommands()
-    /// Whether the Fleet's list beside the detail holds the keys, which the detail then leaves to it.
-    @Environment(\.fleetListHoldsKeys) private var listHoldsKeys
+    /// Who holds the keys in the window: where the list beside the detail does, the detail leaves them to it.
+    @Environment(\.columnKeys) private var keys
+    /// Pops the detail off the stack it was pushed on (`goBack(by:)`).
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let fleet = app.fleet
         let detail = fleet?.sessionDetails[sessionId]
         // The snapshot's row before the detail's own copy, which is as of the detail's read (`shownSession`).
         let session = fleet?.shownSession(sessionId)
+        // What Chat and Pane open, and C and P with them; `nil` until the fleet has listed the session.
+        let target = fleet?.keyTarget(of: .session(sessionId))
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if let fleet, session != nil {
@@ -92,14 +95,14 @@ struct SessionDetailView: View {
             StripView(app: app)
                 .padding(.horizontal)
         }
-        .safeAreaBar(edge: .bottom) { foot(session) }
+        .safeAreaBar(edge: .bottom) { foot(target) }
         .navigationTitle(Text(verbatim: FleetModel.detailTitle(of: .session(sessionId), in: fleet)))
         .navigationBarTitleDisplayMode(.inline)
         .showsFleet(app, .session(sessionId))
         .readsOpenItems(fleet?.openItems(of: .session(sessionId)), of: app, into: $openItems)
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: false, armed: false),
-            front: holdsKeys, active: holdsKeys, screen: KeyResponder(commands) { keyCommand($0, on: session) })
+            front: holdsKeys, active: holdsKeys, screen: KeyResponder(commands) { keyCommand($0, on: target) })
     }
 
     // MARK: What it draws
@@ -163,29 +166,29 @@ struct SessionDetailView: View {
 
     /// Pinned at the foot (`DetailFoot`): a line shown for 2 s, then Pane and Chat, each at least 44 pt tall (§15), which
     /// do nothing until the fleet has listed the session.
-    private func foot(_ session: FleetSession?) -> some View {
+    private func foot(_ target: FleetKeyTarget?) -> some View {
         DetailFoot(notice: notice) {
             // Side by side while their words fit, and one over the other at the text sizes where they do not.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { footButtons(session) }
-                VStack(spacing: 8) { footButtons(session) }
+                HStack(spacing: 8) { footButtons(target) }
+                VStack(spacing: 8) { footButtons(target) }
             }
         }
     }
 
     /// Pane (`session-pane`) and Chat (`session-chat`), each as wide as its place.
     @ViewBuilder
-    private func footButtons(_ session: FleetSession?) -> some View {
+    private func footButtons(_ target: FleetKeyTarget?) -> some View {
         Button {
-            openPane(of: session)?()
+            openPane(of: target)?()
         } label: {
             Text(verbatim: Lines.pane)
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.bordered)
-        .disabled(openPane(of: session) == nil)
+        .disabled(openPane(of: target) == nil)
         .accessibilityIdentifier("session-pane")
-        DetailChatButton(identifier: "session-chat", chat: openChat(with: session))
+        DetailChatButton(identifier: "session-chat", chat: openChat(with: target))
     }
 
     // MARK: What John does
@@ -195,19 +198,19 @@ struct SessionDetailView: View {
         path.last == .session(sessionId)
     }
 
-    /// Whether the keys act on the detail (§11): while it is the screen shown, but beside the Fleet's list in the iPad's
-    /// columns, which holds them there.
+    /// Whether the keys act on the detail (§11): while it is the screen shown, but beside the stream or the Fleet in
+    /// the iPad's columns, whose list holds them there (`SplitColumns.keys`).
     private var holdsKeys: Bool {
-        isShown && !listHoldsKeys
+        isShown && !keys.listHolds
     }
 
     /// What Pane does (§6.9): the session's pane, read-only, over the detail, while the detail is the screen shown; `nil`
-    /// until the fleet has listed the session, whose host the pane's attach command takes.
-    private func openPane(of session: FleetSession?) -> (@MainActor () -> Void)? {
-        guard let session else { return nil }
+    /// until the fleet has listed the session, whose host the pane's attach command takes (`FleetModel.keyTarget`).
+    private func openPane(of target: FleetKeyTarget?) -> (@MainActor () -> Void)? {
+        guard let pane = target?.pane else { return nil }
         return {
             guard isShown else { return }
-            path.append(.pane(PaneSession(sessionId: sessionId, host: session.host)))
+            path.append(.pane(pane))
         }
     }
 
@@ -215,19 +218,31 @@ struct SessionDetailView: View {
     /// chat the fleet names for it, and opens it over the detail while the detail is still the screen shown, titled
     /// `Positron item` until it loads for a Positron session; or shows for 2 s why hera did not open one, hera's reason or
     /// the offline line. `nil` until the fleet has listed the session.
-    private func openChat(with session: FleetSession?) -> (@MainActor () -> Void)? {
-        guard let session else { return nil }
+    private func openChat(with target: FleetKeyTarget?) -> (@MainActor () -> Void)? {
+        guard let target else { return nil }
         return FleetOpening.chat(
-            with: sessionId, positron: session.positron, from: .session(sessionId), app: app, path: $path,
+            with: target.chatSession, positron: target.positron, from: .session(sessionId), app: app, path: $path,
             opening: $opening, line: notice)
     }
 
-    /// What the keys do on the detail (§11): C is Chat and P is Pane. Everything else is the window's.
-    private func keyCommand(_ action: KeyAction, on session: FleetSession?) -> (@MainActor () -> Void)? {
+    /// What the keys do on the detail (§11): C is Chat and P is Pane, and Escape goes back while something lies under
+    /// the detail in a stack (`SplitColumns.Keys.escapeGoesBack`). Everything else is the window's.
+    private func keyCommand(_ action: KeyAction, on target: FleetKeyTarget?) -> (@MainActor () -> Void)? {
         switch action {
-        case .chat: openChat(with: session)
-        case .pane: openPane(of: session)
+        case .chat: openChat(with: target)
+        case .pane: openPane(of: target)
+        case .escape: isShown ? keys.escapeGoesBack(depth: path.count).map { back in { goBack(by: back) } } : nil
         default: nil
+        }
+    }
+
+    /// Goes back from the detail to the screen under it, as Core says it does where it is (`SplitColumns.Back`): on a
+    /// stack by coming off the end of its path, and pushed over another screen in the iPad's columns by its own
+    /// `dismiss`, as a chat goes back there (`ChatView.goBack()`).
+    private func goBack(by back: SplitColumns.Back) {
+        switch back {
+        case .dismiss: dismiss()
+        case .cutPath: path.removeLast()
         }
     }
 }

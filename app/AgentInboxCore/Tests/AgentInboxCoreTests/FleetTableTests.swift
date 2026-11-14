@@ -98,26 +98,116 @@ import AgentInboxFixtures
         #expect(none.rows.isEmpty && none.target(.next, from: nil) == nil && none.target(.open, from: ares) == nil)
     }
 
-    /// C and P act on the selected row's session: a session's row, the director's among them, while the table draws it; a
-    /// steward's row and a topic's name none.
-    @Test func cAndPActOnTheSelectedSessionsRow() {
+    /// C and P act on what the detail column shows on top, a session's detail or a steward's, whatever row is selected
+    /// (the ruling on Task 12's parked finding, T5, T12 and T24 of the whole-branch review); with neither there, on the
+    /// selected row's session: a session's row, the director's among them, while the table draws it; a steward's row
+    /// and a topic's name none.
+    @Test func cAndPActOnWhatTheDetailShowsElseOnTheSelectedSessionsRow() {
         let rows = FleetKeyRows(FleetSections.make(fullFleet()), sort: .host, openGroups: [])
-        #expect(rows.session(ares) == FleetIDs.ares && rows.session(.session(FleetIDs.director)) == FleetIDs.director)
-        #expect(rows.session(.steward("nix-steward")) == nil && rows.session(.topic("fleet")) == nil && rows.session(nil) == nil)
-        #expect(rows.session(.session("gone")) == nil)
+        let shownSession = FleetShown.session(FleetIDs.andoria), shownSteward = FleetShown.steward("nix-steward")
+        // The detail's own, with the selection elsewhere: on another session's row, a steward's, a topic's and none.
+        for selected in [ares, .session(FleetIDs.andoria), .steward("nix-steward"), .topic("fleet"), nil] {
+            #expect(rows.chatAndPane(selected: selected, shown: shownSession) == shownSession)
+            #expect(rows.chatAndPane(selected: selected, shown: shownSteward) == shownSteward)
+        }
+        // A session the table no longer draws is still the detail's.
+        #expect(rows.chatAndPane(selected: nil, shown: .session("gone")) == .session("gone"))
+        // With no session's or steward's detail there, a topic, the Fleet's own or nothing, the selected session's row.
+        for shown in [FleetShown.topic("fleet"), .fleet, nil] {
+            #expect(rows.chatAndPane(selected: ares, shown: shown) == .session(FleetIDs.ares))
+            #expect(rows.chatAndPane(selected: .session(FleetIDs.director), shown: shown) == .session(FleetIDs.director))
+            #expect(rows.chatAndPane(selected: .steward("nix-steward"), shown: shown) == nil)
+            #expect(rows.chatAndPane(selected: .topic("fleet"), shown: shown) == nil)
+            #expect(rows.chatAndPane(selected: nil, shown: shown) == nil)
+            #expect(rows.chatAndPane(selected: .session("gone"), shown: shown) == nil)
+        }
     }
 
-    /// One screen holds the keys (§11): beside the columns' detail the Fleet's list does, but while an item or a chat is on
-    /// top there; in a narrow window, whose columns are one stack, only while no screen lies over it. Not while the content
-    /// column shows another screen.
-    @Test func theFleetsListHoldsTheKeysBesideADetailThatTakesNone() {
-        #expect(SplitColumns.fleetListHoldsKeys(showsFleet: true, compact: false, detailEmpty: true, itemOrChatOnTop: false))
-        #expect(SplitColumns.fleetListHoldsKeys(showsFleet: true, compact: false, detailEmpty: false, itemOrChatOnTop: false))
-        #expect(!SplitColumns.fleetListHoldsKeys(showsFleet: true, compact: false, detailEmpty: false, itemOrChatOnTop: true))
-        #expect(SplitColumns.fleetListHoldsKeys(showsFleet: true, compact: true, detailEmpty: true, itemOrChatOnTop: false))
-        #expect(!SplitColumns.fleetListHoldsKeys(showsFleet: true, compact: true, detailEmpty: false, itemOrChatOnTop: false))
-        #expect(!SplitColumns.fleetListHoldsKeys(showsFleet: false, compact: false, detailEmpty: true, itemOrChatOnTop: false))
-        #expect(!SplitColumns.fleetListHoldsKeys(showsFleet: false, compact: true, detailEmpty: true, itemOrChatOnTop: false))
+    /// What C and P open (§6.9, §7.8): a session's chat and its pane on the host the fleet lists it on; a steward's
+    /// session's chat and no pane, and for a steward with no session a chat with none, which says why; nothing until
+    /// the fleet has listed it, and nothing for the Fleet and a topic.
+    @MainActor @Test func cOpensTheSessionsChatAndPItsPaneAndAStewardHasNoPane() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now }), m = fleetModel(fake, clock)
+        #expect(m.keyTarget(of: .session(FleetIDs.andoria)) == nil && m.keyTarget(of: .steward("nix-steward")) == nil)
+        await m.show(.fleet)
+        #expect(m.keyTarget(of: .session(FleetIDs.andoria)) == FleetKeyTarget(
+            chatSession: FleetIDs.andoria, positron: false, pane: PaneSession(sessionId: FleetIDs.andoria, host: "andoria-08")))
+        #expect(m.keyTarget(of: .session(FleetIDs.positron)) == FleetKeyTarget(
+            chatSession: FleetIDs.positron, positron: true, pane: PaneSession(sessionId: FleetIDs.positron, host: "hera")))
+        #expect(m.keyTarget(of: .steward("nix-steward")) == FleetKeyTarget(chatSession: FleetIDs.steward, positron: false, pane: nil))
+        #expect(m.keyTarget(of: .session("gone")) == nil && m.keyTarget(of: .steward("gone")) == nil)
+        #expect(m.keyTarget(of: .fleet) == nil && m.keyTarget(of: .topic("fleet")) == nil)
+        let words = fleetModel(FakeGateway(fixture: "fleet-words", now: { clock.now }), clock)
+        await words.show(.fleet)
+        #expect(words.keyTarget(of: .steward("quiet-steward")) == FleetKeyTarget(chatSession: nil, positron: false, pane: nil))
+    }
+
+    /// One screen holds the keys (§11; F7 of the whole-branch review, with T13), by the screen on top of the detail
+    /// column, over every pair of the content column's screen and that top. An item or a chat on top holds them itself.
+    /// Under every other top the stream and the Fleet's table hold them, and their C and P go to the session or the
+    /// steward whose detail is on top. Beside the history, which takes none, the screen on top holds its own. In a
+    /// narrow window, whose columns are one stack, the list holds them only while no screen lies over it.
+    @Test func oneScreenOfTheColumnsHoldsTheKeysByWhatIsOnTopOfTheDetail() {
+        typealias Keys = SplitColumns.Keys
+        let session = SplitColumns.DetailTop.session(FleetIDs.andoria), steward = SplitColumns.DetailTop.steward("nix-steward")
+        let tops: [SplitColumns.DetailTop] = [.none, .item, .chat, session, steward, .topic, .other]
+        for list in SplitColumns.ListScreen.allCases {
+            for top in tops {
+                let wide = SplitColumns.keys(list: list, top: top, compact: false)
+                let narrow = SplitColumns.keys(list: list, top: top, compact: true)
+                // A narrow window is a stack: the list in front holds the keys, and any screen over it its own.
+                #expect(narrow == Keys(listHolds: top == .none, target: nil, shape: .collapsed), "\(list) \(top)")
+                switch (list, top) {
+                case (.history, _), (_, .item), (_, .chat):
+                    #expect(wide == Keys(listHolds: false, target: nil, shape: .columns), "\(list) \(top)")
+                case (_, .session):
+                    #expect(wide == Keys(listHolds: true, target: .session(FleetIDs.andoria), shape: .columns), "\(list) \(top)")
+                case (_, .steward):
+                    #expect(wide == Keys(listHolds: true, target: .steward("nix-steward"), shape: .columns), "\(list) \(top)")
+                default:
+                    #expect(wide == Keys(listHolds: true, target: nil, shape: .columns), "\(list) \(top)")
+                }
+            }
+        }
+        // The state of F7: the stream beside a session's detail, a steward's, and a chat pushed over either. One holder.
+        #expect(SplitColumns.keys(list: .stream, top: session, compact: false).listHolds)
+        #expect(!SplitColumns.keys(list: .stream, top: .chat, compact: false).listHolds)
+        // On a stack, the iPhone's and a window's of its own, the screen on top holds them.
+        #expect(Keys.stack == Keys(listHolds: false, target: nil, shape: .stack))
+    }
+
+    /// Escape is Back on a session's detail, a steward's and a topic while something lies under them in a stack (M11 of
+    /// the whole-branch review), and never where the list beside it holds the keys. On the iPhone and in a window of
+    /// its own the screen comes off its path, at any depth. In the columns only a screen pushed over another goes back,
+    /// by its own dismiss. In a narrow window the column's own screen comes off its path, and for one pushed over
+    /// another Escape does nothing, no way back having worked there.
+    @Test func escapeIsBackFromADetailWhileSomethingLiesUnderItInAStack() {
+        let stack = SplitColumns.Keys.stack
+        #expect(stack.escapeGoesBack(depth: 1) == .cutPath && stack.escapeGoesBack(depth: 2) == .cutPath)
+        let narrow = SplitColumns.keys(list: .fleet, top: .topic, compact: true)
+        #expect(narrow.escapeGoesBack(depth: 1) == .cutPath && narrow.escapeGoesBack(depth: 2) == nil)
+        // In front of a narrow window the list holds the keys, and no detail is there to leave.
+        #expect(SplitColumns.keys(list: .fleet, top: .none, compact: true).escapeGoesBack(depth: 1) == nil)
+        // Beside the history the detail holds its own keys: the column's own screen has nothing under it.
+        let besideHistory = SplitColumns.keys(list: .history, top: .session(FleetIDs.ares), compact: false)
+        #expect(besideHistory.escapeGoesBack(depth: 1) == nil && besideHistory.escapeGoesBack(depth: 2) == .dismiss)
+        // Beside the stream and the Fleet the list holds the keys, pushed over an item or not.
+        for list in [SplitColumns.ListScreen.stream, .fleet] {
+            for top in [SplitColumns.DetailTop.session(FleetIDs.ares), .steward("nix-steward"), .topic] {
+                let keys = SplitColumns.keys(list: list, top: top, compact: false)
+                #expect(keys.escapeGoesBack(depth: 1) == nil && keys.escapeGoesBack(depth: 2) == nil)
+            }
+        }
+    }
+
+    /// A chat a key of the list asked for arrives only if the detail column still shows what it showed when the key
+    /// was pressed (M10 of the whole-branch review): not over another row's detail opened meanwhile, nor over a column
+    /// emptied or filled since.
+    @Test func aChatAskedFromTheListArrivesOnlyBesideWhatWasShownWhenItWasAsked() {
+        #expect(SplitColumns.chatArrives(asked: "session-a", shown: "session-a"))
+        #expect(SplitColumns.chatArrives(asked: String?.none, shown: nil))
+        #expect(!SplitColumns.chatArrives(asked: "session-a", shown: "session-b"))
+        #expect(!SplitColumns.chatArrives(asked: "session-a", shown: nil) && !SplitColumns.chatArrives(asked: nil, shown: "session-b"))
     }
 
     /// The sort menu is the table's, and only of a fleet that serves the sessions (M15 of the whole-branch review):

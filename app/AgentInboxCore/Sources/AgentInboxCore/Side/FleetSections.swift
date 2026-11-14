@@ -252,10 +252,52 @@ public struct FleetKeyRows: Equatable, Sendable {
         return rows.indices.contains(place + step) ? rows[place + step] : nil
     }
 
-    /// The session that C and P act on (§11): the one whose row is `selected`, a session's row or the director's, while
-    /// the table draws it; `nil` for a steward's row, a topic's, and with none selected.
-    public func session(_ selected: FleetRowTarget?) -> String? {
+    /// What C and P act on (§11): the session or the steward whose detail the detail column shows on top, `shown`,
+    /// whatever row is selected, since the keys act on what John reads there; and with neither there, the session
+    /// whose row is `selected`, a session's row or the director's, while the table draws it. `nil` with neither: for a
+    /// steward's row, a topic's, and with none selected.
+    public func chatAndPane(selected: FleetRowTarget?, shown: FleetShown?) -> FleetShown? {
+        switch shown {
+        case .session?, .steward?: return shown
+        case .fleet?, .topic?, nil: break
+        }
         guard let selected, rows.contains(selected), case .session(let id) = selected else { return nil }
-        return id
+        return .session(id)
+    }
+}
+
+/// What C and P open for a session or a steward (§6.9, §7.8, §11), from its detail's buttons and from the keys alike.
+public struct FleetKeyTarget: Equatable, Sendable {
+    /// The session whose chat hera is asked for; `nil` for a steward with no session, which has none to chat with.
+    public let chatSession: String?
+    /// Whether that session is a Positron one, whose chat is titled `Positron item` until it loads.
+    public let positron: Bool
+    /// The pane P opens, a session's; `nil` for a steward, whose detail has no Pane.
+    public let pane: PaneSession?
+
+    public init(chatSession: String?, positron: Bool, pane: PaneSession?) {
+        self.chatSession = chatSession
+        self.positron = positron
+        self.pane = pane
+    }
+}
+
+extension FleetModel {
+    /// What C and P open for the detail `what`: a session's chat and its pane, on the host the fleet lists it on; a
+    /// steward's session's chat. `nil` until the fleet has listed the session or the steward, by its snapshot or its
+    /// detail (`shownSession`, `shownConductor`), and for the Fleet and a topic.
+    public func keyTarget(of what: FleetShown) -> FleetKeyTarget? {
+        switch what {
+        case .session(let id):
+            guard let session = shownSession(id) else { return nil }
+            return FleetKeyTarget(
+                chatSession: id, positron: session.positron, pane: PaneSession(sessionId: id, host: session.host))
+        case .steward(let name):
+            guard let conductor = shownConductor(name) else { return nil }
+            let session = conductor.sessionId.flatMap { self.session($0) }
+            return FleetKeyTarget(chatSession: conductor.sessionId, positron: session?.positron == true, pane: nil)
+        case .fleet, .topic:
+            return nil
+        }
     }
 }

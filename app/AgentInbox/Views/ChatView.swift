@@ -55,6 +55,8 @@ struct ChatView: View {
     /// Whether going on from the chat, opened alone on its stack, goes to the pass's next item: from the stream, yes; on the
     /// iPad, from the conductors or the history beside it, no, it goes back to them.
     @Environment(\.chatGoesOnToThePass) private var goesOnToThePass
+    /// Who holds the keys in the window (`SplitColumns.keys`; §11).
+    @Environment(\.columnKeys) private var keys
 
     /// The chat as the screen opened it: its stored snapshot, or hera's copy while the store has none; of a Positron chat, the
     /// withheld form, whose text set only the model holds (C1.6). Its id, session and steward are what the screen reads.
@@ -169,7 +171,7 @@ struct ChatView: View {
         }
         .takesKeys(
             in: KeyContext(listFocused: false, itemFocused: true, textFieldActive: writing, armed: false),
-            front: path.last == .chat(chatId), active: path.last == .chat(chatId), screen: KeyResponder(commands, keyCommand))
+            front: holdsKeys, active: holdsKeys, screen: KeyResponder(commands, keyCommand))
         .onAppear(perform: takeHeldChat)
         .onDisappear(perform: disappeared)
         .background(WindowReader(place: place))
@@ -548,6 +550,12 @@ struct ChatView: View {
     }
 
     // MARK: The keys (§11)
+
+    /// Whether the keys act on the chat: while it is the screen on top, where the columns' one decision leaves them to
+    /// it (`SplitColumns.keys`), as it does whenever a chat is on top, over a session's detail or a steward's too.
+    private var holdsKeys: Bool {
+        path.last == .chat(chatId) && !keys.listHolds
+    }
 
     /// What the keys do in the chat. ⌘Return sends what the composer holds, and ⌘⇧Return sends it and goes on once hera has
     /// taken it, both while John writes too; J goes on, as Next does, marking nothing; C puts John in the composer, where the

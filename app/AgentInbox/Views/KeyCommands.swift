@@ -116,6 +116,20 @@ extension FocusedValues {
 extension EnvironmentValues {
     /// The window's own commands, which a screen's keys reach for what is the window's to do.
     @Entry var windowKeys: WindowKeys?
+    /// Who holds the keys in the window (`SplitColumns.keys`; §11), as `RootView` says it of the iPad's columns to the
+    /// screens of the detail column: where the list beside them holds the keys, a session's detail, a steward's and a
+    /// topic leave them to it, so that one screen holds them. On the iPhone's stack and in a window of its own it is
+    /// a stack's, and the screen on top holds them.
+    @Entry var columnKeys = SplitColumns.Keys.stack
+}
+
+/// The detail column beside a list of the content column, the stream or the Fleet, as the list's keys take it (§11):
+/// who holds the keys in the columns (`SplitColumns.keys`), and the column's path, the window's, on which the list's C
+/// and P push the chat and the pane of the session or the steward whose detail is on top there
+/// (`FleetOpening.keyCommand`). The iPhone's lists and the Fleet in its own window have none.
+struct DetailBeside {
+    let keys: SplitColumns.Keys
+    let path: Binding<[Destination]>
 }
 
 extension InboxApp {

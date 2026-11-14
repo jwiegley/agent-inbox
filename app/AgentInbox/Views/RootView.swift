@@ -41,7 +41,8 @@ enum Destination: Hashable {
 /// from the stream a new pass each time. The stream's selection follows the item or chat the detail shows (`shown`), which
 /// the pager tells as it moves
 /// (§5.7), so that an answer moves the selection to the next item with the detail. The Fleet's follows the session, the
-/// steward or the topic the detail shows, and its list holds the keys beside such a screen (`fleetListHoldsKeys`). The
+/// steward or the topic the detail shows. One screen holds the keys (`columnKeys`): an item or a chat on top of the
+/// detail column, else the stream or the Fleet beside it. The
 /// inspector, beside the detail column, shows the selected item's status line, its session's word and last response,
 /// and its pane (`InspectorView`). In a narrow window, in Slide Over or a small Stage
 /// Manager window, or a Mac window narrower than the columns need (`SplitColumns`), the columns collapse into one stack with
@@ -161,8 +162,9 @@ struct RootView: View {
                     PushedScreen(app: app, destination: destination, depth: 1, path: $path)
                 }
             }
-            // Beside the Fleet, a session's or a steward's detail leaves the keys to its list (§11).
-            .environment(\.fleetListHoldsKeys, fleetListHoldsKeys)
+            // Beside the stream and the Fleet, a session's detail, a steward's and a topic leave the keys to the list
+            // (§11).
+            .environment(\.columnKeys, columnKeys)
             .inspector(isPresented: $inspecting) {
                 // Made only while it shows, so that its pane reads nothing, and puts no Copy in the bar, while it is hidden.
                 if inspecting {
@@ -213,13 +215,13 @@ struct RootView: View {
     private var content: some View {
         switch section {
         case .inbox:
-            StreamView(app: app, path: columnPath(nil), shown: shown)
+            StreamView(app: app, path: columnPath(nil), shown: shown, beside: DetailBeside(keys: columnKeys, path: $path))
         case .read:
             HistoryView(app: app, path: columnPath(searching ? .search : .history), searching: searching)
         case .fleet(let part):
             FleetView(
                 app: app, path: columnPath(.fleet), part: part, shown: path.first, columns: true,
-                holdsKeys: fleetListHoldsKeys)
+                beside: DetailBeside(keys: columnKeys, path: $path))
         }
     }
 
@@ -285,18 +287,27 @@ struct RootView: View {
         return session
     }
 
-    /// Whether the Fleet's list, in the content column, holds the keys (`SplitColumns.fleetListHoldsKeys`; §11): while
-    /// the content column shows the Fleet and the detail column no item or chat on top, each of which holds them itself;
-    /// in a narrow window, only while no screen lies over the Fleet. The Fleet is told, and so are the screens of the
-    /// detail column, where a session's or a steward's detail then leaves the keys to the list.
-    private var fleetListHoldsKeys: Bool {
-        let showsFleet = if case .fleet = section { true } else { false }
-        let itemOrChatOnTop = switch path.last {
-        case .item?, .chat?: true
-        default: false
+    /// Who holds the keys in the columns (`SplitColumns.keys`; §11), by the screen on top of the detail column beside
+    /// the content column's: an item or a chat on top holds them itself; under any other screen the stream or the
+    /// Fleet beside it does, and its C and P go to the session or the steward whose detail is on top; in a narrow
+    /// window the screen in front holds them. The stream and the Fleet are told, and so are the screens of the detail
+    /// column, so that one screen holds the keys.
+    private var columnKeys: SplitColumns.Keys {
+        let list: SplitColumns.ListScreen = switch section {
+        case .inbox: .stream
+        case .read: .history
+        case .fleet: .fleet
         }
-        return SplitColumns.fleetListHoldsKeys(
-            showsFleet: showsFleet, compact: sizeClass == .compact, detailEmpty: path.isEmpty, itemOrChatOnTop: itemOrChatOnTop)
+        let top: SplitColumns.DetailTop = switch path.last {
+        case nil: .none
+        case .item?: .item
+        case .chat?: .chat
+        case .session(let id)?: .session(id)
+        case .steward(let name)?: .steward(name)
+        case .topic?: .topic
+        default: .other
+        }
+        return SplitColumns.keys(list: list, top: top, compact: sizeClass == .compact)
     }
 
     /// Whether the screen on top of the detail column draws the strip, an item's pager, a chat, a session's detail or a

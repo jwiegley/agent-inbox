@@ -80,7 +80,8 @@ final class FleetDetailUITests: XCTestCase {
     }
 
     /// §11: on the detail P opens the pane and C the chat, as its buttons do, in the iPad's detail column too, where the
-    /// detail, the screen on top there, holds the keys and the stream beside it does not. The chat lies over the detail
+    /// stream beside the detail holds the keys and its C and P come to the session the detail shows (the ruling on F7
+    /// of the dashboard's whole-branch review). The chat lies over the detail, holds the keys itself,
     /// and opens the pane over itself in its turn, and Back from each goes back to the screen under it, down to the item.
     func testTheKeysPAndCOpenThePaneAndTheChat() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
