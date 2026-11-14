@@ -92,8 +92,10 @@ import Foundation
 ///   `chat-messages.json` and the messages posted since.
 /// - `POST /v1/chats/{id}/messages/{message_id}/resend`, Send again: refused in hera's order (C3.4); 202 held, op `resend`,
 ///   John's new message under `resend_id` with the original's text, `in_hold`, and the original's `resend` false; when
-///   the hold is due, the new message `sending`, then as any send of the direct route ends; an undo cancels it and
-///   offers the original's Send again, as a drop for a held Chat under way does.
+///   the hold is due, the new message `sending`, then by the route that held the original: a discussion's turn held
+///   before its send, the message that binds its discussion, as that discussion's next turn, `saved`, never by the
+///   direct route; any other as a send of the direct route ends. An undo cancels it and offers the original's Send
+///   again, as a drop for a held Chat under way does.
 /// - `POST /v1/chats` and `POST /v1/items/{id}/chat` with `{}`, the only body it takes without a `message_id`: the
 ///   chat of any session the fake's catalog lists, which stands for hera's: the sessions the log's items that are no
 ///   chat name, the served fleet's sessions and conductors and the manifest's `sessions` (422 `chat_unavailable` for
@@ -1860,10 +1862,14 @@ private struct Gateway {
     /// held or being sent (a Done for now holds it), 409 `already_answered`, and while a held Chat on an item of its
     /// session is under way (`heldChat(of:)`), 409 `already_answered` with that Chat as the winner (C3.3); an original
     /// whose delivery does not offer Send again, and one a Send again stands for, accepted and neither undone nor dropped,
-    /// whatever its delivery then says (`sentAgain`), 409 `resend_unavailable`; a chat whose session the catalog no longer
-    /// lists, 422 `resend_needs_pane`. Accepted,
-    /// it holds the chat, op `resend`, stores John's new message under `resend_id` with the original's text, `in_hold`, and
-    /// turns the original's `resend` false.
+    /// whatever its delivery then says (`sentAgain`), 409 `resend_unavailable`; then the checks of the route that held
+    /// the original (hera's `_resend_route`; John's decision of 2026-11-14). A discussion's turn held before its send,
+    /// the message whose `binding` names its discussion, goes again as a new turn of that discussion and never by the
+    /// direct route: its one check, `needs_pane` while the approved copy lacks R2, is hera's evidence, which `script`
+    /// stands for. A message that binds none is the direct route's: a chat whose session the catalog no longer lists
+    /// is 422 `resend_needs_pane`, and `host_unreachable` is `script`'s. Accepted, it holds the chat, op `resend`,
+    /// stores John's new message under `resend_id` with the original's text, `in_hold`, its `binding` the original's
+    /// discussion for a discussion's and none for the direct route's, and turns the original's `resend` false.
     private mutating func resend(chat chatId: String, message original: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
         guard let resendId = body["resend_id"]?.stringValue, Ids.isUUID(resendId) else { throw malformed }
@@ -1876,8 +1882,11 @@ private struct Gateway {
         if let held = chat["chat"]?["session_id"]?.stringValue.flatMap(heldChat(of:)) { throw alreadyAnswered(held) }
         guard let sent = message(chatId, original), sent["delivery"]?["resend"] == .bool(true), !sentAgain.contains(original)
         else { throw refused("resend_unavailable") }
-        guard let session = chat["chat"]?["session_id"]?.stringValue, isListed(session) else {
-            throw refused("resend_needs_pane")
+        let discussion = sent["binding"]?.stringValue
+        if discussion == nil {
+            guard let session = chat["chat"]?["session_id"]?.stringValue, isListed(session) else {
+                throw refused("resend_needs_pane")
+            }
         }
         var hold = HoldRecord(op: "resend", target: chatId, dueAt: due(in: ms),
                               effect: .resend(chatId: chatId, messageId: resendId, original: original))
@@ -1887,7 +1896,7 @@ private struct Gateway {
         // hera's `_accept`: the hold is placed, and announced, before the messages change (F25).
         place(hold)
         appendMessage(johnsMessage(
-            chatId: chatId, messageId: resendId, text: withWords(sent)["text"] ?? .null, binding: .null,
+            chatId: chatId, messageId: resendId, text: withWords(sent)["text"] ?? .null, binding: str(discussion),
             delivery: deliveryJSON("in_hold", holdId: hold.id, dueAt: hold.dueAt), at: currentTime),
             positron: chat["positron"] == .bool(true), at: currentTime)
         changeMessage(chatId, original, at: currentTime) { $0.setting(["delivery", "resend"], .bool(false)) }
@@ -2258,9 +2267,16 @@ private struct Gateway {
                 }
             }
         case .resend(let chatId, let messageId, let original):
-            // Send again goes by the direct route, whatever the chat's route (C3.4).
+            // Send again goes by the route that held its original (C3.4): a discussion's turn, the message that binds
+            // its discussion, is that discussion's next turn, `saved` as a first send is; any other is the direct route's.
             guard beginSend(hold, chatId, messageId, original: original, at: at) else { break }
-            sendDirect(chatId, messageId, at: at)
+            if message(chatId, messageId)?["binding"]?.stringValue != nil {
+                changeMessage(chatId, messageId, at: at) {
+                    $0.setting("delivery", deliveryJSON("saved", line: "Saved", savedAt: at))
+                }
+            } else {
+                sendDirect(chatId, messageId, at: at)
+            }
         case .reply:
             settleText(hold, at: at)
         case .heldChat(let chatId, let noThenChat, _, let text):
