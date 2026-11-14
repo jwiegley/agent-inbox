@@ -24,7 +24,7 @@ public enum FleetShown: Hashable, Sendable {
 ///
 /// The rows' lines are asked for only while the Fleet itself is shown and the snapshot serves the sessions: when the set
 /// of rows on screen changes, or a snapshot read changes one of them, at most once every 2 s, and again 30 s after the
-/// last ask, or 10 s after one that was not served (`FleetVisible`).
+/// last ask, or 10 s after one that was not served failed (`FleetVisible`).
 ///
 /// The fleet serves every title whole, a Positron session's included, the on-screen read every session's said line and
 /// doing text, and the details a last response, the members, the decisions and a digest, so they live in this model, in
@@ -403,8 +403,9 @@ public final class FleetModel {
     /// A 429 waits its `retry_after_s` and changes nothing. A 404 `not_found` is an older gateway's answer (C3.7 "An older
     /// gateway"): the snapshot is read again, and no line is shown for it. Any other failure leaves the lines as they
     /// were, a 429 that names no wait included, and none of them touches `line`. An ask that got no answer, a 5xx or a
-    /// 429 with no wait is made again 10 s later while the rows stay on screen (`FleetVisible.notServed()`); after any
-    /// other refusal, and a reply that cannot be read, the rows are asked for again at their 30 s.
+    /// 429 with no wait is made again 10 s after it failed, while the rows stay on screen
+    /// (`FleetVisible.notServed(at:)`); after any other refusal, and a reply that cannot be read, the rows are asked
+    /// for again at their 30 s.
     private func askForRows(now: Date) async {
         guard isShown(.fleet), servesSessions, !asking, mayRead() else { return }
         guard let ids = visible.due(visible: rowsOnScreen, now: now) else { return }
@@ -431,14 +432,14 @@ public final class FleetModel {
             if let wait = refusal.error.retryAfterS {
                 visible.rateLimited(for: TimeInterval(wait), at: self.now())
             } else {
-                visible.notServed()
+                visible.notServed(at: self.now())
             }
         case .failure(GatewayError.refused(404, let refusal)) where refusal.error.code == "not_found":
             await refresh()
         case .failure(GatewayError.refused(let status, _)) where (500...599).contains(status):
-            visible.notServed()
+            visible.notServed(at: self.now())
         case .failure(GatewayError.transport):
-            visible.notServed()
+            visible.notServed(at: self.now())
         case .failure:
             break
         }

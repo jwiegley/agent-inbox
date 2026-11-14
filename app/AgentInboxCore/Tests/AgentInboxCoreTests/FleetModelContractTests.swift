@@ -294,6 +294,22 @@ extension FleetModelContractTests {
         }
     }
 
+    /// G3 of the fix wave's re-review, ruled as R3: the 10 s after an ask that got no answer count from when it failed,
+    /// by the device's clock then. An ask lost to its timeouts, 8 s on the LAN and 15 s on WireGuard, fails 23 s after
+    /// it began: the rows are asked for again 10 s after that, not at the next tick and not at the ask's own 30 s.
+    @Test func theTenSecondsAfterAnAskThatGotNoAnswerCountFromWhenItFailed() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let held = Holding(fake, holding: "/v1/sessions"), m = fleetModel(held, clock)
+        await m.show(.fleet); m.rowsShown([FleetIDs.ares], by: fleetViewA)
+        let asking = Task { await m.tick(now: clock.now) }
+        try await held.arrived()
+        clock.advance(23); fake.fail(.wg, with: .notConnected, times: 1); held.release(failing: .notConnected); await asking.value
+        #expect(held.listeners(to: "/v1/sessions") == [.lan, .wg] && asks(fake).isEmpty && m.reads.isEmpty)
+        clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).isEmpty, "asked again a second after the failure")
+        clock.advance(8); await m.tick(now: clock.now); #expect(asks(fake).isEmpty, "asked again at the lost ask's 30 s")
+        clock.advance(1); await m.tick(now: clock.now); #expect(asks(fake).count == 1 && m.reads[FleetIDs.ares]?.said != nil)
+    }
+
     /// M26 of the whole-branch review: a read of the snapshot that changes a row on screen, its word here, has the rows
     /// asked for again at the 2 s pace, so that the row's doing line does not outlive its word by up to 30 s. A read
     /// that changes only a row's ages, or a row that is not on screen, asks for nothing before the 30 s.

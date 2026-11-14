@@ -62,17 +62,32 @@ import AgentInboxCore
     @Test func anAskThatWasNotServedIsMadeAgainTenSecondsLater() {
         var v = FleetVisible(); let t = fleetT0
         #expect(v.due(visible: [a, b], now: t) == [a, b])
-        v.notServed()
+        v.notServed(at: t)
         #expect(v.due(visible: [a, b], now: t + 2) == nil && v.due(visible: [a, b], now: t + 9.9) == nil)
         #expect(v.due(visible: [a, b], now: t + 10) == [a, b])
         #expect(v.due(visible: [a, b], now: t + 20) == nil && v.due(visible: [a, b], now: t + 39.9) == nil && v.due(visible: [a, b], now: t + 40) == [a, b])
         // Not served again and again: every 10 s, and at once after a clock set back; with no row on screen, never.
-        v.notServed(); #expect(v.due(visible: [a, b], now: t + 50) == [a, b])
-        v.notServed(); #expect(v.due(visible: [], now: t + 60) == nil && v.due(visible: [a, b], now: t - 600) == [a, b])
+        v.notServed(at: t + 40); #expect(v.due(visible: [a, b], now: t + 50) == [a, b])
+        v.notServed(at: t + 50); #expect(v.due(visible: [], now: t + 60) == nil && v.due(visible: [a, b], now: t - 600) == [a, b])
         // Another set of rows meanwhile is asked for at its own 2 s.
-        v.notServed(); #expect(v.due(visible: [a, c], now: t - 598) == [a, c])
+        v.notServed(at: t - 600); #expect(v.due(visible: [a, c], now: t - 598) == [a, c])
         // A purge forgets it.
-        v.notServed(); v.reset(); #expect(v.due(visible: [a], now: t) == [a] && v.due(visible: [a], now: t + 10) == nil)
+        v.notServed(at: t - 598); v.reset(); #expect(v.due(visible: [a], now: t) == [a] && v.due(visible: [a], now: t + 10) == nil)
+    }
+
+    /// G3 of the fix wave's re-review, ruled as R3: the 10 s count from the failure, not from the ask. An ask lost to
+    /// its timeouts, 8 s on the LAN and 15 s on WireGuard, fails 23 s after it began, and hera, already in trouble, is
+    /// not asked again at the next tick, nor at the ask's 30 s, but 10 s after the failure. A clock set back behind the
+    /// failure ends that wait, as it ends every other.
+    @Test func theTenSecondsAfterAnAskThatWasNotServedCountFromItsFailure() {
+        var v = FleetVisible(); let t = fleetT0
+        #expect(v.due(visible: [a, b], now: t) == [a, b])
+        v.notServed(at: t + 23)
+        #expect(v.due(visible: [a, b], now: t + 24) == nil && v.due(visible: [a, b], now: t + 30) == nil)
+        #expect(v.due(visible: [a, b], now: t + 32.9) == nil && v.due(visible: [a, b], now: t + 33) == [a, b])
+        // Served: the 30 s count from that ask again.
+        #expect(v.due(visible: [a, b], now: t + 62.9) == nil && v.due(visible: [a, b], now: t + 63) == [a, b])
+        v.notServed(at: t + 70); #expect(v.due(visible: [a, b], now: t + 65) == [a, b])
     }
 
     /// A call that gives no ids starts no pace, and the rows past the fiftieth are not part of the set that is asked.
