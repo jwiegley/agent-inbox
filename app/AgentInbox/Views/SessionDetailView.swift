@@ -13,7 +13,8 @@ import SwiftUI
 /// The screen is a fleet view (`showsFleet`), and it draws the fleet's model and holds nothing of the fleet itself: the
 /// session as the snapshot lists it, else as its detail last served it (`FleetModel.shownSession`), and the model's
 /// line, why the detail's last read failed, as it stands (`FleetModel.shownLine`). What is as of a listing or a read too
-/// old is grey and says `as of {time}` (C3.7), and the ages and the grey follow the model's ticks. The model is emptied
+/// old is grey and says `as of {time}` (C3.7), the text under Doing among it once the detail's own reply is that far
+/// behind the snapshot (`FleetModel.detailDoing`), and the ages and the grey follow the model's ticks. The model is emptied
 /// at every purge of Positron text (C1.6, §13.13), which leaves the screen with nothing of the fleet's until it is read
 /// again. The open items' panels stay meanwhile, by their ids alone (`readsOpenItems`), so that a sheet open on a
 /// personal item is not closed under John; their whole copies are `OpenQuestionsView`'s, which forgets them itself.
@@ -63,13 +64,21 @@ struct SessionDetailView: View {
                         .padding(.horizontal)
                         .accessibilityIdentifier("session-line")
                 }
-                if let fleet, session != nil, let doing = detail?.doing {
+                if let fleet, session != nil, detail?.doing != nil {
                     AtEachTick(fleet: fleet) {
-                        DetailSection(Lines.doingHeading) {
-                            Text(verbatim: doing)
-                                .font(.body)
-                                .foregroundStyle(row(in: fleet)?.grey == true ? Theme.secondary : .primary)
-                                .accessibilityIdentifier("session-doing")
+                        if let doing = fleet.detailDoing(of: sessionId, now: app.now(), timeZone: app.timeZone) {
+                            DetailSection(Lines.doingHeading) {
+                                if let asOf = doing.asOf {
+                                    Text(verbatim: asOf)
+                                        .font(Theme.meta)
+                                        .foregroundStyle(Theme.secondary)
+                                        .accessibilityIdentifier("session-doing-as-of")
+                                }
+                                Text(verbatim: doing.text)
+                                    .font(.body)
+                                    .foregroundStyle(doing.grey ? Theme.secondary : .primary)
+                                    .accessibilityIdentifier("session-doing")
+                            }
                         }
                     }
                     .padding(.horizontal)

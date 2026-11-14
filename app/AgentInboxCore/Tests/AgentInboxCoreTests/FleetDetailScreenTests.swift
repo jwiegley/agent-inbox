@@ -102,6 +102,49 @@ import AgentInboxFixtures
         #expect(m.lastResponseAsOf(FleetIDs.ares, now: clock.now) == WireTime(string: "2026-11-07T22:20:35.000Z"))
     }
 
+    /// G6 of the fix wave's re-review, ruled as R5: a detail's Doing text is the detail's own read, and it greys, with
+    /// its own `as of {time}` from that reply's `at`, once the reply is more than 90 s behind the held snapshot, as a
+    /// row's last line does (`FleetGrey.heldIsGrey`): the detail is kept while its reads fail and after its view has
+    /// gone, and what it holds is then not what the session does now. Grey only as its row is, it says no time of its
+    /// own, since the row's stands in the head. And a last response greyed by the same rule whose reply gave no
+    /// `as_of` reads its `as of` from the reply's `at`, so that no colour says it alone.
+    @Test func aDetailsDoingGreysWithItsOwnAsOfOnceItsReplyIsNinetySecondsBehindTheSnapshot() async throws {
+        let (fake, m, clock) = setup()
+        func doing(_ id: String) -> DetailDoing? { m.detailDoing(of: id, now: clock.now, timeZone: losAngeles) }
+        #expect(doing(FleetIDs.andoria) == nil, "no detail is held")
+        await m.show(.session(FleetIDs.andoria))
+        #expect(doing(FleetIDs.andoria) == DetailDoing(text: "workflow ledger-check 3/5 · 6m12s", grey: false, asOf: nil))
+        // An old snapshot greys the row, and the Doing text with it, under the row's own `as of`.
+        clock.advance(91)
+        #expect(m.detailRow(of: FleetIDs.andoria, now: clock.now, timeZone: losAngeles)?.asOf != nil)
+        #expect(doing(FleetIDs.andoria) == DetailDoing(text: "workflow ledger-check 3/5 · 6m12s", grey: true, asOf: nil))
+        clock.advance(-91)
+        // ares's reply carries a doing line and a last response with no `as_of`, which C3.7 does not serve.
+        let fleet = try #require(try JSONSerialization.jsonObject(with: Fixtures.data("fleet-full")) as? [String: Any])
+        let row = try #require((fleet["sessions"] as? [[String: Any]])?.first { $0["id"] as? String == FleetIDs.ares })
+        let reply: [String: Any] = [
+            "session": row, "said": NSNull(), "said_at": NSNull(), "doing": "agent: write the migration", "as_of": NSNull(),
+            "last_response": ["text": "Done.", "format": "plain", "at": NSNull(), "truncated": false],
+            "at": "2026-11-07T22:20:05.000Z",
+        ]
+        fake.script("GET", aresPath, status: 200, json: String(decoding: try JSONSerialization.data(withJSONObject: reply), as: UTF8.self))
+        await m.show(.session(FleetIDs.ares))
+        #expect(doing(FleetIDs.ares) == DetailDoing(text: "agent: write the migration", grey: false, asOf: nil))
+        // Both views go, and the details are kept and read no more, while the snapshot is read on: 90 s to the second.
+        m.hide(.session(FleetIDs.andoria)); m.hide(.session(FleetIDs.ares))
+        fake.setFleet(fleetJSON(movedBy: 90)); await m.refresh()
+        #expect(doing(FleetIDs.andoria)?.grey == false && doing(FleetIDs.ares)?.grey == false)
+        #expect(m.lastResponseAsOf(FleetIDs.ares, now: clock.now) == nil)
+        fake.setFleet(fleetJSON(movedBy: 91)); await m.refresh()
+        #expect(count(fake, aresPath) == 1 && m.detailRow(of: FleetIDs.andoria, now: clock.now, timeZone: losAngeles)?.grey == false)
+        #expect(doing(FleetIDs.andoria) == DetailDoing(text: "workflow ledger-check 3/5 · 6m12s", grey: true, asOf: "as of 14:20"))
+        #expect(doing(FleetIDs.ares) == DetailDoing(text: "agent: write the migration", grey: true, asOf: "as of 14:20"))
+        #expect(m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
+        #expect(m.lastResponseAsOf(FleetIDs.ares, now: clock.now) == WireTime(string: "2026-11-07T22:20:05.000Z"))
+        // A purge drops the details, and the Doing with them.
+        m.forget(); #expect(doing(FleetIDs.andoria) == nil)
+    }
+
     /// A steward's Conductor is the snapshot's before its detail's copy, as it was.
     @Test func aStewardsConductorIsTheSnapshotsBeforeItsDetails() async {
         let (fake, m, _) = setup()

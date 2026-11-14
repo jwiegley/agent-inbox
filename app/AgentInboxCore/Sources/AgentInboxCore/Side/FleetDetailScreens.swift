@@ -1,8 +1,9 @@
 import Foundation
 
 // What a session's detail, a steward's and the iPad's inspector draw of the fleet's model (§10.5 to §10.7, §11; C3.7,
-// C1.6): which copy of a session's row, the navigation bar's title, the line of a read that failed, the open items a
-// detail lists, and where the header of an item leads. Each is decided here, once, and the screens only draw it.
+// C1.6): which copy of a session's row, what stands under Doing and whether it is grey, the navigation bar's title, the
+// line of a read that failed, the open items a detail lists, and where the header of an item leads. Each is decided
+// here, once, and the screens only draw it.
 
 extension FleetModel {
     /// The session `id` as its detail and the inspector draw it: the snapshot's row, and only for a session the snapshot
@@ -36,6 +37,24 @@ extension FleetModel {
     public func lastResponseAsOf(_ id: String, now: Date) -> WireTime? {
         guard let detail = sessionDetails[id], lastResponseIsGrey(id, now: now) else { return nil }
         return detail.asOf ?? detail.at
+    }
+
+    /// What the detail of the session `id` shows under Doing, at `now` by the device's clock: the doing line its own
+    /// read served, whatever its kind (C3.7); `nil` for a session with no detail held, and while that names no work.
+    ///
+    /// The text is the detail's and its colour the row's, which is as of the host's listing (`detailRow`): grey as the
+    /// row is, under the row's own `as of` in the head. And the model keeps a detail while its reads are refused or
+    /// time out and after its view has gone, under a snapshot that is read on: once the detail's reply is more than
+    /// 90 s behind the held snapshot's `at` (`FleetGrey.heldIsGrey`, the rule of a row's last line and of the last
+    /// response), the text is grey too, with its own `as of {time}` from that reply's `at`, so that a doing line of
+    /// any age is never drawn as what the session does now, and no colour says it alone (§15; G6 of the fix wave's
+    /// re-review).
+    public func detailDoing(of id: String, now: Date, timeZone: TimeZone) -> DetailDoing? {
+        guard let detail = sessionDetails[id], let doing = detail.doing else { return nil }
+        let rowGrey = detailRow(of: id, now: now, timeZone: timeZone)?.grey ?? false
+        let held = snapshot.map { FleetGrey.heldIsGrey(readAt: detail.at, at: $0.at) } ?? false
+        return DetailDoing(
+            text: doing, grey: rowGrey || held, asOf: held ? Lines.asOf(Lines.hm(detail.at.date, timeZone)) : nil)
     }
 
     /// The Conductor of the steward `name` as its detail draws it: the snapshot's, else the copy its detail last served.
@@ -101,6 +120,23 @@ extension FleetModel {
             return .steward(steward)
         }
         return item.asker.sessionId.map(FleetShown.session)
+    }
+}
+
+/// What a session's detail shows under Doing (§10.6; `FleetModel.detailDoing(of:now:timeZone:)`).
+public struct DetailDoing: Equatable, Sendable {
+    /// The doing line as the detail's read served it.
+    public let text: String
+    /// The text is grey: as the session's row is, or because the detail's reply is more than 90 s behind the snapshot.
+    public let grey: Bool
+    /// `as of {time}`, from the detail's reply, while that reply's age greys the text; `nil` while the text is not
+    /// grey, and while it is grey only as its row is, whose own `as of` stands in the detail's head.
+    public let asOf: String?
+
+    public init(text: String, grey: Bool, asOf: String?) {
+        self.text = text
+        self.grey = grey
+        self.asOf = asOf
     }
 }
 
