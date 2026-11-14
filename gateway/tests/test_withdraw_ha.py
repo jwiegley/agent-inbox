@@ -11,7 +11,7 @@ import pytest
 from agent_inbox.clock import ts
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.notify.nonces import consume
-from agent_inbox.notify.policy import CLOSES, closed, closed_by_own
+from agent_inbox.notify.policy import CLOSES, card_works, closed, closed_by_own
 from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.receipts import HA_DEVICE, new_receipt
 from agent_inbox.store import get_item, meta_get, notification, put_item, txn
@@ -626,3 +626,56 @@ def test_a_line_over_no_card_whose_buttons_worked_brings_no_card_back(tmp_path):
     assert [len(p["buttons"]) for p in posts[n:]] == [0, 0]                 # the two lines, and no card behind either
     with pytest.raises(ValueError):                                         # refused as `send_line` refuses
         ctx.notifier.line_then_card(item["tag"], "no_such_line", ctx.clock.now())
+
+
+# Round R of the fix wave, R2: a second line under the tag before the first one's card is posted keeps that card
+# queued behind it. After the first line the tag's nonces are void and its row still `sent`, so no card "works" any
+# more: the one on its way is what the second line would otherwise drop.
+
+def test_a_second_line_before_the_first_ones_card_is_posted_keeps_the_card_behind_it(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):                                                       # two late taps of one card within a step
+        assert ctx.notifier.line_then_card(item["tag"], "not_sent", ctx.clock.now()) is True
+    assert notification(ctx.db, item["tag"])["result"] == "sent" and not card_works(ctx.db, item["tag"])
+    with txn(ctx.db):
+        assert ctx.notifier.line_then_card(item["tag"], "changed", ctx.clock.now()) is True
+    assert [(row["what"], row["level"]) for row in ctx.notifier.sender.queued()] == [
+        ("replacement", None), ("replacement", None), ("item", "passive")]
+    step()
+    assert [(p["body"].split("\n")[0], p["level"], len(p["buttons"])) for p in posts[1:]] == [
+        ("Not sent", "passive", 0), ("Not sent: the question changed", "passive", 0),
+        (posts[0]["body"].split("\n")[0], "passive", 4)]                    # the two lines, and then the item's card
+    assert notification(ctx.db, item["tag"])["result"] == "sent" and works(ctx, posts[3]) is True
+    step(30); step(3600)
+    assert len(posts) == 4                                                  # once
+
+
+def test_a_line_keeps_a_queued_card_at_the_level_of_its_place(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    step(14400)
+    with txn(ctx.db):                                                       # a re-page's card, queued and not yet posted
+        ctx.notifier.sender.enqueue(item["tag"], "item", ctx.clock.now(), level="active")
+        assert ctx.notifier.line_then_card(item["tag"], "not_sent", ctx.clock.now()) is True
+    step()
+    assert [(p["level"], len(p["buttons"])) for p in posts[1:]] == [("passive", 0), ("active", 4)]
+
+
+def test_a_line_over_a_line_on_its_way_brings_no_card(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step = partial(ha_step, ctx)
+    item = notified(ctx)
+    with txn(ctx.db):                                                       # an outcome's line, not yet posted: the row
+        ctx.notifier.send_line(item["tag"], "not_sent", ctx.clock.now())    # is still `sent`, and no nonce is unused
+    with txn(ctx.db):
+        assert ctx.notifier.line_then_card(item["tag"], "changed", ctx.clock.now()) is False
+    step(); step(30)
+    assert [(p["body"], p["buttons"]) for p in posts[1:]] == [("Not sent", []), ("Not sent: the question changed", [])]
+    with txn(ctx.db):                                                       # nor is a card on its way one that is queued
+        moved = {**get_item(ctx.db, item["id"]), "state": "sending"}        # for an item that has left the stream
+        put_item(ctx.db, {**moved, "stream": stream_of(moved)}, ctx.clock.now(), ctx.tag_key)
+        ctx.notifier.sender.enqueue(item["tag"], "item", ctx.clock.now(), level="passive")
+        assert ctx.notifier.line_then_card(item["tag"], "not_sent", ctx.clock.now()) is False

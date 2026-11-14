@@ -562,6 +562,15 @@ def card_works(db: sqlite3.Connection, tag: str) -> bool:
     return row is not None and carries_nonce(json.loads(row["buttons"]))
 
 
+def card_on_its_way(db: sqlite3.Connection, tag: str) -> sqlite3.Row | None:
+    """The `item` row that the queue holds under `tag` for an item still in the unread stream, as its `level`, or
+    None: a card that is yet to be posted, which a line queued under the tag would drop
+    (`Notifier.line_then_card`)."""
+    return db.execute("SELECT ha_queue.level FROM ha_queue JOIN items ON items.tag = ha_queue.tag "
+                      "WHERE ha_queue.tag = ? AND ha_queue.what = 'item' AND items.stream IS NOT NULL",
+                      (tag,)).fetchone()
+
+
 def closed(item: dict) -> bool:
     """Whether `item` has closed, as C7.9 reads a close: it is out of the unread stream in one of CLOSES, or in
     `refused` with its question gone, which is `refused` out of the stream. `held`, `sending` and

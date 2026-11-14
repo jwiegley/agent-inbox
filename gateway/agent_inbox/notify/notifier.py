@@ -188,9 +188,9 @@ class Notifier:
 
     def line_then_card(self, tag: str, code: str, now: float, **args: object) -> bool:
         """Queue a refusal's line under `tag` (`send_line`, which this is in everything else) and, where that line
-        takes the place of a card whose buttons worked, the item's own notification behind it, in one transaction;
-        whether the card was queued (C7.3's H6 paragraph: "The fresh notification of C7.8 then takes the place of
-        either line"; F5 with F9 of the whole-branch review).
+        takes the place of a card whose buttons worked or drops one still on its way, the item's own notification
+        behind it, in one transaction; whether the card was queued (C7.3's H6 paragraph: "The fresh notification of
+        C7.8 then takes the place of either line"; F5 with F9 of the whole-branch review, and R2 of its round R).
 
         It is for the intake's refusal of a tap that did not come from the card that stands: the tap of an old
         card's button, delivered after the changed item's fresh card or a re-page took its place, is refused, and
@@ -198,14 +198,22 @@ class Notifier:
         phone would end on `Not sent` with every button void, for an item that still waits. The card is queued
         where one stood that worked (`policy.card_works`, judged before the line voids anything): `passive`, taking
         no place and opening no window, counted, in every mode, as a changed item's fresh notification is; its body
-        and its new nonces are made when it is posted, after the line. A line over no such card, one whose buttons
-        were void already, a card with Later and Open alone, or an item out of the stream, is the line alone."""
+        and its new nonces are made when it is posted, after the line.
+
+        And it is queued where a card of the item is still on its way (`policy.card_on_its_way`), which the line
+        would drop from the queue (`Sender.enqueue`): the card behind an earlier such line, a second late tap of
+        the tag having come before the step that posts it, when no card works any more, the first line having
+        voided the nonces; or a re-page's. That card goes behind this line at the level it was queued with.
+
+        A line over neither, a card whose buttons were void already with none queued, a card with Later and Open
+        alone, or an item out of the stream, is the line alone."""
         db = self.ctx.db
         with txn(db):
-            card = policy.card_works(db, tag)
+            coming = policy.card_on_its_way(db, tag)
+            card = coming is not None or policy.card_works(db, tag)
             self.send_line(tag, code, now, **args)
             if card:
-                self.sender.enqueue(tag, "item", now, level="passive")
+                self.sender.enqueue(tag, "item", now, level="passive" if coming is None else coming["level"])
         return card
 
     def refused(self, word: str, now: float) -> None:
