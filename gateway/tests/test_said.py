@@ -258,6 +258,28 @@ def test_a_queued_read_whose_session_left_the_listing_or_was_archived_meanwhile_
         await reader.ensure(ten, fresh_s=FLOOR_S, wait_s=60); assert calls[8:] == [s.id for s in ten[8:]]   # no floor left of it
     run(go())
 
+# R4 of the residual round: a read that ends once its session has left the listing, or been archived, keeps nothing.
+
+@pytest.mark.parametrize("gone", ["archived", "no longer listed"])
+@pytest.mark.parametrize("answer", [{"content": "late", "content_version": "v2"}, {"unchanged": True, "content_version": "v1"}])
+def test_a_read_that_ends_after_its_session_was_dropped_does_not_put_the_entry_back(tmp_path, answer, gone):
+    ctx = make_ctx(tmp_path); release = asyncio.Event(); release.set(); calls = []; replies = [REPLY, answer]
+    listing, rows = listed_fleet(ctx); ares = ctx.catalog.session(ARES)
+    async def held(argv, *, stdin=None, timeout, env=None):
+        reply = replies[len(calls)]; calls.append(argv); await release.wait()
+        return RunResult(0, reply, 1, "0" * 64, False)
+    ctx.run = held; reader = SaidReader(ctx)
+    async def go():
+        await reader.ensure([ares], fresh_s=FLOOR_S); assert reader.get(ARES).version == "v1"
+        release.clear(); ctx.clock.advance(60)
+        await reader.ensure([ares], fresh_s=FLOOR_S, wait_s=0.01); assert reader.in_flight() == 1   # its second read runs
+        listing[("list",)] = [{**rows[0], "archived": True}, rows[1]] if gone == "archived" else rows[1:]
+        await ctx.catalog.refresh_local()
+        await reader.ensure([], fresh_s=FLOOR_S); assert reader.get(ARES) is None                  # a call finds it gone
+        release.set(); await until(lambda: reader.in_flight() == 0 == reader.queued(), timeout=60)
+        assert len(calls) == 2 and reader.get(ARES) is None                                        # and the read's end leaves it so
+    run(go())
+
 def test_a_runner_that_raises_is_a_failed_read_and_leaves_no_read_behind(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx = make_ctx(tmp_path, with_fixture_fleet=True); reader = SaidReader(ctx)

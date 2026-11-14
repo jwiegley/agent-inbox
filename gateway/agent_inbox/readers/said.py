@@ -80,8 +80,8 @@ def kept_of(content: str) -> tuple[str | None, str | None, bool]:
 
 class SaidReader:
     """The last responses read so far, by session, and the reads asked for. An entry stays until a later read of its
-    session takes its place, or until a call finds that the catalog no longer lists its session: a read that fails
-    leaves it as it was."""
+    session takes its place, or until a call finds that the catalog no longer lists its session, after which no read
+    of that session puts one back: a read that fails leaves it as it was."""
 
     def __init__(self, ctx: Context) -> None:
         self._ctx = ctx
@@ -188,14 +188,22 @@ class SaidReader:
         - `unchanged`: the entry kept, with this read's time as its `as_of`;
         - `unconfirmed`: no entry: the answer says nothing of the response kept, which is dropped, as the engine's
           reader drops its own (`LiveSources.last_response`), so that the next read is whole;
-        - `failed`: the cache as it was."""
+        - `failed`: the cache as it was.
+
+        An entry is kept only for a session that the catalog still lists, and not as archived, when the read ends:
+        a read that ends after its session was dropped (`_forget`) does not put the entry back."""
         if got.outcome == "read":
             said, text, truncated = await asyncio.to_thread(kept_of, got.content)
-            self._cache[session_id] = Said(said, text, truncated, got.version, got.timestamp, self._ctx.clock.now())
+            entry = Said(said, text, truncated, got.version, got.timestamp, self._ctx.clock.now())
         elif got.outcome == "unchanged":
-            self._cache[session_id] = dataclasses.replace(kept, as_of=self._ctx.clock.now())
-        elif got.outcome == "unconfirmed":
-            self._cache.pop(session_id, None)
+            entry = dataclasses.replace(kept, as_of=self._ctx.clock.now())
+        else:
+            if got.outcome == "unconfirmed":
+                self._cache.pop(session_id, None)
+            return
+        catalog = self._ctx.catalog
+        if catalog is not None and _listed(catalog.sessions(), session_id):
+            self._cache[session_id] = entry
 
     def get(self, session_id: str) -> Said | None:
         """The session's entry as the last read that succeeded left it; None before one."""
