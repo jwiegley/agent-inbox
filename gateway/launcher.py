@@ -41,8 +41,11 @@ The development fleet's five (Task 39; Task 13 of the dialog plan), each refused
 - `dev-register`: stdin `{"where", "session", "text", "question"}`; the copy's `discord_qna.register`, called as the
   scanner calls it, `session` the agent-deck row; `{"question_id"}`, null when it registered none.
 - `dev-bind`: stdin `{"where", "identity", "context", "request"}`; the copy's `direct_threads.save`, then the
-  discussion marked `active`, the state that a thread's opening leaves it in, its `thread` left unset;
-  `{"discussion_id"}`, or exit 1 and no stdout when the save left no discussion of that id to mark.
+  discussion marked `active`, the state that a thread's opening leaves it in, its `thread` left unset, and its
+  `created` put BOUND_AGO_S (60 s) before now where it is later than that, since the director's line holds a reply
+  from the inbox while the opening it follows has stood under 20 s, and the copy's `save` opens a discussion now;
+  one opened earlier, as one bound a second time, keeps its time. `{"discussion_id"}`, or exit 1 and no stdout when
+  the save left no discussion of that id to mark.
 - `dev-scan`: the scanner's stand-in, one pass. Stdin `{"questions": [{"where", "session", "text", "question",
   "kind"}], "sessions": {<where>: <id>}}`, `session` the agent-deck row as `dev-register` takes it, `kind` C1.2's
   page kind, and `sessions` every session the pass monitors, asking or not, each `where` with its agent-deck id; each
@@ -85,6 +88,10 @@ REFUSED_LIVE = 3  # the exit of a development subcommand given the live conducto
 # The exit of `discussion-submit` from a copy without R2, whose `direct_threads` has no `submit_main`: the discussion
 # executor's `executors.discussion.COPY_LACKS_R2`, apart from a crash's 1 and argparse's 2.
 COPY_LACKS_R2 = 4
+# How long before now `dev-bind` leaves its discussion's `created`, in seconds. The director's line holds a reply from
+# the agent inbox as not sent while the opening it follows has stood under 20 s (its INBOX_SHOWN_AFTER, at 10abc17),
+# and the copy's `save` makes a discussion now: a discussion that the fleet has just bound takes a reply at once.
+BOUND_AGO_S = 60
 
 
 def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads, command_judge=None) -> None:
@@ -200,8 +207,9 @@ def run_dev_bind(monitor_sessions, discord_qna, direct_threads) -> None:
     event = json.load(sys.stdin)
     # save()'s source_key, the session output's content_version for the scanner, is a value it keeps nowhere
     key = direct_threads.save(event["where"], event["identity"], event["context"], None, request_key=event["request"])
-    with closing(direct_threads.connect()) as db, db:
-        marked = db.execute("UPDATE discussions SET state = 'active' WHERE id = ?", (key,)).rowcount
+    with closing(direct_threads.connect()) as db, db:  # MIN of two values is SQLite's scalar: the earlier of them
+        marked = db.execute("UPDATE discussions SET state = 'active', created = MIN(created, ?) WHERE id = ?",
+                            (time.time() - BOUND_AGO_S, key)).rowcount
     if marked != 1:  # the save made no discussion of that id: none is named (the coordinator's ruling on Task 39, 40d)
         raise SystemExit("dev-bind: the copy's save left no discussion to mark active")
     print(json.dumps({"discussion_id": key}))

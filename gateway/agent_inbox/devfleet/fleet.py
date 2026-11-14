@@ -28,7 +28,8 @@ names every session of hera's that is not archived, asking or not, a listed one 
 session it monitors; `tick` stands in for the discussion worker (`dev-tick`), the copy's `direct_threads.tick()` once;
 `run` is the fleet's loop of the two, every 60 s and every 5 s (C8.7), which the production gateway has none of (§7.4
 step 3); `register` is one `scan`, for the menu's row; `bind_discussion` binds a session a discussion through the
-copy's own `direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it; `rearm_menu` opens
+copy's own `direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it, and opened a
+minute before, so that the director's line takes a reply from the inbox at once; `rearm_menu` opens
 a fresh menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`), the dialog in
 either of its forms (`FORMS`); `declare` declares a question for a fixture session (`dev-fleet declare`; C8.12), a
 record made by `tools/inbox-declare`'s own functions, written into the development gateway's spool, and the response
@@ -461,7 +462,9 @@ def bind_discussion(cfg: Config, title: str) -> str:
     """An active discussion bound to the fixture session `title`, made by the copy's own `direct_threads.save` (the
     launcher's `dev-bind`): its identity the copy's own, from the launcher's `identity` (C8.3), its context the
     session's last response, and its request the human request of its transcript, named as the transcript reader names
-    a request, `<conversation>:<record>`. The discussion's id."""
+    a request, `<conversation>:<record>`. `dev-bind` leaves its opening 60 s before now (the launcher's BOUND_AGO_S):
+    the director's line holds a reply from the inbox as not sent while the opening it follows has stood under 20 s,
+    and a chat bound here is written to at once. The discussion's id."""
     copy = _approved(cfg)
     fixture = _fixture(title)
     if title not in _running(cfg):

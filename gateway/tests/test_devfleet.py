@@ -80,6 +80,7 @@ from agent_inbox.sources import stewards_dir
 from agent_inbox.store import meta_set, open_ro, open_store, txn
 from tests.helpers import MENU, open_ids, router_row, run, short_tmux_dir
 from tests.test_launcher import DECOY_TMUX, LAUNCHER, code_and_data, launcher, make_copy
+from launcher import BOUND_AGO_S
 
 CONDUCTOR = Path.home() / ".local/share/agent-deck/conductor"
 STUB_COMMIT = "0123456789abcdef0123456789abcdef01234567"
@@ -128,21 +129,24 @@ DEV_STUBS = {
             return "0123456789ab"
         """),
     "direct_threads.py": textwrap.dedent("""\
-        import json, sqlite3
+        import json, sqlite3, time
         from contextlib import closing
         from pathlib import Path
         ROOT = Path(__file__).resolve().parent
         DB = ROOT / "d.sqlite3"
         def connect():
             db = sqlite3.connect(DB)
-            db.executescript("CREATE TABLE IF NOT EXISTS discussions (id TEXT PRIMARY KEY, location TEXT, state TEXT);"
+            db.executescript("CREATE TABLE IF NOT EXISTS discussions (id TEXT PRIMARY KEY, location TEXT, state TEXT,"
+                             " created REAL);"
                              "CREATE TABLE IF NOT EXISTS request_owners (discussion TEXT PRIMARY KEY, request TEXT);")
             return db
         def save(where, identity, body, source_key, *, request_key=None):
             (ROOT.parent / "saved.json").write_text(json.dumps([where, identity, body, source_key, request_key]))
-            with closing(connect()) as db, db:
-                db.execute("INSERT INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new')", (where,))
-                db.execute("INSERT INTO request_owners VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?)", (request_key,))
+            with closing(connect()) as db, db:  # as the copy's: made now, and a discussion saved again keeps its row
+                db.execute("INSERT OR IGNORE INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new', ?)",
+                           (where, time.time()))
+                db.execute("INSERT OR IGNORE INTO request_owners VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?)",
+                           (request_key,))
             return "9a8b7c6d5e4f3a2b1c0d9e8f"
         def identity_for(where, session):
             return {"session": session["id"], "target": session["tmux_session"], "remote": where.split("/")[0]}
@@ -246,15 +250,44 @@ def test_dev_bind_saves_through_the_copy_and_leaves_the_discussion_active(tmp_pa
     assert json.loads((tmp_path / "copy/saved.json").read_text()) == [
         "local/dev-prose", identity, panes.PROSE, None, "t:r"]
     with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
-        assert db.execute("SELECT * FROM discussions").fetchall() == [(DISCUSSION_ID, "local/dev-prose", "active")]
+        assert db.execute("SELECT id, location, state FROM discussions").fetchall() == [
+            (DISCUSSION_ID, "local/dev-prose", "active")]
         assert db.execute("SELECT * FROM request_owners").fetchall() == [(DISCUSSION_ID, "t:r")]
+
+
+def test_dev_bind_opens_its_discussion_a_minute_before_now_and_moves_an_older_one_nowhere(tmp_path):
+    # The whole-branch review's G-20s: the director's line at 10abc17 puts a reply from the inbox to an opening only
+    # once that has stood 20 s (its INBOX_SHOWN_AFTER), by the discussion's `created`, and holds one made sooner as
+    # not sent. The copy's `save` makes the discussion now, so `dev-bind` puts its `created` BOUND_AGO_S back.
+    assert BOUND_AGO_S >= 60
+    code, data = code_and_data(tmp_path, DEV_STUBS)
+    bind = {"where": "local/dev-prose", "identity": {"session": PROSE_ID}, "context": panes.PROSE, "request": "t:r"}
+
+    def created():
+        with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
+            return db.execute("SELECT created FROM discussions").fetchall()
+
+    before = time.time()
+    assert launcher(code, data, "dev-bind", bind).returncode == 0
+    ((first,),) = created()
+    assert before - BOUND_AGO_S <= first <= time.time() - BOUND_AGO_S
+    # bound again, the copy's save names the same discussion: it stays where it stood, a minute back and no further
+    assert json.loads(launcher(code, data, "dev-bind", bind).stdout) == {"discussion_id": DISCUSSION_ID}
+    assert created() == [(first,)]
+    # and one that is older than that already is moved neither on nor back
+    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db, db:
+        db.execute("UPDATE discussions SET created = ?, state = 'new'", (before - 3600,))
+    assert launcher(code, data, "dev-bind", bind).returncode == 0
+    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
+        assert db.execute("SELECT created, state FROM discussions").fetchall() == [(before - 3600, "active")]
 
 
 def test_dev_bind_that_finds_no_discussion_to_mark_active_exits_1_and_names_none(tmp_path):
     # The coordinator's ruling on Task 39 (in 40d): its UPDATE's row count is checked, as a save that made no row
     # would otherwise print a discussion that is not there.
     saves_nothing = DEV_STUBS["direct_threads.py"].replace(
-        "        db.execute(\"INSERT INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new')\", (where,))\n", "")
+        "        db.execute(\"INSERT OR IGNORE INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new', ?)\",\n"
+        "                   (where, time.time()))\n", "")
     assert saves_nothing != DEV_STUBS["direct_threads.py"]
     code, data = code_and_data(tmp_path, {**DEV_STUBS, "direct_threads.py": saves_nothing})
     out = launcher(code, data, "dev-bind", {"where": "local/dev-prose", "identity": {"session": PROSE_ID},
@@ -785,6 +818,7 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
         (found,), _ = read_discussions(data_dir(cfg) / "direct-threads.sqlite3")
         assert (found.id, found.state, found.context, found.identity["session"]) == (
             discussion, "active", panes.PROSE, PROSE_ID)
+        assert found.created <= time.time() - BOUND_AGO_S  # opened a minute back, in the copy's own store (G-20s)
         ctx = build_context(cfg)
         try:
             async def go():
