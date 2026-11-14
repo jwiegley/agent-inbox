@@ -8,11 +8,14 @@ import SwiftUI
 // no colour says it alone: a row's values under them all, and a session's last line, where it is grey by its own read,
 // directly under it.
 
-/// A session's row (`fleet-session-{id}`): its word, none for a status this build does not know, its title, its role's
-/// mark and its age at the trailing edge, on one line while they fit and one under the other at the text sizes where they
-/// do not; under them the gateway's reason, then what the session does or last said, with that line's own `as of {time}`
-/// under it while its read greys it (`FleetRow.lastAsOf`), then `as of {time}` while the row is grey. A tap opens the
-/// session's detail (`open`).
+/// A session's row (`fleet-session-{id}`): its word, none for a status this build does not know, its title, its host
+/// where the row shows it, its role's mark, and its age at the trailing edge, on one line while they fit. Where they do
+/// not, as a long title's on an iPhone, the head takes three lines (RR4 of the first runs on the development gateway):
+/// the word with the age at the trailing edge, then the title, then the host and the mark together; and at the text
+/// sizes where the word and the age, or the host and the mark, do not fit on a line either, those two stand one under
+/// the other. Under the head the gateway's reason, then what the session does or last said, with that line's own `as of
+/// {time}` under it while its read greys it (`FleetRow.lastAsOf`), then `as of {time}` while the row is grey. A tap
+/// opens the session's detail (`open`).
 struct FleetSessionRowView: View {
     let row: FleetRow
     /// Whether the host stands beside the title: under Needs you, whose sessions are of every host; a host's own section
@@ -24,13 +27,40 @@ struct FleetSessionRowView: View {
         FleetRowShell(identifier: "fleet-session-\(row.id)", label: row.accessibilityLabel, open: open) {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    head
+                    word
+                    title
+                    host
+                    mark
                     Spacer(minLength: 8)
                     age
                 }
                 VStack(alignment: .leading, spacing: 2) {
-                    head
-                    age
+                    if row.word != nil || row.age != nil {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                word
+                                Spacer(minLength: 8)
+                                age
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                word
+                                age
+                            }
+                        }
+                    }
+                    title
+                    if showsHost || row.roleMark != nil {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                host
+                                mark
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                host
+                                mark
+                            }
+                        }
+                    }
                 }
             }
             Text(verbatim: row.reason)
@@ -50,36 +80,55 @@ struct FleetSessionRowView: View {
         }
     }
 
-    /// The word, the title, the host where the row shows it, and the role's mark.
+    /// The session's word (`fleet-word-{id}`); nothing for a status this build does not know.
     @ViewBuilder
-    private var head: some View {
+    private var word: some View {
         if let word = row.word {
             Text(verbatim: word)
                 .font(Theme.kind)
                 .foregroundStyle(row.grey ? Theme.secondary : .primary)
+                .accessibilityIdentifier("fleet-word-\(row.id)")
         }
+    }
+
+    /// The session's title (`fleet-title-{id}`).
+    private var title: some View {
         Text(verbatim: row.title)
             .font(Theme.asker)
             .foregroundStyle(row.grey ? Theme.secondary : .primary)
+            .accessibilityIdentifier("fleet-title-\(row.id)")
+    }
+
+    /// The host (`fleet-host-{id}`), where the row shows it.
+    @ViewBuilder
+    private var host: some View {
         if showsHost {
             Text(verbatim: row.host)
                 .font(Theme.meta)
                 .foregroundStyle(Theme.secondary)
+                .accessibilityIdentifier("fleet-host-\(row.id)")
         }
+    }
+
+    /// The role's mark (`fleet-mark-{id}`); nothing for a session with no role.
+    @ViewBuilder
+    private var mark: some View {
         if let role = row.roleMark {
             Text(verbatim: role)
                 .font(Theme.meta)
                 .foregroundStyle(Theme.secondary)
+                .accessibilityIdentifier("fleet-mark-\(row.id)")
         }
     }
 
-    /// Since the session's last activity; nothing when its listing gives none.
+    /// Since the session's last activity (`fleet-age-{id}`); nothing when its listing gives none.
     @ViewBuilder
     private var age: some View {
         if let age = row.age {
             Text(verbatim: age)
                 .font(Theme.meta)
                 .foregroundStyle(Theme.secondary)
+                .accessibilityIdentifier("fleet-age-\(row.id)")
         }
     }
 }
@@ -180,14 +229,31 @@ private struct FleetAsOf: View {
 /// tall, as one accessibility element found by `identifier` that reads `label`. With an `open` it is a plain-styled
 /// button, the whole row its target, so that VoiceOver reads the row as one and Full Keyboard Access can reach it, as
 /// slice 1's conductor rows were; without one it is an element with no action.
+///
+/// A Debug build launched under a fixture with `-AIFixtureRowParts YES` draws each row as a container of its own
+/// texts, with no action, so that a UI test can read where each part of a row's head stands (`fleet-word-{id}` and
+/// the rest); the layout is the one every launch draws. One element holds a row's texts otherwise, and XCTest sees
+/// none of them apart.
 private struct FleetRowShell<Content: View>: View {
     let identifier: String
     let label: String
     let open: (@MainActor () -> Void)?
     @ViewBuilder let content: () -> Content
 
+    #if DEBUG
+    private static var partsApart: Bool {
+        UserDefaults.standard.string(forKey: "AIFixture") != nil && UserDefaults.standard.bool(forKey: "AIFixtureRowParts")
+    }
+    #else
+    private static let partsApart = false
+    #endif
+
     var body: some View {
-        if let open {
+        if Self.partsApart {
+            lines
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(identifier)
+        } else if let open {
             Button(action: open) { lines }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(verbatim: label))

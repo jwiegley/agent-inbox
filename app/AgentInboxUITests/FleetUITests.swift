@@ -92,6 +92,57 @@ final class FleetUITests: XCTestCase {
         }
     }
 
+    /// RR4 of the first runs on the development gateway: a Needs-you row whose title is long, `conductor-nix-steward`
+    /// with its host and its role's mark, does not fit its head on one line of an iPhone, and stacked its five parts on
+    /// five lines. Its head now takes three: the word with the age at the trailing edge, then the title, then the host
+    /// and the mark together. A short title's head, `ares-pipeline`'s above it, stays on one line. The launch draws
+    /// each row as a container of its texts (`-AIFixtureRowParts`), since XCTest sees no part of a row otherwise; the
+    /// layout is every launch's.
+    func testALongTitledRowsHeadTakesThreeLinesOnAnIPhone() throws {
+        app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIFixtureRowParts", "YES"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        try XCTSkipIf(app.showsColumns, "an iPad's row is wide enough for the head on one line")
+        app.openFleet()
+        func part(_ name: String, _ id: String) -> XCUIElement { app.staticTexts["fleet-\(name)-\(id)"] }
+        /// Whether `a` and `b` stand on one line: each one's middle is within the other's height.
+        func onOneLine(_ a: XCUIElement, _ b: XCUIElement) -> Bool {
+            a.frame.minY < b.frame.midY && b.frame.midY < a.frame.maxY && b.frame.minY < a.frame.midY && a.frame.midY < b.frame.maxY
+        }
+        let steward = "5e6f7a8b-1794003600", ares = "0a1b2c3d-1794000000"
+        // The on-screen read's lines come a moment after the rows and move what is under them: wait for the row's own.
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'said '")).element(boundBy: 1).waitForExistence(timeout: 60))
+        let word = part("word", steward), title = part("title", steward), host = part("host", steward)
+        let mark = part("mark", steward), age = part("age", steward)
+        for (element, label) in [(word, "Needs you"), (title, "conductor-nix-steward"), (host, "hera"), (mark, "steward"), (age, "9m")] {
+            XCTAssertTrue(element.waitForExistence(timeout: 60), label)
+            XCTAssertEqual(element.label, label)
+        }
+        // The first line: the word, and the age at the trailing edge.
+        XCTAssertTrue(onOneLine(word, age), "the word \(word.frame) and the age \(age.frame)")
+        XCTAssertGreaterThan(age.frame.minX, word.frame.maxX)
+        XCTAssertGreaterThan(age.frame.maxX, app.frame.maxX - 60)
+        // The second: the title, alone under them.
+        XCTAssertGreaterThanOrEqual(title.frame.minY, max(word.frame.maxY, age.frame.maxY) - 1, "the title \(title.frame)")
+        XCTAssertEqual(title.frame.minX, word.frame.minX, accuracy: 1)
+        // The third: the host and the mark together, under the title.
+        XCTAssertGreaterThanOrEqual(host.frame.minY, title.frame.maxY - 1, "the host \(host.frame)")
+        XCTAssertTrue(onOneLine(host, mark), "the host \(host.frame) and the mark \(mark.frame)")
+        XCTAssertEqual(host.frame.minX, word.frame.minX, accuracy: 1)
+        XCTAssertGreaterThan(mark.frame.minX, host.frame.maxX)
+        // Then the reason, under the head.
+        let reason = app.staticTexts.matching(NSPredicate(format: "label == '1 waiting on you'")).element(boundBy: 1)
+        XCTAssertGreaterThanOrEqual(reason.frame.minY, max(host.frame.maxY, mark.frame.maxY) - 1)
+        // A short title's head is one line: the word, the title, the host and the age, in that order.
+        let parts = ["word", "title", "host", "age"].map { part($0, ares) }
+        for element in parts { XCTAssertTrue(element.exists) }
+        XCTAssertEqual(parts.map(\.label), ["Needs you", "ares-pipeline", "hera", "11m"])
+        for (left, right) in zip(parts, parts.dropFirst()) {
+            XCTAssertTrue(onOneLine(left, right), "\(left.label) \(left.frame) and \(right.label) \(right.frame)")
+            XCTAssertLessThan(left.frame.maxX, right.frame.minX + 1)
+        }
+    }
+
     /// §15: a row is one element that reads its word, its reason and its last line; no colour says any of it. The said
     /// lines are read on rows of the first screen, the two of Needs you: fixture mode's clock stands still, so the
     /// on-screen read asks once, for the rows that had appeared (Conventions). The steward's session keeps only its
