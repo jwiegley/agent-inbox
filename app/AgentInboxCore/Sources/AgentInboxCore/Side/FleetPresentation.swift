@@ -104,10 +104,21 @@ public enum FleetGrey {
         return Reading(grey: grey, asOf: grey ? asOf.map { Lines.asOf(Lines.hm($0.date, timeZone)) } : nil, stamp: grey ? asOf : nil)
     }
 
+    /// Whether the snapshot marks `host` unreachable, its listing failing: every session of it is then grey from that
+    /// snapshot on, however new its last listing is, since the snapshot itself says the listing is stale (C3.7; RR2 of
+    /// the first runs on the development gateway). A host the snapshot does not list is not one.
+    static func isDown(_ host: FleetHost?) -> Bool {
+        host?.reachable == false
+    }
+
     /// `reading(asOf:periodS:clock:timeZone:)` for `session`, whose values are as of its host's listing: by `host`'s
-    /// period, and by a remote's when the snapshot lists no host of that name.
+    /// period, and by a remote's when the snapshot lists no host of that name. A session of a host the snapshot marks
+    /// unreachable (`isDown`) is grey whatever that listing's age, and reads `as of {time}` from it, the host's last.
     static func reading(of session: FleetSession, host: FleetHost?, clock: FleetClock, timeZone: TimeZone) -> Reading {
-        reading(asOf: session.asOf, periodS: host?.periodS ?? unlistedHostPeriodS, clock: clock, timeZone: timeZone)
+        let listed = reading(
+            asOf: session.asOf, periodS: host?.periodS ?? unlistedHostPeriodS, clock: clock, timeZone: timeZone)
+        guard isDown(host), !listed.grey else { return listed }
+        return Reading(grey: true, asOf: session.asOf.map { Lines.asOf(Lines.hm($0.date, timeZone)) }, stamp: session.asOf)
     }
 
     /// `reading(asOf:periodS:clock:timeZone:)` for one of the snapshot's `sources`. A source the snapshot does not name has
@@ -137,20 +148,22 @@ public struct FleetRow: Equatable, Sendable, Identifiable {
     public let roleMark: String?
     /// The doing line while the on-screen read gives one, else the said line, else `nil` (C3.7's on-screen read).
     public let last: String?
-    /// `last` is grey: a doing line as the row is, a said line by the read that served it, and either once that read is
-    /// more than 90 s behind the snapshot.
+    /// `last` is grey: a doing line as the row is, a said line by the read that served it, either once that read is
+    /// more than 90 s behind the snapshot, and either with its row while the snapshot marks the session's host
+    /// unreachable.
     public let lastGrey: Bool
     /// `as of {time}` for `last` while it is grey: a said line's from the read its `said` comes from, and a line whose
     /// on-screen read is more than 90 s behind the snapshot from that read's `at` when it has no other. `nil` while
-    /// `last` is not grey, for a doing line that is grey only as its row is, when no time is known, and when the row's
-    /// own `asOf` reads the same, which then says it once.
+    /// `last` is not grey, for a doing line that is grey only as its row is, when no time is known, when the row's
+    /// own `asOf` reads the same, which then says it once, and for a session of an unreachable host, whose row and
+    /// line are as of the host's last listing, the row's one `asOf`.
     public let lastAsOf: String?
     /// Since the session's last activity, `11m`; `nil` when the listing gives none.
     public let age: String?
     /// `as of {time}` while the row is grey; `nil` when its host has never been listed.
     public let asOf: String?
-    /// The row's word, reason and age are as of a listing more than three of its host's periods old, or of a snapshot the
-    /// device read more than 90 s ago.
+    /// The row's word, reason and age are as of a listing more than three of its host's periods old, of a host the
+    /// snapshot marks unreachable, or of a snapshot the device read more than 90 s ago.
     public let grey: Bool
     /// The row as VoiceOver reads it (§15).
     public let accessibilityLabel: String
@@ -165,7 +178,8 @@ public struct FleetRow: Equatable, Sendable, Identifiable {
         let title = session.title ?? session.id
         let roleMark = session.role.flatMap(Lines.roleMark)
         let idle = session.lastActivityAt.map(clock.seconds(since:))
-        let last = lastLine(read, readAt: readAt, rowGrey: listing.grey, clock: clock, timeZone: timeZone)
+        let last = lastLine(
+            read, readAt: readAt, rowGrey: listing.grey, hostDown: FleetGrey.isDown(host), clock: clock, timeZone: timeZone)
         let ownAsOf = last.asOf.map { Lines.asOf(Lines.hm($0.date, timeZone)) }
         let lastAsOf = ownAsOf == listing.asOf ? nil : ownAsOf
         return FleetRow(
@@ -190,14 +204,21 @@ public struct FleetRow: Equatable, Sendable, Identifiable {
     /// `as_of`, when its `said` was read, and where the read gives none, the on-screen read's `at` while that is what
     /// greys it; a doing line's is the on-screen read's `at` while that greys it, and none while it is grey only as its
     /// row is, whose own `as of` then stands under it.
+    ///
+    /// While the snapshot marks the session's host unreachable, `hostDown`, the line, doing or said, is grey with its
+    /// row and has no `asOf` of its own: hera reads no session of an unreachable host, so the line is what the session
+    /// did or said when that host was last listed, and the row's `as of` says it once (RR2).
     private static func lastLine(
-        _ read: SessionRead?, readAt: WireTime?, rowGrey: Bool, clock: FleetClock, timeZone: TimeZone
+        _ read: SessionRead?, readAt: WireTime?, rowGrey: Bool, hostDown: Bool, clock: FleetClock, timeZone: TimeZone
     ) -> (text: String?, grey: Bool, asOf: WireTime?) {
         let held = readAt.map { FleetGrey.heldIsGrey(readAt: $0, at: clock.at) } ?? false
         if let doing = read?.doing {
-            return (Lines.doing(doing), rowGrey || held, held ? readAt : nil)
+            return (Lines.doing(doing), rowGrey || held, held && !hostDown ? readAt : nil)
         }
         guard let read, let said = read.said else { return (nil, false, nil) }
+        if hostDown {
+            return (Lines.said(said, at: read.saidAt.map { Lines.hm($0.date, timeZone) }), true, nil)
+        }
         let readOld = readAt.map { FleetGrey.readIsGrey(asOf: read.asOf, at: $0) } ?? false
         let grey = clock.old || readOld || held
         return (
@@ -224,8 +245,8 @@ public struct ConductorRow: Equatable, Sendable, Identifiable {
     /// source has never been read.
     public let asOf: String?
     /// The row is as of a read of its source more than three periods old, or its session's word and reason are as of a
-    /// listing of the session's host more than three of that host's periods old, or the snapshot is one the device read
-    /// more than 90 s ago.
+    /// listing of the session's host more than three of that host's periods old, or of a host the snapshot marks
+    /// unreachable, or the snapshot is one the device read more than 90 s ago.
     public let grey: Bool
     /// The row's own source alone is grey, `sources.stewards` for a steward and `sources.conductors` for the
     /// director, or the snapshot is old; never by its session's host's listing. What is as of that source and of
@@ -253,8 +274,9 @@ public struct ConductorRow: Equatable, Sendable, Identifiable {
     ///
     /// The word and the reason are the session's, which the Fleet draws nowhere else (`FleetSections.make`), and they are
     /// as of its host's listing: the row is grey by that listing too, as the session's own row would be (the ruling on
-    /// Task 3's parked finding), by `host`'s period, and a remote's when the snapshot does not list the host. A row with
-    /// no session to show, and an older gateway's, is judged by its source alone.
+    /// Task 3's parked finding), by `host`'s period, and a remote's when the snapshot does not list the host, and at
+    /// once while the snapshot marks that host unreachable (RR2). A row with no session to show, and an older
+    /// gateway's, is judged by its source alone.
     public static func make(
         conductor: Conductor, session: FleetSession?, host: FleetHost?, sources: FleetSources?, scannerLastPassAt: WireTime?,
         clock: FleetClock, older: Bool, timeZone: TimeZone

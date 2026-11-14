@@ -271,11 +271,57 @@ import AgentInboxFixtures
         #expect(!row(5).lastGrey && !row(0, read: said, readAt: nil).lastGrey && row(0, read: said, readAt: nil, clock: clock(ran: 91)).lastGrey)
         let none = SessionRead(id: FleetIDs.ares, said: nil, saidAt: nil, doing: nil, asOf: nil)
         #expect(row(0, read: none, readAt: fleet.at).last == nil && !row(0, read: none, readAt: fleet.at).lastGrey)
-        // M31 (c) of the whole-branch review: a said line is not grey because its row is. clio's row is as of a listing
-        // two hours old, and a said line read at the on-screen read's own time is fresh on it, with no `as of` of its own.
-        let fresh = SessionRead(id: FleetIDs.clio, said: "Back.", saidAt: nil, doing: nil, asOf: fleet.at)
-        let onGrey = row(5, read: fresh, readAt: fleet.at)
-        #expect(onGrey.grey && onGrey.asOf == "as of 12:13" && !onGrey.lastGrey && onGrey.lastAsOf == nil && onGrey.last == #"said "Back.""#)
+        // M31 (c) of the whole-branch review: a said line is not grey because its row is. A row of andoria-08, which is
+        // reachable, as of a listing more than three of its periods old, with a said line read at the on-screen read's
+        // own time: the line is fresh on it, with no `as of` of its own. (An unreachable host's is RR2's, below.)
+        let fresh = SessionRead(id: FleetIDs.andoria, said: "Back.", saidAt: nil, doing: nil, asOf: fleet.at)
+        let onGrey = row(4, read: fresh, readAt: fleet.at) { $0.asOf = t("2026-11-07T22:17:04.000Z") }
+        #expect(onGrey.grey && onGrey.asOf == "as of 14:17" && !onGrey.lastGrey && onGrey.lastAsOf == nil && onGrey.last == #"said "Back.""#)
+    }
+
+    /// RR2 of the first runs on the development gateway: a session whose host the snapshot marks unreachable is grey
+    /// from that snapshot on, however new the host's last listing is, since the snapshot itself says the listing is
+    /// stale; its `as of {time}` is that listing's, and its last line, doing or said, greys with it under that one
+    /// `as of`, whatever the read behind the line says of its own age.
+    @Test func aSessionOfAnUnreachableHostIsGreyAtOnceUnderOneAsOf() {
+        // andoria-08's listing is 53 s old, under three of its 60 s: nothing greys by its age.
+        var down = fleet.hosts![1]; down.reachable = false; down.since = t("2026-11-07T22:19:40.000Z")
+        func row(_ host: FleetHost?, read: SessionRead? = nil, readAt: WireTime? = nil, asOf: WireTime?? = nil) -> FleetRow {
+            var s = fleet.sessions![4]
+            if let asOf { s.asOf = asOf }
+            return FleetRow.make(session: s, host: host, read: read, readAt: readAt, clock: clock(), timeZone: losAngeles)
+        }
+        #expect(!row(fleet.hosts![1]).grey && row(fleet.hosts![1]).asOf == nil)
+        let alone = row(down)
+        #expect(alone.grey && alone.asOf == "as of 14:19" && alone.last == nil && !alone.lastGrey && alone.lastAsOf == nil)
+        // A said line whose own read is new, one whose read is older than the listing, and one held 90 s behind the
+        // snapshot: each grey with the row, and none with an `as of` of its own.
+        let new = SessionRead(id: FleetIDs.andoria, said: "Pushed a59751f", saidAt: nil, doing: nil, asOf: fleet.at)
+        let earlier = SessionRead(id: FleetIDs.andoria, said: "Pushed a59751f", saidAt: nil, doing: nil, asOf: t("2026-11-07T22:10:00.000Z"))
+        for said in [row(down, read: new, readAt: fleet.at), row(down, read: earlier, readAt: fleet.at),
+                     row(down, read: new, readAt: t("2026-11-07T22:18:00.000Z"))] {
+            #expect(said.grey && said.asOf == "as of 14:19" && said.lastGrey && said.lastAsOf == nil)
+            #expect(said.accessibilityLabel.hasSuffix(#"said "Pushed a59751f". as of 14:19"#))
+        }
+        // The same reads on the host while it is reachable keep their own rule: the row fresh, the old read's line grey.
+        #expect(!row(fleet.hosts![1], read: new, readAt: fleet.at).lastGrey)
+        #expect(row(fleet.hosts![1], read: earlier, readAt: fleet.at).lastAsOf == "as of 14:10")
+        let doing = SessionRead(id: FleetIDs.andoria, said: nil, saidAt: nil, doing: "workflow ledger-check 3/5 · 6m12s", asOf: nil)
+        for line in [row(down, read: doing, readAt: fleet.at), row(down, read: doing, readAt: t("2026-11-07T22:18:00.000Z"))] {
+            #expect(line.grey && line.lastGrey && line.lastAsOf == nil && line.asOf == "as of 14:19")
+        }
+        // A host never listed has no time to give; a host the snapshot does not list is no unreachable one.
+        #expect(row(down, asOf: .some(nil)).grey && row(down, asOf: .some(nil)).asOf == nil)
+        #expect(!row(nil).grey)
+        // A conductor's row shows its session's word and reason, and greys with them at once.
+        var hera = fleet.hosts![0]; hera.reachable = false
+        let steward = ConductorRow.make(
+            conductor: fleet.conductors[1], session: fleet.sessions![3], host: hera, sources: fleet.sources, scannerLastPassAt: nil,
+            clock: clock(), older: false, timeZone: losAngeles)
+        #expect(steward.grey && steward.asOf == "as of 14:20" && !steward.sourceGrey)
+        #expect(!ConductorRow.make(
+            conductor: fleet.conductors[1], session: fleet.sessions![3], host: fleet.hosts![0], sources: fleet.sources,
+            scannerLastPassAt: nil, clock: clock(), older: false, timeZone: losAngeles).grey)
     }
 
     /// F3 of the whole-branch review: a last line, doing or said, whose on-screen read is more than 90 s behind the
@@ -307,14 +353,19 @@ import AgentInboxFixtures
         // A said line that is not grey reads none.
         let fresh = row(0, read: said, readAt: t("2026-11-07T22:20:04.000Z"))
         #expect(!fresh.lastGrey && fresh.lastAsOf == nil && fresh.accessibilityLabel.hasSuffix(#"said "Done.""#))
-        // The row grey too: both, the line's first; and once when they read the same, as clio's do in C3.7's example.
-        let far = SessionRead(id: FleetIDs.clio, said: "Translated chapter 3.", saidAt: nil, doing: nil, asOf: t("2026-11-07T20:10:00.000Z"))
-        let both = row(5, read: far, readAt: fleet.at)
-        #expect(both.lastAsOf == "as of 12:10" && both.asOf == "as of 12:13")
-        #expect(both.accessibilityLabel.hasSuffix(#"said "Translated chapter 3.". as of 12:10. as of 12:13"#))
-        let same = SessionRead(id: FleetIDs.clio, said: "Translated chapter 3.", saidAt: nil, doing: nil, asOf: t("2026-11-07T20:13:02.000Z"))
-        #expect(row(5, read: same, readAt: fleet.at).lastAsOf == nil && row(5, read: same, readAt: fleet.at).asOf == "as of 12:13")
-        #expect(row(5, read: same, readAt: fleet.at).accessibilityLabel.hasSuffix(#"said "Translated chapter 3.". as of 12:13"#))
+        // The row grey too, by a listing of a reachable host more than three periods old: both, the line's first; and
+        // once when they read the same. (An unreachable host's row has the listing's alone: RR2.)
+        let stale: (inout FleetSession) -> Void = { $0.asOf = self.t("2026-11-07T22:17:04.000Z") }
+        let far = SessionRead(id: FleetIDs.andoria, said: "Translated chapter 3.", saidAt: nil, doing: nil, asOf: t("2026-11-07T22:10:00.000Z"))
+        let both = row(4, read: far, readAt: fleet.at, edit: stale)
+        #expect(both.lastAsOf == "as of 14:10" && both.asOf == "as of 14:17")
+        #expect(both.accessibilityLabel.hasSuffix(#"said "Translated chapter 3.". as of 14:10. as of 14:17"#))
+        let same = SessionRead(id: FleetIDs.andoria, said: "Translated chapter 3.", saidAt: nil, doing: nil, asOf: t("2026-11-07T22:17:04.000Z"))
+        #expect(row(4, read: same, readAt: fleet.at, edit: stale).lastAsOf == nil && row(4, read: same, readAt: fleet.at, edit: stale).asOf == "as of 14:17")
+        #expect(row(4, read: same, readAt: fleet.at, edit: stale).accessibilityLabel.hasSuffix(#"said "Translated chapter 3.". as of 14:17"#))
+        // clio is unreachable: its row and its line read the listing's `as of` once, whatever the line's own read says.
+        let clio = SessionRead(id: FleetIDs.clio, said: "Translated chapter 3.", saidAt: nil, doing: nil, asOf: t("2026-11-07T20:10:00.000Z"))
+        #expect(row(5, read: clio, readAt: fleet.at).lastAsOf == nil && row(5, read: clio, readAt: fleet.at).asOf == "as of 12:13")
         // Grey with the old snapshot: the said line's own read, then the row's listing.
         let old = row(0, read: said, readAt: t("2026-11-07T22:20:04.000Z"), clock: clock(ran: 91))
         #expect(old.lastGrey && old.lastAsOf == "as of 14:17" && old.asOf == "as of 14:20")
