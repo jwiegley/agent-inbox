@@ -259,6 +259,17 @@ def test_a_restart_between_the_card_and_the_records_judging_loses_nothing(tmp_pa
     tick_at(ctx, Engine(ctx, sources), sources, CTX_NOW + 5)                 # another engine: nothing of the first's memory
     assert verdict(ctx, made["id"]) == ("card", None) and get_item(ctx.db, CARD)["shape"] == "declared"
 
+def test_a_record_judged_already_changes_nothing_on_its_card(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, engine, sources, spool = card_scene(tmp_path)
+    made = declare_for_card(spool); tick_at(ctx, engine, sources, CTX_NOW + 5)
+    card, row, logged = get_item(ctx.db, CARD), dict(verdict_of(ctx, made["id"])), len(events(caplog))
+    (spool.path / (made["id"] + ".json")).write_text(json.dumps(made))       # its file, written again under the same id
+    engine._accept_card(spool, from_json(made), SESSIONS[ARES], card, RouterRow(**ROW2), CTX_NOW + 9)
+    assert get_item(ctx.db, CARD) == card and dict(verdict_of(ctx, made["id"])) == row       # the verdict it has, kept (F5)
+    assert ctx.db.execute("SELECT COUNT(*) FROM declarations").fetchone()[0] == 1 and len(events(caplog)) == logged
+    assert not (spool.path / (made["id"] + ".json")).exists()                # and its file is removed again
+
 def test_the_decoration_stands_through_every_later_shaping_of_the_card(tmp_path):
     ctx, engine, sources, spool = card_scene(tmp_path)
     made = declare_for_card(spool); tick_at(ctx, engine, sources, CTX_NOW + 5)

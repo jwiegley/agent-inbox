@@ -18,7 +18,7 @@ from agent_inbox.clock import ts
 from agent_inbox.declared import Reading, reading
 from agent_inbox.engine import Engine
 from agent_inbox.readers.catalog import HostState, parse_session
-from agent_inbox.readers.declarations import from_json, spool_dir
+from agent_inbox.readers.declarations import Spool, from_json, spool_dir
 from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts
 from agent_inbox.shape.declared import shape_ask
@@ -375,3 +375,17 @@ def test_shape_ask_carries_what_the_record_states_and_no_more(tmp_path):
     assert shaped(urgent, capped=True)["time_sensitive"] == {"value": False, "how": None}       # the cap takes it (Task 7c)
     raised = shaped(["--ask", ASK, "--option", "A|Now", "--option", "B|Later", "--risky"])       # the vocabulary's own rule
     assert raised["risk"] == {"level": "protected", "rule": "vocab:" + find_action(ASK), "context_word": None}
+
+def test_an_accepted_record_whose_file_stays_is_judged_no_second_time(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    monkeypatch.setattr(Spool, "remove", lambda self, record_id: None)       # the spool's files cannot be removed
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path)
+    assert waits(spool, made) and verdict(ctx, made["id"]) == ("item", None)     # accepted, and its file still there, valid and in its time
+    row, item = dict(verdict_of(ctx, made["id"])), get_item(ctx.db, "ask:" + made["id"])
+    sources.outputs[ARES] = Output("unchanged", version="v1"); sources.calls.clear()
+    tick_at(ctx, engine, sources, CTX_NOW + 20)                  # past the 10 s pace: a record judged again would be read for
+    assert [call[0] for call in sources.calls if call[0] in ("output", "identity", "question")] == ["output"]   # the standing one's alone
+    assert dict(verdict_of(ctx, made["id"])) == row and get_item(ctx.db, "ask:" + made["id"]) == item
+    assert ctx.db.execute("SELECT COUNT(*) FROM declarations").fetchone()[0] == 1
+    assert [e["event"] for e in events(caplog) if e["event"].startswith("declare.")] == ["declare.accepted"]    # logged once
+

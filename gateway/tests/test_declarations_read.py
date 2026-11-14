@@ -190,8 +190,20 @@ def test_a_judged_id_is_passed_over_though_its_file_stays_or_returns(tmp_path, m
     put(spool, ID, raw(v=2))
     sweep(ctx, spool, CTX_NOW); sweep(ctx, spool, CTX_NOW + 5)
     assert ctx.db.execute("SELECT COUNT(*) FROM declarations").fetchone()[0] == 1
-    put(spool, ID, raw())                                                      # written again under the same id, valid this time
-    assert sweep(ctx, spool, CTX_NOW + 10) == [] and judged(ctx.db, ID)
+    put(spool, ID, record_at(ID, CTX_NOW + 8))                                 # written again under the same id, valid and in its time
+    reads, read = [], Spool.read
+    monkeypatch.setattr(Spool, "read", lambda self, record_id: reads.append(record_id) or read(self, record_id))
+    assert sweep(ctx, spool, CTX_NOW + 10) == [] and judged(ctx.db, ID)       # neither waiting again (F5 of the review)
+    assert reads == [] and row_of(ctx, ID)["reason"] == "malformed"            # nor read: its verdict stands
+
+def test_judged_files_that_stay_take_none_of_a_ticks_64(tmp_path, monkeypatch):
+    ctx, spool = declared_ctx(tmp_path)
+    monkeypatch.setattr(Spool, "remove", lambda self, record_id: None)        # no file can be removed
+    for record_id in IDS[:FILES_A_TICK]:
+        put(spool, record_id, raw(id=record_id, v=2))                          # sixty-four malformed records, each judged at once
+    assert sweep(ctx, spool, CTX_NOW) == [] and ctx.db.execute("SELECT COUNT(*) FROM declarations").fetchone()[0] == FILES_A_TICK
+    put(spool, IDS[FILES_A_TICK], record_at(IDS[FILES_A_TICK], CTX_NOW + 3))   # a valid one after them in name order
+    assert [d.id for d in sweep(ctx, spool, CTX_NOW + 5)] == [IDS[FILES_A_TICK]]   # is read at the next tick: the judged cost nothing
 
 def test_sweep_returns_the_waiting_records_by_at_then_id(tmp_path):
     ctx, spool = declared_ctx(tmp_path)
