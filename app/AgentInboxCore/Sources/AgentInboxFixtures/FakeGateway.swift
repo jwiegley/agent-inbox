@@ -91,8 +91,10 @@ import Foundation
 /// - `GET /v1/sessions?ids=`, `/v1/sessions/{id}` and `/v1/stewards/{name}`, the fleet's three reads (C3.7), while the
 ///   snapshot served has `sessions`; without them each is 404 `not_found`, as an older gateway answers a path that is no
 ///   route of its. The on-screen read: the asked sessions the fleet lists, in the request's order, each once, with `said`,
-///   `said_at` and `doing` from `fleet-reads.json` (all `null` for a session it lacks) and `as_of` now, or the row's own
-///   for a session whose host is not `reachable`; no `ids`, more than 50, or an id out of C0.5's form is 400 `malformed`.
+///   `said_at` and `doing` from `fleet-reads.json` and `as_of`, when the read behind `said` was made: now for a session
+///   of a `reachable` host, the time of its last such read for one whose host no longer is, the entry's own `as_of`
+///   where it writes one, and `null`, with no said line, for a session never read, one `fleet-reads.json` lacks among
+///   them (`sessionRead`); no `ids`, more than 50, or an id out of C0.5's form is 400 `malformed`.
 ///   A session's detail: its row of the fleet, those four and its `last_response`, and `at` now; an id out of C0.5's form
 ///   is 400 `malformed`, and one the fleet does not list 404 `session_not_listed`. A steward's detail: its Conductor of
 ///   the fleet with the `members` and `decisions` of `fleet-reads.json`, and its `digest` only with `digest=1`; any other
@@ -506,6 +508,9 @@ private struct Gateway {
     var rows: [String: RouterRow] = [:]
     /// The sessions the catalog no longer lists, whatever names them (`FakeGateway.catalogDrops(session:)`).
     var unlisted: Set<String> = []
+    /// When the said read last read each session whose `fleet-reads.json` entry writes no `as_of` of its own, by session
+    /// id (`sessionRead`): the clock at the last on-screen read or detail that named it while its host was reachable.
+    var saidReadAt: [String: WireTime] = [:]
     /// The catalog's row of each session a test listed (`FakeGateway.catalogLists`), by session id: `{"session_id",
     /// "title", "host", "tool"}`, as the manifest's `sessions` hold them, and whether its group and host make it
     /// Positron's.
@@ -1091,37 +1096,52 @@ private struct Gateway {
     }
 
     /// What the on-screen read and a session's detail say of the session of `row` (C3.7): `said`, `said_at`, `doing` and
-    /// `last_response` from `fleet-reads.json`, all `null` for a session it lacks, and `as_of`, now, or the row's own for
-    /// a session whose host is not `reachable`, which hera does not read and serves from its last listing.
-    private func sessionRead(_ row: JSONValue) -> (said: JSONValue, saidAt: JSONValue, doing: JSONValue,
-                                                   lastResponse: JSONValue, asOf: JSONValue) {
-        let read = parse(Fixtures.data("fleet-reads"))["sessions"]?[row["id"]?.stringValue ?? ""]
+    /// `last_response` from `fleet-reads.json`, and `as_of`, when the read that `said` comes from was made, `null` when
+    /// none has been, as hera's said read has it.
+    ///
+    /// A session `fleet-reads.json` lacks is one hera has not read: every value is `null`. One whose entry writes its
+    /// `as_of` is served as written, a time or `null`: the read hera made of a session before its host stopped being
+    /// reachable, or one it never made. Any other is read now while its host is `reachable`, so its `as_of` is the
+    /// clock's (`saidReadAt` keeps it); on a host that is not, hera reads nothing and serves what its last read of the
+    /// session brought, with that read's time. A session never read has no said line, no last response and no `as_of`;
+    /// its `doing` stands, since that is its row's and no read's.
+    private mutating func sessionRead(_ row: JSONValue) -> (said: JSONValue, saidAt: JSONValue, doing: JSONValue,
+                                                            lastResponse: JSONValue, asOf: JSONValue) {
+        let id = row["id"]?.stringValue ?? ""
+        guard let read = parse(Fixtures.data("fleet-reads"))["sessions"]?[id] else { return (.null, .null, .null, .null, .null) }
         let host = fleet["hosts"]?.arrayValue?.first { $0["host"] == row["host"] }
-        let reachable = host?["reachable"]?.boolValue == true
-        return (read?["said"] ?? .null, read?["said_at"] ?? .null, read?["doing"] ?? .null, read?["last_response"] ?? .null,
-                reachable ? stamp(currentTime) : row["as_of"] ?? .null)
+        let asOf: JSONValue
+        if let written = read["as_of"] {
+            asOf = written
+        } else {
+            if host?["reachable"]?.boolValue == true { saidReadAt[id] = currentTime }
+            asOf = stamp(saidReadAt[id])
+        }
+        let doing = read["doing"] ?? .null
+        guard !asOf.isNull else { return (.null, .null, doing, .null, .null) }
+        return (read["said"] ?? .null, read["said_at"] ?? .null, doing, read["last_response"] ?? .null, asOf)
     }
 
     /// `GET /v1/sessions?ids=`, the on-screen read (C3.7, CC-53): the asked sessions the fleet lists, in the request's
     /// order, each once, one it does not list left out. No `ids`, more than 50, or an id out of C0.5's form is 400
     /// `malformed`.
-    private func sessionsRead(_ query: Query) throws(Refusal) -> Reply {
+    private mutating func sessionsRead(_ query: Query) throws(Refusal) -> Reply {
         guard let ids = try one(query, "ids") else { throw malformed }
         let wanted = ids.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
         guard wanted.count <= 50, wanted.allSatisfy({ Ids.isItemId("chat:\($0)") }) else { throw malformed }
-        var seen: Set<String> = []
-        let rows = wanted.filter { seen.insert($0).inserted }.compactMap(fleetSession)
-        return reply(200, obj(["sessions": .array(rows.map { row in
+        var seen: Set<String> = [], served: [JSONValue] = []
+        for row in wanted.filter({ seen.insert($0).inserted }).compactMap(fleetSession) {
             let read = sessionRead(row)
-            return obj(["id": row["id"] ?? .null, "said": read.said, "said_at": read.saidAt, "doing": read.doing,
-                        "as_of": read.asOf])
-        }), "at": stamp(currentTime)]))
+            served.append(obj(["id": row["id"] ?? .null, "said": read.said, "said_at": read.saidAt, "doing": read.doing,
+                               "as_of": read.asOf]))
+        }
+        return reply(200, obj(["sessions": .array(served), "at": stamp(currentTime)]))
     }
 
     /// `GET /v1/sessions/{session_id}`, a session's detail (C3.7, CC-54): its row as the snapshot serves it, the on-screen
     /// read's values and its last response. An id out of C0.5's form is 400 `malformed`; one the fleet does not list, 404
     /// `session_not_listed`.
-    private func sessionDetail(_ id: String) throws(Refusal) -> Reply {
+    private mutating func sessionDetail(_ id: String) throws(Refusal) -> Reply {
         guard Ids.isItemId("chat:\(id)") else { throw malformed }
         guard let row = fleetSession(id) else { throw refusal(404, "session_not_listed", "Session not listed.") }
         let read = sessionRead(row)

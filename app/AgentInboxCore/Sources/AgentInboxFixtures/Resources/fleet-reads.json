@@ -25,7 +25,8 @@
       "said": "Translated chapter 3.",
       "said_at": null,
       "doing": null,
-      "last_response": null
+      "last_response": {"text": "Translated chapter 3.", "format": "markdown", "at": null, "truncated": false},
+      "as_of": "2026-11-07T20:13:00.000Z"
     },
     "5e6f7a8b-1794003600": {
       "said": null,
