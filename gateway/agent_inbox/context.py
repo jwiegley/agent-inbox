@@ -1,6 +1,7 @@
 """The context that the gateway's parts share (design §12.2): its configuration, its store, its clock, its keys and
 its switches. Later tasks each add the field they name, with a default, so that a context made with these seven
 alone still builds; `attach_health` gives it the gateway's health (Task 36)."""
+import asyncio
 import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -69,6 +70,13 @@ class Context:
     health_checks: Health | None = None
     # The notifier (C7.6): None while gateway.toml holds no configuration for it, and nothing is then notified.
     notifier: Notifier | None = None
+    # The tasks that carry the answers and the replies accepted from a notification to their owners (`api.ha`), by
+    # the `answer_id`, each from its start until it ends: a stop waits for them with the loops
+    # (`server._wind_down`), and the settle of what such a task left passes over one still at work. And the answers
+    # whose task failed and whose settle failed too, each with its item, kept for the intake's next look
+    # (`api.ha.settle_left`). Neither outlives the process: a start settles what a stop left from the store.
+    ha_tasks: dict[str, asyncio.Task] = field(default_factory=dict)
+    ha_unsettled: dict[str, str] = field(default_factory=dict)
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event

@@ -9,6 +9,7 @@ types it to its steward. And the tap of Reply (C7.3's `reply`): a message's chec
 import asyncio
 import dataclasses
 import json
+import sqlite3
 
 import pytest
 
@@ -18,7 +19,7 @@ from agent_inbox.api.app import build_app
 from agent_inbox.audit import CALLING, append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.engine import Engine
-from agent_inbox.executors import discussion, router, steward
+from agent_inbox.executors import conductor, discussion, router, steward
 from agent_inbox.executors.conductor import follow_catalog, match_replies, send, send_message
 from agent_inbox.executors.discussion import (CUT_OFF_BOUND_S, app_event, event_of, ha_event, settle_left,
                                               stored_message, submit_turn, turn_key, write_event)
@@ -524,7 +525,7 @@ def test_a_routine_answer_reaches_r1_as_app_ha_with_the_notifications_signature(
             assert answers_row(ctx, answer_id)["payload"]["lined"] == "none"
             return answer_id
     answer_id = run(go())
-    assert len(launched) == 1 and ha._DISPATCHES == set()                   # its task ended, and is kept no longer
+    assert len(launched) == 1 and ctx.ha_tasks == {}                        # its task ended, and is kept no longer
     assert [(r["verdict"], r["device_id"], r["answer_id"], r["iphone"], r["tag"], r["choice"], r["via"],
              r["ha_user_id"], r["nonce_sha256"]) for r in ha_answers(ctx)] == [
         ("accepted", "ha", answer_id, ctx.cfg.ha.iphone, item["tag"], "1", "iphone", "devuser", nonces.hash_of(nonce))]
@@ -889,12 +890,13 @@ def test_an_item_that_is_gone_once_the_evidence_is_read_is_not_found(tmp_path):
             assert await code_of(tap(c, press(body, "A"))) == (404, "not_found", True)
             await ctx.notifier.step()
     run(go())
-    assert ctx.calls == [] and ha._DISPATCHES == set()                      # nothing is typed, and no task made
+    assert ctx.calls == [] and ctx.ha_tasks == {}                      # nothing is typed, and no task made
     assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
     assert [(r["verdict"], r["answer_id"]) for r in ha_answers(ctx)] == [("not_found", None)]
 
 
-# Beyond the brief: an answer whose item left `sending` before its task began, and one whose executor fails.
+# Beyond the brief: an answer whose item left `sending` before its task began, and one whose executor fails, which
+# is settled within the run by what the failure left (F7 of the whole-branch review).
 
 def test_an_answer_whose_item_closed_before_its_task_began_is_sent_nothing_and_says_not_sent(tmp_path):
     ctx, posts = carded(tmp_path)
@@ -925,7 +927,25 @@ def test_an_answer_whose_item_closed_before_its_task_began_is_sent_nothing_and_s
     assert get_item(ctx.db, again["id"])["answer"]["receipt"]["text"] == "Not sent: item changed"
 
 
-def test_an_executors_failure_is_logged_by_its_class_and_the_item_is_left_to_the_engine(tmp_path, monkeypatch, caplog):
+def dispatch_failures(caplog, event="ha.dispatch_failed"):
+    """The log's lines of `event`, each without its time."""
+    lines = [json.loads(record.getMessage()) for record in caplog.records if f'"{event}"' in record.getMessage()]
+    return [{key: line[key] for key in line if key != "at"} for line in lines]
+
+
+async def tapped(ctx, c, button):
+    """A tap of `button`, accepted: the `answer_id`, once the task that the acceptance made has ended."""
+    reply = await tap(c, button)
+    assert reply.status == 202
+    answer_id = (await reply.json())["answer_id"]
+    await until(lambda: not ctx.ha_tasks, timeout=60)
+    return answer_id
+
+
+def test_an_executors_failure_before_anything_was_typed_is_settled_not_sent_within_the_run(tmp_path, monkeypatch,
+                                                                                           caplog):
+    # F7 of the whole-branch review: nothing but a restart settled it, and the item stayed `sending`, out of the
+    # stream, with no word on the phone.
     ctx, posts = carded(tmp_path)
     item, body = card(ctx)
 
@@ -933,21 +953,250 @@ def test_an_executors_failure_is_logged_by_its_class_and_the_item_is_left_to_the
         raise ConnectionError("lost while sending 1")
 
     monkeypatch.setitem(writes._EXECUTORS, "qna", failing)
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
     async def go():
         async with client_for(build_app(ctx)) as c:
-            reply = await tap(c, press(body, "1"))
-            assert reply.status == 202
-            await until(lambda: not ha._DISPATCHES, timeout=60)
-            return (await reply.json())["answer_id"]
+            return await tapped(ctx, c, press(body, "1"))
     with caplog.at_level("INFO", logger="agent_inbox"):
         answer_id = run(go())
-    lines = [json.loads(record.getMessage()) for record in caplog.records
-             if '"ha.dispatch_failed"' in record.getMessage()]
-    assert [{key: line[key] for key in line if key != "at"} for line in lines] == [
+    assert dispatch_failures(caplog) == [
         {"event": "ha.dispatch_failed", "target": item["id"], "answer": answer_id, "error": "connectionerror"}]
+    assert "lost while sending" not in caplog.text
+    left = get_item(ctx.db, item["id"])                                     # no call of R1 was recorded: no key pressed
+    assert (left["state"], left["stream"], left["answer"]["receipt"]["text"]) == ("refused", "blocking", "Not sent")
+    row = answers_row(ctx, answer_id)
+    assert (row["state"], row["receipt"]) == ("refused", left["answer"]["receipt"])   # the row left `sending` too
+    assert records(ctx, "router-call") == [] and ctx.ha_unsettled == {}
+    ha_step(ctx)
+    assert [(p["tag"], p["body"], p["level"], p["buttons"]) for p in posts[1:]] == [
+        (item["tag"], "Not sent", "passive", [])]                           # and John is told, under the tag
+    assert answers_row(ctx, answer_id)["payload"]["lined"] == "receipt"
+
+
+def test_an_executors_failure_while_r1_was_called_is_settled_uncertain_within_the_run(tmp_path, caplog):
+    ctx, posts = carded(tmp_path)
+    item, body = card(ctx)
+
+    async def lost(argv, *, stdin=None, timeout, env=None):                 # the launcher's call fails in the gateway
+        raise OSError("the launcher's pipe broke")
+
+    ctx.run = lost
+    ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await tapped(ctx, c, press(body, "1"))
+    with caplog.at_level("INFO", logger="agent_inbox"):
+        answer_id = run(go())
+    assert [line["error"] for line in dispatch_failures(caplog)] == ["oserror"]
+    # R1's call began and was never heard: whether a key was pressed cannot be known
+    assert [(r["device_id"], r["answer_id"], r["status"], r["reason"]) for r in records(ctx, "router-call")] == [
+        ("ha", answer_id, "calling", None), ("ha", answer_id, "error", "cut_off")]
     left = get_item(ctx.db, item["id"])
-    assert (left["state"], left["answer"]["receipt"]["text"]) == ("sending", "Sending 1")
-    assert answers_row(ctx, answer_id)["state"] == "sending"                # the engine's to settle, as one cut off
+    assert (left["state"], left["stream"], left["answer"]["receipt"]["text"]) == (
+        "uncertain", "blocking", "Uncertain: check the session")
+    assert answers_row(ctx, answer_id)["state"] == "uncertain" and router._CALLS == {}
+    ha_step(ctx)
+    assert [(p["tag"], p["body"], p["buttons"]) for p in posts[1:]] == [
+        (item["tag"], "Uncertain: check the session", [])]
+
+
+def test_a_settle_that_fails_too_is_kept_and_made_again_at_the_next_look(tmp_path, monkeypatch, caplog):
+    ctx, posts = carded(tmp_path)
+    item, body = card(ctx)
+    settle, tries = router.settle_cut_off, []
+
+    async def failing(ctx, item, write):
+        raise ConnectionError("lost")
+
+    async def locked_once(ctx, item, now):                                  # the store that failed the executor fails
+        tries.append(now)                                                   # its settle too, the first time
+        if len(tries) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return await settle(ctx, item, now)
+
+    monkeypatch.setitem(writes._EXECUTORS, "qna", failing)
+    monkeypatch.setattr(router, "settle_cut_off", locked_once)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await tapped(ctx, c, press(body, "1"))
+    with caplog.at_level("INFO", logger="agent_inbox"):
+        answer_id = run(go())
+    assert dispatch_failures(caplog, "ha.settle_failed") == [
+        {"event": "ha.settle_failed", "target": item["id"], "answer": answer_id, "error": "operationalerror"}]
+    assert get_item(ctx.db, item["id"])["state"] == "sending" and ctx.ha_unsettled == {answer_id: item["id"]}
+    head = head_seq(ctx.db)
+    assert run(ha.settle_left(ctx)) == 1 and ctx.ha_unsettled == {} and len(tries) == 2
+    left = get_item(ctx.db, item["id"])
+    assert (left["state"], left["stream"], left["answer"]["receipt"]["text"]) == ("refused", "blocking", "Not sent")
+    assert answers_row(ctx, answer_id)["state"] == "refused" and head_seq(ctx.db) > head
+    assert run(ha.settle_left(ctx)) == 0 and len(tries) == 2                # settled: nothing is looked at again
+
+
+# The parked finding of Task 11b: an accepted answer whose task never made its first write, the row still `accepted`
+# on an item `sending`. Nothing was handed to an executor, so nothing was typed: it is refused `Not sent`, and the
+# item takes an answer again, at the next look and at the start.
+
+def never_begun(ctx, item):
+    """`item` as the acceptance of an answer from its card leaves it and its row, with no task: `sending`, out of
+    the stream, the receipt `accepted` on both. The answer's id."""
+    answer_id = ha_answer_row(ctx, item, "accepted")
+    moved(ctx, item, "sending")
+    assert answers_row(ctx, answer_id)["state"] == "accepted"
+    return answer_id
+
+
+def stq_asked(tmp_path):
+    """A production context with the fixture steward's nix-4 stored blocking and its card standing (`asked`)."""
+    ctx, posts = carded(tmp_path, env="prod")
+    item, _ = asked(ctx)
+    return ctx, posts, item
+
+
+def qna_asked(tmp_path):
+    ctx, posts = carded(tmp_path)
+    item, _ = card(ctx)
+    return ctx, posts, item
+
+
+@pytest.mark.parametrize("asking", [stq_asked, qna_asked])
+def test_an_accepted_answer_whose_task_never_began_is_refused_not_sent_at_the_next_look(tmp_path, asking):
+    ctx, posts, item = asking(tmp_path)
+    answer_id = never_begun(ctx, item)
+    async def go():
+        waiting = asyncio.get_running_loop().create_future()                # its task is still to begin: its own
+        ctx.ha_tasks[answer_id] = waiting
+        assert await ha.settle_left(ctx) == 0 and get_item(ctx.db, item["id"])["state"] == "sending"
+        waiting.cancel()                                                    # ended, though still named: no one's
+        assert await ha.settle_left(ctx) == 1
+        del ctx.ha_tasks[answer_id]
+        assert await ha.settle_left(ctx) == 0                               # once
+    run(go())
+    left = get_item(ctx.db, item["id"])
+    assert (left["state"], left["stream"], left["reason"]["code"]) == ("refused", "blocking", "refused")
+    assert (left["answer"]["answer_id"], left["answer"]["receipt"]["state"], left["answer"]["receipt"]["code"],
+            left["answer"]["receipt"]["text"]) == (answer_id, "refused", "not_sent", "Not sent")
+    row = answers_row(ctx, answer_id)
+    assert (row["state"], row["receipt"]) == ("refused", left["answer"]["receipt"])
+    ha_step(ctx)
+    assert [(p["tag"], p["body"], p["buttons"]) for p in posts[1:]] == [(item["tag"], "Not sent", [])]
+    assert getattr(ctx, "calls", []) == []                                  # nothing was typed for it
+
+
+def test_the_look_refuses_each_whose_task_is_gone_and_leaves_a_live_ones_and_a_settled_one(tmp_path):
+    ctx, posts = carded(tmp_path)
+    items = [card(ctx, item_id=f"qna:0000000000a{n}")[0] for n in (1, 2, 3, 4)]
+    gone, live = never_begun(ctx, items[0]), never_begun(ctx, items[1])
+    settled = ha_answer_row(ctx, items[2], "refused", "Not sent: item changed")   # its receipt given, its item open
+    closed = never_begun(ctx, items[3])                                     # and one whose item closed meanwhile, on
+    rewritten(ctx, items[3], **close(get_item(ctx.db, items[3]["id"]), "answered_on_discord", "answered_on_discord",
+                                     ctx.clock.now(), ctx.cfg.tz))          # the engine's own evidence
+    async def go():
+        ctx.ha_tasks[live] = asyncio.get_running_loop().create_future()
+        try:
+            return await ha.settle_left(ctx)
+        finally:
+            ctx.ha_tasks.pop(live).cancel()
+    assert run(go()) == 2
+    assert [get_item(ctx.db, item["id"])["state"] for item in items] == [
+        "refused", "sending", "open", "answered_on_discord"]
+    assert [answers_row(ctx, a)["state"] for a in (gone, live, settled, closed)] == [
+        "refused", "accepted", "refused", "refused"]
+    assert answers_row(ctx, settled)["receipt"]["text"] == "Not sent: item changed"
+    late = get_item(ctx.db, items[3]["id"])["answer"]["receipt"]            # as its task would have left it
+    assert (late["text"], answers_row(ctx, closed)["receipt"]) == ("Not sent", late)
+
+
+@pytest.mark.parametrize("asking", [stq_asked, qna_asked])
+def test_the_start_refuses_an_accepted_answer_that_a_stop_left_before_its_first_write(tmp_path, asking):
+    ctx, posts, item = asking(tmp_path)
+    answer_id = never_begun(ctx, item)
+    if asking is qna_asked:
+        ctx.read_row = lambda qid: RouterRow(**router_row(status="pending"))
+    report = run(server.startup(ctx))
+    left = get_item(ctx.db, item["id"])
+    assert (left["state"], left["stream"], left["answer"]["receipt"]["text"]) == ("refused", "blocking", "Not sent")
+    assert answers_row(ctx, answer_id)["state"] == "refused" and report["sends_settled"] == 1
+    ha_step(ctx)
+    assert [(p["tag"], p["body"]) for p in posts[1:]] == [(item["tag"], "Not sent")]
+
+
+@pytest.mark.parametrize("asking, key", [(stq_asked, "A"), (qna_asked, "1")])
+def test_a_first_write_that_fails_is_settled_not_sent_at_once_and_no_executor_is_called(tmp_path, monkeypatch, caplog,
+                                                                                        asking, key):
+    ctx, posts, item = asking(tmp_path)
+    launched = launcher(ctx) if asking is qna_asked else ctx.calls
+    body = posts[-1]
+    sending = writes._sending_receipt
+
+    def locked(write, now, tz):                                             # the task's first transaction fails
+        monkeypatch.setattr(writes, "_sending_receipt", sending)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(writes, "_sending_receipt", locked)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await tapped(ctx, c, press(body, key))
+    with caplog.at_level("INFO", logger="agent_inbox"):
+        answer_id = run(go())
+    assert [line["error"] for line in dispatch_failures(caplog)] == ["operationalerror"]
+    assert dispatch_failures(caplog, "ha.unsent") == [{"event": "ha.unsent", "target": item["id"], "answer": answer_id}]
+    left = get_item(ctx.db, item["id"])                                     # with no look, and no tick of the engine
+    assert launched == [] and (left["state"], left["stream"], left["answer"]["receipt"]["text"]) == (
+        "refused", "blocking", "Not sent")
+    assert answers_row(ctx, answer_id)["state"] == "refused" and ctx.ha_unsettled == {}
+
+
+def test_a_stewards_executor_that_fails_leaves_its_answer_to_the_ticks_settle_from_its_sends_row(tmp_path, monkeypatch):
+    ctx, posts, item = stq_asked(tmp_path)
+
+    async def failing(ctx, item, write):
+        raise ConnectionError("lost while sending A")
+
+    monkeypatch.setitem(writes._EXECUTORS, "stq", failing)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            answer_id = await tapped(ctx, c, press(posts[-1], "A"))
+            assert await ha.settle_left(ctx) == 0                           # not the intake's: its owner's own
+            return answer_id
+    answer_id = run(go())
+    assert (get_item(ctx.db, STQ)["state"], answers_row(ctx, answer_id)["state"]) == ("sending", "sending")
+    engine, heard = heard_by(ctx)
+    left = tick(ctx, engine, ctx.clock.now() + 5)                           # the engine's next tick: no send was made
+    assert (left["state"], left["stream"], left["answer"]["receipt"]["text"]) == ("refused", "blocking", "Not sent")
+    assert answers_row(ctx, answer_id)["state"] == "refused" and sends(ctx.calls) == [] and heard == [(STQ, None)]
+    assert [(r["device_id"], r["answer_id"], r["state"], r["code"]) for r in records(ctx, "steward-answer")] == [
+        ("ha", answer_id, "refused", "cut_off")]
+
+
+def test_the_intakes_loop_looks_every_period_until_the_stop_and_a_look_that_fails_is_logged(tmp_path, monkeypatch,
+                                                                                            caplog):
+    ctx, posts, item = qna_asked(tmp_path)
+    answer_id = never_begun(ctx, item)
+    unsent, looks = ha.settle_unsent, []
+
+    def locked_once(ctx, now):
+        looks.append(now)
+        if len(looks) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return unsent(ctx, now)
+
+    monkeypatch.setattr(ha, "settle_unsent", locked_once)
+    monkeypatch.setattr(ha, "LOOK_S", 0.05)
+    async def go():
+        stop = asyncio.Event()
+        looking = asyncio.create_task(ha.run(ctx, stop))
+        await asyncio.sleep(0)
+        assert looks == []                                                  # the first look a period after it began
+        await until(lambda: get_item(ctx.db, item["id"])["state"] == "refused", timeout=30)
+        stop.set()
+        async with asyncio.timeout(5):                                      # the stop ends the wait at once
+            await looking
+        return len(looks)
+    with caplog.at_level("INFO", logger="agent_inbox"):
+        seen = run(go())
+    assert seen >= 2 and len(looks) == seen                                 # and no look after the stop
+    assert dispatch_failures(caplog, "ha.look_failed") == [{"event": "ha.look_failed", "error": "operationalerror"}]
+    assert answers_row(ctx, answer_id)["state"] == "refused"
 
 
 # A reply from a card (C7.3's `reply`): its checks, a message's to the chat, its acceptance, John's message stored
@@ -967,12 +1216,12 @@ def chat_card(tmp_path, session=ARES, route="conductor", binding=None):
     return ctx, posts, chat, {button["kind"]: button for button in posts[-1]["buttons"]}
 
 
-async def replied(c, button, **over):
+async def replied(c, button, *, ctx, **over):
     """A tap of the Reply `button` with REPLY as its text and `over` over the body, accepted: the `answer_id`, once
-    the reply's task, which the acceptance made, has ended."""
+    the reply's task, which the acceptance made and `ctx` keeps, has ended."""
     reply = await tap(c, button["id"], reply_text=REPLY, **over)
     assert (reply.status, (await reply.json())["status"], (await reply.json())["notified"]) == (202, "accepted", False)
-    await until(lambda: not ha._DISPATCHES, timeout=60)
+    await until(lambda: not ctx.ha_tasks, timeout=60)
     return (await reply.json())["answer_id"]
 
 
@@ -983,7 +1232,7 @@ def test_a_reply_is_johns_message_in_the_chat_by_the_direct_route(tmp_path):
     ctx.run = answering(calls, identity={**IDENTITY, "session": ARES})
     async def go():
         async with client_for(build_app(ctx)) as c:
-            return await replied(c, buttons["reply"])
+            return await replied(c, buttons["reply"], ctx=ctx)
     answer_id = run(go())
     message = stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))
     assert {**message, "seq": None, "rev": None, "delivery": None} == {     # John's message, every key of C2.2's
@@ -1034,7 +1283,7 @@ def test_a_reply_by_the_discussion_route_submits_app_ha_as_its_event(tmp_path):
     submitted = submitting(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            return await replied(c, buttons["reply"])
+            return await replied(c, buttons["reply"], ctx=ctx)
     answer_id = run(go())
     assert submitted == [{"discussion_id": DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}"}]
     message = stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))
@@ -1081,7 +1330,7 @@ def not_sent(tmp_path, session, text, refusal, fault=None, line="Not sent"):
             await ctx.notifier.step()
     run(go())
     assert [(p["tag"], p["body"], p["level"], p["buttons"]) for p in posts[1:]] == [(chat["tag"], line, "passive", [])]
-    assert calls == [] and ha._DISPATCHES == set()                          # nothing typed, and no task made
+    assert calls == [] and ctx.ha_tasks == {}                               # nothing typed, and no task made
     assert get_messages(ctx.db, chat["id"], None, 10)[0] == []
     assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
     # a refused reply spends no token
@@ -1102,15 +1351,15 @@ def test_a_reply_in_a_stewards_grammar_is_never_sent_from_a_notification(tmp_pat
 
 
 # Beyond the brief: the Watch's via in the turn's event and its source key; the chat's other checks, each with its
-# line, the iPhone's rate last; an item that is no chat; and a route's failure, which leaves the message to the
-# settles that every message left `sending` has.
+# line, the iPhone's rate last; an item that is no chat; and a route's failure, after which the message is settled
+# within the run, by the direct route's own settle at once and by the tick's for the discussion route.
 
 def test_a_reply_from_the_watch_is_stored_and_submitted_under_its_via(tmp_path):
     ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
     submitted = submitting(ctx)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            return await replied(c, buttons["reply"], source_device_id="dev-watch")
+            return await replied(c, buttons["reply"], ctx=ctx, source_device_id="dev-watch")
     answer_id = run(go())
     assert [turn["event_id"] for turn in submitted] == [f"app:ha:watch:{answer_id}"]
     message = stored_message(ctx.db, turn_key(f"app:ha:watch:{answer_id}"))   # the one copy, under its turn's key
@@ -1175,7 +1424,7 @@ def test_a_reply_to_a_chat_with_no_text_path_needs_the_pane(tmp_path, route, bin
             await ctx.notifier.step()
     run(go())
     assert [(p["tag"], p["body"], p["buttons"]) for p in posts[1:]] == [(chat["tag"], "Not sent", [])]
-    assert submitted == [] and ha._DISPATCHES == set()
+    assert submitted == [] and ctx.ha_tasks == {}
     assert get_messages(ctx.db, chat["id"], None, 10)[0] == []
     assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
     assert ctx.cfg.ha.iphone not in ctx.switches._typed                     # a refused reply spends no token
@@ -1193,7 +1442,9 @@ def test_a_reply_nonce_for_an_item_that_is_no_chat_is_not_found(tmp_path):
     assert ctx.db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
 
 
-def test_a_routes_failure_is_logged_by_its_class_and_the_reply_is_left_to_the_settles(tmp_path, monkeypatch, caplog):
+def test_a_direct_routes_failure_is_logged_by_its_class_and_the_reply_is_settled_not_sent_within_the_run(
+        tmp_path, monkeypatch, caplog):
+    # F7 of the whole-branch review: only a start settled it, and nothing was said meanwhile.
     ctx, posts, chat, buttons = chat_card(tmp_path)
 
     async def failing(ctx, chat, message):
@@ -1202,20 +1453,68 @@ def test_a_routes_failure_is_logged_by_its_class_and_the_reply_is_left_to_the_se
     monkeypatch.setitem(chats._ROUTES, "conductor", failing)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            return await replied(c, buttons["reply"])
+            return await replied(c, buttons["reply"], ctx=ctx)
     with caplog.at_level("INFO", logger="agent_inbox"):
         answer_id = run(go())
-    lines = [json.loads(record.getMessage()) for record in caplog.records
-             if '"ha.dispatch_failed"' in record.getMessage()]
-    assert [{key: line[key] for key in line if key != "at"} for line in lines] == [
+    assert dispatch_failures(caplog) == [
         {"event": "ha.dispatch_failed", "target": chat["id"], "answer": answer_id, "error": "connectionerror"}]
     assert REPLY not in caplog.text                                         # nothing of what John wrote is logged
-    assert delivered(ctx, answer_id) == ("sending", "Sending") and answers_row(ctx, answer_id)["state"] == "accepted"
-    ha_step(ctx)
-    assert len(posts) == 1 and "lined" not in answers_row(ctx, answer_id)["payload"]   # no outcome yet
-    run(server._settle_messages(ctx, ctx.clock.now()))                      # as the next start finds it: never sent
+    # no send's row names it, so agent-deck was never called for it: never sent
     assert delivered(ctx, answer_id) == ("refused", "Not sent") and answers_row(ctx, answer_id)["state"] == "refused"
+    assert [(r["device_id"], r["message_id"], r["state"], r["code"]) for r in records(ctx, "conductor-send")] == [
+        ("ha", answer_id, "refused", "cut_off")]
     ha_step(ctx)
     assert [(p["tag"], p["body"], p["level"], p["buttons"]) for p in posts[1:]] == [
         (chat["tag"], "Not sent", "passive", [])]
     assert answers_row(ctx, answer_id)["payload"]["lined"] == "delivery"
+
+
+def test_a_reply_whose_settle_fails_too_is_settled_at_the_next_look(tmp_path, monkeypatch, caplog):
+    ctx, posts, chat, buttons = chat_card(tmp_path)
+    settle, tries = conductor.settle_cut_off_message, []
+
+    async def failing(ctx, chat, message):
+        raise ConnectionError("lost")
+
+    def locked_once(ctx, chat_id, message, now):
+        tries.append(now)
+        if len(tries) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return settle(ctx, chat_id, message, now)
+
+    monkeypatch.setitem(chats._ROUTES, "conductor", failing)
+    monkeypatch.setattr(conductor, "settle_cut_off_message", locked_once)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"], ctx=ctx)
+    with caplog.at_level("INFO", logger="agent_inbox"):
+        answer_id = run(go())
+    assert dispatch_failures(caplog, "ha.settle_failed") == [
+        {"event": "ha.settle_failed", "target": chat["id"], "answer": answer_id, "error": "operationalerror"}]
+    assert delivered(ctx, answer_id) == ("sending", "Sending") and answers_row(ctx, answer_id)["state"] == "accepted"
+    async def look():
+        ctx.ha_tasks[answer_id] = asyncio.get_running_loop().create_future()   # while its task is at work: its own
+        assert await ha.settle_left(ctx) == 0
+        ctx.ha_tasks.pop(answer_id).cancel()
+        return await ha.settle_left(ctx)
+    assert run(look()) == 1 and len(tries) == 2
+    assert delivered(ctx, answer_id) == ("refused", "Not sent") and answers_row(ctx, answer_id)["state"] == "refused"
+    assert run(ha.settle_left(ctx)) == 0 and len(tries) == 2
+
+
+def test_a_discussion_routes_failure_is_left_to_the_ticks_settle_of_its_messages(tmp_path, monkeypatch, caplog):
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
+
+    async def failing(ctx, chat, message):
+        raise ConnectionError("lost")
+
+    monkeypatch.setitem(chats._ROUTES, "discussion", failing)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            answer_id = await replied(c, buttons["reply"], ctx=ctx)
+            assert await ha.settle_left(ctx) == 0                           # not the intake's: its route's own
+            assert delivered(ctx, answer_id) == ("sending", "Sending")
+            assert await settle_left(ctx) == 1                              # as the engine's tick runs it: no call
+            return answer_id
+    answer_id = run(go())
+    assert delivered(ctx, answer_id) == ("refused", "Not sent") and answers_row(ctx, answer_id)["state"] == "refused"

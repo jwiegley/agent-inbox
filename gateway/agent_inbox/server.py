@@ -18,9 +18,12 @@ from its owner's record and never by a new call (§4.7, UX-16), in this order:
    message that it carried with it; then each card left `sending` from its router row
    (`executors.router.settle_cut_off`), and each held Chat that closed its card answered, now or before the stop, with
    its chat still to open on the question (`api.dialog.sweep_recorded`); each steward answer whose executor was cut off
-   from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); and each message of John's still
-   `sending` from its route's record (`_settle_messages`). A thing that cannot be settled is logged and keeps no other
-   from its settle; one whose record says nothing yet is left to the engine, whose ticks read the same records.
+   from DECISIONS.md and then its send's row (`executors.steward.settle_cut_off`); each message of John's still
+   `sending` from its route's record (`_settle_messages`); and last each answer from a notification that was accepted
+   and never handed to its executor, its row of `answers` still `accepted`, which no owner's record names, refused
+   `Not sent`, its item back in its run where it is still `sending` (`api.ha.settle_unsent`; the coordinator's ruling
+   on the notifier's Task 11b). A thing that cannot be settled is logged and keeps no other from its settle; one
+   whose record says nothing yet is left to the engine, whose ticks read the same records.
 3. Each item still `held` is settled (`Holds.settle_cut_off`): through the applied hold that holds it, whose applier
    wrote nothing, dropped as a restart, `Not sent: gateway restarted`, the item back; or `uncertain` alone when no hold
    held or applied names it; and each applied steward call that no send names is dropped so too.
@@ -45,11 +48,13 @@ again every LISTEN_RETRY_S, and failing at once, before the recovery, when neith
 `api.app.check_bindable`), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches the
 conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
 scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
-holds; the notifier's step, where there is a notifier; the refresh results and the pending devices every minute;
+holds; the notifier's step, and the answer intake's look at what its tasks left (`api.ha.run`), where there is a
+notifier; the refresh results and the pending devices every minute;
 compaction and pruning every hour; and the listeners' retry. It stops on SIGTERM, or SIGINT at a terminal: it stops
 listening first, ending the event streams at once (`end_streams_at_shutdown`), and gives a request still at work
 `api.app.SHUTDOWN_TIMEOUT_S` before it is cancelled; then it gives the loops WIND_DOWN_S to end, the holds' appliers at
-work among them, the holds beginning no further hold, and cuts off what is left, which the next start settles. All of
+work among them, the holds beginning no further hold, and with them the tasks that carry the answers and replies
+accepted from a notification (`Context.ha_tasks`), and cuts off what is left, which the next start settles. All of
 it fits the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills the gateway (the coordinator's
 ruling on Task 38, in 40c; M40 of the whole-branch review)."""
 import asyncio
@@ -67,7 +72,7 @@ from pathlib import Path
 from aiohttp import web
 
 from agent_inbox import copycaps
-from agent_inbox.api import chats, dialog, writes
+from agent_inbox.api import chats, dialog, ha, writes
 from agent_inbox.api.app import Listeners, build_app, check_bindable, start_listeners
 from agent_inbox.audit import verify_chain
 from agent_inbox.builds import read_results
@@ -238,6 +243,7 @@ async def startup(ctx: Context) -> dict:
     await _settle_cards(ctx, now)
     await _settle_steward_answers(ctx, now)
     await _settle_messages(ctx, now)
+    _settle_unsent(ctx, now)
     sends_settled = len(in_flight - _in_flight(ctx))
     held = _settle_held(ctx, now)
     pending_expired = _upkeep(ctx, now)
@@ -399,6 +405,20 @@ async def _settle_messages(ctx: Context, now: float) -> None:
                       error=type(error).__name__.lower())
 
 
+def _settle_unsent(ctx: Context, now: float) -> None:
+    """Each answer from a notification that the stop left accepted and never handed to its executor, its row of
+    `answers` still `accepted`: its task was cut off before its first write, so nothing was typed, and no owner's
+    record names it. Each is refused `Not sent`, its item, where that is still `sending` with it, back in its run,
+    where it takes an answer again (`api.ha.settle_unsent`; the coordinator's ruling on the notifier's Task 11b),
+    after the owners' own settles, so that a card whose router row has gone on without the answer has followed that
+    row first (`_settle_cards`). The notifier's first step then says the line under the tag. A settle that fails
+    whole is logged, and the start goes on."""
+    try:
+        ha.settle_unsent(ctx, now)
+    except Exception as error:
+        log_event("startup.settle_failed", work="ha_answers", error=type(error).__name__.lower())
+
+
 def _sending_messages(ctx: Context) -> list[sqlite3.Row]:
     """The row of each message of John's still `sending`, in the order of their last change: its chat, its id, its
     data, and the op and the payload of its row of `answers`, a message's or a Send again's, which names its route (a
@@ -535,9 +555,10 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
     loops (see the module's docstring), among them the retry, every LISTEN_RETRY_S, of a listener whose address could
     not be bound (`_rebind`; the coordinator's ruling on M25 and M69). A stop is heard from before the startup, and a
     stop heard during it or during the first listing serves nothing. At a stop the listeners close
-    first, so that no request is taken while the loops wind down (`_wind_down`). A loop that ends before the stop, which
-    none does unless it fails, ends the serving too, logged as `server.loop_failed`, and is raised as a RuntimeError, so
-    that launchd starts the gateway again."""
+    first, so that no request is taken while the loops wind down, and no further answer from a notification is
+    accepted, so that the tasks that carry those accepted are all there to be waited for (`_wind_down`). A loop that
+    ends before the stop, which none does unless it fails, ends the serving too, logged as `server.loop_failed`, and
+    is raised as a RuntimeError, so that launchd starts the gateway again."""
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for signum in STOP_SIGNALS:
@@ -562,7 +583,7 @@ async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
                 await listeners.cleanup()
             finally:  # a cleanup that fails, an `on_shutdown` hook's among them, still winds the loops down
                 stop.set()
-                await _wind_down(loops)
+                await _wind_down(loops, dict(ctx.ha_tasks))
         log_event("server.stopped")
     finally:
         for signum in STOP_SIGNALS:
@@ -591,7 +612,8 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
     catalog's three cadences, hera's sessions every 10 s, each remote's every 60 s and the conductors every 30 s
     (§10.7); the fleet collector's, agent-mail's `channels` every 60 s and its `doctor` every 300 s, the said reads
     still running closed at its end (C3.7; `fleet.FleetCollector.run`); the holds, each applied at its due time; the
-    notifier's step, where the context has a notifier (`Notifier.run`); every minute the refresh script's results
+    notifier's step, where the context has a notifier (`Notifier.run`), and with it the answer intake's look at what
+    its tasks left, every `api.ha.LOOK_S` (`api.ha.run`); every minute the refresh script's results
     (C9.3) and the pending devices and rekeys past their 10 minutes (C6.3); every hour the log's compaction (C2.5) and
     the store's pruning (§12.9); and every LISTEN_RETRY_S each of `listeners` whose address could not be bound, tried
     again (`_rebind`)."""
@@ -614,6 +636,7 @@ def _loops(ctx: Context, stop: asyncio.Event, listeners: Listeners) -> dict[str,
              "listeners": _rebind(stop, listeners)}
     if ctx.notifier is not None:
         loops["notifier"] = ctx.notifier.run(stop)
+        loops["ha"] = ha.run(ctx, stop)
     return loops
 
 
@@ -667,16 +690,27 @@ async def _until_stop(stop: asyncio.Event, loops: dict[str, asyncio.Task]) -> No
         raise RuntimeError(f"the gateway's {ended[0]} loop ended before the stop")
 
 
-async def _wind_down(loops: dict[str, asyncio.Task]) -> None:
+async def _wind_down(loops: dict[str, asyncio.Task], carried: dict[str, asyncio.Task] | None = None) -> None:
     """Once `stop` is set: the loops given WIND_DOWN_S to end, the holds' appliers at work among what they wait for,
     and each loop still at work then cancelled and waited for, logged as `server.cut_off` with its name. An applier
-    that is cut off so leaves its write in flight, which the next start settles from its owner's record."""
-    _, late = await asyncio.wait(loops.values(), timeout=WIND_DOWN_S)
+    that is cut off so leaves its write in flight, which the next start settles from its owner's record.
+
+    `carried` is the tasks that carry the answers and the replies accepted from a notification, by their ids
+    (`Context.ha_tasks`), as they stand once the listeners have closed: they are given the same WIND_DOWN_S, beside
+    the loops, so that a call of R1 or of agent-deck at work for one ends as an applier's does, and one still at
+    work then is cancelled and waited for, logged as `server.cut_off` with its answer's id. What it left, the next
+    start settles (M7 of the whole-branch review)."""
+    carried = carried or {}
+    _, late = await asyncio.wait([*loops.values(), *carried.values()], timeout=WIND_DOWN_S)
     for name, task in loops.items():
         if task in late:
             log_event("server.cut_off", loop=name)
             task.cancel()
-    await asyncio.gather(*loops.values(), return_exceptions=True)
+    for answer_id, task in carried.items():
+        if task in late:
+            log_event("server.cut_off", answer=answer_id)
+            task.cancel()
+    await asyncio.gather(*loops.values(), *carried.values(), return_exceptions=True)
 
 
 def end_streams_at_shutdown(app: web.Application, ctx: Context) -> None:

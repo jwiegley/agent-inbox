@@ -45,6 +45,14 @@ the conductor route for a steward's question, as the applier of an app's answer 
 (`writes._apply_answer`). No nonce is voided at the acceptance: `sending` is no close (C7.9), so a tap of another
 button meanwhile names the winner, and the item's nonces go when it closes or a line goes out under its tag.
 
+No accepted answer or reply is left on its way with nothing said (design §4.7; F7 and M7 of the whole-branch review,
+and the coordinator's ruling on the notifier's Task 11b). Each task is the context's until it ends
+(`Context.ha_tasks`), and a stop waits for them with the loops. A task that fails settles what it left at once, from
+its owner's record and never by a new call, as a start settles what a stop cut off (`_settle_failed`,
+`_refuse_unsent_reply`): `Not sent` where nothing was typed, `Uncertain` where that cannot be known. What a failed
+settle, a cancelled task or a stopped gateway left is settled by the intake's look, every LOOK_S while the gateway
+serves (`run`, `settle_left`), and at the next start (`settle_unsent`, beside the owners' own settles of a start).
+
 A reply (`_reply`) takes the checks of a message to the item's chat (C3.4), with no `as_command` and no `confirm`,
 which a notification can give neither, and the iPhone's rate last. Accepted, it is John's message in the chat, `via`
 `ha` with no device, its `message_id` the `answer_id`, `sending` at once, and a task of this module's (`_carry`)
@@ -58,12 +66,14 @@ record. Its detail is Home Assistant's text: it is logged and kept by nothing bu
 names of the script's own fields.
 """
 import asyncio
+import contextlib
 import copy
 import hashlib
 import hmac
+import json
 import re
 import sqlite3
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 
 from aiohttp import web
@@ -73,9 +83,10 @@ from agent_inbox.api.app import json_body, json_response, listener_of
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
+from agent_inbox.executors import conductor, router
 from agent_inbox.executors.discussion import SENDING_LINE, delivery, ha_event, turn_key
 from agent_inbox.ids import TAG, new_uuid
-from agent_inbox.lifecycle import stream_of
+from agent_inbox.lifecycle import close, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.notify import nonces
@@ -114,9 +125,8 @@ _FIELDS = frozenset({"call", "v", "tag", "keys", "op", "title", "body", "level",
 # read and the call. A kind with no entry is refused `not_answerable`.
 KINDS: dict[str, Callable[[Context, dict, sqlite3.Row, dict], Awaitable[str]]] = {}
 
-# The tasks that carry accepted answers to their owners (`_dispatch`) and accepted replies to their chats' routes
-# (`_carry`), each kept from its start until it ends, so that none is collected while it is at work.
-_DISPATCHES: set[asyncio.Task] = set()
+# The intake looks this often at what its tasks left (`run`, `settle_left`): the cadence of the engine's tick.
+LOOK_S = 5.0
 
 
 @dataclass
@@ -374,8 +384,8 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
     bound to the nonce, with no hold and no signature, its receipt `accepted`, which C11.2 gives no line, and in its
     payload the choice, the via, the nonce's hash, the user id, the tap's arrival and the path; the item `sending`
     with the answer (`_answered`); and the accepted `ha-answer` record. No nonce is voided: `sending` is no close
-    (C7.9). The event streams are told, and the answer is handed to a task of its own (`_dispatch`), kept in
-    `_DISPATCHES` until it ends: as an executor takes a write, the pseudo device's, by its via, with the
+    (C7.9). The event streams are told, and the answer is handed to a task of its own (`_dispatch`), which the
+    context keeps until it ends (`_spawn`): as an executor takes a write, the pseudo device's, by its via, with the
     notification's signature for R1, which writes it to its task log (C8.2), and none for a steward's, which no
     request of a device's carried."""
     db, cfg, item_id = ctx.db, ctx.cfg, item["id"]
@@ -412,12 +422,27 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
     ctx.bus.notify()
     signature = None if owner == "stq" else {"ha_nonce_sha256": nonce["hash"], "ha_user_id": given["user_id"],
                                              "ha_source": via}
-    task = asyncio.get_running_loop().create_task(_dispatch(ctx, item_id, {
+    _spawn(ctx, answer_id, _dispatch(ctx, item_id, {
         "answer_id": answer_id, "device_id": HA_DEVICE, "path": via, "choice": choice, "condition": None,
         "given_at": given_at, "outbox": False, "hold_id": None, "signature": signature}))
-    _DISPATCHES.add(task)
-    task.add_done_callback(_DISPATCHES.discard)
     return answer_id
+
+
+def _spawn(ctx: Context, answer_id: str, work: Coroutine) -> None:
+    """Run `work`, which carries the accepted answer or reply `answer_id` to its owner, as a task that the context
+    keeps under that id from its start until it ends (`Context.ha_tasks`): so that it is not collected while it is at
+    work, a stop waits for it with the loops (`server._wind_down`), and the settle of what a task left passes over
+    one whose task is still at work (`_at_work`)."""
+    task = asyncio.get_running_loop().create_task(work)
+    ctx.ha_tasks[answer_id] = task
+    task.add_done_callback(lambda ended: ctx.ha_tasks.pop(answer_id, None))
+
+
+def _at_work(ctx: Context, answer_id: str) -> bool:
+    """Whether the task that carries the answer or the reply `answer_id` is still at work, or still to begin: the
+    context keeps it and it has not ended."""
+    task = ctx.ha_tasks.get(answer_id)
+    return task is not None and not task.done()
 
 
 def _answered(item: dict, answer: dict) -> dict:
@@ -439,8 +464,9 @@ async def _dispatch(ctx: Context, item_id: str, write: dict) -> None:
     executor is awaited (`writes._EXECUTORS`), which writes the outcome. An answer whose item no longer holds it in
     `sending`, as when the engine closed the item on its own evidence before this task began, is sent nothing
     (`_not_sent`). An executor's failure, and one of the write before it, is logged as `ha.dispatch_failed` by its
-    error's class alone, since what it says may quote a session; the item, left `sending`, is then the engine's to
-    settle, as an answer whose executor was cut off is. The event streams are woken once more when the task ends."""
+    error's class alone, since what it says may quote a session, and what it left is settled at once, within the
+    run (`_settle_or_keep`): the answer never stays `sending` with nothing said until a restart. A task that a stop
+    cancels settles nothing: the next start does. The event streams are woken once more when the task ends."""
     db, now, answer_id = ctx.db, ctx.clock.now(), write["answer_id"]
     try:
         with txn(db):
@@ -458,8 +484,166 @@ async def _dispatch(ctx: Context, item_id: str, write: dict) -> None:
             await writes._EXECUTORS[item_id.partition(":")[0]](ctx, item, write)
     except Exception as error:
         log_event("ha.dispatch_failed", target=item_id, answer=answer_id, error=type(error).__name__.lower())
+        await _settle_or_keep(ctx, item_id, answer_id)
     finally:
         ctx.bus.notify()
+
+
+async def _settle_or_keep(ctx: Context, item_id: str, answer_id: str) -> bool:
+    """`_settle_failed` for the answer `answer_id` to `item_id`, whose task failed; or, when the settle fails too,
+    as it may under the very fault that failed the task, a store locked past its timeout or full, the answer kept
+    for the intake's next look, which makes the settle again (`Context.ha_unsettled`, `settle_left`), logged as
+    `ha.settle_failed` by its error's class. Whether the settle took the item out of `sending`."""
+    try:
+        left = await _settle_failed(ctx, item_id, answer_id)
+    except Exception as error:
+        log_event("ha.settle_failed", target=item_id, answer=answer_id, error=type(error).__name__.lower())
+        ctx.ha_unsettled[answer_id] = item_id
+        return False
+    ctx.ha_unsettled.pop(answer_id, None)
+    return left
+
+
+async def _settle_failed(ctx: Context, item_id: str, answer_id: str) -> bool:
+    """The answer `answer_id` to `item_id`, whose task failed, settled by what the failure left, from its owner's
+    record and never by a new call, as a start settles an answer whose executor a stop cut off (design §4.7); and
+    whether the item left `sending`.
+
+    - Its row of `answers` still `accepted`: the task failed at its first write, nothing was handed to an executor,
+      and it is `Not sent`, the item back in its run (`_refuse_unsent`).
+    - A card's, its row `sending`: the router executor's settle of a call cut off (`router.settle_cut_off`), by the
+      newest call of R1 that the audit records for the answer and by the router's row. No call recorded, no key was
+      pressed: `Not sent`, the item back in its run while its row is still open, else following the row. A call
+      begun and never heard: `Uncertain` while the row is still open or cannot be read, since whether a key was
+      pressed cannot be known. A call heard: what the executor makes of its reply. While the row says nothing yet
+      of the answer, the item stays `sending` for the engine's rule 1, which reads the same row.
+    - A steward's, its row `sending`: nothing here. The engine's tick settles it from its steward's lines and its
+      send's row, `Not sent` where no send was made (`steward.settle_cut_off`), its executor no longer at work.
+    - An item that no longer holds the answer in `sending`: nothing, since it was settled meanwhile."""
+    now = ctx.clock.now()
+    if _refuse_unsent(ctx, item_id, answer_id, now):
+        return True
+    item = get_item(ctx.db, item_id)
+    if (item is None or not item_id.startswith("qna:") or item["state"] != "sending"
+            or not holds_answer(item, HA_DEVICE, answer_id)):
+        return False
+    return await router.settle_cut_off(ctx, item, now)
+
+
+def _refuse_unsent(ctx: Context, item_id: str, answer_id: str, now: float) -> bool:
+    """In one transaction, and whether anything was written: the answer `answer_id`, accepted for `item_id` and
+    never handed to an executor, its row of `answers` still `accepted`, refused `Not sent`, C11.2's receipt of an
+    answer that nothing was sent for. On an item still `sending` with it, the receipt goes on the row and on the
+    item, and the item is `refused`, back in its run, where it takes an answer again (the coordinator's ruling on the
+    notifier's Task 11b). On an item that left `sending` meanwhile, closed on its own evidence, it is given the
+    receipt as its task would have given it (`_not_sent`), and the item stays as it is. Nothing was typed, so the
+    line that its outcome sends under the tag is true (C7.9). Logged as `ha.unsent`. An answer whose row has moved
+    on is left as it is."""
+    db = ctx.db
+    with txn(db):
+        row = db.execute("SELECT state FROM answers WHERE device_id = ? AND answer_id = ? AND op = 'answer'",
+                         (HA_DEVICE, answer_id)).fetchone()
+        if row is None or row["state"] != "accepted":
+            return False
+        item = get_item(db, item_id)
+        if item is not None and item["state"] == "sending" and holds_answer(item, HA_DEVICE, answer_id):
+            receipt = line_receipt("refused", "not_sent", now, ctx.cfg.tz)
+            out = close(item, "refused", "refused", now, ctx.cfg.tz)  # `refused` keeps its escapes: no reach is read
+            put_item(db, with_receipt(out, HA_DEVICE, answer_id, receipt), now, ctx.tag_key)
+            record_receipt(db, HA_DEVICE, answer_id, receipt)
+        else:
+            _not_sent(ctx, item, answer_id, now)
+    log_event("ha.unsent", target=item_id, answer=answer_id)
+    return True
+
+
+def settle_unsent(ctx: Context, now: float) -> int:
+    """Each answer from a notification whose row of `answers` is still `accepted`, with no task of this process at
+    work on it or still to begin (`_at_work`): its task was cut off before its first write, by a stop or by a failure
+    whose own settle failed, and it is refused `Not sent`, its item, where that is still `sending` with it, back in
+    its run (`_refuse_unsent`); and how many were. The start runs it, where no task is at work, and the intake's
+    look (`settle_left`). One that cannot be settled is logged as `ha.settle_failed`, and keeps no other from its
+    settle."""
+    rows = ctx.db.execute("SELECT answer_id, target FROM answers WHERE device_id = ? AND op = 'answer' "
+                          "AND state = 'accepted' ORDER BY created_at, rowid", (HA_DEVICE,)).fetchall()
+    settled = 0
+    for row in rows:
+        if _at_work(ctx, row["answer_id"]):
+            continue
+        try:
+            settled += _refuse_unsent(ctx, row["target"], row["answer_id"], now)
+        except Exception as error:
+            log_event("ha.settle_failed", target=row["target"], answer=row["answer_id"],
+                      error=type(error).__name__.lower())
+    return settled
+
+
+def _refuse_unsent_reply(ctx: Context, chat_id: str, message: dict) -> bool:
+    """John's reply `message` in the chat `chat_id`, accepted for the direct route and still `sending` with no send's
+    row naming it, so that agent-deck was never called for it (the route writes that row before it awaits
+    anything): refused `Not sent`, on the message and on its row of `answers`, by the route's own settle of a
+    message cut off before its send (`conductor.settle_cut_off_message`); and whether it was. One that a send's row
+    names is that row's, which the route settles itself at each tick of the engine (`conductor.settle_cut_off`). A
+    settle that fails is logged as `ha.settle_failed`, and the next look makes it again
+    (`_settle_unsent_replies`)."""
+    try:
+        return conductor.settle_cut_off_message(ctx, chat_id, message, ctx.clock.now())
+    except Exception as error:
+        log_event("ha.settle_failed", target=chat_id, answer=message["message_id"],
+                  error=type(error).__name__.lower())
+        return False
+
+
+def _settle_unsent_replies(ctx: Context) -> int:
+    """Each reply from a notification by the direct route still `sending` with no task of this process at work on it
+    (`_at_work`), its task failed or cancelled: refused `Not sent` when no send's row names it
+    (`_refuse_unsent_reply`); and how many were. A reply by the discussion route is the engine's tick's to settle
+    (`discussion.settle_left`). A row whose data is not JSON is passed over."""
+    rows = ctx.db.execute(
+        "SELECT m.chat_id, m.data FROM messages AS m JOIN answers AS a ON a.device_id = ? AND a.op = 'message' "
+        "AND a.answer_id = m.message_id "
+        "WHERE CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.via') END = 'ha' "
+        "AND CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.delivery.state') END = 'sending' "
+        "AND CASE WHEN json_valid(a.payload) THEN json_extract(a.payload, '$.route') END = 'conductor' "
+        "ORDER BY m.seq", (HA_DEVICE,)).fetchall()
+    settled = 0
+    for row in rows:
+        message = json.loads(row["data"])
+        if not _at_work(ctx, message["message_id"]):
+            settled += _refuse_unsent_reply(ctx, row["chat_id"], message)
+    return settled
+
+
+async def settle_left(ctx: Context) -> int:
+    """The intake's look at what its tasks left, at the clock's time, and how many answers and replies it settled:
+    each answer whose task failed and whose settle failed too, settled again and kept while that fails
+    (`_settle_or_keep`); each answer still `accepted` with no task at work (`settle_unsent`); and each reply by the
+    direct route still `sending` with no task at work and no send's row (`_settle_unsent_replies`). The event
+    streams are woken when anything was settled. What an owner settles itself while the gateway serves is left to
+    it: a steward's answer and a discussion's reply to the engine's tick, a send's row to the conductor route, and
+    a card whose row has yet to say anything to rule 1."""
+    settled = 0
+    for answer_id, item_id in list(ctx.ha_unsettled.items()):
+        settled += await _settle_or_keep(ctx, item_id, answer_id)
+    settled += settle_unsent(ctx, ctx.clock.now()) + _settle_unsent_replies(ctx)
+    if settled:
+        ctx.bus.notify()
+    return settled
+
+
+async def run(ctx: Context, stop: asyncio.Event) -> None:
+    """The intake's look (`settle_left`), every LOOK_S until `stop` is set, the first a period after the serving
+    began: the start has settled what the stop before it left. A look that fails is logged as `ha.look_failed` by
+    its error's class, and the next one runs."""
+    while True:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(stop.wait(), LOOK_S)
+        if stop.is_set():
+            return
+        try:
+            await settle_left(ctx)
+        except Exception as error:
+            log_event("ha.look_failed", error=type(error).__name__.lower())
 
 
 def _not_sent(ctx: Context, item: dict | None, answer_id: str, now: float) -> None:
@@ -504,7 +688,7 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     that carries it, the via, by which its turn's event is read again (`discussion.event_of`), the nonce's hash and
     the user id; and the accepted `ha-answer` record. No nonce is voided, and the chat stays where it is: a reply
     closes nothing (C7.9). The event streams are told, and the message is handed to a task of its own (`_carry`),
-    kept in `_DISPATCHES` until it ends."""
+    which the context keeps until it ends (`_spawn`)."""
     db, now = ctx.db, ctx.clock.now()
     chat = chats._chat(ctx, item["id"])
     chats._check_switches(ctx, chat, now)
@@ -521,9 +705,7 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
                           new_receipt("accepted", None, None, now), payload, None, now)
         _record_taken(ctx, nonce, given, answer_id, now)
     ctx.bus.notify()
-    task = asyncio.get_running_loop().create_task(_carry(ctx, route, chat, message))
-    _DISPATCHES.add(task)
-    task.add_done_callback(_DISPATCHES.discard)
+    _spawn(ctx, answer_id, _carry(ctx, route, chat, message))
     return answer_id
 
 
@@ -531,15 +713,20 @@ async def _carry(ctx: Context, route: str, chat: dict, message: dict) -> None:
     """The task of an accepted reply: John's `message`, `sending` as its acceptance stored it, carried into `chat` by
     the executor of `route`, the route it was accepted for (`chats._ROUTES`), R2's submit or agent-deck's send, which
     writes the outcome on the message and on its row of `answers`. An executor's failure is logged as
-    `ha.dispatch_failed` by its error's class alone, since what it says may quote a session or John's text; the
-    message, left `sending`, is then settled as one whose executor was cut off is, by the engine's tick for the
-    discussion route (`discussion.settle_left`) and by the next start (`server._settle_messages`). The event streams
-    are woken when the task ends."""
+    `ha.dispatch_failed` by its error's class alone, since what it says may quote a session or John's text, and the
+    message, left `sending`, is settled within the run as one whose executor was cut off is: by the direct route,
+    at once, `Not sent` when no send's row names it (`_refuse_unsent_reply`), and else with its send's row, which
+    the conductor route settles at the engine's next tick; by the discussion route, at a tick of the engine, from
+    its turn's row, at once when R2 was never called for it and else once R2's bound has passed
+    (`discussion.settle_left`). A task that a stop cancels settles nothing: the next start does
+    (`server._settle_messages`). The event streams are woken when the task ends."""
     try:
         await chats._ROUTES[route](ctx, chat, message)
     except Exception as error:
         log_event("ha.dispatch_failed", target=chat["id"], answer=message["message_id"],
                   error=type(error).__name__.lower())
+        if route == "conductor":
+            _refuse_unsent_reply(ctx, chat["id"], message)
     finally:
         ctx.bus.notify()
 

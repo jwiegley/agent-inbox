@@ -971,8 +971,8 @@ def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypat
     ctx = serving_ctx(tmp_path, monkeypatch)
     wound = []
     wind_down = server._wind_down
-    async def watched(loops):
-        await wind_down(loops)
+    async def watched(loops, carried=None):
+        await wind_down(loops, carried)
         wound.append({name: task.cancelled() for name, task in loops.items()})
     monkeypatch.setattr(server, "_wind_down", watched)
     cleanup = web.AppRunner.cleanup
@@ -992,6 +992,62 @@ def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypat
     # so the one-shot loop that did so once is gone; and for M25 and M69: the listeners' retry is a loop of its own;
     # and for the dashboard's Task 9: the fleet collector's loop, agent-mail's two reads
     assert wound == [dict.fromkeys(("engine", "catalog", "fleet", "holds", "minute", "hour", "listeners"), False)]  # each ended
+
+
+# M7 of the notifier's whole-branch review: the tasks that carry the answers and the replies accepted from a
+# notification (`Context.ha_tasks`) are part of the stop: given WIND_DOWN_S beside the loops, and one still at work
+# then is cancelled and waited for, so that none touches the store once the serving has ended.
+
+CARRIED = ("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
+
+def test_the_wind_down_waits_for_the_tasks_that_carry_accepted_answers_and_cuts_off_a_late_one(tmp_path, monkeypatch):
+    setup_logging(tmp_path / "gateway.log")
+    monkeypatch.setattr(server, "WIND_DOWN_S", 0.5)
+    ended = []
+    async def in_time():
+        await asyncio.sleep(0.1)
+        ended.append("in time")
+    async def late():
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            ended.append("cut off")
+            raise
+    async def a_loop():
+        return None
+    async def go():
+        loops = {"engine": asyncio.create_task(a_loop())}
+        carried = dict(zip(CARRIED, (asyncio.create_task(in_time()), asyncio.create_task(late()))))
+        await server._wind_down(loops, carried)
+        assert all(task.done() for task in carried.values())                # each waited for, to its end
+        return [task.cancelled() for task in carried.values()]
+    assert run(go()) == [False, True] and ended == ["in time", "cut off"]
+    assert [(line.get("loop"), line.get("answer")) for line in logged(tmp_path, "server.cut_off")] == [
+        (None, CARRIED[1])]
+    async def none_carried():                                               # as a context without the notifier's
+        loops = {"engine": asyncio.create_task(a_loop())}
+        await server._wind_down(loops)
+        await server._wind_down(loops, {})
+    run(none_carried())
+
+
+def test_a_stop_waits_for_the_task_of_an_accepted_answer_before_the_serving_ends(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    wrote = []
+    async def carrying():                                                   # as R1 at work for a card's answer
+        await asyncio.sleep(0.5)
+        wrote.append(ctx.db.execute("SELECT COUNT(*) FROM items").fetchone()[0])   # the store is still open
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        await until(lambda: ctx.runners, timeout=10.0)
+        task = ctx.ha_tasks[CARRIED[0]] = asyncio.create_task(carrying())
+        os.kill(os.getpid(), signal.SIGTERM)
+        async with asyncio.timeout(server.WIND_DOWN_S + 5):
+            await serving
+        return task.done() and not task.cancelled()
+    assert run(go()) is True and wrote == [0]
+    assert logged(tmp_path, "server.cut_off") == []
 
 
 def test_the_serving_runs_the_fleets_loop_which_reads_agent_mails_two_calls_until_the_stop(tmp_path, monkeypatch):
@@ -1364,7 +1420,7 @@ def loop_names(ctx):
 def test_a_context_without_ha_keys_has_no_notifier_and_no_loop(tmp_path):
     ctx = server.build_context(dev_cfg(tmp_path))
     try:
-        assert ctx.notifier is None and "notifier" not in loop_names(ctx)
+        assert ctx.notifier is None and not {"notifier", "ha"} & loop_names(ctx)
     finally:
         ctx.db.close()
 
@@ -1373,7 +1429,8 @@ def test_a_development_context_with_the_keys_reads_the_webhooks_file_and_runs_th
     (cfg.state_dir / "ha-webhook-url").write_text("http://127.0.0.1:7445/api/webhook/" + "d" * 32 + "\n")
     ctx = server.build_context(cfg)
     try:
-        assert isinstance(ctx.notifier, Notifier) and "notifier" in loop_names(ctx)
+        assert isinstance(ctx.notifier, Notifier) and {"notifier", "ha"} <= loop_names(ctx)   # its step, and the
+        assert ctx.ha_tasks == {} and ctx.ha_unsettled == {}                # intake's look at what its tasks left
     finally:
         ctx.db.close()
     bare = dev_cfg(tmp_path / "b", HA_TOML)                                 # the keys and no file: the start stops
