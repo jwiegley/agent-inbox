@@ -730,6 +730,46 @@ def test_each_refusal_of_an_answers_checks_is_notified_true_with_its_line(tmp_pa
     assert nonce_states(ctx) == ["used", "void", "void"]                    # spent at H5, the others gone with the line
 
 
+@pytest.mark.parametrize("replaced_by", ["change", "repage"])
+def test_a_late_tap_of_the_card_that_was_replaced_ends_with_the_items_card_and_its_answer_is_taken(tmp_path,
+                                                                                                   replaced_by):
+    # C7.3's H6 paragraph, in the order that failed (F5 and F9 of the whole-branch review): the fresh card first, a
+    # changed item's or a re-page's, and then the tap of the card it replaced, whose nonce is void, not used.
+    ctx, posts = carded(tmp_path)
+    launched = launcher(ctx)
+    item, old = card(ctx)
+    if replaced_by == "change":
+        rewritten(ctx, item, ask="Both files, or neither?")
+        ha_step(ctx)
+    else:
+        ha_step(ctx, 14400)
+        rewritten(ctx, item, marks={**item["marks"], "still_open": True})
+        ha_step(ctx)
+    fresh = posts[1]                                                        # it stands, with buttons of its own
+    assert len(posts) == 2 and press(fresh, "1") != press(old, "1") and nonce_states(ctx) == ["unused"] * 3 + ["void"] * 3
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, press(old, "2"))) == (409, "nonce_invalid", True)
+            assert nonce_states(ctx) == ["void"] * 6                        # the line's own voiding: no button works
+            await ctx.notifier.step()
+            said, again = posts[2:]                                         # the line, and then the item's card
+            assert (said["tag"], said["body"], said["level"], said["buttons"]) == (item["tag"], "Not sent", "passive", [])
+            assert (again["tag"], again["level"], again["body"]) == (item["tag"], "passive", fresh["body"])
+            assert [b["kind"] for b in again["buttons"]] == ["answer"] * 3 + ["open"]
+            assert nonce_states(ctx) == ["unused"] * 3 + ["void"] * 6       # with three unused nonces
+            assert await code_of(tap(c, press(fresh, "1"))) == (409, "nonce_invalid", True)   # the one before it: void
+            await ctx.notifier.step()
+            assert [p["body"] for p in posts[4:]] == ["Not sent", fresh["body"]] and launched == []
+            reply = await tap(c, press(posts[5], "1"))                      # and the buttons of the card that stands
+            assert reply.status == 202                                      # are taken
+            await until(lambda: get_item(ctx.db, item["id"])["state"] == "answered", timeout=60)
+            await ctx.notifier.step()
+    run(go())
+    assert len(launched) == 1 and len(posts) == 6                           # answered by its own card: nothing more
+    assert get_item(ctx.db, item["id"])["reason"]["text"] == "Answered 1 from the iPhone"
+    assert [r["verdict"] for r in ha_answers(ctx)] == ["nonce_invalid", "nonce_invalid", "accepted"]
+
+
 def asked(ctx):
     """The fixture steward's nix-4 stored blocking, on a production context whose launcher and agent-deck answer
     (`answering`, their calls in `ctx.calls`), and run due, so that its card stands: the item as the store then

@@ -310,22 +310,73 @@ def test_a_second_delivery_is_refused_in_silence_and_an_expired_one_says_not_sen
 
 
 def test_h6_and_the_voided_nonce_after_it(tmp_path):
-    ctx, posts, item, button = intake(tmp_path)
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    old = posts[-1]                                                         # Later, Reply, Done for now, Open
     with txn(ctx.db):                                                       # the item changed; its nonces not yet voided
-        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "ask": "Reconciliation: 3 pages reached Discord but not the app"},
+        put_item(ctx.db, {**get_item(ctx.db, chat["id"]), "ask": "Which of the three shall I take?"},
                  ctx.clock.now(), ctx.tag_key)
     async def go():
         async with client_for(build_app(ctx)) as c:
-            assert await code_of(tap(c, button)) == (409, "item_changed", True)
+            assert await code_of(tap(c, button_of(old, "done"))) == (409, "item_changed", True)
             await ctx.notifier.step()
             line, fresh = posts[1], posts[2]                                # its line, then C7.8's fresh card in its place
-            assert (line["body"], line["buttons"], line["tag"]) == ("Not sent: the question changed", [], item["tag"])
-            assert fresh["level"] == "passive" and fresh["body"].startswith("Reconciliation: 3 pages")
-            assert fresh["buttons"][0]["kind"] == "read" and fresh["buttons"][0]["id"] != button
-            assert await code_of(tap(c, button)) == (409, "nonce_used", True)
+            assert (line["body"], line["buttons"], line["tag"]) == ("Not sent: the question changed", [], chat["tag"])
+            assert fresh["level"] == "passive" and fresh["body"].startswith("Which of the three")
+            assert button_of(fresh, "done") != button_of(old, "done") and len(posts) == 3
+            assert await code_of(tap(c, button_of(old, "done"))) == (409, "nonce_used", True)   # the same tap: silence
+            await ctx.notifier.step()
+            assert len(posts) == 3
+            # the old card's other button, never tapped: its nonce went void when the item changed, and its tap now
+            # arrives after the fresh card. Its line takes that card's place, and the item's card follows the line
+            assert await code_of(tap(c, button_of(old, "reply"), reply_text="the second")) == (409, "nonce_invalid", True)
+            await ctx.notifier.step()
+            said, again = posts[3], posts[4]
+            assert (said["body"], said["buttons"], said["tag"], said["level"]) == ("Not sent", [], chat["tag"], "passive")
+            assert (again["tag"], again["level"], again["body"]) == (chat["tag"], "passive", fresh["body"])
+            assert [b["kind"] for b in again["buttons"]] == ["later", "reply", "done", "open"]
+            assert button_of(again, "done") not in (button_of(old, "done"), button_of(fresh, "done"))
+            # every nonce of the two cards before it is spent or void; its own two stand
+            assert sorted((r["kind"], r["state"]) for r in ctx.db.execute(
+                "SELECT kind, state FROM ha_nonces WHERE tag = ? AND state != 'void'", (chat["tag"],))) == [
+                ("done", "unused"), ("done", "used"), ("reply", "unused")]
+            await ctx.notifier.step(); ctx.clock.t += 3600; await ctx.notifier.step()
+            assert len(posts) == 5                                          # once: nothing follows the card
     run(go())
     assert ctx.switches.breaker()["tripped"] is False                       # H6 counts nothing toward the breaker
-    assert get_item(ctx.db, item["id"])["state"] == "open"                  # nothing was marked
+    left = get_item(ctx.db, chat["id"])
+    assert (left["state"], left["stream"]) == ("open", "blocking")          # nothing was closed, and nothing typed
+    assert ctx.db.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 0
+    assert [r["verdict"] for r in ha_answers(ctx)] == ["item_changed", "nonce_used", "nonce_invalid"]
+
+
+def test_the_card_that_follows_a_stale_taps_line_has_buttons_that_work(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    chat = blocking_chat(ctx)
+    ha_due(ctx)
+    old = posts[-1]
+    with txn(ctx.db):
+        put_item(ctx.db, {**get_item(ctx.db, chat["id"]), "ask": "Which of the three shall I take?"},
+                 ctx.clock.now(), ctx.tag_key)
+    ha_step(ctx)                                                            # the step first: the fresh card stands
+    assert len(posts) == 2 and posts[1]["body"].startswith("Which of the three")
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, button_of(old, "done"))) == (409, "nonce_invalid", True)   # a void nonce
+            await ctx.notifier.step()
+            assert [(p["body"], p["level"], len(p["buttons"])) for p in posts[2:]] == [
+                ("Not sent", "passive", 0), (posts[1]["body"], "passive", 4)]   # the line, then the item's own card
+            assert sorted(r["kind"] for r in ctx.db.execute(                # its own two nonces, and no other
+                "SELECT kind FROM ha_nonces WHERE tag = ? AND state = 'unused'", (chat["tag"],))) == ["done", "reply"]
+            reply = await tap(c, button_of(posts[3], "done"))               # and its button is taken
+            assert reply.status == 202
+            await ctx.notifier.step(); ctx.clock.t += 30; await ctx.notifier.step()
+            assert len(posts) == 4                                          # closed by its own card: nothing more
+    run(go())
+    closed = get_item(ctx.db, chat["id"])
+    assert (closed["state"], closed["stream"]) == ("done_for_now", None)
+    assert [r["verdict"] for r in ha_answers(ctx)] == ["nonce_invalid", "accepted"]
 
 
 def test_mark_read_and_done_for_now_from_a_notification(tmp_path):
