@@ -19,9 +19,9 @@ taken, the question is read again (`send`'s `before`), the first of these decidi
 - **The response that asked** is read by the tick's own reading (`declared.stands`), whatever the 10 s pace, so that
   there is one reading of "the response stands": `session output` by the version kept, and unless that is
   `unchanged` one `question` read, also for a session whose output carries no version, a Pi session's, which the
-  tick alone may take as standing by its time and its content (`shortcut` false; C8.12's step 2). It stands: the send goes on. The session has moved on: `changed`. A read that
-  proves nothing, a `held` or a failed one among them, or a context with no sources: `not_sent` (C1.8: positive
-  evidence only).
+  tick alone may take as standing by its time and its content (`shortcut` false; C8.12's step 2). It stands: the
+  send goes on. The session has moved on: `changed`. A read that proves nothing, a `held` or a failed one among
+  them, or a context with no sources: `not_sent` (C1.8: positive evidence only).
 
 The outcome is written in one transaction, on the item while it still holds the answer in `sending` and on the
 answer's row of `answers` while that is unsettled, as the steward executor writes its own, by C8.12's table:
@@ -168,8 +168,8 @@ def settle_cut_off(ctx: Context, item: dict, now: float) -> str | None:
     if answer is None or item["state"] != "sending" or _at_work(ctx, answer):
         return None
     linked = _linked_send(ctx, answer)
-    if linked is None or linked[2]:  # no row still `sending`; or agent-deck is called for it: what it types is the send's
-        return None
+    if linked is None or linked[2]:  # no row still `sending`; or agent-deck is called for it, and what it types
+        return None  # is the send's
     send_id = linked[1]
     made = _send_state(db, send_id, item["id"])
     if made == "sending":

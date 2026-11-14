@@ -876,9 +876,9 @@ class Engine(Withdrawal, Declared):
         to it while its question has stayed on screen; once the question has left the pane and the same key is paged
         again, it is a new asking, folded as one (`_asked_anew`, CC-9). But before any of that a prose question's
         page that a declared question of its session takes, an `ask:` item whose declaration stands, open or
-        marked read, or the declared message of a declared chat, is that question's own (`Declared._takes_page`; C8.12, "One wait, one row"): it is folded
-        nowhere and makes no `page:` item, and a `page:` item stored for it before then closes `superseded`, as a
-        fold closes one. The pass's pages
+        marked read, or the declared message of a declared chat, is that question's own (`Declared._takes_page`;
+        C8.12, "One wait, one row"): it is folded nowhere and makes no `page:` item, and a `page:` item stored for
+        it before then closes `superseded`, as a fold closes one. The pass's pages
         are read against the clean passes before it (`_clean_passes`), and then the pass is noted among them. A prose
         question left unfolded for want of its host's first listing (`_fold_prose`) has the pass read again at the
         next tick (`_pages_wait`)."""
