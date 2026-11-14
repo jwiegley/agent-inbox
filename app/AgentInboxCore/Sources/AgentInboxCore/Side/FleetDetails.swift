@@ -30,9 +30,11 @@ struct FleetDetailPace: Sendable {
     }
 
     /// Whether a tick at `now` reads `what` again: it has not been read since the last `reset()`, or 30 s have passed since
-    /// its last read began, or the device's clock was set back behind that.
+    /// its last read began, or the device's clock was set back behind that; and while a 429 that named a wait holds it,
+    /// whose read was not served: it is then read as soon as `begin(_:at:)` lets it, when that wait ends, and not 30 s
+    /// after the refused read began.
     func isDue(_ what: FleetShown, at now: Date) -> Bool {
-        guard let began = began[what] else { return true }
+        guard let began = began[what], limited[what] == nil else { return true }
         let since = now.timeIntervalSince(began)
         return since < 0 || since >= Self.again
     }
@@ -59,6 +61,13 @@ struct FleetDetailPace: Sendable {
     mutating func end(_ what: FleetShown) -> Bool {
         onTheirWay.remove(what)
         return rowsChanged.remove(what) != nil
+    }
+
+    /// The last read of `what` ended because its own task was cancelled, as the task of a view that has gone is, and not
+    /// by hera or the network: it counts as not begun, so that a view that still shows the detail has it read at the
+    /// next tick and not 30 s on.
+    mutating func cancelled(_ what: FleetShown) {
+        began[what] = nil
     }
 
     /// A snapshot read changed the row of `what` while its detail's read was on its way.
@@ -167,6 +176,7 @@ extension FleetModel {
             detailLines[what] = nil
             return rowChanged
         case .failure(let error):
+            if Task.isCancelled { detailPace.cancelled(what) }
             await failed(error, of: what)
             return false
         }
@@ -175,7 +185,8 @@ extension FleetModel {
     /// A read of the detail `what`, or of its digest, failed with `error`. What is held of the detail stays, and its line
     /// says why the read failed.
     ///
-    /// A 429 has no line, and holds that detail's reads for its `retry_after_s`; one that names no wait holds nothing.
+    /// A 429 has no line, and holds that detail's reads for its `retry_after_s`, after which the detail is read at the
+    /// next tick; one that names no wait holds nothing, and the detail is read again at its 30 s.
     /// A 404 `not_found` is an older gateway's answer (C3.7 "An older gateway"): it has no line either, and the snapshot
     /// is read again, alone, so that the Fleet shows what that gateway serves. Any other refusal shows hera's reason as
     /// it stands, `Session not listed.` and `No such steward.` among them, and a call with no answer that could be read
@@ -183,7 +194,8 @@ extension FleetModel {
     /// `not_found` sets, as every read of the snapshot does.
     ///
     /// A read that ended because its own task was cancelled, as the task of a view that has gone is, did not fail by hera
-    /// or by the network: it leaves the line as it was and holds nothing.
+    /// or by the network: it leaves the line as it was and holds nothing, and a detail's counts as not begun
+    /// (`FleetDetailPace.cancelled(_:)`).
     private func failed(_ error: any Error, of what: FleetShown) async {
         guard !Task.isCancelled else { return }
         switch error {

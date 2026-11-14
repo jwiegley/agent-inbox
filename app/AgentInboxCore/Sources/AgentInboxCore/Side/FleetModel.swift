@@ -175,10 +175,14 @@ public final class FleetModel {
     /// then has its detail read (C3.7), once the snapshot's read has ended, while the snapshot serves the sessions and
     /// the view is still shown; an older gateway's has none. Last, as after every read of the snapshot, the sessions
     /// whose rows it changed have theirs read again.
+    ///
+    /// A caller whose task was cancelled meanwhile, as the task of a view that has gone is, begins no detail's read:
+    /// its request would end at once by the cancellation, and while it was on its way the read of a live view that
+    /// shows the same screen, opened again within that moment, could not begin.
     public func show(_ what: FleetShown) async {
         shown[what, default: 0] += 1
         await readSnapshot()
-        if servesSessions, isShown(what) {
+        if servesSessions, isShown(what), !Task.isCancelled {
             await loadDetail(of: what)
         }
         await loadDetailsOfChangedRows()

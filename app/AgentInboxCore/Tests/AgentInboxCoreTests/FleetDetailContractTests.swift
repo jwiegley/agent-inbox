@@ -259,6 +259,45 @@ extension FleetDetailContractTests {
         #expect(count(fake, aresPath) == 2 && m.sessionDetails[FleetIDs.ares] != nil && m.detailLines.isEmpty)
     }
 
+    /// M4 of the whole-branch review: a view's task that was cancelled while the snapshot was read begins no detail's
+    /// read, which would end at once and could hold back a live view's; and a read that its own task's cancellation
+    /// ended counts as not begun. Either way a view that still shows the detail has it read at the next tick, with no
+    /// 30 s to wait.
+    @Test func aCancelledTaskBeginsNoLoadAndACancelledLoadCountsAsNotBegun() async throws {
+        let clock = TestClock(), fake = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let snapshot = Holding(fake, holding: "/v1/fleet", accepting: true), m = fleetModel(snapshot, clock)
+        let showing = Task { await m.show(.session(FleetIDs.ares)) }
+        try await snapshot.arrived(); showing.cancel(); snapshot.release(); await showing.value
+        #expect(m.servesSessions && m.isShown(.session(FleetIDs.ares)) && count(fake, aresPath) == 0)
+        clock.advance(1); await m.tick(now: clock.now)
+        #expect(count(fake, aresPath) == 1 && m.sessionDetails[FleetIDs.ares] != nil)
+
+        let other = FakeGateway(fixture: "fleet-basic", now: { clock.now })
+        let detail = Holding(other, holding: aresPath, accepting: true, cancellable: true), n = fleetModel(detail, clock)
+        let loading = Task { await n.show(.session(FleetIDs.ares)) }
+        try await detail.arrived(); loading.cancel(); await loading.value
+        #expect(n.sessionDetails.isEmpty && n.detailLines.isEmpty && count(other, aresPath) == 1)
+        clock.advance(1); await n.tick(now: clock.now)
+        #expect(count(other, aresPath) == 2 && n.sessionDetails[FleetIDs.ares] != nil)
+    }
+
+    /// M17 and M25 of the whole-branch review: a detail whose read hera refused with a 429 that names a wait is read as
+    /// soon as that wait ends, not 30 s after the refused read began; once served it is read at its 30 s again, as it is
+    /// after a 429 that names no wait.
+    @Test func aDetailRefusedWithAWaitIsReadWhenTheWaitEnds() async {
+        let (fake, m, clock) = setup()
+        fake.script("GET", aresPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 2 s.", retry: 2))
+        await m.show(.session(FleetIDs.ares))
+        #expect(count(fake, aresPath) == 1 && m.sessionDetails.isEmpty && m.detailLines.isEmpty)
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 1)
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 2 && m.sessionDetails[FleetIDs.ares] != nil)
+        clock.advance(29); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 2)
+        fake.script("GET", aresPath, status: 429, json: refusal("rate_limited", "Too many requests."))
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 3 && m.detailLines.isEmpty)
+        clock.advance(29); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 3)
+        clock.advance(1); await m.tick(now: clock.now); #expect(count(fake, aresPath) == 4)
+    }
+
     /// A last response greys with everything else once the snapshot was read more than 90 s ago by the device's clock, and
     /// a session with no detail held has none to grey.
     @Test func aLastResponseGreysWithAnOldSnapshotAndThereIsNoneToGreyWithoutADetail() async {
