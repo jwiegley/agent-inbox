@@ -816,7 +816,8 @@ def live(tmp_path, runner):
     (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = "{conductor}"\n')
     cfg = load_config("prod", state_dir=tmp_path)
     catalog = Catalog(cfg, FakeClock(T0), run=runner)
-    return cfg, LiveSources(cfg, catalog, Transcripts(cfg, lambda: tmp_path / "router", run=runner), run=runner)
+    return cfg, LiveSources(cfg, catalog, Transcripts(cfg, lambda: tmp_path / "router", run=runner), run=runner,
+                            spool=tmp_path / "declarations")      # never the home's, a production configuration's own
 
 def test_live_sources_read_the_stores_state_json_and_the_stewards(tmp_path):
     calls_made = []

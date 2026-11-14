@@ -475,10 +475,12 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
 def fixture_sources(ctx: Context) -> LiveSources:
     """The LiveSources of `ctx`'s configuration and catalog, as Task 38 makes them for the engine and the context. No
     program is ever run through them: a call is a KeyError (`fake_runner` with no replies), so that none reaches the
-    live agent-deck or the launcher."""
+    live agent-deck or the launcher. Their spool of declared questions is `declarations` under the context's state
+    directory, whatever its environment, so that a production context's engine never lists the one under the home
+    (phase 2D, Task 7a)."""
     refuse = fake_runner({}, [])
     return LiveSources(ctx.cfg, ctx.catalog, Transcripts(ctx.cfg, lambda: ctx.cfg.router_copy_dir, run=refuse),
-                       run=refuse)
+                       run=refuse, spool=ctx.cfg.state_dir / "declarations")
 
 
 # The approved copy as a stub that answers each executor's call through the real launcher as the director answers it

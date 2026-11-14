@@ -1,7 +1,8 @@
-"""What the engine reads (design §12.2 item 1, §4.8; contracts C8.1, C8.3, C10.1): one snapshot of its sources a tick,
-and the three reads it makes of one session when it needs them; and the stewards' files, which the fleet (CC-22) reads
+"""What the engine reads (design §12.2 item 1, §4.8; contracts C8.1, C8.3, C8.12, C10.1): one snapshot of its sources a
+tick, and the reads it makes of one session when it needs them; the stewards' files, which the fleet (CC-22) reads
 through the engine's sources (`Context.sources`), so that the two share one reader and its last good reads (C8.5; the
-coordinator's ruling on Task 28).
+coordinator's ruling on Task 28); and the spool of declared questions that these sources read (C8.12), which the
+engine takes from them and never names itself.
 
 `LiveSources` reads the router's store, the discussion store and `state.json` from `launch.data_dir(cfg)`, and the
 stewards' files, each in a thread, off the event loop: a store's read waits out a writer's lock for up to 1.4 s
@@ -21,6 +22,7 @@ from typing import Protocol
 from agent_inbox.config import Config
 from agent_inbox.launch import data_dir, development_env
 from agent_inbox.readers.catalog import LIST_TIMEOUT_S, REMOTE_TIMEOUT_S, Catalog, HostState, Session, parse_time
+from agent_inbox.readers.declarations import Spool, spool_dir
 from agent_inbox.readers.discussions import Discussion, Turn, read_discussions
 from agent_inbox.readers.routerstore import RouterRow, RouterUnavailable, read_rows
 from agent_inbox.readers.run import RunResult, run_json
@@ -76,6 +78,17 @@ class Sources(Protocol):
         """The router rows that `ids` name, as they stand now, at any age, and no other row; None for a store that
         could not be read."""
 
+    async def output(self, session: Session, known: str | None) -> Output:
+        """The session's last response as `session output --json` gives it now (`read_output`), asked after by
+        `known`, the `content_version` of the response that the caller keeps, or in full with None."""
+
+    async def identity(self, session: Session) -> dict | None:
+        """The launcher's `identity` for the session (C8.3), which a `question` read of it takes; None while no copy is
+        approved, and when the launcher fails or names another session."""
+
+    def spool(self) -> Spool:
+        """The spool of declared questions that these sources read (C8.12): the engine never names one."""
+
 
 def stewards_dir(cfg: Config) -> Path:
     """Where the stewards' directories are: the conductor's own in production, and in development the fixture fleet's
@@ -96,8 +109,12 @@ class LiveSources:
     """The sources on hera, or in the development fleet. One snapshot at a time: `state.json` keeps its reader's
     stamp, and the engine's ticks never overlap."""
 
-    def __init__(self, cfg: Config, catalog: Catalog, transcripts: Transcripts, run=run_json) -> None:
+    def __init__(self, cfg: Config, catalog: Catalog, transcripts: Transcripts, run=run_json,
+                 spool: Path | None = None) -> None:
         self._cfg, self._catalog, self._transcripts, self._run = cfg, catalog, transcripts, run
+        # The declared questions' spool (C8.12): the configuration's own (`spool_dir`), which in production is under
+        # the home, unless one is given, as every test's is.
+        self._spool = Spool(spool_dir(cfg) if spool is None else spool)
         director = data_dir(cfg)
         self._router_path = director / ROUTER_STORE
         self._discussion_path = director / DISCUSSION_STORE
@@ -166,6 +183,18 @@ class LiveSources:
             return await asyncio.to_thread(read_rows, self._router_path, math.inf, list(ids))
         except RouterUnavailable:
             return None
+
+    async def output(self, session: Session, known: str | None) -> Output:
+        """`read_output` for the session, by these sources' runner: the answer as it came, nothing of it kept here,
+        since its caller keeps the response that `known` names."""
+        return await read_output(self._cfg, self._run, session, known)
+
+    async def identity(self, session: Session) -> dict | None:
+        """The session's identity from the approved copy (`Transcripts.identity`): None while none is approved."""
+        return await self._transcripts.identity(session)
+
+    def spool(self) -> Spool:
+        return self._spool
 
 
 async def capture_pane(cfg: Config, run: Callable[..., Awaitable[RunResult]], session: Session) -> str | None:

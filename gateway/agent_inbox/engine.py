@@ -42,6 +42,10 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   (`executors.discussion.settle_left`), so that none waits for the next start.
 - The gateway's health checks (`health.Health.evaluate`, §8.1, §12.10), when the context has them, run last, over the
   tick's snapshot, so that the reconciliation finds the items that the tick registered.
+- A declared question (C8.12) is judged once the cards are registered (`declared.Declared`): each record of the
+  spool that the sources read is bound to its session, waits for what that session says next, and is accepted only
+  when the session's next completed response holds its ask word for word, with options as an `ask:` item. A judging
+  that fails is logged as `engine.declarations_failed`, and the tick goes on.
 - The decision-89 signal (`stewardlines.observe`, C8.11) reads each tick's snapshot once the pages are registered: the
   stewards' lines and the pass's pages of them, counted in the store for `agent-inbox report` and nowhere else. It
   makes no item, and what it passed over is kept in memory, by ids and hashes alone.
@@ -71,6 +75,7 @@ from dataclasses import dataclass
 from agent_inbox import copycaps, stewardlines
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
+from agent_inbox.declared import Declared
 from agent_inbox.executors.conductor import (REPLY_KEY, conductor_name_of, empty, following, made_chat, match_replies,
                                              sent_again, session_of_conductor)
 from agent_inbox.executors.discussion import settle_left
@@ -194,13 +199,16 @@ class _Card:
     pane_read: bool = False
 
 
-class Engine(Withdrawal):
-    """Registration over the sources, and then withdrawal (`Withdrawal`), a tick at a time. What it keeps between ticks
-    is in memory and costs nothing to lose: each card's snapshot and transcript read, each steward's last response,
-    each chat's inputs, when each session was first seen in a menu, and the timers' starts that withdrawal keeps."""
+class Engine(Withdrawal, Declared):
+    """Registration over the sources, with the judging of the declared questions that wait (`Declared`), and then
+    withdrawal (`Withdrawal`), a tick at a time. What it keeps between ticks is in memory and costs nothing to lose:
+    each card's snapshot and transcript read, each steward's last response, each chat's inputs, when each session was
+    first seen in a menu, the timers' starts that withdrawal keeps, and each declaring session's last response and
+    the time of its last read."""
 
     def __init__(self, ctx: Context, sources: Sources) -> None:
         super().__init__()
+        self._declared_begin()
         self.ctx = ctx
         self.sources = sources
         # Each is called with an item's id and C3.1's winner, or None, when an item leaves `open`, `held` or `sending`
@@ -268,7 +276,9 @@ class Engine(Withdrawal):
     async def _tick(self) -> TickReport:
         """One pass: the router copy's check of the stores, and its capabilities read again while their last read
         failed (`_read_capabilities`); then one snapshot, the stored chats made to follow its
-        catalog (`_follow_chats`), and the snapshot registered source by source, the pages of a pass whenever
+        catalog (`_follow_chats`), and the snapshot registered source by source, the declared questions that wait
+        judged once the cards are registered, whether or not the router's store was read
+        (`Declared._judge_declarations`, C8.12), the pages of a pass whenever
         `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`), and after
         them the decision-89 signal's reading of the stewards' lines (`_observe_steward_lines`); while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
@@ -291,6 +301,10 @@ class Engine(Withdrawal):
         seen = _first_start_read(self.ctx.db)
         if snap.router_rows is not None:
             await self._register_cards(snap, seen)
+        try:
+            await self._judge_declarations(snap)
+        except Exception as error:  # a declaration decorates what the sources hold: its failure stops none of it
+            log_event("engine.declarations_failed", error=type(error).__name__.lower())
         await self._register_steward_questions(snap)
         if ((snap.state_changed or self._pages_wait) and snap.state is not None
                 and snap.state.pass_result is not None):

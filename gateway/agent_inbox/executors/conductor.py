@@ -135,7 +135,7 @@ from agent_inbox.executors.discussion import (NOT_SENT_LINE, delivery, event_of,
                                               stored_message, turn_key, write_event)
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.ids import STEWARD, new_uuid
-from agent_inbox.launch import call_launcher, development_env
+from agent_inbox.launch import development_env
 from agent_inbox.lifecycle import reopen, stream_of
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
@@ -143,7 +143,7 @@ from agent_inbox.readers.catalog import Session, is_positron
 from agent_inbox.readers.run import RunResult
 from agent_inbox.readers.scanstate import HERA
 from agent_inbox.readers.stewards import StewardFiles
-from agent_inbox.readers.transcripts import LAUNCHER_FAILED, TIMEOUT_S, Transcripts
+from agent_inbox.readers.transcripts import LAUNCHER_FAILED, Transcripts, identity_for
 from agent_inbox.receipts import writer_of
 from agent_inbox.sanitize import sanitize
 from agent_inbox.shape.chats import (around_ask, chat_route, newest_binding, prose_parts, quick_replies,
@@ -406,22 +406,11 @@ def _baselined(ctx: Context, send_id: str, attempt: _Send, baseline: dict,
     return None
 
 
-def _where(session: Session) -> str:
-    """The session's place as the scanner names it, `local/<title>` or `<remote>/<title>`, whose first part tells the
-    copy where the session lives (C8.1)."""
-    return f"{session.remote or 'local'}/{session.title or session.id}"
-
-
 async def _identity(ctx: Context, copy_dir: Path, session: Session) -> dict | None:
     """The session's identity as the copy's `direct_threads.identity_for` makes it from agent-deck's own row of the
-    session (the launcher's `identity`, C8.3), or None when the launcher fails or names another session."""
-    payload = {"where": _where(session), "session": {"id": session.id}}
-    result = await call_launcher(ctx.cfg, copy_dir, "identity", payload, TIMEOUT_S, run=ctx.run)
-    data = result.data
-    if result.code != 0 or not isinstance(data, dict) or data.get("session") != session.id:
-        log_event("conductor.no_identity", session=session.id, code=result.code)
-        return None
-    return data
+    session (the launcher's `identity`, C8.3), or None when the launcher fails or names another session: the one
+    reader of it (`readers.transcripts.identity_for`), by the context's configuration and runner."""
+    return await identity_for(ctx.cfg, ctx.run, copy_dir, session)
 
 
 def _outcome(result: RunResult, send_id: str) -> tuple[str, str | None]:
