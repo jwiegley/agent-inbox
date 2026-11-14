@@ -273,17 +273,43 @@ def test_the_lines_tables_and_a_held_turns_words_change_nothing_else_that_is_rea
 
 # The words above are the line's.
 
+_CONSTANT_NODES = (ast.Constant, ast.JoinedStr, ast.FormattedValue, ast.BinOp, ast.UnaryOp, ast.Tuple, ast.Name, ast.Load,
+                   ast.Add, ast.Sub, ast.Mult, ast.USub)
+
+
 def _constants(source):
     """The module-level names of `source` that are bound to a constant expression of strings and numbers, an f-string
-    over the names before it among them."""
+    over the names before it among them. Constants only: an assignment whose value holds any other node, a call, an
+    attribute or a subscript among them, or a name not found before it, is passed over unevaluated, and what is
+    evaluated has no builtin to reach (G9 of the fix wave's re-review: the source is another repository's)."""
     found = {}
     for node in ast.parse(source).body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            try:
-                found[node.targets[0].id] = eval(compile(ast.Expression(node.value), "<line>", "eval"), {}, dict(found))
-            except Exception:  # not a constant of the kind looked for
-                continue
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)):
+            continue
+        parts = list(ast.walk(node.value))
+        if not all(isinstance(part, _CONSTANT_NODES) for part in parts):
+            continue
+        if not all(part.id in found for part in parts if isinstance(part, ast.Name)):
+            continue
+        try:
+            found[node.targets[0].id] = eval(compile(ast.Expression(node.value), "<line>", "eval"),
+                                             {"__builtins__": {}}, dict(found))
+        except Exception:  # not a constant of the kind looked for: a string less a number, say
+            continue
     return found
+
+
+def test_only_a_constant_expression_of_the_source_is_evaluated_and_nothing_of_it_is_called(tmp_path):
+    # G9 of the fix wave's re-review: the source read is another repository's, so no call, no attribute and no
+    # builtin of an assignment is run for its value; such a name is not found, and neither is one built on it.
+    marker = tmp_path / "ran"
+    source = "\n".join((
+        "SECONDS = 20", "WORDS = ('one ' 'two')", "LINE = WORDS + f' for {SECONDS} seconds.'", "PAIR = (SECONDS, -1.5)",
+        f"MADE = open({str(marker)!r}, 'w')", "SIZE = len(WORDS)", "HOME = __import__('os').getcwd()",
+        "UPPER = WORDS.upper()", "ITEM = [SECONDS][0]", "LATER = f'{SIZE} letters'", "BOTH = SIZE or SECONDS",
+        "a, b = 1, 2", "def f(): return 3"))
+    assert _constants(source) == {"SECONDS": 20, "WORDS": "one two", "LINE": "one two for 20 seconds.", "PAIR": (20, -1.5)}
+    assert not marker.exists()
 
 
 @pytest.mark.hera
