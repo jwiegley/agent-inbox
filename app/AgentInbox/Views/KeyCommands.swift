@@ -537,10 +537,12 @@ private struct WindowJoin: UIViewRepresentable {
         func join() {
             guard let place else { return }
             place.window = window
-            guard let window, window !== told, let session = window.windowScene?.session else { return }
+            guard let window, window !== told, window.windowScene != nil else { return }
             told = window
             #if DEBUG
-            if OneWindowAtAFixturesLaunch.joined(kind, session) { restoredBesideTheLaunchs?() }
+            if let session = window.windowScene?.session, OneWindowAtAFixturesLaunch.joined(kind, session) {
+                restoredBesideTheLaunchs?()
+            }
             #endif
         }
     }
