@@ -112,7 +112,7 @@ def test_a_row_no_longer_wanted_is_dropped_unposted_and_audited(tmp_path):
     assert results == ["dropped", "dropped", "dropped"]
     assert made == [] and sender.sent_today(ctx.clock.now()) == 0          # and nothing was composed for the two
 
-def test_enqueue_keeps_one_body_a_tag_and_no_nonce_or_text_in_the_queue(tmp_path):
+def test_enqueue_keeps_one_body_a_tag_and_no_text_of_an_item_in_the_queue(tmp_path):
     ctx, item, made, posts, compose, accept, refuse = rig(tmp_path)
     sender = Sender(ctx, compose, accept)
     with txn(ctx.db):
@@ -124,8 +124,10 @@ def test_enqueue_keeps_one_body_a_tag_and_no_nonce_or_text_in_the_queue(tmp_path
     with txn(ctx.db):
         sender.enqueue(item["tag"], "replacement", CTX_NOW + 3, line={"code": "withdrawn", "args": {}})
     assert [r["what"] for r in sender.queued()] == ["summary", "replacement"]
+    # (that no nonce is in the store is shown where bodies are composed and refused: tests/test_policy.py's
+    # test_the_composed_body_issues_its_nonces_at_the_attempt_and_voids_the_tags_earlier_ones)
     dump = "\n".join(ctx.db.iterdump())
-    assert "AINBOX:" not in dump and item["ask"] not in dump.split("CREATE TABLE ha_queue")[1].split("CREATE")[0]
+    assert item["ask"] not in dump.split("CREATE TABLE ha_queue")[1].split("CREATE")[0]
     assert [r["name"] for r in ctx.db.execute("PRAGMA table_info(ha_queue)")] == [
         "id", "tag", "what", "level", "line", "wanted_at", "attempts", "next_at", "first_failed_at"]
     assert [(r["what"], r["result"]) for r in records(ctx)] == [("item", "dropped")]   # the card the line removed

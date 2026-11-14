@@ -159,10 +159,22 @@ def test_the_composed_body_issues_its_nonces_at_the_attempt_and_voids_the_tags_e
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
     item = poll(ctx)
-    ctx.notifier.sender.post = refuse
+    refused = []
+
+    async def refuse_and_keep(body):
+        refused.append(json.loads(body))
+        raise NotAccepted("connect")
+
+    ctx.notifier.sender.post = refuse_and_keep
     step(); step(20); step(5)                                               # two attempts, two bodies
     rows = ctx.db.execute("SELECT state, COUNT(*) AS n FROM ha_nonces WHERE tag = ? GROUP BY state", (item["tag"],))
     assert {r["state"]: r["n"] for r in rows} == {"void": 3, "unused": 3}
+    # no nonce was ever in the store (Review Focus 3; M19 of the whole-branch review): while the row waits, the store
+    # holds none of the nonces that either body's buttons carried, and nothing of a button's id
+    carried = [button["id"].split(":")[3] for body in refused for button in body["buttons"] if button["id"]]
+    dump = "\n".join(ctx.db.iterdump())
+    assert len(set(carried)) == 6 and len(ctx.notifier.sender.queued()) == 1   # three answers' nonces, twice
+    assert not any(nonce in dump for nonce in carried) and "AINBOX:" not in dump
 
 
 def test_ha_ctx_lets_the_launcher_be_called(tmp_path):
@@ -226,6 +238,30 @@ def test_a_time_sensitive_item_takes_no_place_and_never_joins(tmp_path):
     burst(5); Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
     due()
     assert sorted(p["level"] for p in posts) == ["active"] + ["passive"] * 4 + ["time-sensitive"]
+    # no window but the session's, and its five places the polls': the notice took none and opened none (M16)
+    assert json.loads(meta_get(ctx.db, "ha_windows")) == {"f10774211135067e": {"opened_at": ctx.clock.now(), "taken": 5}}
+    assert ctx.db.execute("SELECT COUNT(*) FROM notifications WHERE result = 'summarized'").fetchone()[0] == 0
+
+
+def test_a_time_sensitive_item_that_falls_due_during_an_outage_is_queued_as_its_own_and_goes_at_the_return(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
+    ctx.notifier.sender.post = refuse
+    burst(1); due()
+    for dt in (5, 10, 20, 40, 45):
+        step(dt)                                                            # 120 s of unaccepted posts: the outage
+    assert ctx.notifier.sender.outage() and [r["what"] for r in ctx.notifier.sender.queued()] == ["summary"]
+    notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)           # a notice arises while it is open
+    step(); step(20)
+    assert [(r["what"], r["tag"], r["level"]) for r in ctx.notifier.sender.queued()] == [
+        ("summary", "52594a91128aeb51", None), ("item", notice["tag"], "time-sensitive")]
+    assert get_item(ctx.db, notice["id"])["notified"] is None               # it joined nothing: its own is still owed
+    assert ctx.db.execute("SELECT COUNT(*) FROM notifications WHERE result = 'summarized'").fetchone()[0] == 1
+    ctx.notifier.sender.post = accept_into(posts)
+    step(60)                                                                # Home Assistant is back
+    assert [(p["tag"], p["level"]) for p in posts] == [("52594a91128aeb51", "active"), (notice["tag"], "time-sensitive")]
+    assert posts[0]["body"] == "1 blocking item from hera"                  # the summary counts the poll alone
+    assert get_item(ctx.db, notice["id"])["notified"]["result"] == "sent"
 
 
 def test_from_300_a_window_holds_one_card_and_from_450_only_the_hourly_summary(tmp_path):
@@ -335,6 +371,9 @@ def test_a_stewards_repage_sends_the_card_again_under_its_tag_with_new_nonces(tm
     with txn(ctx.db):
         stored = get_item(ctx.db, item["id"])
         put_item(ctx.db, {**stored, "marks": {**stored["marks"], "still_open": True}}, ctx.clock.now(), ctx.tag_key)
+    # John is at the app as it turns: a re-page has no hold for presence (C7.8; M18 of the whole-branch review)
+    ctx.presence["7c1e2b9a40d3"] = {"foreground": True, "touched_at": ts(ctx.clock.now())}
+    assert present(ctx, get_item(ctx.db, item["id"]), ctx.clock.now())
     step()
     assert len(posts) == 2 and posts[1]["tag"] == item["tag"] and posts[1]["level"] == "active"   # a new window's first
     assert not set(old) & {b["id"] for b in posts[1]["buttons"] if b["id"]}
@@ -345,7 +384,7 @@ def test_a_stewards_repage_sends_the_card_again_under_its_tag_with_new_nonces(tm
     assert (row["count"], row["first_at"] < row["last_at"]) == (2, True)
 
 
-def test_a_repage_is_not_sent_without_a_place_nor_for_a_summarized_item(tmp_path):
+def test_a_repage_is_not_sent_without_a_place(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step, burst, due = partial(ha_step, ctx), partial(ha_burst, ctx), partial(ha_due, ctx)
     items = burst(6); due(); n = len(posts)
@@ -365,6 +404,9 @@ def test_a_changed_item_voids_its_nonces_and_posts_a_fresh_card_passive_and_coun
         changed = put_item(ctx.db, {**get_item(ctx.db, item["id"]), "ask": "Both, or neither?"}, ctx.clock.now(),
                            ctx.tag_key)
     assert changed["display_digest"] != item["display_digest"]
+    # John is at the app as it changes: the voiding and the fresh card wait for nothing (C7.8; M18)
+    ctx.presence["7c1e2b9a40d3"] = {"foreground": True, "touched_at": ts(ctx.clock.now())}
+    assert present(ctx, changed, ctx.clock.now())
     step()                                                                  # at once: no debounce
     assert len(posts) == 2 and posts[1]["level"] == "passive" and posts[1]["body"].startswith("Both, or neither?")
     assert ctx.notifier.sender.sent_today(ctx.clock.now()) == 461
