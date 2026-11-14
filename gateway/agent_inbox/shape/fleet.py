@@ -159,6 +159,7 @@ class Around:
     since: float = 0.0  # the host's `since`: when `reachable` last changed
     asked: int = 0  # its asked items: those in the unread stream of kind `poll`, `yesno` or `chat`
     asking_open: bool = False  # one of its `open_items` is of those kinds
+    card_closed: bool = False  # one of its cards closed, answered or in its pane, at or after its host's last listing
     stalled: bool = False  # a `page:` item whose `native.kind` is `stall` is among its `open_items`
     steward: bool = False  # its `role` is `steward`
     waiting_john: int = 0  # its STATUS's `waiting-john`
@@ -197,7 +198,8 @@ def word_of(session: Session, around: Around, tz: str) -> tuple[str, str, str]:
     waiting_john = around.waiting_john if around.steward and not stopped else 0
     if around.asked > 0 or waiting_john > 0:
         return _word("waiting_on_you", tz, n=max(around.asked, waiting_john))
-    if session.substate == "interactive-menu" and not around.asking_open:
+    # A menu that the listing shows is taken as the card's that closed at or after that listing, until the next (RR3).
+    if session.substate == "interactive-menu" and not around.asking_open and not around.card_closed:
         return _word("menu_open", tz)
     # 3, Error: a substate that names one, of a session that is not halted; then what the status alone says.
     error = None if stopped else _ERROR_SUBSTATES.get(session.substate)

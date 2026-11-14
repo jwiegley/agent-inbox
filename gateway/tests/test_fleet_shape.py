@@ -331,6 +331,9 @@ WORDS = [  # row, around, what it reads: in C3.8's order, a comment where a row 
     (MENU, Around(), ("needs_you", "menu_open", "menu open, not yet in the inbox")),
     (MENU, Around(stalled=True, progress_at=None), ("needs_you", "menu_open", "menu open, not yet in the inbox")),  # a notice hides no menu
     (MENU, Around(asking_open=True), ("idle", "at_prompt", "at its prompt")),      # answered and in flight
+    (MENU, Around(card_closed=True), ("idle", "at_prompt", "at its prompt")),      # RR3: its card closed after the listing that shows the menu
+    (MENU, Around(card_closed=True, asked=1, asking_open=True), ("needs_you", "waiting_on_you", "1 waiting on you")),   # another of its cards still asks
+    ({**MENU, "status": "running"}, Around(card_closed=True), ("working", "turn_running", "turn running")),   # read by the rows below, as they stand
     (dict(status="error", substate="auth-401"), Around(), ("error", "auth_failed", "authentication failed")),
     (dict(status="running", substate="auth-401"), Around(), ("error", "auth_failed", "authentication failed")),
     (dict(status="waiting", substate="account-blocked"), Around(), ("error", "account_blocked", "account blocked")),

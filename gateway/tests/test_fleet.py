@@ -11,9 +11,10 @@ from pathlib import Path
 import pytest
 import agent_inbox.fleet
 from agent_inbox.api.app import build_app
-from agent_inbox.clock import parse_ts
+from agent_inbox.clock import parse_ts, ts
 from agent_inbox.engine import Engine
 from agent_inbox.fleet import PERIODS, PURPOSE_MOST, FleetCollector, content_of
+from agent_inbox.lifecycle import close, mark_read
 from agent_inbox.readers import agentmail
 from agent_inbox.readers import catalog as catalog_reader
 from agent_inbox.readers.catalog import Catalog
@@ -282,6 +283,51 @@ def test_open_items_are_the_open_ones_oldest_first_and_a_notice_never_asks(tmp_p
     assert rows[ARES]["open_items"] == ["qna:aaaaaaaaaaaa", "qna:bbbbbbbbbbbb", "qna:2b3b5c56de32"]   # a tie goes by the id
     assert rows[ARES]["reason"]["text"] == "2 waiting on you"
     assert rows[POSITRON]["reason"] == {"code": "no_progress", "text": "no pane progress since 13:50"}   # state.json's
+
+# RR3 of the first runs on the development gateway: for some seconds after an answer was recorded the session read
+# `menu open, not yet in the inbox`, its card closed while hera's last listing still showed the menu.
+
+def closed_at(ctx, item_id, state, code, t, **args):
+    """The stored item `item_id` closed in `state` for the reason `code` at `t`, with the clock there."""
+    ctx.clock.t = t
+    return put_item(ctx.db, close(get_item(ctx.db, item_id), state, code, t, ctx.cfg.tz, **args), t, ctx.tag_key)
+
+MENU_OPEN = ("needs_you", "menu_open", "menu open, not yet in the inbox")
+
+def reads(ctx, session_id):
+    row = session_of(body_of(ctx), session_id)
+    return row["status"], row["reason"]["code"], row["reason"]["text"]
+
+@pytest.mark.parametrize("state, code, args", [("answered", "answered", {"key": "1", "secs": 2}),
+                                               ("resolved_elsewhere", "answered_in_pane", {})])
+def test_a_menu_whose_card_closed_after_the_listing_is_passed_over_until_the_next_listing(tmp_path, state, code, args):
+    ex = example_fleet(tmp_path); ctx = ex.ctx
+    listed = ctx.clock.now()
+    relist(ex, ARES, substate="interactive-menu")                               # hera's listing shows its menu, the example's poll
+    assert reads(ctx, ARES) == ("needs_you", "waiting_on_you", "1 waiting on you")
+    closed_at(ctx, "qna:2b3b5c56de32", state, code, listed + 2, **args)         # answered, or in its pane, 2 s after that listing
+    assert session_of(body_of(ctx), ARES)["as_of"] == ts(listed)                # which is still the row's
+    assert reads(ctx, ARES) == ("idle", "at_prompt", "at its prompt")           # the menu it shows is the card's: C3.8 without that row
+    ctx.clock.t = listed + 5
+    relist(ex, ARES, substate="interactive-menu")                               # listed again after the close, and a menu still: another
+    assert reads(ctx, ARES) == MENU_OPEN
+    relist(ex, ARES, substate="idle-at-empty-prompt")
+    assert reads(ctx, ARES) == ("idle", "at_prompt", "at its prompt")
+
+def test_only_a_card_of_the_session_closed_after_its_listing_passes_the_menu_over(tmp_path):
+    ex = example_fleet(tmp_path); ctx = ex.ctx
+    session_item(ctx, "qna:cccccccccccc", "poll", "menu", POSITRON, "2026-11-12T22:00:00.000Z", stream="rest")
+    session_item(ctx, "page:" + "b" * 32, "notice", "page", ARES, "2026-11-12T22:00:00.000Z", stream="rest")
+    closed_at(ctx, "qna:2b3b5c56de32", "answered", "answered", ctx.clock.now() + 1, key="1", secs=2)   # its card closed, and then
+    listed = ctx.clock.t = ctx.clock.now() + 1
+    relist(ex, ARES, substate="interactive-menu")                               # a listing after the close shows a menu: not that card's
+    assert reads(ctx, ARES) == MENU_OPEN
+    closed_at(ctx, "qna:cccccccccccc", "answered", "answered", listed + 2, key="1", secs=2)            # another session's card
+    closed_at(ctx, "page:" + "b" * 32, "cleared", "cleared", listed + 2)        # and a notice of its own: neither is its card
+    assert reads(ctx, ARES) == MENU_OPEN
+    session_item(ctx, "qna:dddddddddddd", "poll", "menu", ARES, "2026-11-12T22:00:00.000Z", stream="rest")
+    put_item(ctx.db, mark_read(get_item(ctx.db, "qna:dddddddddddd"), listed + 3, ctx.cfg.tz, noise=False)[0], listed + 3, ctx.tag_key)
+    assert reads(ctx, ARES) == MENU_OPEN                                        # marked read is no close: its menu stands in the pane
 
 @pytest.mark.parametrize("item_id,native_kind,reads", [
     ("page:" + "a" * 32, "stall", ("stale", "no_progress")),                    # row 6's own condition: a `page:` item of kind `stall`

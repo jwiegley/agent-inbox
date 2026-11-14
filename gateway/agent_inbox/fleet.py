@@ -31,14 +31,17 @@ snapshot leaves out of the files held: TOPIC.md's members and the newest of DECI
 snapshot and is read by no build: the detail reads it, bounded and off the event loop, only when it is asked for, and
 serves it cut at DIGEST_MOST."""
 import asyncio
+import json
+import sqlite3
 from collections.abc import Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agent_inbox.clock import carried, ts
+from agent_inbox.clock import carried, is_timestamp, parse_ts, ts
 from agent_inbox.executors.conductor import conductor_name_of, session_of_conductor
 from agent_inbox.ids import STEWARD
 from agent_inbox.logrule import log_event
+from agent_inbox.model import CLOSED_STATES
 from agent_inbox.readers.agentmail import CHANNELS_PERIOD_S, DOCTOR_PERIOD_S, Channel, MailReader
 from agent_inbox.readers.catalog import (CONDUCTOR_PERIOD_S, LOCAL_PERIOD_S, REMOTE_PERIOD_S, HostState, Session,
                                          is_positron)
@@ -63,6 +66,8 @@ DECISIONS_MOST = 5  # CC-24: the most decisions that a steward's detail serves, 
 DIRECTOR = "director"  # the director's conductor; a steward's is named by C0.5's `<steward>` (CC-22)
 _RUNNING = ("running", "waiting", "idle")  # the statuses of a conductor's session that agent-deck calls running
 _ASKING = ("poll", "yesno", "chat")  # C3.8: the kinds of an item that asks John something
+_CARD_FLIGHT_S = 3600.0  # `_cards_closed` looks no further back than this before the oldest listing for a card that
+# left the stream, held or with its answer on its way, and closed after that listing
 _SESSION_TIMES = ("as_of", "last_activity_at")  # of a Session, what the revision ignores
 _sleep = asyncio.sleep  # the loop's wait between rounds (`_every`): a name of its own, so that a test can read the wait
 
@@ -74,6 +79,24 @@ def content_of(snapshot: dict) -> dict:
             "hosts": [_without(host, ("as_of",)) for host in snapshot["hosts"]],
             "sessions": [_without(row, _SESSION_TIMES) for row in snapshot["sessions"]],
             "conductors": snapshot["conductors"], "topics": snapshot["topics"]}
+
+
+def _cards_closed(db: sqlite3.Connection, since: float) -> dict[str, float]:
+    """By session id, when the last of its cards to close did: the `qna:` items in one of C1.4's closed states,
+    answered by any route or in the pane among them, by their reason's `at`, the moment of the close. A card marked
+    read is not closed, its menu standing in the pane. Only the cards that left the stream no earlier than
+    _CARD_FLIGHT_S before `since` are read, the oldest listing that a close is to be compared with, so that the
+    history is not: a card leaves the stream, held or with its answer on its way, seconds or minutes before it
+    closes. A reason with no time that C0.3 can carry is passed over."""
+    rows = db.execute("SELECT session_id, json_extract(data, '$.reason.at') AS at FROM items WHERE id >= 'qna:' "
+                      "AND id < 'qna;' AND session_id IS NOT NULL AND closed_at >= ? "
+                      "AND state IN (SELECT value FROM json_each(?))",
+                      (since - _CARD_FLIGHT_S, json.dumps(sorted(CLOSED_STATES))))
+    closed: dict[str, float] = {}
+    for row in rows:
+        if isinstance(row["at"], str) and is_timestamp(row["at"]):
+            closed[row["session_id"]] = max(parse_ts(row["at"]), closed.get(row["session_id"], 0.0))
+    return closed
 
 
 def _without(row: dict, names: tuple[str, ...]) -> dict:
@@ -280,6 +303,7 @@ class FleetCollector:
         for item in opened:
             asked_by.setdefault(item["asker"]["session_id"], []).append(item)
         chats = {row["id"] for row in ctx.db.execute("SELECT id FROM items WHERE id >= 'chat:' AND id < 'chat;'")}
+        closed = _cards_closed(ctx.db, min((carried(state.listed_at) or now for state in hosts.values()), default=now))
 
         host_rows, session_rows = [], []
         for host, sessions in by_host:
@@ -291,7 +315,7 @@ class FleetCollector:
                               "archived": len(sessions) - len(shown),
                               "mail_paused": self.mail.paused() if host == HERA else None})
             session_rows.extend(self._session(session, state, roles.get(session.id), asked_by.get(session.id, []),
-                                              chats, now) for session in shown)
+                                              chats, closed.get(session.id), now) for session in shown)
         return {"at": ts(now),
                 "sources": {
                     "conductors": {"period_s": PERIODS["conductors"],
@@ -306,14 +330,17 @@ class FleetCollector:
                 "topics": [self._topic(channel, picked) for channel in self.mail.channels()]}
 
     def _session(self, session: Session, host: HostState, conductor: str | None, items: list[dict], chats: set[str],
-                 now: float) -> dict:
+                 closed: float | None, now: float) -> dict:
         """C3.7's Session of a catalog row on `host`: `conductor` the director or the steward whose session it is, by
-        the pick; `items` its open items, oldest first; `chats` the store's chats.
+        the pick; `items` its open items, oldest first; `chats` the store's chats; `closed` when the last of its
+        cards to close did (`_cards_closed`), None for none of late.
 
         Its `role` and `conductor`: the pick's; else `conductor` with the name its row gives, sanitized, for any other
         session agent-deck names a conductor's (`conductor_name_of`, which names none for a remote's row); else none.
         Its word and reason are `word_of`'s, given what stands around the row (C3.8): its host's reach; its asked
-        items, those in the stream that ask (`_ASKING`); whether a stall notice is among its items; its Conductor's
+        items, those in the stream that ask (`_ASKING`); whether one of its cards closed at or after its host's last
+        listing, as C0.3 carries the two times, so that the menu which that listing shows is taken as that card's
+        until the host is listed again (C3.8's `menu_open`); whether a stall notice is among its items; its Conductor's
         steward values when it is a steward's; and, of the scanner's state held, when its limit resets and when its
         pane last changed, by its location. Each time among them is one that C0.3 can carry, or none (`_status`,
         `clock.carried`), so that the word's lines can print it."""
@@ -326,9 +353,11 @@ class FleetCollector:
         status = _status(files)
         asking = [item for item in items if item["kind"] in _ASKING]
         where = location(session, self._state)
+        listed = _time(host.listed_at)
         around = Around(
             reachable=host.reachable, since=host.since,
             asked=sum(1 for item in asking if item["stream"] is not None), asking_open=bool(asking),
+            card_closed=closed is not None and listed is not None and closed >= parse_ts(listed),
             stalled=any(item["id"].startswith("page:") and item["native"].get("kind") == "stall" for item in items),
             steward=role == "steward", waiting_john=0 if status is None else status.waiting_john,
             paused_since=None if files is None else carried(files.state.paused_since), stale=stale(status, now),
