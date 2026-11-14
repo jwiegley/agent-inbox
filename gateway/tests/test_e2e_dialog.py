@@ -44,6 +44,7 @@ MENU_ID, PROSE_ID, PERMISSION_ID = SESSION_IDS["dev-menu"], SESSION_IDS["dev-pro
 STQ = "stq:dev-steward:dev-1"
 TICKED_WITHIN_S = 30.0  # the engine's ticks that wait on the fleet: a reply matched, an answer applied
 TICK_POLL_S = 0.2
+INBOX_SHOWN_AFTER_S = 20.0  # the recomposed line's INBOX_SHOWN_AFTER: how long an opening or an answer must have stood
 
 
 @dataclass
@@ -329,6 +330,16 @@ def test_a_bound_chat_s_message_is_delivered_by_the_worker_s_stand_in(tmp_path):
             ctx.db.close()  # the store build_context opened, which the collector would close under a warning
 
 
+def within_the_lines_20_s(gap: float, what: str) -> None:
+    """Skip the test, saying why, unless the reply's turn was made within the line's 20 s of `what`, `gap` seconds
+    before it: the two tests below expect the line's hold, and under hera's load the hand-over can take the 20 s
+    itself, after which the line types the message and the test would fail on its assertion, not on a timeout (G6 of
+    the fix wave's re-review)."""
+    if gap >= INBOX_SHOWN_AFTER_S:
+        pytest.skip(f"the reply's turn was made {gap:.1f} s after {what}, not within the line's "
+                    f"{INBOX_SHOWN_AFTER_S:.0f} s: hera was too slow for this test, which needs that gap")
+
+
 def test_a_message_within_20_s_of_the_discussion_s_opening_is_held_by_the_line_and_reads_held_unsent(tmp_path):
     # The recomposed director's line (10abc17) puts a reply from the inbox to an opening only once that has stood
     # 20 s (its INBOX_SHOWN_AFTER): one handed over sooner is bound to nothing and held as not sent, nothing typed.
@@ -343,8 +354,6 @@ def test_a_message_within_20_s_of_the_discussion_s_opening_is_held_by_the_line_a
             pytest.skip("the approved copy is from before the recomposed line: it holds no reply for the 20 s")
         discussion = fleet.bind_discussion(cfg, "dev-prose")
         store = data_dir(cfg) / "direct-threads.sqlite3"
-        with closing(sqlite3.connect(store)) as db, db:  # the fleet's own store, under the test's directory
-            db.execute("UPDATE discussions SET created = ? WHERE id = ?", (time.time(), discussion))
         ctx = build_context(cfg)
         d = Dialog(cfg, ctx, {})
         device = begin(d)
@@ -354,6 +363,9 @@ def test_a_message_within_20_s_of_the_discussion_s_opening_is_held_by_the_line_a
 
         async def go():
             async with client_for(build_app(ctx)) as c:
+                # opened now, just before the reply is handed over, so that hera's load has the least of the 20 s
+                with closing(sqlite3.connect(store)) as db, db:  # the fleet's own store, under the test's directory
+                    db.execute("UPDATE discussions SET created = ? WHERE id = ?", (time.time(), discussion))
                 await post(c, d, device, f"/v1/chats/{chat_id}/messages",
                            message_body("Append speed most.", message_id))
                 assert (await settled(ctx, device, message_id))["state"] == "saved"
@@ -365,6 +377,9 @@ def test_a_message_within_20_s_of_the_discussion_s_opening_is_held_by_the_line_a
 
         run(go())
         turn = find_turn(store, turn_key)
+        with closing(sqlite3.connect(store)) as db:
+            opened = db.execute("SELECT created FROM discussions WHERE id = ?", (discussion,)).fetchone()[0]
+        within_the_lines_20_s(turn.created - opened, "the discussion's opening")
         assert (turn.state, turn.hold, turn.sent_at) == ("held", "not-sent", None)
         assert turn.result == ("Not sent: Native discussion request binding is unavailable; answer not sent. Nothing "
                                "was typed into the session. This discussion has no Discord thread in which the "
@@ -419,6 +434,9 @@ def test_a_second_message_within_20_s_of_the_reply_it_follows_is_held_and_nothin
 
         run(go())
         turn = find_turn(store, f"app:{device}:{second}")
+        with closing(sqlite3.connect(store)) as db:  # when the first turn's row first held its answer, as the line keeps it
+            answered = db.execute("SELECT at FROM turn_answers WHERE event = ?", (f"app:{device}:{first}",)).fetchone()[0]
+        within_the_lines_20_s(turn.created - answered, "the first message's answer")
         assert (turn.state, turn.hold, turn.sent_at) == ("held", "not-sent", None), turn
         assert turn.result.startswith("Not sent: ") and turn.result.endswith(
             ". Nothing was typed into the session. This discussion has no Discord thread in which the session's "
