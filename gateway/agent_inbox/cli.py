@@ -98,11 +98,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command that `argv` names on the gateway.toml of its environment, or, for a command that reads none,
-    `disable` and `enable`, on its state directory's paths alone. A gateway.toml that cannot be read, as one not there,
-    or that `load_config` refuses, as one that is not UTF-8 or not TOML, one with a key not listed or one whose
-    address is not unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`); so is a
-    store that is the other environment's (`store.WrongEnvironment`), which no command acts on; and so, before
-    anything is read or made, is a `--state-dir` that is the other environment's own state directory
+    `disable`, `enable` and `devices`, on its state directory's paths alone. A gateway.toml that cannot be read, as
+    one not there, or that `load_config` refuses, as one that is not UTF-8 or not TOML, one with a key not listed or
+    one whose address is not unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`);
+    so is a store that is the other environment's (`store.WrongEnvironment`), which no command acts on; and so,
+    before anything is read or made, is a `--state-dir` that is the other environment's own state directory
     (`config.StatePaths.of`; M29's second half, the residual round's ruling)."""
     args = build_parser().parse_args(argv)
     try:
@@ -110,12 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as err:
         print(f"agent-inbox: {err}", file=sys.stderr)
         return 2
-    if not args.reads_config:
-        return args.fn(args, paths)
-    try:
-        cfg = load_config(args.env, args.state_dir)
-    except (OSError, ValueError) as err:
-        return _config_refused(args, paths, err)
+    cfg: Config | StatePaths = paths
+    if args.reads_config:
+        try:
+            cfg = load_config(args.env, args.state_dir)
+        except (OSError, ValueError) as err:
+            return _config_refused(args, paths, err)
     try:
         return args.fn(args, cfg)
     except WrongEnvironment as err:  # the store is the other gateway's (`store.open_store`): nothing was done
@@ -315,13 +315,21 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     return 0
 
 
-@command("devices", "list the paired devices with their ids, read-only")
-def devices(args: argparse.Namespace, cfg: Config) -> int:
+@command("devices", "list the paired devices with their ids, read-only", reads_config=False)
+def devices(args: argparse.Namespace, cfg: StatePaths) -> int:
     """Print the roster, revoked devices included, in the order of their first requests to pair, one line a device:
     `<device_id>  <state>  <platform>  <name>`, two spaces between the four, the name last because it alone may hold
     spaces, each run of whitespace in it shown as one space so that a line holds no tab and no line break. An empty
     roster prints nothing. Nothing is written, no audit record either; return 0. The id is what `ha_iphone` and
-    `revoke` take."""
+    `revoke` take.
+
+    gateway.toml is never read (M1 of the notifier's whole-branch review, as ruled): the command is how John finds
+    the id that `ha_iphone` takes, so it runs whatever the `ha_` keys hold, the other four written and that one not
+    yet among them, where `load_config` refuses such a file. With no gateway.toml to vouch for the state directory,
+    a store that is not there is not made: one line on stderr and exit 2, as for a gateway.toml not there."""
+    if not cfg.store_path.is_file():
+        print(f"agent-inbox: no store at {cfg.store_path}", file=sys.stderr)
+        return 2
     with closing(open_store(cfg.store_path, cfg.env)) as db:
         listed = roster(db)
     for device in listed:

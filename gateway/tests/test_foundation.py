@@ -601,7 +601,8 @@ def test_an_environment_refuses_the_other_ones_default_state_directory_before_an
     theirs = default_state_dir(tmp_path, other)
     refused = (f"agent-inbox: {theirs} is the {other} gateway's state directory, not the {env} gateway's: give --env "
                f"{other}, or the {env} gateway's own --state-dir\n")
-    for command in (["audit", "verify"], ["serve"], ["disable"], ["enable"], ["pair", "--name", "iPhone"]):
+    for command in (["audit", "verify"], ["serve"], ["disable"], ["enable"], ["pair", "--name", "iPhone"],
+                    ["devices"]):
         assert main(["--env", env, "--state-dir", str(theirs), *command]) == 2, command
         assert capsys.readouterr() == ("", refused)
     assert not (tmp_path / ".local").exists()  # nothing made

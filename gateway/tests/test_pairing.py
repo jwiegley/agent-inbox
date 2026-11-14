@@ -1027,6 +1027,50 @@ def test_devices_prints_nothing_for_an_empty_roster_and_one_tab_free_line_a_devi
             store.execute("SELECT 1")
 
 
+def test_devices_reads_no_gateway_toml_and_so_runs_whatever_the_notifiers_keys_hold(tmp_path, capsys):
+    # M1 of the notifier's whole-branch review, as ruled: John runs `devices` to find the id that `ha_iphone` takes,
+    # so it must run while the keys he already knows are written and that one is not. It takes the state directory
+    # alone, as the kill switch's commands do.
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2))
+    base = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+    four = f'ha_host = "192.168.1.21"\nha_secret_sha256 = "{HA_SECRET_SHA256}"\nha_user_id = "u"\nha_watch_id = ""\n'
+    before = tables(db)
+    for text in (base + four, base + four + 'ha_iphone = "the id to find"\n', base + "ha_webhook_http = true\n",
+                 "neither TOML [ nor", None):
+        if text is None:
+            (tmp_path / "gateway.toml").unlink()
+        else:
+            (tmp_path / "gateway.toml").write_text(text)
+        assert main(["--state-dir", str(tmp_path), "devices"]) == 0, text
+        assert capsys.readouterr() == (f"{first}  active  ios  iPhone\n", "")
+    assert tables(db) == before
+    # the same four keys still stop a command that reads gateway.toml
+    (tmp_path / "gateway.toml").write_text(base + four)
+    assert main(["--state-dir", str(tmp_path), "audit", "verify"]) == 2
+    assert capsys.readouterr() == ("", "agent-inbox: gateway.toml: ha_iphone is required with the other ha_ keys\n")
+
+
+def test_devices_makes_no_store_where_there_is_none_and_reads_no_other_environments(tmp_path, capsys):
+    # With no gateway.toml to stand in its way, a state directory misnamed must not gain a store: nothing is made.
+    absent = tmp_path / "mistyped"
+    assert main(["--state-dir", str(absent), "devices"]) == 2
+    assert capsys.readouterr() == ("", f"agent-inbox: no store at {absent / 'inbox.sqlite3'}\n")
+    assert not absent.exists()
+    absent.mkdir()
+    assert main(["--env", "dev", "--state-dir", str(absent), "devices"]) == 2
+    assert capsys.readouterr() == ("", f"agent-inbox: no store at {absent / 'inbox.sqlite3'}\n")
+    assert list(absent.iterdir()) == []
+    # a store of the other environment is refused in one line, as every command that reads gateway.toml refuses it
+    open_store(absent / "inbox.sqlite3", "dev").close()
+    assert main(["--env", "prod", "--state-dir", str(absent), "devices"]) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and err == (f"agent-inbox: the store {absent / 'inbox.sqlite3'} is the dev gateway's, not the "
+                                 "prod gateway's: give --env dev, or the prod gateway's own --state-dir\n")
+    assert main(["--env", "dev", "--state-dir", str(absent), "devices"]) == 0
+    assert capsys.readouterr() == ("", "")
+
+
 def test_pair_and_revoke_close_the_store_they_open(tmp_path, monkeypatch, capsys):
     db, cfg = setup(tmp_path)
     opened = []
