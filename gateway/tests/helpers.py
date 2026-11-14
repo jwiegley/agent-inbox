@@ -255,12 +255,12 @@ def before_native_kind(item: dict) -> dict:
 
 def version_2_store(path: Path, items: list[dict], now: float) -> Path:
     """A store at `path` as its schema's version 2 left it, holding `items` as the gateway wrote them then: the schema
-    without the holds' two indexes that version 3 adds, the audit's that version 5 adds (Task 40c) and the notifier's
-    four tables, with the nonces' two indexes, that version 7 adds (phase 2C), and each item, and the event that
-    announced it, without `native.kind` (`before_native_kind`), stored at `now` under `make_ctx`'s tag key. Closed
-    before it returns."""
+    without the holds' two indexes that version 3 adds, the audit's that version 5 adds (Task 40c), the notifier's
+    four tables, with the nonces' two indexes, that version 7 adds (phase 2C) and the steward lines' table that
+    version 8 adds (phase 2D), and each item, and the event that announced it, without `native.kind`
+    (`before_native_kind`), stored at `now` under `make_ctx`'s tag key. Closed before it returns."""
     later = ("CREATE INDEX holds_", "CREATE INDEX audit_op", "CREATE TABLE ha_", "CREATE INDEX ha_",
-             "CREATE TABLE notifications")
+             "CREATE TABLE notifications", "CREATE TABLE steward_lines")
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         db.row_factory = sqlite3.Row
         for statement in SCHEMA.split(";"):

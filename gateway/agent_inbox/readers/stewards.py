@@ -241,6 +241,9 @@ class StewardState:
     topic_since: float | None = None  # when the topic began, Unix seconds; None when the file gives no time
     text_ok: bool = True  # False when the steward's own CLAUDE.md is readable and has no `Text version:` line of 1+
     paused_since: float | None = None  # `paused`, S4's stamp of the pause, Unix seconds; None for no key or no time
+    # The number on the steward's own `Text version:` line (C8.5), 0 for a text that can be read and has no such line;
+    # None when its CLAUDE.md cannot be read, which leaves steward-state.json to decide.
+    text_line: int | None = None
 
 
 _DIGITS = re.compile(r"[0-9]+")
@@ -287,6 +290,16 @@ def ready(state: StewardState) -> bool:
     """Whether the steward takes answers from the app (C8.5): a `text_version` of 1 or more, its own text carrying its
     version line (`text_ok`), and no `closed`."""
     return state.text_version is not None and state.text_version >= 1 and state.text_ok and not state.closed
+
+
+def read_s1(state: StewardState) -> bool:
+    """Whether the steward has read S1, the text's version 2 (C8.11, "The text version"): a `text_version` of 2 or
+    more, and on its own text a `Text version:` line of 2 or more, by C8.5's mechanism, so that a text that cannot be
+    read (`text_line` None) leaves steward-state.json to decide. The decision-89 signal counts a steward's lines only
+    from then on (`agent_inbox.stewardlines`); answers need version 1 alone (`ready`), and a closed topic is no
+    part of it."""
+    return (state.text_version is not None and state.text_version >= 2
+            and (state.text_line is None or state.text_line >= 2))
 
 
 @dataclass(frozen=True)
@@ -433,7 +446,8 @@ class StewardFiles:
     status_mtime: float | None  # STATUS's mtime, Unix seconds; None when there was no regular file to read
     ledger: Ledger | None  # None when LEDGER.md is missing, cannot be read or is out of form; never an empty Ledger
     decisions: tuple[Decision, ...]  # the topic's own: those stamped at or after its topic_since
-    state: StewardState  # text_ok False when the steward's own text has no version line of 1 or more
+    # text_ok False when the steward's own text has no version line of 1 or more; text_line that line's number
+    state: StewardState
     purpose: str | None = None  # TOPIC.md's purpose as written, kept while the topic is closed; None when it has none
     members: tuple[Member, ...] = ()  # TOPIC.md's Members rows as written, kept while the topic is closed
     # the valid question records of the current topic, open and closed, by q-id in their files' name order (C8.11)
@@ -563,9 +577,10 @@ class StewardReader:
         read kept through a read that does not parse (C8.5); its `text_ok` is False when the steward's own CLAUDE.md,
         read through its link, has no `Text version:` line of 1 or more, since that steward reads a text without S2 and
         S3, while its `text_version` stays as steward-state.json gives it; a CLAUDE.md that cannot be read leaves the
-        state to decide. DECISIONS.md is kept from topic to topic while q-ids start again at 1, so the lines stamped
-        before `topic_since` are another topic's and are left out, as the question records opened before it are
-        (`_records`)."""
+        state to decide. Its `text_line` is the number on that line, by which `read_s1` knows a text with S1: 0 for a
+        text that has none, and None for one that cannot be read. DECISIONS.md is kept from topic to topic while q-ids
+        start again at 1, so the lines stamped before `topic_since` are another topic's and are left out, as the
+        question records opened before it are (`_records`)."""
         status_mtime, status = self._read(path / "STATUS", parse_status, kept)
         _, topic = self._read(path / "TOPIC.md", parse_topic, kept)
         _, ledger = self._read(path / "LEDGER.md", parse_ledger, kept)
@@ -574,8 +589,8 @@ class StewardReader:
         _, version = self._read(path / "CLAUDE.md", _text_version, kept)
         if state is _UNREAD:
             state = _NO_STATE
-        if version is not _UNREAD and (version is None or version < 1):
-            state = replace(state, text_ok=False)
+        if version is not _UNREAD:  # a text that was read: its line's number, 0 for a text with none
+            state = replace(state, text_ok=(version or 0) >= 1, text_line=version or 0)
         if decisions is _UNREAD:
             decisions = ()
         elif state.topic_since is not None:

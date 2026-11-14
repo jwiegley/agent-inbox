@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+from agent_inbox import stewardlines
 from agent_inbox.audit import CALLING, approvals
 from agent_inbox.builds import last_refreshes
 from agent_inbox.clock import parse_ts, ts
@@ -932,8 +933,9 @@ def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict
     it and wait no more, with how many still wait (`_prose_waits`); `noise`, the Not a question reports made in it;
     `missed_menus`, the menus the scanner missed that began in it; `risk`, the items that began in it and ask something
     (all but notices), with each level's count, the protected share and the rules that fired, the most frequent first;
-    and `reconciliation`, each kept day's reconciliation from the local day the time began, oldest first. Counts and
-    times only: no item's text and no session's title."""
+    `reconciliation`, each kept day's reconciliation from the local day the time began, oldest first; and
+    `steward_lines`, the decision-89 signal's counts of the stewards' lines first read in it (`stewardlines.report`,
+    C8.11). Counts and times only: no item's text and no session's title."""
     start = now - days * DAY
     closed = db.execute("SELECT source, since, json_extract(data, '$.reason.at') AS left_at FROM items "
                         "WHERE stream IS NULL AND state IN (SELECT value FROM json_each(?)) "
@@ -964,4 +966,5 @@ def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict
                  "share_protected": percent(levels["protected"], asking),
                  "by_rule": dict(sorted(rules.items(), key=lambda item: (-item[1], item[0])))},
         "reconciliation": [json.loads(row["value"]) for row in kept],
+        "steward_lines": stewardlines.report(db, start),
     }

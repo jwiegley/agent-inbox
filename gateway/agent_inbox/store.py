@@ -22,10 +22,10 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
-# Version 7. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 8. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
@@ -46,7 +46,11 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # Version 7 adds the notifier's four tables (C7.5; the notifier plan's decisions 1 and 2): `ha_nonces`, the hash of each
 # nonce issued, with its two indexes, by tag and by item, for the voiding; `notifications`, what was sent under each
 # tag; `ha_queue`, the posts still owed to Home Assistant; and `ha_arrivals`, what the notifier keeps of each item it
-# has seen: the moment its debounce runs from, whether presence held it back, and how it last stood.
+# has seen: the moment its debounce runs from, whether presence held it back, and how it last stood. Version 8 adds
+# `steward_lines`, the decision-89 signal's (C8.11; `agent_inbox.stewardlines`): one row for each line of a steward's
+# question that counts, by the steward, the q-id and the SHA-256 of the line, with when the gateway first read it, the
+# dedupe keys of its pages as a JSON list of at most 8, and whether it was judged missed. It holds no text, and
+# nothing prunes it: the report's days go back as far as John asks.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -101,6 +105,8 @@ CREATE TABLE ha_queue (id INTEGER PRIMARY KEY AUTOINCREMENT, tag TEXT NOT NULL, 
   first_failed_at REAL);
 CREATE TABLE ha_arrivals (item_id TEXT PRIMARY KEY, seen_at REAL NOT NULL, state TEXT NOT NULL,
   held INTEGER NOT NULL, still_open INTEGER NOT NULL, closed_at REAL);
+CREATE TABLE steward_lines (steward TEXT NOT NULL, q TEXT NOT NULL, line_sha256 TEXT NOT NULL,
+  first_read REAL NOT NULL, keys TEXT NOT NULL, missed INTEGER NOT NULL, PRIMARY KEY (steward, q, line_sha256));
 """
 
 # What version 2 adds to a version 1 store: the rekey's two columns of `pair_codes`, as SCHEMA declares them. Task 10d
@@ -127,6 +133,8 @@ _ADDED_IN_6 = (("devices", "roster_guard", "TEXT"), ("pair_codes", "roster_guard
 _MADE_IN_7 = frozenset({"ha_nonces", "ha_nonces_tag", "ha_nonces_item", "notifications", "ha_queue", "ha_arrivals"})
 _ADDED_IN_7 = tuple(statement.strip() for statement in SCHEMA.split(";")
                     if statement.strip() and statement.split()[2] in _MADE_IN_7)
+# What version 8 adds to a version 7 store: the steward lines' table, as SCHEMA declares it (`_migrate_from_7`).
+_ADDED_IN_8 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE TABLE steward_lines" in statement)
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -222,9 +230,9 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     commits and checkpoints with F_FULLFSYNC. A new store
     takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
     version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
-    4 store to version 5 (`_migrate_from_4`), a version 5 store to version 6 (`_migrate_from_5`) and a version 6 store
-    to version 7 (`_migrate_from_6`), one step after another, in the transaction that reads its version; a store of any
-    other version is refused with a RuntimeError.
+    4 store to version 5 (`_migrate_from_4`), a version 5 store to version 6 (`_migrate_from_5`), a version 6 store
+    to version 7 (`_migrate_from_6`) and a version 7 store to version 8 (`_migrate_from_7`), one step after another, in
+    the transaction that reads its version; a store of any other version is refused with a RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
@@ -269,6 +277,8 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
                 _migrate_from_5(db)
             if meta_get(db, "schema_version") == "6":
                 _migrate_from_6(db)
+            if meta_get(db, "schema_version") == "7":
+                _migrate_from_7(db)
         if env is not None and kept is None:
             meta_set(db, "env", env)
     if env is not None and kept not in (None, env):
@@ -356,6 +366,16 @@ def _migrate_from_6(db: sqlite3.Connection) -> None:
     for statement in _ADDED_IN_7:
         db.execute(statement)
     meta_set(db, "schema_version", "7")
+
+
+def _migrate_from_7(db: sqlite3.Connection) -> None:
+    """Bring a version 7 store to version 8, inside the caller's transaction: make the steward lines' table of
+    `_ADDED_IN_8`, as SCHEMA declares it, then record version 8. The table begins empty: a line counts only from the
+    gateway's first read of it in a fresh record (C8.11), so that a store of version 7 has none to carry over. Its
+    other rows are kept as they were."""
+    for statement in _ADDED_IN_8:
+        db.execute(statement)
+    meta_set(db, "schema_version", "8")
 
 
 def _kind_in_version_2(item: dict) -> str | None:

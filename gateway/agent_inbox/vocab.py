@@ -4,7 +4,8 @@ Each table holds the contracts' lines as they print them, with one change: a pla
 `{HH:MM}` is `{hhmm}`, `{device name}` is `{device}`, `{q-id}` is `{q_id}`, `{iPhone or Watch}` is `{via}` and
 `{secret, host or user}` is `{what}`. `line` fills a template and `error_body` makes a refusal's body. C11.5's
 replacements and C11.11's notification lines are here too. The fleet's reasons and doing lines are C3.8's and C11.9's,
-and C11.10's lines are the app's.
+and C11.10's lines are the app's. `REPORT_LINES` holds the one line of `agent-inbox report`, read at hera's terminal,
+that the contracts pin (C8.11).
 """
 from agent_inbox.clock import local_hhmm, local_hhmmss, parse_ts, utc_hhmm
 
@@ -365,6 +366,13 @@ DOING: dict[str, str] = {
     "progress": " · {step}/{steps}",
     "elapsed": " · {elapsed}",
     "detail": "{detail}",
+}
+
+# C8.11, the lines of `agent-inbox report` at the terminal that the contracts pin, by the report's section:
+# `steward_lines`, the decision-89 signal's counts (`stewardlines.report`), which the report prints last.
+REPORT_LINES: dict[str, str] = {
+    "steward_lines": ("Steward lines: {lines} from {stewards} stewards · missed {missed} · paged twice {paged_twice} "
+                      "· undecided {undecided}"),
 }
 
 # C10.1: the fleet's three sources, the keys of the health snapshot's `sources` that the fleet adds. The failure line

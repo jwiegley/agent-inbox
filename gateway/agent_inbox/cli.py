@@ -36,7 +36,7 @@ from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import WrongEnvironment, open_ro, open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
-from agent_inbox.vocab import GatewayError, error_body, pair_confirm_prompt
+from agent_inbox.vocab import REPORT_LINES, GatewayError, error_body, pair_confirm_prompt
 
 Handler = Callable[[argparse.Namespace, Config | StatePaths], int]
 QRENCODE_TIMEOUT_S = 10
@@ -711,8 +711,9 @@ def _noise_reports(path: Path, since: float | None) -> list[dict]:
 def report(args: argparse.Namespace, cfg: Config) -> int:
     """The measurements of design §16.1 over the last --days days (`health.measurements`), read from the store in one
     read transaction on a connection that cannot write: the resolve times by source, the waits at idle prose questions,
-    the Not a question reports, the menus the scanner missed, the risk rules that fired with the protected share, and
-    each day's reconciliation. Counts and times only, so that no item's text and no session's title is printed. Print
+    the Not a question reports, the menus the scanner missed, the risk rules that fired with the protected share,
+    each day's reconciliation, and the decision-89 signal's count of the stewards' lines that were never paged, or
+    paged twice (C8.11). Counts and times only, so that no item's text and no session's title is printed. Print
     them as one line of JSON with --json, otherwise a few lines for each, and return 0; when the store cannot be read,
     say why on stderr and return 1."""
     try:
@@ -736,7 +737,8 @@ def _spread_line(spread: dict) -> str:
 
 
 def _show_report(got: dict, days: int) -> None:
-    """The report as lines, a section at a time, in the order of `measurements`."""
+    """The report as lines, a section at a time, in the order of `measurements`: the decision-89 signal's line last,
+    which is the vocabulary's (`REPORT_LINES`, C8.11)."""
     print(f"Resolve times of the items closed in the last {days} days, by source:")
     for source, spread in got["resolve_times"].items():
         print(f"{spread['count']:>7} {source}: {_spread_line(spread)}")
@@ -755,6 +757,7 @@ def _show_report(got: dict, days: int) -> None:
         print(f"  {day['date']}: Discord pages {day['discord_pages']} · in the app {day['app_items']} · "
               f"missing {day['missing']} · in the app only {day['app_only']} · "
               f"menus not read by the scanner {day['missed_menus']}")
+    print(REPORT_LINES["steward_lines"].format(**got["steward_lines"]))
 
 
 @command("dev-fleet up", "start the development gateway's fixture fleet on its own tmux server, through the approved "

@@ -51,7 +51,8 @@ def test_snapshot_shape(tmp_path):
 def test_report_command(tmp_path, capsys):
     ctx = make_ctx(tmp_path)
     assert main(["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "report", "--json"]) == 0
-    assert {"resolve_times", "prose_waits", "noise", "missed_menus", "risk", "reconciliation"} <= set(json.loads(capsys.readouterr().out))
+    # amended for phase 2D: the decision-89 signal's section, `steward_lines` (C8.11)
+    assert {"resolve_times", "prose_waits", "noise", "missed_menus", "risk", "reconciliation", "steward_lines"} <= set(json.loads(capsys.readouterr().out))
 
 
 # The brief's five tests end here. The ones below cover the rest of the notices, the checks, the snapshot, the
@@ -814,7 +815,9 @@ def test_the_report_prints_counts_and_times_and_never_a_title(tmp_path, capsys, 
         "      1 vocab:git push",
         "Reconciliation, by day:",
         ("  2026-11-07: Discord pages 142 · in the app 141 · missing 1 · in the app only 0 · "
-         "menus not read by the scanner 1")]
+         "menus not read by the scanner 1"),
+        # amended for phase 2D: the decision-89 signal's line, last (C8.11)
+        "Steward lines: 0 from 0 stewards · missed 0 · paged twice 0 · undecided 0"]
     assert main([*argv, "--json", "--days", "1"]) == 0
     out = capsys.readouterr().out
     assert "Secret" not in out and json.loads(out)["resolve_times"]["menu"]["count"] == 1

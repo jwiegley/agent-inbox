@@ -606,3 +606,16 @@ def test_notification_lines_are_c11_11_row_for_row():
 
 def test_the_breakers_causes():
     assert BREAKER_CAUSES == ("rate-minute", "rate-hour", "roster", "digest", "ha-refused")
+
+
+# Phase 2D: the one line of `agent-inbox report` that the vocabulary holds, the decision-89 signal's (C8.11).
+from agent_inbox.vocab import REPORT_LINES
+from tests.helpers import contract_section
+
+
+def test_the_reports_steward_line_is_c8_11s():
+    assert list(REPORT_LINES) == ["steward_lines"]
+    # the section's back-quoted texts, line by line: its fenced example would pair the quotes of the lines after it
+    said = [text for row in contract_section("8.11").split("\n") for text in quoted(row)]
+    assert said.count(REPORT_LINES["steward_lines"]) == 1
+    assert placeholders(REPORT_LINES["steward_lines"]) == {"lines", "stewards", "missed", "paged_twice", "undecided"}

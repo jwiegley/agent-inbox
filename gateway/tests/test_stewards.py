@@ -5,7 +5,7 @@ import pytest
 from agent_inbox.readers.stewards import (parse_status, parse_ledger, parse_decisions, parse_state, ready, parse_q_line,
                                           parse_default_by, parse_receipt, parse_topic, read_digest, stale,
                                           StewardReader, Decision, Digest, Ledger, Member, QuestionRow, StewardState,
-                                          StewardStatus, DIGEST_READ_MOST)
+                                          StewardStatus, DIGEST_READ_MOST, read_s1)
 from agent_inbox.readers import stewards as stewards_module
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -749,7 +749,8 @@ def test_a_text_without_its_version_line_is_not_ok_and_keeps_the_states_version(
     target.write_text("# Topic steward\n\nYou are the steward of one agent-mail topic.\n")
     (copy(tmp_path / "conductor", {STATE: '{"text_version": 3}'}) / "CLAUDE.md").symlink_to(target)
     state = StewardReader(tmp_path / "conductor").scan()["nix-steward"].state
-    assert state == StewardState(3, False, None, text_ok=False) and not ready(state)
+    # amended for phase 2D: the state also holds its text's line, 0 for a text that can be read and has none
+    assert state == StewardState(3, False, None, text_ok=False, text_line=0) and not ready(state)
     assert ready(StewardState(3, False)) and not ready(StewardState(3, False, text_ok=False))
 
 @pytest.mark.parametrize("make", [
@@ -760,6 +761,49 @@ def test_a_text_without_its_version_line_is_not_ok_and_keeps_the_states_version(
 def test_a_text_that_cannot_be_read_leaves_the_state_to_decide(tmp_path, make):
     make(copy(tmp_path / "conductor") / "CLAUDE.md", tmp_path)
     assert ready(StewardReader(tmp_path / "conductor").scan()["nix-steward"].state)
+
+
+# Phase 2D (C8.11, "The text version"): a steward has read S1 when its steward-state.json holds a `text_version` of 2
+# or more and its own CLAUDE.md a `Text version:` line of 2 or more, a text that cannot be read leaving the state to
+# decide, as for answers (C8.5).
+
+@pytest.mark.parametrize("text_version,text_line,read", [
+    (2, 2, True), (2, None, True), (2, 1, False), (1, 2, False), (None, 2, False), (3, 2, True)])
+def test_a_steward_has_read_s1_by_its_states_version_and_its_own_texts_line(text_version, text_line, read):
+    assert read_s1(StewardState(text_version, False, text_line=text_line)) is read
+
+@pytest.mark.parametrize("text,text_line,read", [
+    ("# Topic steward\nText version: 2\n", 2, True),
+    ("# Topic steward\nText version: 3\n", 3, True),
+    ("# Topic steward\nText version: 1\n", 1, False),
+    ("# Topic steward\nText version: 0\n", 0, False),
+    ("# Topic steward\n\nYou are the steward of one agent-mail topic.\n", 0, False),  # readable, and no line at all
+    (None, None, True),  # no CLAUDE.md to read: steward-state.json decides
+])
+def test_the_reader_gives_the_texts_own_line_and_none_for_a_text_it_cannot_read(tmp_path, text, text_line, read):
+    steward = copy(tmp_path, {STATE: '{"text_version": 2}'})
+    if text is not None:
+        (steward / "CLAUDE.md").write_text(text)
+    state = StewardReader(tmp_path).scan()["nix-steward"].state
+    assert (state.text_version, state.text_line, read_s1(state)) == (2, text_line, read)
+
+@pytest.mark.parametrize("make", [
+    lambda link, tmp: link.symlink_to(tmp / "gone/CLAUDE.md"),
+    lambda link, tmp: link.mkdir(),
+    lambda link, tmp: link.write_bytes(b"# Topic steward\n\xff\n"),
+], ids=["dangling-link", "a-directory", "not-utf-8"])
+def test_a_text_that_cannot_be_read_has_no_line_and_leaves_s1_to_the_state(tmp_path, make):
+    make(copy(tmp_path / "conductor", {STATE: '{"text_version": 2}'}) / "CLAUDE.md", tmp_path)
+    state = StewardReader(tmp_path / "conductor").scan()["nix-steward"].state
+    assert state.text_line is None and read_s1(state)
+
+def test_the_texts_line_follows_the_text_while_the_state_stands(tmp_path):
+    steward = copy(tmp_path, {STATE: '{"text_version": 2}'})
+    (steward / "CLAUDE.md").write_text("# Topic steward\nText version: 1\n")
+    reader = StewardReader(tmp_path)
+    assert not read_s1(reader.scan()["nix-steward"].state)
+    (steward / "CLAUDE.md").write_text("# Topic steward\nText version: 2\n\nS1 and S4.\n")
+    assert read_s1(reader.scan()["nix-steward"].state)
 
 def test_only_steward_directories_are_read(tmp_path):
     copy(tmp_path)

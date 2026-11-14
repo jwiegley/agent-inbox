@@ -42,6 +42,9 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   (`executors.discussion.settle_left`), so that none waits for the next start.
 - The gateway's health checks (`health.Health.evaluate`, §8.1, §12.10), when the context has them, run last, over the
   tick's snapshot, so that the reconciliation finds the items that the tick registered.
+- The decision-89 signal (`stewardlines.observe`, C8.11) reads each tick's snapshot once the pages are registered: the
+  stewards' lines and the pass's pages of them, counted in the store for `agent-inbox report` and nowhere else. It
+  makes no item, and what it passed over is kept in memory, by ids and hashes alone.
 Registration notes for withdrawal what only it sees: each card registered as an item of its own, each chat that took
 an agent's new message, and a steward's q-id asked again in a new topic, whose old question it closes first. The notes
 are kept until withdrawal's rule 5 has used them, so a tick that fails before then leaves them to the next.
@@ -65,7 +68,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from agent_inbox import copycaps
+from agent_inbox import copycaps, stewardlines
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import (REPLY_KEY, conductor_name_of, empty, following, made_chat, match_replies,
@@ -214,6 +217,9 @@ class Engine(Withdrawal):
         # question, from which its missed menu counts (§4.3 row 19).
         self._asked_until: dict[str, float] = {}
         self._unknown_stewards: set[str] = set()  # those whose Q line was paged with no files read, logged once each
+        # The decision-89 signal's lines met with no row made, each as (steward, q-id, the line's SHA-256): no text,
+        # and a restart forgets them (`stewardlines.observe`, C8.11).
+        self._lines_passed: set[tuple[str, str, str]] = set()
         # The first start: when its first tick was, the stores it has read since, what it last read of the router's
         # rows, and when it last said that it waits.
         self._first_tick_at: float | None = None
@@ -263,7 +269,8 @@ class Engine(Withdrawal):
         """One pass: the router copy's check of the stores, and its capabilities read again while their last read
         failed (`_read_capabilities`); then one snapshot, the stored chats made to follow its
         catalog (`_follow_chats`), and the snapshot registered source by source, the pages of a pass whenever
-        `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`); while the
+        `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`), and after
+        them the decision-89 signal's reading of the stewards' lines (`_observe_steward_lines`); while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
         (`_settle_steward_answers`); then John's discussion messages left `sending` (`_settle_messages`); then the
@@ -288,6 +295,7 @@ class Engine(Withdrawal):
         if ((snap.state_changed or self._pages_wait) and snap.state is not None
                 and snap.state.pass_result is not None):
             self._register_pages(snap)
+        self._observe_steward_lines(snap)
         if snap.discussions is not None:
             await self._register_chats(snap)
         await self._register_missed_menus(snap)
@@ -831,6 +839,15 @@ class Engine(Withdrawal):
                 meta_set(self.ctx.db, CLEAN_PASSES, json.dumps(_noted_clean(clean, p), separators=(",", ":")))
         except sqlite3.Error as error:
             log_event("shape.failed", item=CLEAN_PASSES, error=type(error).__name__.lower())
+
+    def _observe_steward_lines(self, snap: Snapshot) -> None:
+        """The decision-89 signal's reading of the tick's snapshot (`stewardlines.observe`, C8.11), once a tick, after
+        the pages are registered, over `_lines_passed`, the lines it met and made no row for. It has no log line of
+        its own: a failure is logged as `shape.failed`, as a shaping's is, and the tick goes on."""
+        try:
+            stewardlines.observe(self.ctx.db, snap, self._lines_passed)
+        except Exception as error:
+            log_event("shape.failed", item="steward_lines", error=type(error).__name__.lower())
 
     def _fold_prose(self, page: Page, session_id: str, session: Session | None, stored: dict | None,
                     snap: Snapshot, *, folded: bool, anew: bool = False, clean: dict[str, float]) -> None:

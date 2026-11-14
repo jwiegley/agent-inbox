@@ -31,7 +31,8 @@ def test_open_store_modes_and_wal(tmp_path):
         # Tasks 36 and 37 (in 40c): the schema is version 5; amended for work/mac: version 6.
         # amended for work/mac: version 6 adds roster_guard
         # amended for phase 2C: version 7 adds the notifier's tables
-        assert meta_get(db, "schema_version") == "7" and head_seq(db) == 0
+        # amended for phase 2D: version 8 adds steward_lines
+        assert meta_get(db, "schema_version") == "8" and head_seq(db) == 0
 
 def test_put_item_revs_and_events(store):
     a = put_item(store, d1(), T0, KEY)
@@ -105,8 +106,9 @@ def test_reopening_keeps_the_rows_and_another_schema_version_is_refused(tmp_path
     with closing(open_store(path)) as db:
         # amended for work/mac: version 6 adds roster_guard, and the version after it is refused
         # amended for phase 2C: version 7 adds the notifier's tables
-        assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "7"
-        meta_set(db, "schema_version", "8")
+        # amended for phase 2D: version 8 adds steward_lines, and the version after it is refused
+        assert get_item(db, a["id"]) == a and head_seq(db) == 1 and meta_get(db, "schema_version") == "8"
+        meta_set(db, "schema_version", "9")
     with pytest.raises(RuntimeError):  # the store closes the connection it refuses
         open_store(path)
 
@@ -179,7 +181,8 @@ def test_a_version_1_store_opens_as_version_2_with_the_rekey_columns_and_its_row
         made_at_2 = (meta_get(new, "schema_version"), columns(new))
     # amended for work/mac: version 6 adds roster_guard
     # amended for phase 2C: version 7 adds the notifier's tables
-    assert made_at_2[0] == "7"
+    # amended for phase 2D: version 8 adds steward_lines
+    assert made_at_2[0] == "8"
     with closing(open_store(path)) as db:
         # the same columns, in the same order, as a store made at this version, and the rows it had
         assert (meta_get(db, "schema_version"), columns(db)) == made_at_2
@@ -430,8 +433,9 @@ def test_a_version_2_store_opens_as_version_3_with_the_holds_indexes_and_its_row
     # way of versions 3 and 4; amended for work/mac: at version 6, by way of 5
     # amended for work/mac: version 6 adds roster_guard
     # amended for phase 2C: version 7 adds the notifier's tables
-    assert made[0] == "7" and [name for name, _ in made[2]] == ["holds_held_due", "holds_target"]
-    for _ in range(2):  # and opened again, at version 7 now (amended for phase 2C), it is left as it is
+    # amended for phase 2D: version 8 adds steward_lines
+    assert made[0] == "8" and [name for name, _ in made[2]] == ["holds_held_due", "holds_target"]
+    for _ in range(2):  # and opened again, at version 8 now (amended for phase 2D), it is left as it is
         with closing(open_store(path)) as db:
             assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
             assert [tuple(row) for row in db.execute("SELECT hold_id, state, due_at FROM holds")] == [
@@ -497,11 +501,12 @@ def test_a_version_2_store_gives_each_item_the_native_kind_of_version_3_and_chan
         events = events_after(db, 0, 100)
         kept = [tuple(row) for row in db.execute(ITEM_COLUMNS)]
     assert not any("kind" in item["native"] for item in before) and len(events) == len(items)
-    for _ in range(2):  # and opened again, at version 7 now (amended for phase 2C), left as it is
+    for _ in range(2):  # and opened again, at version 8 now (amended for phase 2D), left as it is
         with closing(open_store(path)) as db:
             # amended for work/mac: version 6 adds roster_guard
             # amended for phase 2C: version 7 adds the notifier's tables
-            assert meta_get(db, "schema_version") == "7"
+            # amended for phase 2D: version 8 adds steward_lines
+            assert meta_get(db, "schema_version") == "8"
             assert [get_item(db, item["id"]) for item in items] == [
                 {**item, "native": {**item["native"], "kind": kind}} for item, kind in zip(before, kinds)]
             assert events_after(db, 0, 100) == events and head_seq(db) == len(items)  # the log as it was written
@@ -524,7 +529,8 @@ def test_a_new_store_is_version_4_and_its_holds_and_sends_carry_the_new_columns_
     # follows version 4's in the sends; amended for work/mac: version 6, whose own column follows in the devices.
     # amended for work/mac: version 6 adds roster_guard
     # amended for phase 2C: version 7 adds the notifier's tables
-    assert meta_get(store, "schema_version") == "7"
+    # amended for phase 2D: version 8 adds steward_lines
+    assert meta_get(store, "schema_version") == "8"
     for table, added in ADDED_IN_4.items():
         names = [row[1] for row in store.execute(f"PRAGMA table_info({table})")]
         names = names[:-1] if table == "conductor_sends" else names
@@ -545,8 +551,9 @@ def test_a_version_3_store_opens_as_version_4_with_the_new_columns_and_its_rows(
         made = (meta_get(new, "schema_version"), columns(new), indexes(new))
     # amended for work/mac: version 6 adds roster_guard
     # amended for phase 2C: version 7 adds the notifier's tables
-    assert made[0] == "7"  # amended for the rulings on Tasks 36 and 37 (in 40c): by way of version 4
-    for _ in range(2):  # and opened again, at version 7 now (amended for phase 2C), it is left as it is
+    # amended for phase 2D: version 8 adds steward_lines
+    assert made[0] == "8"  # amended for the rulings on Tasks 36 and 37 (in 40c): by way of version 4
+    for _ in range(2):  # and opened again, at version 8 now (amended for phase 2D), it is left as it is
         with closing(open_store(path)) as db:
             assert (meta_get(db, "schema_version"), columns(db), indexes(db)) == made
             assert [tuple(row) for row in db.execute("SELECT hold_id, state, note, prior_state FROM holds")] == [
@@ -784,7 +791,8 @@ def test_a_new_store_is_version_5_with_the_judged_build_the_sends_stamp_and_the_
     # amended for work/mac: the name keeps version 5's introduction, and the assertions follow the current version, 6,
     # which adds roster_guard
     # amended for phase 2C: version 7 adds the notifier's tables
-    assert meta_get(store, "schema_version") == "7"
+    # amended for phase 2D: version 8 adds steward_lines
+    assert meta_get(store, "schema_version") == "8"
     # amended for work/mac: version 6 adds roster_guard, last in the devices
     assert [row[1] for row in store.execute("PRAGMA table_info(devices)")][-3:] == ["build", "judged_build",
                                                                                    "roster_guard"]
@@ -819,7 +827,7 @@ def test_a_version_4_store_opens_as_version_5_with_the_index_and_each_sends_own_
         assert (stamps["sent"], stamps["held"]) == (T0 + 9, T0)  # its own sent_at, else its hold's
         assert before <= stamps["gone"] <= after and before <= stamps["none"] <= after  # else the migration's time
         assert db.execute("SELECT judged_build FROM devices").fetchone()[0] is None  # judged at its next sync
-    with closing(open_store(path)) as db:  # opened again, at version 7 now (amended for phase 2C), it is left as it is
+    with closing(open_store(path)) as db:  # opened again, at version 8 now (amended for phase 2D), it is left as it is
         assert (meta_get(db, "schema_version"), columns(db), audit_indexes(db)) == made
         assert dict(db.execute("SELECT send_id, created_at FROM conductor_sends").fetchall()) == stamps
 
@@ -827,6 +835,7 @@ def test_a_version_4_store_opens_as_version_5_with_the_index_and_each_sends_own_
 # work/mac (C6.2, C6.5): version 6 gives each device, and each rekey waiting in its code's row, its roster_guard, last
 # in their tables; a device stored before it reads as biometry.
 # amended for phase 2C: version 7 adds the notifier's tables
+# amended for phase 2D: version 8 adds steward_lines; the name keeps the version it was written at, and the assertions follow the current one
 def test_a_version_5_store_opens_at_version_7_and_its_devices_read_as_biometry(tmp_path):
     path = tmp_path / "inbox.sqlite3"
     with closing(open_store(path)) as db, db:
@@ -839,12 +848,14 @@ def test_a_version_5_store_opens_at_version_7_and_its_devices_read_as_biometry(t
         db.execute("ALTER TABLE devices DROP COLUMN roster_guard")
         db.execute("ALTER TABLE pair_codes DROP COLUMN roster_guard")
         # amended for phase 2C: version 7 adds the notifier's tables, which a version 5 store has none of
-        for table in ("ha_nonces", "notifications", "ha_queue", "ha_arrivals"):
+        # amended for phase 2D: version 8 adds steward_lines, which it has not either
+        for table in ("ha_nonces", "notifications", "ha_queue", "ha_arrivals", "steward_lines"):
             db.execute(f"DROP TABLE {table}")
         meta_set(db, "schema_version", "5")
     with closing(open_store(path)) as db:
         # amended for phase 2C: version 7 adds the notifier's tables
-        assert meta_get(db, "schema_version") == "7"
+        # amended for phase 2D: version 8 adds steward_lines
+        assert meta_get(db, "schema_version") == "8"
         assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(devices)")}
         assert "roster_guard" in {r["name"] for r in db.execute("PRAGMA table_info(pair_codes)")}
         assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
@@ -854,9 +865,10 @@ def test_a_version_5_store_opens_at_version_7_and_its_devices_read_as_biometry(t
         assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
         confirmed = json.loads(db.execute("SELECT body FROM audit WHERE op = 'pair-confirm'").fetchone()[0])
         assert confirmed["roster_guard"] == "biometry"
-    with closing(open_store(path)) as db:  # opened again, at version 7 now (amended for phase 2C), it is left as it is
+    with closing(open_store(path)) as db:  # opened again, at version 8 now (amended for phase 2D), it is left as it is
         # amended for phase 2C: version 7 adds the notifier's tables
-        assert meta_get(db, "schema_version") == "7" and columns(db) == made
+        # amended for phase 2D: version 8 adds steward_lines
+        assert meta_get(db, "schema_version") == "8" and columns(db) == made
         assert [d["roster_guard"] for d in roster(db)] == ["biometry"]
 
 
@@ -957,6 +969,7 @@ def every_index(db):
 # The plan's test, amended in the build: each connection is closed, since one left open fails whichever test runs when
 # the garbage collector meets it, under `-W error`; and the store is compared whole with one made at version 7, and
 # opened a second time, as the migrations' tests above do.
+# amended for phase 2D: version 8 adds steward_lines, which a version 6 store has not either: it opens at version 8, by way of 7
 def test_a_version_6_store_gains_the_notifiers_four_tables(tmp_path):
     path = tmp_path / "inbox.sqlite3"
     with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
@@ -965,12 +978,12 @@ def test_a_version_6_store_gains_the_notifiers_four_tables(tmp_path):
         with txn(db):
             item = put_item(db, {**blank_item("qna:2b3b5c56de32", "poll", "menu"), "since": ts(1.0)}, 1.0,
                             bytes(range(32)))
-            for table in ("ha_nonces", "notifications", "ha_queue", "ha_arrivals"):
+            for table in ("ha_nonces", "notifications", "ha_queue", "ha_arrivals", "steward_lines"):
                 db.execute(f"DROP TABLE {table}")
             meta_set(db, "schema_version", "6")
-    for _ in range(2):  # and opened again, at version 7 now, it is left as it is
+    for _ in range(2):  # and opened again, at version 8 now (amended for phase 2D), it is left as it is
         with closing(open_store(path)) as db:
-            assert meta_get(db, "schema_version") == "7" == SCHEMA_VERSION
+            assert meta_get(db, "schema_version") == "8" == SCHEMA_VERSION
             tables = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             assert {"ha_nonces", "notifications", "ha_queue", "ha_arrivals"} <= tables
             names = {row["name"] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
@@ -1083,3 +1096,40 @@ def test_prune_drops_the_notifiers_rows_of_an_item_the_store_no_longer_holds(sto
     assert [r["tag"] for r in store.execute("SELECT tag FROM notifications ORDER BY tag")] == sorted(
         [kept["tag"], "52594a91128aeb51"])                                              # item_id NULL stays
     assert [r["item_id"] for r in store.execute("SELECT item_id FROM ha_arrivals")] == [kept["id"]]
+
+
+# Phase 2D, the decision-89 signal's store (C8.11; the plan's Task 5): version 8 adds `steward_lines`, one row for each
+# line that counts, by its steward, its q-id and the SHA-256 of the line, with no column that could hold the line.
+def test_a_version_7_store_gains_the_steward_lines_table_empty(tmp_path):
+    path = tmp_path / "inbox.sqlite3"
+    with closing(open_store(tmp_path / "new" / "inbox.sqlite3")) as new:
+        made = (columns(new), every_index(new))
+    with closing(open_store(path)) as db:
+        with txn(db):
+            item = put_item(db, {**blank_item("qna:2b3b5c56de32", "poll", "menu"), "since": ts(1.0)}, 1.0,
+                            bytes(range(32)))
+            db.execute("DROP TABLE steward_lines")
+            meta_set(db, "schema_version", "7")
+    for _ in range(2):  # and opened again, at version 8 now, it is left as it is
+        with closing(open_store(path)) as db:
+            assert meta_get(db, "schema_version") == "8" == SCHEMA_VERSION
+            # each column as SQLite reports it: its name, its type, NOT NULL, and its place in the primary key
+            assert [(row["name"], row["type"], row["notnull"], row["pk"])
+                    for row in db.execute("PRAGMA table_info(steward_lines)")] == [
+                ("steward", "TEXT", 1, 1), ("q", "TEXT", 1, 2), ("line_sha256", "TEXT", 1, 3),
+                ("first_read", "REAL", 1, 0), ("keys", "TEXT", 1, 0), ("missed", "INTEGER", 1, 0)]
+            assert db.execute("SELECT COUNT(*) FROM steward_lines").fetchone()[0] == 0
+            kept = get_item(db, "qna:2b3b5c56de32")
+            assert (kept["seq"], kept["rev"], kept["tag"]) == (item["seq"], item["rev"], item["tag"])
+            # every table's columns and every index as a store made at this version has them
+            assert (columns(db), every_index(db)) == made
+
+
+def test_a_line_has_one_row_by_its_steward_its_question_and_its_hash(store):
+    row = ("nix-steward", "nix-4", "a" * 64, 1.0, "[]", 0)
+    with txn(store):
+        store.execute("INSERT INTO steward_lines VALUES (?, ?, ?, ?, ?, ?)", row)
+        store.execute("INSERT INTO steward_lines VALUES (?, ?, ?, ?, ?, ?)", (*row[:2], "b" * 64, *row[3:]))
+    with pytest.raises(sqlite3.IntegrityError), txn(store):
+        store.execute("INSERT INTO steward_lines VALUES (?, ?, ?, ?, ?, ?)", row)
+    assert store.execute("SELECT COUNT(*) FROM steward_lines").fetchone()[0] == 2

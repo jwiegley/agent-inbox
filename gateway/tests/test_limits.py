@@ -584,8 +584,9 @@ RECORD_FAILURES = {  # how the record fails, with the store open beside the comm
     "commit": (lambda store, monkeypatch: fail_at_commit(store), "FOREIGN KEY constraint failed"),
     # amended for work/mac: version 6 adds roster_guard
     # amended for phase 2C: version 7 adds the notifier's tables
+    # amended for phase 2D: version 8 adds steward_lines
     "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),
-                "the store has schema version 0; this gateway reads version 7"),
+                "the store has schema version 0; this gateway reads version 8"),
 }
 
 
