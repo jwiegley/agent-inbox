@@ -310,23 +310,25 @@ extension FleetDetailContractTests {
 
     /// M1 and M18 of the whole-branch review, by F3's rule: a detail is kept after its view has gone, and while its reads
     /// are refused. Its last response is grey once the detail's own `at` is more than 90 s behind the held snapshot's,
-    /// and not before; the read that is served brings it back as fresh.
+    /// and not before; the read that is served brings it back as fresh. The fake's fleet follows its clock here (M5,
+    /// M23), so each read of the snapshot brings one stamped then.
     @Test func aLastResponseHeldNinetySecondsBehindTheSnapshotIsGrey() async {
         let (fake, m, clock) = setup()
+        fake.fleetFollowsClock()
         await m.show(.session(FleetIDs.ares)); m.hide(.session(FleetIDs.ares))
         let held = m.sessionDetails[FleetIDs.ares]
         #expect(held?.at == WireTime(date: clock.now) && !m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
         await m.show(.fleet)
-        clock.advance(90); fake.setFleet(fleetJSON(movedBy: 90)); await m.refresh()
+        clock.advance(90); await m.refresh()
         #expect(m.sessionDetails[FleetIDs.ares] == held && !m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
-        clock.advance(1); fake.setFleet(fleetJSON(movedBy: 91)); await m.refresh()
+        clock.advance(1); await m.refresh()
         #expect(m.clock(now: clock.now)?.old == false && m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
         // Its view opens again and hera refuses the read: what is held stays, and stays grey.
         fake.script("GET", aresPath, status: 429, json: refusal("rate_limited", "Too many requests: wait 40 s.", retry: 40))
         await m.show(.session(FleetIDs.ares))
         #expect(count(fake, aresPath) == 2 && m.sessionDetails[FleetIDs.ares] == held && m.detailLines.isEmpty)
         #expect(m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
-        clock.advance(40); fake.setFleet(fleetJSON(movedBy: 131)); await m.tick(now: clock.now)
+        clock.advance(40); await m.tick(now: clock.now)
         #expect(count(fake, aresPath) == 3 && !m.lastResponseIsGrey(FleetIDs.ares, now: clock.now))
     }
 

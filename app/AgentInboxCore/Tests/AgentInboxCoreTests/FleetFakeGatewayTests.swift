@@ -125,6 +125,77 @@ import AgentInboxFixtures
         #expect(lines[1] == SessionRead(id: working, said: nil, saidAt: nil, doing: "agent: review the migration", asOf: nil))
     }
 
+    /// M5 and M23 of the whole-branch review, ruled: by default the snapshot is the fixture's, its `at` and every
+    /// `as_of` as written, whatever the clock, and the pinned tests read those literal times. A test that asks for it
+    /// (`fleetFollowsClock()`) is served `at` as the fake's clock, with each source's `as_of`, each reachable host's and
+    /// its sessions' moved on by the same offset, so that nothing the gateway keeps reading is older than it was; an
+    /// unreachable host's listing, and every other time, stays.
+    @Test func aFleetThatFollowsTheClockMovesItsAtAndWhatHeraKeepsReading() async throws {
+        let (fake, c, clock) = setup()
+        func t(_ hms: String) -> WireTime? { WireTime(string: "2026-11-07T\(hms).000Z") }
+        let full = fullFleet()
+        clock.advance(120)
+        #expect(try await c.call(.fleet()) == full)
+        fake.fleetFollowsClock()
+        let moved = try await c.call(.fleet())
+        #expect(moved.at == WireTime(date: clock.now) && moved.at == t("22:22:05") && moved.fleetRev == 12)
+        #expect(moved.sources?.conductors?.asOf == t("22:21:50") && moved.sources?.stewards?.asOf == t("22:22:01"))
+        #expect(moved.sources?.channels?.asOf == t("22:21:31") && moved.sources?.mailDoctor?.asOf == t("22:19:00"))
+        #expect(moved.hosts?.map(\.asOf) == [t("22:22:01"), t("22:21:12"), t("20:13:02")])
+        #expect(moved.sessions?.map(\.asOf) == [t("22:22:01"), t("22:22:01"), t("22:22:01"), t("22:22:01"), t("22:21:12"), t("20:13:02")])
+        // Nothing else moves: the same fleet once the moved stamps are put back.
+        var back = moved
+        back.at = full.at; back.sources = full.sources
+        for index in 0..<3 { back.hosts?[index].asOf = full.hosts?[index].asOf }
+        for index in 0..<6 { back.sessions?[index].asOf = full.sessions?[index].asOf }
+        #expect(back == full)
+        // The detail's row is the snapshot's own, and the three stamps of one moment agree.
+        let detail = try await c.call(.session(id: FleetIDs.ares))
+        #expect(detail.session == moved.sessions?[0] && detail.at == moved.at && detail.asOf == moved.at)
+        // A clock set back moves them back, and a snapshot a test sets is moved from its own `at`.
+        clock.advance(-180)
+        #expect(try await c.call(.fleet()).hosts?[0].asOf == t("22:19:01"))
+        fake.setFleet(fleetJSON(movedBy: 3600)); clock.advance(3600 + 60 + 10)
+        let later = try await c.call(.fleet())
+        #expect(later.at == t("23:20:15") && later.hosts?.map(\.asOf) == [t("23:20:11"), t("23:19:22"), t("20:13:02")])
+        fake.fleetFollowsClock(false)
+        #expect(try await c.call(.fleet()).at == t("23:20:05"))
+    }
+
+    /// M21 and M24 of the whole-branch review: the fake has one catalog. A session a test drops (`catalogDrops`) leaves
+    /// the served snapshot, its host's count and the on-screen read, and its detail is 404 `session_not_listed`, as its
+    /// chat is 422 `chat_unavailable`; a Conductor whose session it was names no session and no chat, and does not run.
+    /// A session a test lists again (`catalogLists`) is back with the row the test gave it, its Positron mark included.
+    @Test func aSessionTheCatalogDropsLeavesTheFleetAndItsReads() async throws {
+        let (fake, c, _) = setup()
+        fake.catalogDrops(session: FleetIDs.andoria)
+        var fleet = try await c.call(.fleet())
+        #expect(fleet.sessions?.map(\.id) == [FleetIDs.ares, FleetIDs.positron, FleetIDs.director, FleetIDs.steward, FleetIDs.clio])
+        #expect(fleet.hosts?.map(\.listed) == [4, 0, 1] && fleet.conductors == fullFleet().conductors)
+        #expect(try await c.call(.sessions(ids: [FleetIDs.andoria, FleetIDs.ares])).sessions.map(\.id) == [FleetIDs.ares])
+        let gone = await refusal { try await c.call(.session(id: FleetIDs.andoria)) }
+        #expect(gone?.0 == 404 && gone?.1 == "session_not_listed" && gone?.2 == "Session not listed.")
+        #expect(await refusal { try await c.call(.openChat(session: FleetIDs.andoria)) }?.1 == "chat_unavailable")
+        // The steward's own session goes: its Conductor stays, with no session.
+        fake.catalogDrops(session: FleetIDs.steward)
+        fleet = try await c.call(.fleet())
+        let steward = fleet.conductors[1]
+        #expect(steward.name == "nix-steward" && steward.sessionId == nil && steward.chatId == nil && !steward.running)
+        #expect(steward.title == "nix-steward" && steward.steward == fullFleet().conductors[1].steward && fleet.conductors[0] == fullFleet().conductors[0])
+        #expect(fleet.sessions?.contains { $0.id == FleetIDs.steward } == false && fleet.hosts?.map(\.listed) == [3, 0, 1])
+        #expect(try await c.call(.steward(name: "nix-steward")).conductor == steward)
+        #expect(await refusal { try await c.call(.session(id: FleetIDs.steward)) }?.1 == "session_not_listed")
+        // Listed again, each with the row its listing gives.
+        fake.catalogLists(session: FleetIDs.andoria, title: "ledger-two", tool: "codex", host: "andoria-08", positron: true)
+        fake.catalogLists(session: FleetIDs.steward, title: "conductor-nix-steward")
+        fleet = try await c.call(.fleet())
+        let row = try #require(fleet.sessions?.first { $0.id == FleetIDs.andoria })
+        #expect(row.title == "ledger-two" && row.tool == "codex" && row.host == "andoria-08" && row.positron && row.status == .working)
+        #expect(fleet.hosts?.map(\.listed) == [4, 1, 1] && fleet.conductors == fullFleet().conductors)
+        #expect(try await c.call(.session(id: FleetIDs.andoria)).session == row)
+        #expect(try await c.call(.sessions(ids: [FleetIDs.andoria])).sessions.map(\.id) == [FleetIDs.andoria])
+    }
+
     @Test func aStewardsDetailServesItsDigestOnlyOnRequest() async throws {
         let (fake, c, _) = setup()
         let detail = try await c.call(.steward(name: "nix-steward"))

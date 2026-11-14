@@ -45,8 +45,8 @@ func fleetModel(_ t: any HTTPTransport, _ clock: TestClock, mayRead: @escaping @
 
 /// C3.7's example snapshot as it travels, served `seconds` later: its `at`, hera's and andoria-08's listings and their
 /// sessions' `as_of`, and the stewards' source, each moved on by that much, so that nothing of it is older than it was.
-/// The fake serves the fixture's own `at` whatever its clock, so a test that needs the snapshot's `at` to move sets this
-/// with `setFleet`.
+/// The fake serves the fixture's own `at` whatever its clock unless a test asks it to follow the clock
+/// (`FakeGateway.fleetFollowsClock`); a test that needs one snapshot of another moment sets this with `setFleet`.
 func fleetJSON(movedBy seconds: Int) -> String {
     var json = String(decoding: Fixtures.data("fleet-full"), as: UTF8.self)
     for stamp in ["2026-11-07T22:20:05.000Z", "2026-11-07T22:20:01.000Z", "2026-11-07T22:19:12.000Z"] {

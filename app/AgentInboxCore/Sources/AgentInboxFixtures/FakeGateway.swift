@@ -87,7 +87,9 @@ import Foundation
 ///   `not_a_steward`.
 /// - `GET /v1/fleet`: the snapshot served (C3.7), which starts as the file the manifest's optional `fleet` names, and as
 ///   `fleet-slice1.json` for a manifest without one, so that every such manifest stands for a gateway before the dashboard:
-///   `{fleet_rev, at, conductors}` alone. `setFleet` replaces it, and `emitFleetFrame` sends its `fleet` frame.
+///   `{fleet_rev, at, conductors}` alone. `setFleet` replaces it, and `emitFleetFrame` sends its `fleet` frame. It is
+///   served as the catalog has it now (`served`): less the sessions a test dropped, with the rows a test listed, and,
+///   once a test asks (`fleetFollowsClock`), with its `at` and what hera keeps reading moved to the clock.
 /// - `GET /v1/sessions?ids=`, `/v1/sessions/{id}` and `/v1/stewards/{name}`, the fleet's three reads (C3.7), while the
 ///   snapshot served has `sessions`; without them each is 404 `not_found`, as an older gateway answers a path that is no
 ///   route of its. The on-screen read: the asked sessions the fleet lists, in the request's order, each once, with `said`,
@@ -150,6 +152,15 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
         lock.withLock { gateway.fleet = parse(Data(json.utf8)) }
     }
 
+    /// Whether the snapshot `GET /v1/fleet` serves follows the fake's clock, which it does not until a test asks: its
+    /// `at` is then the clock's, and each source's `as_of`, each `reachable` host's and that host's sessions' are moved
+    /// on by the time from the snapshot's own `at` to the clock, so that what hera keeps reading is no older than the
+    /// fixture wrote it. An unreachable host's listing and its sessions' stay, as does every other time. Without it the
+    /// snapshot's times stand as written however far the clock moves, which the tests that pin them rely on.
+    public func fleetFollowsClock(_ follows: Bool = true) {
+        lock.withLock { gateway.fleetFollowsClock = follows }
+    }
+
     /// Sends the `fleet` frame (C2.4) to every open stream: `event: fleet` with `{"fleet_rev", "at"}`, the served
     /// snapshot's revision and the clock, its keys sorted as the fake writes every event's data, and no `id:`. It is no
     /// event of the log, so no sync serves it.
@@ -195,7 +206,9 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
 
     /// The catalog, which the fake's stands for, no longer lists `session`, whatever items name it: its chat is no longer
     /// opened, a held Chat on a card of it is 422 `chat_unavailable`, and Send again of one of its messages 422
-    /// `resend_needs_pane` (C3.3, C3.4).
+    /// `resend_needs_pane` (C3.3, C3.4). The fleet is of the same catalog (C3.7): the session leaves the served
+    /// snapshot, its host's `listed` and the on-screen read, its detail is 404 `session_not_listed`, and a Conductor
+    /// whose session it was is served with no `session_id` and no `chat_id`, not `running`, under its own name.
     public func catalogDrops(session: String) {
         lock.withLock { _ = gateway.unlisted.insert(session) }
     }
@@ -204,7 +217,8 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
     /// of the session follows it at once, as hera's does at its engine's next tick, in an `item` event when anything of it
     /// moved: a chat made with the route `pane` takes the direct route, the row's asker, `escapes.chat` enabled and no
     /// needs-pane mark; and its `positron` is the row's, in either direction, the chat withheld while it is Positron's
-    /// (C1.6).
+    /// (C1.6). Where the served fleet lists the session, its row there takes this title, tool, host and Positron mark
+    /// too, and a session that was dropped is back in it.
     public func catalogLists(
         session: String, title: String, tool: String = "claude", host: String = "hera", positron: Bool = false
     ) {
@@ -510,6 +524,9 @@ private struct Gateway {
     var rows: [String: RouterRow] = [:]
     /// The sessions the catalog no longer lists, whatever names them (`FakeGateway.catalogDrops(session:)`).
     var unlisted: Set<String> = []
+    /// Whether the served snapshot's `at` and the times of what hera keeps reading follow the clock
+    /// (`FakeGateway.fleetFollowsClock`).
+    var fleetFollowsClock = false
     /// When the said read last read each session whose `fleet-reads.json` entry writes no `as_of` of its own, by session
     /// id (`sessionRead`): the clock at the last on-screen read or detail that named it while its host was reachable.
     var saidReadAt: [String: WireTime] = [:]
@@ -693,7 +710,7 @@ private struct Gateway {
                 if let ids = path("v1/stewards/*") { return try stewardDetail(ids[0], query: request.query) }
             }
             if let ids = path("v1/sessions/*/pane") { return pane(session: ids[0]) }
-            if path("v1/fleet") != nil { return reply(200, fleet) }
+            if path("v1/fleet") != nil { return reply(200, served) }
             if path("v1/router") != nil { return reply(200, reviews["router"] ?? .null) }
             if path("v1/builds") != nil { return reply(200, reviews["builds"] ?? .null) }
         case "POST":
@@ -1092,9 +1109,66 @@ private struct Gateway {
 
     // MARK: The fleet's reads
 
-    /// The served fleet's row of the session `id` (C3.7's Session); `nil` for one it does not list.
+    /// The snapshot as `GET /v1/fleet` serves it now (C3.7): `fleet`, the one the manifest named or a test set, as the
+    /// fake's catalog has it at this moment, so that the fleet and the chats are of one catalog, as hera's are.
+    ///
+    /// A session a test dropped (`unlisted`) is not among its `sessions`, its host lists one fewer, and a Conductor
+    /// whose session it was has `session_id` and `chat_id` `null`, `running` false and its own name as `title`, as the
+    /// gateway serves a conductor with no session. A session a test listed (`listed`) has that row's title, tool, host
+    /// and Positron mark. And while `fleetFollowsClock`, `at` is the clock's, and each source's `as_of`, each
+    /// `reachable` host's and its sessions' are moved on by the time from `fleet`'s own `at` to the clock.
+    private var served: JSONValue {
+        guard !unlisted.isEmpty || !listed.isEmpty || fleetFollowsClock, case .object(var members) = fleet else { return fleet }
+        var dropped: [String: Int] = [:]
+        if let rows = members["sessions"]?.arrayValue {
+            members["sessions"] = .array(rows.compactMap { row in
+                let id = row["id"]?.stringValue ?? ""
+                guard !unlisted.contains(id) else {
+                    dropped[row["host"]?.stringValue ?? "", default: 0] += 1
+                    return nil
+                }
+                guard let known = listed[id] else { return row }
+                return ["title", "tool", "host"].reduce(row.setting("positron", .bool(known.positron))) {
+                    $0.setting($1, known.row[$1] ?? .null)
+                }
+            })
+        }
+        if let hosts = members["hosts"]?.arrayValue, !dropped.isEmpty {
+            members["hosts"] = .array(hosts.map { host in
+                guard let gone = dropped[host["host"]?.stringValue ?? ""], let count = host["listed"]?.intValue else { return host }
+                return host.setting("listed", num(max(0, count - gone)))
+            })
+        }
+        if let conductors = members["conductors"]?.arrayValue {
+            members["conductors"] = .array(conductors.map { conductor in
+                guard let session = conductor["session_id"]?.stringValue, unlisted.contains(session) else { return conductor }
+                return conductor.setting("session_id", .null).setting("chat_id", .null).setting("running", .bool(false))
+                    .setting("title", conductor["name"] ?? .null)
+            })
+        }
+        if fleetFollowsClock, let at = members["at"]?.stringValue.flatMap(WireTime.init(string:)) {
+            let offset = currentTime.millis - at.millis
+            func moved(_ value: JSONValue) -> JSONValue {
+                guard let time = value["as_of"]?.stringValue.flatMap(WireTime.init(string:)) else { return value }
+                return value.setting("as_of", stamp(WireTime(millis: time.millis + offset)))
+            }
+            members["at"] = stamp(currentTime)
+            if case .object(let sources)? = members["sources"] { members["sources"] = .object(sources.mapValues(moved)) }
+            let hosts = members["hosts"]?.arrayValue ?? []
+            let reachable = Set(hosts.filter { $0["reachable"]?.boolValue == true }.compactMap { $0["host"]?.stringValue })
+            func movedIfReachable(_ key: String) -> (JSONValue) -> JSONValue {
+                { reachable.contains($0[key]?.stringValue ?? "") ? moved($0) : $0 }
+            }
+            if members["hosts"] != nil { members["hosts"] = .array(hosts.map(movedIfReachable("host"))) }
+            if let sessions = members["sessions"]?.arrayValue { members["sessions"] = .array(sessions.map(movedIfReachable("host"))) }
+        }
+        return .object(members)
+    }
+
+    /// The served fleet's row of the session `id` (C3.7's Session); `nil` for one it does not list, a session a test
+    /// dropped among them.
     private func fleetSession(_ id: String) -> JSONValue? {
-        fleet["sessions"]?.arrayValue?.first { $0["id"]?.stringValue == id }
+        served["sessions"]?.arrayValue?.first { $0["id"]?.stringValue == id }
     }
 
     /// What the on-screen read and a session's detail say of the session of `row` (C3.7): `said`, `said_at`, `doing` and
@@ -2442,7 +2516,7 @@ private struct Gateway {
 
     /// The conductors of the served fleet, which stand for the conductor sessions of hera's catalog.
     private var conductors: [JSONValue] {
-        fleet["conductors"]?.arrayValue ?? []
+        served["conductors"]?.arrayValue ?? []
     }
 
     /// The served fleet's Conductor of the steward `name`; `nil` for a name it does not list as a steward.

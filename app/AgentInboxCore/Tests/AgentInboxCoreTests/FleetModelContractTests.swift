@@ -319,10 +319,11 @@ extension FleetModelContractTests {
 
     /// F3 of the whole-branch review: while the asks for the rows fail and the snapshot is still read, the lines the model
     /// keeps (as the test above pins) are drawn grey once their read is more than 90 s behind the snapshot, a doing line
-    /// and a said line alike, and not before. The fake serves the fixture's own `at`, so each 30 s read is given a
-    /// snapshot stamped at the clock.
+    /// and a said line alike, and not before. The fake's fleet follows its clock here (M5, M23), so each 30 s read
+    /// brings a snapshot stamped then, with nothing of it older than it was.
     @Test func linesHeldWhileTheirAsksFailGreyOnceTheirReadIsNinetySecondsBehindTheSnapshot() async throws {
         let (fake, m, clock) = setup()
+        fake.fleetFollowsClock()
         await m.show(.fleet); m.rowsShown([FleetIDs.ares, FleetIDs.andoria], by: fleetViewA); await m.tick(now: clock.now)
         let lines = m.reads, served = WireTime(date: clock.now)
         func row(_ id: String) throws -> FleetRow {
@@ -334,8 +335,7 @@ extension FleetModelContractTests {
         #expect(try row(FleetIDs.ares).last?.hasPrefix("said ") == true && !row(FleetIDs.ares).lastGrey)
         for step in 1...4 {
             fake.script("GET", "/v1/sessions", status: 503, json: #"{"error": {"code": "unavailable", "reason": "hera is restarting.", "args": {}, "retry_after_s": null}}"#)
-            clock.advance(30); fake.setFleet(fleetJSON(movedBy: step * 30))
-            await m.tick(now: clock.now)
+            clock.advance(30); await m.tick(now: clock.now)
             #expect(asks(fake).count == step + 1 && m.snapshot?.at == WireTime(date: clock.now) && m.clock(now: clock.now)?.old == false)
             #expect(m.reads == lines && m.readsAt[FleetIDs.ares] == served && m.readsAt[FleetIDs.andoria] == served && m.line == nil)
             let grey = step * 30 > 90
@@ -343,7 +343,7 @@ extension FleetModelContractTests {
             #expect(try !row(FleetIDs.andoria).grey && !row(FleetIDs.ares).grey, "\(step * 30) s")
         }
         // The ask that is served brings the lines back as fresh.
-        clock.advance(30); fake.setFleet(fleetJSON(movedBy: 150)); await m.tick(now: clock.now)
+        clock.advance(30); await m.tick(now: clock.now)
         #expect(try m.readsAt[FleetIDs.ares] == WireTime(date: clock.now) && !row(FleetIDs.andoria).lastGrey && !row(FleetIDs.ares).lastGrey)
     }
 
