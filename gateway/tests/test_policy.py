@@ -8,7 +8,6 @@ in `posts`, and time is the context's clock, moved by `step`."""
 import asyncio
 import json
 import logging
-import time
 from dataclasses import replace
 from functools import partial
 
@@ -646,12 +645,12 @@ def test_the_loop_steps_at_each_word_on_the_bus_and_goes_on_after_a_step_that_fa
     ctx, posts = ha_ctx(tmp_path)
     notifier = ctx.notifier
     notifier.STEP_S = 3600.0                                                # so that only a word, or the stop, ends a wait
-    notifier.FAILED_S = (0.5,)                                              # and a failed step's wait is the test's own
-    steps, whole_step = [], notifier.step
+    steps, asked, whole_step = [], [], notifier.step
+    failing = {2, 3, 4, 5, 6, 7, 9}                                         # six steps in a row, a good one, one more
 
     async def step(now=None):
-        steps.append(time.monotonic())
-        if len(steps) == 2:
+        steps.append(len(asked))
+        if len(steps) in failing:
             raise RuntimeError("the text of an error is never logged")
         await whole_step(now)
 
@@ -662,25 +661,55 @@ def test_the_loop_steps_at_each_word_on_the_bus_and_goes_on_after_a_step_that_fa
         await until(lambda: ctx.bus.notify() or done(), timeout=60)
 
     async def main():
-        stop = asyncio.Event()
+        stop, go_on = asyncio.Event(), asyncio.Event()
+
+        async def failed_wait(seconds):
+            """In place of the time: the seconds asked are kept, and the wait ends when the test says so."""
+            asked.append(seconds)
+            await go_on.wait()
+            go_on.clear()
+
+        notifier._failed_wait = failed_wait
         loop = asyncio.create_task(notifier.run(stop))
         await until(lambda: len(steps) == 1, timeout=60)                    # the first step waits for nothing
         item = poll(ctx)
-        await at_each_word(lambda: len(steps) >= 2)                         # the step that fails
-        await at_each_word(lambda: arrivals(ctx) == {item["id"]: ("waiting", 0)})  # and the next one runs
+        for n in range(1, 7):
+            await at_each_word(lambda: len(asked) == n)                     # the step failed, and its wait has begun
+            ran = len(steps)
+            for _ in range(20):                                             # the words go on being said, and none of
+                ctx.bus.notify()                                            # them runs a step or cuts the wait short
+                await asyncio.sleep(0)
+            assert len(steps) == ran and len(asked) == n
+            go_on.set()
+        await at_each_word(lambda: arrivals(ctx) == {item["id"]: ("waiting", 0)})   # the step after them runs whole,
+        await at_each_word(lambda: len(asked) == 7)                         # and the next word's step, which fails,
+        go_on.set()
+        await at_each_word(lambda: len(steps) >= 10)                        # waits as a first failure does
         stop.set()
         await asyncio.wait_for(loop, 60)
 
     run(main())
     lines = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
     failed = [{k: v for k, v in line.items() if k != "at"} for line in lines if line["event"] == "notifier.step_failed"]
-    assert failed == [{"event": "notifier.step_failed", "error": "runtimeerror"}]
-    # the words went on being said, and none of them cut the failed step's wait short (F6 of the whole-branch review)
-    assert steps[2] - steps[1] >= 0.5
+    assert failed == [{"event": "notifier.step_failed", "error": "runtimeerror"}] * 7
+    # C7.9's waits by the failures in a row, the last going on, and the count begun again by a step that did not fail
+    assert asked == [5.0, 10.0, 20.0, 40.0, 60.0, 60.0, 5.0]
 
 
 def test_a_failed_steps_wait_grows_as_c7_9s_waits_do():
     assert Notifier.FAILED_S == (5.0, 10.0, 20.0, 40.0, 60.0)
+
+
+def test_a_failed_steps_wait_is_that_many_seconds_of_sleep(tmp_path, monkeypatch):
+    ctx, posts = ha_ctx(tmp_path)
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    run(ctx.notifier._failed_wait(40.0))
+    assert slept == [40.0]
 
 
 def test_the_upkeep_runs_though_the_step_fails_and_the_steps_own_error_is_the_one_raised(tmp_path, monkeypatch):
@@ -1626,7 +1655,7 @@ def test_the_notice_of_a_host_whose_items_are_all_positrons_carries_no_host_name
 
 # The fix wave, M6: a step reads the JSON only of the items that changed since the step before it.
 
-def test_a_step_judges_only_the_items_that_changed_since_the_one_before(tmp_path):
+def test_a_step_judges_only_the_items_that_changed_since_the_one_before(tmp_path, monkeypatch):
     ctx, posts = ha_ctx(tmp_path)
     quiet = poll(ctx, blocking={"value": False, "how": None, "blocks": None})   # in the stream; it notifies nothing
     item = poll(ctx, item_id="qna:aaaaaaaaaaaa")
@@ -1638,6 +1667,30 @@ def test_a_step_judges_only_the_items_that_changed_since_the_one_before(tmp_path
     assert ctx.notifier.judged == newest                                    # every item as it stands has been judged
     assert [unseen["id"] for unseen in policy._unseen(ctx.db)] == [quiet["id"]]
     assert policy._unseen(ctx.db, after=newest) == []                       # so the next step parses none of them
+    asked, whole_unseen, whole_repage = [], policy._unseen, policy.repage
+
+    def unseen(db, after=0):
+        found = whole_unseen(db, after)
+        asked.append(("arrivals", after, len(found)))
+        return found
+
+    def repage(ctx, sender, now, *, after=0):
+        asked.append(("repage", after))
+        whole_repage(ctx, sender, now, after=after)
+
+    with monkeypatch.context() as patched:                                  # which the step itself is held to: an idle
+        patched.setattr(policy, "_unseen", unseen)                          # one asks both for what changed since the
+        patched.setattr(policy, "repage", repage)                           # newest seq, and is given no item to parse
+        ha_step(ctx)
+    assert asked == [("arrivals", newest, 0), ("repage", newest)]
+    with txn(ctx.db):                                                       # and the re-page's own read keeps to it: a
+        ctx.db.execute("UPDATE ha_arrivals SET still_open = 1 WHERE item_id = ?", (item["id"],))   # row that differs
+    still_open = lambda: ctx.db.execute("SELECT still_open FROM ha_arrivals WHERE item_id = ?",
+                                        (item["id"],)).fetchone()[0]
+    policy.repage(ctx, ctx.notifier.sender, ctx.clock.now(), after=newest)  # from its item's mark, the item unchanged
+    assert still_open() == 1                                                # since, is not read
+    policy.repage(ctx, ctx.notifier.sender, ctx.clock.now())                # as it is where every item is
+    assert still_open() == 0 and queue(ctx) == []
     with txn(ctx.db):                                                       # a change is judged at the next step
         put_item(ctx.db, {**get_item(ctx.db, quiet["id"]), "blocking": D1["blocking"]}, ctx.clock.now(), ctx.tag_key)
     assert [unseen["id"] for unseen in policy._unseen(ctx.db, after=newest)] == [quiet["id"]]

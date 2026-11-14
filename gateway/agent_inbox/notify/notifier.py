@@ -153,7 +153,7 @@ class Notifier:
                     log_event("notifier.step_failed", error=type(error).__name__.lower())
                     failures += 1
                 if failures:
-                    wait = asyncio.sleep(self.FAILED_S[min(failures, len(self.FAILED_S)) - 1])
+                    wait = self._failed_wait(self.FAILED_S[min(failures, len(self.FAILED_S)) - 1])
                 else:
                     wait = self.ctx.bus.wait(self.STEP_S)
                 word = asyncio.ensure_future(wait)
@@ -163,6 +163,11 @@ class Notifier:
                     word.cancel()
         finally:
             stopped.cancel()
+
+    async def _failed_wait(self, seconds: float) -> None:
+        """The loop's wait after a step that failed: `seconds`, which nothing but the stop ends. It is a method of
+        its own so that a test can stand in for the time."""
+        await asyncio.sleep(seconds)
 
     def send_line(self, tag: str, code: str, now: float, **args: object) -> None:
         """Queue one line of C11.5 under `tag`, wanted at `now`, in the caller's transaction: the tag's unused nonces
