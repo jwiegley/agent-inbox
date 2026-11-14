@@ -269,6 +269,8 @@ git commit -S -m "app: the fleet's snapshot, its frame and its three reads as wi
 
 ### Task 2: FakeGateway and fixtures for the dashboard
 
+**As built after the fix wave** (the whole-branch review of the app's dashboard; written at the integration, the task's text below left as the record of what was planned). Of the two reads: `as_of` is the clock for a session of a `reachable` host, the time of the fake's last such read for one whose host no longer is, the entry's own `as_of` where fleet-reads.json writes one, and `null`, with `said`, `said_at` and `last_response` `null`, for a session never read; the on-screen read's `doing` is `null` where the entry's `idle_work` is true. In fleet-reads.json andoria-08's `doing` is `workflow ledger-check 3/5 · 6m12s`; clio's session has a last response and `as_of` 2026-11-07T20:13:00.000Z; the steward's session has a said line, a last response and `watcher armed` with `idle_work`; there are entries for e0000006 (doing, `as_of` null), e0000007 (said, `watcher armed`, `idle_work`), e0000008 (read, nothing said), e0000002 (a cut last response) and e0000003 (a plain one), and quiet-steward's `digest_asks`; the director's session has none. fleet-words logs fleet-notice-stall and fleet-chat (counts unread 3, rest 2), and w-stale's `open_items` are the notice and `chat:e0000005-1794100000`, which its `chat_id` names. The fake gains `FakeGateway.fleetFollowsClock(_:)`, and `catalogDrops(session:)` and `catalogLists` also move the served fleet (the session's row, its host's `listed`, a Conductor's `session_id`, `chat_id`, `running` and `title`). The pinned tests of this plan at its lines for Tasks 2, 3, 5 and 11a carry the earlier fixture texts, the colon workflow form for andoria-08 and the steward's `doing: watcher armed` row.
+
 **Files:**
 - Modify: `app/AgentInboxCore/Sources/AgentInboxFixtures/FakeGateway.swift:55-64` (the header's list of calls), `:323-345` (the manifest's `fleet`), `:463-470` (routes), `:1655-1660` (`conductors` from the served fleet)
 - Rename: `Resources/fleet.json` to `Resources/fleet-slice1.json` (`git mv`, its content unchanged)
@@ -437,6 +439,8 @@ git commit -S -m "app: the fake gateway serves C3.7's fleet, its reads and its f
 ---
 
 ### Task 3: The dashboard's lines and what a row shows
+
+**As built after the fix wave** (the whole-branch review of the app's dashboard; written at the integration, the task's text below left as the record of what was planned). `FleetRow` gains `lastAsOf: String?`; the conductor's row is `ConductorRow.make(conductor:session:host:sources:scannerLastPassAt:clock:older:timeZone:)`; a host's section is `FleetSections.HostSection { name: String; host: FleetHost?; sessions; stopped }`; and there are `FleetGrey.heldIsGrey(readAt:at:)`, `FleetModel.host(_:)` and `Endpoint.firstLANWait`.
 
 **Files:**
 - Create: `app/AgentInboxCore/Sources/AgentInboxCore/Side/FleetPresentation.swift`
@@ -665,6 +669,8 @@ git commit -S -m "app: the dashboard's lines, ages and grey, and what each row s
 ---
 
 ### Task 4: FleetModel: the snapshot in memory, its reads and its sections
+
+**As built after the fix wave** (the whole-branch review of the app's dashboard; written at the integration, the task's text below left as the record of what was planned). `ticks` moves at each `clockMoved()`, which `InboxApp.tick()` calls every second whatever read is on its way; `readDue(now:)` is the reading and alone waits behind `fleetTicking`; `tick(now:)` is the two together. The pinned test is now `theTicksReadAQuietFleetAndASlowReadHoldsUpNoTickAndNotTheFleetsClock`.
 
 **Files:**
 - Create: `app/AgentInboxCore/Sources/AgentInboxCore/Side/FleetSections.swift`, `app/AgentInboxCore/Sources/AgentInboxCore/Side/FleetModel.swift`
@@ -1115,6 +1121,8 @@ git commit -S -m "app: the fleet frame reaches the model, and every purge of Pos
 
 ### Task 7: The session's and the steward's details in the model
 
+**As built after the fix wave** (the whole-branch review of the app's dashboard; written at the integration, the task's text below left as the record of what was planned). `SessionDetail.lastResponseNotRead` and `SessionDetail.showsNoLastResponse`; `FleetDetailPace.isDue(_:at:mayBeEarly:)`, `notRead(_:at:)` and `hidden(_:)`; `FleetModel.hide(_:)` ends a detail's showing. This task's line on `tick()` is Task 4's, above. The pinned test aDigestIsLoadingMeanwhileAndAFailureLeavesNoEntry is aDigestIsLoadingMeanwhileAndAFailureIsAStateOfItsOwn, with `FleetModel.DigestState.failed(String)`.
+
 **Files:**
 - Create: `app/AgentInboxCore/Sources/AgentInboxCore/Side/FleetDetails.swift`
 - Modify: `Side/FleetModel.swift` (the stored details, `show`, `tick`, `refresh`'s end, `forget`, `isEmpty`)
@@ -1282,6 +1290,8 @@ git commit -S -m "app: a session's and a steward's detail, read when shown, and 
 
 ### Task 8: The open questions' panels, shared by the chat and the details
 
+**As built after the fix wave** (the whole-branch review of the app's dashboard; written at the integration, the task's text below left as the record of what was planned). `AnswerBarActions.next` is optional; a settled or resolved bar with none shows its line alone. `OpenQuestionsView.next` is a chat's. A detail draws `DetailPanels.drawn(items(ids:))`, every open item but the session's `chat:` item.
+
 A chat already pins its session's open questions on the item screen's panel, with their answers bound to the version John read, their Reply and Chat routed by `EscapeAction`, their Positron copies fetched and forgotten (`ChatView.swift:261-283`, `:462-520`, `:542-660`, `:736-766`). The details need the same panels (§10.5, §10.6). This task moves that code, unchanged in behaviour, into one view that the chat and the details both draw; it adds no second implementation.
 
 **Files:**
@@ -1313,6 +1323,8 @@ git commit -S -m "app: a chat's pinned questions become one view the details can
 ---
 
 ### Task 8b: Tables in the Markdown view
+
+**As built after the fix wave** (the whole-branch review of the app's dashboard; written at the integration, the task's text below left as the record of what was planned). A `\|` reads as a `|` inside its cell and divides nothing; a row with more cells than its header keeps them in its last cell as written; a header line with no cell opens no table and its lines read as a paragraph.
 
 A session's last response is Markdown (§10.6, ruling 15), and C3.7's own example of one holds a table. The app's Markdown reader has none (`MarkdownBlocks.swift:22`: "no nested lists, no tables"): a `|---|---|---|` line joins the paragraph above it and shows as written. This task gives the reader and its view tables, for every Markdown text the app shows (an item's context, a chat message, a last response, DIGEST.md); Task 9's first UI test reads the table of C3.7's example as cells.
 
@@ -1381,6 +1393,8 @@ git commit -S -m "app: the Markdown view reads and draws tables, as a last respo
 ---
 
 ### Task 9: The session's detail and the item's way into it
+
+**As built after the fix wave** (the whole-branch review of the app's dashboard; written at the integration, the task's text below left as the record of what was planned). The detail draws `FleetRow.make` over the snapshot's row, else the detail's `session` (`FleetModel.shownSession(_:)`, `detailRow(of:now:timeZone:)`); the inspector the same. Its line 'No last response when the detail has none' is 'when `showsNoLastResponse`'. It and Task 10 produce `FleetModel.detailTitle(of:in:)`, `detail(askedBy:)`, `shownLine(of:)`, `shownConductor(_:)`, `openItems(of:)`, `lastResponseAsOf(_:now:)`; `DetailPanels.ids(held:listed:)`, `drawn(_:)`, `next(on:onDetail:)`; and `PaletteHighlight`. The pinned test testAtTheLargestTextTheWordAndReasonStayWhole is testAtTheLargestTextTheDetailOpensAndItsWordIsDrawnLarger.
 
 **Files:**
 - Create: `app/AgentInbox/Views/FleetShowing.swift`, `app/AgentInbox/Views/SessionDetailView.swift`, `app/AgentInboxUITests/FleetDetailUITests.swift`
@@ -1501,6 +1515,8 @@ git commit -S -m "app: a session's detail, opened from its item's header"
 
 ### Task 10: The steward's detail
 
+**As built after the fix wave** (the whole-branch review of the app's dashboard; written at the integration, the task's text below left as the record of what was planned). Its line "the model's line for this detail" is "`shownLine(of: .steward(name))`"; the members it shares with Task 9 are named there.
+
 **Files:**
 - Create: `app/AgentInbox/Views/StewardDetailView.swift`
 - Modify: `app/AgentInbox/Views/RootView.swift` (`Destination.steward(String)`, `show(_:)`, `DestinationScreen`), `app/AgentInbox/Views/FleetShowing.swift` (`FleetOpening.detail` pushes `.steward`)
@@ -1587,6 +1603,8 @@ git commit -S -m "app: a steward's detail: STATUS, purpose, members, decisions, 
 ---
 
 ### Task 11a: The Fleet screen and the topics
+
+**As built after the fix wave** (the whole-branch review of the app's dashboard; written at the integration, the task's text below left as the record of what was planned). The pinned test names that moved: testEveryWordShowsWithItsReason is testEveryWordIsReadWithItsReason; testSearchFiltersTheFleet is testSearchFiltersTheFleetByTitleHostAndWord; testAtTheLargestTextARowKeepsItsWord is testAtTheLargestTextARowIsDrawnTallerAndReadsItsWord.
 
 The first of the two tasks that were one: the Fleet's screen, the topic's, and every way to them on the iPhone and on the iPad. The old conductors' screen goes in this task, not the next, because the Fleet's list against an older gateway is that screen's list moved, and the iPad's existing suites (`IPadUITests`, `KeyMapUITests`, on `stream-basic`, an older gateway) reach it through the sidebar's entry and ⌘3, which now lead to the Fleet. Task 11b then moves the palette and the health view to the fleet and retires `ConductorsModel`, which the palette still uses until then.
 
@@ -1897,6 +1915,8 @@ git commit -S -m "app: the palette and the health view read the fleet; the condu
 ---
 
 ### Task 12: The iPad and the Mac: the sorted Fleet, the selection, the inspector, the Fleet's window, the keys
+
+**As built after the fix wave** (the whole-branch review of the app's dashboard; written at the integration, the task's text below left as the record of what was planned). In the columns one screen holds the keys, by the screen on top of the detail column: an item or a chat there holds them; under a session's detail, a steward's detail, a topic or any other screen, and with the column empty, the stream or the Fleet beside it holds them, J, K, Return and O acting on the list and C and P going to the session or the steward whose detail is on top; beside the history the screen on top holds its own; in a narrow window the screen in front holds them. `SplitColumns.ListScreen`, `DetailTop`, `Shape`, `Back`, `Keys { listHolds; target; shape; static let stack; func escapeGoesBack(depth:) -> Back? }`, `keys(list:top:compact:)` and `chatArrives(asked:shown:)` replace `fleetListHoldsKeys(showsFleet:compact:detailEmpty:itemOrChatOnTop:)`; `FleetKeyRows.chatAndPane(selected:shown:)` replaces `session(_:)`; new are `FleetKeyTarget`, `FleetModel.keyTarget(of:)`, `FleetSort.isOffered(table:servesSessions:)`, `FleetRowsOnScreen`, `InspectorRest`, `InboxApp.idledInFront` and `Lines.hiddenWhileIdle`. In the app target: `FleetView(… beside: DetailBeside?, ownWindow: Bool)` in place of `holdsKeys:` and `close:`; `StreamView(… beside:)`; the environment's `columnKeys` in place of `fleetListHoldsKeys`, and `closeWindow`; `windowOfItsOwn(_:closed:push:)`; `rootOfWindow(_:)`. The pinned test names that moved: FleetTableTests.cAndPActOnTheSelectedSessionsRow is cAndPActOnWhatTheDetailShowsElseOnTheSelectedSessionsRow; theFleetsListHoldsTheKeysBesideADetailThatTakesNone is oneScreenOfTheColumnsHoldsTheKeysByWhatIsOnTopOfTheDetail; testCommand3ShowsTheFleetAndTheKeysMoveAndOpen is testCommand3ShowsTheFleetAndJKOPAndCActOnItsList. New UI tests in FleetIPadUITests: testALaunchUnderAFixtureBeginsWithOneWindowWhateverWasLeftOpen, testBesideTheInboxTheStreamHoldsTheKeysUnderASessionsDetail, testPIsTheSelectedRowsPaneAndCOnAStewardsDetailOpensItsChat, testTheFleetsOwnWindowTakesTheKeysAndEscapeGoesBack.
 
 **Files:**
 - Create: `app/AgentInbox/Views/FleetWindowView.swift`, `app/AgentInboxUITests/FleetIPadUITests.swift`
