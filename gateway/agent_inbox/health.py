@@ -67,7 +67,7 @@ from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
 from agent_inbox.store import DAY, IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, txn
-from agent_inbox.vocab import FLEET_SOURCES, NOTICE_ASKS, VIA_WORDS, line
+from agent_inbox.vocab import FLEET_SOURCES, NOTICE_ASKS, NOTICE_ASKS_ONE, VIA_WORDS, line
 
 if TYPE_CHECKING:  # the context names this module's Health, so it is imported only for the annotations
     from agent_inbox.context import Context
@@ -109,8 +109,11 @@ def gateway_commit() -> str | None:
 # The notices (§8.1, C11.8).
 
 def _ask(check: str, tz: str, **args: object) -> str:
-    """C11.8's ask for `check`, `host-<host>`'s line for any host, filled from `args` (`vocab.line`). A check outside
-    C11.8 is a KeyError, and so is a placeholder with no value."""
+    """C11.8's ask for `check`, `host-<host>`'s line for any host, filled from `args` (`vocab.line`); for an `n` of
+    1, the row's form for one where it gives one (`vocab.NOTICE_ASKS_ONE`). A check outside C11.8 is a KeyError, and
+    so is a placeholder with no value."""
+    if args.get("n") == 1 and check in NOTICE_ASKS_ONE:
+        return line(NOTICE_ASKS_ONE[check], tz, **args)
     return line(NOTICE_ASKS["host" if check.startswith("host-") else check], tz, **args)
 
 

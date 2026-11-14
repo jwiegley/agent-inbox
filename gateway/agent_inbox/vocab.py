@@ -256,6 +256,10 @@ NOTICE_ASKS: dict[str, str] = {
     "ha-refused": "Notification answer refused: {what}",
     "ha-unsent": "Gateway restarted with {n} unsent notifications",
 }
+# C11.8: the ask of a notice whose `{n}` is 1, for each check whose row gives that form.
+NOTICE_ASKS_ONE: dict[str, str] = {
+    "ha-unsent": "Gateway restarted with 1 unsent notification",
+}
 # C11.8, C7.4: the three values of `ha-refused`'s `{what}`, a refusal for the secret, the host or the user, in the
 # order of the intake's checks.
 HA_REFUSED_WORDS: tuple[str, ...] = ("secret", "host", "user")

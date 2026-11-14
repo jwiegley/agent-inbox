@@ -5,10 +5,11 @@ import string
 from pathlib import Path
 
 import pytest
+from agent_inbox import health
 from agent_inbox.ids import PIPE_CHECKS
 from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, line,
                                already_answered_line, CONTROL_EFFECTS, DEVICE_PENDING_APPROVE,
-                               DELIVERY, NOTICE_ASKS, REASONS, REPLY_MOST, SENDING_LINE,
+                               DELIVERY, NOTICE_ASKS, NOTICE_ASKS_ONE, REASONS, REPLY_MOST, SENDING_LINE,
                                AUTOMATION_LINES, BREAKER_CAUSES, HA_REFUSED_WORDS, KIND_LABELS, NOTIFICATION,
                                REPLACEMENTS)
 
@@ -565,6 +566,16 @@ def test_pipe_checks_are_c0_5s_fifteen():
     listed = next(line for line in text.split("\n") if line.startswith("- **The gateway's notice checks**"))
     assert tuple(re.findall(r"`([a-z<>-]+)`", listed.split("):", 1)[1].split(". The episode")[0])) == PIPE_CHECKS
     assert PIPE_CHECKS[-4:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent") and len(PIPE_CHECKS) == 15
+
+
+def test_ha_unsent_counts_one_notification_in_the_singular():
+    # RR6 of the first runs on the development gateway: `1 unsent notifications` was the vocabulary's own line
+    assert quoted(contract_row("11.8", "`ha-unsent`")[1]) == [NOTICE_ASKS["ha-unsent"], NOTICE_ASKS_ONE["ha-unsent"]]
+    assert set(NOTICE_ASKS_ONE) == {"ha-unsent"} and "{" not in NOTICE_ASKS_ONE["ha-unsent"]
+    assert [health._ask("ha-unsent", TZ, n=n) for n in (1, 2, 11)] == [
+        "Gateway restarted with 1 unsent notification", "Gateway restarted with 2 unsent notifications",
+        "Gateway restarted with 11 unsent notifications"]
+    assert health._ask("host-clio", TZ, host="clio", n=1) == "clio unreachable 15 min with 1 open items"   # C11.8 gives that row no other form
 
 
 def test_ha_refused_names_one_of_three_words():

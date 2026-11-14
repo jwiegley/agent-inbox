@@ -2698,7 +2698,7 @@ The item's `ask`, by check:
 | `ha-down` | `Notifications down: Home Assistant unreachable since {time}` |
 | `ha-limit` | `Home Assistant's limit: {n} of 500 today` |
 | `ha-refused` | `Notification answer refused: {secret, host or user}` |
-| `ha-unsent` | `Gateway restarted with {n} unsent notifications` |
+| `ha-unsent` | `Gateway restarted with {n} unsent notifications`; for one, `Gateway restarted with 1 unsent notification` |
 
 The four `ha-` notices' episodes (CC-60): `ha-down` is open while C7.9's condition holds, its `{time}` the failure that opened it; `ha-limit` is one episode a UTC day, opened by a report that names the rate limit, its `{n}` the day's count then (C7.4); `ha-refused` is one episode while refusals for the secret, the host or the user come, ended after 24 hours without one, its `{secret, host or user}` one of the words `secret`, `host` and `user` (C7.4); and `ha-unsent` is one event at a start, its `{n}` the notifications found unsent (C7.9). How each ends: `ha-down` is cleared when its condition ends, with C1.5's `Running again {time}`; `ha-limit` at midnight UTC and `ha-refused` after its 24 hours are settled, not cleared, each notice left in the stream until John reads it, as an event's is; and `ha-unsent`, an event, stays until he reads it. All four are time-sensitive; `ha-down` alone is never sent to Home Assistant (C7.8).
 

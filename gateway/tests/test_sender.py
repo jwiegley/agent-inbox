@@ -179,7 +179,7 @@ def test_a_restart_with_unsent_rows_raises_ha_unsent_once_and_keeps_the_days_cou
     told = []
     again = Sender(ctx, compose, accept, on_outage=told.append)             # the gateway starts again
     assert again.at_start(CTX_NOW + 50) == 1 and again.outage() and told == [CTX_NOW + 50]
-    assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == "Gateway restarted with 1 unsent notifications"
+    assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == "Gateway restarted with 1 unsent notification"
     assert again.sent_today(CTX_NOW + 50) == 1
     assert again.down_since(CTX_NOW + 50) is None                           # an outage of C7.8's, and no `ha-down`
     assert Sender(ctx, compose, accept).at_start(CTX_NOW + 60) == 1 and get_item(ctx.db, "pipe:ha-unsent:2") is not None

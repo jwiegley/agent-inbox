@@ -1396,7 +1396,7 @@ def test_a_start_takes_up_the_queue_only_while_the_notifier_is_on_and_was(tmp_pa
     with txn(ctx.db):
         meta_set(ctx.db, "ha_on_device", iphone)
     restart(ctx, posts)                                                     # on, as the last run ended: C7.9's start
-    assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == "Gateway restarted with 1 unsent notifications"
+    assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == "Gateway restarted with 1 unsent notification"
     assert ctx.notifier.sender.outage() and queue(ctx) == [("summary", SUMMARY_TAG, None)]
 
 

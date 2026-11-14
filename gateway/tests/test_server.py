@@ -1399,7 +1399,7 @@ from contextlib import closing
 
 from agent_inbox.notify.notifier import Notifier
 from agent_inbox.store import meta_get, meta_set, open_store, txn
-from agent_inbox.vocab import NOTICE_ASKS
+from agent_inbox.vocab import NOTICE_ASKS_ONE
 from tests.helpers import ha_ctx, poll
 
 HA_TOML = ('ha_host = "127.0.0.1"\nha_secret_sha256 = "fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5"\n'
@@ -1469,7 +1469,7 @@ def test_the_startup_takes_up_the_notifiers_queue_last_and_goes_on_when_that_fai
     ctx.clock.advance(5)
     run(startup(ctx))
     assert order == ["copy", "notifier"]                                    # after the last of the start's checks
-    assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == NOTICE_ASKS["ha-unsent"].format(n=1)
+    assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == NOTICE_ASKS_ONE["ha-unsent"] == "Gateway restarted with 1 unsent notification"
     assert [r["next_at"] for r in ctx.notifier.sender.queued()] == [ctx.clock.now()] and posts == []
 
     def fails(now):
