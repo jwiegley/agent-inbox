@@ -93,11 +93,13 @@ def test_the_message_named_is_captured_under_the_directors_name_with_its_kind(tm
     ("null", "other"),                          # null: the chat listed none
     ("opening", f"opening:{DISC}"),             # the message named, though a newer one stands
     ("johns", "other"), ("elsewhere", "other"), ("m-999999", "other"),      # no agent message of this chat
+    ("johns_under_a_reply", "other"),           # by the message's `from`, whatever name its source key would give it
 ])
 def test_what_the_body_names_decides_the_capture(tmp_path, given, shown):
     ctx, d = bound_chat(tmp_path)
     ids = {"opening": said(ctx, f"disc:{DISC}", NOW - 600), "reply": said(ctx, f"reply:{DISCORD_EVENT}", NOW - 60),
            "johns": said(ctx, f"turn:{DISCORD_EVENT}", NOW - 90, sender="john"),
+           "johns_under_a_reply": said(ctx, f"reply:{APP_REPLY}", NOW - 80, sender="john"),
            "elsewhere": said(ctx, f"disc:{OTHER}", NOW - 30, binding=OTHER, chat_id=f"chat:{WORKER}")}
     body = msg() if given == "missing" else named(None if given == "null" else ids.get(given, given))
     assert calls(ctx, d, (MESSAGES, body))[0][0] == 202 and payload(ctx, MID)["shown"] == shown
@@ -138,6 +140,25 @@ def test_the_row_is_marked_handed_over_before_the_launcher_is_called(tmp_path):
     ctx.run = watching
     calls(ctx, d, (MESSAGES, named(said(ctx, f"disc:{DISC}", NOW - 600))), tick=NOW + 4)
     assert seen == [True]
+
+@pytest.mark.parametrize("trigger", [
+    "BEFORE UPDATE OF payload ON answers WHEN json_extract(NEW.payload, '$.handed_over') = 1",   # the mark fails
+    "BEFORE INSERT ON audit WHEN NEW.op = 'discussion-call'",                                    # the record fails
+])
+def test_the_mark_and_the_calling_record_are_written_together_or_not_at_all(tmp_path, caplog, trigger):
+    # M10 of phase 2E's whole-branch review: one transaction holds both, so that a submit whose mark cannot be
+    # written is not made, and no row says handed over of a turn that was never submitted.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    calls(ctx, d, (MESSAGES, named(said(ctx, f"disc:{DISC}", NOW - 600))))
+    with txn(ctx.db):
+        ctx.db.execute(f"CREATE TRIGGER broken {trigger} BEGIN SELECT RAISE(ABORT, 'the store is full'); END")
+    calls(ctx, d, tick=NOW + 4)
+    assert submits(ctx) == [] and "handed_over" not in payload(ctx, MID)
+    assert ctx.db.execute("SELECT COUNT(*) FROM audit WHERE op = 'discussion-call'").fetchone()[0] == 0
+    assert message(ctx, MID)["delivery"]["state"] == "refused"
+    assert [(e["chat"], e["message"]) for e in events(caplog) if e["event"] == "discussion.calling_unrecorded"] == [
+        (CHAT, MID)]
 
 def test_the_direct_route_captures_nothing(tmp_path):
     ctx, d = bound_chat(tmp_path, HANDOVER)

@@ -82,6 +82,7 @@ def test_a_store_made_before_ar1_reads_as_holding_no_row(tmp_path):
     (done("later", D16) + [(f"later:{DISCUSSION}:{D16}:1", "posting", None)], False),   # one part still on its way
     ([(f"later:{DISCUSSION}:{D16}:0", "done", None)], False),
     ([(f"later:{DISCUSSION}:{D16}:0", "done", "pending")], False),           # an id that is not digits
+    ([(f"later:{DISCUSSION}:{D16}:0", "posting", "1435990000000000100")], False),   # a digit id, and not `done`
     (done("later", E16), False), (done("shown", D16), False),                # another row's receipts, the other kind's
 ])
 def test_a_row_is_posted_only_while_every_receipt_of_it_is_done_with_a_digit_id(tmp_path, posts, posted):  # Focus 4
