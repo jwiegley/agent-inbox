@@ -1,0 +1,292 @@
+# gateway/tests/test_e2e_handover.py
+"""The handover end to end on the fixture fleet (phase 2E's E-1; C3.4, C8.3, C8.4): dev-prose bound a main-channel
+discussion on a copy of the director's commit that AGENT_INBOX_DIALOG_COMMIT names, and the development gateway's
+context over it (`handed`), which skips at a commit whose copy carries no handover (C8.9). John's message is handed
+over with the message that the chat showed (`shown_message_id`), bound by the director's own worker by that name and
+by no clock, and what the director posts later, and after a hold, joins the chat. The first test runs at either
+commit: each development subcommand of the dialog commit's own copy under the recorder (Review Focus 1)."""
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import shutil
+import sqlite3
+import time
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from agent_inbox.api.app import build_app
+from agent_inbox.config import Config
+from agent_inbox.context import Context
+from agent_inbox.devfleet import fleet, panes
+from agent_inbox.devfleet.talkback import scripted_reply
+from agent_inbox.launch import _development_path, data_dir, development_env
+from agent_inbox.readers.discussions import find_turn
+from agent_inbox.routercopy import current
+from agent_inbox.server import build_context
+from agent_inbox.store import get_item, open_store
+from tests.helpers import client_for, dialog_config, fake_home, only_the_stand_in_posted, recorded, run, settled
+from tests.test_e2e import TURN_ENDED, WORKED_WITHIN_S, worked
+from tests.test_e2e_dialog import (Ahead, Dialog, PROSE_ID, begin, by, fleet_rows, message_body, new_id, one_tick,
+                                   post, prompts, ticked)
+
+pytestmark = pytest.mark.hera
+
+FIRST, STALE, AGAIN_TEXT = "Append speed most.", "And the index?", "Rebuild it now."
+LATER_TEXT = "One more thing: the compaction pass is in as well."
+CHAT = f"chat:{PROSE_ID}"
+
+
+@dataclass
+class Handed:
+    cfg: Config
+    ctx: Context
+    discussion: str
+    store: Path
+    d: Dialog
+
+
+@contextmanager
+def handed(tmp_path):
+    """The fixture fleet up on a copy that carries the handover, dev-prose bound a main-channel discussion, and the
+    development gateway's context over it; skipped at a commit that carries none. After a test that passed, everything
+    the fleet's stores hold as posted went to the launcher's stand-in."""
+    cfg, caps = dialog_config(tmp_path)
+    ctx = None
+    try:
+        if not caps.handover:
+            pytest.skip("the approved router copy lacks handover (C8.9)")
+        discussion = fleet.bind_discussion(cfg, "dev-prose", channel=True)
+        ctx = build_context(cfg)
+        yield Handed(cfg, ctx, discussion, data_dir(cfg) / "direct-threads.sqlite3", Dialog(cfg, ctx, {}))
+        only_the_stand_in_posted(cfg)
+    finally:
+        fleet.down(cfg)
+        if ctx is not None:
+            ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+
+
+def shown_body(text, message_id, shown):
+    return {**message_body(text, message_id), "shown_message_id": shown}
+
+
+def newest(h):
+    return by(h.ctx, CHAT, "agent")[-1]
+
+
+def key_of(h, message_id):
+    return h.ctx.db.execute("SELECT source_key FROM messages WHERE chat_id = ? AND message_id = ?",
+                            (CHAT, message_id)).fetchone()["source_key"]
+
+
+def handed_over(h, event):
+    with closing(sqlite3.connect(h.store)) as db:           # the fleet's own store, under the test's directory
+        return db.execute("SELECT shown FROM turn_shown WHERE event = ?", (event,)).fetchone()[0]
+
+
+def typed(h, text):
+    return [prompt for prompt in prompts(h.cfg, "dev-prose") if text in prompt]
+
+
+async def answered(c, h, device, text, shown):
+    """`text` sent under `shown`, saved, typed by the worker's stand-in and replied to: the message's id."""
+    message_id = new_id()
+    await post(c, h.d, device, f"/v1/chats/{CHAT}/messages", shown_body(text, message_id, shown))
+    assert (await settled(h.ctx, device, message_id))["state"] == "saved"
+    await worked(h.cfg, h.ctx, f"app:{device}:{message_id}", CHAT)
+    return message_id
+
+
+async def held(c, h, device, text, shown):
+    """`text` sent under `shown` and held by the worker before its send: the message's id."""
+    message_id = new_id()
+    await post(c, h.d, device, f"/v1/chats/{CHAT}/messages", shown_body(text, message_id, shown))
+    assert (await settled(h.ctx, device, message_id))["state"] == "saved"
+    async with asyncio.timeout(WORKED_WITHIN_S):
+        while find_turn(h.store, f"app:{device}:{message_id}").state not in TURN_ENDED:
+            await asyncio.to_thread(fleet.tick, h.cfg)
+            await asyncio.sleep(0.2)
+    await ticked(h.ctx, lambda: by(h.ctx, CHAT, "john")[-1]["delivery"]["state"] != "saved")
+    turn = find_turn(h.store, f"app:{device}:{message_id}")
+    delivery = by(h.ctx, CHAT, "john")[-1]["delivery"]
+    assert (turn.state, turn.hold, turn.sent_at) == ("held", "not-sent", None), turn
+    assert (delivery["state"], delivery["line"], delivery["resend"]) == ("held_unsent", "Held: nothing sent", True)
+    return message_id
+
+
+def test_the_dialog_commits_own_copy_opens_no_socket_and_never_the_settings_file(tmp_path):       # Review Focus 1
+    # At either commit, since the stand-in follows no marker. Each development subcommand of the real copy is run by
+    # this test itself under the recorder, with HOME at a directory that holds a canary, on the fleet's own data, and
+    # in the development gateway's whole launch environment (C8.7), as `launch.call_launcher` makes it: the fleet's tmux
+    # variables, and the PATH that reaches agent-deck's stand-in first. `identity` and `discussion-submit` run
+    # everywhere and are not stood in: for them the two assertions are a tripwire on the copy itself, at this commit.
+    cfg, _ = dialog_config(tmp_path)
+    try:
+        home, canary = fake_home(tmp_path)
+        with closing(open_store(cfg.store_path)) as db:
+            copy = current(db, cfg)
+        row = next(row for row in fleet_rows(cfg) if row["title"] == "dev-prose")
+        first = json.loads(Path(row["transcript_path"]).read_text().splitlines()[0])
+        request = f"{first['sessionId']}:{first['uuid']}"
+        env = {**os.environ, **development_env(cfg), "PATH": _development_path(cfg)}
+        assert shutil.which("agent-deck", path=env["PATH"]) == cfg.agent_deck   # the fleet's stand-in, never hera's own
+
+        def run_recorded(sub, payload):
+            out, events = recorded(cfg.conductor_python, copy.dir / "director", data_dir(cfg), sub, payload, home,
+                                   env=env)
+            assert out.returncode == 0, (sub, out.stderr)
+            names = {event for event, _ in events}
+            assert "open" in names, sub                                      # the recorder was listening
+            assert not {name for name in names if name.startswith("socket.") and name != "socket.gethostname"}, sub
+            assert str(canary) not in {path for event, path in events if event == "open"}, sub
+            return json.loads(out.stdout)
+
+        identity = run_recorded("identity", {"where": "local/dev-prose", "session": {"id": PROSE_ID}})
+        bind = {"where": "local/dev-prose", "identity": identity, "context": panes.PROSE, "request": request,
+                "surface": "channel", "human": request}
+        run_recorded("init-stores", None)
+        discussion = run_recorded("dev-bind", bind)["discussion_id"]
+        run_recorded("dev-later", {"where": "local/dev-prose", "identity": identity, "context": LATER_TEXT,
+                                   "request": request, "human": request})
+        event = f"app:7c1e2b9a40d3:{new_id()}"                               # a turn for the worker to take or hold
+        saved = run_recorded("discussion-submit", {"discussion_id": discussion, "body": FIRST, "event_id": event})
+        assert (saved["status"], saved["state"]) == ("saved", "received")
+        store = data_dir(cfg) / "direct-threads.sqlite3"
+        for _ in range(40):
+            if find_turn(store, event).state in TURN_ENDED:
+                break
+            run_recorded("dev-tick", None)
+        assert find_turn(store, event).state in TURN_ENDED
+        run_recorded("dev-scan", {"questions": [], "sessions": {}})
+        only_the_stand_in_posted(cfg)
+        with closing(sqlite3.connect(store)) as db:
+            posted = [key.split(":")[0] for (key,) in db.execute("SELECT key FROM posts")]
+        assert {"surface", "later"} <= set(posted)                           # the copy's own `post` ran under the recorder
+        if find_turn(store, event).state == "held":
+            assert "shown" in posted                                         # and its `show_current`, after the hold
+    finally:
+        fleet.down(cfg)
+
+
+def test_a_message_at_once_after_the_opening_is_typed(tmp_path):
+    with handed(tmp_path) as h:
+        device = begin(h.d)
+
+        async def go():
+            async with client_for(build_app(h.ctx)) as c:
+                assert [m["text"] for m in by(h.ctx, CHAT, "agent")] == [panes.PROSE]
+                return await answered(c, h, device, FIRST, newest(h)["message_id"])
+
+        message_id = run(go())
+        turn = find_turn(h.store, f"app:{device}:{message_id}")
+        assert turn.state in ("ready", "done") and turn.hold is None and turn.sent_at is not None
+        assert handed_over(h, f"app:{device}:{message_id}") == f"opening:{h.discussion}"
+        (prompt,) = typed(h, FIRST)                                      # typed once, under the opening it answers
+        assert prompt.endswith(f"\n\nJohn:\n{FIRST}") and panes.PROSE in prompt
+        assert by(h.ctx, CHAT, "agent")[-1]["text"] == scripted_reply("dev-prose", 0)
+        assert h.ctx.db.execute("SELECT COUNT(*) FROM conductor_sends").fetchone()[0] == 0
+
+
+def test_a_reply_under_a_message_the_session_moved_past_is_held_and_sent_again_is_typed_under_the_newer(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    with handed(tmp_path) as h:
+        device = begin(h.d)
+        again = new_id()
+
+        async def go():
+            async with client_for(build_app(h.ctx)) as c:
+                opening = newest(h)["message_id"]
+                await answered(c, h, device, FIRST, opening)
+                stale = await held(c, h, device, STALE, opening)             # written under the opening: superseded
+                assert typed(h, STALE) == []                                 # the pane: nothing typed
+                # the message shown after the hold repeats the chat's last message: it makes none
+                assert [m["text"] for m in by(h.ctx, CHAT, "agent")] == [panes.PROSE, scripted_reply("dev-prose", 0)]
+                await post(c, h.d, device, f"/v1/chats/{CHAT}/messages/{stale}/resend",
+                           {"resend_id": again, "hold_ms": 0, "shown_message_id": newest(h)["message_id"]})
+                assert (await settled(h.ctx, device, again))["state"] == "saved"
+                await worked(h.cfg, h.ctx, f"app:{device}:{again}", CHAT)
+                return stale
+
+        stale = run(go())
+        logged = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+        assert [(e["message"], e["discussion"], e["kind"]) for e in logged if e["event"] == "handover.held"] == [
+            (stale, h.discussion, "own_discussion")]
+        assert len(typed(h, STALE)) == 1 and typed(h, STALE)[0].endswith(f"\n\nJohn:\n{STALE}")
+        assert scripted_reply("dev-prose", 0) in typed(h, STALE)[0]          # under the newer message
+        assert by(h.ctx, CHAT, "agent")[-1]["text"] == scripted_reply("dev-prose", 1)
+        assert h.ctx.db.execute("SELECT COUNT(*) FROM conductor_sends").fetchone()[0] == 0
+
+
+def test_a_reply_that_ends_with_a_question_joins_the_chat_once(tmp_path):
+    # The second run's surprise 4: dev-prose's second reply ends with a question, which the next scan pages. The
+    # fleet's pass names it by its discussion, as the scanner's does, so it is the turn's reply and no message more.
+    with handed(tmp_path) as h:
+        device = begin(h.d)
+
+        async def go():
+            async with client_for(build_app(h.ctx)) as c:
+                await answered(c, h, device, FIRST, newest(h)["message_id"])
+                await answered(c, h, device, STALE, newest(h)["message_id"])
+            await asyncio.to_thread(fleet._scan, h.cfg)
+            await one_tick(h.ctx)
+            await one_tick(h.ctx)
+
+        run(go())
+        said = scripted_reply("dev-prose", 1)
+        assert said.endswith("?") and [m["text"] for m in by(h.ctx, CHAT, "agent")].count(said) == 1
+
+
+def test_a_later_message_joins_the_chat_and_a_reply_to_it_is_typed(tmp_path):
+    with handed(tmp_path) as h:
+        device = begin(h.d)
+        digest = hashlib.sha256(LATER_TEXT.encode()).hexdigest()[:16]
+
+        async def go():
+            async with client_for(build_app(h.ctx)) as c:
+                await answered(c, h, device, FIRST, newest(h)["message_id"])
+                # on a thread of its own, as `fleet.tick` is run: it runs the launcher by a loop of its own
+                assert await asyncio.to_thread(fleet.later, h.cfg, "dev-prose", LATER_TEXT) == {
+                    "discussion_id": h.discussion, "digest": digest}
+                await ticked(h.ctx, lambda: newest(h)["text"] == LATER_TEXT)
+                assert key_of(h, newest(h)["message_id"]) == f"later:{h.discussion}:{digest}"
+                return await answered(c, h, device, AGAIN_TEXT, newest(h)["message_id"])
+
+        message_id = run(go())
+        assert handed_over(h, f"app:{device}:{message_id}") == f"later:{h.discussion}:{digest}"
+        assert len(typed(h, AGAIN_TEXT)) == 1 and LATER_TEXT in typed(h, AGAIN_TEXT)[0]
+
+
+def test_after_a_hold_the_shown_message_joins_the_chat_and_a_reply_to_it_is_typed(tmp_path):
+    with handed(tmp_path) as h:
+        device = begin(h.d)
+        wall = h.ctx.clock
+
+        async def go():
+            async with client_for(build_app(h.ctx)) as c:
+                opening = newest(h)["message_id"]
+                await answered(c, h, device, FIRST, opening)
+                assert fleet.later(h.cfg, "dev-prose", LATER_TEXT, unposted=True) == {"discussion_id": None, "digest": None}
+                # rule 5's minute read, against the unposted response (Task 6's check: in the fleet it stands under
+                # the newest prompt's request, the turn's own, which the chat knows): the chat is not closed
+                before = time.time()
+                h.ctx.clock = Ahead(65.0)
+                await one_tick(h.ctx)
+                assert h.ctx.engine._chat_read_at[CHAT] >= before + 65.0     # the read was made, by the clock moved on
+                h.ctx.clock = wall
+                assert get_item(h.ctx.db, CHAT)["state"] == "open" and newest(h)["text"] == scripted_reply("dev-prose", 0)
+                await held(c, h, device, STALE, opening)                     # stale: held, and the current message shown
+                await ticked(h.ctx, lambda: newest(h)["text"] == LATER_TEXT)
+                shown = newest(h)
+                assert key_of(h, shown["message_id"]).startswith(f"shown:{h.discussion}:")
+                item = get_item(h.ctx.db, CHAT)
+                assert (item["state"], item["since"]) == ("open", shown["at"])
+                message_id = await answered(c, h, device, AGAIN_TEXT, shown["message_id"])
+                return key_of(h, shown["message_id"]), message_id
+
+        key, message_id = run(go())
+        assert handed_over(h, f"app:{device}:{message_id}") == key
+        assert typed(h, STALE) == [] and len(typed(h, AGAIN_TEXT)) == 1 and LATER_TEXT in typed(h, AGAIN_TEXT)[0]
