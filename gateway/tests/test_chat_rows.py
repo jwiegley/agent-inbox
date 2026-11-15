@@ -19,7 +19,8 @@ from agent_inbox.lifecycle import close
 from agent_inbox.model import blank_message
 from agent_inbox.readers.discussions import Row, read_discussions
 from agent_inbox.readers.scanstate import StateView, parse_pass
-from agent_inbox.shape.chats import shape_discussion_chat
+from agent_inbox.shape import chats as shaper
+from agent_inbox.shape.chats import row_messages, shape_discussion_chat
 from agent_inbox.store import get_item, newest_message, put_item, put_message
 from tests import test_engine_withdraw as W
 from tests import test_session_chats as chats
@@ -189,6 +190,30 @@ def test_a_shown_row_that_made_a_message_long_ago_still_stands_before_the_one_th
                       shown=[(a, "conv:req-7", SHOWN_TEXT, NOW - 30), (E16, "conv:req-7", SHOWN_TEXT, NOW + 602)])
     assert row_keys(path, now=NOW + 700) == [f"shown:{DISCUSSION}:{a}"]
     assert row_keys(path, now=NOW - 30 + 30 * DAY + 60) == []
+
+
+def sanitized(monkeypatch):
+    """The texts that the chat shaper hands the sanitizer from here on, each call's in turn."""
+    texts = []
+    real = shaper.sanitize
+    monkeypatch.setattr(shaper, "sanitize", lambda text: texts.append(text) or real(text))
+    return texts
+
+
+def test_a_discussion_with_no_shown_row_inside_the_30_days_has_none_of_its_replies_read(tmp_path, monkeypatch):
+    # R1 of the fix wave's return: since S3 the candidates are not cut at the 30 days, and a discussion that ever had
+    # a shown row had every reply of its history sanitized at each read of its rows. A shown row past the 30 days
+    # can only be the message before a later shown row, so with none inside them no reply is read at all.
+    path = rows_store(tmp_path, shown=[(E16, "conv:req-7", SHOWN_TEXT, NOW + 602)],
+                      later=[(D16, "conv:req-5", LATER, NOW - 300), (F16, "conv:req-6", LATER, NOW + 20 * DAY)],
+                      posts=done("later", D16) + done("later", F16) + done("shown", E16))
+    (discussion,), turns = read_discussions(path)
+    texts = sanitized(monkeypatch)
+    aged = row_messages(discussion, turns, NOW + 602 + 30 * DAY + 60)
+    assert [(row.kind, row.digest) for row in aged] == [("later", F16)] and texts == []
+    within = row_messages(discussion, turns, NOW + 700)      # the shown row inside them: judged against the replies
+    assert [(row.kind, row.digest) for row in within] == [("later", D16), ("shown", E16), ("later", F16)]
+    assert texts == [ANSWERED]
 
 
 def test_a_row_takes_the_place_its_making_gives_it_and_a_reply_the_place_of_its_send(tmp_path):
@@ -453,6 +478,22 @@ def test_a_discussion_past_30_days_counts_by_the_newest_of_its_rows_that_make_a_
     read(ctx, engine, store, NOW)
     assert (get_item(ctx.db, CHAT_ID) is not None) is registered
     assert keys(ctx) == ([DISC_KEY, key] if registered else [])
+
+
+def test_a_tick_over_an_aged_discussion_that_once_had_a_shown_row_sanitizes_none_of_its_replies(tmp_path, monkeypatch):
+    # R1 of the fix wave's return, at the engine: the 30 days' third term is read at every tick, on the event loop,
+    # for each discussion past them, and the director deletes no discussion and no turn. The sanitizer's calls are
+    # counted, not the clock.
+    key = f"shown:{DISCUSSION}:{E16}"
+    ctx, store, engine = rows_ctx(tmp_path, shown=[(E16, "conv:req-7", SHOWN_TEXT, NOW - 35 * DAY)],
+                                  posts=done("shown", E16))
+    with closing(sqlite3.connect(store)) as db, db:     # a surface 40 days old, its one turn answered 39 days ago
+        db.execute("UPDATE discussions SET created = ?", (NOW - 40 * DAY,))
+        db.execute("UPDATE turns SET created = ?, sent_at = ?", (NOW - 39 * DAY, NOW - 39 * DAY + 2))
+    texts = sanitized(monkeypatch)
+    read(ctx, engine, store, NOW)
+    read(ctx, engine, store, NOW + 5)
+    assert get_item(ctx.db, CHAT_ID) is None and key not in keys(ctx) and texts == []
 
 
 def test_a_discussion_whose_rows_cannot_be_read_counts_by_none_of_them_and_the_tick_goes_on(tmp_path, caplog):

@@ -330,7 +330,10 @@ def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[
     taken (`shape_discussion_chat`). It is judged whatever its age: `turns` are not cut at the 30 days, nor are the
     rows that stand before a shown one, since the message that a row repeats is always older than the row, and a
     row judged against the last 30 days alone would cease to be equal, and so become a message, once the reply it
-    repeats had passed them (S3 of phase 2E's whole-branch review); the 30 days cut only what is returned. The
+    repeats had passed them (S3 of phase 2E's whole-branch review); the 30 days cut only what is returned. Where
+    no shown row that counts is inside the 30 days, none can be returned, one past them being only ever the message
+    before a later shown row, so the later rows inside them are returned and no reply is read: the engine reads a
+    discussion's rows at every tick once it is past its 30 days, and a reply is sanitized to be read. The
     texts are compared as the director wrote them, before the sanitizer, as the director itself compares them
     (C8.4). Only `shown` rows collapse, and only onto a message of the discussion's own, the director's: the
     director records no later message that repeats an opening or a reply, and a message that the chat holds from
@@ -339,8 +342,8 @@ def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[
     post is done, so both then stand in the chat: accepted, the store dropping no message."""
     cutoff = now - RETENTION_S
     counted = [row for row in discussion.rows if row.posted and _ROW_DIGEST.fullmatch(row.digest)]
-    if all(row.kind == "later" for row in counted):  # nothing can collapse, so no reply is sanitized a second time
-        return [row for row in counted if row.created >= cutoff]
+    if not any(row.kind == "shown" and row.created >= cutoff for row in counted):  # no reply is sanitized for it
+        return [row for row in counted if row.kind == "later" and row.created >= cutoff]
     replies = sorted((t for t in turns if t.discussion == discussion.id and _reply_text(t)),
                      key=lambda t: (t.created, t.event))
     # Each message that the chat shows of the discussion, in the chat's order, a shown row's joining as it is made:
