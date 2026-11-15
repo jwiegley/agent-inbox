@@ -385,6 +385,21 @@ Phase 2D's paths (the app plan's Task 5), run on 2026-11-14 between 16:20 and 17
 
 Seen in the run and worth knowing: a card that returns after `Question gone` keeps the earlier card's age when the fixture asks the identical question again. Row 8's card read `3m`, `Waiting at a menu for 3 min` and `re-read 16:45` for a menu 56 s old, its `since` the earlier card's (noted, no change). A card whose tap raced its pane reads `Question gone` in the history, where one answered in its pane and left alone reads `Answered in the pane` (row 9; listed for John). On a new store every Simulator pairs anew, and a second one, here the iPad, is approved from the first's Health, Roster, Approve. When the session answered the reply of row 7, the chat's notification on the fake phone was replaced by a passive one and not cleared (the gateway's README has its words). Three small things the run saw in the app were fixed after it on the same branch, by the residual round's third part. After rows 4 and 5 `dev-prose`'s chat held two answered bars and the composer's Next, with the keyboard up no message was visible, and the bars' Next buttons looked cut at the bottom (the ruling: at most one resolved question keeps its place above the composer, and none with a Next of its own while John writes). `dev-permission`'s row in the stream drew `Bash command`, an empty line, then `re-read 16:33` (the ruling: a row draws no empty line). The third is the blank offline Fleet of the dashboard run's closing paragraph. The run also read `Held: nothing sent` and Send again on a discussion's held turn (John's decision J1); the gateway's README records both with its run.
 
+### The handover's run
+
+The handover (the chat names the newest agent message it listed at the tap, and the gateway hands that to the director) and John's decision of 2026-11-15 (a reply under a message the director does not hold goes by the direct route) were seen in the app on 2026-11-15, between 13:16 and 13:48 PST, by an agent of the coordinator's: the app at 270b156 in the iPhone 17 Pro Simulator, paired with the development gateway, whose router copy was the director's handover commit b3b7ec6 and whose Health read `Capabilities` `R1 R2 R6 R8 Handover`. The rows, with what the pane and the stores showed, are in `gateway/README.md` ("The handover's run"); every row was as expected. What the app showed:
+
+| # | Path | What showed (2026-11-15) |
+| --- | --- | --- |
+| 1 | A message sent at once after a discussion's opening | `Sending`, `Saved`, `Sent {time}`, then the reply; never `Held: nothing sent`. |
+| 2 | A message that waited in the outbox while a later message joined the chat | `Queued: sends when hera answers`, then `Held: nothing sent` with Send again; Send again, tapped with the later message on screen, `Sending`, `Saved`, `Sent {time}`. |
+| 3 | A later message of the session's | joins the chat once and brings the chat's row back to the stream. |
+| 4 | A message shown after a hold | joins the chat as its newest message; a reply under it is `Saved` and `Sent {time}`. |
+| 5 | A reply under a prose page in a chat that a discussion binds | `Sending`, then `Sent; no reply matched yet`, as a direct send reads; the reply joins the chat. |
+| 6 | The same while a turn of the discussion is unsettled | `Held: nothing sent` with Send again; Send again, once the turn has settled, `Sending`, `Sent; no reply matched yet`. |
+
+Seen in the run: with the keyboard up, a long chat's newest messages and a held message's Send again stood behind the composer's panel, and taps aimed at Send again did nothing; fixed after the run on the same branch. A message that waits in the outbox has no bubble of its own, only `Queued: sends when hera answers` under the composer.
+
 ### Further checks on the devices
 
 | # | Check | Needs | Expected | Result (date) |
