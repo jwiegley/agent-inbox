@@ -24,7 +24,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion
 from agent_inbox.logrule import log_event
 from agent_inbox.store import get_item, put_item, txn
-from tests.helpers import discussion_store_of, make_ctx, run
+from tests.helpers import discussion_store_of, make_ctx, run, set_capabilities
 from tests.test_engine_withdraw import DISCUSSION, T0, chat_sources, slot_after, turn
 from tests.test_handover import (CHAT, DISCORD_EVENT, HANDOVER, MESSAGES, OTHER, bound_chat, events, named, payload,
                                  said)
@@ -468,3 +468,23 @@ def test_a_send_into_another_session_says_nothing_of_this_chat(tmp_path):
     with txn(ctx.db):
         ctx.db.execute("UPDATE conductor_sends SET session_id = ?", (WORKER,))
     assert read_at(ctx, engine, at, "native:typed-in-the-pane")[0] == "resolved_elsewhere"
+
+# The chat's turn while a send of the direct route's waits for its reply (R6 of the fix wave's return).
+
+@pytest.mark.parametrize("caps", [HANDOVER, None])
+def test_a_bound_chats_turn_stays_the_agents_while_a_direct_send_of_the_chat_awaits_its_reply(tmp_path, caps):
+    # The send's own settle gives the chat to the agent (`conductor._turn_follows`), and the shaper, which reads
+    # the discussion store alone, gives it back to John unless a turn of a discussion is unfinished: a working
+    # session moves its row at once, so the chat read as John's turn while his direct reply was being answered.
+    ctx, engine, at = open_chat_of(tmp_path)
+    if caps is not None:
+        set_capabilities(ctx, caps)
+    own_send(ctx, "sent", request=JOHNS)
+    with txn(ctx.db):
+        conductor._turn_follows(ctx, CHAT, T0 + 2)                           # as the send's settle leaves the chat
+    assert get_item(ctx.db, CHAT)["chat"]["turn"] == "agent"
+    run(Engine(ctx, chat_sources(T0 + 5, OPENING_TURN)).tick())              # a restart: the chat is shaped again
+    assert get_item(ctx.db, CHAT)["chat"]["turn"] == "agent"
+    own_send(ctx, "replied", request=JOHNS)                                  # its reply is matched
+    run(Engine(ctx, chat_sources(T0 + 10, OPENING_TURN)).tick())
+    assert get_item(ctx.db, CHAT)["chat"]["turn"] == "john"
