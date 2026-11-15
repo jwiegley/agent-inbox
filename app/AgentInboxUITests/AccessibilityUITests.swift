@@ -110,15 +110,28 @@ final class AccessibilityUITests: XCTestCase {
         app.backOnTheStack()
         let steward = element("conductor-nix-steward")
         for _ in 0..<4 where !steward.exists { app.swipeUp() }
+        bringClearOfTheFoot(steward)
         steward.tap()
         XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "a steward's detail")
         app.backOnTheStack()
         let topic = element("fleet-topic-nix-config")
         for _ in 0..<4 where !topic.exists { app.swipeUp() }
+        bringClearOfTheFoot(topic)
         topic.tap()
         XCTAssertTrue(app.buttons["Steward nix-steward"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "a topic")
+    }
+
+    /// Scrolls the list up, a quarter of the screen at a time, until `row` stands clear of the screen's last 100 pt. A
+    /// `List` holds a row as soon as its top edge is drawn, and on an iPhone the Fleet's search field floats over the
+    /// foot of the list: a row tapped there is tapped on the field, and opens nothing. Which rows stand there follows
+    /// the height of the rows above them, which a row's layout changes.
+    private func bringClearOfTheFoot(_ row: XCUIElement) {
+        for _ in 0..<8 where row.exists && row.frame.maxY > app.frame.maxY - 100 {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        }
     }
 
     /// The composer's capsule is 44 pt tall about a field one line of text tall: a tap on the capsule above the field puts
