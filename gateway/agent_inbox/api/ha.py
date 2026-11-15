@@ -686,9 +686,10 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
 
     The item is read as the chat it is (`chats._chat`), None for an item that is no chat, and the reply's route is
     settled as the app's message's is (`chats.route_of`, by `_reply_captured`): the chat's own, or the direct route
-    in a chat that a discussion binds where the chat's newest agent message is one that the director does not hold
-    and its ask is the item's (C7.3; John's decision of 2026-11-15); then the switches, the kill switch, the
-    breaker and the pause of that route's path (`chats._check_switches`); the chat and the text, as the app's
+    in a chat that a discussion binds where the chat's newest agent message is one that the director does not hold,
+    the item has an ask and that message's ask is the item's (C7.3; John's decision of 2026-11-15); then the
+    switches, the kill switch, the breaker and the pause of that route's path (`chats._check_switches`); the chat
+    and the text, as the app's
     message takes them on that route (`chats._check_chat`), with `as_command` false and `confirm` null, which a
     notification can give neither, and no text read as empty: `not_found` for no chat, `already_answered` for one
     held or being sent and while a held Chat on an item of its session is under way, `needs_pane` for one with no
@@ -740,16 +741,17 @@ def _reply_captured(db: sqlite3.Connection, chat: dict | None) -> dict | None:
     message of the chat, so it is the capture of the chat's own newest agent message, as for a body without
     `shown_message_id` (`chats.captured_of`); None for no chat and for one that binds no discussion. The
     notification showed the item's ask, to which its nonce is bound by the display digest (C5.1), and nothing says
-    that it showed the chat's newest message where the two differ: a capture of the direct route's kind,
-    `not_directors`, then becomes `not_newest`, which is handed over as `other` and held, so that John's words are
-    typed at the session's prompt only under the message whose ask the notification carried (S7 of phase 2E's
-    whole-branch review)."""
+    that it showed the chat's newest message where the two differ, or where the item asks nothing, two asks that
+    are both null being no match: a capture of the direct route's kind, `not_directors`, then becomes `not_newest`,
+    which is handed over as `other` and held, so that John's words are typed at the session's prompt only under
+    the message whose ask the notification carried (S7 of phase 2E's whole-branch review, and R5 of its fix
+    wave's return)."""
     captured = chats.captured_of(db, chat, (False, None))
     if captured is None or captured["shown_kind"] != NOT_DIRECTORS:
         return captured
     newest = newest_message(db, chat["id"], "agent")
-    return captured if newest is not None and newest[1]["ask"] == chat["ask"] else {**captured,
-                                                                                   "shown_kind": "not_newest"}
+    shown = chat["ask"] is not None and newest is not None and newest[1]["ask"] == chat["ask"]
+    return captured if shown else {**captured, "shown_kind": "not_newest"}
 
 
 async def _carry(ctx: Context, route: str, chat: dict, message: dict) -> None:

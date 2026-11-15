@@ -1395,6 +1395,7 @@ def test_a_reply_from_a_notification_under_a_message_the_director_does_not_hold_
     (PAGE, None, "Shall I also rebuild the index?", "other", "not_newest"),  # not what the notification showed
     (f"later:{DISC}:0123", DISC, ASK, "other", "unnamed"),                   # a director's key out of form
     (None, None, None, "other", "none"),                                     # a chat that holds no agent message
+    (PAGE, None, None, "other", "not_newest"),                               # neither it nor the item asks anything
 ])
 def test_a_reply_from_a_notification_that_is_no_positive_match_is_handed_over_as_other(tmp_path, key, binding, ask,
                                                                                        shown, kind):
@@ -1404,6 +1405,13 @@ def test_a_reply_from_a_notification_that_is_no_positive_match_is_handed_over_as
     submitted = submitting(ctx)
     if key is not None:
         chat_says(ctx, chat, key, binding, ask)
+    if key is not None and ask is None:
+        # R5 of the fix wave's return: two asks that are both null are no match, since nothing then says that the
+        # notification showed that message. The composer gives a chat that asks nothing no Reply button (C7.2), so
+        # the case is reached here by taking the item's ask from under its card, whose digest is left standing.
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE items SET data = json_set(data, '$.ask', json('null')) WHERE id = ?", (chat["id"],))
+        assert get_item(ctx.db, chat["id"])["ask"] is None
     async def go():
         async with client_for(build_app(ctx)) as c:
             return await replied(c, buttons["reply"], ctx=ctx)
