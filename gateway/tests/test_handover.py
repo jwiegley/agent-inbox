@@ -8,6 +8,7 @@ that the director holds before its send, by ids and the kind alone."""
 import dataclasses
 import json
 import logging
+import re
 
 import pytest
 
@@ -15,11 +16,12 @@ from agent_inbox.clock import ts
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import SHOWN
+from agent_inbox.ids import UUID4
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
 from agent_inbox.readers.discussions import Turn
 from agent_inbox.store import put_message, txn
-from tests.helpers import run, set_capabilities
+from tests.helpers import contract_section, run, set_capabilities
 from tests.test_session_chats import (AGAIN, BOUND, DISC, MID, NOW, ORIGINAL, RESEND, WORKER, calls, held_original,
                                       held_turn_sources, message, msg, resend_path, setup, submits)
 
@@ -32,6 +34,18 @@ APP_REPLY = "app:7c1e2b9a40d3:8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"
 HA_REPLY = "app:ha:watch:8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"
 HANDOVER = Capabilities(r1=True, r2=True, handover=True)
 MESSAGES = f"/v1/chats/{CHAT}/messages"
+
+# Names that C8.4's one pattern of `shown` takes and names that it refuses, the director's own test's among them
+# (`HandoverStoreTests.test_shown_goes_by_one_pattern`), as texts.
+_UUID, _HEX24 = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", "9a8b7c6d5e4f3a2b1c0d9e8f"
+SHOWN_GOOD = (f"opening:{_HEX24}", "answer:0", "answer:1435990000000000001", f"answer:app:7c1e2b9a40d3:{_UUID}",
+              f"answer:app:ha:iphone:{_UUID}", f"answer:app:ha:watch:{_UUID}", f"later:{_HEX24}:{DIGEST}",
+              f"shown:{_HEX24}:{DIGEST}", "other")
+SHOWN_BAD = ("", "Other", "other\n", " other", f"opening:{_HEX24.upper()}", f"opening:{_HEX24[:-1]}",
+             f"opening:{_HEX24}:0", f"disc:{_HEX24}", "answer:", "answer:30a", "answer:-1", "reply:300",
+             f"answer:app:ha:ipad:{_UUID}", f"answer:app:7c1e2b9a40d3:screen:{_UUID}",
+             f"answer:app:7c1e2b9a40d3:{_UUID}".upper(), f"later:{_HEX24}", f"later:{_HEX24}:{DIGEST[:-1]}",
+             f"shown:{_HEX24}:{DIGEST}:0", f"surface:{_HEX24}:0", f"opening:{_HEX24}\n", "answer:\u0663")
 
 def bound_chat(tmp_path, caps=None):
     """`setup`'s context with BOUND's chat opened, and the copy's capabilities `caps` where given."""
@@ -56,6 +70,15 @@ def named(shown, **over):
 
 def events(caplog):
     return [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+
+def test_the_gateways_pattern_of_shown_is_the_one_that_the_contracts_print():
+    # M4 of phase 2E's whole-branch review: `SHOWN` is written out by hand, and C8.4 prints the one pattern that R2
+    # checks `shown` by. A name that the gateway kept and R2 refused would read Not sent; one that R2 would take and
+    # the gateway did not keep would be handed over as `other` and held. The printed text, its `<uuid>` C0.5's and
+    # its anchors left off, since the gateway matches the whole text (`fullmatch`), is the gateway's pattern.
+    printed = re.findall(r"against the one pattern `\^\(\?:([^`]+)\)\$`", contract_section("8.4"))
+    assert [text.replace("<uuid>", UUID4.pattern) for text in printed] == [SHOWN.pattern]
+    assert all(SHOWN.fullmatch(name) for name in SHOWN_GOOD) and not any(SHOWN.fullmatch(name) for name in SHOWN_BAD)
 
 @pytest.mark.parametrize("bad", ["m-0", "m-", "48213", "M-5", " m-5", "m-12345678901234567890", "", 7, ["m-5"]])
 def test_a_shown_message_id_out_of_its_form_is_malformed_on_either_route_and_nothing_is_held(tmp_path, bad):
