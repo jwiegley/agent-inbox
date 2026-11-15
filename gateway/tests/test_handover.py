@@ -5,6 +5,7 @@ at acceptance, in the accepting transaction and never after, as the director's o
 its kind; C8.4's fourth key, `shown`, sent only while the approved copy carries the marker `handover`, the write's row
 marked as handed over before the launcher is called; and the log line `handover.held`, once for a handed-over turn
 that the director holds before its send, by ids and the kind alone."""
+import dataclasses
 import json
 import logging
 
@@ -168,6 +169,28 @@ def test_a_handed_over_turn_that_the_director_holds_is_logged_once_by_ids_and_ki
     held = [e for e in events(caplog) if e["event"] == "handover.held"]
     assert [{k: v for k, v in e.items() if k != "at"} for e in held] == [
         {"event": "handover.held", "chat": CHAT, "message": MID, "discussion": DISC, "kind": kind}]
+
+@pytest.mark.parametrize("state,sent_at,delivery", [("received", None, "saved"), ("waiting", NOW - 90, "sent")])
+def test_a_handed_over_turn_that_is_not_held_is_logged_nothing(tmp_path, caplog, state, sent_at, delivery):
+    # The parked finding of Task 2: `handover.held` counts the director's holds, the count that ruling 15 puts before
+    # John, so a turn handed over and then read as saved, or as sent, is no line and leaves its row unmarked.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    calls(ctx, d, (MESSAGES, named(said(ctx, f"disc:{DISC}", NOW - 60), hold_ms=0)), tick=NOW + 1)
+    sources = held_turn_sources(ctx, d, NOW + 10)
+    discussions, (turn,) = sources.discussion_rows
+    sources.discussion_rows = (discussions, [dataclasses.replace(turn, state=state, hold=None, sent_at=sent_at)])
+    run(Engine(ctx, sources).tick())
+    assert message(ctx, MID)["delivery"]["state"] == delivery
+    got = payload(ctx, MID)
+    assert got["handed_over"] is True and "held_logged" not in got
+    log_event("test.listening")
+    heard = [e["event"] for e in events(caplog)]
+    assert "test.listening" in heard and "handover.held" not in heard
+    sources.discussion_rows = (discussions, [turn])                          # and held after all: the one line, then
+    run(Engine(ctx, sources).tick())
+    assert payload(ctx, MID)["held_logged"] is True
+    assert [e["kind"] for e in events(caplog) if e["event"] == "handover.held"] == ["own_discussion"]
 
 def test_a_held_turn_that_no_submit_handed_over_is_logged_nothing(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
