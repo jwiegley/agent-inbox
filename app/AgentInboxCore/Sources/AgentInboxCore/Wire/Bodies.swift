@@ -183,7 +183,8 @@ public struct ReadBatchBody: JSONBody, Equatable {
     }
 }
 
-/// `POST /v1/chats/{chat_id}/messages` (C3.4).
+/// `POST /v1/chats/{chat_id}/messages` (C3.4). Besides the message it says what the chat showed when John sent
+/// (`shown_message_id`, CC-74), so that hera types his reply only under the message he had read.
 public struct MessageBody: JSONBody, Equatable {
     /// A new lowercase UUID, or the id of the message being sent again.
     public var messageId: String
@@ -194,13 +195,19 @@ public struct MessageBody: JSONBody, Equatable {
     /// The name of the control a steward message asks for, once John has confirmed its effect (C8.6); else `nil`.
     public var confirm: String?
     public var holdMs: Int
+    /// The `message_id` of the newest agent message that the chat listed at the tap that sends, `m-` and a seq
+    /// (`Ids.isAgentMessageId`); `nil` when it listed none. It is taken at the tap and kept with the message: every send
+    /// of it carries the tap's value, a confirmation's second tap and the outbox's later send too. The key is always
+    /// sent, as `null` for `nil` and never left out (C3.4).
+    public var shownMessageId: String?
 
-    public init(messageId: String, text: String, asCommand: Bool, confirm: String?, holdMs: Int) {
+    public init(messageId: String, text: String, asCommand: Bool, confirm: String?, holdMs: Int, shownMessageId: String? = nil) {
         self.messageId = messageId
         self.text = text
         self.asCommand = asCommand
         self.confirm = confirm
         self.holdMs = holdMs
+        self.shownMessageId = shownMessageId
     }
 
     public var json: JSONValue {
@@ -210,25 +217,32 @@ public struct MessageBody: JSONBody, Equatable {
             "as_command": .bool(asCommand),
             "confirm": orNull(confirm),
             "hold_ms": .int(Int64(holdMs)),
+            "shown_message_id": orNull(shownMessageId),
         ])
     }
 }
 
-/// `POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4).
+/// `POST /v1/chats/{chat_id}/messages/{message_id}/resend` (C3.4, CC-20). As a message's body does, it says what the chat
+/// showed (`shown_message_id`, CC-74).
 public struct ResendBody: JSONBody, Equatable {
     /// A new lowercase UUID; it becomes the new turn's message id.
     public var resendId: String
     public var holdMs: Int
+    /// The `message_id` of the newest agent message that the chat lists at the tap of Send again, never what the original
+    /// was written under; `nil` when it lists none. The key is always sent, as `null` for `nil` and never left out (C3.4).
+    public var shownMessageId: String?
 
-    public init(resendId: String, holdMs: Int) {
+    public init(resendId: String, holdMs: Int, shownMessageId: String? = nil) {
         self.resendId = resendId
         self.holdMs = holdMs
+        self.shownMessageId = shownMessageId
     }
 
     public var json: JSONValue {
         .object([
             "resend_id": .string(resendId),
             "hold_ms": .int(Int64(holdMs)),
+            "shown_message_id": orNull(shownMessageId),
         ])
     }
 }

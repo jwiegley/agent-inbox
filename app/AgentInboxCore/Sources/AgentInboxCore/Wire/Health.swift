@@ -147,8 +147,8 @@ public struct RouterCopy: Codable, Hashable, Sendable {
     public var commitsSince: Int
     public var filesChanged: Int
     public var drift: Bool
-    /// Which of R1, R2, R6 and R8 the approved copy carries, by its markers (C8.9); `nil` from a gateway that does not
-    /// report them.
+    /// Which of R1, R2, R6 and R8 the approved copy carries, and whether its R2 takes the handover, by its markers (C8.9);
+    /// `nil` from a gateway that does not report them.
     public var capabilities: RouterCapabilities?
 
     public init(
@@ -166,24 +166,27 @@ public struct RouterCopy: Codable, Hashable, Sendable {
 
 /// The router copy's capabilities (C10.1 `router_copy.capabilities`, C8.9): each `false` while its marker cannot be read.
 /// `r8` is R8's one-time answers (`APP_ONE_TIME`), and `noThenChat` (`no_then_chat`) the No, then chat that R8 carries
-/// besides them (S7): a gateway that serves four keys decodes it `false`, which fails closed.
+/// besides them (S7): a gateway that serves four keys decodes it `false`, which fails closed. `handover` is R2's handover
+/// of what the chat showed (`APP_HANDOVER`, C8.4), the sixth marker: a snapshot without the key reads it `false` too.
 public struct RouterCapabilities: Codable, Hashable, Sendable {
     public var r1: Bool
     public var r2: Bool
     public var r6: Bool
     public var r8: Bool
     public var noThenChat: Bool
+    public var handover: Bool
 
-    public init(r1: Bool, r2: Bool, r6: Bool, r8: Bool, noThenChat: Bool = false) {
+    public init(r1: Bool, r2: Bool, r6: Bool, r8: Bool, noThenChat: Bool = false, handover: Bool = false) {
         self.r1 = r1
         self.r2 = r2
         self.r6 = r6
         self.r8 = r8
         self.noThenChat = noThenChat
+        self.handover = handover
     }
 
     private enum CodingKeys: String, CodingKey {
-        case r1, r2, r6, r8, noThenChat
+        case r1, r2, r6, r8, noThenChat, handover
     }
 
     public init(from decoder: any Decoder) throws {
@@ -193,6 +196,7 @@ public struct RouterCapabilities: Codable, Hashable, Sendable {
         r6 = try c.decode(Bool.self, forKey: .r6)
         r8 = try c.decode(Bool.self, forKey: .r8)
         noThenChat = try c.decodeIfPresent(Bool.self, forKey: .noThenChat) ?? false
+        handover = try c.decodeIfPresent(Bool.self, forKey: .handover) ?? false
     }
 }
 

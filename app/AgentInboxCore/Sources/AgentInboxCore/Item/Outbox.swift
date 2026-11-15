@@ -35,10 +35,14 @@ public struct OutboxEntry: Codable, Equatable, Identifiable, Sendable {
     public let givenAt: WireTime
     /// The write's `hold_ms`, as the setting gave it then (§6.6).
     public let holdMs: Int
+    /// A message's `shown_message_id` (C3.4): the newest agent message its chat listed at the tap, which every send of the
+    /// entry carries, whatever the chat has taken since. `nil` when the chat listed none, for an answer, and for an entry
+    /// kept by a build that named no message, whose row has no such key.
+    public let shownMessageId: String?
 
     public init(
         id: String, kind: Kind, target: String, key: String?, condition: String?, path: AnswerPath?, displayDigest: String?,
-        text: String?, title: String, run: StreamRun?, givenAt: WireTime, holdMs: Int
+        text: String?, title: String, run: StreamRun?, givenAt: WireTime, holdMs: Int, shownMessageId: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -52,6 +56,7 @@ public struct OutboxEntry: Codable, Equatable, Identifiable, Sendable {
         self.run = run
         self.givenAt = givenAt
         self.holdMs = holdMs
+        self.shownMessageId = shownMessageId
     }
 }
 
@@ -80,6 +85,13 @@ public enum OutboxRefusal: Error, Equatable, Sendable {
 /// texts back to the chat's composer, in memory, and never sends an entry whose chat the store holds as Positron (C1.6,
 /// C3.4); and it takes no message for a chat the store holds as Positron (`enqueueMessage`). Each call reads or writes in
 /// one transaction.
+///
+/// A message's entry keeps what its chat showed at the tap (`shownMessageId`), and every send of the entry carries that
+/// value, however long after the tap and whatever the chat has taken since (C3.4). It lives in the entry's own JSON, so the
+/// table has no column for it and the schema no migration, and `OutboxEntry` is `Codable` by synthesis, with no decoding of
+/// its own: `WireCoding`'s encoder leaves a `nil` out and its decoder reads a missing key as `nil`. So a row written by a
+/// build that named no message reads as naming none, and "an entry that the outbox kept from a build that named no message
+/// holds no value and is sent with `null`, never without the key" (C3.4).
 public final class Outbox: Sendable {
     /// How far from now an entry's `givenAt` may be, either way, for it to go by itself: 600 s, in milliseconds.
     private static let window: Int64 = 600_000
@@ -130,11 +142,15 @@ public final class Outbox: Sendable {
     /// store's write of the turn, which empties the outbox of the chat's messages, and this one are ordered by the one
     /// writer, and no message of a Positron chat's is left here after it. A chat takes any number of messages, each
     /// under its own id; a `messageId` already in the outbox throws the database's error and leaves that entry as it was.
-    public func enqueueMessage(chat: Item, messageId: String, text: String, givenAt: WireTime, holdMs: Int) throws {
+    /// `shownMessageId` is what the chat showed at the tap, the newest agent message it listed or `nil` for none, which
+    /// the entry keeps for every send of it (C3.4).
+    public func enqueueMessage(
+        chat: Item, messageId: String, text: String, givenAt: WireTime, holdMs: Int, shownMessageId: String? = nil
+    ) throws {
         if chat.positron { throw OutboxRefusal.positron }
         let entry = OutboxEntry(
             id: messageId, kind: .message, target: chat.id, key: nil, condition: nil, path: nil, displayDigest: nil, text: text,
-            title: Self.title(of: chat), run: chat.stream, givenAt: givenAt, holdMs: holdMs)
+            title: Self.title(of: chat), run: chat.stream, givenAt: givenAt, holdMs: holdMs, shownMessageId: shownMessageId)
         try store.dbWriter.write { db in
             if try Bool.fetchOne(db, sql: "SELECT positron FROM item WHERE id = ?", arguments: [chat.id]) == true {
                 throw OutboxRefusal.positron

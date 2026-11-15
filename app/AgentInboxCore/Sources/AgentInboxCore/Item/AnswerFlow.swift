@@ -1662,7 +1662,11 @@ public final class AnswerFlow {
             withdraw(entry, text: text)
             return (.refused(line: Lines.notSentSend), true)
         }
-        let body = MessageBody(messageId: entry.id, text: text, asCommand: false, confirm: nil, holdMs: entry.holdMs)
+        // The message goes with what its chat showed at the tap, as the entry kept it, and with `null` where the entry
+        // names none, as one kept by a build that named no message (C3.4).
+        let body = MessageBody(
+            messageId: entry.id, text: text, asCommand: false, confirm: nil, holdMs: entry.holdMs,
+            shownMessageId: entry.shownMessageId)
         // From here to the return the message is on its way: one the store takes out of the outbox meanwhile, its chat
         // Positron's now, is set aside, and what came back for it decides below whether its text goes back.
         messagesOut.insert(entry.id)
