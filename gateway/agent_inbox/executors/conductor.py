@@ -419,7 +419,9 @@ async def _other_writer(ctx: Context, session_id: str) -> str | None:
 
     The session is one that a discussion binds where the chat that the store holds for it names a binding, as the
     engine keeps it from the director's store: a chat that binds none is read nothing for, and its sends go as they
-    always did. The director's store is read now, in one read off the event loop (`Sources.discussions`), under the
+    always did. The copy's marker `handover` is not read: the rule holds with it and without, since a declared
+    poll's label, a steward call and a No, then chat's text are typed into a bound session under either copy, and
+    the director's reading of bare words is older than the handover. The director's store is read now, in one read off the event loop (`Sources.discussions`), under the
     session's lock, which the discussion route's submit takes too, and the gateway's own messages after it with
     nothing awaited between that and the call of agent-deck but the transaction that keeps the baseline. A store
     that cannot be read, and a context with no sources, says nothing of the turns: the send is held (`unread`),

@@ -343,10 +343,13 @@ def test_the_check_is_made_at_the_send_under_the_sessions_lock_and_send_again_ty
     assert sends_of(ctx) == [("message", BOUND, MID, "refused"), ("resend", BOUND, RESEND, "sent")]
     assert [stdin for _, stdin in agent_deck_sends(ctx)] == [TEXT]
 
-def test_every_sender_of_the_direct_route_into_a_bound_session_waits_its_turn(tmp_path):
+@pytest.mark.parametrize("caps", [HANDOVER, Capabilities(r1=True, r2=True, r6=True, r8=True, no_then_chat=True)])
+def test_every_sender_of_the_direct_route_into_a_bound_session_waits_its_turn(tmp_path, caps):
     # The verifier's second precision again: placed at the send, the check covers the label of a declared poll's
-    # chosen option, which the direct route types bare into a bound session too (C8.12).
-    ctx, d, _, page = paged(tmp_path)
+    # chosen option, which the direct route types bare into a bound session too (C8.12). And it holds with or
+    # without the handover (R4 of the fix wave's return; C8.6): the label was typed bare before the marker was, and
+    # the director's reading of bare words that reach a waiting turn's transcript is older than the handover.
+    ctx, d, _, page = paged(tmp_path, caps=caps)
     turn_row(ctx, tmp_path, DISCORD_EVENT, "waiting")
     sent = run(conductor.send(ctx, ctx.catalog.session(BOUND), "Yes", chat_id=CHAT, op="answer",
                               item_id="ask:" + "c" * 32))
