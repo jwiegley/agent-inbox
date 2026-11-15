@@ -14,7 +14,7 @@ from agent_inbox.clock import ts
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
 from agent_inbox.executors.conductor import _with_reply
-from agent_inbox.executors.discussion import stored_message
+from agent_inbox.executors.discussion import capture, routed_direct, stored_message
 from agent_inbox.lifecycle import close
 from agent_inbox.model import blank_message
 from agent_inbox.readers.discussions import Row, read_discussions
@@ -446,6 +446,37 @@ def test_of_two_messages_at_one_time_the_chats_newest_is_the_one_the_store_took_
     read(ctx, Engine(ctx, None), store, NOW + 90)
     assert newest_message(ctx.db, CHAT_ID, "agent")[0] == again
     assert get_item(ctx.db, CHAT_ID)["state"] == "done_for_now" and reads_from(ctx)[0] == PROSE_ASK
+
+
+def test_known_gap_r3_a_turns_reply_joins_the_chat_before_a_direct_reply_that_the_session_wrote_earlier(tmp_path):
+    # A KNOWN GAP, not a rule (R3 of the fix wave's return, not built; the re-reviewer's probe B, kept to name it).
+    # A turn's reply stands at its turn's send, and a reply of the direct route at the time its poll stored it. So
+    # a turn typed after the session wrote that reply and before the gateway polled it has its own reply, the
+    # session's latest words, listed BEFORE the direct route's. The chat then reads from the older message, a tap
+    # under it names that message, the capture is of the direct route's kind, and the bare word is typed at a
+    # session whose latest message is the turn's reply. Nothing at the send checks that the session still stands
+    # at the named message: the send's row keeps no name of it, and a prose question's page keeps no request.
+    ctx, store, engine = rows_ctx(tmp_path)
+    read(ctx, engine, store, NOW)
+    event = app_event(1)
+    with closing(sqlite3.connect(store)) as db, db:     # a turn typed at NOW + 10, still waiting for its reply
+        db.execute("INSERT INTO turns (event, discussion, body, prompt, state, baseline, send, created, result, wait, "
+                   "wait_at, sent_at, hold) VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,?,NULL)",
+                   (event, DISCUSSION, "Go on.", "prompt", "waiting", "{}", "{}", NOW + 9, None, NOW + 10))
+        db.execute("INSERT INTO turn_requests VALUES (?,?)", (event, "conv:req-9"))
+    read(ctx, engine, store, NOW + 12)
+    other = a_message_of_another_source(ctx, engine, store, "send", NOW + 50)     # an earlier send's reply, polled late
+    done_for_now(ctx, NOW + 51)
+    with closing(sqlite3.connect(store)) as db, db:
+        db.execute("UPDATE turns SET state = 'done', result = 'Done. Shall I also vacuum the tables?' WHERE event = ?",
+                   (event,))
+    read(ctx, engine, store, NOW + 60)
+    assert keys(ctx)[-2:] == [f"reply:{event}", other] and newest_message(ctx.db, CHAT_ID, "agent")[0] == other
+    assert stored_message(ctx.db, f"reply:{event}")["ask"] == "Shall I also vacuum the tables?"  # the session's latest
+    assert get_item(ctx.db, CHAT_ID)["state"] == "open"                     # the reply brought the chat back
+    assert reads_from(ctx) == (PROSE_ASK, ["Yes", "No"], ts(NOW + 50), ts(NOW + 50))        # under the older question
+    captured = capture(ctx.db, CHAT_ID, DISCUSSION, True, stored_message(ctx.db, other)["message_id"])
+    assert captured == {"shown": "other", "shown_kind": "not_directors"} and routed_direct(ctx.db, captured)
 
 
 @pytest.mark.parametrize("source", ["prose", "send"])
