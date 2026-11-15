@@ -50,7 +50,9 @@ public struct RowPresentation: Equatable, Sendable {
     /// `now`, `11m`, `3h` or `2d`.
     public let age: String
     /// What the row says under its title: the ask; for a risky or protected item that has one, the command, whole, so a
-    /// view that cuts the tail keeps its start. `nil` while the text is withheld, and for a chat with no open question.
+    /// view that cuts the tail keeps its start. Either without its lines that are empty or of white space alone
+    /// (`withoutBlankLines(_:)`), so that a row never draws an empty line. `nil` while the text is withheld, for a chat
+    /// with no open question, and for a text of nothing but such lines.
     public let line: String?
     public let marks: [RowMark]
     /// Why the row is dimmed, in the words it shows: `waiting on agent`, or `Changed in the pane: re-reading`.
@@ -102,9 +104,9 @@ public struct RowPresentation: Equatable, Sendable {
         if item.withheld {
             line = nil
         } else if item.risk.level != .routine, let command = item.command {
-            line = command.text
+            line = withoutBlankLines(command.text)
         } else {
-            line = item.ask
+            line = withoutBlankLines(item.ask)
         }
         let marks = makeMarks(for: item, queued: local.queued.contains(item.id), timeZone: timeZone)
 
@@ -126,6 +128,34 @@ public struct RowPresentation: Equatable, Sendable {
             kindLabel: item.kind.rowLabel, bang: item.risk.level != .routine, title: title, host: item.asker.host,
             age: Ages.short(since: item.since, now: now), line: line, marks: marks, dimmed: dimmed,
             unopened: !local.opened.contains(item.id), accessibilityLabel: spoken)
+    }
+
+    /// `text` as a row draws it: without each of its lines that is empty or of white space alone, those at either end
+    /// among them; `nil` for no text, and for a text of nothing but such lines. A row shows its line in two lines cut at
+    /// the tail, and a permission dialog's command is served with the blank line that stands under the dialog's heading,
+    /// `Bash command`, which the row would draw as its second line in place of the command's first (surprise 8 of the
+    /// second run on the development gateway). Each line kept stands as it was sent, with the line break that ended
+    /// it, any of Unicode's, so a text with no such line is the text itself (C0.4). The item screen and the pinned
+    /// panel show the command whole, its blank lines with it (§6.7).
+    private static func withoutBlankLines(_ text: String?) -> String? {
+        guard let text else { return nil }
+        var drawn = ""
+        // The line break that ended the last line kept, which joins it to the next one kept.
+        var joint: Substring?
+        func take(_ line: Substring, endedBy end: Substring) {
+            guard !line.allSatisfy(\.isWhitespace) else { return }
+            if let joint { drawn += joint }
+            drawn += line
+            joint = end
+        }
+        var start = text.startIndex
+        for index in text.indices where text[index].isNewline {
+            let after = text.index(after: index)
+            take(text[start..<index], endedBy: text[index..<after])
+            start = after
+        }
+        take(text[start...], endedBy: "")
+        return drawn.isEmpty ? nil : drawn
     }
 
     /// The marks in the order the row lists them (§5.2): the deadline, `time-sensitive`, `Check` or `Not applied`, `still open

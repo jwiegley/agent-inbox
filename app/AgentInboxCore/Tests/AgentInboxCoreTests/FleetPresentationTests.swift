@@ -533,6 +533,40 @@ import AgentInboxFixtures
         #expect(FleetHeader.ownLine(nil, under: offline) == nil && FleetHeader.ownLine("Offline", under: []) == "Offline")
     }
 
+    /// Surprise 2 of the second run on the development gateway: after Home and back with hera unreachable the Fleet was
+    /// its header, `Offline · last synced 16:54`, over nothing. The fleet is held in memory only and goes at Home (C1.6),
+    /// the read that follows gets no answer, and RR5's rule then leaves out the model's offline line, which the header
+    /// says. Where there is no snapshot to draw and hera cannot be reached, the list says one line of its own in that
+    /// line's place; with rows to draw, and while hera is heard, it shows what `ownLine` gives.
+    @Test func anOfflineFleetWithNoSnapshotSaysThatThereIsNothingToShow() {
+        func header(_ connection: ConnectionState, snapshot: FleetResponse?) -> [String] {
+            FleetHeader.segments(connection: connection, refusal: nil, snapshot: snapshot, health: nil,
+                                 clock: snapshot.map { _ in clock() }, timeZone: losAngeles, now: fleetT0)
+        }
+        let offline = ConnectionState.offline(lastSynced: fleetT0), live = ConnectionState.live(lastHeard: fleetT0)
+        let nothing = "Nothing to show while hera is unreachable"
+        // No snapshot and offline: the line, whether the model's own is the header's offline line, another or none,
+        // and whether or not the device has ever heard hera.
+        let bare = header(offline, snapshot: nil)
+        #expect(bare == ["Offline · last synced 14:20"])
+        #expect(FleetHeader.listLine("Offline · last synced 14:20", under: bare, snapshot: nil, connection: offline) == nothing)
+        #expect(FleetHeader.listLine("Offline · last synced 14:19", under: bare, snapshot: nil, connection: offline) == nothing)
+        #expect(FleetHeader.listLine(nil, under: bare, snapshot: nil, connection: offline) == nothing)
+        let never = ConnectionState.offline(lastSynced: nil)
+        #expect(FleetHeader.listLine(nil, under: header(never, snapshot: nil), snapshot: nil, connection: never) == nothing)
+        // A snapshot and offline: none of its own, since the header and the grey rows say it; `ownLine`'s rule stands.
+        let drawn = header(offline, snapshot: fleet)
+        #expect(FleetHeader.listLine("Offline · last synced 14:20", under: drawn, snapshot: fleet, connection: offline) == nil)
+        #expect(FleetHeader.listLine(nil, under: drawn, snapshot: fleet, connection: offline) == nil)
+        #expect(FleetHeader.listLine("Chat with this session in the pane for now.", under: drawn, snapshot: fleet, connection: offline)
+            == "Chat with this session in the pane for now.")
+        // No snapshot and Live, the first read still under way: what `ownLine` gives, nothing while the model has no line.
+        let first = header(live, snapshot: nil)
+        #expect(FleetHeader.listLine(nil, under: first, snapshot: nil, connection: live) == nil)
+        #expect(FleetHeader.listLine("Offline · last synced 14:20", under: first, snapshot: nil, connection: live) == "Offline · last synced 14:20")
+        #expect(FleetHeader.listLine("This device was revoked.", under: ["This device was revoked."], snapshot: nil, connection: live) == nil)
+    }
+
     /// A scanner's silence below five minutes, and one the gateway has not measured, add nothing.
     @Test func theHeadersScannerSegmentIsTheFreshnessLines() {
         var health = Fixtures.streamBasicHealth

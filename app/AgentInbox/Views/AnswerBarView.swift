@@ -15,8 +15,8 @@ struct AnswerBarActions {
     var pane: (@MainActor () -> Void)?
     var notAQuestion: @MainActor () -> Void = {}
     /// Next on a bar whose answers have settled or whose item has left the stream (§6.8); `nil` where nothing follows
-    /// the panel, as on a session's or a steward's detail, whose bar then shows its line alone
-    /// (`DetailPanels.next(on:onDetail:)`).
+    /// the panel, as on a session's or a steward's detail, and on the collapsed panel of a question that has left the
+    /// stream in a chat, whose bar then shows its line alone (`DetailPanels.next(on:onDetail:leftTheStream:collapsed:)`).
     var next: (@MainActor () -> Void)?
     /// A notice's Next, which marks it read before the pass goes on (§8.3).
     var noticeNext: @MainActor () -> Void = {}

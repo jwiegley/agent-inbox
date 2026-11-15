@@ -2806,6 +2806,7 @@ These are the app's own, composed from the fleet's values (C3.7) and the health 
 | a topic's screen | `Purpose`; `Subscribers listed`; `Steward {name}`; `No steward` |
 | a session's detail (§10.6); `Last response` when its `at` is `null`; `No last response` for a session hera has read (`as_of` set) that has none | `Last response {time}`; `Last response`; `No last response`; `Last response cut at 64 KB`; `Doing`; `Open items`; `Pane`; `Chat` |
 | the Fleet's list, under its header, while the Mac has idled in front and the fleet is dropped (§13.13); a click or a key brings the fleet back | `Hidden while this Mac is idle` |
+| the Fleet's list, under its header, where the device holds no snapshot to draw and hera cannot be reached (the fleet is held in memory only, C1.6, and goes when the app leaves the front); with a snapshot the header's `Offline · last synced {time}` and the grey rows say it | `Nothing to show while hera is unreachable` |
 | a steward's detail (§10.5, §10.6) | `Status`; `Purpose`; `Members`; `Open questions`; `Decisions`; `Digest`; `Read DIGEST.md`; `No DIGEST.md`; `DIGEST.md cut at 32 KB` |
 | a member's row | `{name} · {host} · {harness}` |
 | a decision's line, by its `by` (`john`, `default`, `worker`, `other`); a decision with no q-id leaves out its ` · {q_id} {letter}` | `{decision} {HH:MM}Z · {q_id} {letter} · by John`; `{decision} {HH:MM}Z · {q_id} {letter} · by steward default`; `{decision} {HH:MM}Z · {q_id} {letter} · by a worker`; `{decision} {HH:MM}Z · {q_id} {letter} · by {who}` |

@@ -1376,8 +1376,9 @@ import AgentInboxFixtures
     /// steward, so it pins the same questions as the whole copy.
     ///
     /// Ruling on Task 34's pinned questions (Task 35b): a question pinned while John reads the chat keeps its place once it
-    /// leaves the stream, as the store holds it, its bar `.resolved` with Next (§6.8), until the screen closes; questions
-    /// pinned later come after the ones drawn.
+    /// leaves the stream, as the store holds it, its bar `.resolved` with Next (§6.8), until the screen closes, or until
+    /// a question is pinned after it (the ruling on surprise 3 of the second run on the development gateway, below);
+    /// questions pinned later come after the ones drawn.
     @Test func aPinnedQuestionThatResolvesKeepsItsPlaceWithNext() throws {
         let items = Fixtures.streamBasicItems()
         let chat = item(chatId) { $0.asker.sessionId = "c3d4e5f6-1794010000" }
@@ -1398,11 +1399,69 @@ import AgentInboxFixtures
             item: answered, displayedDigest: answered.displayDigest, now: clock.now, timeZone: zone, size: .standard)
         #expect(screen.bar == .resolved(line: "Answered in the pane: B"))
 
-        // A question pinned later comes after them; one the store no longer holds out of the stream goes.
+        // It stays while nothing follows it, however often the stream is read again.
+        #expect(ChatModel.pinned(open: rest, drawn: kept, stored: [answered]) == kept)
+        // A question pinned later comes after the ones drawn, and the question that had resolved before it leaves the
+        // pinned place; one the store no longer holds out of the stream goes too.
         let later = item("qna:4a5b6c7d8e9f") { $0.id = "qna:0a0b0c0d0e0f" }
-        #expect(ChatModel.pinned(open: [later] + rest, drawn: kept, stored: [answered]) == [answered, open[1], later])
+        #expect(ChatModel.pinned(open: [later] + rest, drawn: kept, stored: [answered]) == [open[1], later])
         #expect(ChatModel.pinned(open: rest, drawn: kept, stored: []) == [open[1]])
         #expect(ChatModel.pinned(open: rest, drawn: kept, stored: [open[0]]) == [open[1]])
+    }
+
+    /// Surprise 3 of the second run on the development gateway: after two polls answered in one chat, two answered bars
+    /// stood over the composer, each with a Next, and with the keyboard up no message was in sight. Ruling (b): at most
+    /// one resolved question keeps its place above the composer, the newest. A question that resolved earlier leaves the
+    /// pinned place when a later one resolves or when a new one is pinned; with nothing after it, it stays until the
+    /// screen closes.
+    @Test func atMostOneResolvedQuestionKeepsItsPlaceTheNewest() throws {
+        let chat = item(chatId) { $0.asker.sessionId = "c3d4e5f6-1794010000" }
+        let open = ChatModel.pinnedItems(for: chat, in: Fixtures.streamBasicItems())
+        let first = try #require(open.first), second = try #require(open.last)
+        #expect(open.count == 2 && first.id != second.id)
+        func resolved(_ item: Item, seq: Int, _ text: String) -> Item {
+            var item = item
+            item.stream = nil
+            item.state = .answered
+            item.seq = seq
+            item.reason = Reason(code: "answered", text: text, at: WireTime(date: clock.now))
+            return item
+        }
+        let firstDone = resolved(first, seq: 2001, "Answered 1 · 4 s"), secondDone = resolved(second, seq: 2002, "Answered (text)")
+
+        // Two resolved in order: the first keeps its place beside the open one; once the second resolves, it alone stays.
+        let one = ChatModel.pinned(open: [second], drawn: open, stored: [firstDone])
+        #expect(one == [firstDone, second])
+        let two = ChatModel.pinned(open: [], drawn: one, stored: [firstDone, secondDone])
+        #expect(two == [secondDone])
+        // Nothing follows: it stays, read after read, until the screen closes.
+        #expect(ChatModel.pinned(open: [], drawn: two, stored: [secondDone]) == two)
+        #expect(ChatModel.pinned(open: [], drawn: two, stored: [firstDone, secondDone]) == two, "one that left never comes back")
+
+        // A resolved one and a newly pinned open one: the resolved one leaves, and the new one is pinned alone.
+        let asked = item("qna:4a5b6c7d8e9f") { $0.id = "qna:0a0b0c0d0e0f" }
+        #expect(ChatModel.pinned(open: [asked], drawn: two, stored: [secondDone]) == [asked])
+        #expect(ChatModel.pinned(open: [second, asked], drawn: one, stored: [firstDone]) == [second, asked])
+
+        // Two that resolve between one reading of the stream and the next: the newest alone, by the `seq` of its last
+        // change, and by its place where those are equal.
+        #expect(ChatModel.pinned(open: [], drawn: open, stored: [firstDone, secondDone]) == [secondDone])
+        let firstLater = resolved(first, seq: 2003, "Answered 1 · 4 s")
+        #expect(ChatModel.pinned(open: [], drawn: open, stored: [firstLater, secondDone]) == [firstLater])
+        let sameSeq = resolved(first, seq: 2002, "Answered 1 · 4 s")
+        #expect(ChatModel.pinned(open: [], drawn: open, stored: [sameSeq, secondDone]) == [secondDone])
+
+        // One that resolves as a new one is pinned has not been shown resolved yet: it keeps its place, as the newest,
+        // beside the new one, and leaves when that one resolves or another is pinned.
+        let both = ChatModel.pinned(open: [asked], drawn: [first], stored: [firstDone])
+        #expect(both == [firstDone, asked])
+        #expect(ChatModel.pinned(open: [asked], drawn: both, stored: [firstDone]) == both)
+        let askedDone = resolved(asked, seq: 2004, "Answered in the pane: 2")
+        #expect(ChatModel.pinned(open: [], drawn: both, stored: [firstDone, askedDone]) == [askedDone])
+        #expect(ChatModel.pinned(open: [asked, second], drawn: both, stored: [firstDone]) == [asked, second])
+
+        // A resolved question that returns to the stream, as after the Undo of its held answer, is open in its place again.
+        #expect(ChatModel.pinned(open: [first, second], drawn: one, stored: []) == [first, second])
     }
 
     @Test func aPositronChatsWithheldFormPinsWhatItsWholeCopyPins() {

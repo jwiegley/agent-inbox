@@ -67,6 +67,78 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(defaultLine.waitForNonExistence(timeout: 60))
         XCTAssertTrue(command.exists && warning.exists && question.exists)
     }
+    /// Surprise 3 of the second run on the development gateway, rulings (a) and (c): after polls answered in a chat, each
+    /// answered bar kept a Next over the composer's own, and with the keyboard up the bars' Next buttons were cut. A
+    /// steward's question answered in its steward's chat leaves the stream and keeps its place, with Next, drawn whole
+    /// within its panel. While John writes it is its line and its state alone: one Next is left, the chat's own under
+    /// the composer, hittable and whole within the chat's panel, and the newest message is not under the pinned bottom
+    /// where the screen has the height for it.
+    func testAnAnsweredPinnedQuestionLeavesOneWholeNextWhileJohnWrites() {
+        let question = app.row("stq:ingest-steward:ingest-2")
+        for _ in 0..<3 where !question.isHittable { app.swipeDown() }
+        question.tap()
+        app.buttons["Chat"].firstMatch.tap()
+        let composer = app.textFields["composer"], defaultLine = app.staticTexts["default-line"]
+        let answered = panel("pinned-stq:ingest-steward:ingest-2"), own = panel("chat-panel")
+        XCTAssertTrue(composer.waitForExistence(timeout: 60) && answered.waitForExistence(timeout: 60))
+        // Answered there: no option is left on its panel, which keeps its place with a Next of its own, whole.
+        answered.buttons["option-A"].tap()
+        XCTAssertTrue(answered.buttons["Next"].waitForExistence(timeout: 60))
+        XCTAssertFalse(answered.buttons["option-A"].exists || answered.buttons["option-B"].exists)
+        assertWhole(answered.buttons["Next"], in: answered)
+        // John writes: the panel collapses to its line and its state, and the one Next is the chat's own.
+        composer.tap()
+        XCTAssertTrue(defaultLine.waitForNonExistence(timeout: 60))
+        composer.typeText("Seed it after the deploy.")
+        app.buttons["send"].tap()
+        let message = app.staticTexts["Seed it after the deploy."], next = own.buttons["Next"]
+        XCTAssertTrue(message.waitForExistence(timeout: 60) && next.waitForExistence(timeout: 60))
+        XCTAssertTrue(answered.staticTexts["item-question"].exists && answered.staticTexts["Sending A"].exists)
+        XCTAssertFalse(answered.buttons["Next"].exists)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Next'")).count, 1)
+        XCTAssertTrue(next.isHittable)
+        assertWhole(next, in: own)
+        // The pinned bottom begins at the answered question's panel. Where it leaves the message its height under the
+        // bars, the message is over it; on an iPhone with the keyboard up it does, with one answered question pinned.
+        let top = answered.frame.minY, bars = app.navigationBars.firstMatch.frame.maxY
+        if top - bars >= message.frame.height + 44 {
+            XCTAssertLessThanOrEqual(message.frame.maxY, top + 1)
+        }
+    }
+    /// Ruling (a) on the same surprise: a Next on a pinned panel is drawn whole wherever it is drawn. `chat-risky`'s chat
+    /// pins a permission dialog and a risky yes/no, and at an accessibility size the two panels and the composer want
+    /// more height than an iPhone has, so each panel scrolls what does not fit. The yes/no answered there keeps its
+    /// place with Next, which stands under its panel's scrolling region, within the panel, and can be tapped.
+    func testAPinnedPanelsNextIsWholeWhereThePanelsScroll() {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "chat-risky", "-AIFixtureNow", "2026-11-07T22:20:05.000Z",
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        app.launch()
+        let chat = app.row("chat:c3d4e5f6-1794010000")
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        for _ in 0..<6 where !chat.exists || !chat.isHittable { app.swipeUp() }
+        chat.tap()
+        let answered = panel("pinned-qna:4a5b6c7d8e9f"), yes = answered.buttons["option-1"]
+        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60) && yes.waitForExistence(timeout: 60))
+        // The option may lie in the part of its panel that scrolls: it is brought up before it is tapped.
+        for _ in 0..<4 where !yes.isHittable { answered.swipeUp() }
+        yes.tap()
+        let next = answered.buttons["Next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 60))
+        assertWhole(next, in: answered)
+        XCTAssertTrue(next.isHittable)
+    }
+    /// The container `id` names: a pinned question's panel, `pinned-<item id>`, or the chat's own, `chat-panel`.
+    private func panel(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    /// `button` is drawn whole within `panel`: its frame, which is the whole button's though a scrolling region cuts it,
+    /// lies inside the panel's.
+    private func assertWhole(_ button: XCUIElement, in panel: XCUIElement, line: UInt = #line) {
+        XCTAssertTrue(
+            panel.frame.insetBy(dx: -1, dy: -1).contains(button.frame),
+            "\(button.frame) is not within \(panel.frame)", line: line)
+    }
     /// Ruling on Task 34's Undo (Task 35b): John's message in its hold shows Undo under it while the strip's Undo is that
     /// hold's, found by the hold's id: the strip's Undo and the message's.
     func testAHeldMessageShowsTheUndoOfItsHold() {

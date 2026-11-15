@@ -10,10 +10,13 @@ import os
 /// time each was made, then by `seq`; then the agent's live line while it works. Pinned at the bottom are the open questions
 /// of the chat's session, or of its steward, each on the item screen's pinned panel, answered with path `screen`, and kept
 /// at the version John read when it changes, under `Changed · Show new version`, until he takes the new one (§6.8), and kept
-/// in place once it resolves, with Next, until the screen closes; while John writes, each collapses to its question's line
-/// and its bar, so that the messages keep their room. A pinned question's Chat is offered only where it is held: Chat about
-/// this, after which the chat stays as it is, or No, then chat's sheet over it (§6.9, C3.3); a held Chat's Undo on a chat it
-/// opened over the item's screen goes back to that screen. Then come the chips, the composer, the line about the last send, and,
+/// in place once it resolves, with Next, until the screen closes, or until a later one resolves or a new one is pinned: at
+/// most one resolved question keeps its place, the newest (`ChatModel.pinned(open:drawn:stored:)`). While John writes,
+/// each collapses to its question's line and its bar, so that the messages keep their room, and a resolved one to its line
+/// and its state, with no Next of its own, the chat's Next under the composer being the same one. A pinned question's
+/// Chat is offered only where it is held: Chat about this, after which the chat stays as it is, or No, then chat's sheet
+/// over it (§6.9, C3.3); a held Chat's Undo on a chat it opened over the item's screen goes back to that screen. Then
+/// come the chips, the composer, the line about the last send, and,
 /// while the composer is empty, Next for a chat out of the stream (just made, done for now, or held), on which hera would
 /// refuse Done for now (C3.4), and for any other chat Next straight after a send and Done for now otherwise
 /// (`ChatModel.bottom`). A chat that takes no text from the device, such as a page's, has the item
@@ -240,8 +243,9 @@ struct ChatView: View {
     }
 
     /// The pinned bottom: each open question of the session on a panel of its own (§7.1, §7.8; `OpenQuestionsView`), then
-    /// the chat's own panel, the panels 8 pt apart. A pinned question's Next goes on, as the chat's own does, and while John
-    /// writes each collapses to its line and its bar. With no question pinned the chat's panel stands alone, nothing over it.
+    /// the chat's own panel, the panels 8 pt apart. A pinned question's Next goes on, as the chat's own does (both are
+    /// `goOn()`), and while John writes each collapses to its line and its bar, a resolved one without that Next. With no
+    /// question pinned the chat's panel stands alone, nothing over it.
     private func bottom(_ model: ChatModel) -> some View {
         VStack(spacing: pinned.isEmpty ? 0 : 8) {
             OpenQuestionsView(
@@ -279,6 +283,11 @@ struct ChatView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .panelGlass(in: .rect(cornerRadius: 20))
         .padding(.horizontal, 8)
+        // The panel is a container a test finds, to see that what it draws lies within it: its frame is the panel's
+        // own, as a pinned question's is (`pinnedPanel(swiped:)`), not the reach of what it holds.
+        .contentShape(.accessibility, .rect)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("chat-panel")
     }
 
     /// The chips (§7.2): the quick replies hera found for the newest agent message's ask, each sent as John's own message.
@@ -608,8 +617,9 @@ struct ChatView: View {
 
     /// Reads the questions pinned above the composer again (§6.8, §7.1, §7.8), at each update of the stream: those the
     /// model pins among the unread stream's items, by the chat's asker as it stands now (`ChatModel.pinnedItems(in:)`), not
-    /// by the snapshot the screen opened with, as the store holds them, with each one drawn that has
-    /// resolved since, which keeps its place with Next until the screen closes (`ChatModel.pinned(open:drawn:stored:)`).
+    /// by the snapshot the screen opened with, as the store holds them, with the newest one drawn that has resolved
+    /// since, which keeps its place with Next until the screen closes, or until a later one resolves or a new one is
+    /// pinned (`ChatModel.pinned(open:drawn:stored:)`).
     private func refreshPinned() {
         guard let model else { return }
         let open = model.pinnedItems(in: (try? app.store.unreadItems()) ?? [])

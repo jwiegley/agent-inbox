@@ -2148,6 +2148,7 @@ These extend the slice-1 and phase 2A appendices, which stay as they are. Each m
 | `{n} members`, `1 member` | `members(_:)` | C11.10 |
 | `Topics cut at 8 KB` | `topicsCut` | C11.10 |
 | `Hidden while this Mac is idle`, in the Fleet's list while the Mac has idled in front | `hiddenWhileIdle` | the device's own (the fix wave's ruling on M20; §13.13, C1.6) |
+| `Nothing to show while hera is unreachable`, in the Fleet's list under its header where there is no snapshot to draw and hera cannot be reached (`FleetHeader.listLine`) | `nothingToShowWhileUnreachable` | C11.10 (the ruling on surprise 2 of the second run on the development gateway; C1.6) |
 | `Purpose` (a topic's and a steward's), `Subscribers listed`, `Steward {name}`, `No steward` | `purpose`, `subscribersListed`, `stewardNamed(_:)`, `noSteward` | C11.10 |
 | `Last response {time}`, `Last response` | `lastResponse(at:)` | C11.10 |
 | `No last response`, `Last response cut at 64 KB`, `Doing`, `Open items` | `noLastResponse`, `lastResponseCut`, `doingHeading`, `openItems` | C11.10 |

@@ -40,8 +40,9 @@ enum FleetPart: Hashable {
 /// clock (C3.7) while the screen around them is not drawn again each second: drawn again so, its toolbar's menu took no
 /// tap on its items, as the stream's did. The model is emptied at every purge of Positron text (C1.6, §13.13), which
 /// leaves the list with its header alone until the snapshot is read again; while the Mac has idled in front, the list
-/// says so under the header (`Lines.hiddenWhileIdle`). Every text of the gateway's shows as it stands, and every other
-/// is a `Lines` member (C11.0).
+/// says so under the header (`Lines.hiddenWhileIdle`), and while hera cannot be reached, so that no read brings the
+/// snapshot back, it says that (`Lines.nothingToShowWhileUnreachable`; `FleetHeader.listLine`). Every text of the
+/// gateway's shows as it stands, and every other is a `Lines` member (C11.0).
 struct FleetView: View {
     let app: InboxApp
     @Binding var path: [Destination]
@@ -579,17 +580,22 @@ private struct FleetHeaderLine: View {
     }
 }
 
-/// The model's own line under the header (`fleet-line`): why the fleet's last read or a chat's opening failed, drawn
-/// only where it says more than the header already does (`FleetHeader.ownLine`), so that the offline line the header
-/// begins with is not read a second time under it. It reads the model's ticks, as the header does, so that the two
-/// stay in step.
+/// The one line under the header (`fleet-line`), as `FleetHeader.listLine` decides it: the model's own, why the fleet's
+/// last read or a chat's opening failed, drawn only where it says more than the header already does
+/// (`FleetHeader.ownLine`), so that the offline line the header begins with is not read a second time under it; and,
+/// where there is no snapshot to draw and hera cannot be reached, the list's own `Nothing to show while hera is
+/// unreachable`, so that the Fleet is never its header over nothing. It reads the model's ticks, as the header does,
+/// so that the two stay in step.
 private struct FleetOwnLine: View {
     let app: InboxApp
     let fleet: FleetModel?
 
     var body: some View {
         let _ = fleet?.ticks
-        if let line = FleetHeader.ownLine(fleet?.line, under: FleetHeaderLine.segments(app: app, fleet: fleet)) {
+        let segments = FleetHeaderLine.segments(app: app, fleet: fleet)
+        if let line = FleetHeader.listLine(
+            fleet?.line, under: segments, snapshot: fleet?.snapshot, connection: app.connection)
+        {
             Text(verbatim: line)
                 .font(.footnote)
                 .accessibilityIdentifier("fleet-line")
