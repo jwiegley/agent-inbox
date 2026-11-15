@@ -94,15 +94,18 @@ Discord is stood in for every development subcommand (C8.7), so that the copy's 
 John's Discord is read or reached: under a development subcommand this process opens no socket and reads no line of
 his Discord settings, `~/.config/agent-deck/config.toml`. Before anything of the copy is imported, every opening of
 a socket in the process is made to fail with an OSError, and `urllib.request.urlopen` to raise one
-(`refuse_sockets`). After the import and before the subcommand's function runs, three things of the copy are
-replaced (`stand_in_discord`): `notify_discord.CONFIG`, the path of that file, is pointed at a path inside `--data`
-that names no file; `notify_discord.settings` gives the fixed settings STAND_IN_SETTINGS; and `direct_threads.api`
-is `stand_in_api`, which reaches nothing: it answers `POST /channels/<id>/messages` with an id made as Discord makes
+(`refuse_sockets`). Three things of the copy are then replaced, in two steps. The launcher imports the copy's
+`notify_discord` itself, where the copy holds it, first of all the copy's modules, and at once, before
+`monitor_sessions`, `discord_qna` and `direct_threads` are imported, stands its settings in (`stand_in_settings`):
+`notify_discord.CONFIG`, the path of that file, is pointed at a path inside `--data` that names no file, and
+`notify_discord.settings` gives the fixed settings STAND_IN_SETTINGS; so that a module of the copy that reads the
+settings as it is imported reads the stand-in's, and the stand-in does not follow the copy's order of imports.
+After the import and before the subcommand's function runs (`stand_in_discord`), `direct_threads.api` is
+`stand_in_api`, which reaches nothing: it answers `POST /channels/<id>/messages` with an id made as Discord makes
 one from the time now, `GET /users/@me` with `{"id": "400"}` and `GET` of a channel's messages with `[]`, and raises
 ValueError for any other call, so that no thread is made in development; it keeps nothing, the copy's own rows being
-the record. The launcher imports the copy's `notify_discord` itself for these subcommands, where the copy holds it,
-so that the stand-in does not follow the copy's order of imports. The subcommands that run everywhere are not stood
-in, in development or in production, and no `notify_discord` is imported for them."""
+the record. The subcommands that run everywhere are not stood in, in development or in production, and no
+`notify_discord` is imported for them."""
 import argparse
 import itertools
 import json
@@ -132,9 +135,9 @@ COPY_LACKS_R2 = 4
 BOUND_AGO_S = 60
 # What a development subcommand's process is told when anything of it opens a socket (C8.7; `refuse_sockets`).
 REFUSED_SOCKET = "refused: a development subcommand opens no socket"
-# Discord's stand-in for the development subcommands (C8.7; `stand_in_discord`): the settings that the copy reads in
-# place of John's, the bot's id, the name inside `--data` that the copy's settings path is pointed at, which names no
-# file, and the epoch of a Discord id, the milliseconds of 2015-01-01T00:00:00Z.
+# Discord's stand-in for the development subcommands (C8.7; `stand_in_settings`, `stand_in_discord`): the settings
+# that the copy reads in place of John's, the bot's id, the name inside `--data` that the copy's settings path is
+# pointed at, which names no file, and the epoch of a Discord id, the milliseconds of 2015-01-01T00:00:00Z.
 STAND_IN_SETTINGS = {"channel_id": "100", "user_id": "200", "guild_id": "300", "bot_token": "development"}
 STAND_IN_BOT = "400"
 NO_CONFIG = "no-discord-config.toml"
@@ -194,18 +197,23 @@ def stand_in_api(method: str, path: str, payload=None) -> dict | list:
     raise ValueError(f"Discord's stand-in in development takes no {method} {path}")
 
 
-def stand_in_discord(data: Path, direct_threads, notify_discord) -> None:
-    """Stand Discord in for a development subcommand (C8.7), after the copy is imported and before the subcommand's
-    function runs: `direct_threads.api` is `stand_in_api`; and where the copy holds `notify_discord`, the module that
-    `main` imported from it and not None, its `CONFIG`, the path of John's Discord settings, is pointed at a name
-    inside `data` that names no file, and its `settings`, by which the copy's modules read them, gives a copy of
-    STAND_IN_SETTINGS. The module is given, never looked for among those the copy has imported: the stand-in does not
-    depend on which of the copy's files imports `notify_discord`, nor on whether it does so at its top or inside a
-    function."""
+def stand_in_settings(data: Path, notify_discord) -> None:
+    """The settings half of Discord's stand-in for a development subcommand (C8.7), made as soon as the copy's
+    `notify_discord` is imported and before any other module of the copy is: its `CONFIG`, the path of John's Discord
+    settings, is pointed at a name inside `data` that names no file, and its `settings`, by which the copy's modules
+    read them, gives a copy of STAND_IN_SETTINGS. So a module of the copy that reads the settings as it is imported,
+    at its top, reads these (ruling 10 of phase 2E, fail closed). The module is given, never looked for among those
+    the copy has imported: the stand-in does not depend on which of the copy's files imports `notify_discord`, nor on
+    whether it does so at its top or inside a function."""
+    notify_discord.CONFIG = data / NO_CONFIG
+    notify_discord.settings = lambda: dict(STAND_IN_SETTINGS)
+
+
+def stand_in_discord(direct_threads) -> None:
+    """The other half of the stand-in (C8.7), after the copy is imported and before the subcommand's function runs:
+    `direct_threads.api`, the one function by which the copy reaches Discord, is `stand_in_api`. It can be replaced
+    only once `direct_threads` is imported; until then nothing opens a socket (`refuse_sockets`)."""
     direct_threads.api = stand_in_api
-    if notify_discord is not None:
-        notify_discord.CONFIG = data / NO_CONFIG
-        notify_discord.settings = lambda: dict(STAND_IN_SETTINGS)
 
 
 def run_router(monitor_sessions, discord_qna, direct_threads) -> None:
@@ -515,19 +523,21 @@ def main(argv: list[str] | None = None) -> int:
     if development:
         refuse_sockets()  # before the copy is on the path: its import opens none either
     sys.path.insert(0, str(args.code))
+    # The copy's own `notify_discord`, imported here, first of the copy and not left to it, and its settings stood in
+    # before any other module of the copy is imported: at 10abc17 `direct_threads` imports it at its top and
+    # `discord_qna` inside functions, and neither reads the settings as it is imported, but a later copy may, and
+    # would else read John's (ruling 10, fail closed). The import of `notify_discord` itself reads nothing: its top
+    # sets CONFIG and defines functions, which the recorder's test shows of each dialog commit.
+    if development and (args.code / "notify_discord.py").exists():
+        import notify_discord
+        stand_in_settings(args.data, notify_discord)
     import monitor_sessions, discord_qna, direct_threads  # the copy's, from --code
     command_judge = None
     if (args.code / "command_judge.py").exists():  # J7's, which its discord_qna imports (C8.7)
         import command_judge
-    notify_discord = None
-    # The copy's own, imported here and not left to the copy: at 10abc17 `direct_threads` imports it at its top and
-    # `discord_qna` inside functions, and a copy that imported it only so would else load it, after the stand-in, with
-    # its real CONFIG and settings. The import reads nothing: the module's top sets CONFIG and defines functions.
-    if development and (args.code / "notify_discord.py").exists():
-        import notify_discord
     point_data_at(args.data, monitor_sessions, discord_qna, direct_threads, command_judge)
     if development:
-        stand_in_discord(args.data, direct_threads, notify_discord)
+        stand_in_discord(direct_threads)
     if args.subcommand == "discussion-submit" and not hasattr(direct_threads, "submit_main"):
         print("refused: the copy's direct_threads has no submit_main (R2)", file=sys.stderr)
         return COPY_LACKS_R2

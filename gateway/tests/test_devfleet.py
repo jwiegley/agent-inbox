@@ -3061,7 +3061,9 @@ from tests.helpers import fake_home, recorded
 # six names (`routercopy.COPY_FILES`) and one that no stub uses otherwise, so that the same stubs serve an approved
 # copy: it tries a socket, a name and `urlopen`, on loopback alone, and with `config` the settings file and the
 # settings, and appends what each gave to `probes.jsonl` beside the copy's director/. `notify_discord` is imported
-# at one module's top, `direct_threads.py`'s, as at 10abc17, and nothing reads the settings at the copy's import.
+# at one module's top, `direct_threads.py`'s, as at 10abc17, and that top tries the settings file and the settings
+# too, as no copy does at 10abc17 or 77796b7 and a later one may: the stand-in holds for a copy that reads at its
+# import (ruling 10; the parked finding of Task 6).
 # Its `direct_threads` keeps the tables with the columns that the gateway's reader reads, saves in the copy's three
 # steps that matter here, and publishes each part that has no receipt through `api`, which is its own until the
 # launcher stands it in. For the fleet's verbs (Task 7) it notes what `save` was given in `saved.json` beside its
@@ -3107,7 +3109,7 @@ CHANNEL_STUBS = {
         from pi_goal_context import probe
         ROOT = Path(__file__).resolve().parent
         DB = ROOT / "d.sqlite3"
-        probe("import", config=False)
+        probe("import")
         def api(method, path, payload=None):
             raise RuntimeError("the copy's own api")
         def connect():
@@ -3217,10 +3219,10 @@ def test_under_a_development_subcommand_no_socket_is_opened_and_the_settings_fil
     assert out.returncode == 0, out.stderr
     tried = probes(code)
     assert tried[-1]["where"] != "import" or sub == "init-stores"            # the subcommand's own function tried too
+    assert tried[0]["where"] == "import"                                    # the copy's own top tried first
     for got in tried:
         assert got["socket"] == got["resolve"] == got["urlopen"] == ["OSError", REFUSED_SOCKET], got
-        if got["where"] != "import":
-            assert got["config"][0] == "FileNotFoundError" and got["settings"] == STAND_IN_SETTINGS, got
+        assert got["config"][0] == "FileNotFoundError" and got["settings"] == STAND_IN_SETTINGS, got
     names = [event for event, _ in events]
     assert "socket.__new__" in names and "socket.connect" not in names and "socket.bind" not in names
     assert str(canary) not in [path for event, path in events if event == "open"]
@@ -3240,6 +3242,25 @@ def test_where_nothing_is_stood_in_the_recorder_sees_the_socket_and_the_settings
     assert str(canary) in [path for event, path in events if event == "open"]
 
 
+def test_each_module_of_the_copy_that_reads_the_settings_at_its_top_reads_the_stand_ins(tmp_path):
+    # The parked finding of Task 6 (ruling 10, fail closed): the settings are stood in before `monitor_sessions`,
+    # the first of the three that the launcher imports, `discord_qna` and `direct_threads`, so that a copy whose
+    # modules read John's settings as they are imported reads the stand-in's in each, and his file is never opened.
+    home, canary = fake_home(tmp_path)
+    reads = "import notify_discord\nfrom pi_goal_context import probe\nprobe({!r})\n"
+    code, data = code_and_data(tmp_path, {
+        **CHANNEL_STUBS, "monitor_sessions.py": CHANNEL_STUBS["monitor_sessions.py"] + reads.format("monitor_sessions"),
+        "discord_qna.py": CHANNEL_STUBS["discord_qna.py"] + reads.format("discord_qna")})
+    out, events = recorded(sys.executable, code, data, "init-stores", None, home)
+    assert out.returncode == 0, out.stderr
+    tried = probes(code)
+    assert [got["where"] for got in tried] == ["monitor_sessions", "discord_qna", "import"]
+    for got in tried:
+        assert got["config"][0] == "FileNotFoundError" and str(data / NO_CONFIG) in got["config"][1], got
+        assert got["settings"] == STAND_IN_SETTINGS, got
+    assert str(canary) not in [path for event, path in events if event == "open"]
+
+
 def test_a_copy_that_imports_notify_discord_only_inside_a_function_is_stood_in_all_the_same(tmp_path):
     # At 10abc17 direct_threads.py imports notify_discord at its top, and discord_qna.py only inside functions. A copy
     # whose direct_threads did the same would have no notify_discord imported when the launcher stands Discord in: the
@@ -3247,8 +3268,10 @@ def test_a_copy_that_imports_notify_discord_only_inside_a_function_is_stood_in_a
     home, canary = fake_home(tmp_path)
     top = "import notify_discord as discord\n"
     late = CHANNEL_STUBS["direct_threads.py"].replace(top, "", 1).replace(
-        "def publish(key):\n", "def publish(key):\n    " + top, 1)
+        "def publish(key):\n", "def publish(key):\n    " + top, 1).replace(
+        'probe("import")\n', 'probe("import", config=False)\n', 1)        # nor does its import's probe import it
     assert late.count(top) == 1 and "notify_discord" not in late.split("def publish(key):")[0]
+    assert 'probe("import", config=False)' in late
     code, data = code_and_data(tmp_path, {**CHANNEL_STUBS, "direct_threads.py": late})
     out, events = recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)
     assert out.returncode == 0, out.stderr
