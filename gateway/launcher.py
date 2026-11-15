@@ -29,10 +29,10 @@ Subcommands, each with at most one JSON object on stdin and one on stdout:
   `task_log`, `discussion_db`, `state` and `log`, each as a string, and `question_ids`, the ids of the router store's
   questions in rowid order, read through the copy's own `discord_qna.connect()`; a store not there has none, and is
   not made.
-- `capabilities`, read-only and allowed everywhere: C8.9's markers of R1, R2, R6 and R8 in the copy,
-  `{"r1", "r2", "r6", "r8", "no_then_chat"}`, each a bool: `discord_qna` defines `app_main`; `direct_threads` defines
-  `submit_main`; `discord_qna.APP_OPS` holds `text` and `chat`; `discord_qna.APP_ONE_TIME` is True; `APP_OPS` holds
-  `no-then-chat`. It reads no store.
+- `capabilities`, read-only and allowed everywhere: C8.9's six markers in the copy, of R1, R2, R6 and R8 and of R2's
+  handover, `{"r1", "r2", "r6", "r8", "no_then_chat", "handover"}`, each a bool: `discord_qna` defines `app_main`;
+  `direct_threads` defines `submit_main`; `discord_qna.APP_OPS` holds `text` and `chat`; `discord_qna.APP_ONE_TIME`
+  is True; `APP_OPS` holds `no-then-chat`; `direct_threads.APP_HANDOVER` is True. It reads no store.
 
 The development fleet's five (Task 39; Task 13 of the dialog plan), each refused, exit 3 and nothing imported, for a
 `--data` inside the live conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, by whatever name
@@ -180,15 +180,18 @@ def run_probe(monitor_sessions, discord_qna, direct_threads) -> None:
 
 
 def run_capabilities(monitor_sessions, discord_qna, direct_threads) -> None:
-    """C8.9's markers of R1, R2, R6 and R8 in the copy. A copy with no `APP_OPS` takes `answer` alone, and one whose
-    `APP_OPS` is no collection of names, a text among them, takes none of R6's and R8's ops. R8's one-time answers are
-    marked by `APP_ONE_TIME` being True itself, and its No, then chat by `APP_OPS` holding the op, each without the
-    other, since the director's landing candidate carries the first alone."""
+    """C8.9's six markers in the copy, `{"r1", "r2", "r6", "r8", "no_then_chat", "handover"}`: of R1, R2, R6 and R8,
+    and of R2's handover. A copy with no `APP_OPS` takes `answer` alone, and one whose `APP_OPS` is no collection of
+    names, a text among them, takes none of R6's and R8's ops. R8's one-time answers are marked by `APP_ONE_TIME`
+    being True itself, and its No, then chat by `APP_OPS` holding the op, each without the other, since the
+    director's landing candidate carries the first alone. The handover, R2's `shown` and its binding by it (C8.4), is
+    marked by `direct_threads.APP_HANDOVER` being True itself, read by itself as each of the others is."""
     ops = getattr(discord_qna, "APP_OPS", ("answer",))
     ops = set(ops) if isinstance(ops, (tuple, list, set, frozenset)) else set()
     print(json.dumps({"r1": hasattr(discord_qna, "app_main"), "r2": hasattr(direct_threads, "submit_main"),
                       "r6": {"text", "chat"} <= ops, "r8": getattr(discord_qna, "APP_ONE_TIME", False) is True,
-                      "no_then_chat": "no-then-chat" in ops}))
+                      "no_then_chat": "no-then-chat" in ops,
+                      "handover": getattr(direct_threads, "APP_HANDOVER", False) is True}))
 
 
 def run_init_stores(monitor_sessions, discord_qna, direct_threads) -> None:

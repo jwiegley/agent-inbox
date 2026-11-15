@@ -14,10 +14,12 @@ from agent_inbox.readers.run import RunResult
 from tests.fakes import FakeSources
 
 def test_parse_fails_closed():
-    assert parse({"r1": True, "r2": True, "r6": True, "r8": True, "no_then_chat": True}) == Capabilities(
-        True, True, True, True, True)
-    for bad in (None, [], {"r1": True}, {"r1": 1, "r2": True, "r6": True, "r8": True, "no_then_chat": False},
-                {"r1": True, "r2": True, "r6": True, "r8": True, "no_then_chat": True, "r9": True},
+    # amended for Task 1 of the handover plan: C8.9's object has six keys, `handover` the last
+    assert parse({"r1": True, "r2": True, "r6": True, "r8": True, "no_then_chat": True, "handover": False}) == (
+        Capabilities(True, True, True, True, True))
+    for bad in (None, [], {"r1": True},
+                {"r1": 1, "r2": True, "r6": True, "r8": True, "no_then_chat": False, "handover": False},
+                {"r1": True, "r2": True, "r6": True, "r8": True, "no_then_chat": True, "handover": False, "r9": True},
                 # amended for Task 8's ruling: a record of the four markers, kept before No, then chat had its own,
                 # carries none until the next start reads the copy again
                 {"r1": True, "r2": True, "r6": True, "r8": True}):
@@ -34,7 +36,7 @@ def test_approval_keeps_the_copys_capabilities_and_status_shows_them(tmp_path, m
     routercopy.approve(ctx.db, ctx.cfg, OTHER_COPY, "terminal", CTX_NOW, listed_only=False)
     assert of(ctx.db) == Capabilities(True, True, True, False)
     assert CopyGuard(ctx.db, ctx.cfg, ctx.switches).status()["capabilities"] == {
-        "r1": True, "r2": True, "r6": True, "r8": False, "no_then_chat": False}
+        "r1": True, "r2": True, "r6": True, "r8": False, "no_then_chat": False, "handover": False}
 
 def test_no_copy_carries_none(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -42,7 +44,8 @@ def test_no_copy_carries_none(tmp_path):
         ctx.db.execute("DELETE FROM meta WHERE key = 'router_copy'")
     assert of(ctx.db) == NONE
     assert CopyGuard(ctx.db, ctx.cfg, ctx.switches).status() == NO_COPY
-    assert NO_COPY["capabilities"] == {"r1": False, "r2": False, "r6": False, "r8": False, "no_then_chat": False}
+    assert NO_COPY["capabilities"] == {"r1": False, "r2": False, "r6": False, "r8": False, "no_then_chat": False,
+                                       "handover": False}
 
 def test_an_unreadable_record_carries_none(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -84,8 +87,8 @@ def test_start_refreshes_the_capabilities_of_the_approved_commit(tmp_path, monke
     before = json.loads(meta_get(ctx.db, COPY_KEY))
     run(startup(ctx))
     assert copies == [ctx.cfg.router_copy_dir / APPROVED_COPY]
-    assert json.loads(meta_get(ctx.db, COPY_KEY)) == {**before, "capabilities": {"r1": True, "r2": True, "r6": True,
-                                                                                 "r8": True, "no_then_chat": False}}
+    assert json.loads(meta_get(ctx.db, COPY_KEY)) == {**before, "capabilities": {
+        "r1": True, "r2": True, "r6": True, "r8": True, "no_then_chat": False, "handover": False}}
 
 def test_a_refresh_that_cannot_read_records_none_and_is_made_again(tmp_path, monkeypatch):
     # C8.9: a copy whose capabilities cannot be read carries none, and the engine reads them again, a minute apart,
@@ -217,7 +220,7 @@ def test_read_runs_the_launcher_on_the_copy_and_fails_closed(tmp_path):
     assert copycaps.read(cfg, copy) is None  # the launcher failed
 
 @pytest.mark.parametrize("printed", [None, [], "r1", {"r1": True}, {"r1": 1, "r2": True, "r6": True, "r8": True,
-                                                                      "no_then_chat": False}])
+                                                                      "no_then_chat": False, "handover": False}])
 def test_a_launcher_that_exits_0_with_anything_but_c8_9s_object_is_a_failed_read_and_is_logged(tmp_path, monkeypatch,
                                                                                                caplog, printed):
     caplog.set_level("INFO", logger="agent_inbox")
@@ -256,7 +259,7 @@ def test_a_read_that_keeps_failing_is_logged_once_and_again_when_its_failure_cha
     assert copycaps.read(ctx.cfg, tmp_path / "another") is None and results == []
     assert said()[5:] == [{"code": 0, "shape": "list"}]  # another copy's failure is its own
 
-def test_a_launcher_that_prints_five_false_markers_is_a_reading(tmp_path, monkeypatch, caplog):
+def test_a_launcher_that_prints_six_false_markers_is_a_reading(tmp_path, monkeypatch, caplog):
     caplog.set_level("INFO", logger="agent_inbox")
     ctx = make_ctx(tmp_path)
     async def launcher(cfg, copy_dir, sub, payload, timeout, run):
@@ -265,7 +268,8 @@ def test_a_launcher_that_prints_five_false_markers_is_a_reading(tmp_path, monkey
     assert copycaps.read(ctx.cfg, tmp_path) == NONE and not caplog.records
 
 
-# Phase 2D, Task 1: C8.9's five markers, pinned on every surface that reports them (the coordinator's ruling 1).
+# Phase 2D, Task 1: C8.9's markers, pinned on every surface that reports them (the coordinator's ruling 1). Amended
+# for Task 1 of the handover plan: six markers, `handover` the last, and a record of five keys carries none.
 
 import re
 from pathlib import Path
@@ -273,10 +277,16 @@ from pathlib import Path
 import launcher
 from tests.helpers import contract_blocks, contract_section
 
-def test_every_surface_reports_c8_9s_five_markers_and_no_other():
+def test_every_surface_reports_c8_9s_six_markers_and_no_other():
     c89 = contract_section("8.9")  # the text of the contracts' section, by its number
     named = re.findall(r"^- `([a-z0-9_]+)`: ", c89, flags=re.M)
-    assert named == ["r1", "r2", "r6", "r8", "no_then_chat"]
+    assert named == ["r1", "r2", "r6", "r8", "no_then_chat", "handover"]
     assert list(NONE.as_json()) == named                                    # the record and the health snapshot (C10.1)
     assert list(json.loads(contract_blocks("10.1")[0])["router_copy"]["capabilities"]) == named
-    assert f'{{"r1", "r2", "r6", "r8", "no_then_chat"}}' in Path(launcher.__file__).read_text()  # the launcher's own word
+    assert '{"r1", "r2", "r6", "r8", "no_then_chat", "handover"}' in Path(launcher.__file__).read_text()  # its own word
+
+def test_a_record_kept_before_handover_was_a_marker_carries_none():
+    five = {"r1": True, "r2": True, "r6": True, "r8": True, "no_then_chat": True}
+    assert parse(five) == NONE                                              # until the next start reads the copy again
+    assert parse({**five, "handover": True}) == Capabilities(True, True, True, True, True, True)
+    assert parse({**five, "handover": 1}) == NONE and parse({**five, "handover": True, "r9": True}) == NONE

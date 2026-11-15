@@ -486,21 +486,30 @@ def test_discussion_submit_from_a_copy_without_submit_main_exits_with_its_own_co
 # No, then chat, which `APP_OPS` holding `no-then-chat` marks as its own capability (C8.9).
 F, T = False, True
 @pytest.mark.parametrize("qna,threads,expected", [
-    ("", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
-    ("def app_main(event): pass\n", "def submit_main(): pass\n", dict(r1=T, r2=T, r6=F, r8=F, no_then_chat=F)),
-    ("APP_OPS = ('answer', 'text', 'chat')\n", "", dict(r1=F, r2=F, r6=T, r8=F, no_then_chat=F)),
-    ("APP_OPS = ('answer', 'text', 'chat', 'no-then-chat')\n", "", dict(r1=F, r2=F, r6=T, r8=F, no_then_chat=T)),
-    ("APP_OPS = ('answer', 'text')\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
-    ("APP_OPS = ('answer', 'no-then-chat')\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=T)),
+    ("", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F, handover=F)),
+    ("def app_main(event): pass\n", "def submit_main(): pass\n",
+     dict(r1=T, r2=T, r6=F, r8=F, no_then_chat=F, handover=F)),
+    ("APP_OPS = ('answer', 'text', 'chat')\n", "", dict(r1=F, r2=F, r6=T, r8=F, no_then_chat=F, handover=F)),
+    ("APP_OPS = ('answer', 'text', 'chat', 'no-then-chat')\n", "",
+     dict(r1=F, r2=F, r6=T, r8=F, no_then_chat=T, handover=F)),
+    ("APP_OPS = ('answer', 'text')\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F, handover=F)),
+    ("APP_OPS = ('answer', 'no-then-chat')\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=T, handover=F)),
     # a text is no tuple of op names, though each name is a part of it
-    ("APP_OPS = 'answer text chat no-then-chat'\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+    ("APP_OPS = 'answer text chat no-then-chat'\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F, handover=F)),
     # the director's landing candidate: one-time answers without No, then chat
-    ("APP_OPS = ('answer', 'text', 'chat')\nAPP_ONE_TIME = True\n", "", dict(r1=F, r2=F, r6=T, r8=T, no_then_chat=F)),
+    ("APP_OPS = ('answer', 'text', 'chat')\nAPP_ONE_TIME = True\n", "",
+     dict(r1=F, r2=F, r6=T, r8=T, no_then_chat=F, handover=F)),
     ("APP_ONE_TIME = True\nAPP_OPS = ('answer', 'text', 'chat', 'no-then-chat')\n", "",
-     dict(r1=F, r2=F, r6=T, r8=T, no_then_chat=T)),
+     dict(r1=F, r2=F, r6=T, r8=T, no_then_chat=T, handover=F)),
     # only the value True marks them: a truthy value of another kind does not
-    ("APP_ONE_TIME = 1\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
-    ("APP_ONE_TIME = 'yes'\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F)),
+    ("APP_ONE_TIME = 1\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F, handover=F)),
+    ("APP_ONE_TIME = 'yes'\n", "", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F, handover=F)),
+    # Task 1 of the handover plan: `direct_threads.APP_HANDOVER is True` marks the handover, read by itself (C8.9)
+    ("", "APP_HANDOVER = True\n", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F, handover=T)),
+    ("", "def submit_main(): pass\nAPP_HANDOVER = True\n", dict(r1=F, r2=T, r6=F, r8=F, no_then_chat=F, handover=T)),
+    # only the value True
+    ("", "APP_HANDOVER = 1\n", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F, handover=F)),
+    ("", "APP_HANDOVER = 'yes'\n", dict(r1=F, r2=F, r6=F, r8=F, no_then_chat=F, handover=F)),
 ])
 def test_capabilities_reads_the_copys_markers_and_no_store(tmp_path, qna, threads, expected):
     got, code, data = launch(tmp_path, "capabilities", {}, extra={"discord_qna.py": qna, "direct_threads.py": threads})
