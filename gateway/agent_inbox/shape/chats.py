@@ -317,25 +317,32 @@ def _folded(text: str) -> str:
 
 def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[Row]:
     """The rows of `discussion` that make a message of its chat, oldest first (C8.3, "Later messages and messages
-    shown after a hold"); `turns` are that discussion's, and a turn of another is not read.
+    shown after a hold"); `turns` are that discussion's, of any age, and a turn of another is not read.
 
-    A row counts while Discord holds every part of its post (`posted`), it is no older than the 30 days a turn is
-    registered for, and its digest is 16 lowercase hex, any other naming no message. Each `later` row that counts
-    makes one. A `shown` row that counts makes none where its `request` is that of the message before it and its
-    `context` has, white space folded, that message's words: the session's current message after a hold is most
-    often the chat's last again. The message before it is the newest, at or before the row's `created`, among the
-    discussion's opening (at its `created`, under its request), each reply that the shaper makes of `turns` (at
-    its send, under its turn's request), each `later` row that counts, and each `shown` row before it that made a
-    message; of two at one time, the one that the chat lists last, as the chat's own newest message is taken
-    (`shape_discussion_chat`). The texts are compared as the director wrote them, before the sanitizer, as the
-    director itself compares them (C8.4). Only `shown` rows collapse: the director records no later message that
-    repeats an opening or a reply."""
-    counted = [row for row in discussion.rows
-               if row.posted and row.created >= now - RETENTION_S and _ROW_DIGEST.fullmatch(row.digest)]
-    if all(row.kind == "later" for row in counted):
-        return counted  # nothing can collapse, so no reply is sanitized a second time to find the message before
-    replies = sorted((t for t in turns if t.discussion == discussion.id and t.created >= now - RETENTION_S
-                      and _reply_text(t)), key=lambda t: (t.created, t.event))
+    A row counts while Discord holds every part of its post (`posted`) and its digest is 16 lowercase hex, any
+    other naming no message; and one older than the 30 days a turn is registered for makes none. Each `later` row
+    that counts makes one. A `shown` row that counts makes none where its `request` is that of the message before
+    it and its `context` has, white space folded, that message's words: the session's current message after a hold
+    is most often the chat's last again. The message before it is the newest, at or before the row's `created`,
+    among the discussion's opening (at its `created`, under its request), each reply that the shaper makes of
+    `turns` (at its send, under its turn's request), each `later` row that counts, and each `shown` row before it
+    that made a message; of two at one time, the one that the chat lists last, as the chat's own newest message is
+    taken (`shape_discussion_chat`). It is judged whatever its age: `turns` are not cut at the 30 days, nor are the
+    rows that stand before a shown one, since the message that a row repeats is always older than the row, and a
+    row judged against the last 30 days alone would cease to be equal, and so become a message, once the reply it
+    repeats had passed them (S3 of phase 2E's whole-branch review); the 30 days cut only what is returned. The
+    texts are compared as the director wrote them, before the sanitizer, as the director itself compares them
+    (C8.4). Only `shown` rows collapse, and only onto a message of the discussion's own, the director's: the
+    director records no later message that repeats an opening or a reply, and a message that the chat holds from
+    another source, a prose page's or a direct-route reply's, is not read here (ruling 7). A shown row that made a
+    message because the later row it repeats was not yet posted keeps its message in the store when that row's
+    post is done, so both then stand in the chat: accepted, the store dropping no message."""
+    cutoff = now - RETENTION_S
+    counted = [row for row in discussion.rows if row.posted and _ROW_DIGEST.fullmatch(row.digest)]
+    if all(row.kind == "later" for row in counted):  # nothing can collapse, so no reply is sanitized a second time
+        return [row for row in counted if row.created >= cutoff]
+    replies = sorted((t for t in turns if t.discussion == discussion.id and _reply_text(t)),
+                     key=lambda t: (t.created, t.event))
     # Each message that the chat shows of the discussion, in the chat's order, a shown row's joining as it is made:
     # (its time, its request, its words as the director wrote them).
     before = [(discussion.created, discussion.request, discussion.context),
@@ -351,7 +358,7 @@ def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[
                     continue
             before.append((row.created, row.request, row.context))
         made.append(row)
-    return made
+    return [row for row in made if row.created >= cutoff]
 
 
 def _live_line(session: Session | None) -> str | None:
@@ -446,7 +453,7 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
             agent.append((at, reply))
     if handover:  # C8.3: without the marker no row is shown
         for discussion in ordered:
-            for row in row_messages(discussion, registered, now):
+            for row in row_messages(discussion, turns, now):  # every turn, of any age: the collapse is judged so
                 message = _agent_message(chat_id, row.created, sanitize(row.context), row.discussion)
                 messages.append((f"{row.kind}:{row.discussion}:{row.digest}", message))
                 agent.append((row.created, message))

@@ -27,17 +27,18 @@ from tests.test_director_line import (ANSWERED, DISCUSSION, MASKED_TOKEN, NOW, O
 
 # Test helpers
 D16, E16, F16 = "0123456789abcdef", "fedcba9876543210", "00112233445566ff"
+DAY = 86400
 LATER = "The index is rebuilt. Anything else?"
 SHOWN_TEXT = "The flush is in. Shall I rebuild the index now?"
 REPEATED = "Append speed it is.  Should the index\nbe rebuilt now?"     # ANSWERED, its white space otherwise
 DISC_KEY, TURN_KEY, REPLY_KEY = f"disc:{DISCUSSION}", f"turn:{app_event(0)}", f"reply:{app_event(0)}"
 
 
-def rows_store(tmp_path, *, later=(), shown=(), posts=(), path=None):
+def rows_store(tmp_path, *, later=(), shown=(), posts=(), turns=(), path=None):
     """`line_store`'s store, one discussion opened at NOW - 3600 under `conv:req-1` and one turn answered ANSWERED at
     NOW - 598 under `conv:req-2`, with rows `(digest, request, context, created)` in each table and receipts
-    `(key, state, message)`."""
-    path = line_store(tmp_path, [], path=path)
+    `(key, state, message)`; `turns` are `line_store`'s further turns."""
+    path = line_store(tmp_path, list(turns), path=path)
     with closing(sqlite3.connect(path)) as db, db:
         for table, rows in (("surface_messages", later), ("shown_messages", shown)):
             for digest, request, context, created in rows:
@@ -166,6 +167,26 @@ def test_the_message_before_a_shown_row_is_the_newest_of_its_discussion_and_only
     assert row_keys(path) == [f"later:{DISCUSSION}:{D16}", f"later:{DISCUSSION}:{F16}", f"shown:{DISCUSSION}:{a}"]
 
 
+@pytest.mark.parametrize("later,repeated_at", [(False, NOW - 600), (True, NOW - 300)])
+def test_a_shown_row_is_judged_against_the_message_before_it_whatever_that_messages_age(tmp_path, later, repeated_at):
+    # S3 of the whole-branch review: the reply's turn, or the later row, that a shown row repeats passes its 30 days
+    # before the row does. The row is still the chat's last message again, and what is 30 days old makes none.
+    rows = ({"later": [(D16, "conv:req-5", LATER, NOW - 300)], "shown": [(E16, "conv:req-5", LATER, NOW + 602)],
+             "posts": done("later", D16) + done("shown", E16)} if later else
+            {"shown": [(E16, "conv:req-2", REPEATED, NOW + 602)], "posts": done("shown", E16)})
+    path = rows_store(tmp_path, **rows)
+    assert row_keys(path, now=NOW + 700) == ([f"later:{DISCUSSION}:{D16}"] if later else [])
+    assert row_keys(path, now=repeated_at + 30 * DAY + 60) == []
+
+
+def test_a_shown_row_that_made_a_message_long_ago_still_stands_before_the_one_that_repeats_it(tmp_path):   # S3
+    a = "a" * 16
+    path = rows_store(tmp_path, posts=done("shown", a) + done("shown", E16),
+                      shown=[(a, "conv:req-7", SHOWN_TEXT, NOW - 30), (E16, "conv:req-7", SHOWN_TEXT, NOW + 602)])
+    assert row_keys(path, now=NOW + 700) == [f"shown:{DISCUSSION}:{a}"]
+    assert row_keys(path, now=NOW - 30 + 30 * DAY + 60) == []
+
+
 def test_a_row_takes_the_place_its_making_gives_it_and_a_reply_the_place_of_its_send(tmp_path):
     # A later row made before the reply's send, though Discord took its post after it: the chat's newest is the reply.
     path = rows_store(tmp_path, later=[(D16, "conv:req-1", LATER, NOW - 700)], posts=done("later", D16))
@@ -255,6 +276,26 @@ def test_a_rows_message_brings_the_chat_back_only_when_it_is_the_chats_newest_ag
     read(ctx, engine, store, NOW + 10)
     back = get_item(ctx.db, CHAT_ID)
     assert (back["state"], back["stream"] is not None, back["since"]) == ("open", True, ts(NOW - 30))
+
+
+@pytest.mark.parametrize("later,repeated_at", [(False, NOW - 600), (True, NOW - 300)])
+def test_a_collapsed_shown_row_brings_no_closed_chat_back_once_the_message_it_repeats_is_30_days_old(tmp_path, later,
+                                                                                                     repeated_at):
+    # S3 of the whole-branch review, at the engine: John answered 20 minutes after the reply and the director held
+    # that turn and showed the session's current message, the reply again (or a later message again). Thirty days
+    # on, between the repeated message's 30 days and the row's, the gateway restarts and shapes the chat anew.
+    key = f"shown:{DISCUSSION}:{E16}"
+    rows = ({"later": [(D16, "conv:req-5", LATER, NOW - 300)], "shown": [(E16, "conv:req-5", LATER, NOW + 602)],
+             "posts": done("later", D16) + done("shown", E16)} if later else
+            {"shown": [(E16, "conv:req-2", REPEATED, NOW + 602)], "posts": done("shown", E16)})
+    ctx, store, engine = rows_ctx(tmp_path, turns=[(app_event(1), NOW + 600, "held", "not-sent", "Held.")], **rows)
+    read(ctx, engine, store, NOW + 700)
+    held = keys(ctx)
+    assert key not in held and (f"later:{DISCUSSION}:{D16}" in held) is later
+    put_item(ctx.db, close(get_item(ctx.db, CHAT_ID), "done_for_now", "done_for_now", NOW + 701, TZ), NOW + 701,
+             ctx.tag_key)
+    read(ctx, Engine(ctx, None), store, repeated_at + 30 * DAY + 60)        # a restart: nothing remembered
+    assert keys(ctx) == held and get_item(ctx.db, CHAT_ID)["state"] == "done_for_now"
 
 
 @pytest.mark.parametrize("handover,state,registered", [(True, "done", True), (True, "posting", False),
