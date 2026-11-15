@@ -12,6 +12,7 @@ from dataclasses import replace
 import pytest
 
 from agent_inbox import declared
+from agent_inbox.api.app import build_app
 from agent_inbox.api.writes import _apply_unread
 from agent_inbox.clock import ts
 from agent_inbox.executors.discussion import delivery
@@ -23,7 +24,7 @@ from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.shape.declared import PRIOR
 from agent_inbox.sources import Output
 from agent_inbox.store import due_returns, get_item, newest_message, put_item, put_message, set_return_at, txn
-from tests.helpers import CTX_NOW, blocking_chat, enrol, open_ids, run
+from tests.helpers import CTX_NOW, blocking_chat, client_for, enrol, open_ids, run, signed
 
 # Test helpers
 from tests.test_conductor_route import PENDING, answering    # that file's runner, and a poll still pending
@@ -109,6 +110,18 @@ def held_answer(ctx, made, device, answer_id="0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b
 
 def hold_state(ctx, answer_id):
     return ctx.db.execute("SELECT state FROM holds WHERE answer_id = ?", (answer_id,)).fetchone()["state"]
+
+def read_call(ctx, item_id, body):
+    """C3.3's read or unread of `item_id` posted to the signed API with `body`, as `answer_call` posts an answer, by a
+    device enrolled now: `(status, body)`. The context is one made with the fixture fleet."""
+    device = enrol(ctx)
+
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", f"/v1/items/{item_id}/read", body=json.dumps(body).encode(),
+                             keyid=device + ".sig", scalar=1, created=int(ctx.clock.now()))
+            return r.status, await r.json()
+    return run(go())
 
 
 def test_unchanged_says_the_response_stands_and_costs_no_question_read(tmp_path):
@@ -615,6 +628,30 @@ def test_an_ask_item_marked_unread_has_no_reply_and_its_sessions_chat_again(tmp_
     sources.hosts = {"hera": HostState(True, 0.0, CTX_NOW + 14)}
     tick_at(ctx, engine, sources, CTX_NOW + 15)
     assert ask_item(ctx, made)["escapes"] == before and ask_item(ctx, made)["state"] == "open"
+
+def ended_and_marked_read(tmp_path):
+    """An `ask:` item marked read whose declaration then ended, its session having moved on (C8.12)."""
+    ctx, engine, sources, spool, made = accepted_ask(tmp_path, fleet=True)
+    stood(sources)
+    read, at = mark_read(ask_item(ctx, made), CTX_NOW + 6, ctx.cfg.tz, noise=False)
+    put_item(ctx.db, read, CTX_NOW + 6, ctx.tag_key); set_return_at(ctx.db, read["id"], at)
+    moved(sources, GONE); tick_at(ctx, engine, sources, CTX_NOW + 30)
+    assert ask_item(ctx, made)["state"] == "marked_read" and verdict_of(ctx, made["id"])["ended_at"] == CTX_NOW + 30
+    return ctx, made
+
+def test_mark_unread_of_an_ask_item_whose_declaration_has_ended_is_item_changed(tmp_path):
+    ctx, made = ended_and_marked_read(tmp_path)
+    status, body = read_call(ctx, "ask:" + made["id"], {"read": False, "reason": None, "hold_ms": 0})
+    assert (status, body["error"]["code"]) == (409, "item_changed")
+    assert ask_item(ctx, made)["state"] == "marked_read" and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
+
+def test_an_unread_held_when_the_declaration_ends_leaves_the_item_marked_read(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, made = ended_and_marked_read(tmp_path)
+    run(_apply_unread(ctx, {"target": "ask:" + made["id"]}))                 # the hold falls due after the end
+    assert ask_item(ctx, made)["state"] == "marked_read"
+    assert [(e["event"], e["target"]) for e in events(caplog) if e["event"].startswith("unread.")] == [
+        ("unread.declaration_ended", "ask:" + made["id"])]
 
 def test_an_open_ask_items_chat_follows_its_sessions_binding(tmp_path):
     ctx, engine, sources, spool, made = accepted_ask(tmp_path)
