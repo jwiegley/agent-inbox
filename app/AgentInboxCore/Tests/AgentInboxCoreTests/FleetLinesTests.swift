@@ -40,6 +40,7 @@ import AgentInboxCore
         #expect(Lines.lastPost("18:48Z") == "last 18:48Z" && Lines.lastPost(nil) == "last post none")
         #expect(Lines.members(3) == "3 members" && Lines.members(1) == "1 member" && Lines.topicsCut == "Topics cut at 8 KB")
         #expect(Lines.hiddenWhileIdle == "Hidden while this Mac is idle")
+        #expect(Lines.nothingToShowWhileUnreachable == "Nothing to show while hera is unreachable")
         #expect(Lines.hmZ(WireTime(string: "2026-11-07T18:48:03.000Z")!.date) == "18:48Z")
     }
     @Test func theDetailsLines() {

@@ -1486,6 +1486,12 @@ public enum Lines {
     /// why it is empty. A click or a key brings the fleet back. The device's own line.
     public static let hiddenWhileIdle = "Hidden while this Mac is idle"
 
+    /// In the Fleet's list, under its header, where there is no snapshot to draw and hera cannot be reached
+    /// (`FleetHeader.listLine`): the fleet is held in memory only and goes when the app leaves the front (C1.6), so a
+    /// Fleet opened again while offline has its header's `Offline · last synced {time}` and no row, and says so rather
+    /// than stand blank. The device's own line.
+    public static let nothingToShowWhileUnreachable = "Nothing to show while hera is unreachable"
+
     /// A heading of a topic's screen and of a steward's detail.
     public static let purpose = "Purpose"
     /// A topic's screen: the heading over the names agent-mail lists.

@@ -429,6 +429,22 @@ public enum FleetHeader {
         return line
     }
 
+    /// The one line the Fleet's list draws under the header whose segments are `segments`, `nil` for none.
+    ///
+    /// Where there is no snapshot to draw, `snapshot` `nil`, and hera cannot be reached, `connection` offline, it is
+    /// the list's own, `Nothing to show while hera is unreachable`, whatever the model's line: the fleet is held in
+    /// memory only and goes when the app leaves the front (C1.6), the read that follows gets no answer, and the
+    /// model's offline line is the header's, so without it the Fleet stood blank under its header (surprise 2 of the
+    /// second run on the development gateway). In every other state it is the model's own line as `ownLine` gives
+    /// it: with a snapshot the header and the grey rows say that hera is not heard, and with none while hera is heard
+    /// the first read is still under way, or its refusal stands in the header.
+    public static func listLine(
+        _ line: String?, under segments: [String], snapshot: FleetResponse?, connection: ConnectionState
+    ) -> String? {
+        if snapshot == nil, case .offline = connection { return Lines.nothingToShowWhileUnreachable }
+        return ownLine(line, under: segments)
+    }
+
     /// The segment for `host`, whose `mail_paused` is true. A Host's `mail_paused` is as of `sources.mail_doctor` (C3.7):
     /// while that source is grey against the snapshot's `at` (`FleetGrey.isGrey`), or the snapshot itself is `old`, the
     /// segment says since when, `mail paused on {host} as of {time}`, `{time}` from the doctor's `as_of`. With no `as_of`
