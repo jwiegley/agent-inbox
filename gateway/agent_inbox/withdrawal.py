@@ -12,9 +12,11 @@ are private methods of the engine, each named for its row of §4.8, given the sn
 3. `_question_gone`: a new pass that read a question's location cleanly and found no question there (§4.8), and so a
    prose question's chat, with no send of the gateway's to its session in flight (CC-9).
 4. `_steward_evidence`: a DECISIONS.md line that names a steward's q-id, its ledger row gone, or its topic closed.
-5. `_chat_evidence`: a human request the gateway did not send, and an agent's new message (§7.3); and then
-   `_declared_evidence`, the engine's other mixin's (`declared.Declared`): a declared question whose session has
-   moved on, ended or asked again, or that John answered in his own words (C8.12).
+5. `_chat_evidence`: a human request the gateway did not send, and an agent's new message (§7.3), where a request
+   that a later message or a message shown after a hold stands under is one the chat knows, while the approved copy
+   carries the marker `handover` (C8.3, C8.9); and then `_declared_evidence`, the engine's other mixin's
+   (`declared.Declared`): a declared question whose session has moved on, ended or asked again, or that John
+   answered in his own words (C8.12).
 6. `_notices_clear`: a stall, an error or a stale steward STATUS that cleared, a held key whose hold ended (C8.10),
    and a missed menu that left (§8.3).
 7. `_transcript_watch`: a Claude card whose call a `question` read of its session no longer shows pending, while its
@@ -37,6 +39,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
+from agent_inbox import copycaps
 from agent_inbox.clock import parse_ts, ts, utc_hhmm
 from agent_inbox.executors.router import (EXPIRED, answered_reason, body_typed_of_row, call_age, row_winner,
                                           settle_from_row)
@@ -465,8 +468,10 @@ class Withdrawal:
         the gateway did not send leaves as `Answered in the pane` (`_chat_read`); a chat first seen counts as read
         then, so that its first read too falls at its own second of the minute. Then each chat done for now, or
         answered in the pane, that took an agent's new message since rule 5 last ran comes back to the stream, unread
-        and no longer parked: a reply to John's turn, or a new bound question (§7.3). Each comes back on its own: one
-        whose write fails is logged, and noted again for the next tick."""
+        and no longer parked: a reply to John's turn, a new bound question (§7.3), or a later message or a message
+        shown after a hold that was then the chat's newest agent message, which is the only row's message that
+        registration notes (C8.3). Each comes back on its own: one whose write fails is logged, and noted again for
+        the next tick."""
         written = []
         if snap.discussions is not None:
             discussions, turns = snap.discussions
@@ -505,7 +510,11 @@ class Withdrawal:
         is judged by that read alone, its guard and its known requests made again from it, so that a turn of John's
         that the bridge's worker sent while the read ran, `submitting` or `waiting` with its request not yet kept, or
         saved since the snapshot, is never taken for a request the gateway did not send (the whole-branch review's F12);
-        a re-read that fails closes nothing. The chat is read again from the store too."""
+        a re-read that fails closes nothing. While the approved copy carries the marker `handover` (C8.9), the
+        request of every row of the chat's discussions, a later message's and a shown message's, whether Discord holds
+        its post yet or not, is one that the chat knows too: a later message can stand under a request that no
+        discussion and no turn owns (C8.3, "Withdrawal's rule 5"); without the marker no row counts. The chat is read
+        again from the store too."""
         session_id = item["chat"]["session_id"]
         mine, bound, theirs = _chat_of(session_id, discussions, turns)
         if _unjudged(bound, theirs) or not _read_due(item["id"], reads[item["id"]], snap.now):
@@ -521,6 +530,8 @@ class Withdrawal:
             return None
         mine, bound, theirs = _chat_of(session_id, *fresh)
         known = {discussion.request for discussion in mine} | {turn.request for turn in theirs}
+        if copycaps.of(self.ctx.db).handover:
+            known |= {row.request for discussion in mine for row in discussion.rows}
         if _unjudged(bound, theirs) or observed in known:
             return None
         current = get_item(self.ctx.db, item["id"])

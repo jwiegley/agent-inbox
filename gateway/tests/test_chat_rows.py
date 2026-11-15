@@ -2,6 +2,8 @@
 CC-74): the rows of `surface_messages` and `shown_messages` as the reader reads them with their receipts, and the agent
 messages that the shaper makes of them while the approved copy carries the marker `handover` (C8.9)."""
 import dataclasses
+import json
+import logging
 import re
 import sqlite3
 from contextlib import closing
@@ -178,3 +180,135 @@ def test_a_rows_words_are_sanitized_and_compared_as_the_director_wrote_them(tmp_
                       shown=[(E16, "conv:req-5", leaked, NOW - 30)], posts=done("later", D16) + done("shown", E16))
     item, messages = shaped(path)
     assert row_keys(path) == [f"later:{DISCUSSION}:{D16}"] and MASKED_TOKEN not in repr(item) + repr(messages)
+
+
+# The engine: when a row's message is stored, when the chat is shaped again, when it comes back, and when its
+# discussion counts (C8.3, "The message" and "When the chat is shaped again"); and rule 5's known requests (C1.8).
+
+CHAT_ID = f"chat:{SESSION}"
+HANDOVER = Capabilities(r1=True, r2=True, handover=True)
+
+
+def rows_ctx(tmp_path, *, handover=True, **rows):
+    """`tests.test_session_chats.setup`'s context over `rows_store`'s store, and an engine that has read nothing."""
+    ctx, _ = chats.setup(tmp_path)
+    store = discussion_store_of(ctx.cfg, tmp_path)
+    store.unlink()
+    rows_store(tmp_path, path=store, **rows)
+    if handover:
+        set_capabilities(ctx, HANDOVER)
+    return ctx, store, Engine(ctx, None)
+
+
+def post_done(store, key):
+    with closing(sqlite3.connect(store)) as db, db:
+        db.execute("UPDATE posts SET state = 'done', message = '1435990000000000200' WHERE key = ?", (key,))
+
+
+def keys(ctx):
+    return [row["source_key"] for row in ctx.db.execute(
+        "SELECT source_key FROM messages WHERE chat_id = ? ORDER BY at, seq", (CHAT_ID,))]
+
+
+def test_a_rows_message_joins_the_chat_at_the_first_tick_that_reads_its_last_receipt_done(tmp_path):   # Review Focus 4
+    key = f"later:{DISCUSSION}:{D16}"
+    ctx, store, engine = rows_ctx(tmp_path, later=[(D16, "conv:req-2", LATER, NOW - 300)],
+                                  posts=[(key + ":0", "done", "1435990000000000100"), (key + ":1", "posting", None)])
+    read(ctx, engine, store, NOW)
+    before = get_item(ctx.db, CHAT_ID)
+    assert key not in keys(ctx) and before["ask"] == "Should the index be rebuilt now?"
+    post_done(store, key + ":1")
+    read(ctx, engine, store, NOW + 5)
+    stored, after = stored_message(ctx.db, key), get_item(ctx.db, CHAT_ID)
+    assert keys(ctx)[-1] == key and re.fullmatch(r"m-[1-9][0-9]*", stored["message_id"]) and stored["rev"] == 1
+    assert (after["ask"], after["since"]) == ("Anything else?", ts(NOW - 300))
+    assert after["display_digest"] != before["display_digest"]              # a notification of the earlier ask is refused
+    read(ctx, engine, store, NOW + 10)
+    assert stored_message(ctx.db, key)["seq"] == stored["seq"]              # stored once
+
+
+def test_the_marker_gained_shapes_the_chat_again_and_the_marker_lost_takes_no_stored_message_away(tmp_path):
+    key = f"later:{DISCUSSION}:{D16}"
+    ctx, store, engine = rows_ctx(tmp_path, handover=False, later=[(D16, "conv:req-2", LATER, NOW - 300)],
+                                  posts=done("later", D16))
+    read(ctx, engine, store, NOW)
+    assert key not in keys(ctx)
+    set_capabilities(ctx, HANDOVER)
+    read(ctx, engine, store, NOW + 5)                                       # the store did not move: the marker did
+    assert key in keys(ctx)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True))
+    read(ctx, engine, store, NOW + 10)
+    assert key in keys(ctx) and get_item(ctx.db, CHAT_ID)["ask"] == "Should the index be rebuilt now?"
+
+
+def test_a_rows_message_brings_the_chat_back_only_when_it_is_the_chats_newest_agent_message(tmp_path):  # Review Focus 5
+    old, new = f"later:{DISCUSSION}:{D16}", f"shown:{DISCUSSION}:{E16}"
+    ctx, store, engine = rows_ctx(tmp_path, later=[(D16, "conv:req-1", LATER, NOW - 700)],
+                                  shown=[(E16, "conv:req-7", SHOWN_TEXT, NOW - 30)],
+                                  posts=[(old + ":0", "posting", None), (new + ":0", "posting", None)])
+    read(ctx, engine, store, NOW)
+    put_item(ctx.db, close(get_item(ctx.db, CHAT_ID), "done_for_now", "done_for_now", NOW + 1, TZ), NOW + 1, ctx.tag_key)
+    post_done(store, old + ":0")
+    read(ctx, engine, store, NOW + 5)       # a row from before the chat's last message: its own place, nothing back
+    assert old in keys(ctx) and get_item(ctx.db, CHAT_ID)["state"] == "done_for_now"
+    post_done(store, new + ":0")
+    read(ctx, engine, store, NOW + 10)
+    back = get_item(ctx.db, CHAT_ID)
+    assert (back["state"], back["stream"] is not None, back["since"]) == ("open", True, ts(NOW - 30))
+
+
+@pytest.mark.parametrize("handover,state,registered", [(True, "done", True), (True, "posting", False),
+                                                       (False, "done", False)])
+def test_a_discussion_past_30_days_counts_by_the_newest_of_its_rows_that_make_a_message(tmp_path, handover, state,
+                                                                                        registered):
+    key = f"later:{DISCUSSION}:{D16}"
+    ctx, store, engine = rows_ctx(tmp_path, handover=handover, later=[(D16, "conv:req-1", LATER, NOW - 86400)],
+                                  posts=[(key + ":0", state, "1435990000000000100" if state == "done" else None)])
+    with closing(sqlite3.connect(store)) as db, db:     # a surface 40 days old, with no turn since
+        db.execute("UPDATE discussions SET created = ?", (NOW - 40 * 86400,))
+        db.execute("DELETE FROM turns")
+    read(ctx, engine, store, NOW)
+    assert (get_item(ctx.db, CHAT_ID) is not None) is registered
+    assert keys(ctx) == ([DISC_KEY, key] if registered else [])
+
+
+def test_a_discussion_whose_rows_cannot_be_read_counts_by_none_of_them_and_the_tick_goes_on(tmp_path, caplog):
+    # The 30 days' third term reads the rows before any chat is shaped: a row out of its form stops no other chat.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = make_ctx(tmp_path)
+    set_capabilities(ctx, HANDOVER)
+    other = "d4e5f6a7-1794010001"
+    row = Row("later", W.DISCUSSION.id, None, "native:r9", "One more thing.", W.T0 - 100, True)   # no digest at all
+    old = dataclasses.replace(W.DISCUSSION, created=W.T0 - 40 * 86400, rows=(row,))
+    sound = dataclasses.replace(W.DISCUSSION, id="0f" * 12, identity={"session": other})
+    run(Engine(ctx, FakeSources(now=W.T0, router_rows=[], stewards={}, discussions=([old, sound], []))).tick())
+    assert get_item(ctx.db, W.CHAT) is None and get_item(ctx.db, f"chat:{other}")["state"] == "open"
+    events = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [(e["item"], e["error"]) for e in events if e["event"] == "shape.failed"] == [(W.CHAT, "typeerror")]
+
+
+@pytest.mark.parametrize("handover,posted,observed,state", [
+    (True, True, "native:r9", "open"),                  # a later message's request, which no discussion and no turn owns
+    (True, False, "native:r9", "open"),                 # counted before Discord holds its post too
+    (True, True, "native:r8", "resolved_elsewhere"),    # a request that no row has: the pane's
+    (False, True, "native:r9", "resolved_elsewhere"),   # without the marker no row counts, as at 10abc17
+])
+def test_rule_5_counts_the_request_of_every_row_while_the_copy_carries_the_marker(tmp_path, handover, posted, observed,
+                                                                                  state):                # Review Focus 5
+    ctx = make_ctx(tmp_path)
+    if handover:
+        set_capabilities(ctx, HANDOVER)
+    row = Row("later", W.DISCUSSION.id, D16, "native:r9", "One more thing.", W.T0 - 100, posted)
+    discussion = dataclasses.replace(W.DISCUSSION, rows=(row,))
+    turns = [W.turn("1435990000000000000", W.T0 - 3000, "native:r2")]
+
+    def sources(now, seen=None):
+        read = {"outcome": "pending", "state": {"observed_request_id": seen}, "pending_questions": []}
+        return FakeSources(now=now, router_rows=[], stewards={}, discussions=([discussion], turns),
+                           question=None if seen is None else read)
+    engine = Engine(ctx, sources(W.T0))
+    run(engine.tick())                                  # the chat's first sight: no read yet
+    engine.sources = sources(W.slot_after(W.CHAT, W.T0), observed)
+    run(engine.tick())
+    item = get_item(ctx.db, W.CHAT)
+    assert item["state"] == state and (state == "open" or item["reason"]["code"] == "answered_in_pane")

@@ -285,6 +285,21 @@ def test_what_was_declared_on_a_chat_ends_four_ways(tmp_path, how):
     assert {key: chat[key] for key in PRIOR} == prior            # derived again, nothing blocking, no deadline
     assert chat["risk"] == {"level": "routine", "rule": None, "context_word": None}      # and its own risk: the declared floor gone
 
+@pytest.mark.parametrize("kind,text,ended", [
+    ("later", SAID, None),                                       # the declared response, as a later message's row
+    ("shown", "Two are free.  Which host should\ntake the canary?", None),     # as a shown row's, its white space otherwise
+    ("later", "On it.", CTX_NOW + 20),                           # other words: the agent's next message
+])
+def test_a_row_that_repeats_a_declared_response_ends_nothing_declared_on_the_chat(tmp_path, kind, text, ended):
+    ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")     # said at CTX_NOW + 4, accepted at + 5
+    discussion, key = "9a8b7c6d5e4f3a2b1c0d9e8f", f"{kind}:9a8b7c6d5e4f3a2b1c0d9e8f:0123456789abcdef"
+    row = {**blank_message(CHAT, None, "agent", ts(CTX_NOW + 8)), "text": text, "binding": discussion}
+    put_message(ctx.db, row, CTX_NOW + 8, key, False)            # as the engine stores a row's message (C8.3)
+    stood(sources); tick_at(ctx, engine, sources, CTX_NOW + 20)
+    assert newest_message(ctx.db, CHAT, "agent")[0] == key       # the chat's newest agent message is the row's
+    assert verdict_of(ctx, made["id"])["ended_at"] == ended
+    assert get_item(ctx.db, CHAT)["shape"] == ("declared" if ended is None else "derived")
+
 @pytest.mark.parametrize("sent", [CTX_NOW + 4, CTX_NOW + 8])
 def test_a_message_of_johns_made_before_the_acceptance_ends_nothing_declared_on_the_chat(tmp_path, sent):
     ctx, engine, sources, spool, made = accepted_chat(tmp_path, "--blocking")    # accepted at CTX_NOW + 5
