@@ -9,8 +9,8 @@ import AgentInboxFixtures
 /// title, a chat that takes no text, a newer snapshot, the message body, the hold and the strip's title, the device's refusals,
 /// confirmations and a new send over one, hera's refusals, Undo, also once the chat has closed, hera's copy of John's message,
 /// one message per tap, offline and lost sends, how long the line under the composer lasts, a Positron chat's text held in
-/// memory only and fetched again while a personal chat keeps its own, Send again, Done for now and Mark read, the pinned
-/// answer bars, the draft, and the lines.
+/// memory only and fetched again while a personal chat keeps its own, Send again, Done for now and Mark read, what the chat
+/// showed at the tap of a send, a chip and Send again, the pinned answer bars, the draft, and the lines.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct ChatModelContractTests {
@@ -371,7 +371,7 @@ import AgentInboxFixtures
         let sent = try #require(posts(t).first)
         #expect(posts(t).count == 1 && sent.path == messagesPath)
         let b = body(sent)
-        #expect(Set(b.keys) == ["message_id", "text", "as_command", "confirm", "hold_ms"])
+        #expect(Set(b.keys) == ["message_id", "text", "as_command", "confirm", "hold_ms", "shown_message_id"])
         let id = try #require(b["message_id"] as? String)
         #expect(Ids.isUUID(id) && b["as_command"] as? Bool == false && b["confirm"] is NSNull && b["hold_ms"] as? Int == 6000)
         #expect((b["text"] as? String).map { Array($0.unicodeScalars) } == Array(text.unicodeScalars))
@@ -1123,7 +1123,7 @@ import AgentInboxFixtures
         await c.model.resend(held)
         let sent = try #require(posts(t).first)
         let b = body(sent)
-        #expect(sent.path == "\(messagesPath)/\(held)/resend" && Set(b.keys) == ["resend_id", "hold_ms"])
+        #expect(sent.path == "\(messagesPath)/\(held)/resend" && Set(b.keys) == ["resend_id", "hold_ms", "shown_message_id"])
         #expect((b["resend_id"] as? String).map(Ids.isUUID) == true && b["hold_ms"] as? Int == 6000)
         #expect(c.model.line == nil && c.flow.strip?.text == "Message to ingest-worker-3 · Undo")
         c.knobs.connection = .offline(lastSynced: clock.now)
@@ -1338,6 +1338,197 @@ import AgentInboxFixtures
         let read = try #require(fake.requests.last)
         #expect(read.path == "/v1/items/\(pageId)/read" && body(read)["reason"] as? String == "read")
         #expect(page.flow.strip?.text == "Marked read · mail-dev · Undo")
+    }
+
+    // MARK: What the chat showed (C3.4; CC-74)
+
+    /// Review Focus 4.
+    @Test func whatTheChatShowedIsItsNewestAgentMessageAsListed() {
+        func shown(_ m: [ChatMessage]) -> String? { ChatModel.shownMessageId(in: ChatModel.entries(from: m, timeZone: zone)) }
+        let johns = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        #expect(shown([]) == nil)
+        #expect(shown([message(johns, seq: 1, from: .john, delivery: delivery(.sent))]) == nil)
+        // By `at`, then `seq`: the message that joined the log last is not the newest listed.
+        #expect(shown([message("m-5", seq: 5, at: time(3)), message("m-7", seq: 7, at: time(1))]) == "m-5")
+        #expect(shown([message("m-5", seq: 5, at: time(3)), message("m-7", seq: 7, at: time(3))]) == "m-7")
+        // His own message, a divider, a line of other input and a sender this build does not know are no agent's message.
+        #expect(shown([message("m-5", seq: 5, at: time(1)),
+                       message(johns, seq: 6, at: time(2), from: .john, delivery: delivery(.inHold)),
+                       message("m-7", seq: 7, at: time(3), from: .other, divider: "restarted"),
+                       message("m-8", seq: 8, at: time(4), from: .other, via: "pane"),
+                       message("m-9", seq: 9, at: time(5), from: MessageFrom(rawValue: "observer")),
+                       message("m-10", seq: 10, at: time(6), divider: "fresh-context")]) == "m-5")
+        // A message of his that was undone is not listed, and changes nothing.
+        #expect(shown([message("m-5", seq: 5, at: time(1)),
+                       message(johns, seq: 6, at: time(2), from: .john, delivery: delivery(.cancelled))]) == "m-5")
+        // An id out of C3.4's form is not sent: hera would refuse the whole message, on the direct route too.
+        #expect(shown([message("m-5", seq: 5, at: time(1)), message("a-6", seq: 6, at: time(2))]) == nil)
+    }
+
+    @Test func aSendAndAChipNameTheNewestAgentMessageListedAtTheirTap() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let c = try await open(
+            item(chatId), t, messages: [message("m-995", seq: 995, at: time(1)), message("m-999", seq: 999, at: time(2))])
+        c.model.draft = "Yes, migrate it."
+        await c.model.send()
+        await c.model.sendQuickReply("Yes")
+        // His echo, listed last after the first send, is his own.
+        #expect(posts(t).map { body($0)["shown_message_id"] as? String } == ["m-999", "m-999"])
+
+        // A chat that lists no agent message names none: the key is there, as `null`.
+        let t2 = ScriptedTransport()
+        t2.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let none = try await open(item(chatId), t2)
+        none.model.draft = "Yes, migrate it."
+        await none.model.send()
+        #expect(try posts(t2).count == 1 && body(#require(posts(t2).first))["shown_message_id"] is NSNull)
+
+        // A Positron chat names the newest message it fetched, and none once its text is forgotten.
+        let t3 = ScriptedTransport()
+        t3.on("GET", messagesPath, status: 200, json: page([message("m-995", seq: 995)]))
+        t3.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        t3.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let positron = try await open(item(chatId) { $0.positron = true }, t3)
+        positron.model.draft = "Retry the shard on gpu-7."
+        await positron.model.send()
+        positron.model.forgetPositronText()
+        #expect(positron.model.entries.isEmpty)
+        positron.model.draft = "Retry it on gpu-8."
+        await positron.model.send()
+        let sent = posts(t3).map(body)
+        try #require(sent.count == 2)
+        #expect(sent[0]["shown_message_id"] as? String == "m-995" && sent[1]["shown_message_id"] is NSNull)
+    }
+
+    /// Review Focus 3; ruling 16.
+    @Test func aConfirmationsSecondTapKeepsTheFirstTapsValue() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 422, json: refusal("confirm_command", "Send as a command?"))
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        let c = try await open(item(chatId), t, messages: [message("m-999", seq: 999, at: time(2))])
+        c.model.draft = "/compact"
+        await c.model.send()
+        #expect(c.model.prompt == .command)
+        // The confirmation stands open while a message joins the chat.
+        try keep([message("m-1001", seq: 1001, at: time(3))], in: c.store)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        #expect(ChatModel.shownMessageId(in: c.model.entries) == "m-1001" && c.model.prompt == .command)
+        await c.model.confirmPrompt()
+        let sent = posts(t).map(body)
+        try #require(sent.count == 2)
+        #expect(sent[0]["message_id"] as? String == sent[1]["message_id"] as? String && sent[1]["as_command"] as? Bool == true)
+        #expect(sent.map { $0["shown_message_id"] as? String } == ["m-999", "m-999"])
+    }
+
+    /// Ruling 16: a text that came back to the composer and is sent from it again is a new tap, under the id it kept.
+    @Test func theSameTextSentAgainFromTheComposerIsANewTapUnderTheIdItKept() async throws {
+        let t = ScriptedTransport()
+        t.on("POST", messagesPath, status: 422, json: refusal("confirm_command", "Send as a command?"))
+        let c = try await open(item(chatId), t, messages: [message("m-999", seq: 999, at: time(2))])
+        c.model.draft = "/compact"
+        await c.model.send()
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        await c.model.confirmPrompt()
+        #expect(c.model.draft == "/compact" && c.model.line == "Not sent · Send")
+        try keep([message("m-1001", seq: 1001, at: time(3))], in: c.store)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        await c.model.send()
+        let sent = posts(t).map(body)
+        #expect(sent.count == 4 && Set(sent.compactMap { $0["message_id"] as? String }).count == 1)
+        #expect(sent.map { $0["shown_message_id"] as? String } == ["m-999", "m-999", "m-999", "m-1001"])
+    }
+
+    @Test func theOutboxKeepsTheTapsValueWhateverTheChatTakesSince() async throws {
+        // Offline at the tap.
+        let t = ScriptedTransport()
+        let c = try await open(
+            item(chatId), t, messages: [message("m-999", seq: 999, at: time(2))], knobs: Knobs(.offline(lastSynced: clock.now)))
+        c.model.draft = "Keep it greppable."
+        await c.model.send()
+        let entry = try #require(try c.outbox.all().first)
+        #expect(posts(t).isEmpty && entry.shownMessageId == "m-999")
+        try keep([message("m-1001", seq: 1001, at: time(3))], in: c.store)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        c.knobs.connection = .live(lastHeard: clock.now)
+        t.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        await c.flow.flush()
+        let flushed = body(try #require(posts(t).first))
+        #expect(posts(t).count == 1 && flushed["shown_message_id"] as? String == "m-999")
+        #expect(flushed["message_id"] as? String == entry.id)
+
+        // A second message, tapped now that the chat lists "m-1001", and lost on its way: the entry it leaves names its own
+        // tap's value.
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        c.model.draft = "And the 2025 archive."
+        await c.model.send()
+        #expect(try c.outbox.all().map(\.shownMessageId) == ["m-1001"])
+
+        // A chat that lists none, offline: its entry names none, and its flush sends `null`.
+        let u = ScriptedTransport()
+        let none = try await open(item(chatId), u, knobs: Knobs(.offline(lastSynced: clock.now)))
+        none.model.draft = "Keep it greppable."
+        await none.model.send()
+        #expect(try none.outbox.all().map(\.shownMessageId) == [nil])
+        none.knobs.connection = .live(lastHeard: clock.now)
+        u.on("POST", messagesPath, status: 202, json: accepted("h-1"))
+        await none.flow.flush()
+        #expect(try posts(u).count == 1 && body(#require(posts(u).first))["shown_message_id"] is NSNull)
+    }
+
+    /// Review Focus 1: the value is the tap's also for a send lost on its way; what joins while the POST is out changes nothing.
+    @Test func aSendLostOnItsWayLeavesTheTapsValueInTheOutbox() async throws {
+        let t = ScriptedTransport()
+        let posted = t.gate("POST", messagesPath)
+        t.fail(.lan, with: .lost)
+        t.fail(.wg, with: .lost)
+        let c = try await open(item(chatId), t, messages: [message("m-999", seq: 999, at: time(2))])
+        c.model.draft = "Keep it greppable."
+        let sending = Task { await c.model.send() }
+        try await posted.arrived()
+        try keep([message("m-1001", seq: 1001, at: time(3))], in: c.store)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        #expect(ChatModel.shownMessageId(in: c.model.entries) == "m-1001")
+        posted.open()
+        await sending.value
+        #expect(c.model.line == "Queued: sends when hera answers")
+        #expect(try c.outbox.all().map(\.shownMessageId) == ["m-999"])
+        #expect(posts(t).map { body($0)["shown_message_id"] as? String } == ["m-999", "m-999"])
+    }
+
+    /// Ruling 5.
+    @Test func sendAgainNamesWhatTheChatListsAtItsOwnTap() async throws {
+        let held = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
+        let t = ScriptedTransport()
+        t.on("POST", "\(messagesPath)/\(held)/resend", status: 202, json: accepted("h-r", op: "resend"))
+        t.on("POST", "\(messagesPath)/\(held)/resend", status: 202, json: accepted("h-r", op: "resend"))
+        let c = try await open(item(chatId), t, messages: [
+            message("m-999", seq: 999, at: time(1)),
+            message(held, seq: 1000, at: time(2), from: .john, delivery: delivery(.heldUnsent, resend: true)),
+            message("m-1001", seq: 1001, at: time(3)),
+        ])
+        await c.model.resend(held)
+        // Not "m-999", under which he wrote it.
+        #expect(try posts(t).count == 1 && body(#require(posts(t).last))["shown_message_id"] as? String == "m-1001")
+        try keep([message("m-1002", seq: 1002, at: time(4))], in: c.store)
+        c.model.messagesChanged(try c.store.messages(chatId: chatId))
+        await c.model.resend(held)
+        #expect(try posts(t).count == 2 && body(#require(posts(t).last))["shown_message_id"] as? String == "m-1002")
+        // Offline at the tap: nothing is posted, as now.
+        c.knobs.connection = .offline(lastSynced: clock.now)
+        await c.model.resend(held)
+        #expect(posts(t).count == 2)
+
+        // A chat that lists no agent message names none.
+        let u = ScriptedTransport()
+        u.on("POST", "\(messagesPath)/\(held)/resend", status: 202, json: accepted("h-r", op: "resend"))
+        let none = try await open(item(chatId), u)
+        await none.model.resend(held)
+        #expect(try posts(u).count == 1 && body(#require(posts(u).first))["shown_message_id"] is NSNull)
     }
 
     // MARK: Pinned answer bars (§7.1, §7.8)

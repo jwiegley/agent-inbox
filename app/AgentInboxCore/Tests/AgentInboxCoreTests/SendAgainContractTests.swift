@@ -88,7 +88,7 @@ import AgentInboxFixtures
         let body = try #require(try JSONSerialization.jsonObject(with: sent.body) as? [String: Any])
         let resendId = try #require(body["resend_id"] as? String)
         #expect(Ids.isUUID(resendId) && resendId == resendId.lowercased() && resendId != notSent)
-        #expect(Set(body.keys) == ["resend_id", "hold_ms"] && body["hold_ms"] as? Int == 3000)
+        #expect(Set(body.keys) == ["resend_id", "hold_ms", "shown_message_id"] && body["hold_ms"] as? Int == 3000)
         #expect(c.model.line == nil && c.flow.strip?.text == "Message to ares-pipeline · Undo")
 
         try await sync(c.client, into: c.store)

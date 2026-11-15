@@ -615,15 +615,15 @@ private func canonicalBytes(_ body: some JSONBody) -> [UInt8] {
                 == #"{"hold_ms":3000,"ids":["page:0123456789abcdef0123456789abcdef","pipe:scanner-silent:1"]}"#)
         #expect(canonical(ReadBatchBody(ids: [], holdMs: 0)) == #"{"hold_ms":0,"ids":[]}"#)
         #expect(canonical(MessageBody(messageId: uuid, text: "pause\n\"now\"", asCommand: true, confirm: "pause", holdMs: 10_000))
-                == #"{"as_command":true,"confirm":"pause","hold_ms":10000,"message_id":"\#(uuid)","text":"pause\n\"now\""}"#)
+                == #"{"as_command":true,"confirm":"pause","hold_ms":10000,"message_id":"\#(uuid)","shown_message_id":null,"text":"pause\n\"now\""}"#)
         // Text is sent as the person wrote it: leading and trailing white space, blank lines and combining marks stay (C0.4).
         #expect(canonicalBytes(MessageBody(messageId: uuid, text: "  e\u{301}\n\n", asCommand: false, confirm: nil, holdMs: 0))
-                == Array(#"{"as_command":false,"confirm":null,"hold_ms":0,"message_id":"\#(uuid)","text":"  e\#u{301}\n\n"}"#.utf8))
+                == Array(#"{"as_command":false,"confirm":null,"hold_ms":0,"message_id":"\#(uuid)","shown_message_id":null,"text":"  e\#u{301}\n\n"}"#.utf8))
         #expect(canonicalBytes(AnswerBody(answerId: uuid, choice: "A", condition: " e\u{301} ", displayDigest: digest,
                                           givenAt: given, holdMs: 0, outbox: false, path: .screen))
                 == Array((#"{"answer_id":"\#(uuid)","choice":"A","condition":" e\#u{301} ","display_digest":"\#(digest)","#
                           + #""given_at":"2026-11-07T22:20:05.123Z","hold_ms":0,"outbox":false,"path":"screen"}"#).utf8))
-        #expect(canonical(ResendBody(resendId: uuid, holdMs: 3000)) == #"{"hold_ms":3000,"resend_id":"\#(uuid)"}"#)
+        #expect(canonical(ResendBody(resendId: uuid, holdMs: 3000)) == #"{"hold_ms":3000,"resend_id":"\#(uuid)","shown_message_id":null}"#)
         #expect(canonical(UndoDecisionBody(holdMs: 10_000)) == #"{"confirmed":true,"hold_ms":10000}"#)
         #expect(canonical(OpenChatBody(session: "5e6f7a8b-1794003600")) == #"{"session":"5e6f7a8b-1794003600"}"#)
         #expect(canonical(EmptyBody()) == "{}")

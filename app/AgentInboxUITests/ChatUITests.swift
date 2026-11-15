@@ -180,4 +180,30 @@ final class ChatUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(send.frame.width, 44)
         XCTAssertGreaterThanOrEqual(send.frame.height, 44)
     }
+    /// Phase 2E (C3.4, C8.3; CC-74): a later message and a message shown after a hold are listed as the session's own, and Send
+    /// again under them names the newest, so that hera's director takes the turn. Had the app named another message, or none,
+    /// the new message would read `Held: nothing sent` again and never `Sent`. The launch has the fixture's gateway tick
+    /// (`-AIFixtureTicks`), so that the hold falls due and the director's tick comes.
+    func testSendAgainNamesTheNewestMessageTheChatLists() {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "handover-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIFixtureTicks", "YES"]
+        app.launch()
+        let chat = app.row("chat:e6f7a8b9-1794060000")
+        XCTAssertTrue(chat.waitForExistence(timeout: 60))
+        chat.tap()
+        XCTAssertTrue(app.staticTexts["Shall I skip those three and migrate the rest?"].firstMatch.waitForExistence(timeout: 60))
+        let sendAgain = app.buttons["Send again"]
+        // The list is lazy: the held turn and the message after it are drawn once they are scrolled to.
+        for _ in 0..<3 where !sendAgain.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.staticTexts["Held: nothing sent"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["Migrate tonight without those three?"].firstMatch.waitForExistence(timeout: 60))
+        // On an iPad the stream stays beside the chat, and the chat's row there reads the same ask: the chat's own texts
+        // are asked, which hold the message shown after the hold once.
+        XCTAssertEqual(app.textsOfTheDetail("Migrate tonight without those three?").count, 1)
+        sendAgain.tap()
+        let sent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Sent ")).firstMatch
+        for _ in 0..<3 where !sent.waitForExistence(timeout: 20) { app.swipeUp() }
+        XCTAssertTrue(sent.waitForExistence(timeout: 120))
+        XCTAssertFalse(sendAgain.exists)   // the original offers it no longer, and the new message was not held
+    }
 }
