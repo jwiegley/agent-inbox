@@ -55,14 +55,23 @@ under the pseudo device (`receipts.writer_of`), which is where its row of `answe
 its place in `_SUBMITTING` stand, and its turn's event is `app:ha:<via>:<answer_id>` (`ha_event`, `event_of`), the
 via the one that its row of `answers` keeps.
 
-The handover of what the chat showed (C3.4, C8.4, CC-74). The acceptance of a message on this route settles, in its
-own transaction and never after, the director's name for the message that John's chat showed (`capture`, `name_of`)
-and keeps it with its kind in the payload of the write's row of `answers`, as `shown` and `shown_kind`. The submit
-reads it from that row (`handover_of`) and sends it as C8.4's fourth key only while the approved copy carries the
-marker `handover` (C8.9), as the copy's record reads when the submit is made, since a copy without it refuses a fourth
-key as `bad_request`; the row is then marked `handed_over` in the transaction of the `calling` record, before the
-launcher is called. A handed-over turn that the director holds before its send is logged once, `handover.held`, by
-its ids and its kind alone (`note_held`), the row marked `held_logged`."""
+The handover of what the chat showed (C3.4, C8.4, CC-74). The acceptance of a message in a chat that a discussion
+binds settles, in its own transaction and never after, the director's name for the message that John's chat showed
+(`capture`, `name_of`) and keeps it with its kind in the payload of the write's row of `answers`, as `shown` and
+`shown_kind`. The submit reads it from that row (`handover_of`) and sends it as C8.4's fourth key only while the
+approved copy carries the marker `handover` (C8.9), as the copy's record reads when the submit is made, since a copy
+without it refuses a fourth key as `bad_request`; the row is then marked `handed_over` in the transaction of the
+`calling` record, before the launcher is called. A handed-over turn that the director holds before its send is logged
+once, `handover.held`, by its ids and its kind alone (`note_held`), the row marked `held_logged`.
+
+The kind also says which route carries the write (C1.2, C3.4, CC-75; John's decision of 2026-11-15). A message that
+John wrote under a message the director does not hold, a prose question's page, a reply of the direct route or a
+declared question's response, while that message is the chat's newest agent message, could be bound to no question
+of the discussion: its kind is `not_directors`, and while the copy carries the handover it never comes here
+(`routed_direct`): the direct route types it at the session's prompt (`executors.conductor`), with no binding and
+nothing submitted. Every other write that names no question of the director's, a null, an id of no agent message of
+the chat, a message that is the chat's newest no longer and a director's key out of form, is submitted with `other`
+and held by the director, under a kind of its own, so that the log counts each."""
 import asyncio
 import copy
 import functools
@@ -106,7 +115,13 @@ SHOWN = re.compile(r"opening:[0-9a-f]{24}"
                    rf"|answer:(?:[0-9]+|app:(?:[0-9a-f]{{12}}|ha:(?:iphone|watch)):{ids.UUID4.pattern})"
                    r"|(?:later|shown):[0-9a-f]{24}:[0-9a-f]{16}|other")
 SHOWN_MESSAGE_ID = re.compile(r"m-[1-9][0-9]{0,18}")  # C3.4's `shown_message_id`: `m-` and a seq (C2.2)
-_OTHER = "other"  # the name, and the kind, of a message that the director does not hold (C3.4, C8.4)
+_OTHER = "other"  # the name of a message that the director does not hold, and of none (C3.4, C8.4)
+# The kind of a capture whose message is none of the director's and is the chat's newest agent message at acceptance:
+# the one that the direct route carries in a chat that a discussion binds (C3.4; John's decision of 2026-11-15)
+NOT_DIRECTORS = "not_directors"
+# The source key's head of a reply to a send of the direct route's, `<it><send_id>` (`executors.conductor.REPLY_KEY`,
+# which is this): the direct route's own, and none of the director's rows, whatever its `reply:` says (`directors`)
+SEND_REPLY_KEY = "reply:send:"
 _SAVED_LINE = DELIVERY[("saved", None)]  # "Saved"
 # The lines that John's message takes on its way, defined here once for the routes and the chat calls (the coordinator's
 # ruling on Task 33, in 35c): C11.2's plain "Not sent", which the app reads "Not sent · Send", and C11.4's "Sending".
@@ -211,31 +226,61 @@ def name_of(source_key: str) -> str:
     return name if name is not None and SHOWN.fullmatch(name) else _OTHER
 
 
+def directors(source_key: str) -> bool:
+    """Whether the chat message stored under `source_key` is of one of the director's row kinds (C3.4, C8.3): a
+    discussion's opening, `disc:`, a later message, `later:`, a message shown after a hold, `shown:`, or a turn's
+    reply, `reply:<event>`. A reply to a send of the gateway's own, `reply:send:<send_id>`
+    (`executors.conductor.REPLY_KEY`), is the direct route's and none of them, and so is every other key: a prose
+    question's page, a declared question's response, the line of a held Chat."""
+    return source_key.startswith(("disc:", "later:", "shown:")) or (
+        source_key.startswith("reply:") and not source_key.startswith(SEND_REPLY_KEY))
+
+
 def capture(db: sqlite3.Connection, chat_id: str, discussion: str, named: bool,
             message_id: str | None) -> dict[str, str]:
-    """What the chat `chat_id` showed when John sent a turn of `discussion`, settled in the caller's transaction, the
-    one that accepts the write, and never after (C3.4): `{"shown", "shown_kind"}`, the director's name for the
-    message named (`name_of`) and its kind for the gateway's log (C8.4). With `named`, the body gave
-    `shown_message_id`, and the message is this chat's agent message whose id is `message_id`: `other` for null, and
-    for an id of no agent message of this chat. Without, a body with no such key or a notification's reply (C7.3),
-    it is the chat's newest agent message as the chat lists its messages, by `at`, then `seq`: `other` where it holds
-    none. The kind is `other` for the name `other`; `another_discussion` where the named message's `binding` is not
-    `discussion`, its name handed over as it is, for the director to hold (C8.4); else `own_discussion`. Only
-    `messages` is read."""
+    """What the chat `chat_id` showed when John sent a turn of `discussion`, read from `messages` alone and kept by
+    the transaction that accepts the write, never after (C3.4): `{"shown", "shown_kind"}`, the director's name for
+    the message named (`name_of`) and the kind of the capture, by which the acceptance routes the write (J6;
+    `routed_direct`) and the gateway's log counts the director's holds (C8.4). With `named`, the body gave
+    `shown_message_id`, and the message is this chat's agent message whose id is `message_id`. Without, a body with
+    no such key or a notification's reply (C7.3), it is the chat's newest agent message as the chat lists its
+    messages, by `at`, then `seq`.
+
+    A message of one of the director's row kinds (`directors`) is named, and its kind is `another_discussion` where
+    its `binding` is not `discussion`, its name handed over as it is, for the director to hold (C8.4), else
+    `own_discussion`; one whose name C8.4's pattern refuses is `other`, `unnamed`. A message of any other source is
+    `other` to the director, who does not hold it, and its kind is `not_directors` where it is the chat's newest
+    agent message now, the one case that goes by the direct route (John's decision of 2026-11-15), and `not_newest`
+    where the chat has taken an agent message since. Where no message is found the name is `other` too: `none` for
+    a null and for a chat that holds no agent message, and `unknown` for an id of no agent message of this chat."""
+    newest = newest_message(db, chat_id, "agent")
     if not named:
-        found = newest_message(db, chat_id, "agent")
+        found = newest
     elif message_id is None:
         found = None
     else:
         row = db.execute("SELECT source_key, data FROM messages WHERE chat_id = ? AND message_id = ? "
                          "AND json_extract(data, '$.from') = 'agent'", (chat_id, message_id)).fetchone()
         found = None if row is None else (row["source_key"], json.loads(row["data"]))
-    shown = _OTHER if found is None else name_of(found[0])
+    if found is None:
+        return {"shown": _OTHER, "shown_kind": "unknown" if named and message_id is not None else "none"}
+    if not directors(found[0]):
+        stands = newest is not None and newest[1]["message_id"] == found[1]["message_id"]
+        return {"shown": _OTHER, "shown_kind": NOT_DIRECTORS if stands else "not_newest"}
+    shown = name_of(found[0])
     if shown == _OTHER:
-        kind = _OTHER
-    else:
-        kind = "own_discussion" if found[1]["binding"] == discussion else "another_discussion"
-    return {"shown": shown, "shown_kind": kind}
+        return {"shown": _OTHER, "shown_kind": "unnamed"}
+    return {"shown": shown, "shown_kind": "own_discussion" if found[1]["binding"] == discussion
+            else "another_discussion"}
+
+
+def routed_direct(db: sqlite3.Connection, captured: dict[str, str]) -> bool:
+    """Whether a write whose capture is `captured` goes by the direct route though a discussion binds its chat
+    (C1.2, C3.4; John's decision of 2026-11-15): its kind is `not_directors`, the message that John wrote under
+    being one that the director does not hold and the chat's newest agent message at acceptance, and the approved
+    copy carries the handover (C8.9). Without the marker nothing is routed by a capture: the turn goes to its
+    discussion with three keys, by the 20 s rule, as before."""
+    return captured["shown_kind"] == NOT_DIRECTORS and copycaps.of(db).handover
 
 
 def handover_of(db: sqlite3.Connection, message: dict) -> str | None:

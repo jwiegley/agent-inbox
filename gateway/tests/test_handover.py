@@ -15,7 +15,7 @@ import pytest
 from agent_inbox.clock import ts
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
-from agent_inbox.executors.discussion import SHOWN
+from agent_inbox.executors.discussion import NOT_DIRECTORS, SHOWN
 from agent_inbox.ids import UUID4
 from agent_inbox.logrule import log_event
 from agent_inbox.model import blank_message
@@ -80,6 +80,13 @@ def test_the_gateways_pattern_of_shown_is_the_one_that_the_contracts_print():
     assert [text.replace("<uuid>", UUID4.pattern) for text in printed] == [SHOWN.pattern]
     assert all(SHOWN.fullmatch(name) for name in SHOWN_GOOD) and not any(SHOWN.fullmatch(name) for name in SHOWN_BAD)
 
+def test_the_kinds_of_a_capture_are_the_ones_that_the_contracts_name():
+    # The kind routes a write and is what `handover.held` is counted by: C3.4 defines each, and C8.4 says what the
+    # log's line means by it. The tests below meet every one of them, and no other, in a row's payload.
+    kinds = ("own_discussion", "another_discussion", "not_directors", "not_newest", "none", "unknown", "unnamed")
+    assert all(f"`{kind}`" in contract_section(section) for kind in kinds for section in ("3.4", "8.4"))
+    assert NOT_DIRECTORS in kinds and f"`{NOT_DIRECTORS}`" in contract_section("7.3")
+
 @pytest.mark.parametrize("bad", ["m-0", "m-", "48213", "M-5", " m-5", "m-12345678901234567890", "", 7, ["m-5"]])
 def test_a_shown_message_id_out_of_its_form_is_malformed_on_either_route_and_nothing_is_held(tmp_path, bad):
     ctx, d = bound_chat(tmp_path)
@@ -99,10 +106,12 @@ def test_a_shown_message_id_out_of_its_form_is_malformed_on_either_route_and_not
     (f"later:{DISC}:{DIGEST}", DISC, f"later:{DISC}:{DIGEST}", "own_discussion"),
     (f"shown:{DISC}:{DIGEST}", DISC, f"shown:{DISC}:{DIGEST}", "own_discussion"),
     (f"disc:{OTHER}", OTHER, f"opening:{OTHER}", "another_discussion"),      # handed over as it is: the director holds it
-    ("prose:" + "a" * 64, None, "other", "other"),                           # a prose question's page
-    ("reply:send:8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f", None, "other", "other"),   # a reply of the direct route's
-    ("reply:app:not-a-device:x", DISC, "other", "other"),                    # an event in neither of C8.4's forms
-    (f"later:{DISC}:0123", DISC, "other", "other"),                          # no name that the pattern refuses is kept
+    ("prose:" + "a" * 64, None, "other", "not_directors"),                   # a prose question's page
+    ("reply:send:8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f", None, "other", "not_directors"),   # the direct route's reply
+    ("declared:" + "b" * 32, None, "other", "not_directors"),                # a declared question's response
+    ("reply:app:not-a-device:x", DISC, "other", "unnamed"),                  # an event in neither of C8.4's forms
+    (f"later:{DISC}:0123", DISC, "other", "unnamed"),                        # no name that the pattern refuses is kept
+    (f"shown:{DISC}", DISC, "other", "unnamed"), ("disc:not-a-discussion", DISC, "other", "unnamed"),
 ])
 def test_the_message_named_is_captured_under_the_directors_name_with_its_kind(tmp_path, key, binding, shown, kind):
     ctx, d = bound_chat(tmp_path)
@@ -111,26 +120,38 @@ def test_the_message_named_is_captured_under_the_directors_name_with_its_kind(tm
     assert status == 202 and (got["shown"], got["shown_kind"]) == (shown, kind)
     assert SHOWN.fullmatch(got["shown"]) and "handed_over" not in got
 
-@pytest.mark.parametrize("given,shown", [
-    ("missing", f"answer:{DISCORD_EVENT}"),     # no key, an older build: the gateway's own newest agent message
-    ("null", "other"),                          # null: the chat listed none
-    ("opening", f"opening:{DISC}"),             # the message named, though a newer one stands
-    ("johns", "other"), ("elsewhere", "other"), ("m-999999", "other"),      # no agent message of this chat
-    ("johns_under_a_reply", "other"),           # by the message's `from`, whatever name its source key would give it
+@pytest.mark.parametrize("given,shown,kind", [
+    ("missing", f"answer:{DISCORD_EVENT}", "own_discussion"),   # no key, an older build: the gateway's own newest
+    ("null", "other", "none"),                                  # null: the chat listed none
+    ("opening", f"opening:{DISC}", "own_discussion"),           # the message named, though a newer one stands
+    ("page", "other", "not_newest"),                            # none of the director's, and the chat has said more
+    ("johns", "other", "unknown"), ("elsewhere", "other", "unknown"), ("m-999999", "other", "unknown"),   # no agent
+    ("johns_under_a_reply", "other", "unknown"),    # message of this chat, by its `from`, whatever its source key
 ])
-def test_what_the_body_names_decides_the_capture(tmp_path, given, shown):
+def test_what_the_body_names_decides_the_capture(tmp_path, given, shown, kind):
     ctx, d = bound_chat(tmp_path)
     ids = {"opening": said(ctx, f"disc:{DISC}", NOW - 600), "reply": said(ctx, f"reply:{DISCORD_EVENT}", NOW - 60),
+           "page": said(ctx, "prose:" + "a" * 64, NOW - 300, binding=None),
            "johns": said(ctx, f"turn:{DISCORD_EVENT}", NOW - 90, sender="john"),
            "johns_under_a_reply": said(ctx, f"reply:{APP_REPLY}", NOW - 80, sender="john"),
            "elsewhere": said(ctx, f"disc:{OTHER}", NOW - 30, binding=OTHER, chat_id=f"chat:{WORKER}")}
     body = msg() if given == "missing" else named(None if given == "null" else ids.get(given, given))
-    assert calls(ctx, d, (MESSAGES, body))[0][0] == 202 and payload(ctx, MID)["shown"] == shown
+    assert calls(ctx, d, (MESSAGES, body))[0][0] == 202
+    assert (payload(ctx, MID)["shown"], payload(ctx, MID)["shown_kind"]) == (shown, kind)
 
 def test_a_body_without_the_key_in_a_chat_that_holds_no_agent_message_is_other(tmp_path):
     ctx, d = bound_chat(tmp_path)
     assert calls(ctx, d, (MESSAGES, msg()))[0][0] == 202
-    assert (payload(ctx, MID)["shown"], payload(ctx, MID)["shown_kind"]) == ("other", "other")
+    assert (payload(ctx, MID)["shown"], payload(ctx, MID)["shown_kind"]) == ("other", "none")
+
+def test_a_body_without_the_key_takes_the_kind_of_the_chats_own_newest_agent_message(tmp_path):
+    # An older build names no message, and the gateway's own newest agent message stands for what it showed (ruling
+    # 2): a page that the director does not hold is then the direct route's kind, as it is when it is named.
+    ctx, d = bound_chat(tmp_path)
+    said(ctx, f"disc:{DISC}", NOW - 600)
+    said(ctx, "prose:" + "a" * 64, NOW - 60, binding=None)
+    assert calls(ctx, d, (MESSAGES, msg()))[0][0] == 202
+    assert (payload(ctx, MID)["shown"], payload(ctx, MID)["shown_kind"]) == ("other", "not_directors")
 
 def test_what_the_chat_takes_during_the_hold_and_a_replay_change_nothing_of_the_capture(tmp_path):   # Review Focus 2
     ctx, d = bound_chat(tmp_path, HANDOVER)
@@ -200,13 +221,23 @@ def test_send_again_captures_what_the_chat_shows_at_its_tap_against_the_original
     assert submits(ctx) == [{"discussion_id": OTHER, "body": "Append speed most.", "event_id": f"app:{d}:{RESEND}",
                              "shown": f"shown:{DISC}:{DIGEST}"}]
 
-@pytest.mark.parametrize("key,binding,kind", [("prose:" + "a" * 64, None, "other"),
-                                              (f"disc:{OTHER}", OTHER, "another_discussion"),
-                                              (f"disc:{DISC}", DISC, "own_discussion")])
+@pytest.mark.parametrize("key,binding,kind", [
+    (f"disc:{OTHER}", OTHER, "another_discussion"), (f"disc:{DISC}", DISC, "own_discussion"),
+    (None, None, "none"),                                # the chat listed none
+    ("m-999999", None, "unknown"),                       # an id of no agent message of this chat
+    ("prose:" + "a" * 64, None, "not_newest"),           # none of the director's, and the session has spoken since
+    (f"later:{DISC}:0123", DISC, "unnamed"),             # a director's key out of form
+])
 def test_a_handed_over_turn_that_the_director_holds_is_logged_once_by_ids_and_kind(tmp_path, caplog, key, binding, kind):
+    # `handover.held` counts the director's holds alone, each with the kind that its capture kept (C8.4): the named
+    # kinds, and the four that are handed over as `other`. A reply that goes by the direct route is none of them
+    # (`tests/test_direct_reply.py`).
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, d = bound_chat(tmp_path, HANDOVER)
-    calls(ctx, d, (MESSAGES, named(said(ctx, key, NOW - 60, binding=binding), hold_ms=0)), tick=NOW + 1)
+    shown = key if key is None or key.startswith("m-") else said(ctx, key, NOW - 60, binding=binding)
+    if kind == "not_newest":
+        said(ctx, f"reply:{DISCORD_EVENT}", NOW - 30)
+    calls(ctx, d, (MESSAGES, named(shown, hold_ms=0)), tick=NOW + 1)
     for now in (NOW + 10, NOW + 20):            # the worker holds the turn; a new engine each time, as after a restart
         run(Engine(ctx, held_turn_sources(ctx, d, now)).tick())
     assert message(ctx, MID)["delivery"]["state"] == "held_unsent"

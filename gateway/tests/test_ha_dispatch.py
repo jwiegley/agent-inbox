@@ -1331,19 +1331,32 @@ def submitting(ctx):
     return submitted
 
 
-@pytest.mark.parametrize("key,binding,shown,kind", [
-    (f"disc:{DISC}", DISC, f"opening:{DISC}", "own_discussion"),
-    ("prose:" + "a" * 64, None, "other", "other"),                           # as a declared question's response is
-])
-def test_a_reply_from_a_notification_captures_the_gateways_own_newest_agent_message(tmp_path, key, binding, shown, kind):
-    # Ruling 3 (C7.3): a notification names no message, so the acceptance captures the chat's own newest agent message.
-    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
-    submitted = submitting(ctx)
-    at = ctx.clock.now() - 60                                                # in the chat a minute before the tap
+ASK = "Which of the two shall I take?"  # the ask of `blocking_chat`'s item, which the card's notification showed
+PAGE = "prose:" + "a" * 64  # a prose question's page, as a declared question's response is: none of the director's
+
+
+def chat_says(ctx, chat, key, binding, ask):
+    """An agent's message of `chat` stored under `key` a minute before the tap, asking `ask`."""
+    at = ctx.clock.now() - 60
     stored = blank_message(chat["id"], None, "agent", ts(at))
-    stored.update(text="words", binding=binding)
+    stored.update(text="words", binding=binding, ask=ask)
     with txn(ctx.db):
         put_message(ctx.db, stored, at, key, False)
+
+
+@pytest.mark.parametrize("key,binding,ask,shown,kind", [
+    (f"disc:{DISC}", DISC, ASK, f"opening:{DISC}", "own_discussion"),
+    (PAGE, None, ASK, "other", "not_directors"),                             # the page that the notification showed
+    (PAGE, None, "Shall I also rebuild the index?", "other", "not_newest"),  # a page whose ask the item does not carry
+])
+def test_a_reply_from_a_notification_captures_the_gateways_own_newest_agent_message(tmp_path, key, binding, ask, shown,
+                                                                                    kind):
+    # Ruling 3 (C7.3): a notification names no message, so the acceptance captures the chat's own newest agent message.
+    # Of a message that the director does not hold it keeps the direct route's kind only where the item's ask, to
+    # which the nonce is bound, is that message's (S7 of phase 2E's whole-branch review).
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
+    submitted = submitting(ctx)
+    chat_says(ctx, chat, key, binding, ask)
     async def go():
         async with client_for(build_app(ctx)) as c:
             return await replied(c, buttons["reply"], ctx=ctx)
@@ -1352,6 +1365,54 @@ def test_a_reply_from_a_notification_captures_the_gateways_own_newest_agent_mess
     assert (got["route"], got["shown"], got["shown_kind"]) == ("discussion", shown, kind)
     assert "handed_over" not in got                                          # the copy here carries no marker: kept, unsent
     assert submitted == [{"discussion_id": DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}"}]
+
+
+def test_a_reply_from_a_notification_under_a_message_the_director_does_not_hold_goes_by_the_direct_route(tmp_path):
+    # John's decision of 2026-11-15 (C7.3, C3.4): judged at its own acceptance as the app's message is. The chat's
+    # newest agent message is a page that the director does not hold, and its ask is the one that the notification
+    # showed: John's words are typed at the session's prompt, under the pseudo device, and nothing is submitted.
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
+    chat_says(ctx, chat, PAGE, None, ASK)
+    calls = []
+    ctx.run = answering(calls, identity={**IDENTITY, "session": ARES})
+    ctx.sources = FakeSources(now=ctx.clock.now(), discussions=([], []))    # the director's store: no turn unsettled
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"], ctx=ctx)
+    answer_id = run(go())
+    got = answers_row(ctx, answer_id)["payload"]
+    assert (got["route"], got["shown"], got["shown_kind"]) == ("conductor", "other", "not_directors")
+    message = stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))
+    assert (message["via"], message["binding"], message["text"]) == ("ha", None, REPLY)
+    assert sends(calls) == [REPLY] and delivered(ctx, answer_id) == ("sent", "Sent; no reply matched yet")
+    assert records(ctx, "discussion-call") == []
+    (sent,) = ctx.db.execute("SELECT device_id, message_id, op, state FROM conductor_sends").fetchall()
+    assert tuple(sent) == ("ha", answer_id, "message", "sent")
+
+
+@pytest.mark.parametrize("key,binding,ask,shown,kind", [
+    (PAGE, None, "Shall I also rebuild the index?", "other", "not_newest"),  # not what the notification showed
+    (f"later:{DISC}:0123", DISC, ASK, "other", "unnamed"),                   # a director's key out of form
+    (None, None, None, "other", "none"),                                     # a chat that holds no agent message
+])
+def test_a_reply_from_a_notification_that_is_no_positive_match_is_handed_over_as_other(tmp_path, key, binding, ask,
+                                                                                       shown, kind):
+    # ... and everything else that is `other` keeps the built path: submitted with `other`, for the director to hold.
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
+    submitted = submitting(ctx)
+    if key is not None:
+        chat_says(ctx, chat, key, binding, ask)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"], ctx=ctx)
+    answer_id = run(go())
+    got = answers_row(ctx, answer_id)["payload"]
+    assert (got["route"], got["shown"], got["shown_kind"], got["handed_over"]) == ("discussion", shown, kind, True)
+    assert submitted == [{"discussion_id": DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}",
+                          "shown": "other"}]
+    assert stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))["binding"] == DISC
 
 
 def not_sent(tmp_path, session, text, refusal, fault=None, line="Not sent"):

@@ -85,7 +85,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.executors import conductor, declared, router
-from agent_inbox.executors.discussion import SENDING_LINE, capture, delivery, ha_event, turn_key
+from agent_inbox.executors.discussion import NOT_DIRECTORS, SENDING_LINE, delivery, ha_event, turn_key
 from agent_inbox.ids import TAG, new_uuid
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -93,7 +93,7 @@ from agent_inbox.model import blank_message
 from agent_inbox.notify import nonces
 from agent_inbox.notify.policy import NO_LINE
 from agent_inbox.receipts import HA_DEVICE, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
-from agent_inbox.store import get_item, notification, put_item, put_message, set_notified, txn
+from agent_inbox.store import get_item, newest_message, notification, put_item, put_message, set_notified, txn
 from agent_inbox.vocab import GatewayError
 
 SECRET_HEADER = "X-Agent-Inbox-Secret"  # C7.3: the header that carries Home Assistant's secret
@@ -684,11 +684,15 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     idempotency, in C7.3's order, and then its acceptance. Nothing is awaited, so that the checks and the write see
     one state of the store.
 
-    The item is read as the chat it is (`chats._chat`), None for an item that is no chat; then the switches, the kill
-    switch, the breaker and the pause of the chat's path (`chats._check_switches`); the chat and the text, as the
-    app's message takes them (`chats._check_chat`), with `as_command` false and `confirm` null, which a notification
-    can give neither, and no text read as empty: `not_found` for no chat, `already_answered` for one held or being
-    sent and while a held Chat on an item of its session is under way, `needs_pane` for one with no text path,
+    The item is read as the chat it is (`chats._chat`), None for an item that is no chat, and the reply's route is
+    settled as the app's message's is (`chats.route_of`, by `_reply_captured`): the chat's own, or the direct route
+    in a chat that a discussion binds where the chat's newest agent message is one that the director does not hold
+    and its ask is the item's (C7.3; John's decision of 2026-11-15); then the switches, the kill switch, the
+    breaker and the pause of that route's path (`chats._check_switches`); the chat and the text, as the app's
+    message takes them on that route (`chats._check_chat`), with `as_command` false and `confirm` null, which a
+    notification can give neither, and no text read as empty: `not_found` for no chat, `already_answered` for one
+    held or being sent and while a held Chat on an item of its session is under way, `needs_pane` for one with no
+    text path,
     `host_unreachable` on the direct route, `empty_text`, `text_too_long`, `confirm_command` for a line that a
     composer takes as a command, and to a steward `use_answer_bar` and `confirm_control`, so that what the app would
     have John confirm is never sent from a notification; and last the rate of the iPhone, whose buckets the pseudo
@@ -696,28 +700,31 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
 
     Accepted, in one transaction (C7.3, C7.7): John's message, `from` `john`, `via` `ha` with no device, its
     `message_id` the new `answer_id` and its text as it will be typed, bound to the chat's discussion, where it goes
-    (C1.2), and `sending` from the start, since nothing holds it, stored under the source key of its turn,
-    `turn:app:ha:<via>:<answer_id>`, so that the engine's reading of the turn takes it over, its event withheld for
-    a Positron chat (C1.6); its row of `answers` under the pseudo device (`writes.bind_write`), op `message` on the
+    (C1.2), or to none where the direct route carries it, and `sending` from the start, since nothing holds it,
+    stored under the source key of its turn, `turn:app:ha:<via>:<answer_id>`, so that the engine's reading of the
+    turn takes it over, its event withheld for a Positron chat (C1.6); its row of `answers` under the pseudo device (`writes.bind_write`), op `message` on the
     chat, bound to the nonce, with no hold and no signature, its receipt `accepted`, and in its payload the route
     that carries it, the via, by which its turn's event is read again (`discussion.event_of`), the nonce's hash and
-    the user id, and on the route `discussion` what the chat showed, `shown` and `shown_kind`, settled here and never
-    after as the gateway's own newest agent message of the chat, since a notification names no message of it
-    (`discussion.capture`; C3.4, C7.3); and the accepted `ha-answer` record. No nonce is voided, and the chat stays
-    where it is: a reply closes nothing (C7.9). The event streams are told, and the message is handed to a task of
+    the user id, and in a chat that a discussion binds what the chat showed, `shown` and `shown_kind`, read before
+    the checks and kept here and never after, as the gateway's own newest agent message of the chat, since a
+    notification names no message of it (`_reply_captured`; C3.4, C7.3); and the accepted `ha-answer` record. No
+    nonce is voided, and the chat stays where it is: a reply closes nothing (C7.9). The event streams are told, and the message is handed to a task of
     its own (`_carry`), which the context keeps until it ends (`_spawn`)."""
     db, now = ctx.db, ctx.clock.now()
     chat = chats._chat(ctx, item["id"])
-    chats._check_switches(ctx, chat, now)
-    text = chats._check_chat(ctx, chat, {"text": given["reply_text"] or "", "as_command": False, "confirm": None}, now)
+    captured = _reply_captured(db, chat)
+    route = chats.route_of(db, chat, captured)
+    chats._check_switches(ctx, route, now)
+    text = chats._check_chat(ctx, chat, {"text": given["reply_text"] or "", "as_command": False, "confirm": None}, now,
+                             route)
     ctx.switches.take_typed(ctx.cfg.ha.iphone, False, now)
-    answer_id, via, chat_id, route = new_uuid(), given["via"], chat["id"], chat["chat"]["route"]
+    answer_id, via, chat_id = new_uuid(), given["via"], chat["id"]
     message = blank_message(chat_id, answer_id, "john", ts(now))
-    message.update(via="ha", text=text, binding=chat["chat"]["binding"], delivery=delivery("sending", SENDING_LINE))
-    payload = {"route": route, "via": via, "nonce_sha256": nonce["hash"], "ha_user_id": given["user_id"]}
+    message.update(via="ha", text=text, binding=chat["chat"]["binding"] if route == "discussion" else None,
+                   delivery=delivery("sending", SENDING_LINE))
+    payload = {"route": route, "via": via, "nonce_sha256": nonce["hash"], "ha_user_id": given["user_id"],
+               **(captured or {})}
     with txn(db):
-        if route == "discussion":  # a notification names no message: the chat's own newest agent message (C7.3)
-            payload.update(capture(db, chat_id, chat["chat"]["binding"], False, None))
         message = put_message(db, message, now, turn_key(ha_event(via, answer_id)), chat["positron"])
         writes.bind_write(db, HA_DEVICE, answer_id, "message", chat_id,
                           writes.binding_sha256(HA_DEVICE, chat_id, nonce["choice"], nonce["hash"]), None,
@@ -726,6 +733,23 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     ctx.bus.notify()
     _spawn(ctx, answer_id, _carry(ctx, route, chat, message))
     return answer_id
+
+
+def _reply_captured(db: sqlite3.Connection, chat: dict | None) -> dict | None:
+    """What a notification's reply to `chat` captures of what the chat showed (C7.3, C3.4): a notification names no
+    message of the chat, so it is the capture of the chat's own newest agent message, as for a body without
+    `shown_message_id` (`chats.captured_of`); None for no chat and for one that binds no discussion. The
+    notification showed the item's ask, to which its nonce is bound by the display digest (C5.1), and nothing says
+    that it showed the chat's newest message where the two differ: a capture of the direct route's kind,
+    `not_directors`, then becomes `not_newest`, which is handed over as `other` and held, so that John's words are
+    typed at the session's prompt only under the message whose ask the notification carried (S7 of phase 2E's
+    whole-branch review)."""
+    captured = chats.captured_of(db, chat, (False, None))
+    if captured is None or captured["shown_kind"] != NOT_DIRECTORS:
+        return captured
+    newest = newest_message(db, chat["id"], "agent")
+    return captured if newest is not None and newest[1]["ask"] == chat["ask"] else {**captured,
+                                                                                   "shown_kind": "not_newest"}
 
 
 async def _carry(ctx: Context, route: str, chat: dict, message: dict) -> None:
