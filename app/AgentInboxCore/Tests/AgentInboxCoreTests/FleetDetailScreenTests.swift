@@ -293,6 +293,24 @@ import AgentInboxFixtures
         }
     }
 
+    /// Surprise 3 of the second run on the development gateway, ruling (c): while John writes, the panels collapsed, a
+    /// question that has left the stream is its line and its state alone, with no Next of its own, since the Next
+    /// under the chat's composer is the same one (`Next.hosts`). Its panel has its Next again once he stops writing; a
+    /// bar that has settled on a question still in the stream keeps its Next, and a notice's Next, which marks it
+    /// read, is no chat's and stays.
+    @Test func whileJohnWritesAQuestionThatLeftTheStreamHasNoNextOfItsOwn() {
+        let held = AnswerBar.settled(line: "Sending 1"), closed = AnswerBar.resolved(line: "Answered 1 · 4 s")
+        for bar in [held, closed] {
+            #expect(DetailPanels.next(on: bar, onDetail: false, leftTheStream: true, collapsed: true) == nil)
+            #expect(DetailPanels.next(on: bar, onDetail: false, leftTheStream: true, collapsed: false) == .hosts)
+            #expect(DetailPanels.next(on: bar, onDetail: true, leftTheStream: true, collapsed: true) == nil)
+        }
+        let uncertain = AnswerBar.settled(line: "Check the pane: the answer may not have been applied")
+        #expect(DetailPanels.next(on: uncertain, onDetail: false, leftTheStream: false, collapsed: true) == .hosts)
+        #expect(DetailPanels.next(on: .notice(chat: nil), onDetail: false, leftTheStream: true, collapsed: true) == .markRead)
+        #expect(DetailPanels.next(on: .changed, onDetail: false, leftTheStream: false, collapsed: true) == nil)
+    }
+
     // MARK: Where an item's header leads (§10.7; the parked findings)
 
     /// An item whose `asker.steward` names a Conductor of the fleet's leads to that steward's detail; any other item to

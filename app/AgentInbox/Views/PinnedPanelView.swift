@@ -14,6 +14,14 @@ enum PanelSwipe {
 /// `.safeAreaBar(edge: .bottom)` on Liquid Glass, so that the scroll edge effect separates it from the context (r2). A
 /// horizontal swipe along it moves like ∨ and ∧. Every string from the gateway shows as it was sent (C0.4).
 ///
+/// A bar that offers Next, one whose answer has settled, one whose question has left the stream and a notice's, stands
+/// under the region that scrolls, never in it (`AnswerBar.standsUnderTheScroll`): offered less height than it wants, from
+/// AX3 up or as one of several panels over a chat's composer with the keyboard up, the panel gives the bar its own height
+/// first, and the question and the command over it scroll in what is left, so that Next is drawn whole wherever it is
+/// drawn (the ruling on surprise 3 of the second run on the development gateway, where a panel that scrolled its bar
+/// with the rest cut its Next at the region's edge). Every other bar scrolls with the rest, as a bar of options taller
+/// than the screen must.
+///
 /// `collapsed`, as a chat's pinned question is while John writes, it shows its question's line and the answer bar, so that
 /// the bar stays in reach and the chat's messages keep their room (ruling on Task 34's composing, Task 35b); but a command
 /// stays whole, with its clipped line and warning, and a risky or protected item's question whole, since that is §6.7's
@@ -38,45 +46,52 @@ struct PinnedPanelView: View {
     @State private var showingAllOptions = false
 
     var body: some View {
-        // From AX3 up the panel may fill the screen (§6.2), and what does not fit then scrolls.
-        WholeOrScrolling(maxHeight: nil) {
-            content
+        VStack(alignment: .leading, spacing: 8) {
+            if bar.standsUnderTheScroll {
+                if hasTexts {
+                    // What does not fit over the bar scrolls, and the bar keeps its own height under it.
+                    WholeOrScrolling(maxHeight: nil) {
+                        VStack(alignment: .leading, spacing: 8) { texts }
+                    }
+                }
+                answerBar
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                // From AX3 up the panel may fill the screen (§6.2), and what does not fit then scrolls, the bar with it.
+                WholeOrScrolling(maxHeight: nil) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        texts
+                        answerBar
+                    }
+                }
+            }
         }
         .pinnedPanel(swiped: swiped)
         .allOptionsSheet(for: bar, armedKey: armedKey, isPresented: $showingAllOptions, answer: actions.answer)
     }
 
+    /// What the panel shows over its bar: collapsed, the question's line, or the question whole where the bar arms, and
+    /// the command (`CollapsedPanel`); else the step, the question, the command, the default line and the notice.
     @ViewBuilder
-    private var content: some View {
+    private var texts: some View {
         if collapsed {
             let kept = CollapsedPanel.of(screen, bar: bar)
-            VStack(alignment: .leading, spacing: 8) {
-                if let question = screen.question {
-                    if kept.wholeQuestion {
-                        QuestionView(question: question)
-                    } else {
-                        Text(verbatim: question)
-                            .font(Theme.question)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityAddTraits(.isHeader)
-                            .accessibilityIdentifier("item-question")
-                    }
+            if let question = screen.question {
+                if kept.wholeQuestion {
+                    QuestionView(question: question)
+                } else {
+                    Text(verbatim: question)
+                        .font(Theme.question)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("item-question")
                 }
-                if let command = kept.command {
-                    CommandView(command: command)
-                }
-                AnswerBarView(
-                    bar: bar, actions: actions, showingAllOptions: $showingAllOptions, armedKey: armedKey,
-                    offlineLine: offlineLine)
+            }
+            if let command = kept.command {
+                CommandView(command: command)
             }
         } else {
-            whole
-        }
-    }
-
-    private var whole: some View {
-        VStack(alignment: .leading, spacing: 8) {
             if let step = screen.step {
                 Text(verbatim: step)
                     .font(.caption)
@@ -98,10 +113,19 @@ struct PinnedPanelView: View {
                 Text(verbatim: notice)
                     .font(.footnote)
             }
-            AnswerBarView(
-                bar: bar, actions: actions, showingAllOptions: $showingAllOptions, armedKey: armedKey,
-                offlineLine: offlineLine)
         }
+    }
+
+    /// Whether `texts` draws anything, so that a panel with nothing over its bar keeps no empty region there.
+    private var hasTexts: Bool {
+        if collapsed { return screen.question != nil || screen.command != nil }
+        return screen.step != nil || screen.question != nil || screen.command != nil || screen.defaultLine != nil
+            || notice != nil
+    }
+
+    private var answerBar: some View {
+        AnswerBarView(
+            bar: bar, actions: actions, showingAllOptions: $showingAllOptions, armedKey: armedKey, offlineLine: offlineLine)
     }
 }
 

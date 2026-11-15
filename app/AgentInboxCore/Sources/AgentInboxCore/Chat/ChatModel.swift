@@ -879,16 +879,38 @@ public final class ChatModel {
     }
 
     /// The questions pinned above the composer while the chat's screen stays open (§6.8, §7.1), from `open`, the questions
-    /// `pinnedItems(for:in:)` pins now, and `drawn`, those the screen drew until now. Each question drawn keeps its place: as
-    /// `open` has it, or, once it has left the stream, as `stored` holds it then, so that a question that resolves while John
-    /// reads the chat shows `.resolved` with Next until the screen closes, rather than vanishing; one neither pinned nor
-    /// stored out of the stream goes. Then come the questions `open` pins that were not drawn, in its order. `stored` is the
-    /// store's snapshots of the questions drawn that `open` leaves out (ruling on Task 34's pinned questions, Task 35b).
+    /// `pinnedItems(for:in:)` pins now, and `drawn`, those the screen drew until now. A question drawn that is still
+    /// pinned keeps its place, as `open` has it. One that has left the stream keeps its place too, as `stored` holds it
+    /// then, so that a question that resolves while John reads the chat shows `.resolved` with Next rather than
+    /// vanishing, but at most one does, the newest (the ruling on surprise 3 of the second run on the development
+    /// gateway, where two answered bars stood over the composer):
+    ///
+    /// - of the questions that have left the stream since they were last drawn, the one whose last change is the newest,
+    ///   by its `seq`, and the later in place of two alike, stays, and every question that had resolved before goes;
+    /// - when none has and `open` pins a question that was not drawn, a new one, a question that had resolved before goes;
+    /// - with nothing after it, a question that had resolved stays until the screen closes.
+    ///
+    /// One neither pinned nor stored out of the stream goes. Then come the questions `open` pins that were not drawn, in
+    /// its order. `stored` is the store's snapshots of the questions drawn that `open` leaves out (ruling on Task 34's
+    /// pinned questions, Task 35b). A question drawn resolved is one whose `stream` is `nil` in `drawn`, which holds what
+    /// this function returned last.
     nonisolated public static func pinned(open: [Item], drawn: [Item], stored: [Item]) -> [Item] {
         let pinnedNow = Dictionary(open.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let resolved = Dictionary(
             stored.filter { $0.stream == nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let kept = drawn.compactMap { pinnedNow[$0.id] ?? resolved[$0.id] }
+        // The drawn questions now out of the stream, in their places: those that have just left it, and those drawn so.
+        let gone = drawn.filter { pinnedNow[$0.id] == nil }.compactMap { was in resolved[was.id].map { (was: was, now: $0) } }
+        let justResolved = gone.filter { $0.was.stream != nil }.map(\.now)
+        let drawnIds = Set(drawn.map(\.id))
+        let staying: String?
+        if let newest = justResolved.enumerated().max(by: { ($0.element.seq, $0.offset) < ($1.element.seq, $1.offset) }) {
+            staying = newest.element.id
+        } else if open.contains(where: { !drawnIds.contains($0.id) }) {
+            staying = nil
+        } else {
+            staying = gone.last?.now.id
+        }
+        let kept = drawn.compactMap { pinnedNow[$0.id] ?? ($0.id == staying ? resolved[$0.id] : nil) }
         let keptIds = Set(kept.map(\.id))
         return kept + open.filter { !keptIds.contains($0.id) }
     }

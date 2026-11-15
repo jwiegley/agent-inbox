@@ -10,9 +10,11 @@ import SwiftUI
 /// (`InboxApp.local`), a Positron question with its text once fetched, and is answered with path `screen`. A question that
 /// changes while John reads it keeps the version he read, its text still, under `Changed · Show new version`, until he takes
 /// the new one (§6.8). `collapsed`, as a chat's are while John writes, each shows its question's line and its bar
-/// (`PinnedPanelView`). What Next does on a bar is `DetailPanels.next(on:onDetail:)`'s to say: a notice's marks it read
-/// through the flow (§8.3), wherever it shows; a bar whose answer has settled, or whose question has left the stream, has
-/// the chat's own Next, `next`, above a chat's composer, and none on a detail, where nothing follows the panel.
+/// (`PinnedPanelView`). What Next does on a bar is `DetailPanels.next(on:onDetail:leftTheStream:collapsed:)`'s to say:
+/// a notice's marks it read through the flow (§8.3), wherever it shows; a bar whose answer has settled, or whose
+/// question has left the stream, has the chat's own Next, `next`, above a chat's composer, and none on a detail, where
+/// nothing follows the panel, nor, for a question that has left the stream, while the panels are collapsed, where the
+/// Next under the composer is the same one.
 ///
 /// Reply and Chat go where `EscapeAction` says (§6.4, §6.9, C3.3). In a chat, whose id is `ownChat`, the bar keeps Chat only
 /// where Chat is held, Chat about this or No, then chat, since any other Chat would only open the chat John is in; a chat
@@ -38,7 +40,7 @@ struct OpenQuestionsView: View {
     /// Whether each question shows only its line and its bar.
     var collapsed = false
     /// What Next does above a chat's composer on a bar whose answers have settled or whose question has left the
-    /// stream (§6.8); a detail's bars offer none.
+    /// stream (§6.8); a detail's bars offer none, nor does the collapsed panel of a question that has left the stream.
     var next: @MainActor () -> Void = {}
 
     @Environment(\.scenePhase) private var scenePhase
@@ -104,6 +106,9 @@ struct OpenQuestionsView: View {
             notice: noticeOn == item.id ? notice.text : nil, actions: pinnedActions(item, bar: shown.bar),
             swiped: { _ in },
             collapsed: collapsed, offlineLine: shown.offlineLine)
+            // The panel is a container a test finds by its question's id, to see that what it draws lies within it.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("pinned-\(item.id)")
     }
 
     /// A question's bar, `item`'s: the item screen's, and stacked from AX3 up without the Context button the item screen
@@ -168,9 +173,10 @@ struct OpenQuestionsView: View {
 
     // MARK: What John does
 
-    /// What a question's bar, `bar`, does. Its Next is as `DetailPanels.next(on:onDetail:)` decides: a notice's marks it
-    /// read, a write through the flow whose line and Undo the strip shows (§8.3); a settled or resolved bar has the
-    /// chat's `next` above a chat's composer and none on a detail, which then draws no button.
+    /// What a question's bar, `bar`, does. Its Next is as `DetailPanels.next(on:onDetail:leftTheStream:collapsed:)`
+    /// decides: a notice's marks it read, a write through the flow whose line and Undo the strip shows (§8.3); a settled
+    /// or resolved bar has the chat's `next` above a chat's composer, and none on a detail, nor on the collapsed panel
+    /// of a question that has left the stream, each of which then draws no button.
     private func pinnedActions(_ item: Item, bar: AnswerBar) -> AnswerBarActions {
         var actions = AnswerBarActions(
             answer: { option in answer(item, key: option.key, condition: nil) },
@@ -180,9 +186,11 @@ struct OpenQuestionsView: View {
             pane: openPane(of: item),
             notAQuestion: { write(.noise, on: item) },
             showNewVersion: { copies.takeNewVersion(item) })
-        switch DetailPanels.next(on: bar, onDetail: ownChat == nil) {
+        let next = DetailPanels.next(
+            on: bar, onDetail: ownChat == nil, leftTheStream: item.stream == nil, collapsed: collapsed)
+        switch next {
         case .markRead?: actions.noticeNext = { write(.read, on: item) }
-        case .hosts?: actions.next = next
+        case .hosts?: actions.next = self.next
         case nil: break
         }
         return actions

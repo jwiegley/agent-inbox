@@ -180,12 +180,15 @@ public enum DetailPanels {
     ///
     /// A notice's Next marks it read wherever it is drawn. A bar whose answer has settled, or whose item has left the
     /// stream, offers Next as the way on in a pass (§6.8): a chat has one, its own; a detail has none, since nothing
-    /// follows the panel there, so its bar shows the line alone and no button that would do nothing. Every other bar
-    /// has no Next.
-    public static func next(on bar: AnswerBar, onDetail: Bool) -> Next? {
+    /// follows the panel there, so its bar shows the line alone and no button that would do nothing. Above a chat's
+    /// composer while John writes, the panels `collapsed`, a question that has left the stream, `leftTheStream`, has no
+    /// Next of its own either: it is its line and its state alone, and the Next under the composer is the same one
+    /// (the ruling on surprise 3 of the second run on the development gateway); it has its Next again once he stops
+    /// writing. A bar that has settled on a question still in the stream keeps its Next. Every other bar has no Next.
+    public static func next(on bar: AnswerBar, onDetail: Bool, leftTheStream: Bool = false, collapsed: Bool = false) -> Next? {
         switch bar {
         case .notice: .markRead
-        case .settled, .resolved: onDetail ? nil : .hosts
+        case .settled, .resolved: onDetail || (collapsed && leftTheStream) ? nil : .hosts
         default: nil
         }
     }

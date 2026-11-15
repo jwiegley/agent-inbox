@@ -902,6 +902,24 @@ import AgentInboxFixtures
         #expect(CollapsedPanel.of(riskyScreen, bar: .changed).wholeQuestion == false)
     }
 
+    /// Surprise 3 of the second run on the development gateway, ruling (a): a panel offered less height than it wants,
+    /// as one of several over a chat's composer with the keyboard up, scrolls what does not fit, and a Next inside that
+    /// region was cut at its edge. A bar that offers Next, one whose answer has settled, one whose question has left the
+    /// stream and a notice's, stands under the panel's scrolling region, never in it, so that its Next is drawn whole;
+    /// every other bar scrolls with the panel, as its options do from AX3 up (§6.2).
+    @Test func aBarThatOffersNextStandsUnderThePanelsScrollingRegion() {
+        let chat = EscapeButton(title: "Chat", enabled: true, reason: nil)
+        let under: [AnswerBar] = [.settled(line: "Sending 1"), .resolved(line: "Answered 1 · 4 s"), .notice(chat: nil), .notice(chat: chat)]
+        #expect(under.map(\.standsUnderTheScroll) == [true, true, true, true])
+        let within: [AnswerBar] = [
+            .changed, .loading, .needsPane(reason: "Answer in the pane."),
+            .stewardNotReady(reason: "not ready", buttons: [], more: nil, style: .stacked),
+            .options(buttons: [], moreSheet: nil, reply: nil, chat: chat, more: nil, style: .fullWidth, armed: false),
+        ]
+        #expect(within.map(\.standsUnderTheScroll) == [false, false, false, false, false])
+        #expect(screen(poll()).bar.standsUnderTheScroll == false)
+    }
+
     /// M58: the Context button is offered from AX3 up, and also whenever the window is short, as an iPhone's in landscape, on
     /// an options bar alone.
     @Test func theContextButtonIsOfferedAtAX3AndInAShortWindow() {

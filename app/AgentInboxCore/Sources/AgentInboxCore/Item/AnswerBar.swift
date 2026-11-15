@@ -290,4 +290,19 @@ extension AnswerBar {
         guard case .options(_, _, _, _, _, let style, _) = self else { return false }
         return style == .fullWidth || compactHeight
     }
+    /// Whether the pinned panel keeps the bar under its scrolling region, never in it: a bar that offers Next, one
+    /// whose answer has settled, one whose question has left the stream, and a notice's.
+    ///
+    /// A panel offered less height than it wants, from AX3 up or as one of several over a chat's composer with the
+    /// keyboard up, scrolls what does not fit (§6.2). A Next inside that region is cut at its edge, as two answered
+    /// bars' were in a chat (the ruling on surprise 3 of the second run on the development gateway: a Next on a pinned
+    /// panel is drawn whole wherever it is drawn). Such a bar is a line and one row of buttons, so the panel gives it
+    /// its own height first, and the question and the command over it take what is left and scroll there. Every other
+    /// bar scrolls with the panel, as a bar of options does when it is taller than the screen.
+    public var standsUnderTheScroll: Bool {
+        switch self {
+        case .settled, .resolved, .notice: true
+        case .options, .stewardNotReady, .needsPane, .changed, .loading: false
+        }
+    }
 }
