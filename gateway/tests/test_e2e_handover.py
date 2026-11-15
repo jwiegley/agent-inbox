@@ -30,6 +30,7 @@ from agent_inbox.routercopy import current
 from agent_inbox.server import build_context
 from agent_inbox.store import get_item, open_store
 from tests.helpers import client_for, dialog_config, fake_home, only_the_stand_in_posted, recorded, run, settled
+from tests.test_director_line import INBOX_SHOWN_AFTER
 from tests.test_e2e import TURN_ENDED, WORKED_WITHIN_S, worked
 from tests.test_e2e_dialog import (Ahead, Dialog, PROSE_ID, begin, by, fleet_rows, message_body, new_id, one_tick,
                                    post, prompts, ticked)
@@ -124,7 +125,11 @@ def test_the_dialog_commits_own_copy_opens_no_socket_and_never_the_settings_file
     # in the development gateway's whole launch environment (C8.7), as `launch.call_launcher` makes it: the fleet's tmux
     # variables, and the PATH that reaches agent-deck's stand-in first. `identity` and `discussion-submit` run
     # everywhere and are not stood in: for them the two assertions are a tripwire on the copy itself, at this commit.
-    cfg, _ = dialog_config(tmp_path)
+    # The turn it submits is always held, so that the copy's `show_current` always runs under the recorder (M9 of
+    # phase 2E's whole-branch review): under a copy with the handover it names `other`, which the director holds as
+    # naming no question of the surface (C8.4); under one without, it is made within the 20 s of the opening's and
+    # the later message's posts, so that no question stood before it (C8.3), and the test says so if it was slower.
+    cfg, caps = dialog_config(tmp_path)
     try:
         home, canary = fake_home(tmp_path)
         with closing(open_store(cfg.store_path)) as db:
@@ -149,13 +154,17 @@ def test_the_dialog_commits_own_copy_opens_no_socket_and_never_the_settings_file
         bind = {"where": "local/dev-prose", "identity": identity, "context": panes.PROSE, "request": request,
                 "surface": "channel", "human": request}
         run_recorded("init-stores", None)
+        opened = time.time()
         discussion = run_recorded("dev-bind", bind)["discussion_id"]
         run_recorded("dev-later", {"where": "local/dev-prose", "identity": identity, "context": LATER_TEXT,
                                    "request": request, "human": request})
-        event = f"app:7c1e2b9a40d3:{new_id()}"                               # a turn for the worker to take or hold
-        saved = run_recorded("discussion-submit", {"discussion_id": discussion, "body": FIRST, "event_id": event})
+        event = f"app:7c1e2b9a40d3:{new_id()}"                               # a turn for the worker to hold
+        handover = {"shown": "other"} if caps.handover else {}
+        saved = run_recorded("discussion-submit", {"discussion_id": discussion, "body": FIRST, "event_id": event,
+                                                   **handover})
         assert (saved["status"], saved["state"]) == ("saved", "received")
         store = data_dir(cfg) / "direct-threads.sqlite3"
+        assert caps.handover or find_turn(store, event).created - opened < INBOX_SHOWN_AFTER, "too slow for the 20 s rule"
         for _ in range(40):
             if find_turn(store, event).state in TURN_ENDED:
                 break
@@ -166,8 +175,9 @@ def test_the_dialog_commits_own_copy_opens_no_socket_and_never_the_settings_file
         with closing(sqlite3.connect(store)) as db:
             posted = [key.split(":")[0] for (key,) in db.execute("SELECT key FROM posts")]
         assert {"surface", "later"} <= set(posted)                           # the copy's own `post` ran under the recorder
-        if find_turn(store, event).state == "held":
-            assert "shown" in posted                                         # and its `show_current`, after the hold
+        turn = find_turn(store, event)
+        assert (turn.state, turn.hold, turn.sent_at) == ("held", "not-sent", None), turn
+        assert "shown" in posted                                             # and its `show_current`, after the hold
     finally:
         fleet.down(cfg)
 
@@ -184,6 +194,11 @@ def test_a_message_at_once_after_the_opening_is_typed(tmp_path):
         message_id = run(go())
         turn = find_turn(h.store, f"app:{device}:{message_id}")
         assert turn.state in ("ready", "done") and turn.hold is None and turn.sent_at is not None
+        # "At once" (M9): the turn was made within the 20 s for which the 20 s rule would have held it, so it was
+        # typed by what it names and by no clock. A run too slow for that proves nothing, and fails here.
+        with closing(sqlite3.connect(h.store)) as db:
+            (opened,) = db.execute("SELECT created FROM discussions WHERE id = ?", (h.discussion,)).fetchone()
+        assert 0 <= turn.created - opened < INBOX_SHOWN_AFTER, (turn.created, opened)
         assert handed_over(h, f"app:{device}:{message_id}") == f"opening:{h.discussion}"
         (prompt,) = typed(h, FIRST)                                      # typed once, under the opening it answers
         assert prompt.endswith(f"\n\nJohn:\n{FIRST}") and panes.PROSE in prompt
@@ -237,6 +252,11 @@ def test_a_reply_that_ends_with_a_question_joins_the_chat_once(tmp_path):
 
         run(go())
         said = scripted_reply("dev-prose", 1)
+        # The pass did page the question, and named it by its discussion (M9): a pass that paged nothing would
+        # leave the chat's count at one too.
+        scanned = json.loads((data_dir(h.cfg) / "state.json").read_text())["last_full_monitor_pass"]
+        assert [(asked.get("discussion_id"), asked.get("question_id")) for asked in scanned["questions"]
+                if asked["where"] == "local/dev-prose"] == [(h.discussion, None)], scanned["questions"]
         assert said.endswith("?") and [m["text"] for m in by(h.ctx, CHAT, "agent")].count(said) == 1
 
 
@@ -270,8 +290,11 @@ def test_after_a_hold_the_shown_message_joins_the_chat_and_a_reply_to_it_is_type
                 opening = newest(h)["message_id"]
                 await answered(c, h, device, FIRST, opening)
                 assert fleet.later(h.cfg, "dev-prose", LATER_TEXT, unposted=True) == {"discussion_id": None, "digest": None}
-                # rule 5's minute read, against the unposted response (Task 6's check: in the fleet it stands under
-                # the newest prompt's request, the turn's own, which the chat knows): the chat is not closed
+                # rule 5's minute read, against the unposted response: the chat is not closed. What this proves is
+                # only that the read is made and closes nothing here: in the fleet the response stands under the
+                # newest prompt's request, the turn's own, which the chat knows by its turn (Task 6's check). It
+                # cannot fail for rule 5's count of the rows' requests, which the fleet cannot make differ and
+                # tests/test_chat_rows.py pins (`test_rule_5_counts_the_request_of_every_row...`; M9).
                 before = time.time()
                 h.ctx.clock = Ahead(65.0)
                 await one_tick(h.ctx)
