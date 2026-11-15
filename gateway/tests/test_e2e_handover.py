@@ -3,7 +3,10 @@
 discussion on a copy of the director's commit that AGENT_INBOX_DIALOG_COMMIT names, and the development gateway's
 context over it (`handed`), which skips at a commit whose copy carries no handover (C8.9). John's message is handed
 over with the message that the chat showed (`shown_message_id`), bound by the director's own worker by that name and
-by no clock, and what the director posts later, and after a hold, joins the chat. The first test runs at either
+by no clock, and what the director posts later, and after a hold, joins the chat. A reply under a message that the
+director does not hold, a prose question's page outside the discussion, is typed bare by the direct route, with
+nothing submitted to the director, and is held while a turn of the discussion waits (John's decision of 2026-11-15;
+C3.4, C8.6, CC-75). The first test runs at either
 commit: each development subcommand of the dialog commit's own copy under the recorder (Review Focus 1)."""
 import asyncio
 import hashlib
@@ -39,6 +42,7 @@ pytestmark = pytest.mark.hera
 
 FIRST, STALE, AGAIN_TEXT = "Append speed most.", "And the index?", "Rebuild it now."
 LATER_TEXT = "One more thing: the compaction pass is in as well."
+OUTSIDE = "Apart from the layout: shall I also compact the old segments?"   # a question outside the discussion
 CHAT = f"chat:{PROSE_ID}"
 
 
@@ -313,3 +317,114 @@ def test_after_a_hold_the_shown_message_joins_the_chat_and_a_reply_to_it_is_type
         key, message_id = run(go())
         assert handed_over(h, f"app:{device}:{message_id}") == key
         assert typed(h, STALE) == [] and len(typed(h, AGAIN_TEXT)) == 1 and LATER_TEXT in typed(h, AGAIN_TEXT)[0]
+
+
+async def paged_outside(h):
+    """dev-prose says OUTSIDE with no prompt of John's before it and nothing of the director's made for it, and the
+    scanner's stand-in pages its question, which is no message of the discussion's (`fleet.questions`): the engine
+    folds the page into the session's chat, where it is the newest agent message, under a prose question's key."""
+    assert fleet.later(h.cfg, "dev-prose", OUTSIDE, unposted=True) == {"discussion_id": None, "digest": None}
+    await asyncio.to_thread(fleet._scan, h.cfg)
+    await ticked(h.ctx, lambda: newest(h)["text"] == OUTSIDE)
+    scanned = json.loads((data_dir(h.cfg) / "state.json").read_text())["last_full_monitor_pass"]
+    assert [asked.get("discussion_id") for asked in scanned["questions"] if asked["where"] == "local/dev-prose"] == [None]
+    page = newest(h)
+    assert key_of(h, page["message_id"]).startswith("prose:") and page["binding"] is None
+    return page
+
+
+def turns_of(h):
+    with closing(sqlite3.connect(h.store)) as db:           # the fleet's own store, under the test's directory
+        return [tuple(row) for row in db.execute("SELECT event, state FROM turns ORDER BY created")], db.execute(
+            "SELECT COUNT(*) FROM turn_shown").fetchone()[0]
+
+
+def test_a_reply_under_a_prose_page_outside_the_discussion_is_typed_bare_and_the_chat_stays_open(tmp_path):
+    # John's decision of 2026-11-15 (C3.4, CC-75): the chat that a main-channel discussion binds ends with a page
+    # that the director does not hold. John's reply under it is typed bare at the session's prompt by the direct
+    # route; nothing is submitted to the director; and rule 5's minute read, which finds the request of that very
+    # prompt as the session's newest, leaves the chat open, the request being one that the gateway sent (C8.3).
+    with handed(tmp_path) as h:
+        device = begin(h.d)
+        wall = h.ctx.clock
+        message_id = new_id()
+
+        async def read_a_minute_on(ahead):
+            before = time.time()
+            h.ctx.clock = Ahead(ahead)
+            await one_tick(h.ctx)
+            assert h.ctx.engine._chat_read_at[CHAT] >= before + ahead        # the read was made, by the clock moved on
+            h.ctx.clock = wall
+            return get_item(h.ctx.db, CHAT)["state"]
+
+        async def go():
+            async with client_for(build_app(h.ctx)) as c:
+                page = await paged_outside(h)
+                await post(c, h.d, device, f"/v1/chats/{CHAT}/messages",
+                           shown_body(FIRST, message_id, page["message_id"]))
+                assert (await settled(h.ctx, device, message_id))["state"] == "sent"
+                assert await read_a_minute_on(65.0) == "open"                # a minute after John's own message
+                await ticked(h.ctx, lambda: by(h.ctx, CHAT, "john")[-1]["delivery"]["state"] == "replied")
+                assert await read_a_minute_on(130.0) == "open"               # and again after its reply
+
+        run(go())
+        assert prompts(h.cfg, "dev-prose").count(FIRST) == 1 and typed(h, FIRST) == [FIRST]   # bare, and once
+        assert turns_of(h) == ([], 0)                                        # the director's store: nothing submitted
+        (sent,) = h.ctx.db.execute("SELECT op, prompt, state, baseline FROM conductor_sends").fetchall()
+        assert (sent["op"], sent["prompt"], sent["state"]) == ("message", FIRST, "replied")
+        assert isinstance(json.loads(sent["baseline"]).get("request_id"), str)   # the request that rule 5 knew it by
+        row = json.loads(h.ctx.db.execute("SELECT payload FROM answers WHERE answer_id = ?",
+                                          (message_id,)).fetchone()["payload"])
+        assert (row["route"], row["shown"], row["shown_kind"]) == ("conductor", "other", "not_directors")
+        assert "handed_over" not in row and by(h.ctx, CHAT, "john")[-1]["binding"] is None
+        chat = get_item(h.ctx.db, CHAT)
+        assert (chat["state"], chat["chat"]["route"], chat["chat"]["binding"]) == ("open", "discussion", h.discussion)
+        assert newest(h)["text"] == scripted_reply("dev-prose", 0)
+        assert key_of(h, newest(h)["message_id"]).startswith("reply:send:")
+
+
+def test_the_same_reply_is_held_while_a_turn_of_the_discussion_waits_and_sent_again_is_typed_bare(tmp_path):
+    # One writer at a time (C8.6): John's message under the discussion's opening is saved and waits for the worker,
+    # which has not run. His reply under the page falls due meanwhile: nothing is typed, and it reads `Held: nothing
+    # sent` with Send again. Once the worker has sent the turn and the session has answered it, Send again types it.
+    with handed(tmp_path) as h:
+        device = begin(h.d)
+        first, second, again = new_id(), new_id(), new_id()
+        turn = f"app:{device}:{first}"
+
+        async def go():
+            async with client_for(build_app(h.ctx)) as c:
+                opening = newest(h)["message_id"]
+                page = await paged_outside(h)
+                await post(c, h.d, device, f"/v1/chats/{CHAT}/messages", shown_body(FIRST, first, opening))
+                assert (await settled(h.ctx, device, first))["state"] == "saved"
+                assert find_turn(h.store, turn).state == "received"          # the worker's stand-in has not run
+                await post(c, h.d, device, f"/v1/chats/{CHAT}/messages", shown_body(STALE, second, page["message_id"]))
+                held = await settled(h.ctx, device, second)
+                assert (held["state"], held["text"]) == ("held_unsent", "Held: nothing sent")
+                delivery = by(h.ctx, CHAT, "john")[-1]["delivery"]
+                assert (delivery["state"], delivery["line"], delivery["resend"]) == (
+                    "held_unsent", "Held: nothing sent", True)
+                assert typed(h, STALE) == typed(h, FIRST) == []              # the pane: nothing typed by either route
+                assert turns_of(h) == ([(turn, "received")], 1)              # and the reply is no turn of the director's
+                async with asyncio.timeout(WORKED_WITHIN_S):                 # the worker's stand-in settles the turn
+                    while find_turn(h.store, turn).state not in TURN_ENDED:
+                        await asyncio.to_thread(fleet.tick, h.cfg)
+                        await asyncio.sleep(0.2)
+                await ticked(h.ctx, lambda: by(h.ctx, CHAT, "john")[0]["delivery"]["state"] != "saved")
+                assert typed(h, STALE) == []                                 # still nothing of the held reply
+                await post(c, h.d, device, f"/v1/chats/{CHAT}/messages/{second}/resend",
+                           {"resend_id": again, "hold_ms": 0, "shown_message_id": newest(h)["message_id"]})
+                assert (await settled(h.ctx, device, again))["state"] == "sent"
+                await ticked(h.ctx, lambda: by(h.ctx, CHAT, "john")[-1]["delivery"]["state"] == "replied")
+
+        run(go())
+        assert typed(h, STALE) == [STALE]                                    # the reply, bare, once, by the direct route
+        # The turn that waited was held by the director's own native check, the session having said the page since
+        # the opening that it named: nothing of it was typed either. The reply never was a turn of the director's.
+        ended = find_turn(h.store, turn)
+        assert (ended.state, ended.hold, typed(h, FIRST)) == ("held", "not-sent", []) and turns_of(h)[0] == [
+            (turn, "held")]
+        assert [(row["op"], row["state"]) for row in h.ctx.db.execute(
+            "SELECT op, state FROM conductor_sends ORDER BY rowid")] == [("message", "refused"), ("resend", "replied")]
+        assert newest(h)["text"] == scripted_reply("dev-prose", 0)           # the session's answer to the bare words
