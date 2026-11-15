@@ -529,7 +529,7 @@ A blocking card goes 20 s after its question arrives, and waits while the app is
 
 **What the running fleet cannot show** runs in the gateway's tests alone (`tests/test_e2e_ha.py`, `tests/test_ha_intake.py`, `tests/test_policy.py` and `tests/test_compose.py`):
 
-- Reply and Done for now. No notification of this phase carries either: a chat notifies only once it is blocking, which nothing sets on a chat before the director's R7, and no card carries Reply. The intake's `reply` and `done` paths run through the fake's own validation, record and tap in the tests, from a stored chat whose blocking mark the test sets.
+- Reply and Done for now on a chat that no declaration made blocking. A chat notifies only once it is blocking, and on the running fleet only a declared question sets that (`dev-fleet declare <title> --ask … --blocking`, whose card carries Later, Reply, Done for now and Open: row 6 of "Phase 2D's run" below); no card of a menu or a dialog carries Reply. The intake's `reply` and `done` paths run through the fake's own validation, record and tap in the tests, from a stored chat whose blocking mark the test sets.
 - `nonce_expired`, which takes a clock a day on.
 - A changed item, a burst past five, a blocking Positron item and an item that does not fit. `dev-fleet menu` opens questions on `dev-menu` and `dev-permission` alone, each with its fixed words, and `dev-positron` asks nothing.
 
