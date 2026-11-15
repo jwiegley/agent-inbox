@@ -63,6 +63,14 @@ public enum ChatPrompt: Equatable, Sendable {
 /// flow puts back from elsewhere, a message the outbox's flush could not send among it, comes in through `takeBack`; so
 /// does a message that waited in the outbox when its chat turned Positron, which leaves the outbox then and is never sent
 /// from it (C3.4): its text is the composer's again, in memory, for John to send by hand.
+///
+/// A message and a Send again name what the chat showed when John sent (`shown_message_id`, C3.4; CC-74): the newest agent
+/// message among `entries` at the tap, `nil` when it lists none (`shownMessageId(in:)`), so that hera's director types a
+/// discussion's turn only under the question he had read (C8.4). The tap that sends takes it, Send's, a chip's or Send
+/// again's. A confirmation's second tap is the same send and keeps the first tap's value; a text that came back to the
+/// composer and is sent from it again is a new tap, and takes what the chat lists then, under the id it kept (the
+/// coordinator's ruling 16 on phase 2E). The outbox keeps a message's value with its entry, from the time of the tap,
+/// and every send of the entry carries it, whatever the chat has taken since (C3.4).
 @MainActor @Observable
 public final class ChatModel {
     /// The chat's messages, oldest first, as its screen lists them.
@@ -382,7 +390,7 @@ public final class ChatModel {
     /// points of the text as it stands (`Too long: at most 4000 characters.`), never fewer than hera counts once it has
     /// sanitized the text. While a message is on its way, nothing else goes. Otherwise the message goes under a new lowercase
     /// `message_id`, or under the id of the same text kept after a send that may have reached hera, with the flow's
-    /// `hold_ms`.
+    /// `hold_ms` and with what the chat lists at this call, before anything is awaited (`shownMessageId(in:)`).
     ///
     /// hera's 202 shows it in its hold, empties the composer of it, has the bottom offer Next, and puts `Message to {title} ·
     /// Undo` on the strip, whose Undo puts the text back in the composer. The strip can outlive the model: the text then goes
@@ -422,7 +430,8 @@ public final class ChatModel {
     }
 
     /// Asks hera to send John's held message `messageId` again, Send again under a message whose `delivery.resend` is true
-    /// (§7.7), with a new lowercase `resend_id` and the flow's `hold_ms` (C3.4, CC-20). hera decides whether it may go. Accepted,
+    /// (§7.7), with a new lowercase `resend_id`, the flow's `hold_ms` and what the chat lists at this call, read first
+    /// (`shownMessageId(in:)`), never what the original was written under (C3.4, CC-20). hera decides whether it may go. Accepted,
     /// it is a held write, op `resend`: hera stores John's new message under `resend_id` with the original's text, `in_hold`,
     /// turns the original's `resend` false, and after the hold sends the text by the route that held the original: a
     /// discussion's turn held before its send as a new turn of that same discussion, and a message of the direct route's by
@@ -434,12 +443,13 @@ public final class ChatModel {
     /// reached, or when no answer comes, the offline line shows, as the connection's line, until a fetch succeeds or a sync
     /// comes (ruling on the chat's lines, Task 25b).
     public func resend(_ messageId: String) async {
+        let shown = Self.shownMessageId(in: entries)
         clearLines()
         if case .offline = flow.connection {
             setConnectionLine(offlineLine)
             return
         }
-        let body = ResendBody(resendId: Ids.newUUID(), holdMs: flow.holdMs)
+        let body = ResendBody(resendId: Ids.newUUID(), holdMs: flow.holdMs, shownMessageId: shown)
         do {
             let hold = try await client.call(.resend(chatId: chat.id, messageId: messageId, body: body))
             flow.track(hold, text: Lines.messageTo(title)) {}
@@ -472,7 +482,9 @@ public final class ChatModel {
             setSendLine(Lines.textTooLong)
         } else {
             let id = unsent.flatMap { $0.text == text ? $0.id : nil } ?? Ids.newUUID()
-            await submit(OutgoingMessage(id: id, text: text, fromComposer: fromComposer))
+            // What the chat lists now, at this tap, before anything is awaited, also for a message that keeps its id.
+            let shown = Self.shownMessageId(in: entries)
+            await submit(OutgoingMessage(id: id, text: text, shown: shown, fromComposer: fromComposer))
         }
     }
 
@@ -491,7 +503,7 @@ public final class ChatModel {
         }
         let body = MessageBody(
             messageId: message.id, text: message.text, asCommand: message.asCommand, confirm: message.confirm,
-            holdMs: flow.holdMs)
+            holdMs: flow.holdMs, shownMessageId: message.shown)
         posting = true
         defer { posting = false }
         do {
@@ -637,11 +649,14 @@ public final class ChatModel {
         }
     }
 
-    /// Puts `message` in the outbox, given now, with the flow's `hold_ms`. Returns whether the outbox took it.
+    /// Puts `message` in the outbox, given now, with the flow's `hold_ms` and what the chat showed at the message's tap,
+    /// never what it lists by now: a message is kept after its call has failed, when the chat may list more (C3.4).
+    /// Returns whether the outbox took it.
     private func enqueue(_ message: OutgoingMessage) -> Bool {
         do {
             try outbox.enqueueMessage(
-                chat: chat, messageId: message.id, text: message.text, givenAt: WireTime(date: now()), holdMs: flow.holdMs)
+                chat: chat, messageId: message.id, text: message.text, givenAt: WireTime(date: now()), holdMs: flow.holdMs,
+                shownMessageId: message.shown)
             return true
         } catch {
             return false
@@ -858,6 +873,20 @@ public final class ChatModel {
         }
     }
 
+    /// What a chat that lists `entries` shows, as a message's and a Send again's `shown_message_id` say it (C3.4; CC-74):
+    /// the `message_id` of the newest agent message listed, the last entry that is a message `from` `agent`, or `nil`
+    /// when it lists none. A divider, a line of other input, John's own message and one from a sender this build does
+    /// not know are no agent's message. It reads the entries as listed, by `at` then `seq`: a Positron chat names the
+    /// newest message it fetched, and none once its text is forgotten, and a message of John's that was undone, which
+    /// is not listed, counts for nothing. An id out of the field's form, `m-` and a seq (`Ids.isAgentMessageId`), is
+    /// not named, `nil`: hera would refuse the whole message as `malformed`.
+    nonisolated public static func shownMessageId(in entries: [ChatEntry]) -> String? {
+        for case .message(let message, _) in entries.reversed() where message.from == .agent {
+            return Ids.isAgentMessageId(message.messageId) ? message.messageId : nil
+        }
+        return nil
+    }
+
     /// The items pinned above the chat's composer among `items` (`pinnedItems(for:in:)`), for the chat as it stands now: its
     /// asker is the newest item event's, so that a steward's chat that lacked its steward's name when the screen opened
     /// pins the steward's questions once hera names it (CC-9). The screen asks the model, and keeps no snapshot to ask by.
@@ -932,6 +961,10 @@ private struct OutgoingMessage {
     let id: String
     /// The text as John wrote or chose it, sent as it stands.
     let text: String
+    /// What the chat showed at the tap that sent it, the newest agent message it listed or `nil` for none
+    /// (`ChatModel.shownMessageId(in:)`): every send of the message carries it, a confirmed one too, and the outbox's
+    /// entry keeps it (C3.4).
+    let shown: String?
     /// Whether it is the composer's text, rather than a chip's word (M14).
     var fromComposer = false
     /// Sent as a command, once John has confirmed that.
