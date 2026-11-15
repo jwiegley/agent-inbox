@@ -1,28 +1,48 @@
-"""The development fleet's agent-deck (Task 39): `devbin/agent-deck` runs `main`, which answers from the fixture fleet
-that `fleet.write_fleet` wrote, `<state>/fleet/fleet.json`, `<state>` being `$AGENT_INBOX_STATE`, and reads and types
-into the fixture panes on the fleet's own tmux server alone. It takes these calls, each as agent-deck takes it, with
-agent-deck's `-p default` before any, as the copy's transcript reader passes it:
+"""The development fleet's agent-deck (Task 39; Task 12b of the dashboard plan; contracts C4.6): `devbin/agent-deck`
+runs `main`, which answers from the fixture fleet that `fleet.write_fleet` wrote, `<state>/fleet/fleet.json`, `<state>`
+being `$AGENT_INBOX_STATE`, and reads and types into the fixture panes on the fleet's own tmux server alone. It takes
+these calls, each as agent-deck takes it, with agent-deck's `-p default` before any, as the copy's transcript reader
+passes it:
 
-- `list --json`: the sessions, each row as agent-deck lists it, its live `status`, `substate` and `last_activity_at`
-  (`talkback`, Task 11) merged over it;
-- `session show --json <id>`: one session's row, merged so;
-- `session output --json [--if-version <v>] <id>`: its last response, its live `response` over fleet.json's, `content`
-  and `content_version`, or only `{"unchanged": true}` with the version when `<v>` is the version it has;
-  `--if-version` never comes with `--pane`;
-- `session output --pane --json <id>`: its pane, escape sequences and all;
+- `list --json`: hera's sessions, each row as agent-deck lists it, its live `status`, `substate` and
+  `last_activity_at` (`talkback`, Task 11) merged over it;
+- `session show --json <id>`: one of hera's sessions' rows, merged so;
+- `session output --json [--if-version <v>] <id>`: its last response, its live `response` over fleet.json's: `content`,
+  `timestamp`, when it was said, the live response's `response_at`, else the time that fleet.json's `outputs` gives
+  it, and `content_version`, which names the session's transcript, not the response (C8.12): the size and the
+  modification time of the file at the row's `transcript_path`, as agent-deck's does (`content_version`), so that
+  it moves with any record appended, a response or not, and with nothing else; or only `{"unchanged": true}` with
+  the version when `<v>` is the version it has. A session with no transcript, as every session has that the fleet
+  only lists, on hera and on its remote, and one whose file is gone, answers without the key and is never
+  `unchanged`. `--if-version` never comes with `--pane`;
+- `session output --pane --json <id>`: its pane, escape sequences and all; for a session with no pane, one whose row
+  has no `tmux_session`, as every session has that the fleet only lists, its last response as the pane's text, and
+  tmux is not run;
 - `session send --json --no-tag --message-file - -- <id>`, with `--no-wait` and `--require-input-prompt` before `--`
-  as the gateway sends: refused for a session whose live substate is `interactive-menu`, as agent-deck 1.16.38 refuses
-  a send to an open menu, `delivery` `menu_open`, exit 1, before anything is read or typed; otherwise the text on
-  stdin typed into its pane with `tmux send-keys -l`, then Enter, at once, as `--no-wait` types, into a pane whose
-  prompt it does not read; then the text, exactly, appended to the session's transcript as a human prompt, and the
-  session's reply after it as the assistant's turn that ends, the fixture steward's (`fixture_steward.respond`) or a
-  scripted one (`talkback.scripted_reply`), and made its live `response`; and answered as agent-deck 1.16.38 answers
-  a submitted send, `delivery` `submitted`, `submitted` true, untagged;
-- `conductor status --json`: the steward's conductor;
-- `remote list --json`: `[]`, the fleet having no remote.
+  as the gateway sends: refused, exit 2, for a session with no pane, before anything is read or typed; refused for a
+  session whose live substate is `interactive-menu`, as agent-deck 1.16.38 refuses a send to an open menu, `delivery`
+  `menu_open`, exit 1, before anything is read or typed; otherwise the text on stdin typed into its pane with `tmux
+  send-keys -l`, then Enter, at once, as `--no-wait` types, into a pane whose prompt it does not read; then the text,
+  exactly, appended to the session's transcript as a human prompt, and the session's reply after it as the
+  assistant's turn that ends, the fixture steward's (`fixture_steward.respond`) or a scripted one
+  (`talkback.scripted_reply`), and made its live `response`; and answered as agent-deck 1.16.38 answers a submitted
+  send, `delivery` `submitted`, `submitted` true, untagged;
+- `conductor status --json`: the conductors, the director's, each steward's and any other, with `enabled` fleet.json's
+  `conductors_enabled`;
+- `remote list --json`: `[{"name": <name>}]`, each of fleet.json's `remotes`;
+- `remote sessions <name> --json --with-errors`: the envelope of that remote's rows, `{"sessions": [<row>],
+  "errors": []}`, each row merged as hera's are; or, while fleet.json says the remote is not `reachable`,
+  `{"sessions": null, "errors": [{"remote": <name>, "error": "<name> unreachable (development fleet)"}]}`, exit 0
+  either way, as agent-deck reports a remote it could not reach;
+- `remote <name> session output --json [--if-version <v>] <id>` and `remote <name> session output --pane --json
+  <id>`: the two `session output` calls above for a session of that remote's rows, none of which has a pane; exit 1
+  while the remote is not `reachable`, whatever session is named.
 
-Anything else, a flag it does not know among them (`--wait` above all), and a session the fleet lacks, are refused
-with exit 2 before anything is typed, as agent-deck refuses them; a send whose typing failed part way exits 1, and so
+Anything else is refused with exit 2 before anything is typed, as agent-deck refuses it: a flag it does not know
+(`--wait` above all); a remote the fleet lacks, and any other call through `remote <name>`, a send among them, each
+whether or not the remote is `reachable`; and a session that the host asked does not list, which a remote that is not
+`reachable` is never asked. Every call is refused so, with one line that names `dev-fleet down` and `dev-fleet up`,
+while fleet.json is one that an earlier build wrote (`_fleet`). A send whose typing failed part way exits 1, and so
 does a send to an open menu, with its JSON answer.
 
 Its tmux runs with `TMUX_TMPDIR=<state>/tmux` and `TMUX` empty, `launch.development_env`'s two, since tmux dials the
@@ -71,12 +91,23 @@ class Unsent(Exception):
 
 
 MENU_OPEN = {"success": False, "delivery": "menu_open", "error": "interactive menu open; no keys typed"}
+UNREACHABLE = "{name} unreachable (development fleet)"  # the error of a remote that fleet.json says is not reachable
 LIVE_ROW_KEYS = ("status", "substate", "last_activity_at")  # the live state merged over a session's row
+FLEET_LISTS = ("sessions", "remotes", "conductors")  # fleet.json's keys that each hold a list
 
 
-def content_version(content: str) -> str:
-    """The version of a last response, as agent-deck names the transcript's state it was read from."""
-    return hashlib.sha256(content.encode("utf-8")).hexdigest()[:16]
+def content_version(transcript: Path) -> str | None:
+    """The version of the session whose transcript is the file at `transcript`, in agent-deck's own form
+    (`sources.VERSION`): `v1-<the first 8 hex of the SHA-256 of the path>-<the file's size>-<its modification time
+    in ns>`. It names the transcript as it stands, not the response read from it (C8.12): any record appended moves
+    it, a hook's or the harness's own among them, and the same words said again are another version by the record
+    that says them. None where no file is there, for a session that then has no version."""
+    try:
+        stat = os.stat(transcript)
+    except OSError:
+        return None
+    path = hashlib.sha256(str(transcript).encode("utf-8")).hexdigest()[:8]
+    return f"v1-{path}-{stat.st_size}-{stat.st_mtime_ns}"
 
 
 def tmux_env(state: Path) -> dict[str, str]:
@@ -105,10 +136,20 @@ def _state() -> Path:
 
 
 def _fleet(state: Path) -> dict:
+    """fleet.json, as this build's `fleet.write_fleet` writes it. Refused for a file that is not there or is no JSON,
+    and for one an earlier build wrote, which no call here could answer from without a fault: one that is no object,
+    that lacks `remotes`, `conductors_enabled` or `mail`, or whose `sessions`, `remotes` or `conductors` is no list,
+    or whose `outputs` holds anything but an object for each session, as the bare strings of the first fleet."""
+    where = state / FLEET_FILE
     try:
-        return json.loads((state / FLEET_FILE).read_text(encoding="utf-8"))
+        fleet = json.loads(where.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise Refused(f"no fixture fleet at {state / FLEET_FILE}") from None
+        raise Refused(f"no fixture fleet at {where}") from None
+    if not (isinstance(fleet, dict) and all(isinstance(fleet.get(key), list) for key in FLEET_LISTS)
+            and "conductors_enabled" in fleet and "mail" in fleet and isinstance(fleet.get("outputs"), dict)
+            and all(isinstance(output, dict) for output in fleet["outputs"].values())):
+        raise Refused(f"{where} is not a fleet this build wrote: run dev-fleet down, then dev-fleet up")
+    return fleet
 
 
 def _live_row(state: Path, row: dict) -> dict:
@@ -117,11 +158,20 @@ def _live_row(state: Path, row: dict) -> dict:
     return {**row, **{key: live[key] for key in LIVE_ROW_KEYS if key in live}}
 
 
-def _row(state: Path, fleet: dict, session_id: str) -> dict:
-    row = next((row for row in fleet["sessions"] if row["id"] == session_id), None)
+def _row(state: Path, rows: list[dict], session_id: str) -> dict:
+    """The row of `session_id` among `rows`, one host's, with its live state over it."""
+    row = next((row for row in rows if row["id"] == session_id), None)
     if row is None:
         raise Refused(f"no session {session_id}")
     return _live_row(state, row)
+
+
+def _remote(fleet: dict, name: str) -> dict:
+    """The remote `name` of fleet.json's `remotes`: `{"name", "reachable", "sessions"}`."""
+    remote = next((remote for remote in fleet["remotes"] if remote["name"] == name), None)
+    if remote is None:
+        raise Refused(f"no remote {name}")
+    return remote
 
 
 def _flags(args: list[str], known: dict[str, bool]) -> tuple[dict[str, str | bool], str]:
@@ -145,31 +195,50 @@ def _flags(args: list[str], known: dict[str, bool]) -> tuple[dict[str, str | boo
     return flags, words[0]
 
 
-def _output(state: Path, fleet: dict, args: list[str]) -> dict:
+def _output(state: Path, fleet: dict, args: list[str], remote: dict | None = None) -> dict:
+    """`session output` with `args`, for a session of hera's, or of `remote`'s when the call came through one. A call
+    that agent-deck would not take is refused before the remote is tried; a remote that is not reachable then fails
+    it, whatever session it names. With `--pane`, a session that has a pane is read from it by tmux. Any other read
+    is of the session's last response: its live one, said at its `response_at`, else fleet.json's own with its time;
+    with `--pane`, it stands as the pane's text of a session that has none, and tmux is not run. Its version is its
+    transcript's (`content_version`), taken before the response is read: a reply of the stand-in's own send, the
+    response of `fleet.declare` and a pane's own answer to its menu or dialog (`panes._answer`), the three that say
+    a response, are each the live response before they are a record (`_talk_back`), so one that lands between the
+    two reads is read under the older version, and read again whole at the next call, and never left `unchanged`
+    under the newer one with the words it replaced. A row with no `transcript_path`, or whose file is missing,
+    answers without `content_version`, and never `unchanged`."""
     flags, session_id = _flags(args, OUTPUT_FLAGS)
     if "--json" not in flags:
         raise Refused("--json is required")
-    row = _row(state, fleet, session_id)
-    if "--pane" in flags:
-        if "--if-version" in flags:
-            raise Refused("--if-version is not taken with --pane")
+    if "--pane" in flags and "--if-version" in flags:
+        raise Refused("--if-version is not taken with --pane")
+    if remote is not None and not remote["reachable"]:
+        raise Failed(UNREACHABLE.format(name=remote["name"]))
+    row = _row(state, fleet["sessions"] if remote is None else remote["sessions"], session_id)
+    if "--pane" in flags and row.get("tmux_session"):
         done = _tmux(state, "capture-pane", "-p", "-e", "-t", row["tmux_session"])
         if done.returncode:
             raise Failed(f"the pane of {session_id} could not be captured")
         return {"success": True, "session_id": session_id, "role": "pane", "content": done.stdout}
-    content = talkback.read_live(state, session_id).get("response", fleet["outputs"][session_id])
-    version = content_version(content)
-    if flags.get("--if-version") == version:
+    version = content_version(Path(row["transcript_path"])) if row.get("transcript_path") else None
+    live, written = talkback.read_live(state, session_id), fleet["outputs"][session_id]
+    content = live.get("response", written["content"])
+    if "--pane" in flags:
+        return {"success": True, "session_id": session_id, "role": "pane", "content": content}
+    if version is not None and flags.get("--if-version") == version:
         return {"success": True, "unchanged": True, "content_version": version}
     return {"success": True, "session_id": session_id, "session_title": row["title"], "role": "assistant",
-            "content": content, "content_version": version}
+            "content": content, **({} if version is None else {"content_version": version}),
+            "timestamp": live.get("response_at", written["timestamp"])}
 
 
 def _send(state: Path, fleet: dict, args: list[str]) -> dict:
     flags, session_id = _flags(args, SEND_FLAGS)
     if "--json" not in flags or "--no-tag" not in flags or flags.get("--message-file") != "-":
         raise Refused("a send is --json --no-tag --message-file -")
-    row = _row(state, fleet, session_id)
+    row = _row(state, fleet["sessions"], session_id)
+    if not row.get("tmux_session"):
+        raise Refused(f"{session_id} has no pane to type into")
     if talkback.live_substate(state, session_id, row) == "interactive-menu":
         raise Unsent(MENU_OPEN)
     text = sys.stdin.buffer.read().decode("utf-8")
@@ -188,7 +257,9 @@ def _send(state: Path, fleet: dict, args: list[str]) -> dict:
 
 def _talk_back(state: Path, row: dict, text: str) -> None:
     """The prompt `text`, exactly, and the session's reply to it, appended to its transcript, the reply its live
-    `response`: the steward's from its files (`fixture_steward`), any other's the next of its scripted ones."""
+    `response`: the steward's from its files (`fixture_steward`), any other's the next of its scripted ones. The
+    reply is the live response before it is a record, so that no `session output` finds the transcript's new
+    version over the response it had before (`_output`)."""
     transcript = Path(row["transcript_path"])
     now = time.time()
     if row.get("conductor_name"):
@@ -199,8 +270,8 @@ def _talk_back(state: Path, row: dict, text: str) -> None:
     prompt = talkback.user_record(text, parent=talkback.last_uuid(transcript), session_uuid=thread, now=now)
     said = talkback.assistant_record([{"type": "text", "text": reply}], parent=prompt["uuid"], session_uuid=thread,
                                      now=now)
-    talkback.append(transcript, [prompt, said])
     talkback.write_live(state, row["id"], response=reply)
+    talkback.append(transcript, [prompt, said])
 
 
 def _answer(state: Path, fleet: dict, args: list[str]) -> object:
@@ -209,15 +280,23 @@ def _answer(state: Path, fleet: dict, args: list[str]) -> object:
     if args == ["list", "--json"]:
         return [_live_row(state, row) for row in fleet["sessions"]]
     if len(args) == 4 and args[:3] == ["session", "show", "--json"]:
-        return _row(state, fleet, args[3])
+        return _row(state, fleet["sessions"], args[3])
     if args[:2] == ["session", "output"]:
         return _output(state, fleet, args[2:])
     if args[:2] == ["session", "send"]:
         return _send(state, fleet, args[2:])
     if args == ["conductor", "status", "--json"]:
-        return {"enabled": True, "conductors": fleet["conductors"]}
+        return {"enabled": fleet["conductors_enabled"], "conductors": fleet["conductors"]}
     if args == ["remote", "list", "--json"]:
-        return []
+        return [{"name": remote["name"]} for remote in fleet["remotes"]]
+    if len(args) == 5 and args[:2] == ["remote", "sessions"] and args[3:] == ["--json", "--with-errors"]:
+        remote = _remote(fleet, args[2])
+        if not remote["reachable"]:
+            return {"sessions": None,
+                    "errors": [{"remote": remote["name"], "error": UNREACHABLE.format(name=remote["name"])}]}
+        return {"sessions": [_live_row(state, row) for row in remote["sessions"]], "errors": []}
+    if args[:1] == ["remote"] and args[2:4] == ["session", "output"]:
+        return _output(state, fleet, args[4:], _remote(fleet, args[1]))
     raise Refused(f"not a call the development fleet takes: {' '.join(args)}")
 
 

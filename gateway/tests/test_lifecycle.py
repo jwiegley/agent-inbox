@@ -118,6 +118,7 @@ TEXTS = [
     ("cleared", 0, "cleared", {}, "Progress resumed 14:20"),
     ("cleared", 1, "cleared", {}, "Running again 14:20"),
     ("cleared", 2, "cleared", {}, "STATUS fresh again 14:20"),
+    ("cleared", 3, "cleared", {}, "Hold ended 14:20"),  # amended for phase 2D: a held page's (C8.10)
     ("not_sent_restart", 0, "open", {}, "Not sent: gateway restarted"),
     ("uncertain", 0, "uncertain", {}, "Uncertain: check the session"),
     ("refused", 0, "refused", {}, "Changed or answered in the pane; nothing sent"),
@@ -205,7 +206,8 @@ def test_close_refuses_what_c1_4_and_c1_5_do_not_list():
         close(i, "closed", "answered_text", NOW, TZ)
     with pytest.raises(KeyError):
         close(i, "answered", "answered_by_magic", NOW, TZ)
-    for code, variant in (("superseded", 1), ("cleared", 3), ("cleared", -1), ("answered_in_pane", -2)):
+    # amended for phase 2D: `cleared` has four texts, so its first variant out of range is 4
+    for code, variant in (("superseded", 1), ("cleared", 4), ("cleared", -1), ("answered_in_pane", -2)):
         with pytest.raises(IndexError):
             close(i, "resolved_elsewhere", code, NOW, TZ, variant=variant)
     with pytest.raises(KeyError):

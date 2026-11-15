@@ -7,7 +7,8 @@ import pytest
 from agent_inbox.canonical import canonical_json, sha256_hex
 from agent_inbox import ids
 from agent_inbox.model import (CLOSED_STATES, ITEM_KEYS, blank_item, blank_message, option, display_digest,
-                               display_doc, snapshot, tag_of, withhold, withhold_message)
+                               display_doc, group_of, snapshot, summary_group, summary_tag, tag_of, withhold,
+                               withhold_message)
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -92,10 +93,10 @@ def test_canonical_json_refuses_text_that_is_not_utf8():
     with pytest.raises(UnicodeEncodeError):  # C0.4: no lone surrogates
         canonical_json({"ask": "half a pair \ud835"})
 
-def test_pipe_checks_are_the_eleven_slice_1_checks_of_c05():
+def test_pipe_checks_are_the_fifteen_checks_of_c05():
     assert ids.PIPE_CHECKS == ("scanner-silent", "host-<host>", "router-drift", "router-changed", "refresh-failed",
                                "build-unapproved", "reconcile", "answer-unsigned", "not-applied", "breaker",
-                               "roster-unseen")
+                               "roster-unseen", "ha-down", "ha-limit", "ha-refused", "ha-unsent")
     for check in ids.PIPE_CHECKS:  # each, with a host named, makes an id C0.5 accepts
         assert ids.ITEM_ID.fullmatch("pipe:" + check.replace("<host>", "andoria-08") + ":1"), check
 
@@ -313,6 +314,12 @@ def test_tag_is_sixteen_hex_characters_that_follow_the_key_and_the_id():
     tag = tag_of("qna:2b3b5c56de32", bytes(range(32)))
     assert ids.TAG.fullmatch(tag)
     assert tag_of("qna:2b3b5c56de32", bytes(32)) != tag and tag_of("qna:7d0e4b1c9a2f", bytes(range(32))) != tag
+
+def test_h1s_derivations_for_the_test_key():
+    key = bytes(range(32))
+    assert tag_of("qna:2b3b5c56de32", key) == "4eb450bb3e22b520"
+    assert group_of("0a1b2c3d-1794000000", key) == "f10774211135067e" and group_of(None, key) == "health"
+    assert (summary_tag(key), summary_group(key)) == ("52594a91128aeb51", "8db04248183744a8")
 
 def test_closed_states_are_the_six_of_c14():
     assert isinstance(CLOSED_STATES, frozenset)

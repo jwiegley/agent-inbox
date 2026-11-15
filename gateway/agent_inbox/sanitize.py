@@ -318,6 +318,37 @@ def sanitize(text: str) -> str:
     return mask_credentials(text.translate(_CLEAN))
 
 
+def cut(text: str, most: int) -> str:
+    """`text` held to `most` characters (CC-24's caps on a line): as it stands when it has no more, else its first
+    `most - 1` and `…`. Cut what `sanitize` returned, so that a mask is counted as it is shown."""
+    return text if len(text) <= most else text[:most - 1] + "…"
+
+
+def joined_line(text: str, most: int) -> str:
+    """`text` as one line of at most `most` characters, for a task and a `substate_detail` (CC-24; C11.9): sanitized;
+    each run of white space made one space, its ends trimmed; sanitized again; and then cut (`cut`). The second pass
+    is for a credential whose key word and value stood on two lines, or either side of any white space but a space
+    or a tab, which is a credential only once they stand on one line (SEC-11; the ruling on Task 2 of the
+    dashboard). The first stands, for what is read across lines as it was written."""
+    return cut(sanitize(" ".join(sanitize(text).split())), most)
+
+
+def cut_bytes(text: str, most: int) -> tuple[str, bool]:
+    """`text` held to `most` bytes of UTF-8 (CC-24's caps on a long text), and whether it was cut: as it stands when
+    it has no more, else up to and including the last LF within its first `most` bytes, or, with no LF there, the
+    whole characters within them. A lone surrogate, which only a text `sanitize` has not seen can hold, counts as the
+    three bytes of the U+FFFD that `sanitize` makes of it."""
+    raw = text.encode("utf-8", "surrogatepass")
+    if len(raw) <= most:
+        return text, False
+    end = raw.rfind(b"\n", 0, most) + 1  # past the last line end within them; 0 with none
+    if not end:
+        end = most
+        while end and raw[end] & 0xC0 == 0x80:  # the next byte continues a character: back to where that one begins
+            end -= 1
+    return raw[:end].decode("utf-8", "surrogatepass"), True
+
+
 def sanitize_visibly(text: str) -> str:
     """`sanitize`'s text for a review that John approves, a diff (C3.2): LF line endings, each lone surrogate U+FFFD and
     every credential masked, as there, but each code point that `sanitize` removes shown in its place as ⟨U+XXXX⟩, so

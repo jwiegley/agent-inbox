@@ -204,6 +204,7 @@ def test_a_cancel_brings_the_item_back_and_cancels_its_answers_receipt(tmp_path)
     assert (item["state"], item["stream"], item["reason"], item["answer"]["receipt"]) == ("open", "rest", None,
                                                                                          cancelled)
     assert receipt_of(ctx) == cancelled
+    assert (item["answer"]["answer_id"], item["answer"]["hold_id"], item["answer"]["due_at"]) == (ANSWER_ID, None, None)
 
 def test_a_dropped_hold_has_nothing_to_undo(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -229,6 +230,7 @@ def test_an_item_the_engine_closed_during_the_hold_stays_closed_when_the_hold_en
         assert (item["state"], item["stream"], item["reason"]["text"]) == ("answered_on_discord", None,
                                                                            "Answered on Discord")
         assert item["answer"]["receipt"]["state"] == ("cancelled" if end == "cancel" else "dropped")
+        assert (item["answer"]["hold_id"], item["answer"]["due_at"]) == (None, None)  # held no more (C1.2; M10, M13)
 
 # Dropping a hold.
 
@@ -257,7 +259,9 @@ def test_a_drop_says_why_by_the_winners_line_and_its_answers_receipt_says_the_sa
     reason = {"code": "resolved", "text": text, "at": ts(T0 + 1)}
     assert (dropped["hold_id"], dropped["state"], dropped["reason"]) == (hold["hold_id"], "dropped", reason)
     assert hold_events(ctx)[-1] == dropped
-    assert receipt_of(ctx) == get_item(ctx.db, ITEM)["answer"]["receipt"] == {"state": "dropped", **reason}
+    answer = get_item(ctx.db, ITEM)["answer"]
+    assert receipt_of(ctx) == answer["receipt"] == {"state": "dropped", **reason}
+    assert (answer["answer_id"], answer["hold_id"], answer["due_at"]) == (ANSWER_ID, None, None)  # as an applied one's
 
 def test_a_drop_names_the_winning_device_by_the_roster_and_quotes_no_positron_default(tmp_path):
     ctx = make_ctx(tmp_path)
@@ -845,13 +849,15 @@ def test_a_holds_end_leaves_an_item_that_an_answer_given_meanwhile_holds(tmp_pat
     assert holds_of(ctx) == {first["hold_id"]: "cancelled" if end == "cancel" else "dropped", answer["hold_id"]: "held"}
 
 def test_an_answers_stale_hold_id_does_not_keep_its_item_from_the_hold_that_holds_it(tmp_path):
-    # An answer undone leaves its item open with the answer and its hold's id; a Mark read then holds the item, and its
-    # undo brings the item back, since the answer's hold no longer holds anything.
+    # An answer undone leaves its item open with the answer, held no more, its hold's id gone (M10, M13); an item
+    # written before that kept the id, as this one is made to. A Mark read then holds the item, and its undo brings the
+    # item back, since the answer's hold no longer holds anything.
     ctx = make_ctx(tmp_path)
     answer = answer_held(ctx)
     ctx.holds.cancel(answer["hold_id"], DEVICE, T0 + 1)
     item = get_item(ctx.db, ITEM)
-    assert (item["state"], item["answer"]["hold_id"]) == ("open", answer["hold_id"])
+    assert (item["state"], item["answer"]["hold_id"]) == ("open", None)
+    item = {**item, "answer": {**item["answer"], "hold_id": answer["hold_id"], "due_at": answer["due_at"]}}
     put_item(ctx.db, {**item, "state": "held", "stream": None}, T0 + 2, ctx.tag_key)  # as a Mark read holds it
     read = ctx.holds.place(DEVICE, "read", ITEM, 3000, T0 + 2)
     ctx.holds.cancel(read["hold_id"], DEVICE, T0 + 3)

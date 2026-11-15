@@ -1,9 +1,13 @@
 """Sync, the live event stream and presence (design §9.2, §12.6; contracts C2.4, C2.5, CC-14 to CC-16): `GET /v1/sync`,
 the pages of the event log a device catches up with; `GET /v1/stream`, the same events as server-sent events while the
 app is in front; and `POST /v1/presence`, whether John is using the app. Then the reads (C3.2): the open items and the
-history, which serve snapshots; the rows on screen, one item whole, a chat's messages and a session's pane, the four
-calls that serve C1.6's text set; and the fleet's conductors (CC-22). A device's item reads, history pages and pane
-reads are paced, and it has one capture of a pane in flight at a time (`limits.ReadPacer`; design §13.9).
+history, which serve snapshots; and the rows on screen, one item whole, a chat's messages and a session's pane, the
+four calls that serve C1.6's text set, of the six calls that serve a Positron session's words: the other two are
+`api.fleet`'s, the on-screen read (`GET /v1/sessions?ids=`) and a session's detail (`GET /v1/sessions/{session_id}`).
+A device's item reads, history pages and pane reads are paced, and it has one capture of a pane in flight at a time
+(`limits.ReadPacer`; design §13.9). The fleet (C3.7), its conductors (CC-22) among it, is `api.fleet`'s to serve, from
+the collector's snapshot (`fleet.FleetCollector`); the stream carries its revision alone, as `fleet` frames (CC-52;
+`_send_live`).
 
 Every event is served in the form C1.6 lets out (`_served`): an item's snapshot, and a chat message, are withheld while
 their item is Positron's as the store holds it now, or is gone, since the gateway then cannot tell. So an event that
@@ -47,15 +51,12 @@ from agent_inbox.audit import audit_summaries
 from agent_inbox.builds import check_report
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.context import Context
-from agent_inbox.executors.conductor import conductor_session
 from agent_inbox.health import Notices
-from agent_inbox.ids import STEWARD
 from agent_inbox.lifecycle import counts
 from agent_inbox.limits import ReadPacer
 from agent_inbox.logrule import log_event
 from agent_inbox.model import snapshot, withhold, withhold_message
 from agent_inbox.pairing import build_report, lookup_key, roster
-from agent_inbox.readers.stewards import StewardFiles, ready
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.sources import capture_pane
 from agent_inbox.store import (compacted_through, events_after, get_item, get_messages, head_seq, history_page,
@@ -63,11 +64,10 @@ from agent_inbox.store import (compacted_through, events_after, get_item, get_me
 from agent_inbox.vocab import GatewayError
 
 PAGE = 500  # C2.4: a sync's `limit` is at most this, and this when not given; the stream replays in pages of it too
+FLEET_FRAME_GAP_S = 10.0  # CC-52: a stream is sent at most one `fleet` frame in this long
 IDS_MOST = 50  # CC-24: the ids of one `GET /v1/items?ids=`
 HISTORY_PAGE, HISTORY_MOST = 100, 200  # C3.2: a history page's `limit` when not given, and at most
 MESSAGES_PAGE, MESSAGES_MOST = 100, 200  # C3.2 (CC-21): a page of a chat's messages, as the history's
-DIRECTOR = "director"  # the director's conductor; a steward's is named by C0.5's `<steward>` (CC-22)
-_RUNNING = ("running", "waiting", "idle")  # the statuses of a conductor's session that agent-deck calls running
 _COUNT = re.compile(r"[0-9]{1,16}")  # ASCII digits alone, which int() would not insist on
 _MOST = 2 ** 53 - 1  # C0.3: integers within ±(2^53 − 1)
 # The line breaks of Unicode that JSON writes as they are, and the escapes `_one_line` writes in their place.
@@ -123,8 +123,6 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return web.Response(status=204)
 
     pacer = ReadPacer()  # §13.9's paced reads, for as long as the app serves
-    shown_conductors: list[dict] | None = None  # the conductors the fleet last served, and their `fleet_rev`
-    fleet_rev = 0
 
     async def items(request: web.Request) -> web.Response:
         """C3.2: the open items (`state=open`), or the rows on screen (`ids=`), whichever one the query names. The
@@ -196,23 +194,6 @@ def routes(ctx: Context) -> list[web.RouteDef]:
         return json_response({"session_id": session.id, "text": text, "captured_at": captured_at,
                               "lines": _lines(text)})
 
-    async def fleet(request: web.Request) -> web.Response:
-        """CC-22: the director and the stewards, which the app chats with (§7.8), each a Conductor (`_conductor`), in
-        agent-deck's order; `at`, the gateway's clock; and `fleet_rev`, from 1 at the gateway's start and one more
-        whenever the conductors served change. The stewards' files are read through the engine's sources
-        (`Sources.stewards`), off the event loop, and only while agent-deck names a steward; a context with no sources
-        reads none (the coordinator's ruling on Task 28)."""
-        nonlocal shown_conductors, fleet_rev
-        listed = [] if ctx.catalog is None else ctx.catalog.conductors()
-        enabled = ctx.catalog is not None and ctx.catalog.conductors_enabled()
-        named = any(STEWARD.fullmatch(name) for name in listed)
-        files = await ctx.sources.stewards() if named and ctx.sources is not None else {}
-        conductors = [found for found in (_conductor(ctx, name, enabled, files) for name in listed)
-                      if found is not None]
-        if conductors != shown_conductors:
-            shown_conductors, fleet_rev = conductors, fleet_rev + 1
-        return json_response({"fleet_rev": fleet_rev, "at": ts(ctx.clock.now()), "conductors": conductors})
-
     # No HEAD beside the GETs: a stream with no body to send would only wait, a sync keeps the reported build, a read
     # spends a paced read, and the pane runs a program.
     return [web.get("/v1/sync", sync, allow_head=False), web.get("/v1/stream", stream, allow_head=False),
@@ -220,8 +201,7 @@ def routes(ctx: Context) -> list[web.RouteDef]:
             web.get("/v1/items/{item_id}", one_item, allow_head=False),
             web.get("/v1/history", history, allow_head=False),
             web.get("/v1/chats/{chat_id}/messages", messages, allow_head=False),
-            web.get("/v1/sessions/{session_id}/pane", pane, allow_head=False),
-            web.get("/v1/fleet", fleet, allow_head=False)]
+            web.get("/v1/sessions/{session_id}/pane", pane, allow_head=False)]
 
 
 def sync_body(ctx: Context, device: dict, after: int, limit: int, audit_after: int) -> dict:
@@ -263,7 +243,7 @@ def sse_event(event: dict) -> bytes:
 
 
 def sse_frame(kind: str, data: dict) -> bytes:
-    """A frame that is no log event (C2.4), `counts`, `health` or, from slice 4, `fleet`: no `id:`."""
+    """A frame that is no log event (C2.4), `counts`, `health` or `fleet`: no `id:`."""
     return f"event: {kind}\ndata: {_one_line(data)}\n\n".encode("utf-8")
 
 
@@ -271,9 +251,18 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
     """The stream's frames until its device is revoked (`_Revoked`), or a compaction overtakes its cursor
     (`_Overtaken`). Each round sends the events after the cursor, in pages of PAGE, the first round's being the replay;
     then a `counts` frame and a `health` frame, each when it differs from the last one sent, the health compared without
-    its `at`, which moves with every snapshot (the coordinator's ruling on Task 27), so that both follow the replay; and
-    a `: keepalive <time>` comment when the round sent nothing. Then it waits for the bus, or `keepalive_s` at most,
-    unless an event was written while its frames went out, whose word on the bus came before the wait.
+    its `at`, which moves with every snapshot (the coordinator's ruling on Task 27), so that both follow the replay;
+    then a `fleet` frame when one is due (below); and a `: keepalive <time>` comment when the round sent nothing. Then
+    it waits for the bus, or `keepalive_s` at most, unless an event was written while its frames went out, whose word
+    on the bus came before the wait.
+
+    The `fleet` frame (CC-52) is the collector's revision and the gateway's clock, and nothing else. One is due when
+    the revision is not the one last sent, which at first is the revision as the stream began, so that a stream that
+    opens gets none until the next move; and when no `fleet` frame went out to this stream in the last
+    FLEET_FRAME_GAP_S, by the monotonic clock, so that the revisions between are passed over and the newest alone is
+    sent. A round that holds a frame back waits for the bus the rest of that time at most, and no longer than
+    `keepalive_s`; and one that finds a frame due as it ends, the revision having moved while its frames went out,
+    does not wait at all. A context with no collector as the stream begins sends none.
 
     A revocation ends the stream wherever it lands, and no event written at or after it is sent. The bus is asked
     before each frame, since this process's revocation (`Bus.close_device`) can land while a frame goes out, when its
@@ -287,7 +276,18 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
             raise _Revoked
         await response.write(frame)
 
+    def fleet_due() -> float | None:
+        """The seconds until a `fleet` frame may go out, 0 when one is due now; None while there is none to send."""
+        if fleet is None or fleet.rev == shown_rev:
+            return None
+        if fleet_sent is None:
+            return 0.0
+        return max(0.0, FLEET_FRAME_GAP_S - (ctx.clock.monotonic() - fleet_sent))
+
+    fleet = ctx.fleet
     shown_counts = shown_health = None
+    shown_rev = None if fleet is None else fleet.rev  # the revision last sent: at first, the one the stream began at
+    fleet_sent: float | None = None  # when the last `fleet` frame went out, by the monotonic clock; None before one
     while True:
         sent = False
         while events := _page(ctx, device_id, keyid, cursor):
@@ -302,11 +302,16 @@ async def _send_live(ctx: Context, response: web.StreamResponse, device_id: str,
         if (compared := {key: value for key, value in health.items() if key != "at"}) != shown_health:
             await send(sse_frame("health", health))
             shown_health, sent = compared, True
+        if fleet_due() == 0:
+            rev = fleet.rev
+            await send(sse_frame("fleet", {"fleet_rev": rev, "at": ts(ctx.clock.now())}))
+            shown_rev, fleet_sent, sent = rev, ctx.clock.monotonic(), True
         if not sent:
             await send(f": keepalive {ts(ctx.clock.now())}\n\n".encode("ascii"))
         if not events_after(ctx.db, cursor, 1):
             _check_active(ctx, device_id, keyid)
-            await ctx.bus.wait(ctx.keepalive_s)
+            if (due := fleet_due()) != 0:
+                await ctx.bus.wait(ctx.keepalive_s if due is None else min(ctx.keepalive_s, due))
 
 
 def _page(ctx: Context, device_id: str, keyid: str, cursor: int) -> list[dict]:
@@ -455,36 +460,3 @@ def _reachable(ctx: Context, host: str) -> bool:
 def _lines(text: str) -> int:
     """The lines `text` shows: one for each LF, and one more for a last line that no LF ends."""
     return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
-
-
-def _conductor(ctx: Context, name: str, enabled: bool, stewards: dict[str, StewardFiles]) -> dict | None:
-    """CC-22's Conductor for a conductor that `conductor status` names: the director, or a steward, its role by its
-    name; None for any other conductor, which slice 1 does not serve. Its session is the listing's session that
-    agent-deck names the conductor's (`executors.conductor.conductor_session`, the one evidence rule by which the
-    conductor route types into it), never the one `conductor status` names, so that the fleet never points the app at a
-    chat whose sends would type elsewhere; and none at all while `conductor status` says conductors are not enabled
-    (the residual round's ruling on the conductor-status clause). Its `title` is as the conductor's chat shows it
-    (C1.2, `shape_conductor_chat`): a steward under its own name, the director by its session's title, sanitized
-    (§12.2 item 2), else by its name. Its `host` is its session's, else hera's, whose sessions the conductors are; it
-    is `running` while its session is running, waiting or idle, as agent-deck itself judges a conductor's; its chat is
-    `chat:<session>`, None with no session. A steward's `topic` is its channel while its topic is open, sanitized, as
-    the steward's chat shows it (the coordinator's ruling on Task 34, in 35c), and its `text_version` is
-    steward-state.json's, beside `text_ok`, the gate on its own CLAUDE.md, a key that the contracts' Conductor gains
-    (the coordinator's ruling on Task 16); `answers_enabled` is whether its state is `ready` (C8.5). A steward whose
-    files were not read has neither, and takes no answers; the director takes none."""
-    steward = STEWARD.fullmatch(name) is not None
-    if not steward and name != DIRECTOR:
-        return None
-    session = conductor_session(ctx, name) if enabled else None
-    files = stewards.get(name) if steward else None
-    state = None if files is None else files.state
-    return {"name": name, "role": "steward" if steward else "director",
-            "session_id": None if session is None else session.id,
-            "title": sanitize(name if steward or session is None else session.title or name),
-            "host": ctx.cfg.name if session is None else session.host,
-            "topic": None if files is None or files.channel is None else sanitize(files.channel),
-            "text_version": None if state is None else state.text_version,
-            "text_ok": None if state is None else state.text_ok,
-            "answers_enabled": state is not None and ready(state),
-            "running": session is not None and session.status in _RUNNING,
-            "chat_id": None if session is None else f"chat:{session.id}"}

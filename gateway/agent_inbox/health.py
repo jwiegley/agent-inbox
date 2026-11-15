@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+from agent_inbox import stewardlines
 from agent_inbox.audit import CALLING, approvals
 from agent_inbox.builds import last_refreshes
 from agent_inbox.clock import parse_ts, ts
@@ -59,20 +60,23 @@ from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.routerstore import winner_of
 from agent_inbox.readers.scanstate import Receipt, StateView, host_of
 from agent_inbox.readers.stewards import StewardFiles
+from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.routercopy import NO_COPY
 from agent_inbox.shape import escapes
 from agent_inbox.shape.pages import shape_pipe
 from agent_inbox.shape.risk import percent
 from agent_inbox.sources import ROUTER_WINDOW_S, Snapshot
 from agent_inbox.store import DAY, IN_FLIGHT_STATES, get_item, meta_get, meta_set, put_item, txn
-from agent_inbox.vocab import NOTICE_ASKS, VIA_WORDS, line
+from agent_inbox.vocab import FLEET_SOURCES, NOTICE_ASKS, NOTICE_ASKS_ONE, VIA_WORDS, line
 
 if TYPE_CHECKING:  # the context names this module's Health, so it is imported only for the annotations
     from agent_inbox.context import Context
+    from agent_inbox.fleet import FleetCollector
 
 SILENT_AFTER_S = 300  # §8.1: the scanner's notice, this long after its last pass completed
 UNREACHABLE_AFTER_S = 900  # §8.1: a host's notice, once it has been unreachable this long with open items
-NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}  # C10.1 in slice 1
+# C10.1's `notifier` while the notifier is off: with no configuration for it, or an iPhone that is not active (C7.7).
+NOTIFIER_OFF = {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}
 RECONCILE_FROM = "reconcile_from"  # meta: when the gateway first checked its health, from which receipts count
 DAY_KEY = "reconciliation:"  # meta: a day's reconciliation, under this and its local date, `YYYY-MM-DD`
 RECONCILED_DAY = "reconcile_day"  # meta: the local day the reconciliation is on, each day before it settled
@@ -105,8 +109,11 @@ def gateway_commit() -> str | None:
 # The notices (§8.1, C11.8).
 
 def _ask(check: str, tz: str, **args: object) -> str:
-    """C11.8's ask for `check`, `host-<host>`'s line for any host, filled from `args` (`vocab.line`). A check outside
-    C11.8 is a KeyError, and so is a placeholder with no value."""
+    """C11.8's ask for `check`, `host-<host>`'s line for any host, filled from `args` (`vocab.line`); for an `n` of
+    1, the row's form for one where it gives one (`vocab.NOTICE_ASKS_ONE`). A check outside C11.8 is a KeyError, and
+    so is a placeholder with no value."""
+    if args.get("n") == 1 and check in NOTICE_ASKS_ONE:
+        return line(NOTICE_ASKS_ONE[check], tz, **args)
     return line(NOTICE_ASKS["host" if check.startswith("host-") else check], tz, **args)
 
 
@@ -258,8 +265,9 @@ def reconcile_day(receipts: dict[str, Receipt], item_ids: set[str], qna_ids: dic
     those whose page has an item among `item_ids`: a page with a `question_id` the item that `qna_ids` names for it
     (a router card's own, or its form's, the form's first id included), one with a `discussion_id` the chat that
     `chat_ids` names, and any other the item that `page_items` names for its key, a steward's question whose Q line it
-    paged, else its own, `page:` and the key's first 32 hex; `missing`, the rest; `app_only`, the keys of
-    `page_keys_today`, the day's pages that the app holds, that no receipt names; and `missed_menus`, as given."""
+    paged or a declared question's `ask:` item that took it (C8.12), else its own, `page:` and the key's first 32
+    hex; `missing`, the rest; `app_only`, the keys of `page_keys_today`, the day's pages that the app holds, that no
+    receipt names; and `missed_menus`, as given."""
     zone = ZoneInfo(tz)
     held = page_items or {}
     sent = [receipt for receipt in receipts.values() if datetime.fromtimestamp(receipt.sent_at, zone).date() == day]
@@ -331,30 +339,42 @@ def _chat_ids(db: sqlite3.Connection) -> dict[str, str]:
     return {row["discussion"]: row["chat"] for row in rows}
 
 
+# The items that hold a page of the scanner's which is no `page:` item, by their ids' prefixes: a steward's question,
+# whose Q line the page paged, and a declared question's `ask:` item, which took the page of its prose question
+# (C8.12, "One wait, one row"); and the events of those items, as a condition on an event's target.
+_HOLDERS = ("stq:", "ask:")
+_HOLDER_EVENTS = "(" + " OR ".join(f"(target >= '{prefix}' AND target < '{prefix[:-1]};')" for prefix in _HOLDERS) + ")"
+
+
 def _held_pages(db: sqlite3.Connection, since: float) -> dict[str, str]:
-    """The pages that a steward's question holds, by the page's key: the one each `stq:` item shows now, and each that
-    an event of the item since `since` showed, since a newer page of the question takes the place of the last."""
+    """The pages that a steward's question or a declared question's `ask:` item holds (`_HOLDERS`), by the page's
+    key: the one each `stq:` and each `ask:` item shows now, and each that an event of the item since `since`
+    showed, since a newer page of the question takes the place of the last. So a Discord receipt for the page that
+    an `ask:` item took is matched to that item, and counts neither as `missing` nor toward the `reconcile` notice
+    (C8.12, C10.1)."""
     held: dict[str, str] = {}
-    for row in _in_range(db, "SELECT id, json_extract(data, '$.native.dedupe_key') AS key FROM items WHERE {ids}",
-                         "stq:"):
-        if row["key"]:
-            held[row["key"]] = row["id"]
+    for prefix in _HOLDERS:
+        for row in _in_range(db, "SELECT id, json_extract(data, '$.native.dedupe_key') AS key FROM items WHERE {ids}",
+                             prefix):
+            if row["key"]:
+                held[row["key"]] = row["id"]
     for row in db.execute("SELECT DISTINCT target, json_extract(data, '$.native.dedupe_key') AS key FROM events "
-                          "WHERE type = 'item' AND target >= 'stq:' AND target < 'stq;' AND at >= ?", (ts(since),)):
+                          f"WHERE type = 'item' AND {_HOLDER_EVENTS} AND at >= ?", (ts(since),)):
         if row["key"]:
             held.setdefault(row["key"], row["target"])
     return held
 
 
 def _held_first_in(db: sqlite3.Connection, start: float, end: float) -> set[str]:
-    """The keys of the pages that a steward's question holds whose first showing falls between `start` and `end`: each
-    key that an `stq:` item's events show, by the first event that showed it, so that a question's page counts on the
-    day the app first held it, and a newer page of the question on the day it took the place of the last. The events
-    are read from the reconciliation's window, the RECONCILE_DAYS before `start`, to `end`, and never all that the
-    log keeps, so a page shown before the window counts on the day it was first shown within it, as one whose first
-    event compaction deleted counts on the day of its first event kept (the coordinator's ruling on Task 40c)."""
+    """The keys of the pages that a steward's question or a declared question's `ask:` item holds (`_HOLDERS`) whose
+    first showing falls between `start` and `end`: each key that an `stq:` or an `ask:` item's events show, by the
+    first event that showed it, so that a question's page counts on the day the app first held it, and a newer page
+    of the question on the day it took the place of the last. The events are read from the reconciliation's window,
+    the RECONCILE_DAYS before `start`, to `end`, and never all that the log keeps, so a page shown before the window
+    counts on the day it was first shown within it, as one whose first event compaction deleted counts on the day of
+    its first event kept (the coordinator's ruling on Task 40c)."""
     rows = db.execute("SELECT json_extract(data, '$.native.dedupe_key') AS key, MIN(at) AS first FROM events "
-                      "WHERE type = 'item' AND target >= 'stq:' AND target < 'stq;' AND at >= ? AND at < ? "
+                      f"WHERE type = 'item' AND {_HOLDER_EVENTS} AND at >= ? AND at < ? "
                       "GROUP BY key", (ts(start - RECONCILE_DAYS * DAY), ts(end)))
     return {row["key"] for row in rows if row["key"] and ts(start) <= row["first"] < ts(end)}
 
@@ -369,8 +389,9 @@ def _reconciled(db: sqlite3.Connection, state: StateView, day: date, tz: str) ->
     """The reconciliation of the local `day` (`reconcile_day`), from `state`'s receipts and what the store holds, kept
     in `meta` as that day's, in its own transaction, and returned. Only the receipts sent since `meta.reconcile_from`
     count, and a page key that an earlier receipt names is no page of the app's alone. The day's pages that the app
-    holds are the `page:` items that began waiting that day and the steward Q-line pages that its `stq:` items first
-    held that day (`_held_first_in`; the coordinator's ruling on Task 36, in 40c)."""
+    holds are the `page:` items that began waiting that day, the steward Q-line pages that its `stq:` items first held
+    that day, and the pages of declared questions that its `ask:` items first held that day (`_held_first_in`; the
+    coordinator's ruling on Task 36, in 40c; C8.12)."""
     start, end = _day_bounds(day, tz)
     since = meta_get(db, RECONCILE_FROM)
     counted = {key: receipt for key, receipt in state.receipts.items()
@@ -426,6 +447,17 @@ def _stewards_source(stewards: dict[str, StewardFiles]) -> str:
     """C10.1's `sources.stewards`: `unreadable` while any steward's LEDGER.md cannot be read, where its questions are
     kept (C8.5), else `ok`."""
     return "unreadable" if any(files.ledger is None for files in stewards.values()) else "ok"
+
+
+def _fleet_sources(fleet: FleetCollector | None, now: float) -> dict[str, str]:
+    """C10.1's three sources of the fleet at `now`, in the vocabulary's order (`vocab.FLEET_SOURCES`): the topics and
+    hera's mail pause as the collector's mail reader last read them (`MailReader.channels_status`, `doctor_status`),
+    and the said reads (`SaidReader.status_of_source`). With no collector nothing of agent-mail was read, and no said
+    read failed: `unreadable`, `unreadable` and `ok`."""
+    states = {"channels": _NOT_READ if fleet is None else fleet.mail.channels_status(now),
+              "mail_doctor": _NOT_READ if fleet is None else fleet.mail.doctor_status(now),
+              "session_output": "ok" if fleet is None else fleet.said.status_of_source()}
+    return {name: states[name] for name in FLEET_SOURCES}
 
 
 def _executors(db: sqlite3.Connection) -> dict:
@@ -520,9 +552,11 @@ class Health:
 
     def snapshot(self, now: float) -> dict:
         """C10.1's health snapshot at `now`, every key present: the scanner and the sources as the last check read them,
-        `unreadable` before any; each host's state, the catalog's as it stands, and its rows of the stream; the write
-        switches; the router copy as its guard reports it (`CopyGuard.status`); the notifier, off in slice 1; the
-        executors' writes in hand; each active device's build; and the latest reconciliation, null before the first.
+        `unreadable` before any, the fleet's three as its collector's readers stand (`_fleet_sources`); each host's
+        state, the catalog's as it stands, and its rows of the stream; the write switches; the router copy as its
+        guard reports it (`CopyGuard.status`); the notifier as it reports itself (`Notifier.health`), off where the
+        context has none; the executors' writes in hand; each active device's build; and the latest reconciliation,
+        null before the first.
         It is read for every sync and every round of each stream, so what it reads of the store is index-backed, the
         builds' approvals by the audit's index on its op, or served from the engine's last tick: the hosts' rows and
         the executors' writes, the messages' scan among them, as the last check read them (`_read_for_snapshot`), and
@@ -541,11 +575,12 @@ class Health:
                         "discussion_store": read.get("discussion_store", _NOT_READ),
                         "state_json": read.get("state_json", _NOT_READ),
                         "catalog": _NOT_READ if catalog is None else catalog.status_of_source(),
-                        "stewards": read.get("stewards", _NOT_READ)},
+                        "stewards": read.get("stewards", _NOT_READ),
+                        **_fleet_sources(self.ctx.fleet, now)},
             "writes": {"enabled": not kill and not breaker["tripped"], "kill_switch": kill, "breaker": breaker,
                        "paused": switches.paused()},
             "router_copy": dict(NO_COPY) if self.ctx.copy is None else self.ctx.copy.status(),
-            "notifier": dict(NOTIFIER_OFF),
+            "notifier": dict(NOTIFIER_OFF) if self.ctx.notifier is None else self.ctx.notifier.health(now),
             "executors": _executors(db) if self._executors is None else dict(self._executors),
             "builds": _builds(db, self.ctx.cfg.env),
             "reconciliation": self._reconciliation,
@@ -668,7 +703,8 @@ class Health:
     def _unsigned_answers(self, snap: Snapshot, now: float) -> None:
         """An `answer-unsigned` notice for each router row whose reply names the app (§12.9, SEC-8) and that no answer
         of the app's accounts for: `app:<device>:<path>:<answer_id>` that no answer of that device and id signs for
-        that row (`_judged`); any `app:ha:` reply, since slice 1 consumes no nonce of Home Assistant's; and an `app:`
+        that row (`_judged`); `app:ha:<via>:<answer_id>`, an answer from a notification, where the store holds no
+        answer of the pseudo device `ha` and that id to that row's question (C7.7; `_from_cards`); and an `app:`
         reply of neither form. Each row is checked once for each reply, the rows the engine has read at this tick, and
         the pairs checked are kept in `meta.unsigned_checked` (CHECKED_KEY), each with the notice it raised in one
         transaction, so that a restart raises nothing twice (the coordinator's ruling on Task 36, in 40c); a pair is
@@ -737,7 +773,8 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
             now: float) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
     """Of `keys`, the router rows' `(row, reply)` pairs, each with the option the router keyed for its row
     (`RouterRow.choice`, from `submissions`) or None, those whose `app:<device>:<path>:<answer_id>` reply an answer of
-    the app's signs, and those that are judged again later; every other is unsigned.
+    the app's signs, with those whose `app:ha:<via>:<answer_id>` reply is an answer from a notification that the
+    store holds (`_from_cards`, C7.7), and those that are judged again later; every other is unsigned.
 
     An answer signs (the coordinator's ruling on Task 36, in 40c, and the residual round's on F6's extras): an `answer`
     record of that device and id, or for a reply by the path `text` the Reply's `reply` record and by the path `chat`
@@ -763,10 +800,16 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     A pair that none of these refuses is judged again later, and not signed yet, while its row has keyed no option, as
     while R1 is at work, or once it failed before it keyed one, or while its answer's newest call of R1 has no outcome
     recorded, or no call was made: what keys the row, and the call's `replayed`, may yet refuse it."""
-    named = {key: who for key in keys if (who := winner_of(key[1]))["by"] == "app"}
+    whose = {key: winner_of(key[1]) for key in keys}
+    named = {key: who for key, who in whose.items() if who["by"] == "app"}
+    cards = {key: who["answer_id"] for key, who in whose.items() if who["by"] == "ha"}
+    if not named and not cards:
+        return set(), set()
+    steps = _qna_ids(db, now - ROUTER_WINDOW_S)
+    signed, unjudged = _from_cards(db, cards, steps), set()
     answers = {key: (who["device_id"], who["answer_id"]) for key, who in named.items()}
     if not answers:
-        return set(), set()
+        return signed, unjudged
     ids = json.dumps(sorted({answer_id for _, answer_id in answers.values()}))
     accepted: dict[tuple[str, str, str], list[tuple[int, object]]] = {}  # by device, id and the record's op
     for row in db.execute("SELECT seq, op, device_id, COALESCE(answer_id, message_id) AS answer_id, body FROM audit "
@@ -799,8 +842,6 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
     chosen = {(row["device_id"], row["answer_id"], row["op"]): row["choice"] for row in db.execute(
         "SELECT device_id, answer_id, op, json_extract(payload, '$.choice') AS choice FROM answers "
         "WHERE op IN ('answer', 'reply', 'chat') AND answer_id IN (SELECT value FROM json_each(?))", (ids,))}
-    steps = _qna_ids(db, now - ROUTER_WINDOW_S)
-    signed, unjudged = set(), set()
     for key, answer in answers.items():
         targets = {"qna:" + key[0], steps.get(key[0])}
         op = _SIGNED_BY[named[key]["path"]]
@@ -815,6 +856,25 @@ def _judged(db: sqlite3.Connection, keys: dict[tuple[str, str], int | None],
         else:
             signed.add(key)
     return signed, unjudged
+
+
+def _from_cards(db: sqlite3.Connection, cards: dict[tuple[str, str], str],
+                steps: dict[str, str]) -> set[tuple[str, str]]:
+    """Of `cards`, the router rows' `(row, reply)` pairs whose reply is `app:ha:<via>:<answer_id>`, each with that
+    `answer_id`, those that are the gateway's own (C7.7): the store holds the answer (`ha`, `<answer_id>`), op
+    `answer`, which the intake keeps for each tap of an answer button that it accepted and for nothing else
+    (`api.ha`), and that answer's target is the row's item, `qna:<row>`, or the form's item that showed the row as
+    its current step (`steps`, `_qna_ids`), as an app's answer is judged, so that a reply copied onto another row is
+    signed by nothing. An answer from a notification has no hold and no device's signature, so nothing of the audit
+    is read for it, and none waits to be judged again: the gateway makes the `answer_id` and binds it in `answers`
+    before it calls R1, which alone writes the reply."""
+    if not cards:
+        return set()
+    held = {row["answer_id"]: row["target"] for row in db.execute(
+        "SELECT answer_id, target FROM answers WHERE device_id = ? AND op = 'answer' "
+        "AND answer_id IN (SELECT value FROM json_each(?))", (HA_DEVICE, json.dumps(sorted(set(cards.values())))))}
+    return {key for key, answer_id in cards.items()
+            if answer_id in held and held[answer_id] in ("qna:" + key[0], steps.get(key[0]))}
 
 
 # The measurements (§16.1, "Measurement from the first day").
@@ -890,8 +950,9 @@ def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict
     it and wait no more, with how many still wait (`_prose_waits`); `noise`, the Not a question reports made in it;
     `missed_menus`, the menus the scanner missed that began in it; `risk`, the items that began in it and ask something
     (all but notices), with each level's count, the protected share and the rules that fired, the most frequent first;
-    and `reconciliation`, each kept day's reconciliation from the local day the time began, oldest first. Counts and
-    times only: no item's text and no session's title."""
+    `reconciliation`, each kept day's reconciliation from the local day the time began, oldest first; and
+    `steward_lines`, the decision-89 signal's counts of the stewards' lines first read in it (`stewardlines.report`,
+    C8.11). Counts and times only: no item's text and no session's title."""
     start = now - days * DAY
     closed = db.execute("SELECT source, since, json_extract(data, '$.reason.at') AS left_at FROM items "
                         "WHERE stream IS NULL AND state IN (SELECT value FROM json_each(?)) "
@@ -922,4 +983,5 @@ def measurements(db: sqlite3.Connection, tz: str, now: float, days: int) -> dict
                  "share_protected": percent(levels["protected"], asking),
                  "by_rule": dict(sorted(rules.items(), key=lambda item: (-item[1], item[0])))},
         "reconciliation": [json.loads(row["value"]) for row in kept],
+        "steward_lines": stewardlines.report(db, start),
     }

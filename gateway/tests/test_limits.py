@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from agent_inbox import cli, limits
 from agent_inbox.audit import append_audit, verify_chain
 from agent_inbox.clock import ts
-from agent_inbox.limits import AddressLimiter, make_kill_switch
+from agent_inbox.limits import AddressLimiter, ReadPacer, make_kill_switch
 from agent_inbox.store import meta_get, meta_set
 from agent_inbox.vocab import error_body
 
@@ -135,6 +135,45 @@ def test_addresses_have_a_bucket_each_of_300_a_minute_bursts_of_60():
     assert not a.take("192.168.1.30", T0 + 0.199) and a.take("192.168.1.30", T0 + 0.2)
 
 
+# The paced reads (C3.2; the dashboard's Task 10): the on-screen read's budget, the fourth, and the details', the fifth
+
+def paced(take, *a):
+    """The refusal of a paced read: its code, its args and its `retry_after_s`."""
+    with pytest.raises(GatewayError) as e:
+        take(*a)
+    return e.value.code, e.value.args_, e.value.retry_after_s
+
+
+@pytest.mark.parametrize("name", ["take_onscreen_read", "take_detail_read"])
+def test_a_fleet_reads_budget_takes_30_at_once_and_refills_at_30_a_minute(name):
+    pacer = ReadPacer(); take = getattr(pacer, name)
+    for _ in range(30):
+        take("7c1e2b9a40d3", T0)
+    assert paced(take, "7c1e2b9a40d3", T0) == ("rate_limited", {"n": 2}, 2)        # whole seconds, in both
+    take("aaaaaaaaaaaa", T0)                                                       # each device its own
+    assert paced(take, "7c1e2b9a40d3", T0 + 0.5) == ("rate_limited", {"n": 2}, 2)
+    for _ in range(10):                                                            # a refusal spends nothing
+        assert paced(take, "7c1e2b9a40d3", T0 + 1.999) == ("rate_limited", {"n": 1}, 1)
+    take("7c1e2b9a40d3", T0 + 2)                                                   # one more every 2 s
+    assert paced(take, "7c1e2b9a40d3", T0 + 2)[0] == "rate_limited"
+    for _ in range(30):                                                            # a minute's worth after a minute,
+        take("7c1e2b9a40d3", T0 + 62)
+    assert paced(take, "7c1e2b9a40d3", T0 + 62) == ("rate_limited", {"n": 2}, 2)
+    for _ in range(30):                                                            # and no more than that after an idle hour
+        take("7c1e2b9a40d3", T0 + 3662)
+    assert paced(take, "7c1e2b9a40d3", T0 + 3662) == ("rate_limited", {"n": 2}, 2)
+
+
+def test_the_onscreen_read_the_details_and_the_item_reads_spend_nothing_of_one_another():
+    pacer = ReadPacer()
+    takes = (pacer.take_onscreen_read, pacer.take_detail_read, pacer.take_item_read)
+    for take in takes:                                                             # each its own 30, whatever the others took
+        for _ in range(30):
+            take("7c1e2b9a40d3", T0)
+    assert [paced(take, "7c1e2b9a40d3", T0)[0] for take in takes] == ["rate_limited"] * 3
+    pacer.take_history_page("7c1e2b9a40d3", T0); pacer.take_pane_read("7c1e2b9a40d3", T0)   # nor of the other two budgets
+
+
 # The device limits
 
 def test_a_risky_answer_refused_spends_no_typed_token(tmp_path, store):
@@ -246,6 +285,27 @@ def test_digest_mismatches_600_s_apart_leave_the_breaker_alone(tmp_path, store):
     for t in (T0, T0 + 300, T0 + 600):
         s.note_digest_mismatch(t)
     assert s.breaker() == {"tripped": False, "since": None, "cause": None}
+
+
+def test_three_refused_ha_answers_in_ten_minutes_trip_the_breaker(tmp_path, store):
+    told = []
+    s, _ = make(tmp_path, store)
+    s.on_trip = lambda cause, now: told.append((cause, now))
+    for t in (T0, T0 + 300, T0 + 601):  # the first and the third are more than 600 s apart
+        s.note_ha_refusal(t)
+    assert s.breaker() == {"tripped": False, "since": None, "cause": None}
+    s.note_roster_failure(T0 + 602); s.note_digest_mismatch(T0 + 603)  # each counted apart from it
+    assert s.breaker()["tripped"] is False
+    s.note_ha_refusal(T0 + 899)  # 300, 601 and 899: three within 600 s
+    assert s.breaker() == {"tripped": True, "since": ts(T0 + 899), "cause": "ha-refused"}
+    assert told == [("ha-refused", T0 + 899)] and refused(s.check_writes, T0 + 899) == "breaker_tripped"
+    s.reset_breaker(T0 + 900, by="terminal")
+    s.note_ha_refusal(T0 + 901)  # the refusals that tripped it do not trip it again at once
+    assert s.breaker()["tripped"] is False
+    again, _ = make(tmp_path, store)
+    for t in (T0, T0 + 300, T0 + 599):
+        again.note_ha_refusal(t)
+    assert again.breaker() == {"tripped": True, "since": ts(T0 + 599), "cause": "ha-refused"}
 
 
 def test_a_tripped_breaker_keeps_its_first_cause_and_is_told_once(tmp_path, store):
@@ -523,8 +583,10 @@ RECORD_FAILURES = {  # how the record fails, with the store open beside the comm
     "append": (lambda store, monkeypatch: monkeypatch.setattr(cli, "append_audit", no_audit), "disk I/O error"),
     "commit": (lambda store, monkeypatch: fail_at_commit(store), "FOREIGN KEY constraint failed"),
     # amended for work/mac: version 6 adds roster_guard
+    # amended for phase 2C: version 7 adds the notifier's tables
+    # amended for phase 2D: version 8 adds steward_lines, and version 9 declarations
     "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),
-                "the store has schema version 0; this gateway reads version 6"),
+                "the store has schema version 0; this gateway reads version 9"),
 }
 
 

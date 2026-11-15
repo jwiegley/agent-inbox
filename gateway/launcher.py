@@ -41,8 +41,11 @@ The development fleet's five (Task 39; Task 13 of the dialog plan), each refused
 - `dev-register`: stdin `{"where", "session", "text", "question"}`; the copy's `discord_qna.register`, called as the
   scanner calls it, `session` the agent-deck row; `{"question_id"}`, null when it registered none.
 - `dev-bind`: stdin `{"where", "identity", "context", "request"}`; the copy's `direct_threads.save`, then the
-  discussion marked `active`, the state that a thread's opening leaves it in, its `thread` left unset;
-  `{"discussion_id"}`, or exit 1 and no stdout when the save left no discussion of that id to mark.
+  discussion marked `active`, the state that a thread's opening leaves it in, its `thread` left unset, and its
+  `created` put BOUND_AGO_S (60 s) before now where it is later than that, since the director's line holds a reply
+  from the inbox while the opening it follows has stood under 20 s, and the copy's `save` opens a discussion now;
+  one opened earlier, as one bound a second time, keeps its time. `{"discussion_id"}`, or exit 1 and no stdout when
+  the save left no discussion of that id to mark.
 - `dev-scan`: the scanner's stand-in, one pass. Stdin `{"questions": [{"where", "session", "text", "question",
   "kind"}], "sessions": {<where>: <id>}}`, `session` the agent-deck row as `dev-register` takes it, `kind` C1.2's
   page kind, and `sessions` every session the pass monitors, asking or not, each `where` with its agent-deck id; each
@@ -53,11 +56,16 @@ The development fleet's five (Task 39; Task 13 of the dialog plan), each refused
   monitored session, `sessions`' and each entry's own, to its agent-deck id, and each entry in its section, a
   `question` as `{"where", "question"}` with the `question_id` the copy gave, a `stall` as `{"where"}`, a `steward`
   as `{"where", "kind": "steward", "detail"}` and an `error` as `{"where", "error"}`, the last two taking the entry's
-  `question`. Where the copy registered a question, the pass completes in a later second than the registration, at
-  most a second on, as the scanner's pass runs on after it registers: the gateway holds a permission dialog's card
-  until a pass has completed after its row was made (§4.3 rows 6 to 8). `{"question_ids": [<id or null>, ...],
-  "at"}`, `at` the pass's `completed_at`. A kind of no section, `sessions` that are no such map, or a STATE that is
-  not a JSON object, ends it, exit 1, no stdout and STATE as it was.
+  `question`. A `held` entry is a key the scanner withheld (C8.10), written as the scanner writes a hold: in
+  `held_keys` as `{"where", "key": "Continue", "detail", "since"}` and in `recovery_holds` under `<where>|Continue`
+  as `{"reason", "since"}`, the reason the entry's `question`, the detail that reason and HOLD_TAIL, and the `since`
+  the one that the pass STATE holds, the pass before this one, gives that slot with that reason, else this pass's
+  `timestamp`, so that a hold keeps its start from pass to pass and a new reason starts another; every pass carries
+  both sections, empty where nothing is held. Where the copy registered a question, the pass completes in a later
+  second than the registration, at most a second on, as the scanner's pass runs on after it registers: the gateway
+  holds a permission dialog's card until a pass has completed after its row was made (§4.3 rows 6 to 8).
+  `{"question_ids": [<id or null>, ...], "at"}`, `at` the pass's `completed_at`. A kind of no section, `sessions`
+  that are no such map, or a STATE that is not a JSON object, ends it, exit 1, no stdout and STATE as it was.
 - `dev-tick`: the discussion worker's stand-in, the copy's `direct_threads.tick()` once; `{}`."""
 import argparse
 import json
@@ -72,12 +80,18 @@ from datetime import datetime
 from pathlib import Path
 
 REASON_CHARS = 300  # of a transcript read's held reason
-SCAN_KINDS = ("question", "stall", "steward", "error")  # the page kinds that `dev-scan` takes (C1.2)
+SCAN_KINDS = ("question", "stall", "steward", "held", "error")  # the page kinds that `dev-scan` takes (C1.2)
+HOLD_KEY = "Continue"  # the key that a `held` entry's hold withholds
+HOLD_TAIL = "; answer or recover it in the session."  # what the scanner adds to a hold's reason for its detail (C8.10)
 LIVE_CONDUCTOR = (".local", "share", "agent-deck", "conductor")  # under Path.home()
 REFUSED_LIVE = 3  # the exit of a development subcommand given the live conductor's data
 # The exit of `discussion-submit` from a copy without R2, whose `direct_threads` has no `submit_main`: the discussion
 # executor's `executors.discussion.COPY_LACKS_R2`, apart from a crash's 1 and argparse's 2.
 COPY_LACKS_R2 = 4
+# How long before now `dev-bind` leaves its discussion's `created`, in seconds. The director's line holds a reply from
+# the agent inbox as not sent while the opening it follows has stood under 20 s (its INBOX_SHOWN_AFTER, at 10abc17),
+# and the copy's `save` makes a discussion now: a discussion that the fleet has just bound takes a reply at once.
+BOUND_AGO_S = 60
 
 
 def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads, command_judge=None) -> None:
@@ -193,8 +207,9 @@ def run_dev_bind(monitor_sessions, discord_qna, direct_threads) -> None:
     event = json.load(sys.stdin)
     # save()'s source_key, the session output's content_version for the scanner, is a value it keeps nowhere
     key = direct_threads.save(event["where"], event["identity"], event["context"], None, request_key=event["request"])
-    with closing(direct_threads.connect()) as db, db:
-        marked = db.execute("UPDATE discussions SET state = 'active' WHERE id = ?", (key,)).rowcount
+    with closing(direct_threads.connect()) as db, db:  # MIN of two values is SQLite's scalar: the earlier of them
+        marked = db.execute("UPDATE discussions SET state = 'active', created = MIN(created, ?) WHERE id = ?",
+                            (time.time() - BOUND_AGO_S, key)).rowcount
     if marked != 1:  # the save made no discussion of that id: none is named (the coordinator's ruling on Task 39, 40d)
         raise SystemExit("dev-bind: the copy's save left no discussion to mark active")
     print(json.dumps({"discussion_id": key}))
@@ -209,7 +224,8 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
     if not (isinstance(monitored, dict) and all(isinstance(session_id, str) for session_id in monitored.values())):
         raise SystemExit("dev-scan: sessions maps each where to its session's id")
     result = {"timestamp": _scanner_time(), "questions": [], "stalled_sessions": [], "steward_alerts": [],
-              "actions": [], "errors": [], "session_ids": dict(monitored)}
+              "held_keys": [], "recovery_holds": {}, "actions": [], "errors": [], "session_ids": dict(monitored)}
+    held = []  # each `held` entry's where and reason, written once STATE has given the pass before
     question_ids = []
     registered_at = None
     for entry in questions:
@@ -226,6 +242,8 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
             result["stalled_sessions"].append({"where": where})
         elif kind == "steward":
             result["steward_alerts"].append({"where": where, "kind": "steward", "detail": said})
+        elif kind == "held":
+            held.append((where, said))
         else:
             result["errors"].append({"where": where, "error": said})
         question_ids.append(question_id)
@@ -233,6 +251,11 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     if not isinstance(state, dict):
         raise SystemExit("dev-scan: the scanner's state is not a JSON object")
+    for where, reason in held:
+        slot = f"{where}|{HOLD_KEY}"
+        since = _held_since(state.get("last_full_monitor_pass"), slot, reason) or result["timestamp"]
+        result["held_keys"].append({"where": where, "key": HOLD_KEY, "detail": reason + HOLD_TAIL, "since": since})
+        result["recovery_holds"][slot] = {"reason": reason, "since": since}
     if registered_at is not None:  # into the next whole second, since a pass's times are stamped to the second
         while (left := math.floor(registered_at) + 1 - time.time()) > 0:
             time.sleep(left)
@@ -240,6 +263,17 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
     state["last_full_monitor_pass"] = result
     replace_whole(state_path, json.dumps(state, indent=2, sort_keys=True) + "\n")
     print(json.dumps({"question_ids": question_ids, "at": result["completed_at"]}))
+
+
+def _held_since(before: object, slot: str, reason: str) -> str | None:
+    """When the hold of `slot` for `reason` began, as `before`, the pass before this one, carries it in its
+    `recovery_holds`; None where that pass carries no such hold, or none that can be read: another reason is another
+    hold, which starts with the pass that finds it (C8.10)."""
+    holds = before.get("recovery_holds") if isinstance(before, dict) else None
+    hold = holds.get(slot) if isinstance(holds, dict) else None
+    if not isinstance(hold, dict) or hold.get("reason") != reason or not isinstance(hold.get("since"), str):
+        return None
+    return hold["since"]
 
 
 def _scanner_time() -> str:

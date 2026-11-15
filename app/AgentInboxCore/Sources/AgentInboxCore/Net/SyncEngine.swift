@@ -52,11 +52,14 @@ public struct SyncChange: Equatable, Sendable {
     /// carry none. The answer flow drops an answer whose Undo waits for a sync only by a page served long enough after its
     /// request (ruling on Task 25b's I-2, Task 30b; review 1 of Task 30b).
     public var serverTime: WireTime?
+    /// The stream's `fleet` frame (C2.4, CC-52), for the fleet model to judge; `nil` for every other change. Nothing of it is
+    /// stored, and it moves no cursor (C1.6).
+    public var fleet: FleetFrame?
 
     public init(
         items: Set<String> = [], messages: Set<String> = [], holds: [Hold] = [], counts: Bool = false, health: Bool = false,
         roster: Bool = false, alarms: [DeviceAlarm] = [], resynced: Bool = false, revoked: Bool = false,
-        serverTime: WireTime? = nil
+        serverTime: WireTime? = nil, fleet: FleetFrame? = nil
     ) {
         self.items = items
         self.messages = messages
@@ -68,6 +71,7 @@ public struct SyncChange: Equatable, Sendable {
         self.resynced = resynced
         self.revoked = revoked
         self.serverTime = serverTime
+        self.fleet = fleet
     }
 }
 
@@ -361,9 +365,10 @@ public actor SyncEngine {
     }
 
     /// Applies one frame and reports what it changed: a log event as a page of one, `counts` to the store and the badge,
-    /// `health` to the store. A log event that cannot be read is counted as a sync's is, and its `id:` still moves the
-    /// cursor, as an event of a type this build does not list does (CC-15); a `counts` or `health` frame that cannot be read
-    /// changes nothing.
+    /// `health` to the store, and `fleet` to the change alone, which writes nothing to the store and moves no cursor (C1.6,
+    /// CC-52). A log event that cannot be read is counted as a sync's is, and its `id:` still moves the cursor, as an event
+    /// of a type this build does not list does (CC-15); a `counts`, `health` or `fleet` frame that cannot be read changes
+    /// nothing.
     private func applyFrame(_ message: SSEMessage) async throws {
         var change = SyncChange()
         switch try? StreamFrames.decode(message) {
@@ -376,6 +381,8 @@ public actor SyncEngine {
         case .health(let health):
             try store.setMeta(.health, health)
             change.health = true
+        case .fleet(let frame):
+            change.fleet = frame
         case .other:
             try advanceCursor(to: message.id)
         case nil:

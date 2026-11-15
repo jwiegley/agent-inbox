@@ -21,8 +21,11 @@ def test_fake_cli_lists_the_fixture_sessions(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
     assert fake_cli.main(["list", "--json"]) == 0
     titles = sorted(row["title"] for row in json.loads(capsys.readouterr().out))
-    assert titles == ["conductor-dev-steward", "dev-menu", "dev-permission", "dev-prose"]
-    assert fake_cli.main(["remote", "list", "--json"]) == 0 and json.loads(capsys.readouterr().out) == []
+    # amended for Task 12a of the dashboard plan: the listed fixtures beside the panes', twenty rows on hera
+    assert titles == sorted([*(f.title for f in fleet.FLEET), *(s.title for s in fleet.LISTED)]) and len(titles) == 20
+    # amended for Task 12b of the dashboard plan: the fleet's one remote
+    assert fake_cli.main(["remote", "list", "--json"]) == 0 and json.loads(capsys.readouterr().out) == [
+        {"name": "dev-remote"}]
 
 @pytest.mark.parametrize("sub", ["init-stores", "dev-register", "dev-bind"])
 def test_launcher_refuses_dev_commands_on_live_data(tmp_path, sub):
@@ -43,7 +46,7 @@ def test_fleet_comes_up_on_its_own_socket(tmp_path):
     cfg = dev_config(tmp_path)
     try:
         status = fleet.up(cfg)
-        assert status["sessions"] == 4 and (tmp_path / "tmux").exists()
+        assert status["sessions"] == 5 and (tmp_path / "tmux").exists()  # amended for Task 12a: dev-positron's pane
         assert "Enter to select" in fleet.capture(cfg, "dev-menu")
     finally:
         fleet.down(cfg)
@@ -55,6 +58,8 @@ def test_fleet_comes_up_on_its_own_socket(tmp_path):
 # conductor's own.
 import dataclasses, hashlib, sqlite3, stat, sys, textwrap, time
 from contextlib import closing
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from agent_inbox.cli import main
 from agent_inbox.clock import ts
 from agent_inbox.config import DEV_AGENT_DECK
@@ -67,7 +72,7 @@ from agent_inbox.readers.discussions import read_discussions
 from agent_inbox.readers.routerstore import read_row
 from agent_inbox.readers.scanstate import parse_view
 from agent_inbox.readers.stewards import StewardReader, parse_q_line, ready
-from agent_inbox.routercopy import COPY_FILES, COPY_KEY, current
+from agent_inbox.routercopy import COPY_FILES, COPY_KEY, copy_files, current
 from agent_inbox.sanitize import strip_ansi
 from agent_inbox.server import build_context, startup
 from agent_inbox.shape.steward import steward_detail
@@ -75,11 +80,13 @@ from agent_inbox.sources import stewards_dir
 from agent_inbox.store import meta_set, open_ro, open_store, txn
 from tests.helpers import MENU, open_ids, router_row, run, short_tmux_dir
 from tests.test_launcher import DECOY_TMUX, LAUNCHER, code_and_data, launcher, make_copy
+from launcher import BOUND_AGO_S
 
 CONDUCTOR = Path.home() / ".local/share/agent-deck/conductor"
 STUB_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 ROUTER_ID, DISCUSSION_ID = "0123456789ab", "9a8b7c6d5e4f3a2b1c0d9e8f"
-MENU_ID, PROSE_ID, STEWARD_ID, PERMISSION_ID = (fixture.id for fixture in fleet.FLEET)
+# amended for Task 12a of the dashboard plan: dev-positron, the fifth pane
+MENU_ID, PROSE_ID, STEWARD_ID, PERMISSION_ID, POSITRON_ID = (fixture.id for fixture in fleet.FLEET)
 needs_tmux = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux absent")
 # The stand-in's wrapper, devbin/agent-deck, runs the interpreter of the venv beside it, as slice 1's wrapper tests
 # say of bin/agent-inbox: a tree with no .venv skips the tests that run it.
@@ -122,21 +129,24 @@ DEV_STUBS = {
             return "0123456789ab"
         """),
     "direct_threads.py": textwrap.dedent("""\
-        import json, sqlite3
+        import json, sqlite3, time
         from contextlib import closing
         from pathlib import Path
         ROOT = Path(__file__).resolve().parent
         DB = ROOT / "d.sqlite3"
         def connect():
             db = sqlite3.connect(DB)
-            db.executescript("CREATE TABLE IF NOT EXISTS discussions (id TEXT PRIMARY KEY, location TEXT, state TEXT);"
+            db.executescript("CREATE TABLE IF NOT EXISTS discussions (id TEXT PRIMARY KEY, location TEXT, state TEXT,"
+                             " created REAL);"
                              "CREATE TABLE IF NOT EXISTS request_owners (discussion TEXT PRIMARY KEY, request TEXT);")
             return db
         def save(where, identity, body, source_key, *, request_key=None):
             (ROOT.parent / "saved.json").write_text(json.dumps([where, identity, body, source_key, request_key]))
-            with closing(connect()) as db, db:
-                db.execute("INSERT INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new')", (where,))
-                db.execute("INSERT INTO request_owners VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?)", (request_key,))
+            with closing(connect()) as db, db:  # as the copy's: made now, and a discussion saved again keeps its row
+                db.execute("INSERT OR IGNORE INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new', ?)",
+                           (where, time.time()))
+                db.execute("INSERT OR IGNORE INTO request_owners VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?)",
+                           (request_key,))
             return "9a8b7c6d5e4f3a2b1c0d9e8f"
         def identity_for(where, session):
             return {"session": session["id"], "target": session["tmux_session"], "remote": where.split("/")[0]}
@@ -160,6 +170,13 @@ def listed(tmp_path, title):
     """The fixture's row as fleet.json, which the stand-in answers from, lists it."""
     rows = json.loads((tmp_path / "fleet/fleet.json").read_text())["sessions"]
     return next(row for row in rows if row["title"] == title)
+
+
+def unarchived(tmp_path):
+    """Each session of hera's that fleet.json lists unarchived, its location with its id: what a pass of the scanner's
+    stand-in names in `session_ids` (Task 12a of the dashboard plan)."""
+    rows = json.loads((tmp_path / "fleet/fleet.json").read_text())["sessions"]
+    return {f"local/{row['title']}": row["id"] for row in rows if not row.get("archived")}
 
 
 def approve_stub_copy(cfg, stubs):
@@ -233,15 +250,44 @@ def test_dev_bind_saves_through_the_copy_and_leaves_the_discussion_active(tmp_pa
     assert json.loads((tmp_path / "copy/saved.json").read_text()) == [
         "local/dev-prose", identity, panes.PROSE, None, "t:r"]
     with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
-        assert db.execute("SELECT * FROM discussions").fetchall() == [(DISCUSSION_ID, "local/dev-prose", "active")]
+        assert db.execute("SELECT id, location, state FROM discussions").fetchall() == [
+            (DISCUSSION_ID, "local/dev-prose", "active")]
         assert db.execute("SELECT * FROM request_owners").fetchall() == [(DISCUSSION_ID, "t:r")]
+
+
+def test_dev_bind_opens_its_discussion_a_minute_before_now_and_moves_an_older_one_nowhere(tmp_path):
+    # The whole-branch review's G-20s: the director's line at 10abc17 puts a reply from the inbox to an opening only
+    # once that has stood 20 s (its INBOX_SHOWN_AFTER), by the discussion's `created`, and holds one made sooner as
+    # not sent. The copy's `save` makes the discussion now, so `dev-bind` puts its `created` BOUND_AGO_S back.
+    assert BOUND_AGO_S >= 60
+    code, data = code_and_data(tmp_path, DEV_STUBS)
+    bind = {"where": "local/dev-prose", "identity": {"session": PROSE_ID}, "context": panes.PROSE, "request": "t:r"}
+
+    def created():
+        with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
+            return db.execute("SELECT created FROM discussions").fetchall()
+
+    before = time.time()
+    assert launcher(code, data, "dev-bind", bind).returncode == 0
+    ((first,),) = created()
+    assert before - BOUND_AGO_S <= first <= time.time() - BOUND_AGO_S
+    # bound again, the copy's save names the same discussion: it stays where it stood, a minute back and no further
+    assert json.loads(launcher(code, data, "dev-bind", bind).stdout) == {"discussion_id": DISCUSSION_ID}
+    assert created() == [(first,)]
+    # and one that is older than that already is moved neither on nor back
+    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db, db:
+        db.execute("UPDATE discussions SET created = ?, state = 'new'", (before - 3600,))
+    assert launcher(code, data, "dev-bind", bind).returncode == 0
+    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
+        assert db.execute("SELECT created, state FROM discussions").fetchall() == [(before - 3600, "active")]
 
 
 def test_dev_bind_that_finds_no_discussion_to_mark_active_exits_1_and_names_none(tmp_path):
     # The coordinator's ruling on Task 39 (in 40d): its UPDATE's row count is checked, as a save that made no row
     # would otherwise print a discussion that is not there.
     saves_nothing = DEV_STUBS["direct_threads.py"].replace(
-        "        db.execute(\"INSERT INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new')\", (where,))\n", "")
+        "        db.execute(\"INSERT OR IGNORE INTO discussions VALUES ('9a8b7c6d5e4f3a2b1c0d9e8f', ?, 'new', ?)\",\n"
+        "                   (where, time.time()))\n", "")
     assert saves_nothing != DEV_STUBS["direct_threads.py"]
     code, data = code_and_data(tmp_path, {**DEV_STUBS, "direct_threads.py": saves_nothing})
     out = launcher(code, data, "dev-bind", {"where": "local/dev-prose", "identity": {"session": PROSE_ID},
@@ -361,8 +407,10 @@ def test_fake_cli_shows_a_session_and_its_last_response_as_agent_deck_takes_the_
         0, {"success": True, "unchanged": True, "content_version": version})
     assert answered(capsys, "session", "output", "--json", "--if-version", "0" * 16, STEWARD_ID)[1] == output
     code, status = answered(capsys, "conductor", "status", "--json")
-    assert [(c["name"], c["session_id"], c["running"]) for c in status["conductors"]] == [
-        ("dev-steward", STEWARD_ID, True)]
+    # amended for Task 12a of the dashboard plan: the director's, the two stewards' and dev-ops's
+    assert [c["name"] for c in status["conductors"]] == ["director", "dev-steward", "dev-quiet-steward", "dev-ops"]
+    assert [(c["name"], c["session_id"], c["running"]) for c in status["conductors"]][1] == (
+        "dev-steward", STEWARD_ID, True)
 
 
 @pytest.mark.parametrize("argv", [
@@ -430,7 +478,8 @@ def test_the_wrapper_imports_nothing_from_its_callers_working_directory(tmp_path
     out = subprocess.run([cfg.agent_deck, "list", "--json"], cwd=caller, capture_output=True, text=True, env=env,
                          timeout=30)
     assert out.returncode == 0 and [row["title"] for row in json.loads(out.stdout)] == [
-        "dev-menu", "dev-prose", "conductor-dev-steward", "dev-permission"]
+        "dev-menu", "dev-prose", "conductor-dev-steward", "dev-permission", "dev-positron",
+        *(listed.title for listed in fleet.LISTED)]  # amended for Task 12a: the fifth pane, then the listed fixtures
 
 
 def test_the_wrapper_runs_nothing_without_tmux_tmpdir(tmp_path):
@@ -446,25 +495,30 @@ def test_the_steward_s_files_are_read_by_the_gateway_s_readers_and_its_last_resp
     cfg = dev(tmp_path); fleet.write_fleet(cfg)
     steward = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
     assert steward.dir == tmp_path / "fleet/conductor/dev-steward"
-    assert ready(steward.state) and steward.state.text_version == 1 and steward.channel == "dev-fleet"
-    assert steward.status is not None and steward.decisions == ()
+    # amended for phase 2D, Task 4: the fixture steward has read S1, the text's version 2 (C8.11)
+    assert ready(steward.state) and steward.state.text_version == 2 and steward.channel == "dev-fleet"
+    # amended for Task 12a of the dashboard plan: two seeded decisions, and an output is its content and its time
+    assert steward.status is not None and [d.n for d in steward.decisions] == [1, 2]
     (row,) = steward.ledger.questions
     assert (row.q, row.rung, row.default_by, row.protected) == ("dev-1", "john", "-", "no")
-    response = json.loads((tmp_path / "fleet/fleet.json").read_text())["outputs"][STEWARD_ID]
+    response = json.loads((tmp_path / "fleet/fleet.json").read_text())["outputs"][STEWARD_ID]["content"]
     line = parse_q_line(response.split("\n")[-1])
     assert (line.q_id, line.options) == ("dev-1", (("A", "pin 24.11"), ("B", "follow unstable")))
     assert steward_detail(response, "dev-1") == panes.STEWARD.split("\n")[0]  # what stands above the line
 
 
-def test_the_fleet_s_rows_are_hera_s_sessions_to_the_catalog_and_none_is_positron_s(tmp_path):
+# amended for Task 12a of the dashboard plan, and renamed for what it now says: five panes, one of them Positron's, and
+# the listed fixtures after them, which have no transcript
+def test_the_fleet_s_first_rows_are_its_panes_with_their_transcripts_and_dev_positron_alone_is_positron_s(tmp_path):
     cfg = dev(tmp_path); fleet.write_fleet(cfg)
     rows = json.loads((tmp_path / "fleet/fleet.json").read_text())["sessions"]
     sessions = [parse_session(row, "hera", None) for row in rows]
-    assert [session.title for session in sessions] == ["dev-menu", "dev-prose", "conductor-dev-steward",
-                                                       "dev-permission"]
-    assert not any(is_positron(session, "hera", ()) for session in sessions)
-    assert [session.conductor_name for session in sessions] == [None, None, "dev-steward", None]
-    assert all(Path(session.transcript_path).is_file() for session in sessions)
+    assert [session.title for session in sessions[:5]] == ["dev-menu", "dev-prose", "conductor-dev-steward",
+                                                           "dev-permission", "dev-positron"]
+    assert [session.title for session in sessions if is_positron(session, "hera", ())] == ["dev-positron"]
+    assert [session.conductor_name for session in sessions[:5]] == [None, None, "dev-steward", None, None]
+    assert all(Path(session.transcript_path).is_file() for session in sessions[:5])
+    assert len(sessions) == 20 and not any(session.transcript_path for session in sessions[5:])
 
 
 def test_the_menu_pane_is_the_director_s_fixture_and_its_transcript_asks_its_question_with_its_real_options(tmp_path):
@@ -484,6 +538,7 @@ def test_the_menu_pane_is_the_director_s_fixture_and_its_transcript_asks_its_que
 
 @pytest.mark.parametrize("call", [fleet.write_fleet, fleet.up, fleet.down, fleet.register, fleet.status,
                                   fleet.questions, fleet.scan, fleet.tick, fleet.run,
+                                  fleet.stalls, lambda cfg: fleet.seed_state(cfg, 1794090000.0),  # Task 12a's two
                                   lambda cfg: fleet.capture(cfg, "dev-menu"),
                                   lambda cfg: fleet.session_id(cfg, "dev-menu"),
                                   lambda cfg: fleet.bind_discussion(cfg, "dev-prose"),
@@ -522,16 +577,19 @@ def test_the_fleet_comes_up_on_its_own_server_draws_its_panes_and_down_kills_tha
     short_tmux_dir(cfg)
     socket = Path(os.path.realpath(tmp_path / "tmux")) / f"tmux-{os.getuid()}" / "default"
     try:
-        assert fleet.up(cfg) == {"sessions": 4, "titles": ["dev-menu", "dev-prose", "conductor-dev-steward",
-                                                           "dev-permission"],
+        # amended for Task 12a of the dashboard plan: dev-positron's pane, the fifth, and the seeded state
+        assert fleet.up(cfg) == {"sessions": 5, "titles": ["dev-menu", "dev-prose", "conductor-dev-steward",
+                                                           "dev-permission", "dev-positron"],
                                  "tmux_tmpdir": str(tmp_path / "tmux")}
         assert stat.S_ISSOCK(socket.stat().st_mode) and not Path(DECOY_TMUX.split(",")[0]).exists()
         assert all(line.rstrip() in fleet.capture(cfg, "dev-menu") for line in MENU.splitlines())
         assert panes.STEWARD_LINE in fleet.capture(cfg, "conductor-dev-steward")
         assert all(line.rstrip() in fleet.capture(cfg, "dev-permission") for line in panes.PERMISSION.splitlines())
-        assert fleet.up(cfg)["sessions"] == 4  # what runs stays
+        assert panes.POSITRON.split("\n")[-1] in fleet.capture(cfg, "dev-positron")
+        assert fleet.up(cfg)["sessions"] == 5  # what runs stays
         director = data_dir(cfg)
-        assert json.loads((director / "state.json").read_text()) == {}
+        assert set(json.loads((director / "state.json").read_text())) == {"session_limit_continue_jobs",
+                                                                          "progress_watch"}  # seeded, and no pass
         assert sorted(path.name for path in director.iterdir()) == [
             "direct-threads.sqlite3", "discord-qna.sqlite3", "state.json"]  # the stub copy's connect() made them
         assert all(stat.S_IMODE(path.stat().st_mode) == 0o700 for path in (
@@ -563,8 +621,10 @@ def test_the_menu_pane_moves_on_the_arrows_and_answers_on_enter_and_the_composer
                    Path(listed(tmp_path, "dev-menu")["transcript_path"]).read_text().splitlines()]
         assert '"Which policy should be used for this evaluation?"="Permissive"' in (
             records[-2]["message"]["content"][0]["content"])
-        assert talkback.read_live(tmp_path, MENU_ID) == {"substate": "idle-at-empty-prompt",
-                                                         "response": "Using Permissive for the evaluation."}
+        # amended for Task 12b of the dashboard plan: a response is stamped with its time
+        live = talkback.read_live(tmp_path, MENU_ID)
+        assert parse_ts(live.pop("response_at")) > 0 and live == {
+            "substate": "idle-at-empty-prompt", "response": "Using Permissive for the evaluation."}
         out = subprocess.run([cfg.agent_deck, "session", "send", "--json", "--no-tag", "--message-file", "-", "--",
                               STEWARD_ID], input="dev-1 A", capture_output=True, text=True,
                              env={**env, "TMUX": DECOY_TMUX}, timeout=30)
@@ -595,16 +655,21 @@ def test_register_and_bind_go_through_the_copy_and_the_pass_pages_the_menu_as_th
             ("local/dev-permission", listed(tmp_path, "dev-permission"), panes.PERMISSION_QUESTION)]
         assert "Enter to select" in offered[0][2]  # the pane as it stood
         view = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz)
+        # amended for Task 12a of the dashboard plan: the stall of dev-stalled is a page of the pass, offered to no
+        # `register` (above), and the pass names every unarchived session of hera's, the listed ones too
         assert [(page.where, page.kind, page.detail, page.question_id, page.session_id)
                 for page in view.pass_result.pages] == [
             ("local/dev-menu", "question", panes.MENU_QUESTION, ROUTER_ID, MENU_ID),
             ("local/dev-prose", "question", panes.PROSE.split("\n")[-1], None, PROSE_ID),
-            ("local/dev-permission", "question", panes.PERMISSION_QUESTION, None, PERMISSION_ID)]
+            ("local/dev-permission", "question", panes.PERMISSION_QUESTION, None, PERMISSION_ID),
+            ("local/dev-stalled", "stall", "No meaningful pane progress for the policy threshold.", None,
+             "de0e001b-1794100000")]
         # the pass names every fixture session, asking or not, the steward among them, as the scanner's names every
         # session it monitors (C8.7's dev-scan)
-        assert view.pass_result.session_ids == {"local/dev-menu": MENU_ID, "local/dev-prose": PROSE_ID,
-                                                "local/conductor-dev-steward": STEWARD_ID,
-                                                "local/dev-permission": PERMISSION_ID}
+        assert view.pass_result.session_ids == unarchived(tmp_path) and len(unarchived(tmp_path)) == 19
+        assert "local/dev-archived" not in unarchived(tmp_path) and unarchived(tmp_path).items() >= {
+            "local/dev-menu": MENU_ID, "local/conductor-dev-steward": STEWARD_ID, "local/dev-idle":
+            "de0e0010-1794100000"}.items()
         assert time.time() - view.pass_result.completed_at < 60  # in the gateway's zone, as the scanner writes it
         # bind: the identity the copy made from the row that agent-deck, the stand-in, listed to it
         assert fleet.bind_discussion(cfg, "dev-prose") == DISCUSSION_ID
@@ -630,7 +695,7 @@ def test_up_on_a_fleet_that_is_up_keeps_the_registered_page_and_restamps_nothing
         kept = {path: path.read_bytes() for path in sorted((tmp_path / "fleet").rglob("*"))
                 if path.is_file() and path.suffix != ".sqlite3"}
         time.sleep(1.1)  # a second on, so that a stamp written again would differ
-        assert fleet.up(cfg)["sessions"] == 4
+        assert fleet.up(cfg)["sessions"] == 5  # amended for Task 12a: dev-positron's pane
         assert {path: path.read_bytes() for path in kept} == kept
         page = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result.pages[0]
         assert (page.where, page.question_id) == ("local/dev-menu", ROUTER_ID)
@@ -753,6 +818,7 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
         (found,), _ = read_discussions(data_dir(cfg) / "direct-threads.sqlite3")
         assert (found.id, found.state, found.context, found.identity["session"]) == (
             discussion, "active", panes.PROSE, PROSE_ID)
+        assert found.created <= time.time() - BOUND_AGO_S  # opened a minute back, in the copy's own store (G-20s)
         ctx = build_context(cfg)
         try:
             async def go():
@@ -763,9 +829,13 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
             run(go())
             # amended for Task 13 of the dialog plan: register is one scan, which pages the permission dialog too,
             # under a router row of its own where the copy registers one (R8's parse), else as a page
-            (permission,) = set(open_ids(ctx)) - {f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}"}
+            # amended for Task 12a of the dashboard plan: the stall of dev-stalled is a page of its own, taken out
+            # with the three known ids
+            (stall,) = [i for i in open_ids(ctx) if i.startswith("page:") and json.loads(ctx.db.execute(
+                "SELECT data FROM items WHERE id = ?", (i,)).fetchone()[0])["native"]["location"] == "local/dev-stalled"]
+            (permission,) = set(open_ids(ctx)) - {f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}", stall}
             assert sorted(open_ids(ctx)) == sorted([f"qna:{row_id}", "stq:dev-steward:dev-1", f"chat:{PROSE_ID}",
-                                                    permission])
+                                                    permission, stall])
             found = ctx.db.execute("SELECT data FROM items WHERE id = ?", (permission,)).fetchone()[0]
             assert json.loads(found)["native"]["location"] == "local/dev-permission"
             # the card joined through the copy's own transcript read, whose validate compares the runtime that the
@@ -782,8 +852,13 @@ def test_the_engine_reads_the_fleet_the_conductor_s_own_copy_made(tmp_path):
             ctx.db.close()
     finally:
         fleet.down(cfg)
-    (copy,) = cfg.router_copy_dir.iterdir()  # the copy keeps its six files, and no bytecode beside them
-    assert sorted(path.name for path in (copy / "director").iterdir()) == sorted(COPY_FILES)
+    (copy,) = cfg.router_copy_dir.iterdir()  # the copy keeps its own files, and no bytecode beside them
+    # amended in Task 13 of the dashboard plan, for the conductor's HEAD as it stands since 86965ae (A15), which holds
+    # the two optional files: the copy's files are the six and each optional one its commit holds (`copy_files`);
+    # heartbeat_wake.py with them since 041c845, whose direct_threads imports it
+    with closing(open_store(cfg.store_path, cfg.env)) as db:
+        held = copy_files(current(db, cfg))
+    assert set(COPY_FILES) <= set(held) and sorted(path.name for path in (copy / "director").iterdir()) == sorted(held)
 
 
 # Task 11: the stand-in talks back. A send appends John's prompt and a scripted reply to the session's transcript, which
@@ -964,7 +1039,8 @@ def test_the_permission_dialog_s_no_row_is_drawn_in_an_input_row_s_three_forms_a
     assert "\n❯ 3. Rename the columns only.\n" in panes.drawn(panes.MENU, 3, "Rename the columns only.")
     assert "\n  3. Rename\n" in panes.drawn(panes.MENU, 1, "Rename")  # the draft stays while the selection moves
     assert [fixture.drawn for fixture in fleet.FLEET] == [
-        "Enter to select", panes.PROSE.split("\n")[-1], panes.STEWARD_LINE, "Do you want to proceed?"]
+        "Enter to select", panes.PROSE.split("\n")[-1], panes.STEWARD_LINE, "Do you want to proceed?",
+        panes.POSITRON.split("\n")[-1]]  # amended for Task 12a of the dashboard plan: dev-positron
 
 
 def test_the_keys_a_pane_reads_are_the_arrows_escape_and_each_character():
@@ -1262,30 +1338,31 @@ def test_up_on_a_fleet_whose_menu_was_answered_returns_at_once_and_starts_a_lack
     cfg = fleet_up
     answer_menu(cfg)  # its pane is a composer now, and draws no menu
     # `up` returns: a wait for a menu that will not be drawn again raises once DRAWN_WITHIN_S has passed
-    assert fleet.up(cfg)["sessions"] == 4
+    assert fleet.up(cfg)["sessions"] == 5  # amended for Task 12a of the dashboard plan: five panes, here and below
     records = transcript_records(cfg, "dev-menu")
     # a pane that is gone, started over an answered call and a live state that says idle: a composer below the
     # session's last response, which asks nothing and takes no Enter for an answer
     kill_session(cfg, "dev-menu")
-    assert fleet.status(cfg)["titles"] == ["dev-prose", "conductor-dev-steward", "dev-permission"]
-    assert fleet.up(cfg)["sessions"] == 4
+    assert fleet.status(cfg)["titles"] == ["dev-prose", "conductor-dev-steward", "dev-permission", "dev-positron"]
+    assert fleet.up(cfg)["sessions"] == 5
     pane = fleet.capture(cfg, "dev-menu")
     assert "⏺ Using Strict (Recommended) for the evaluation." in pane and "Enter to select" not in pane
-    assert [entry["where"] for entry in fleet.questions(cfg)] == ["local/dev-prose", "local/dev-permission"]
+    assert [entry["where"] for entry in fleet.questions(cfg)] == ["local/dev-prose", "local/dev-permission",
+                                                                  "local/dev-stalled"]  # and the stall, last
     keys(cfg, "dev-menu", "Enter")
     time.sleep(0.3)
-    assert transcript_records(cfg, "dev-menu") == records and fleet.status(cfg)["sessions"] == 4
+    assert transcript_records(cfg, "dev-menu") == records and fleet.status(cfg)["sessions"] == 5
     # one whose call is still open draws its dialog again, over the same call
     (asked,) = pending_tool_use_ids(cfg, "dev-permission")
     kill_session(cfg, "dev-permission")
-    assert fleet.up(cfg)["sessions"] == 4 and panes.PERMISSION_QUESTION in fleet.capture(cfg, "dev-permission")
+    assert fleet.up(cfg)["sessions"] == 5 and panes.PERMISSION_QUESTION in fleet.capture(cfg, "dev-permission")
     assert pending_tool_use_ids(cfg, "dev-permission") == [asked]
     # and a session that has been written to, below what it last said
     out = run_fake_cli(cfg, ["session", "send", "--json", "--no-tag", "--message-file", "-", "--", PROSE_ID],
                        stdin="Append speed most.")
     assert out.returncode == 0
     kill_session(cfg, "dev-prose")
-    assert fleet.up(cfg)["sessions"] == 4
+    assert fleet.up(cfg)["sessions"] == 5
     assert "⏺ Append speed it is" in fleet.capture(cfg, "dev-prose")
 
 
@@ -1298,7 +1375,7 @@ def test_up_starts_a_lacking_dialog_pane_in_the_form_its_open_call_was_opened_in
     fleet.rearm_menu(cfg, "dev-permission", form="esc")
     (asked,) = pending_tool_use_ids(cfg, "dev-permission")
     kill_session(cfg, "dev-permission")
-    assert fleet.up(cfg)["sessions"] == 4
+    assert fleet.up(cfg)["sessions"] == 5  # amended for Task 12a of the dashboard plan: five panes, here and below
     pane = fleet.capture(cfg, "dev-permission")
     assert all(line.rstrip() in pane for line in panes.PERMISSION_ESC.splitlines())
     assert pending_tool_use_ids(cfg, "dev-permission") == [asked]
@@ -1307,7 +1384,7 @@ def test_up_starts_a_lacking_dialog_pane_in_the_form_its_open_call_was_opened_in
     until_idle(cfg, "dev-permission")
     fleet.rearm_menu(cfg, "dev-permission")
     kill_session(cfg, "dev-permission")
-    assert fleet.up(cfg)["sessions"] == 4
+    assert fleet.up(cfg)["sessions"] == 5
     pane = fleet.capture(cfg, "dev-permission")
     assert all(line.rstrip() in pane for line in PERMISSION_DRAWN.splitlines())
     # a form that the fixture has none of, as a live state written by hand might name, is the fixture's own
@@ -1330,13 +1407,25 @@ def test_up_refuses_a_fleet_that_runs_over_files_this_build_did_not_write(tmp_pa
         path.write_text(json.dumps(earlier))  # as a fleet from before dev-permission lists its sessions
         with pytest.raises(fleet.FleetError, match="earlier build.*dev-fleet down, then dev-fleet up"):
             fleet.up(cfg)
-        assert json.loads(path.read_text()) == earlier and fleet.status(cfg)["sessions"] == 4  # nothing touched
+        assert json.loads(path.read_text()) == earlier and fleet.status(cfg)["sessions"] == 5  # nothing touched
+        # Task 12a of the dashboard plan: or one from before the fleet had a remote, whose fleet.json holds no `remotes`
+        before_remotes = {key: value for key, value in json.loads(written).items() if key != "remotes"}
+        path.write_text(json.dumps(before_remotes))
+        with pytest.raises(fleet.FleetError, match="earlier build.*dev-fleet down, then dev-fleet up"):
+            fleet.up(cfg)
+        assert json.loads(path.read_text()) == before_remotes
+        # M8 of the dashboard's whole-branch review: or one from before the fleet had its topics, with no `mail`
+        before_mail = {key: value for key, value in json.loads(written).items() if key != "mail"}
+        path.write_text(json.dumps(before_mail))
+        with pytest.raises(fleet.FleetError, match="earlier build.*dev-fleet down, then dev-fleet up"):
+            fleet.up(cfg)
+        assert json.loads(path.read_text()) == before_mail
         path.write_text(written)
         shutil.rmtree(tmp_path / "fleet/live")  # or one from before the sessions talked back
         with pytest.raises(fleet.FleetError, match="earlier build"):
             fleet.up(cfg)
         fleet.down(cfg)
-        assert fleet.up(cfg)["sessions"] == 4 and (tmp_path / "fleet/live").is_dir()  # down, then up: written again
+        assert fleet.up(cfg)["sessions"] == 5 and (tmp_path / "fleet/live").is_dir()  # down, then up: written again
     finally:
         fleet.down(cfg)
 
@@ -1351,8 +1440,11 @@ def test_a_scan_is_refused_while_any_session_of_the_fleet_is_down(tmp_path):
         with pytest.raises(fleet.FleetError, match="the fixture fleet is not up: run dev-fleet up first"):
             fleet.scan(cfg)
         assert not (cfg.router_copy_dir / STUB_COMMIT / "registered.jsonl").exists()  # nothing offered to the copy
-        assert json.loads((data_dir(cfg) / "state.json").read_text()) == {}
-        assert fleet.up(cfg)["sessions"] == 4 and fleet.scan(cfg) == [ROUTER_ID, None, None]  # the recovery it names
+        # amended for Task 12a of the dashboard plan: the seeded state and no pass, five panes, and the stall's None
+        assert set(json.loads((data_dir(cfg) / "state.json").read_text())) == {"session_limit_continue_jobs",
+                                                                               "progress_watch"}
+        assert fleet.up(cfg)["sessions"] == 5
+        assert fleet.scan(cfg) == [ROUTER_ID, None, None, None]  # the recovery it names
     finally:
         fleet.down(cfg)
 
@@ -1364,16 +1456,24 @@ def test_a_pass_in_which_nothing_asks_still_names_every_session_for_the_health_a
     # by which a prose question asked again in the same words is known for a new one.
     cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
     short_tmux_dir(cfg)
-    wheres = ["local/dev-menu", "local/dev-prose", "local/conductor-dev-steward", "local/dev-permission"]
     try:
         fleet.up(cfg)
+        # amended for Task 12a of the dashboard plan: the pass names the nineteen unarchived sessions of hera's, and
+        # with the three askers answered the stall alone is asked, a page that is no question
+        wheres = unarchived(tmp_path)
+        assert len(wheres) == 19 and list(wheres)[:5] == [
+            "local/dev-menu", "local/dev-prose", "local/conductor-dev-steward", "local/dev-permission",
+            "local/dev-positron"]
         for session_id in (MENU_ID, PERMISSION_ID):
             talkback.write_live(tmp_path, session_id, substate="idle-at-empty-prompt")
         talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 0))
-        assert fleet.questions(cfg) == [] and fleet.scan(cfg) == []
+        assert fleet.questions(cfg) == [{"where": "local/dev-stalled", "session": listed(tmp_path, "dev-stalled"),
+                                         "text": "", "question": "", "kind": "stall"}]
+        assert fleet.scan(cfg) == [None]
         result = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result
-        assert result.pages == () and result.session_ids == dict(zip(wheres, (MENU_ID, PROSE_ID, STEWARD_ID,
-                                                                              PERMISSION_ID)))
+        assert [(page.where, page.kind, page.question_id, page.session_id) for page in result.pages] == [
+            ("local/dev-stalled", "stall", None, "de0e001b-1794100000")]
+        assert result.session_ids == wheres
         scanner = _scanner(StateView(0, result, {}, {}), time.time())
         assert (scanner["hosts_ok"], scanner["hosts_failed"], scanner["last_pass_ok"]) == (["hera"], [], True)
         assert _noted_clean({}, result) == dict.fromkeys(wheres, result.started_at)
@@ -1465,17 +1565,20 @@ def test_questions_are_the_menus_open_and_the_prose_response_that_asks(tmp_path)
         assert [(entry["where"], entry["session"], entry["question"], entry["kind"]) for entry in asked] == [
             ("local/dev-menu", listed(tmp_path, "dev-menu"), panes.MENU_QUESTION, "question"),
             ("local/dev-prose", listed(tmp_path, "dev-prose"), panes.PROSE.split("\n")[-1], "question"),
-            ("local/dev-permission", listed(tmp_path, "dev-permission"), panes.PERMISSION_QUESTION, "question")]
+            ("local/dev-permission", listed(tmp_path, "dev-permission"), panes.PERMISSION_QUESTION, "question"),
+            # amended for Task 12a of the dashboard plan: the stall of dev-stalled ends every list of them
+            ("local/dev-stalled", listed(tmp_path, "dev-stalled"), "", "stall")]
         assert "Enter to select" in asked[0]["text"] and panes.PERMISSION_QUESTION in asked[2]["text"]
         # a menu answered asks nothing, and a prose session asks only while its live response ends with a question
         talkback.write_live(tmp_path, MENU_ID, substate="idle-at-empty-prompt")
         talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 0))
-        assert [entry["where"] for entry in fleet.questions(cfg)] == ["local/dev-permission"]
+        assert [entry["where"] for entry in fleet.questions(cfg)] == ["local/dev-permission", "local/dev-stalled"]
         talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 1))
         talkback.write_live(tmp_path, PERMISSION_ID, substate="idle-at-empty-prompt")
         assert [(entry["where"], entry["question"]) for entry in fleet.questions(cfg)] == [
             ("local/dev-prose", "The flush on stop is in. Should the buffer also flush every five seconds, or only on "
-                                "stop?")]
+                                "stop?"),
+            ("local/dev-stalled", "")]
     finally:
         fleet.down(cfg)
 
@@ -1491,8 +1594,9 @@ def test_the_dev_fleet_commands_scan_tick_bind_and_reset_through_the_copy(tmp_pa
         assert main([*argv, "scan"]) == 1 and "dev-fleet up" in capsys.readouterr().err  # the fleet is not up
         fleet.up(cfg)
         capsys.readouterr()
-        assert fleet.scan(cfg) == [ROUTER_ID, None, None]
-        assert main([*argv, "scan"]) == 0 and json.loads(capsys.readouterr().out) == [ROUTER_ID, None, None]
+        # amended for Task 12a of the dashboard plan: the stall's None, last; five panes; and the seeded state
+        assert fleet.scan(cfg) == [ROUTER_ID, None, None, None]
+        assert main([*argv, "scan"]) == 0 and json.loads(capsys.readouterr().out) == [ROUTER_ID, None, None, None]
         assert main([*argv, "worker"]) == 0 and capsys.readouterr().out == ""
         fleet.tick(cfg)
         assert (copy / "ticks").read_text() == "tick\n" * 2
@@ -1503,8 +1607,9 @@ def test_the_dev_fleet_commands_scan_tick_bind_and_reset_through_the_copy(tmp_pa
         stamp = (tmp_path / "fleet/fleet.json").read_bytes()
         time.sleep(1.1)  # a second on, so that the fleet written again is told from the one it replaced
         assert main([*argv, "reset"]) == 0
-        assert json.loads(capsys.readouterr().out)["sessions"] == 4
-        assert json.loads((data_dir(cfg) / "state.json").read_text()) == {}
+        assert json.loads(capsys.readouterr().out)["sessions"] == 5
+        assert set(json.loads((data_dir(cfg) / "state.json").read_text())) == {"session_limit_continue_jobs",
+                                                                               "progress_watch"}  # and no pass
         assert (tmp_path / "fleet/fleet.json").read_bytes() != stamp and talkback.read_live(tmp_path, MENU_ID) == {}
         with closing(sqlite3.connect(data_dir(cfg) / "direct-threads.sqlite3")) as db:
             assert db.execute("SELECT COUNT(*) FROM discussions").fetchone() == (0,)
@@ -1561,3 +1666,1372 @@ def test_the_discord_tripwire_trips_on_a_published_question_a_queued_post_and_a_
     else:
         with pytest.raises(AssertionError, match=says):
             nothing_posted(cfg)
+
+
+# Task 12a of the dashboard plan: the fleet's sessions and files reach every status word (C4.6): a fifth pane,
+# dev-positron; the fixtures that are listed and run no pane; a remote, dev-remote, with two; two stewards, one live
+# and one quiet and paused; the stall of dev-stalled; and the limit job and the progress entry seeded into state.json.
+# None of these needs tmux.
+
+from agent_inbox.devfleet import fixture_steward
+from agent_inbox.devfleet.fixture_steward import respond
+from agent_inbox.engine import Engine
+from agent_inbox.readers.catalog import Background, parse_time
+from agent_inbox.readers.questionrecords import failure
+from agent_inbox.store import get_item
+from tests.fakes import FakeSources
+from agent_inbox.readers.stewards import Member, read_digest, stale
+from agent_inbox.shape.fleet import Around, doing_line, word_of
+from tests.helpers import dev_state
+
+WORDS = {  # title: (status, reason code, doing), by its row alone
+    "dev-menu": ("needs_you", "menu_open", None), "dev-permission": ("needs_you", "menu_open", None),
+    "dev-prose": ("idle", "at_prompt", None), "conductor-dev-steward": ("idle", "at_prompt", None),
+    "dev-positron": ("idle", "at_prompt", None), "dev-idle": ("idle", "at_prompt", None),
+    "dev-running": ("working", "turn_running", None),
+    "dev-workflow": ("working", "background_workflow", "workflow: ledger-check · 3/5 · 6m12s"),
+    "dev-doorbell": ("idle", "at_prompt_shell", "background shell"),
+    "dev-limited": ("limited", "usage_limit", None), "dev-auth": ("error", "auth_failed", None),
+    "dev-exited": ("error", "process_exited", None), "dev-stopped": ("stopped", "stopped", None),
+    "dev-queued": ("stopped", "queued", None), "dev-hooklag": ("working", "turn_running", None),
+    "dev-stalled": ("working", "turn_running", None),                 # Stale once its page is an item (Task 14)
+    "conductor-dev-director": ("idle", "at_prompt", None), "conductor-dev-ops": ("idle", "at_prompt", None),
+    "conductor-dev-quiet-steward": ("idle", "at_prompt", None),       # Paused by its files (below)
+    "dev-remote-workflow": ("working", "background_workflow", "workflow ledger-check 3/5 · 6m12s"),
+    "dev-remote-shell": ("idle", "at_prompt_shell", "background shell")}
+
+
+def fleet_doc(cfg):
+    return json.loads((cfg.state_dir / "fleet" / "fleet.json").read_text())
+
+
+def test_every_fixture_is_written_as_a_row_the_catalog_parses_and_reads_its_word(tmp_path):
+    cfg = dev_state(tmp_path); doc = fleet_doc(cfg); (remote,) = doc["remotes"]
+    hera = [parse_session(row, "hera", None) for row in doc["sessions"]]
+    there = [parse_session(row, "dev-remote", "dev-remote") for row in remote["sessions"]]
+    every = {s.title: s for s in (*hera, *there)}
+    assert (remote["name"], remote["reachable"], doc["conductors_enabled"]) == ("dev-remote", True, True)
+    assert [c["name"] for c in doc["conductors"]] == ["director", "dev-steward", "dev-quiet-steward", "dev-ops"]
+    assert [s.title for s in hera[:5]] == [f.title for f in fleet.FLEET] and len(hera) == 20 and len(there) == 2
+    assert {t: (*word_of(s, Around(), "UTC")[:2], doing_line(s)) for t, s in every.items() if not s.archived} == WORDS
+    assert [t for t, s in every.items() if s.archived] == ["dev-archived"]
+    assert word_of(every["dev-exited"], Around(), "UTC")[2] == "process exited with code 137"
+    assert is_positron(every["dev-positron"], "hera", ()) and every["conductor-dev-director"].tool == "codex"
+    assert all(s.background is None and s.conductor_name is None for s in there)
+    assert every["dev-doorbell"].background == Background("bash", None, None, None, None, None, "transcript")
+    paneless = [*doc["sessions"][5:], *remote["sessions"]]             # a listed session has no pane and no transcript
+    assert not any({"tmux_session", "transcript_path", "claude_session_id"} & set(row) for row in paneless)
+    assert set(doc["outputs"]) == {s.id for s in every.values()}
+    assert all(set(out) == {"content", "timestamp"} and parse_time(out["timestamp"]) is not None
+               for out in doc["outputs"].values())
+    assert doc["outputs"][every["dev-positron"].id]["content"] == panes.POSITRON
+    assert doc["outputs"][every["dev-idle"].id]["content"] == "dev-idle: nothing new since the fleet was written."
+    assert fleet.session_id(cfg, "dev-remote-shell") == "de0e0021-1794100000"
+
+
+def test_the_fixtures_are_the_table_s_and_each_conductor_names_its_own_session(tmp_path):
+    cfg = dev_state(tmp_path); doc = fleet_doc(cfg); (remote,) = doc["remotes"]
+    rows = {row["title"]: row for row in (*doc["sessions"], *remote["sessions"])}
+    # the ids, `de0e00NN-1794100000`, by the table's NN
+    assert {title: row["id"][6:8] for title, row in rows.items()} == {
+        "dev-menu": "01", "dev-prose": "02", "conductor-dev-steward": "03", "dev-permission": "04",
+        "dev-positron": "05", "dev-idle": "10", "dev-running": "11", "dev-workflow": "12", "dev-doorbell": "13",
+        "dev-limited": "14", "dev-auth": "15", "dev-exited": "16", "dev-stopped": "17", "dev-queued": "18",
+        "dev-archived": "19", "dev-hooklag": "1a", "dev-stalled": "1b", "conductor-dev-director": "1c",
+        "conductor-dev-ops": "1d", "conductor-dev-quiet-steward": "1e", "dev-remote-workflow": "20",
+        "dev-remote-shell": "21"}
+    assert all(row["id"] == f"de0e00{row['id'][6:8]}-1794100000" for row in rows.values())
+    assert [s.title for s in fleet.LISTED] == list(rows)[5:20] and [s.title for s in fleet.REMOTE_LISTED] == list(rows)[20:]
+    assert (fleet.REMOTE, fleet.QUIET, fleet.DIRECTOR, fleet.OPS) == ("dev-remote", "dev-quiet-steward", "director",
+                                                                      "dev-ops")
+    # a key a fixture has no value for is left out of its row; what it has is written as agent-deck lists it
+    assert rows["dev-workflow"]["substate_detail"] == "workflow ledger-check 3/5 · 6m12s"
+    assert rows["dev-workflow"]["background_work"] == {"kind": "workflow", "task": "ledger-check", "step": 3, "steps": 5,
+                                                       "elapsed": "6m12s", "source": "pane"}
+    doorbell = "bash agent-mail watch dev-doorbell --doorbell --parent 4242"
+    assert rows["dev-doorbell"]["substate_detail"] == doorbell
+    assert rows["dev-doorbell"]["background_work"] == {"kind": "bash", "task": doorbell, "source": "transcript"}
+    assert (rows["dev-exited"]["exit_code"], rows["dev-archived"]["archived"]) == (137, True)
+    assert set(rows["dev-stopped"]) == set(rows["dev-queued"]) == {"id", "title", "group", "tool", "status",
+                                                                  "last_activity_at"}
+    assert set(rows["dev-idle"]) == set(rows["dev-stopped"]) | {"substate"}
+    assert [title for title, row in rows.items() if "archived" in row] == ["dev-archived"]
+    assert [title for title, row in rows.items() if "exit_code" in row] == ["dev-exited"]
+    assert {title: row["group"] for title, row in rows.items() if row["group"] != "dev-fleet"} == {
+        "dev-positron": "Positron", "conductor-dev-steward": "conductor", "conductor-dev-director": "conductor",
+        "conductor-dev-ops": "conductor", "conductor-dev-quiet-steward": "conductor"}
+    assert {title: row["conductor_name"] for title, row in rows.items() if "conductor_name" in row} == {
+        "conductor-dev-steward": "dev-steward", "conductor-dev-director": "director", "conductor-dev-ops": "dev-ops",
+        "conductor-dev-quiet-steward": "dev-quiet-steward"}
+    assert not any({"background_work", "conductor_name"} & set(row) for row in remote["sessions"])
+    # each conductor as `conductor status --json` gives one, with its own session's id and title
+    assert [(c["name"], c["session_id"], c["session_title"], c["running"]) for c in doc["conductors"]] == [
+        (name, rows[title]["id"], title, True) for name, title in (
+            ("director", "conductor-dev-director"), ("dev-steward", "conductor-dev-steward"),
+            ("dev-quiet-steward", "conductor-dev-quiet-steward"), ("dev-ops", "conductor-dev-ops"))]
+    assert len({frozenset(c) for c in doc["conductors"]}) == 1  # the same keys, each
+    # every output's time is the fleet's writing, as its rows' `last_activity_at` gives it
+    (written,) = {row["last_activity_at"] for row in rows.values()}
+    assert written.endswith("Z") and {out["timestamp"] for out in doc["outputs"].values()} == {written}
+    assert doc["outputs"][MENU_ID]["content"] == panes.MENU_PREAMBLE
+    assert doc["outputs"][rows["dev-remote-shell"]["id"]]["content"] == (
+        "dev-remote-shell: nothing new since the fleet was written.")
+    # a lookup by title takes any session of hera's or the remote's, and no other
+    assert fleet.session_id(cfg, "dev-stalled") == "de0e001b-1794100000" and fleet.session_id(cfg, "dev-menu") == MENU_ID
+    with pytest.raises(fleet.FleetError, match="the fixture fleet lists no dev-nothing"):
+        fleet.session_id(cfg, "dev-nothing")
+
+
+def test_a_listed_session_has_no_transcript_no_live_state_and_no_pane_of_its_own(tmp_path):
+    cfg = dev_state(tmp_path)
+    assert len(list((tmp_path / "fleet/transcripts").iterdir())) == 5 and list((tmp_path / "fleet/live").iterdir()) == []
+    assert sorted(path.name for path in stewards_dir(cfg).iterdir()) == ["dev-quiet-steward", "dev-steward"]
+    assert [fixture.title for fixture in fleet.FLEET] == ["dev-menu", "dev-prose", "conductor-dev-steward",
+                                                          "dev-permission", "dev-positron"]
+    positron = fleet.FLEET[4]
+    assert (positron.pane, positron.group, positron.response, positron.ask) == ("prose", "Positron", panes.POSITRON, None)
+    assert positron.id == POSITRON_ID == "de0e0005-1794100000"
+    assert panes.POSITRON == "The fixture evaluation passed on every lane.\n\nNothing waits on you."
+    with pytest.raises(fleet.FleetError, match="no fixture session dev-idle"):  # a pane is a FLEET fixture's alone
+        fleet.capture(cfg, "dev-idle")
+
+
+def test_the_two_stewards_files_read_as_one_live_and_one_stale_and_paused(tmp_path):
+    cfg = dev_state(tmp_path); files = StewardReader(stewards_dir(cfg)).scan(); now = time.time()
+    live, quiet = files["dev-steward"], files["dev-quiet-steward"]
+    assert [(d.n, d.who_kind) for d in live.decisions] == [(1, "worker"), (2, "default")]
+    assert read_digest(live.dir).text.startswith("# ") and live.members == (Member("dev-worker", "hera", "claude"),)
+    assert live.purpose.startswith("Keep the fixture fleet's pins agreed") and not stale(live.status, now)
+    assert (quiet.channel, quiet.status.doorbell, len(quiet.members)) == ("dev-quiet", "missing", 1) and quiet.ledger is not None
+    assert stale(quiet.status, now) and quiet.state.paused_since is not None and live.state.paused_since is None
+
+
+def test_the_stewards_files_are_stamped_from_the_fleet_s_writing(tmp_path):
+    now = 1794090010.0  # 2026-11-07T22:20:10Z
+    live, quiet = fleet._steward_files(now), fleet._quiet_steward_files(now)
+    # amended for phase 2D, Task 4: both lines are stamped the topic's first second, `topic_since`, so that they stay
+    # the topic's own beside the record (C8.5, C8.11); and a file's directory is made before the file (`questions/`)
+    assert live["DECISIONS.md"] == (
+        "D-1 20261107T222010Z - - adopt the fixture fleet's lock file | by: dev-worker, asserted | post: - | mail: -\n"
+        "D-2 20261107T222010Z - - keep the pins weekly | by: steward default | post: - | mail: -\n")
+    assert json.loads(live["steward-state.json"]) == {"next_q": 2, "text_version": 2, "topic_since": "20261107T222010Z"}
+    heading, blank, *lines = live["DIGEST.md"].splitlines()
+    assert heading.startswith("# ") and blank == "" and len(lines) == 3 and all(lines)  # a heading and three lines
+    assert sorted(quiet) == ["CLAUDE.md", "DECISIONS.md", "LEDGER.md", "STATUS", "TOPIC.md", "steward-state.json"]
+    assert quiet["STATUS"] == ("20261107T192010Z tick=15 open=0 active=0 waiting-john=0 last-post=20261107T192010Z "
+                               "doorbell=missing\n")
+    assert json.loads(quiet["steward-state.json"]) == {"next_q": 1, "text_version": 1, "paused": "20261107T212010Z"}
+    assert "Text version: 1\n" in quiet["CLAUDE.md"] and quiet["DECISIONS.md"] == ""
+    assert quiet["TOPIC.md"].startswith("# +dev-quiet\n") and "\n## Purpose\n" in quiet["TOPIC.md"]
+    for name, files in (("dev-steward", live), ("dev-quiet-steward", quiet)):
+        (tmp_path / name).mkdir()
+        for file, text in files.items():
+            (tmp_path / name / file).parent.mkdir(exist_ok=True)
+            (tmp_path / name / file).write_text(text)
+    read = StewardReader(tmp_path).scan()
+    quiet_read = read["dev-quiet-steward"]
+    assert ready(quiet_read.state) and quiet_read.state.paused_since == now - 3600
+    assert quiet_read.status.stamp == now - 3 * 3600 and quiet_read.status.last_post == now - 3 * 3600
+    assert (quiet_read.ledger.items, quiet_read.ledger.questions, quiet_read.decisions) == ((), (), ())
+    assert quiet_read.purpose and len(quiet_read.members) == 1
+    assert [d.at for d in read["dev-steward"].decisions] == [now, now] == [read["dev-steward"].state.topic_since] * 2
+    assert [(d.q_id, d.letter, d.option) for d in read["dev-steward"].decisions] == [
+        (None, None, "adopt the fixture fleet's lock file"), (None, None, "keep the pins weekly")]
+
+
+def test_the_fleet_seeds_its_limit_job_and_progress_watch_and_keeps_the_rest(tmp_path):
+    cfg = dev_state(tmp_path); state = data_dir(cfg) / "state.json"
+    state.write_text('{"last_full_monitor_pass": {"kept": 1}, "other": 2}')
+    fleet.seed_state(cfg, 1794090000.0); raw = json.loads(state.read_text())
+    assert (raw["other"], raw["last_full_monitor_pass"]) == (2, {"kept": 1})
+    view = parse_view({k: v for k, v in raw.items() if k != "last_full_monitor_pass"}, 0, cfg.tz)
+    assert view.limit_jobs == {"local/dev-limited": (1794097200.0,)} and view.progress == {"local/dev-stalled": 1794087600.0}
+    # the job as the scanner keys and writes one: its location and its slot to the minute, in hera's zone
+    ((key, job),) = raw["session_limit_continue_jobs"].items()
+    slot = datetime.fromtimestamp(1794097200.0, ZoneInfo(cfg.tz))
+    assert key == f"local/dev-limited|{slot.replace(tzinfo=None).isoformat(timespec='minutes')}"
+    assert job == {"where": "local/dev-limited", "title": "dev-limited", "remote": None,
+                   "scheduled_for": slot.isoformat()} and slot.utcoffset() is not None
+    assert raw["progress_watch"] == {"local/dev-stalled": {"last_change_epoch": 1794087600.0}}
+    assert stat.S_IMODE(state.stat().st_mode) == 0o600
+    # seeded again, later: the job of dev-limited is the new one alone, and what else the two sections hold is kept
+    raw["session_limit_continue_jobs"]["local/other|2026-11-07T10:00"] = {"where": "local/other"}
+    raw["progress_watch"]["local/other"] = {"last_change_epoch": 5.0}
+    state.write_text(json.dumps(raw))
+    fleet.seed_state(cfg, 1794093600.0); again = json.loads(state.read_text())
+    assert sorted(job["where"] for job in again["session_limit_continue_jobs"].values()) == [
+        "local/dev-limited", "local/other"]
+    view = parse_view({k: v for k, v in again.items() if k != "last_full_monitor_pass"}, 0, cfg.tz)
+    assert view.limit_jobs["local/dev-limited"] == (1794100800.0,)
+    assert view.progress == {"local/dev-stalled": 1794091200.0, "local/other": 5.0} and again["other"] == 2
+
+
+def test_seeding_makes_the_state_where_there_is_none_and_refuses_a_state_that_is_no_object(tmp_path):
+    cfg = dev_state(tmp_path); state = data_dir(cfg) / "state.json"
+    assert not state.exists()  # write_fleet seeds nothing: `up` does, once it has made the state
+    fleet.seed_state(cfg, 1794090000.0)
+    assert set(json.loads(state.read_text())) == {"session_limit_continue_jobs", "progress_watch"}
+    state.write_text("[]")  # no scanner's state: refused, and left as it is
+    with pytest.raises(fleet.FleetError, match="state.json"):
+        fleet.seed_state(cfg, 1794090000.0)
+    assert state.read_text() == "[]"
+
+
+def test_the_stall_is_asked_of_the_scanners_stand_in_while_its_session_runs(tmp_path):
+    cfg = dev_state(tmp_path); (stall,) = fleet.stalls(cfg)
+    assert (stall["where"], stall["kind"], stall["session"]["id"]) == ("local/dev-stalled", "stall", "de0e001b-1794100000")
+    assert (stall["text"], stall["question"]) == ("", "")
+    assert stall["session"] == listed(tmp_path, "dev-stalled") and set(stall) == {"where", "session", "text", "question",
+                                                                                 "kind"}
+    path = cfg.state_dir / "fleet" / "fleet.json"
+    def written_with(**change):
+        doc = fleet_doc(cfg)
+        row = next(row for row in doc["sessions"] if row["title"] == "dev-stalled")
+        for key, value in change.items():
+            row[key] = value
+        path.write_text(json.dumps(doc))
+    written_with(status="waiting")
+    assert fleet.stalls(cfg) == []
+    written_with(status="running", archived=True)
+    assert fleet.stalls(cfg) == []
+    written_with(archived=False)
+    assert [entry["where"] for entry in fleet.stalls(cfg)] == ["local/dev-stalled"]
+
+
+def test_the_fixture_stewards_decision_takes_the_next_number(tmp_path):
+    now = 1794090010.0  # 2026-11-07T22:20:10Z
+    def steward(name, **other):
+        """The fixture steward's files as `fleet._steward_files` lays them out, `other` over them."""
+        d = tmp_path / name; d.mkdir()
+        for file, text in {**fleet._steward_files(now), **other}.items():
+            (d / file).parent.mkdir(exist_ok=True)  # amended for phase 2D, Task 4: `questions/dev-1.json`
+            (d / file).write_text(text)
+        return d
+    def last_decision(d):
+        return (d / "DECISIONS.md").read_text().splitlines()[-1]
+    seeded = steward("seeded")  # D-1 and D-2 there, neither of them dev-1's
+    assert respond(seeded, "digest", now) == "Digest: one item, dev-pin, waits on dev-1."
+    assert respond(seeded, "dev-1 A", now) == "applied dev-1 A at 22:20Z"
+    assert last_decision(seeded) == ("D-3 20261107T222010Z dev-1 A pin 24.11 | by: John, in my session (pane, Discord "
+                                     "or app, not distinguishable) | post: - | mail: -")
+    assert respond(seeded, "dev-1 B", now) == "closed dev-1 D-3, nothing applied"
+    assert last_decision(seeded).startswith("D-3 ") and len((seeded / "DECISIONS.md").read_text().splitlines()) == 3
+    assert respond(seeded, "digest", now) == "Digest: one item, dev-pin, is settled by D-3."
+    empty = steward("empty", **{"DECISIONS.md": ""})  # over an empty file the number is D-1, as before
+    assert respond(empty, "dev-1 B", now) == "applied dev-1 B at 22:20Z" and last_decision(empty).startswith("D-1 ")
+    assert respond(empty, "dev-1 A", now) == "closed dev-1 D-1, nothing applied"
+    # after the highest number the file holds, wherever its line stands; and a line that only speaks of dev-1, its
+    # question another's or none, decides nothing
+    spoken = ("D-7 20261107T202010Z - - wait for dev-1 | by: dev-worker, asserted | post: - | mail: -\n"
+              "D-2 20261107T212010Z dev-10 A pin dev-1 | by: steward default | post: - | mail: -\n")
+    other = steward("other", **{"DECISIONS.md": spoken})
+    assert respond(other, "digest", now) == "Digest: one item, dev-pin, waits on dev-1."
+    assert respond(other, "dev-1 A", now) == "applied dev-1 A at 22:20Z" and last_decision(other).startswith("D-8 ")
+    assert respond(other, "dev-1 A", now) == "closed dev-1 D-8, nothing applied"
+
+
+# Phase 2D, Task 4: the fixture steward has read S1 (C4.6's "A record."; C8.11). Its files hold dev-1's record, at
+# text version 2 in a topic that began at the fleet's making, and it closes the record with dev-1's decision line.
+
+def test_the_fixture_steward_keeps_a_valid_record_of_dev_1(tmp_path):
+    cfg = dev_state(tmp_path)
+    steward = stewards_dir(cfg) / "dev-steward"
+    raw = (steward / "questions" / "dev-1.json").read_bytes()
+    assert failure(raw, "dev-1", "conductor-dev-steward") is None
+    record, state = json.loads(raw), json.loads((steward / "steward-state.json").read_text())
+    assert (record["line"], record["recommended"], record["blocks"], record["time_sensitive"]) == (panes.STEWARD_LINE, "A", ["dev-pin"], False)
+    assert all(option["consequence"] for option in record["options"])
+    assert state["text_version"] == 2 and record["opened"] == state["topic_since"]
+    assert "Text version: 2" in (steward / "CLAUDE.md").read_text()
+    assert not (stewards_dir(cfg) / "dev-quiet-steward" / "questions").exists()
+    read = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
+    assert list(read.records) == ["dev-1"]
+    assert [decision.n for decision in read.decisions] == [1, 2]      # stamped the topic's first second: still the topic's own
+    # beyond the brief: the directory is made as the steward's own is, and the record written as its other files are
+    assert (steward / "questions").stat().st_mode & 0o777 == 0o700
+    assert (steward / "questions" / "dev-1.json").stat().st_mode & 0o777 == 0o600
+
+@pytest.mark.parametrize("typed, how, letter, line", [
+    ("dev-1 A", "john", "A", "dev-1 A pin 24.11 | by: " + fixture_steward.JOHN),
+    ("dev-1 drop", "drop", None, "dev-1 drop hold | by: " + fixture_steward.JOHN)])
+def test_the_fixture_steward_closes_its_record_with_its_decision_line(tmp_path, typed, how, letter, line):
+    cfg = dev_state(tmp_path)
+    steward = stewards_dir(cfg) / "dev-steward"
+    now = time.time()                                       # after the topic began, at the fleet's making
+    fixture_steward.respond(steward, typed, now)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now))
+    assert (steward / "DECISIONS.md").read_text().splitlines()[-1] == f"D-3 {stamp} {line} | post: - | mail: -"
+    raw = (steward / "questions" / "dev-1.json").read_bytes()
+    record = json.loads(raw)
+    assert failure(raw, "dev-1", "conductor-dev-steward") is None
+    assert (record["state"], record["closed"]) == ("closed", {"at": stamp, "how": how, "letter": letter, "decision": "D-3"})
+    assert not (steward / "questions" / ".dev-1.json.tmp").exists()
+    # beyond the brief: nothing else of the record moves, and the gateway's own reader takes it as closed
+    opened = json.loads(fleet._steward_files(0)["questions/dev-1.json"])
+    assert {key: record[key] for key in record if key not in ("opened", "state", "closed")} == {
+        key: opened[key] for key in opened if key not in ("opened", "state", "closed")}
+    read = StewardReader(stewards_dir(cfg)).scan()["dev-steward"]
+    assert not read.records["dev-1"].open and read.decisions[-1].n == 3
+
+# Phase 2D, Task 4, fix round 1: a record of dev-1 that the fixture steward cannot read as a JSON object is left as it
+# stands, and dev-1's answer is applied whole all the same: none, as a fleet written before the steward read S1 left
+# its files, or one broken by hand, as the README's runbook invites.
+
+from agent_inbox.readers.stewards import parse_status
+
+A_DIRECTORY = object()  # in place of a record's bytes: a directory under the record's name
+
+
+def laid_out(directory, now):
+    """The fixture steward's files as `fleet._steward_files` lays them out at `now`, in `directory / "dev-steward"`."""
+    d = directory / "dev-steward"
+    for file, text in fleet._steward_files(now).items():
+        (d / file).parent.mkdir(parents=True, exist_ok=True)
+        (d / file).write_text(text)
+    return d
+
+
+@pytest.mark.parametrize("typed, reply, waiting, items", [
+    ("dev-1 A", "applied dev-1 A at 22:21Z", 0, [("dev-pin", "active")]),
+    ("dev-1 drop", "dropped dev-1: dev-pin follows its default.", 1, [("dev-pin", "waiting-john")])])
+@pytest.mark.parametrize("left", [None, b'{"v": 1,', b"", b"[1, 2]\n", b"null\n", b'"closed"\n', b'\xff{"v": 1}\n', A_DIRECTORY],
+                         ids=["missing", "cut short", "empty", "an array", "null", "a string", "not UTF-8", "a directory"])
+def test_a_record_the_fixture_steward_cannot_read_is_left_as_it_stands_and_the_answer_is_applied_whole(
+        tmp_path, left, typed, reply, waiting, items):
+    now = 1794090010.0  # 2026-11-07T22:20:10Z
+    whole, broken = laid_out(tmp_path / "whole", now), laid_out(tmp_path / "broken", now)
+    path = broken / "questions" / "dev-1.json"
+    path.unlink()
+    if left is A_DIRECTORY:
+        path.mkdir()
+    elif left is not None:
+        path.write_bytes(left)
+    assert respond(broken, typed, now + 60) == reply == respond(whole, typed, now + 60)
+    # the line, the ledger and STATUS are what the steward with a record it can read wrote
+    for name in ("DECISIONS.md", "LEDGER.md", "STATUS"):
+        assert (broken / name).read_bytes() == (whole / name).read_bytes(), name
+    assert (broken / "DECISIONS.md").read_text().splitlines()[-1].startswith("D-3 20261107T222110Z dev-1 ")
+    read = StewardReader(tmp_path / "broken").scan()["dev-steward"]
+    assert read.ledger.questions == () and [(item.slug, item.state) for item in read.ledger.items] == items
+    assert parse_status((broken / "STATUS").read_text()).waiting_john == waiting and read.decisions[-1].n == 3
+    # the record as it was left, none made and none half written; the gateway's reader takes none from it
+    if left is A_DIRECTORY:
+        assert path.is_dir() and list(path.iterdir()) == []
+    else:
+        assert (path.read_bytes() if path.exists() else None) == left
+    assert sorted(entry.name for entry in (broken / "questions").iterdir()) == ([] if left is None else ["dev-1.json"])
+    assert "dev-1" not in read.records
+    # and dev-1 is decided: a letter after it is closed by that line
+    assert respond(broken, "dev-1 B", now + 120) == "closed dev-1 D-3, nothing applied"
+
+
+def test_a_record_with_one_field_broken_by_hand_is_closed_with_that_field_as_it_stands(tmp_path):
+    now = 1794090010.0  # 2026-11-07T22:20:10Z
+    steward = laid_out(tmp_path, now)
+    path = steward / "questions" / "dev-1.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "time_sensitive": "yes"}))
+    assert failure(path.read_bytes(), "dev-1", "conductor-dev-steward") == "time_sensitive"
+    assert respond(steward, "dev-1 A", now + 60) == "applied dev-1 A at 22:21Z"
+    record = json.loads(path.read_text())
+    assert (record["time_sensitive"], record["state"], record["closed"]) == (
+        "yes", "closed", {"at": "20261107T222110Z", "how": "john", "letter": "A", "decision": "D-3"})
+    assert failure(path.read_bytes(), "dev-1", "conductor-dev-steward") == "time_sensitive"
+
+
+def test_the_gateway_fills_dev_1_from_its_record_and_a_dropped_dev_1_leaves_by_its_line(tmp_path):
+    # beyond the brief's tests, its Step 3 on the drop: no tmux and no stand-in, the engine over the fleet's files
+    cfg = dev_state(tmp_path); steward = stewards_dir(cfg) / "dev-steward"; reader = StewardReader(stewards_dir(cfg))
+    ctx = make_ctx(tmp_path / "state")                      # the gateway's own store, in a directory beside the fleet's
+    listed_now = [parse_session(row, "hera", None) for row in fleet_doc(cfg)["sessions"]]    # the steward's among them
+    sources = FakeSources(now=time.time(), stewards=reader.scan(), sessions={session.id: session for session in listed_now})
+    engine = Engine(ctx, sources); run(engine.tick())
+    item = get_item(ctx.db, "stq:dev-steward:dev-1")
+    assert (item["asker"]["session_id"], item["positron"]) == (STEWARD_ID, False)
+    assert [(o["label"], o["description"], o["recommended"]) for o in item["options"]] == [
+        ("pin 24.11", "the fixture lock stays on 24.11", True), ("follow unstable", "the fixture lock moves every week", False)]
+    assert (item["state"], item["blocking"]) == ("open", {"value": True, "how": "steward-record", "blocks": 1})
+    assert (item["time_sensitive"], item["deadline"], item["default"]) == ({"value": False, "how": None}, None, None)
+    respond(steward, "dev-1 drop", sources.now + 5)
+    sources.now, sources.steward_files = sources.now + 10, reader.scan()
+    run(engine.tick())
+    item = get_item(ctx.db, "stq:dev-steward:dev-1")
+    assert (item["state"], item["reason"]["code"], item["reason"]["text"]) == ("resolved_elsewhere", "dropped", "Dropped: hold applies")
+
+
+# Task 12b of the dashboard plan: agent-deck's stand-in answers for the whole fleet (C4.6): the remote's calls, each
+# last response's time, the conductors' `enabled`, and the sessions that have no pane. None of these needs tmux.
+
+from types import SimpleNamespace
+from agent_inbox.clock import FakeClock, parse_ts
+from agent_inbox.readers.catalog import Catalog
+from tests.helpers import stand_in_runner
+
+IDLE_ID, REMOTE_ID = "de0e0010-1794100000", "de0e0020-1794100000"  # dev-idle, on hera, and dev-remote-workflow
+NO_SUCH_VERSION = "v1-00000000-1-1"  # a version in agent-deck's form that no transcript of the fleet has
+UNREACHABLE = {"sessions": None, "errors": [{"remote": "dev-remote",
+                                             "error": "dev-remote unreachable (development fleet)"}]}
+
+
+def rewritten(cfg, change):
+    """fleet.json written again whole with `change` made to it, as `dev-fleet set` will write it."""
+    doc = fleet_doc(cfg)
+    change(doc)
+    (cfg.state_dir / "fleet" / "fleet.json").write_text(json.dumps(doc))
+
+
+def said(cfg, title, text):
+    """The pane fixture `title` says `text`, as the stand-in's send and a pane's own answer say a reply (phase 2D,
+    Task 11): the live response, and the assistant's record that ends the turn appended to its transcript, which
+    is what moves the stand-in's `content_version`."""
+    fixture = fleet._fixture(title); transcript = fleet._transcript(cfg, fixture)
+    talkback.write_live(cfg.state_dir, fixture.id, response=text)
+    talkback.append(transcript, [talkback.assistant_record(
+        [{"type": "text", "text": text}], parent=talkback.last_uuid(transcript),
+        session_uuid=fleet._uuid(fixture, "thread"), now=time.time())])
+
+
+def test_the_catalog_reads_the_whole_fleet_through_the_stand_in(tmp_path):
+    cfg = dev_state(tmp_path); catalog = Catalog(cfg, FakeClock(1794090000.0), run=stand_in_runner(cfg))
+    run(catalog.refresh_local()); run(catalog.refresh_remotes()); run(catalog.refresh_conductors())
+    hosts = dict(catalog.by_host()); every = {s.title: s for rows in hosts.values() for s in rows}
+    assert list(hosts) == ["hera", "dev-remote"] and catalog.conductors_enabled()
+    assert catalog.conductors() == ["director", "dev-steward", "dev-quiet-steward", "dev-ops"]
+    assert {t: (*word_of(s, Around(), "UTC")[:2], doing_line(s)) for t, s in every.items() if not s.archived} == WORDS
+    assert [s.title for s in hosts["dev-remote"]] == ["dev-remote-workflow", "dev-remote-shell"]
+    assert all(s.remote == "dev-remote" for s in hosts["dev-remote"]) and catalog.hosts()["dev-remote"].reachable
+
+
+def test_the_stand_in_answers_the_remote_the_timestamps_and_the_conductors(tmp_path):
+    cfg = dev_state(tmp_path); deck = stand_in_runner(cfg); ask = lambda *argv: run(deck(["agent-deck", *argv], timeout=5))
+    assert ask("remote", "list", "--json").data == [{"name": "dev-remote"}]
+    listed = ask("remote", "sessions", "dev-remote", "--json", "--with-errors").data
+    assert [row["title"] for row in listed["sessions"]] == ["dev-remote-workflow", "dev-remote-shell"] and listed["errors"] == []
+    out = ask("remote", "dev-remote", "session", "output", "--json", "de0e0020-1794100000").data
+    # amended for phase 2D, Task 11: the version is the transcript's, and a remote's session has none, so its
+    # answer carries no version and is whole whatever version is asked after
+    assert out["content"] and parse_time(out["timestamp"]) is not None and "content_version" not in out
+    assert ask("remote", "dev-remote", "session", "output", "--json", "--if-version", NO_SUCH_VERSION,
+               "de0e0020-1794100000").data == out
+    assert ask("remote", "dev-remote", "session", "output", "--pane", "--json", "de0e0020-1794100000").data["role"] == "pane"
+    assert parse_time(ask("session", "output", "--json", "de0e0010-1794100000").data["timestamp"]) is not None
+    assert ask("session", "output", "--pane", "--json", "de0e0010-1794100000").data["content"]     # no pane: its last response
+    menu = fleet.session_id(cfg, "dev-menu"); written = ask("session", "output", "--json", menu).data["timestamp"]
+    talkback.write_live(cfg.state_dir, menu, response="said since")
+    live = talkback.read_live(cfg.state_dir, menu)
+    assert set(live) == {"response", "response_at"} and parse_ts(live["response_at"]) >= parse_time(written)
+    assert ask("session", "output", "--json", menu).data["timestamp"] == live["response_at"]      # the live one over the output's
+    status = ask("conductor", "status", "--json").data
+    assert status["enabled"] is True and [c["name"] for c in status["conductors"]] == ["director", "dev-steward", "dev-quiet-steward", "dev-ops"]
+    for refused in (("remote", "other", "session", "output", "--json", "de0e0020-1794100000"), ("health", "--json"),
+                    ("remote", "other", "sessions", "--json", "--with-errors"), ("remote", "sessions", "other", "--json", "--with-errors"),
+                    ("remote", "dev-remote", "session", "send", "--json", "de0e0020-1794100000"),
+                    ("session", "send", "--json", "--no-tag", "--message-file", "-", "--", "de0e0010-1794100000")):
+        assert ask(*refused).code == 2
+    # the conductors disabled: `enabled` is fleet.json's `conductors_enabled`, and the catalog reads it
+    catalog = Catalog(cfg, FakeClock(1794090000.0), run=deck)
+    run(catalog.refresh_remotes()); run(catalog.refresh_conductors())
+    assert catalog.conductors_enabled() and catalog.hosts()["dev-remote"].reachable
+    rewritten(cfg, lambda doc: doc.update(conductors_enabled=False))
+    assert ask("conductor", "status", "--json").data["enabled"] is False
+    run(catalog.refresh_conductors())
+    assert not catalog.conductors_enabled() and len(catalog.conductors()) == 4
+    # the remote unreachable: its listing is the envelope's error, exit 0, and neither of its session output calls runs
+    rewritten(cfg, lambda doc: doc["remotes"][0].update(reachable=False))
+    down = ask("remote", "sessions", "dev-remote", "--json", "--with-errors")
+    assert (down.code, down.data) == (0, UNREACHABLE)
+    for flags in (("--json",), ("--json", "--if-version", NO_SUCH_VERSION), ("--pane", "--json")):
+        gone = ask("remote", "dev-remote", "session", "output", *flags, "de0e0020-1794100000")
+        assert (gone.code, gone.data, gone.stdout_len) == (1, None, 0)
+    assert ask("remote", "list", "--json").data == [{"name": "dev-remote"}]  # named still
+    run(catalog.refresh_remotes())  # the catalog holds it unreachable, the two rows of its last listing kept
+    assert not catalog.hosts()["dev-remote"].reachable
+    assert [s.title for s in dict(catalog.by_host())["dev-remote"]] == ["dev-remote-workflow", "dev-remote-shell"]
+
+
+def test_a_call_through_a_remote_reads_that_remote_s_sessions_alone_and_a_refusal_comes_before_the_remote_is_tried(
+        tmp_path):
+    cfg = dev_state(tmp_path); deck = stand_in_runner(cfg)
+    ask = lambda *argv: run(deck(["agent-deck", *argv], timeout=5))
+    through = ("remote", "dev-remote", "session", "output")
+    assert ask("-p", "default", "remote", "list", "--json").data == [{"name": "dev-remote"}]  # the one profile, as ever
+    out = ask(*through, "--json", REMOTE_ID).data
+    # amended for phase 2D, Task 11: no `content_version`, a remote's session having no transcript to name
+    assert set(out) == {"success", "session_id", "session_title", "role", "content", "timestamp"}
+    assert (out["session_id"], out["session_title"], out["role"]) == (REMOTE_ID, "dev-remote-workflow", "assistant")
+    written = fleet_doc(cfg)["outputs"][REMOTE_ID]
+    assert (out["content"], out["timestamp"]) == (written["content"], written["timestamp"])
+    assert ask(*through, "--json", "--if-version", NO_SUCH_VERSION, REMOTE_ID).data == out  # never unchanged: the whole answer
+    pane = ask(*through, "--pane", "--json", REMOTE_ID).data  # a remote's session has no pane: its last response
+    assert pane == {"success": True, "session_id": REMOTE_ID, "role": "pane", "content": written["content"]}
+    # a session is its own host's: hera's is not the remote's, nor the remote's hera's
+    assert ask(*through, "--json", IDLE_ID).code == 2 and ask(*through, "--pane", "--json", MENU_ID).code == 2
+    assert ask("session", "output", "--json", REMOTE_ID).code == 2
+    assert ask("session", "show", "--json", REMOTE_ID).code == 2
+    assert REMOTE_ID not in [row["id"] for row in ask("list", "--json").data]
+    # what talkback holds for a remote session's id is read as any session's is
+    talkback.write_live(cfg.state_dir, REMOTE_ID, response="said on the remote", status="waiting")
+    live = talkback.read_live(cfg.state_dir, REMOTE_ID)
+    said = ask(*through, "--json", REMOTE_ID).data
+    assert (said["content"], said["timestamp"]) == ("said on the remote", live["response_at"])
+    assert ask(*through, "--pane", "--json", REMOTE_ID).data["content"] == "said on the remote"
+    rows = ask("remote", "sessions", "dev-remote", "--json", "--with-errors").data["sessions"]
+    assert rows[0]["status"] == "waiting" != fleet_doc(cfg)["remotes"][0]["sessions"][0]["status"]
+    assert "response" not in rows[0] and rows[1] == fleet_doc(cfg)["remotes"][0]["sessions"][1]
+    # with the remote unreachable, a call agent-deck refuses is still refused, exit 2, before the remote is tried;
+    # one it would make fails, exit 1, whatever session it names, since nothing there can be asked
+    rewritten(cfg, lambda doc: doc["remotes"][0].update(reachable=False))
+    for refused in ((*through, REMOTE_ID), (*through, "--json", "--wait", REMOTE_ID), (*through, "--json"),
+                    (*through, "--pane", "--json", "--if-version", "v", REMOTE_ID),
+                    ("remote", "dev-remote", "session", "show", "--json", REMOTE_ID),
+                    ("remote", "dev-remote", "session", "send", "--json", "--no-tag", "--message-file", "-", "--",
+                     REMOTE_ID),
+                    ("remote", "dev-remote", "list", "--json"), ("remote",), ("remote", "dev-remote"),
+                    ("remote", "sessions", "dev-remote", "--json"), ("remote", "sessions", "dev-remote"),
+                    ("remote", "other", "session", "output", "--json", REMOTE_ID)):
+        assert ask(*refused).code == 2, refused
+    assert ask(*through, "--json", "ffffffff-1794100000").code == 1 and ask(*through, "--json", IDLE_ID).code == 1
+    assert ask("session", "output", "--json", IDLE_ID).code == 0  # hera's own are read as before
+
+
+def test_a_session_with_no_pane_shows_its_last_response_as_its_pane_and_tmux_is_run_for_a_pane_alone(tmp_path, capsys,
+                                                                                                    monkeypatch):
+    cfg = dev_state(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    calls = []
+    def tmux(state, *args):
+        calls.append(args)
+        return subprocess.CompletedProcess(["tmux", *args], 0, "the pane as tmux shows it\n", "")
+    monkeypatch.setattr(fake_cli, "_tmux", tmux)
+    nothing_new = "dev-idle: nothing new since the fleet was written."
+    assert answered(capsys, "session", "output", "--pane", "--json", IDLE_ID) == (
+        0, {"success": True, "session_id": IDLE_ID, "role": "pane", "content": nothing_new})
+    talkback.write_live(cfg.state_dir, IDLE_ID, response="said since")  # its live response over fleet.json's
+    assert answered(capsys, "session", "output", "--pane", "--json", IDLE_ID)[1]["content"] == "said since"
+    assert answered(capsys, "session", "output", "--pane", "--json", "--if-version", "v", IDLE_ID) == (2, "")
+    assert calls == []  # no tmux for a session with no pane
+    target = listed(tmp_path, "dev-menu")["tmux_session"]  # a session with a pane is read from it, as before
+    assert answered(capsys, "session", "output", "--pane", "--json", MENU_ID) == (
+        0, {"success": True, "session_id": MENU_ID, "role": "pane", "content": "the pane as tmux shows it\n"})
+    assert calls == [("capture-pane", "-p", "-e", "-t", target)]
+
+
+def test_the_stand_in_s_output_names_the_time_of_what_it_gives_and_an_unchanged_answer_names_none(tmp_path, capsys,
+                                                                                                 monkeypatch):
+    cfg = dev_state(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    written = fleet_doc(cfg)["outputs"][PROSE_ID]
+    code, before = answered(capsys, "session", "output", "--json", PROSE_ID)
+    assert code == 0 and (before["content"], before["timestamp"]) == (panes.PROSE, written["timestamp"])
+    assert answered(capsys, "session", "output", "--json", "--if-version", before["content_version"], PROSE_ID) == (
+        0, {"success": True, "unchanged": True, "content_version": before["content_version"]})
+    talkback.write_live(cfg.state_dir, PROSE_ID, substate="running")  # a live state with no response: fleet.json's
+    assert answered(capsys, "session", "output", "--json", PROSE_ID) == (0, before)
+    wall = SimpleNamespace(time=lambda: 1794090010.25, strftime=time.strftime, gmtime=time.gmtime)
+    monkeypatch.setattr(talkback, "time", wall)  # the wall clock at 2026-11-07T22:20:10.250Z
+    # amended for phase 2D, Task 11: said as a fixture says anything, a record in its transcript with the live
+    # response, since the version is the transcript's and a live response alone no longer moves it
+    said(cfg, "dev-prose", "said since")
+    code, after = answered(capsys, "session", "output", "--json", PROSE_ID)
+    assert (after["content"], after["timestamp"]) == ("said since", "2026-11-07T22:20:10.250Z")
+    assert parse_time(after["timestamp"]) == parse_ts(after["timestamp"]) == 1794090010.25  # as the catalog reads it
+    moved = ("content", "content_version", "timestamp")  # and nothing else of the answer moved with the response
+    assert all(after[key] != before[key] for key in moved)
+    assert {k: v for k, v in after.items() if k not in moved} == {k: v for k, v in before.items() if k not in moved}
+
+
+def test_the_stand_in_runner_answers_as_run_json_does_and_leaves_the_process_as_it_found_it(tmp_path, monkeypatch):
+    cfg = dev_state(tmp_path); deck = stand_in_runner(cfg)
+    monkeypatch.delenv("AGENT_INBOX_STATE", raising=False)
+    kept = (dict(os.environ), sys.stdin, sys.stdout, sys.stderr)
+    listed_rows = run(deck([cfg.agent_deck, "list", "--json"], timeout=5, env=development_env(cfg)))
+    printed = json.dumps(listed_rows.data).encode() + b"\n"  # as the stand-in prints it
+    assert (listed_rows.code, listed_rows.timed_out, len(listed_rows.data)) == (0, False, 20)
+    assert (listed_rows.stdout_len, listed_rows.stdout_sha256) == (len(printed), hashlib.sha256(printed).hexdigest())
+    refused = run(deck([cfg.agent_deck, "health", "--json"], timeout=5))
+    assert (refused.code, refused.data, refused.stdout_len, refused.timed_out) == (2, None, 0, False)
+    # its stdin is the call's, an empty one with none given: a send reads the text, or refuses an empty message
+    sent = []
+    monkeypatch.setattr(fake_cli, "_tmux", lambda state, *args: subprocess.CompletedProcess(args, 0, "", ""))
+    monkeypatch.setattr(fake_cli, "_talk_back", lambda state, row, text: sent.append((row["id"], text)))
+    send = [cfg.agent_deck, "session", "send", "--json", "--no-tag", "--message-file", "-", "--", PROSE_ID]
+    assert run(deck(send, timeout=5)).code == 2 and sent == []
+    assert run(deck(send, stdin="Append speed most.", timeout=5)).data["message"] == "Append speed most."
+    assert sent == [(PROSE_ID, "Append speed most.")]
+    assert (dict(os.environ), sys.stdin, sys.stdout, sys.stderr) == kept
+
+
+# Phase 2D, Task 11: the stand-in's `content_version` is its transcript's, and `dev-fleet declare` (C4.6; C8.12).
+import re, uuid
+from agent_inbox.ids import UUID4
+from agent_inbox.readers import declarations
+from agent_inbox.sources import VERSION
+
+# Test helpers
+PROSE_TITLE = "dev-prose"
+BARE_ID = fleet.LISTED[0].id                             # a session the fleet lists and runs no pane for: it has no transcript
+
+def up_files(tmp_path, monkeypatch):
+    """The fleet's files written and no tmux started (`helpers.dev_state`), and the stand-in agent-deck pointed at them
+    as these files' other tests point it. The state directory is made where it is not there, as one under the test's
+    own `tmp_path`, which `dev_state` writes its gateway.toml into."""
+    tmp_path.mkdir(exist_ok=True)
+    cfg = dev_state(tmp_path)
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(cfg.state_dir))
+    return cfg
+
+def output(capsys, session_id, *flags):
+    """The stand-in's `session output --json` for the session, exit 0, as JSON."""
+    code, out = answered(capsys, "session", "output", "--json", *flags, session_id)
+    assert code == 0
+    return out
+
+def transcript_of(cfg, title):
+    return fleet._transcript(cfg, fleet._fixture(title))
+
+def hook_record(transcript):
+    """A record that is no response, as a hook's or the harness's own after a turn: it only makes the file longer."""
+    return {"type": "system", "subtype": "stop_hook_summary", "uuid": str(uuid.uuid4()), "parentUuid": talkback.last_uuid(transcript)}
+
+def declared(cfg, capsys, *words):
+    """`agent-inbox --env dev dev-fleet declare <words>`: its exit code, its stdout and its stderr."""
+    code = main(["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet", "declare", *words])
+    out = capsys.readouterr()
+    return code, out.out.strip(), out.err
+
+def spooled(cfg):
+    """The names of whatever the development spool holds, a spool that is not there holding nothing."""
+    return sorted(path.name for path in (cfg.state_dir / "declarations").glob("*"))
+
+SHIP = ("--ask", "Ship the fixture build now?", "--option", "A|Ship", "--option", "B|Hold|nothing changes", "--recommended", "A", "--blocking")
+
+
+def test_the_stand_ins_version_is_the_transcripts_size_and_time_not_its_words(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    transcript = transcript_of(cfg, PROSE_TITLE)
+    before = output(capsys, PROSE_ID)
+    assert before["content_version"] == fake_cli.content_version(transcript) and VERSION.fullmatch(before["content_version"])
+    stat = transcript.stat()                                 # agent-deck's own form: v1-<path hash>-<size>-<mtime ns>
+    assert before["content_version"] == (
+        f"v1-{hashlib.sha256(str(transcript).encode()).hexdigest()[:8]}-{stat.st_size}-{stat.st_mtime_ns}")
+    assert output(capsys, PROSE_ID, "--if-version", before["content_version"]) == {
+        "success": True, "unchanged": True, "content_version": before["content_version"]}
+    talkback.append(transcript, [hook_record(transcript)])       # the file grows; the response does not change
+    after = output(capsys, PROSE_ID, "--if-version", before["content_version"])
+    assert (after["content"], after["timestamp"]) == (before["content"], before["timestamp"])
+    assert after["content_version"] != before["content_version"]         # the version moved under an unchanged response
+    assert after["content_version"] == fake_cli.content_version(transcript)
+    # and a response alone, with no record of it, moves nothing: the version names the transcript, not the response
+    talkback.write_live(cfg.state_dir, PROSE_ID, response="said, and no record of it")
+    assert output(capsys, PROSE_ID)["content_version"] == after["content_version"]
+
+def test_a_session_with_no_transcript_carries_no_version_and_is_never_unchanged(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    out = output(capsys, BARE_ID)
+    assert "content_version" not in out and parse_time(out["timestamp"]) is not None and isinstance(out["content"], str)
+    again = output(capsys, BARE_ID, "--if-version", "v1-00000000-1-1")
+    assert "unchanged" not in again and again == out
+    # nor does a pane fixture whose transcript file is gone: its row names a path, and no file is there to name
+    transcript = transcript_of(cfg, PROSE_TITLE); kept = output(capsys, PROSE_ID); transcript.unlink()
+    assert fake_cli.content_version(transcript) is None
+    gone = output(capsys, PROSE_ID, "--if-version", kept["content_version"])
+    assert gone == {key: value for key, value in kept.items() if key != "content_version"}
+
+def test_a_reply_is_the_live_response_before_it_is_a_record_and_the_version_is_read_before_the_response(
+        tmp_path, capsys, monkeypatch):
+    # so that no read pairs the transcript's new version with the response it had before: such an answer would be
+    # `unchanged` at every later read, and the gateway would keep the old words for good
+    cfg = up_files(tmp_path, monkeypatch); row = fleet._listed(cfg, PROSE_TITLE); live_at_the_record = []
+    append = talkback.append
+    def appended(transcript, records):
+        live_at_the_record.append(talkback.read_live(cfg.state_dir, PROSE_ID).get("response"))
+        return append(transcript, records)
+    monkeypatch.setattr(talkback, "append", appended)
+    fake_cli._talk_back(cfg.state_dir, row, "Append speed most.")       # the stand-in's send
+    fleet.declare(cfg, PROSE_TITLE, ["--ask", "Which host takes the canary?"])
+    assert live_at_the_record == [scripted_reply(PROSE_TITLE, 0),
+                                  "Declared by the development fleet.\n\nWhich host takes the canary?"]
+    monkeypatch.setattr(talkback, "append", append)
+    stat, between = fake_cli.content_version, ["Said in between."]
+    def versioned(transcript):                                         # a reply said just before the version is taken
+        if between:
+            said(cfg, PROSE_TITLE, between.pop())
+        return stat(transcript)
+    monkeypatch.setattr(fake_cli, "content_version", versioned)
+    out = output(capsys, PROSE_ID)
+    assert (out["content"], out["content_version"]) == ("Said in between.", stat(transcript_of(cfg, PROSE_TITLE)))
+
+def test_a_panes_own_answer_is_the_live_response_before_it_is_a_record_and_idle_only_after_it(
+        tmp_path, capsys, monkeypatch):
+    # the fleet's third writer of a response (`panes._answer`: a menu or a dialog answered at its pane), in the order
+    # the other two hold, so that a `session output` that falls inside the answer never pairs the transcript's new
+    # version with the words the answer replaced; and the session is idle only once its record is there
+    cfg = up_files(tmp_path, monkeypatch); state = cfg.state_dir; reply = "Using Strict (Recommended) for the evaluation."
+    append, seen = talkback.append, []
+    def watched(session_id, held):
+        """`talkback.append` made to note the session as it stands at the record and just after it: its live response
+        and substate with the version read then, then its live substate with a read that holds the version `held`."""
+        def appended(transcript, records):
+            live = talkback.read_live(state, session_id)
+            seen.append((live.get("response"), live.get("substate"), output(capsys, session_id)["content_version"]))
+            append(transcript, records)
+            seen.append((talkback.read_live(state, session_id).get("substate"), output(capsys, session_id, "--if-version", held)))
+        monkeypatch.setattr(talkback, "append", appended)
+    before = output(capsys, MENU_ID); transcript = transcript_of(cfg, "dev-menu")
+    assert talkback.read_live(state, MENU_ID) == {} and len(panes.open_calls(transcript)) == 1
+    watched(MENU_ID, before["content_version"])
+    assert panes._answer(state, "dev-menu", "answered", reply=reply) == reply
+    at_the_record, (substate, between) = seen; seen.clear()
+    # at the record the reply is the live response already, read under the older version, and the menu not yet idle
+    assert at_the_record == (reply, None, before["content_version"])
+    # between the record and the idle state it is read whole under the new version, never `unchanged` with the old words
+    assert substate is None and "unchanged" not in between and between["content"] == reply != before["content"]
+    assert between["content_version"] == fake_cli.content_version(transcript) != before["content_version"]
+    live = talkback.read_live(state, MENU_ID)
+    assert (live["substate"], live["response"], live["response_at"]) == (panes.IDLE, reply, between["timestamp"])
+    assert panes.open_calls(transcript) == [] and output(capsys, MENU_ID, "--if-version", between["content_version"]) == {
+        "success": True, "unchanged": True, "content_version": between["content_version"]}
+    # a rejection with no reply says nothing new: its records alone, then idle, the last response the one it had
+    was = output(capsys, PERMISSION_ID); transcript = transcript_of(cfg, "dev-permission")
+    watched(PERMISSION_ID, was["content_version"])
+    assert panes._answer(state, "dev-permission", panes.REJECTED + panes.REJECTED_STOP, rejected=True) == was["content"]
+    at_the_record, (substate, between) = seen
+    assert at_the_record == (None, None, was["content_version"]) and substate is None
+    assert between == {**was, "content_version": fake_cli.content_version(transcript)} != was
+    assert talkback.read_live(state, PERMISSION_ID) == {"substate": panes.IDLE} and panes.open_calls(transcript) == []
+
+def test_dev_fleet_declare_writes_the_tools_own_record_and_the_response_that_asks(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    before = output(capsys, PROSE_ID); transcript = transcript_of(cfg, PROSE_TITLE); held = transcript_records(cfg, PROSE_TITLE)
+    code, record_id, err = declared(cfg, capsys, PROSE_TITLE, *SHIP)
+    raw = (cfg.state_dir / "declarations" / f"{record_id}.json").read_bytes()
+    assert code == 0 and declarations.failure(raw, record_id) is None          # the gateway's own validation takes it
+    record = json.loads(raw)
+    assert record["tmux_session"] == fleet._listed(cfg, PROSE_TITLE)["tmux_session"] and record["ask"] == SHIP[1]
+    out = output(capsys, PROSE_ID)
+    assert out["content"].endswith("Ship the fixture build now?") and parse_time(out["timestamp"]) > parse_ts(record["at"])
+    assert out["content_version"] != before["content_version"]    # the transcript took the response that asks
+    # beyond the brief's: the id alone is printed; the spool is the development gateway's own, the tool's file in it
+    # and nothing else; and the response is one record more, the assistant's turn that ends, a second after the record
+    assert err == "" and spooled(cfg) == [f"{record_id}.json"] and declarations.spool_dir(cfg) == cfg.state_dir / "declarations"
+    assert [option["label"] for option in record["options"]] == ["Ship", "Hold"] and record["blocking"] is True
+    assert out["content"] == "Declared by the development fleet.\n\nShip the fixture build now?"
+    assert abs(parse_time(out["timestamp"]) - parse_ts(record["at"]) - 1.0) < 0.002
+    *earlier, last = transcript_records(cfg, PROSE_TITLE)
+    assert earlier == held and (last["type"], last["parentUuid"], last["timestamp"]) == ("assistant", held[-1]["uuid"], out["timestamp"])
+    assert last["sessionId"] == held[-1]["sessionId"] and last["message"]["stop_reason"] == "end_turn"
+    assert last["message"]["content"] == [{"type": "text", "text": out["content"]}]
+    assert transcript.stat().st_mode & 0o777 == 0o600
+
+def test_dev_fleet_declare_menu_writes_the_record_alone(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    before = output(capsys, MENU_ID)
+    code, record_id, _ = declared(cfg, capsys, "dev-menu", "--menu", "--ask", panes.MENU_QUESTION, "--deadline", "2h")
+    assert code == 0 and (cfg.state_dir / "declarations" / f"{record_id}.json").exists()
+    assert output(capsys, MENU_ID) == before                      # the session's output as it was: its menu asks, later
+    # beyond the brief's: `--menu` is the fleet's own flag before the title too, and nowhere else on the line, where
+    # the rest is the tool's as it stands, which knows no such flag
+    code, second, _ = declared(cfg, capsys, "--menu", "dev-menu", "--ask", panes.MENU_QUESTION)
+    assert code == 0 and spooled(cfg) == sorted(f"{name}.json" for name in (record_id, second))
+    code, out, err = declared(cfg, capsys, "dev-menu", "--ask", panes.MENU_QUESTION, "--menu")
+    assert (code, out) == (1, "") and "no flag of inbox-declare" in err and len(spooled(cfg)) == 2
+    assert output(capsys, MENU_ID) == before and talkback.read_live(cfg.state_dir, MENU_ID) == {}
+
+def test_dev_fleet_declare_passes_the_tools_refusals_on_and_is_refused_in_production(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path / "dev", monkeypatch)
+    code, out, err = declared(cfg, capsys, PROSE_TITLE, "--option", "A|Ship", "--option", "B|Hold")       # no `--ask`
+    assert (code, out) == (1, "") and "--ask" in err and not list((cfg.state_dir / "declarations").glob("*"))
+    code, out, err = declared(cfg, capsys, "no-such-session", *SHIP)
+    assert (code, out) == (1, "") and not list((cfg.state_dir / "declarations").glob("*"))
+    (tmp_path / "prod").mkdir(); (tmp_path / "prod" / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    assert main(["--env", "prod", "--state-dir", str(tmp_path / "prod"), "dev-fleet", "declare", PROSE_TITLE, *SHIP]) == 1
+    assert "development" in capsys.readouterr().err and not (tmp_path / "prod" / "declarations").exists()
+
+def test_declare_refuses_before_it_writes_anything_and_names_the_tool_it_cannot_find(tmp_path, capsys, monkeypatch):
+    cfg = up_files(tmp_path / "dev", monkeypatch)
+    kept = (transcript_of(cfg, PROSE_TITLE).read_bytes(), talkback.read_live(cfg.state_dir, PROSE_ID))
+    unchanged = lambda: (transcript_of(cfg, PROSE_TITLE).read_bytes(), talkback.read_live(cfg.state_dir, PROSE_ID)) == kept
+    # a refusal of the tool's is one line that holds its clause and nothing of the arguments
+    code, out, err = declared(cfg, capsys, PROSE_TITLE, "--ask", "Ship the secret build now?", "--deadline", "soon")
+    assert (code, out) == (1, "") and err == ("inbox-declare: --deadline must be whole minutes or hours, as 90m or 2h, "
+                                              "from 1 minute to 7 days; nothing declared\n")
+    assert spooled(cfg) == [] and unchanged()
+    # a session the fleet lists and runs no pane for, on hera or on its remote, has no pane to declare from
+    for title, why in (("dev-idle", "no fixture session dev-idle"), ("dev-remote-shell", "no fixture session")):
+        with pytest.raises(fleet.FleetError, match=why):
+            fleet.declare(cfg, title, list(SHIP))
+    assert spooled(cfg) == [] and unchanged()
+    # the tool is loaded by its path in the checkout, and one that is not there is named
+    assert fleet.INBOX_DECLARE == Path(__file__).resolve().parents[2] / "tools" / "inbox-declare"
+    monkeypatch.setattr(fleet, "INBOX_DECLARE", tmp_path / "tools" / "inbox-declare")
+    with pytest.raises(fleet.FleetError, match=re.escape(str(tmp_path / "tools" / "inbox-declare"))):
+        fleet.declare(cfg, PROSE_TITLE, list(SHIP))
+    assert spooled(cfg) == [] and unchanged()
+    # production's configuration is refused before the tool is looked for or the home's spool is named
+    monkeypatch.setattr(fleet, "spool_dir", lambda cfg: pytest.fail("the spool was named"))
+    with pytest.raises(fleet.FleetError, match="development"):
+        fleet.declare(scratch_production(tmp_path / "prod"), PROSE_TITLE, list(SHIP))
+    # and a fleet that was never written has no session to declare for
+    (tmp_path / "bare").mkdir(); (tmp_path / "bare" / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    with pytest.raises(fleet.FleetError, match="not written"):
+        fleet.declare(load_config("dev", state_dir=tmp_path / "bare"), PROSE_TITLE, list(SHIP))
+    assert not (tmp_path / "bare" / "declarations").exists()
+
+def test_declare_returns_the_records_id_and_a_steward_s_declaration_is_written_for_the_gateway_to_drop(tmp_path, capsys,
+                                                                                                    monkeypatch):
+    cfg = up_files(tmp_path, monkeypatch)
+    record_id = fleet.declare(cfg, "conductor-dev-steward", ["--ask", "Shall the pins move?"])
+    assert spooled(cfg) == [f"{record_id}.json"] and UUID4.fullmatch(record_id)
+    record = json.loads((cfg.state_dir / "declarations" / f"{record_id}.json").read_text())
+    assert record["tmux_session"] == listed(tmp_path, "conductor-dev-steward")["tmux_session"] and record["options"] == []
+    assert output(capsys, STEWARD_ID)["content"] == "Declared by the development fleet.\n\nShall the pins move?"
+
+
+# Task 13 of the dashboard plan: `dev-fleet set` (C4.6), which rewrites fleet.json whole while the app watches.
+
+DEV = lambda tmp_path: ["--env", "dev", "--state-dir", str(tmp_path)]
+
+def test_dev_fleet_set_rewrites_fleet_json_whole_in_its_three_forms(tmp_path, capsys):
+    cfg = dev_state(tmp_path); cli = lambda *words: main([*DEV(tmp_path), "dev-fleet", "set", *words])
+    doc = lambda: json.loads((cfg.state_dir / "fleet" / "fleet.json").read_text())
+    row = lambda title: next(r for r in [*doc()["sessions"], *doc()["remotes"][0]["sessions"]] if r["title"] == title)
+    assert cli("dev-idle", "status=running", "substate=background-work", "detail=agent Explore", "background=agent:Explore the archive") == 0
+    assert {k: row("dev-idle").get(k) for k in ("status", "substate", "substate_detail", "background_work")} == {
+        "status": "running", "substate": "background-work", "substate_detail": "agent Explore",
+        "background_work": {"kind": "agent", "task": "Explore the archive", "source": "pane"}}
+    assert cli("dev-idle", "background=none", "detail=", "substate=none", "archived=true") == 0
+    assert not {"background_work", "substate_detail"} & set(row("dev-idle")) and row("dev-idle")["archived"] is True
+    assert cli("dev-remote-shell", "status=running", "detail=workflow x 1/2") == 0 and row("dev-remote-shell")["status"] == "running"
+    assert cli("--remote", "dev-remote", "reachable=false") == 0 and doc()["remotes"][0]["reachable"] is False
+    assert cli("--mail", "paused=true") == 0 and doc()["mail"]["paused"] is True
+    for bad in (["dev-idle"], ["dev-idle", "colour=red"], ["dev-idle", "archived=maybe"], ["no-such", "status=idle"],
+                ["dev-remote-shell", "background=bash"], ["--remote", "other", "reachable=true"], ["--mail", "paused=1"],
+                ["--remote", "dev-remote", "status=idle"], ["--mail"]):
+        before = doc(); assert cli(*bad) == 1 and doc() == before
+    # and against a production state directory, set up as test_dev_fleet_commands_refuse_production sets one: exit 1,
+    # its refusal on stderr, nothing written
+    prod = tmp_path / "prod"; (prod / "fleet").mkdir(parents=True); capsys.readouterr()
+    (prod / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.2"\n')
+    (prod / "fleet/keep").write_text("kept")
+    for words in (["dev-idle", "status=running"], ["--remote", "dev-remote", "reachable=false"], ["--mail", "paused=true"],
+                  ["dev-idle"], ["dev-idle", "colour"], ["--mail", "paused=1"], ["--mail", "--remote", "x"], []):
+        assert main(["--env", "prod", "--state-dir", str(prod), "dev-fleet", "set", *words]) == 1
+        assert capsys.readouterr() == ("", "the fixture fleet is the development gateway's: run it with --env dev\n")
+    assert sorted(path.name for path in prod.iterdir()) == ["fleet", "gateway.toml"]
+    assert [path.name for path in (prod / "fleet").iterdir()] == ["keep"] and (prod / "fleet/keep").read_text() == "kept"
+
+def test_a_set_row_is_the_one_listed_whatever_its_live_state_says(tmp_path):
+    cfg = dev_state(tmp_path); menu = fleet.session_id(cfg, "dev-menu")
+    talkback.write_live(cfg.state_dir, menu, status="waiting", substate="idle-at-empty-prompt", response="said")
+    fleet.set_session(cfg, "dev-menu", {"status": "running", "substate": "running"})
+    assert talkback.read_live(cfg.state_dir, menu).keys() == {"response", "response_at"}
+    listed = run(stand_in_runner(cfg)(["agent-deck", "list", "--json"], timeout=5)).data
+    assert [(r["status"], r["substate"]) for r in listed if r["title"] == "dev-menu"] == [("running", "running")]
+
+def test_what_set_can_show_that_the_fleet_does_not_show_at_its_start(tmp_path):
+    cfg = dev_state(tmp_path); deck = stand_in_runner(cfg)
+    def reads(**changes):
+        fleet.set_session(cfg, "dev-idle", {"status": "waiting", "substate": "none", "detail": "", "background": "none", **changes})
+        rows = run(deck(["agent-deck", "list", "--json"], timeout=5)).data
+        return word_of(parse_session(next(r for r in rows if r["title"] == "dev-idle"), "hera", None), Around(), "UTC")[1]
+    assert [reads(substate="account-blocked"), reads(substate="model-unavailable"), reads(substate="unknown-exit"),
+            reads(status="error"), reads(status="zzz"), reads(substate="model-limit"), reads(status="starting"),
+            reads(substate="background-work", background="agent:Explore"), reads(substate="background-work", background="teammate"),
+            reads(substate="background-work", background="monitor"), reads(substate="watching", background="watcher"),
+            reads(substate="interactive-menu")] == [
+        "account_blocked", "model_unavailable", "exited_unknown", "error", "status_unknown", "model_limit", "starting",
+        "background_agent", "background_work", "at_prompt_monitor", "at_prompt_watcher", "menu_open"]
+
+
+# Everything below goes beyond the three tests above: what the command prints and says, each key's values, the two
+# other setters, the live state's clearing, and the files as they are left.
+
+def set_cli(tmp_path, capsys, *words):
+    """`dev-fleet set` with `words` on the development state at `tmp_path`: its exit, and what it printed and said."""
+    capsys.readouterr()
+    code = main([*DEV(tmp_path), "dev-fleet", "set", *words])
+    return code, *capsys.readouterr()
+
+def test_dev_fleet_set_prints_what_it_wrote_as_one_line_of_json_and_says_why_it_refuses(tmp_path, capsys):
+    cfg = dev_state(tmp_path); ask = lambda *words: set_cli(tmp_path, capsys, *words)
+    code, out, err = ask("dev-idle", "status=running", "substate=running")
+    assert (code, err, out.count("\n")) == (0, "", 1) and json.loads(out) == fleet_doc(cfg)["sessions"][5] == {
+        **fleet._listed_row(fleet.LISTED[0], fleet_doc(cfg)["sessions"][5]["last_activity_at"]), "status": "running",
+        "substate": "running"}
+    assert ask("--remote", "dev-remote", "reachable=false") == (0, '{"name": "dev-remote", "reachable": false}\n', "")
+    assert ask("--remote", "dev-remote", "reachable=true") == (0, '{"name": "dev-remote", "reachable": true}\n', "")
+    assert ask("--mail", "paused=true") == (0, '{"paused": true}\n', "") and fleet_doc(cfg)["mail"]["paused"] is True
+    assert ask("--mail", "paused=false") == (0, '{"paused": false}\n', "") and fleet_doc(cfg)["mail"]["paused"] is False
+    before = fleet_doc(cfg)
+    for words, why in (
+            ((), "dev-fleet set takes a session's title and its changes, each <key>=<value>"),
+            (("dev-idle",), "nothing to set on dev-idle: dev-fleet set takes one <key>=<value> or more, of status, "
+                            "substate, detail, background, archived"),
+            (("dev-idle", "colour=red"), "colour is no key of a session's row: dev-fleet set takes status, substate, "
+                                         "detail, background, archived"),
+            (("dev-idle", "running"), "running is no <key>=<value>"),
+            (("dev-idle", "=running"), "=running is no <key>=<value>"),
+            (("dev-idle", "status=idle", "status=running"), "status is given twice"),
+            (("dev-idle", "archived=maybe"), "archived takes true or false, not maybe"),
+            (("dev-idle", "archived=True"), "archived takes true or false, not True"),
+            (("dev-idle", "status="), "status takes agent-deck's word for one, as running"),
+            (("dev-idle", "substate="), "substate takes agent-deck's word for one, as background-work, or none"),
+            (("dev-idle", "background="), "background takes <kind>, <kind>:<task> or none"),
+            (("dev-idle", "background=agent:"), "background takes <kind>, <kind>:<task> or none"),
+            (("dev-idle", "background=:Explore"), "background takes <kind>, <kind>:<task> or none"),
+            (("no-such", "status=idle"), "the fixture fleet lists no no-such"),
+            (("dev-remote-shell", "background=bash"), "background is hera's rows' alone: a remote's row carries no "
+                                                      "background_work"),
+            (("--remote", "other", "reachable=true"), "the fixture fleet has no remote other"),
+            (("--remote", "dev-remote", "status=idle"), "dev-fleet set --remote takes reachable=<true or false> alone"),
+            (("--remote", "dev-remote"), "dev-fleet set --remote takes reachable=<true or false> alone"),
+            (("--remote", "dev-remote", "reachable=true", "reachable=false"), "reachable is given twice"),
+            (("--remote", "dev-remote", "reachable=yes"), "reachable takes true or false, not yes"),
+            (("--mail",), "dev-fleet set --mail takes paused=<true or false> alone"),
+            (("--mail", "paused=true", "status=idle"), "dev-fleet set --mail takes paused=<true or false> alone"),
+            (("--mail", "paused=1"), "paused takes true or false, not 1"),
+            (("--mail", "--remote", "dev-remote", "reachable=false"), "dev-fleet set takes --remote or --mail, not both")):
+        assert ask(*words) == (1, "", why + "\n") and fleet_doc(cfg) == before, words
+
+def test_each_key_of_a_set_writes_the_row_as_agent_deck_would_list_it(tmp_path):
+    cfg = dev_state(tmp_path); first = fleet_doc(cfg); idle = dict(first["sessions"][5])
+    change = lambda **changes: fleet.set_session(cfg, "dev-idle", changes)
+    assert change(detail="1 shell") == {**idle, "substate_detail": "1 shell"} == fleet_doc(cfg)["sessions"][5]
+    assert change(detail="") == idle and change(detail="") == idle                # a key that is not there stays out
+    assert change(background="bash") == {**idle, "background_work": {"kind": "bash", "source": "pane"}}
+    assert change(background="workflow:a: b")["background_work"] == {"kind": "workflow", "task": "a: b", "source": "pane"}
+    assert change(background="none") == idle and change(background="none") == idle
+    assert change(archived="true") == {**idle, "archived": True} and change(archived="false") == idle
+    assert change(substate="none") == {k: v for k, v in idle.items() if k != "substate"}
+    assert change(substate="idle-at-empty-prompt", status="waiting") == idle
+    assert change(status="none")["status"] == "none"                             # `none` is a word like any other here
+    change(status="waiting")
+    # nothing else of the file moved: the other rows, the remote, the outputs, the conductors and the mail
+    assert fleet_doc(cfg) == first
+    # a remote's row takes every key but `background`, and a pane fixture's row every key
+    there = fleet.set_session(cfg, "dev-remote-workflow", {"status": "waiting", "substate": "none", "detail": "",
+                                                           "archived": "true"})
+    assert there == fleet_doc(cfg)["remotes"][0]["sessions"][0] == {
+        "id": REMOTE_ID, "title": "dev-remote-workflow", "group": "dev-fleet", "tool": "claude", "status": "waiting",
+        "last_activity_at": there["last_activity_at"], "archived": True}
+    menu = fleet.set_session(cfg, "dev-menu", {"substate": "none", "background": "watcher"})
+    assert "substate" not in menu and menu["background_work"] == {"kind": "watcher", "source": "pane"}
+    assert menu["tmux_session"] == first["sessions"][0]["tmux_session"]
+    # a pane fixture whose row names no substate asks nothing, and is no open menu to a send
+    assert talkback.live_substate(cfg.state_dir, MENU_ID, menu) is None
+    # the file as `write_fleet` leaves one: mode 0600, and no temporary file beside it
+    path = cfg.state_dir / "fleet" / "fleet.json"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.read_text() == json.dumps(fleet_doc(cfg), indent=1)
+    assert sorted(p.name for p in path.parent.iterdir() if p.is_file()) == ["fleet.json"]
+
+@pytest.mark.parametrize("changes,why", [({}, "nothing to set on dev-idle"), ({"colour": "red"}, "colour is no key"),
+                                         ({"status": "running", "exit_code": "1"}, "exit_code is no key"),
+                                         ({"archived": "yes"}, "archived takes true or false, not yes")])
+def test_a_set_that_is_refused_writes_nothing_and_clears_no_live_state(tmp_path, changes, why):
+    cfg = dev_state(tmp_path); path = cfg.state_dir / "fleet" / "fleet.json"; before = (path.read_text(), path.stat().st_mtime_ns)
+    talkback.write_live(cfg.state_dir, IDLE_ID, status="running", substate="running")
+    with pytest.raises(fleet.FleetError, match=why):
+        fleet.set_session(cfg, "dev-idle", changes)
+    assert (path.read_text(), path.stat().st_mtime_ns) == before
+    assert talkback.read_live(cfg.state_dir, IDLE_ID) == {"status": "running", "substate": "running"}
+
+def test_set_remote_and_set_mail_write_their_one_value_and_nothing_else(tmp_path):
+    cfg = dev_state(tmp_path); first = fleet_doc(cfg); deck = stand_in_runner(cfg)
+    assert fleet.set_remote(cfg, "dev-remote", reachable=False) is None
+    assert fleet_doc(cfg) == {**first, "remotes": [{**first["remotes"][0], "reachable": False}]}
+    assert run(deck(["agent-deck", "remote", "sessions", "dev-remote", "--json", "--with-errors"], timeout=5)).data == UNREACHABLE
+    fleet.set_remote(cfg, "dev-remote", reachable=True)
+    assert fleet.set_mail(cfg, paused=True) is None and fleet_doc(cfg) == {**first, "mail": {**first["mail"], "paused": True}}
+    fleet.set_mail(cfg, paused=False)
+    assert fleet_doc(cfg) == first
+    with pytest.raises(fleet.FleetError, match="the fixture fleet has no remote hera"):
+        fleet.set_remote(cfg, "hera", reachable=False)
+    # a fleet whose files an earlier build wrote, with no `mail`, and one that is not written
+    rewritten(cfg, lambda doc: doc.pop("mail"))
+    with pytest.raises(fleet.FleetError, match="holds no mail: run dev-fleet down, then dev-fleet up"):
+        fleet.set_mail(cfg, paused=True)
+    (cfg.state_dir / "fleet" / "fleet.json").unlink()
+    for call in (lambda: fleet.set_mail(cfg, paused=True), lambda: fleet.set_remote(cfg, "dev-remote", reachable=False),
+                 lambda: fleet.set_session(cfg, "dev-idle", {"status": "running"}),
+                 lambda: fleet.set_words(cfg, ["dev-idle", "status=running"])):
+        with pytest.raises(fleet.FleetError, match="the fixture fleet is not written: run dev-fleet up first"):
+            call()
+    assert not (cfg.state_dir / "fleet" / "fleet.json").exists()
+
+@pytest.mark.parametrize("call", [lambda cfg: fleet.set_session(cfg, "dev-idle", {"status": "running"}),
+                                  lambda cfg: fleet.set_session(cfg, "dev-idle", {}),
+                                  lambda cfg: fleet.set_remote(cfg, "dev-remote", reachable=False),
+                                  lambda cfg: fleet.set_mail(cfg, paused=True),
+                                  lambda cfg: fleet.set_words(cfg, ["dev-idle", "status=running"]),
+                                  lambda cfg: fleet.set_words(cfg, ["dev-idle", "colour"])])
+def test_the_setters_refuse_production_s_configuration_before_they_read_a_word(tmp_path, call):
+    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    with pytest.raises(fleet.FleetError, match="--env dev"):
+        call(load_config("prod", state_dir=tmp_path))
+    assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
+
+def test_clear_live_takes_its_keys_out_and_writes_nothing_where_there_is_nothing_to_take(tmp_path):
+    cfg = dev_state(tmp_path); live = cfg.state_dir / "fleet" / "live" / f"{IDLE_ID}.json"
+    talkback.clear_live(cfg.state_dir, IDLE_ID, ("status", "substate"))
+    assert not live.exists()                                                     # no live state: none is made
+    talkback.write_live(cfg.state_dir, IDLE_ID, response="said", form=None)
+    written = live.stat().st_mtime_ns
+    talkback.clear_live(cfg.state_dir, IDLE_ID, ("status", "substate"))
+    assert live.stat().st_mtime_ns == written                                    # none of the keys: not written again
+    talkback.write_live(cfg.state_dir, IDLE_ID, status="running", substate="running", last_activity_at="2026-11-13T05:10:00Z")
+    talkback.clear_live(cfg.state_dir, IDLE_ID, ("status", "substate"))
+    kept = talkback.read_live(cfg.state_dir, IDLE_ID)
+    assert kept.keys() == {"response", "response_at", "form", "last_activity_at"} and kept["response"] == "said"
+    assert stat.S_IMODE(live.stat().st_mode) == 0o600 and [p.name for p in live.parent.iterdir()] == [live.name]
+    talkback.clear_live(cfg.state_dir, IDLE_ID, ("response", "response_at", "form", "last_activity_at"))
+    assert talkback.read_live(cfg.state_dir, IDLE_ID) == {}
+    with pytest.raises(ValueError, match="not a live key: colour"):
+        talkback.clear_live(cfg.state_dir, IDLE_ID, ("status", "colour"))
+
+def test_a_set_clears_the_live_status_and_substate_of_a_remote_s_session_too_and_of_no_other_session(tmp_path):
+    cfg = dev_state(tmp_path); deck = stand_in_runner(cfg)
+    for session in (REMOTE_ID, IDLE_ID):
+        talkback.write_live(cfg.state_dir, session, status="waiting", substate="idle-at-empty-prompt")
+    fleet.set_session(cfg, "dev-remote-workflow", {"detail": "1 shell"})         # whatever the keys it sets
+    assert talkback.read_live(cfg.state_dir, REMOTE_ID) == {}
+    assert talkback.read_live(cfg.state_dir, IDLE_ID) == {"status": "waiting", "substate": "idle-at-empty-prompt"}
+    rows = run(deck(["agent-deck", "remote", "sessions", "dev-remote", "--json", "--with-errors"], timeout=5)).data["sessions"]
+    assert (rows[0]["status"], rows[0]["substate"], rows[0]["substate_detail"]) == ("running", "background-work", "1 shell")
+
+
+# The fix wave after the dashboard's whole-branch review, slice C: the development fleet and the documents.
+
+from agent_inbox.readers.said import SaidReader
+from tests.helpers import make_ctx
+
+def earlier_fleet(doc, lacking):
+    """fleet.json's `doc` as a build before this one wrote it: without the key `lacking`, or, for `outputs`, with each
+    session's output the bare string that phase 2A wrote; `2A` is all of them at once, as hera's own development
+    state held it."""
+    if lacking == "2A":
+        return earlier_fleet({key: doc[key] for key in ("sessions", "outputs", "conductors")}, "outputs")
+    if lacking == "outputs":
+        return {**doc, "outputs": {session: output["content"] for session, output in doc["outputs"].items()}}
+    return {key: value for key, value in doc.items() if key != lacking}
+
+
+@pytest.mark.parametrize("lacking", ["remotes", "conductors_enabled", "mail", "outputs", "2A"])
+@pytest.mark.parametrize("argv", [["list", "--json"], ["remote", "list", "--json"], ["conductor", "status", "--json"],
+                                  ["session", "output", "--json", IDLE_ID]])
+def test_the_stand_in_refuses_an_earlier_builds_fleet_in_one_line_and_no_traceback(tmp_path, capsys, monkeypatch,
+                                                                                   lacking, argv):  # M8 of the review
+    cfg = dev_state(tmp_path); path = cfg.state_dir / "fleet" / "fleet.json"
+    monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    path.write_text(json.dumps(earlier_fleet(fleet_doc(cfg), lacking)))
+    code, (out, err) = fake_cli.main(argv), capsys.readouterr()      # a KeyError or a TypeError here is the traceback
+    assert (code, out) == (2, "") and err == (f"agent-deck (development fleet): {path} is not a fleet this build "
+                                              "wrote: run dev-fleet down, then dev-fleet up\n")
+
+
+@pytest.mark.parametrize("doc", ["[]", "{}", '{"sessions": {}}', "null"])
+def test_the_stand_in_refuses_a_fleet_json_that_is_no_fleets_object(tmp_path, capsys, monkeypatch, doc):
+    cfg = dev_state(tmp_path); monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    (cfg.state_dir / "fleet" / "fleet.json").write_text(doc)
+    assert fake_cli.main(["list", "--json"]) == 2
+    said = capsys.readouterr()
+    assert said.out == "" and said.err.count("\n") == 1 and "run dev-fleet down, then dev-fleet up" in said.err
+
+
+def test_a_fleet_whose_files_hold_no_mail_is_not_this_builds(tmp_path):         # M8: `up` refuses beside such a fleet
+    cfg = dev_state(tmp_path)
+    assert fleet._written(cfg)
+    for lacking in ("mail", "remotes"):
+        doc = fleet_doc(cfg)
+        rewritten(cfg, lambda doc: doc.pop(lacking))
+        assert not fleet._written(cfg), lacking
+        (cfg.state_dir / "fleet" / "fleet.json").write_text(json.dumps(doc))
+    assert fleet._written(cfg)
+
+
+def test_the_gateways_said_time_moves_when_a_fixture_says_the_same_words_again(tmp_path, monkeypatch):   # M9
+    # dev-positron's every reply is `Noted.` (`talkback._ANY`): the said read asks by `--if-version`, and keeps what it
+    # has on `unchanged`, so the second reply's time is served only if the stand-in's version moved with it
+    ctx = make_ctx(tmp_path, "dev"); fleet.write_fleet(ctx.cfg); deck = stand_in_runner(ctx.cfg)
+    ctx.run = deck; ctx.catalog = Catalog(ctx.cfg, ctx.clock, run=deck); run(ctx.catalog.refresh_local())
+    session = ctx.catalog.session(POSITRON_ID); reader = SaidReader(ctx)
+    wall = SimpleNamespace(time=lambda: 1794090010.0, strftime=time.strftime, gmtime=time.gmtime)
+    monkeypatch.setattr(talkback, "time", wall)                                  # 2026-11-07T22:20:10Z
+    def read():
+        ctx.clock.advance(61); run(reader.ensure([session], fresh_s=60)); kept = reader.get(POSITRON_ID)
+        return kept.said, kept.at, kept.as_of == ctx.clock.now()
+    assert read()[0] == "The fixture evaluation passed on every lane."
+    # amended for phase 2D, Task 11: each reply said as the stand-in's send says one, a record in the transcript
+    # with the live response (`said`): the version is the transcript's, which the record moves
+    said(ctx.cfg, "dev-positron", talkback.scripted_reply("dev-positron", 0))
+    assert read() == ("Noted.", 1794090010.0, True) == read()                    # read, and then unchanged
+    wall.time = lambda: 1794090070.5
+    said(ctx.cfg, "dev-positron", talkback.scripted_reply("dev-positron", 1))
+    assert read() == ("Noted.", 1794090070.5, True)                              # the same words, said a minute later
+
+
+from tests.helpers import CONTRACTS
+
+
+def c4_6(bullet):
+    """The one bullet of the contracts' C4.6 that begins `- **<bullet>`, as written, on its one line."""
+    section = CONTRACTS.read_text(encoding="utf-8").split("\n### 4.6 ")[1].split("\n## ")[0]
+    (line,) = [line for line in section.splitlines() if line.startswith(f"- **{bullet}")]
+    return line
+
+
+def test_c4_6_says_what_the_fleet_writes_what_its_stand_in_answers_and_what_set_takes(tmp_path, capsys, monkeypatch):
+    # M13 of the dashboard's whole-branch review: four sentences of C4.6 trailed the build. Each is read here, by the
+    # build's own names, beside the behaviour it states.
+    cfg = dev_state(tmp_path); doc = fleet_doc(cfg); monkeypatch.setenv("AGENT_INBOX_STATE", str(tmp_path))
+    # (1) fleet.json: every key it holds, and the conductors, dev-ops's among them
+    written = c4_6("`fleet.json`")
+    assert all(f"`{key}`" in written for key in doc) and len(doc) == 6
+    conductors = written.split("`conductors`,")[1].split("`conductors_enabled`")[0]
+    assert "the director's" in conductors and "each steward's" in conductors and f"`{fleet.OPS}`'s" in conductors
+    assert [c["name"] for c in doc["conductors"]] == list(fleet.CONDUCTORS) and fleet.OPS in fleet.CONDUCTORS
+    # (2) a last response's time is its live `response_at` before `outputs`' own; amended for phase 2D, Task 11: its
+    # version is the transcript's, as C4.6's later bullet says, so the same words said again are another version
+    # by the record that says them, and a session with no transcript, as dev-idle, carries none
+    deck = c4_6("agent-deck's stand-in")
+    assert "`response_at`" in deck and "`outputs`" in deck and "another version" in deck
+    version = c4_6("The stand-in's `content_version`.")
+    assert "the size and the modification time of the session's transcript file" in version
+    before = answered(capsys, "session", "output", "--json", IDLE_ID)[1]
+    assert before["timestamp"] == doc["outputs"][IDLE_ID]["timestamp"]
+    talkback.write_live(cfg.state_dir, IDLE_ID, response=doc["outputs"][IDLE_ID]["content"])
+    after = answered(capsys, "session", "output", "--json", IDLE_ID)[1]
+    assert after["timestamp"] == talkback.read_live(cfg.state_dir, IDLE_ID)["response_at"] != before["timestamp"]
+    assert after["content"] == before["content"] and "content_version" not in before and "content_version" not in after
+    first = answered(capsys, "session", "output", "--json", PROSE_ID)[1]
+    said(cfg, "dev-prose", first["content"])
+    again = answered(capsys, "session", "output", "--json", PROSE_ID)[1]
+    assert again["content"] == first["content"] and again["content_version"] != first["content_version"]
+    # (3) a session with no pane, and every other call through a remote
+    assert "no pane" in deck and "`tmux_session`" in deck and "any other call through a remote" in deck
+    assert "tmux_session" not in doc["sessions"][5] and doc["sessions"][5]["id"] == IDLE_ID
+    assert answered(capsys, "session", "output", "--pane", "--json", IDLE_ID)[1]["content"] == after["content"]
+    send = ["session", "send", "--json", "--no-tag", "--message-file", "-", "--", IDLE_ID]
+    assert answered(capsys, *send) == (2, "")
+    for through in (["session", "show", "--json", REMOTE_ID], ["list", "--json"], ["session", "send", "--json", REMOTE_ID]):
+        assert answered(capsys, "remote", "dev-remote", *through) == (2, "")
+    # (4) `dev-fleet set`: every key it takes, one or more, its two words for none, and what it prints and clears
+    sets = c4_6("`agent-inbox --env dev dev-fleet set`")
+    assert all(f"`{key}=<" in sets for key in fleet.SESSION_KEYS) and "one assignment or more" in sets
+    assert "`none`" in sets and "empty" in sets and "one line of JSON" in sets and "live `status` and `substate`" in sets
+    talkback.write_live(cfg.state_dir, IDLE_ID, status="running", substate="running")
+    assert set_cli(tmp_path, capsys, "dev-idle")[0] == 1                           # no assignment: refused
+    code, out, err = set_cli(tmp_path, capsys, "dev-idle", "substate=none", "detail=")
+    assert (code, err, out.count("\n")) == (0, "", 1) and json.loads(out) == fleet_doc(cfg)["sessions"][5]
+    assert "substate" not in json.loads(out) and "substate_detail" not in json.loads(out)
+    assert not {"status", "substate"} & set(talkback.read_live(cfg.state_dir, IDLE_ID))
+
+
+@needs_tmux
+def test_down_touches_no_file_and_the_next_up_writes_the_fleet_again_and_keeps_the_directors_directory(tmp_path):
+    # M11 of the dashboard's whole-branch review, as the README's step 8 says it
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
+    try:
+        fleet.up(cfg)
+        state = data_dir(cfg) / "state.json"
+        state.write_text(json.dumps({**json.loads(state.read_text()), "kept": 1}))
+        fleet.set_session(cfg, "dev-idle", {"status": "running", "substate": "running"})
+        talkback.write_live(cfg.state_dir, IDLE_ID, response="said since")
+        steward = stewards_dir(cfg) / "dev-steward"
+        assert respond(steward, "dev-1 A", time.time()).startswith("applied dev-1 A")
+        files = lambda: {path: path.read_bytes() for path in sorted((tmp_path / "fleet").rglob("*")) if path.is_file()}
+        kept = files(); director = sorted(path.name for path in data_dir(cfg).iterdir())
+        fleet.down(cfg)
+        assert files() == kept and fleet.status(cfg)["sessions"] == 0            # the server killed, and nothing else
+        assert fleet.up(cfg)["sessions"] == 5
+        # the fleet's files written again: the set, what was said since and the steward's D-3 are gone
+        assert listed(tmp_path, "dev-idle") == fleet._listed_row(fleet.LISTED[0], listed(tmp_path, "dev-idle")["last_activity_at"])
+        assert talkback.read_live(cfg.state_dir, IDLE_ID) == {}
+        assert "D-3" not in (steward / "DECISIONS.md").read_text() and "waiting-john=1" in (steward / "STATUS").read_text()
+        # the director's directory kept: its stores, and what else state.json held, the fleet's two sections seeded anew
+        assert sorted(path.name for path in data_dir(cfg).iterdir()) == director
+        assert json.loads(state.read_text())["kept"] == 1
+    finally:
+        fleet.down(cfg)
+
+
+# Phase 2D, Task 1: `dev-fleet set <title> hold=<reason>` (C4.6, C8.10), the fixture session's withheld key, which the
+# scanner's stand-in pages as a `held` entry of each pass until `hold=none`.
+
+def quiet_askers(tmp_path):
+    """The fleet's three askers answered in their live state, so that `fleet.questions` reads no pane and needs no
+    tmux server."""
+    for session_id in (MENU_ID, PERMISSION_ID):
+        talkback.write_live(tmp_path, session_id, substate="idle-at-empty-prompt")
+    talkback.write_live(tmp_path, PROSE_ID, response=scripted_reply("dev-prose", 0))
+
+def test_dev_fleet_set_hold_pages_a_held_key_and_none_ends_it(tmp_path, capsys):
+    cfg = dev_state(tmp_path); ask = lambda *words: set_cli(tmp_path, capsys, *words)
+    quiet_askers(tmp_path)
+    held = lambda reason: [{"where": "local/dev-limited", "session": listed(tmp_path, "dev-limited"), "text": "",
+                            "question": reason, "kind": "held"}]
+    assert fleet.holds(cfg) == [] and "holds" not in fleet_doc(cfg)              # a fleet as written holds no key
+    row = listed(tmp_path, "dev-limited")
+    code, out, err = ask("dev-limited", "hold=a", "draft")                       # `dev-fleet set dev-limited hold=a draft`
+    assert (code, err, out.count("\n")) == (0, "", 1) and json.loads(out) == {"session": row, "hold": "a draft"}
+    assert fleet_doc(cfg)["holds"] == {"dev-limited": "a draft"} and listed(tmp_path, "dev-limited") == row
+    assert fleet.holds(cfg) == held("a draft")
+    assert [entry["kind"] for entry in fleet.questions(cfg)] == ["stall", "held"] and fleet.questions(cfg)[-1]["kind"] == "held"
+    # `hold=` is the line's last assignment: every word after it is the reason's, a <key>=<value> among them
+    code, out, err = ask("dev-limited", "status=waiting", "hold=a", "draft", "key=value")
+    assert (code, err) == (0, "") and json.loads(out) == {"session": listed(tmp_path, "dev-limited"), "hold": "a draft key=value"}
+    assert fleet.holds(cfg) == held("a draft key=value") and listed(tmp_path, "dev-limited")["status"] == "waiting"
+    assert ask("dev-limited", "hold=one quoted word")[0] == 0 and fleet.holds(cfg) == held("one quoted word")
+    # a second session's hold stands beside it, in the order of hera's rows; an archived session's is not paged
+    assert ask("dev-idle", "hold=a menu is open")[0] == 0
+    assert [(entry["where"], entry["question"]) for entry in fleet.holds(cfg)] == [
+        ("local/dev-idle", "a menu is open"), ("local/dev-limited", "one quoted word")]
+    assert ask("dev-idle", "archived=true")[0] == 0 and fleet.holds(cfg) == held("one quoted word")
+    assert ask("dev-idle", "archived=false", "hold=none")[0] == 0 and fleet_doc(cfg)["holds"] == {"dev-limited": "one quoted word"}
+    code, out, err = ask("dev-limited", "hold=none")
+    assert (code, err) == (0, "") and json.loads(out) == {"session": listed(tmp_path, "dev-limited"), "hold": None}
+    assert fleet.holds(cfg) == [] and "holds" not in fleet_doc(cfg) and fleet.questions(cfg)[-1]["kind"] == "stall"
+    assert ask("dev-limited", "hold=none")[0] == 0 and "holds" not in fleet_doc(cfg)   # none to end: none written
+
+def test_a_hold_is_refused_for_a_remote_for_mail_and_out_of_its_form_and_writes_nothing(tmp_path, capsys):
+    cfg = dev_state(tmp_path); ask = lambda *words: set_cli(tmp_path, capsys, *words)
+    assert ask("dev-limited", "hold=a draft")[0] == 0
+    before = fleet_doc(cfg)
+    alone = "hold is a session of hera's alone: dev-fleet set takes it with neither --remote nor --mail"
+    for words, why in (
+            (("--remote", "dev-remote", "hold=x"), alone),
+            (("--remote", "dev-remote", "reachable=false", "hold=x", "y"), alone),
+            (("--mail", "hold=x"), alone),
+            (("--mail", "paused=true", "hold=x"), alone),
+            (("dev-remote-shell", "hold=x"), "hold is hera's rows' alone: the scanner's stand-in pages no remote's session"),
+            (("no-such", "hold=x"), "the fixture fleet lists no no-such"),
+            (("dev-limited", "hold="), "hold takes the reason the key is withheld for, or none"),
+            (("dev-limited", "colour=red", "hold=x"), "colour is no key of a session's row: dev-fleet set takes status, "
+                                                      "substate, detail, background, archived"),
+            (("dev-limited", "status=", "hold=x"), "status takes agent-deck's word for one, as running"),
+            (("dev-limited", "running", "hold=x"), "running is no <key>=<value>")):
+        assert ask(*words) == (1, "", why + "\n") and fleet_doc(cfg) == before, words
+
+def test_a_hold_is_refused_by_production_s_configuration(tmp_path, capsys):
+    # development-only code has no path in production: exit 1, the reason on stderr, and nothing written
+    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    for words in (["dev-limited", "hold=a draft"], ["dev-limited", "hold=none"], ["dev-limited", "status=waiting", "hold=x"],
+                  ["--remote", "dev-remote", "hold=x"], ["--mail", "hold=x"]):
+        assert main(["--env", "prod", "--state-dir", str(tmp_path), "dev-fleet", "set", *words]) == 1
+        assert capsys.readouterr() == ("", "the fixture fleet is the development gateway's: run it with --env dev\n")
+    with pytest.raises(fleet.FleetError, match="--env dev"):
+        fleet.holds(load_config("prod", state_dir=tmp_path))
+    assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
+
+def test_a_hold_alone_leaves_the_row_and_the_sessions_live_state_as_they_were(tmp_path):
+    # the row is not changed, so what the session's pane last said of its status and substate still stands
+    cfg = dev_state(tmp_path); menu = fleet.session_id(cfg, "dev-menu"); row = listed(tmp_path, "dev-menu")
+    talkback.write_live(cfg.state_dir, menu, status="waiting", substate="idle-at-empty-prompt")
+    assert fleet.set_words(cfg, ["dev-menu", "hold=a", "menu is open"]) == {"session": row, "hold": "a menu is open"}
+    assert talkback.read_live(cfg.state_dir, menu) == {"status": "waiting", "substate": "idle-at-empty-prompt"}
+    assert fleet.set_words(cfg, ["dev-menu", "status=running", "hold=none"])["hold"] is None
+    assert talkback.read_live(cfg.state_dir, menu) == {} and "holds" not in fleet_doc(cfg)
+
+def test_holds_reads_nothing_of_a_holds_that_is_out_of_its_form(tmp_path):
+    cfg = dev_state(tmp_path); path = cfg.state_dir / "fleet" / "fleet.json"
+    for holds in ([], "x", {"dev-limited": 5}, {"no-such": "x"}):
+        path.write_text(json.dumps({**fleet_doc(cfg), "holds": holds}))
+        assert fleet.holds(cfg) == [], holds
+
+@needs_tmux
+def test_a_set_hold_is_in_each_pass_of_the_stand_in_as_the_scanner_writes_one_until_none_ends_it(tmp_path):
+    # the whole of the fleet's part: `dev-fleet set` to fleet.json, `scan` to the launcher's `dev-scan`, and the pass
+    # as `readers.scanstate` reads it, a held page keyed by the session's id whose hold the pass carries
+    cfg = approve_stub_copy(dev(tmp_path), DEV_STUBS)
+    short_tmux_dir(cfg)
+    try:
+        fleet.up(cfg)
+        quiet_askers(tmp_path)
+        limited = listed(tmp_path, "dev-limited")["id"]
+        passed = lambda: parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result
+        fleet.set_words(cfg, ["dev-limited", "hold=a", "draft"])
+        assert fleet.scan(cfg) == [None, None]                                   # the stall and the hold: no row for either
+        first = passed()
+        (page,) = [page for page in first.pages if page.kind == "held"]
+        assert (page.where, page.detail, page.session_id) == (
+            "local/dev-limited", "a draft; answer or recover it in the session.", limited)
+        assert first.holds == {page.key}
+        assert fleet.scan(cfg) == [None, None]
+        again = passed()
+        assert [p.key for p in again.pages if p.kind == "held"] == [page.key] and again.holds == {page.key}  # one hold
+        fleet.set_words(cfg, ["dev-limited", "hold=none"])
+        assert fleet.scan(cfg) == [None]
+        assert passed().holds == frozenset() and [p.kind for p in passed().pages] == ["stall"]
+    finally:
+        fleet.down(cfg)
+
+
+# The notifier's Task 13b: a menu answered from its card, through the approved copy (rulings-2c.md, 8). The card is
+# the gateway's own, posted to the fake Home Assistant; the tap is the fake's, as the package's answer automation
+# posts one; and R1 is the director's, run by the launcher from the approved copy against the fixture fleet's pane.
+
+from agent_inbox.config import HaConfig, parse_webhook
+from agent_inbox.devfleet import fakeha
+from agent_inbox.notify.notifier import Notifier
+from agent_inbox.notify.policy import DEBOUNCE_S
+from agent_inbox.store import get_item, notification
+from tests.helpers import HA_SECRET_SHA256, dialog_config, enrol, nothing_posted
+from tests.test_e2e_dialog import Ahead, ticked
+from tests.test_e2e_ha import accepted, bodies, joined, names
+
+R1_WITHIN_S = 120.0  # R1's own call, a launcher's run that keys the pane and confirms it, on a loaded hera
+
+
+@pytest.mark.hera
+@pytest.mark.needs_r1r2
+def test_a_menu_is_answered_from_its_card_through_the_approved_copy(tmp_path):
+    cfg, _ = dialog_config(tmp_path)                # skipped while AGENT_INBOX_DIALOG_COMMIT is unset; the fleet is up
+    ctx = None
+    try:
+        (row_id,) = fleet.register(cfg)             # the fixture menu registered, as the scanner registers one
+        item_id = f"qna:{row_id}"
+        ctx = build_context(cfg)
+        # The notifier, as `ha_ctx` gives a context one: `dialog_config`'s gateway.toml holds no `ha_` key. An enrolled
+        # iPhone, the configuration that names it with the test secret's hash, and the store's word that the notifier
+        # was on, with that iPhone, before anything is stored.
+        iphone = enrol(ctx)
+        ctx.cfg = dataclasses.replace(ctx.cfg, ha=HaConfig(
+            host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id=fakeha.USER, watch_id=fakeha.WATCH,
+            iphone=iphone, webhook_pin=None, webhook_http=True))
+        with txn(ctx.db):
+            meta_set(ctx.db, "ha_on_since", repr(ctx.clock.now() - 1))
+            meta_set(ctx.db, "ha_on_device", iphone)
+
+        async def go():
+            async with joined(ctx) as j:            # `ha-secret` written, and the fake's two files made
+                ctx.notifier = Notifier(ctx, parse_webhook(fakeha.prepare(ctx.cfg)[1]), post=j.to_fake)
+                await begun(ctx)
+                await ticked(ctx, lambda: get_item(ctx.db, item_id) is not None)   # until its poll is stored
+                tag = get_item(ctx.db, item_id)["tag"]
+                await ctx.notifier.step()           # the poll is seen arriving,
+                ctx.clock = Ahead(DEBOUNCE_S)       # and with the wall clock moved on, as the dialog's tests move it,
+                await ctx.notifier.step()           # the next step is past the debounce: its card is posted
+                # The clock stays ahead from here: the answer is the card's own only where it is made at or after
+                # the moment the card was accepted (C7.9), as every answer of a running gateway is.
+                card = fakeha.standing(ctx.cfg)[tag]
+                assert names(card)[0] == "1" and card["buttons"][0]["auth"] is False
+                answer_id = await accepted(ctx, await fakeha.tap(ctx.cfg, tag, "1", post=j.post), R1_WITHIN_S)
+                await ctx.notifier.step()
+                assert j.posted == [fakeha.ANSWER_PATH] and j.reports == []
+                return tag, card, answer_id
+        tag, card, answer_id = run(go())
+        row = read_row(data_dir(cfg) / "discord-qna.sqlite3", row_id)   # the approved copy's own row
+        assert (row.status, row.reply) == ("recorded", f"app:ha:iphone:{answer_id}")
+        done = get_item(ctx.db, item_id)
+        assert (done["state"], done["reason"]["text"], done["answer"]["receipt"]["state"]) == (
+            "answered", "Answered 1 from the iPhone", "recorded")
+        until_sync(lambda: "Using Strict (Recommended) for the evaluation." in fleet.capture(cfg, "dev-menu"))   # keyed
+        # the fake's record holds the one card of the menu, and nothing after the tap of it
+        assert [body for body in bodies(ctx.cfg) if body["tag"] == tag] == [card]
+        last = fakeha.calls(ctx.cfg)[-1]
+        assert (last["tap"]["tag"], last["tap"]["button"], last["status"], last["fallback"]) == (tag, "1", 202, None)
+        assert fakeha.standing(ctx.cfg).get(tag) is None and notification(ctx.db, tag)["result"] == "sent"
+        nothing_posted(cfg)
+    finally:
+        fleet.down(cfg)
+        if ctx is not None:
+            ctx.db.close()  # the store build_context opened, which the collector would close under a warning

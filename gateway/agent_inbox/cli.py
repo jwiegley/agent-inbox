@@ -20,9 +20,9 @@ from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, record_factor_helper_sha256
-from agent_inbox.devfleet import fleet
+from agent_inbox.devfleet import fakeha, fleet
 from agent_inbox.factor import factor_for, install_helper
-from agent_inbox.gitrepo import GitFailed, git_text, resolve_commit
+from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import make_kill_switch
@@ -36,7 +36,7 @@ from agent_inbox.server import AlreadyServing, serve, serving
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import WrongEnvironment, open_ro, open_store
 from agent_inbox.tlsid import ensure_tls, leaf_pin
-from agent_inbox.vocab import GatewayError, error_body, pair_confirm_prompt
+from agent_inbox.vocab import REPORT_LINES, GatewayError, error_body, pair_confirm_prompt
 
 Handler = Callable[[argparse.Namespace, Config | StatePaths], int]
 QRENCODE_TIMEOUT_S = 10
@@ -98,11 +98,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command that `argv` names on the gateway.toml of its environment, or, for a command that reads none,
-    `disable` and `enable`, on its state directory's paths alone. A gateway.toml that cannot be read, as one not there,
-    or that `load_config` refuses, as one that is not UTF-8 or not TOML, one with a key not listed or one whose
-    address is not unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`); so is a
-    store that is the other environment's (`store.WrongEnvironment`), which no command acts on; and so, before
-    anything is read or made, is a `--state-dir` that is the other environment's own state directory
+    `disable`, `enable` and `devices`, on its state directory's paths alone. A gateway.toml that cannot be read, as
+    one not there, or that `load_config` refuses, as one that is not UTF-8 or not TOML, one with a key not listed or
+    one whose address is not unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`);
+    so is a store that is the other environment's (`store.WrongEnvironment`), which no command acts on; and so,
+    before anything is read or made, is a `--state-dir` that is the other environment's own state directory
     (`config.StatePaths.of`; M29's second half, the residual round's ruling)."""
     args = build_parser().parse_args(argv)
     try:
@@ -110,12 +110,12 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as err:
         print(f"agent-inbox: {err}", file=sys.stderr)
         return 2
-    if not args.reads_config:
-        return args.fn(args, paths)
-    try:
-        cfg = load_config(args.env, args.state_dir)
-    except (OSError, ValueError) as err:
-        return _config_refused(args, paths, err)
+    cfg: Config | StatePaths = paths
+    if args.reads_config:
+        try:
+            cfg = load_config(args.env, args.state_dir)
+        except (OSError, ValueError) as err:
+            return _config_refused(args, paths, err)
     try:
         return args.fn(args, cfg)
     except WrongEnvironment as err:  # the store is the other gateway's (`store.open_store`): nothing was done
@@ -298,10 +298,12 @@ def _wait_for_device(db: sqlite3.Connection, ticket: PairTicket) -> tuple[str, s
          (("device",), {"metavar": "DEVICE", "help": "the device's id"}))
 def revoke(args: argparse.Namespace, cfg: Config) -> int:
     """Revoke DEVICE as the terminal (C3.6, design §13.8): print `revoked <id>` and return 0, or say that there is no
-    such device and return 1."""
+    such device and return 1. Where gateway.toml holds the notifier's configuration, the revocation is told which
+    device is its iPhone, whose nonces and queue go with it (C7.7)."""
     db = open_store(cfg.store_path, cfg.env)
     try:
-        device = revoke_device(db, args.device, "terminal", time.time())
+        device = revoke_device(db, args.device, "terminal", time.time(),
+                               ha_iphone=None if cfg.ha is None else cfg.ha.iphone)
     except GatewayError as err:
         if err.code != "not_found":  # the terminal revokes any device, so nothing else can refuse it
             raise
@@ -310,6 +312,28 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     finally:
         db.close()
     print(f"revoked {device['device_id']}")
+    return 0
+
+
+@command("devices", "list the paired devices with their ids, read-only", reads_config=False)
+def devices(args: argparse.Namespace, cfg: StatePaths) -> int:
+    """Print the roster, revoked devices included, in the order of their first requests to pair, one line a device:
+    `<device_id>  <state>  <platform>  <name>`, two spaces between the four, the name last because it alone may hold
+    spaces, each run of whitespace in it shown as one space so that a line holds no tab and no line break. An empty
+    roster prints nothing. Nothing is written, no audit record either; return 0. The id is what `ha_iphone` and
+    `revoke` take.
+
+    gateway.toml is never read (M1 of the notifier's whole-branch review, as ruled): the command is how John finds
+    the id that `ha_iphone` takes, so it runs whatever the `ha_` keys hold, the other four written and that one not
+    yet among them, where `load_config` refuses such a file. With no gateway.toml to vouch for the state directory,
+    a store that is not there is not made: one line on stderr and exit 2, as for a gateway.toml not there."""
+    if not cfg.store_path.is_file():
+        print(f"agent-inbox: no store at {cfg.store_path}", file=sys.stderr)
+        return 2
+    with closing(open_store(cfg.store_path, cfg.env)) as db:
+        listed = roster(db)
+    for device in listed:
+        print(f"{device['device_id']}  {device['state']}  {device['platform']}  {' '.join(device['name'].split())}")
     return 0
 
 
@@ -517,10 +541,11 @@ def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, p
     sanitizer leaves it; the files changed, when the review lists files (the router copy's six); and, last, a warning
     line when a diff of the review is one the sanitizer altered (`diff_altered`), each file's when it lists files, else
     that of `pathspecs`, which the phone cannot approve, with the git command that shows it whole (the whole-branch
-    review's finding on gitrepo.py:79). Before the first approval, which has nothing to compare, `commit` itself: its
-    committer time and its subject, as the sanitizer leaves it, and, with `files_at`, each file at it with its SHA-256,
-    `missing` for one it lacks (the router copy's six), so that John sees what he approves (F15 of the whole-branch
-    review)."""
+    review's finding on gitrepo.py:79): from the approved commit, and in a line of its own from the empty tree for
+    each file that the approved copy lacks, which the review shows whole (ruling Z3). Before the first approval, which
+    has nothing to compare, `commit` itself: its committer time and its subject, as the sanitizer leaves it, and, with
+    `files_at`, each file at it with its SHA-256, `missing` for one it lacks (the router copy's six), so that John
+    sees what he approves (F15 of the whole-branch review)."""
     approved = review["approved"]
     if approved is None:
         print(f"No {noun} is approved yet.")
@@ -544,13 +569,16 @@ def _show_review(review: dict, commit: str, noun: str, scope: str, repo: Path, p
         print(f"Files changed: {len(changed)}")
         for path in changed:
             print(f"  {path}")
-        altered = [entry["path"] for entry in review["files"] if entry["diff_altered"]]
+        altered = [entry for entry in review["files"] if entry["diff_altered"]]
+        whole = [entry["path"] for entry in altered if entry["approved_sha256"] is None]  # diffed from the empty tree
+        altered = [entry["path"] for entry in altered if entry["approved_sha256"] is not None]
     else:
-        altered = list(pathspecs) if review["diff_altered"] else []
-    if altered:
-        print(f"Warning: the diff of {', '.join(altered)} holds masked or invisible content, which the phone cannot "
-              f"approve: read it whole with git -C {shlex.quote(str(repo))} diff --no-ext-diff --no-textconv "
-              f"{approved['commit']} {commit} -- {' '.join(shlex.quote(path) for path in altered)}")
+        altered, whole = list(pathspecs) if review["diff_altered"] else [], []
+    for since, paths in ((approved["commit"], altered), (empty_tree(repo) if whole else None, whole)):
+        if paths:
+            print(f"Warning: the diff of {', '.join(paths)} holds masked or invisible content, which the phone cannot "
+                  f"approve: read it whole with git -C {shlex.quote(str(repo))} diff --no-ext-diff --no-textconv "
+                  f"{since} {commit} -- {' '.join(shlex.quote(path) for path in paths)}")
 
 
 def _whole(text: str) -> int:
@@ -563,8 +591,8 @@ def _whole(text: str) -> int:
 
 def _copy_files(repo: Path, commit: str) -> dict[str, str | None]:
     """The router copy's six files at `commit`, each by its path, `director/<name>`, with its SHA-256, None for one the
-    commit lacks, and each optional file it holds, `command_judge.py` and `turn_reader.py` (`routercopy._hashes`), as
-    the first approve-router shows them."""
+    commit lacks, and each optional file it holds, `command_judge.py`, `turn_reader.py` and `heartbeat_wake.py`
+    (`routercopy._hashes`), as the first approve-router shows them."""
     return {f"director/{name}": digest for name, digest in _hashes(repo, commit).items()}
 
 
@@ -687,8 +715,9 @@ def _noise_reports(path: Path, since: float | None) -> list[dict]:
 def report(args: argparse.Namespace, cfg: Config) -> int:
     """The measurements of design §16.1 over the last --days days (`health.measurements`), read from the store in one
     read transaction on a connection that cannot write: the resolve times by source, the waits at idle prose questions,
-    the Not a question reports, the menus the scanner missed, the risk rules that fired with the protected share, and
-    each day's reconciliation. Counts and times only, so that no item's text and no session's title is printed. Print
+    the Not a question reports, the menus the scanner missed, the risk rules that fired with the protected share,
+    each day's reconciliation, and the decision-89 signal's count of the stewards' lines that were never paged, or
+    paged twice (C8.11). Counts and times only, so that no item's text and no session's title is printed. Print
     them as one line of JSON with --json, otherwise a few lines for each, and return 0; when the store cannot be read,
     say why on stderr and return 1."""
     try:
@@ -712,7 +741,8 @@ def _spread_line(spread: dict) -> str:
 
 
 def _show_report(got: dict, days: int) -> None:
-    """The report as lines, a section at a time, in the order of `measurements`."""
+    """The report as lines, a section at a time, in the order of `measurements`: the decision-89 signal's line last,
+    which is the vocabulary's (`REPORT_LINES`, C8.11)."""
     print(f"Resolve times of the items closed in the last {days} days, by source:")
     for source, spread in got["resolve_times"].items():
         print(f"{spread['count']:>7} {source}: {_spread_line(spread)}")
@@ -731,6 +761,7 @@ def _show_report(got: dict, days: int) -> None:
         print(f"  {day['date']}: Discord pages {day['discord_pages']} · in the app {day['app_items']} · "
               f"missing {day['missing']} · in the app only {day['app_only']} · "
               f"menus not read by the scanner {day['missed_menus']}")
+    print(REPORT_LINES["steward_lines"].format(**got["steward_lines"]))
 
 
 @command("dev-fleet up", "start the development gateway's fixture fleet on its own tmux server, through the approved "
@@ -844,6 +875,142 @@ def dev_fleet_reset(args: argparse.Namespace, cfg: Config) -> int:
             shutil.rmtree(files)
         return _print_json(fleet.up(cfg))
     return _dev_fleet(reset)
+
+
+@command("dev-fleet declare", "declare a question for a fixture session, as tools/inbox-declare would from its pane, "
+         "and have the session ask it",
+         (("title",), {"help": "the fixture session, as dev-prose"}),
+         (("--menu",), {"action": "store_true",
+                        "help": "write the record alone, for the menu that dev-fleet menu then opens; before the "
+                                "title, or first after it"}),
+         (("words",), {"nargs": argparse.REMAINDER, "metavar": "ARGUMENT",
+                       "help": "inbox-declare's own arguments, as they stand: --ask TEXT, then --option "
+                               "'LETTER|LABEL[|CONSEQUENCE]' (none, or 2 to 4), --recommended LETTER, --blocking, "
+                               "--deadline N(m|h), --default LETTER, --protected, --risky, --time-sensitive"}))
+def dev_fleet_declare(args: argparse.Namespace, cfg: Config) -> int:
+    """Declare a question for the fixture session `title` (`devfleet.fleet.declare`; C4.6, C8.12): a record made by
+    the tool's own functions from the rest of the line, written into the development gateway's spool, and then the
+    session's response that asks it; with `--menu`, the record alone. The rest of the line is the tool's, as it
+    stands. `--menu` is the fleet's own flag, taken before the title, where argparse reads it, or as the first word
+    after it, which argparse leaves with the rest; anywhere later it goes to the tool, which knows no such flag.
+    Print the record's id and return 0, or say why not on stderr, the tool's own refusals among the reasons, and
+    return 1."""
+    words = list(args.words)
+    menu = args.menu or words[:1] == ["--menu"]
+    if words[:1] == ["--menu"]:
+        words = words[1:]
+
+    def declare() -> int:
+        print(fleet.declare(cfg, args.title, words, menu=menu))
+        return 0
+    return _dev_fleet(declare)
+
+
+@command("dev-fleet set", "change the fixture fleet while the app watches: a session's row, the remote's reach, or "
+         "hera's mail pause",
+         (("words",), {"nargs": "*", "metavar": "WORD",
+                       "help": "a session's title, then its changes: status=<s>, substate=<s> (none for no substate), "
+                               "detail=<text> (empty for none), background=<kind>[:<task>] or background=none, "
+                               "archived=<true or false>; then, last, hold=<reason> or hold=none, the key "
+                               "withheld from a session of hera's, every word after it the reason's; with "
+                               "--remote, reachable=<true or false> alone; with --mail, paused=<true or false> "
+                               "alone"}),
+         (("--remote",), {"metavar": "NAME", "help": "the fleet's remote, dev-remote, in place of a session"}),
+         (("--mail",), {"action": "store_true", "help": "hera's mail, in place of a session"}))
+def dev_fleet_set(args: argparse.Namespace, cfg: Config) -> int:
+    """Change the fixture fleet as the words say (`devfleet.fleet.set_words`; C4.6), fleet.json written whole: a
+    session's row, of hera's or the remote's, and with `hold=`, the key withheld from a session of hera's (C8.10);
+    with `--remote`, whether that remote can be reached; with `--mail`, whether hera's mail is paused. Print what was
+    written as one line of JSON, the row, `{"session", "hold"}` for a line with `hold=`, `{"name", "reachable"}` or
+    `{"paused"}`, and return 0, or say why not on stderr and return 1."""
+    return _dev_fleet(lambda: _print_json(fleet.set_words(cfg, args.words, remote=args.remote, mail=args.mail)))
+
+
+@command("dev-fleet ha", "serve the fixture fleet's fake Home Assistant in the foreground until Ctrl-C, after printing "
+         "the lines gateway.toml takes for it")
+def dev_fleet_ha(args: argparse.Namespace, cfg: Config) -> int:
+    """The fleet's fake Home Assistant (`devfleet.fakeha`; C4.6), in a terminal of its own: its two files made in the
+    state directory where they are absent, the six lines that gateway.toml takes printed, and its webhook served on
+    127.0.0.1:7445 until Ctrl-C. Return 0 then. Without jinja2, PyYAML or the package file, say so on stderr, with
+    nothing made, printed or served, and return 1; where the port is taken, say so after the lines and return 1."""
+    def ha() -> int:
+        fakeha.ready(cfg)
+        print("\n".join(fakeha.toml_lines(cfg)), flush=True)
+        with suppress(KeyboardInterrupt):
+            asyncio.run(fakeha.serve(cfg))
+        return 0
+    return _dev_fleet(ha)
+
+
+@command("dev-fleet tap", "tap a button of a notification on the fake Home Assistant's phone, or with no tag list what "
+         "stands there",
+         (("words",), {"nargs": "*", "metavar": "WORD",
+                       "help": "the notification's tag, then its button: an option key, reply, read, done, later or "
+                               "open; neither, to list the notifications that stand"}),
+         (("--text",), {"metavar": "TEXT", "help": "the reply's text, the tap's reply_text"}),
+         (("--watch",), {"action": "store_true",
+                         "help": "tap on the Watch, dev-watch, where the iPhone is the default"}),
+         (("--unlocked",), {"action": "store_true",
+                            "help": "the phone is unlocked: a button that asks for it is not run without"}),
+         (("--stale",), {"action": "store_true",
+                         "help": "tap the button in the newest recorded body under the tag that carried it, though "
+                                 "it stands no more"}),
+         (("--action",), {"metavar": "ID", "help": "post this action identifier as it stands, forged or malformed"}),
+         (("--user",), {"metavar": "ID", "help": "another user's id, where devuser is the default"}),
+         (("--no-user",), {"action": "store_true", "help": "no user: an event that no user's device fired"}),
+         (("--secret",), {"metavar": "TEXT", "help": "another header secret than the fake's own"}),
+         (("--report",), {"metavar": "KIND", "choices": fakeha.REPORT_KINDS,
+                          "help": "tap nothing and post a report of this kind instead: rate_limited, notify_failed or "
+                                  "invalid_call"}),
+         (("--detail",), {"metavar": "TEXT", "help": "with --report, the report's detail"}))
+def dev_fleet_tap(args: argparse.Namespace, cfg: Config) -> int:
+    """A tap on the fake Home Assistant's phone (`devfleet.fakeha.tap`; C4.6), which needs no running `dev-fleet ha`.
+    - With no words, print each notification that stands as one line of JSON, `{"tag", "level", "title", "body",
+      "buttons": [{"button", "title", "auth"}]}`, `button` the word a tap takes, and return 0.
+    - With a tag and a button, tap it. `open` prints its link and `later` is dropped: neither posts, and both return
+      0. A button that asks for the unlock, without `--unlocked`, prints `needs unlock` on stderr and returns 1,
+      nothing posted. Any other is posted to the development gateway, and the status, the response's body and the
+      automation's own line, null where it has none, are printed as one line of JSON, `{"status", "response",
+      "fallback"}`: return 0 for a 202, and 1 otherwise.
+    - With `--report`, post that report (`devfleet.fakeha.report`), print `{"status"}`, and return 0 for a 200, and 1
+      otherwise.
+    Whatever else the fake refuses is said on stderr, and the return is 1; production's configuration is refused
+    before the words are looked at."""
+    def tap() -> int:
+        fleet._development(cfg)
+        if args.report is not None:
+            if args.words:
+                raise fleet.FleetError("dev-fleet tap --report taps nothing: give it no tag and no button")
+            status = asyncio.run(fakeha.report(cfg, args.report, args.detail or ""))
+            print(json.dumps({"status": status or None}))
+            return 0 if status == 200 else 1
+        if args.detail is not None:
+            raise fleet.FleetError("dev-fleet tap: --detail goes with --report")
+        if not args.words:
+            for tag, shown in fakeha.standing(cfg).items():
+                buttons = [{"button": fakeha.button_name(button), "title": button["title"], "auth": button["auth"]}
+                           for button in shown["buttons"]]
+                print(json.dumps({"tag": tag, "level": shown["level"], "title": shown["title"], "body": shown["body"],
+                                  "buttons": buttons}))
+            return 0
+        if len(args.words) != 2:
+            raise fleet.FleetError("dev-fleet tap takes a tag and a button, or neither to list what stands")
+        if args.user is not None and args.no_user:
+            raise fleet.FleetError("dev-fleet tap takes --user or --no-user, not both")
+        tag, button = args.words
+        user = None if args.no_user else fakeha.USER if args.user is None else args.user
+        opened = None
+        if button == "open" and args.action is None:
+            opened = fakeha.button_of(cfg, tag, button, stale=args.stale)["uri"]
+        status, response, fallback = asyncio.run(fakeha.tap(
+            cfg, tag, button, text=args.text, watch=args.watch, unlocked=args.unlocked, stale=args.stale,
+            action=args.action, user=user, secret=args.secret))
+        if opened is not None:
+            print(opened)
+            return 0
+        print(json.dumps({"status": status, "response": response, "fallback": fallback}))
+        return 0 if status in (0, 202) else 1
+    return _dev_fleet(tap)
 
 
 @command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")

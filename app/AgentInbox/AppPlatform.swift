@@ -18,7 +18,8 @@ import AgentInboxFixtures
 /// protection can never be set, so that it never opens), keys in software and in memory, a store in memory, the clock frozen
 /// at `-AIFixtureNow` and the zone fixed at `America/Los_Angeles`, so that the UI tests read the same times on any machine.
 /// The fake gateway's holds take effect only when its time is advanced, which the frozen clock never does, so a hold in
-/// fixture mode stays open to Undo.
+/// fixture mode stays open to Undo. Launched with `-AIFixtureTicks YES` as well, the fake's engine ticks while the app's
+/// clock stays frozen (`tick(_:from:)`), so that a hold falls due and what hera's next tick brings after it shows.
 @MainActor
 enum AppPlatform {
     static func make() -> Platform {
@@ -163,6 +164,7 @@ enum AppPlatform {
         let frozen = UserDefaults.standard.string(forKey: "AIFixtureNow").flatMap(WireTime.init(string:))?.date ?? Date()
         let unopened = name == unopenable
         let gateway = FakeGateway(fixture: name == unpaired || unopened ? "stream-basic" : name, now: { frozen })
+        if UserDefaults.standard.bool(forKey: "AIFixtureTicks") { tick(gateway, from: frozen) }
         let protector: any FileProtector = unopened ? Unprotectable() : CompleteFileProtector()
         let storeDirectory = unopened ? URL.temporaryDirectory.appending(path: "AgentInbox", directoryHint: .isDirectory) : nil
         return Platform(
@@ -171,6 +173,23 @@ enum AppPlatform {
             deviceName: deviceName, model: modelIdentifier, os: osVersion,
             platformName: platformName, env: env, biometryState: biometryState, idlePurgeAfter: idlePurgeAfter, now: { frozen },
             timeZone: TimeZone(identifier: "America/Los_Angeles")!, sleep: { try await Task.sleep(for: $0) })
+    }
+
+    /// Has `gateway`'s engine tick four times a second for as long as the app runs, its time moved on from `frozen` by
+    /// what has passed since the launch (`FakeGateway.advance(to:)`): a hold falls due after its own length, and the
+    /// tick after it brings what hera's would, as a steward applying the answer typed into its session (`✓ Applied`).
+    /// The app's own clock and the fake's `now` stay at `frozen`, so every time a screen composes reads as without it,
+    /// and a strip's outcome stays until the next one replaces it.
+    private static func tick(_ gateway: FakeGateway, from frozen: Date) {
+        let launched = ContinuousClock.now
+        Task.detached {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                let passed = ContinuousClock.now - launched
+                gateway.advance(to: frozen.addingTimeInterval(Double(passed.components.seconds)
+                                                              + Double(passed.components.attoseconds) / 1e18))
+            }
+        }
     }
 
     /// In fixture mode, stores the pairing `InboxAppTests` uses, with `app`'s environment, before `launched()` reads it;

@@ -6,7 +6,9 @@ import json
 import pytest
 
 from agent_inbox.clock import ts
-from agent_inbox.receipts import holds_answer, line_receipt, new_receipt, record_receipt, with_receipt
+from agent_inbox.executors.router import reply_of
+from agent_inbox.receipts import (as_write, holds_answer, line_receipt, new_receipt, record_receipt, with_receipt,
+                                  writer_of)
 
 NOW = 1794090010.0
 TZ = "America/Los_Angeles"
@@ -115,3 +117,38 @@ def test_unsettled_only_leaves_a_settled_row_alone(store, state, written):
     uncertain = line_receipt("uncertain", None, NOW, TZ)
     record_receipt(store, DEVICE, ANSWER_ID, uncertain, unsettled_only=True)
     assert rows_of(store)[(DEVICE, ANSWER_ID)][0] == ("uncertain" if written else state)
+
+
+# The pseudo device (C0.5, C7.7; Task 11a of the notifier's plan): an answer and a message from a notification serve
+# no device, and the store keeps their writes under `ha`.
+
+def test_an_ha_answer_is_kept_under_the_pseudo_device():
+    answer = {"answer_id": "a", "by": "ha", "device_id": None, "via": "watch", "path": "watch"}
+    item = {"answer": answer}
+    assert writer_of(answer) == "ha" and writer_of({"device_id": "7c1e2b9a40d3", "by": "app"}) == "7c1e2b9a40d3"
+    assert writer_of({"via": "ha", "device_id": None}) == "ha" and writer_of({"via": "app", "device_id": "d"}) == "d"
+    assert as_write(answer) == {**answer, "device_id": "ha", "path": "watch"}
+    assert reply_of(as_write({**answer, "via": "iphone", "path": "notification"})["device_id"], "iphone", "a") == "app:ha:iphone:a"
+    assert holds_answer(item, "ha", "a") and holds_answer(item, None, "a") and not holds_answer(item, "7c1e2b9a40d3", "a")
+    assert as_write({"by": "app", "device_id": "d", "path": "screen"}) == {"by": "app", "device_id": "d", "path": "screen"}
+
+
+def test_as_write_copies_an_ha_answer_and_gives_any_other_back():
+    answer = {"answer_id": "a", "by": "ha", "device_id": None, "via": "iphone", "path": "notification", "choice": "1"}
+    write = as_write(answer)
+    assert write is not answer and (answer["device_id"], answer["path"]) == (None, "notification")  # as served
+    assert (write["device_id"], write["path"], write["choice"]) == ("ha", "iphone", "1")
+    apps = {"by": "app", "device_id": DEVICE, "path": "screen"}
+    assert as_write(apps) is apps
+
+
+def test_an_item_takes_an_ha_answers_receipt_under_either_spelling():
+    recorded = line_receipt("recorded", None, NOW, TZ)
+    for device_id in ("ha", None):
+        item = item_with(answer_of(device_id=None))
+        out = with_receipt(item, device_id, ANSWER_ID, recorded)
+        assert out is not item and out["answer"]["receipt"] == recorded and out["answer"]["device_id"] is None
+    apps = item_with(answer_of())
+    assert with_receipt(apps, "ha", ANSWER_ID, recorded) is apps            # an app's answer is never the pseudo device's
+    assert not holds_answer(item_with(answer_of(device_id=None)), "ha", OTHER_ID)
+    assert not holds_answer(item_with(answer_of(device_id=None)), "ha", None)

@@ -90,6 +90,50 @@ final class AccessibilityUITests: XCTestCase {
         assertButtonsAreAtLeast44PointsSquare(on: "the chat")
     }
 
+    /// The same of the dashboard's screens (M9 of the dashboard's whole-branch review): the Fleet's rows, a session's
+    /// detail with its open item's panel and its foot, a steward's detail, and a topic with its steward's button. The
+    /// Fleet's sort menu and a window's Done are the navigation bar's, the system's.
+    func testTheFleetsButtonsAreAtLeast44PointsSquare() throws {
+        try XCTSkipIf(onTheMac, "the Mac draws the iPad's controls at 77 %: §15's 44 pt rule is read in the iPad's points")
+        app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        app.openFleet()
+        func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+        let session = element("fleet-session-0a1b2c3d-1794000000")
+        XCTAssertTrue(session.waitForExistence(timeout: 60))
+        assertButtonsAreAtLeast44PointsSquare(on: "the Fleet")
+        session.tap()
+        XCTAssertTrue(app.staticTexts["session-word"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 60))
+        assertButtonsAreAtLeast44PointsSquare(on: "a session's detail")
+        app.backOnTheStack()
+        let steward = element("conductor-nix-steward")
+        for _ in 0..<4 where !steward.exists { app.swipeUp() }
+        bringClearOfTheFoot(steward)
+        steward.tap()
+        XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
+        assertButtonsAreAtLeast44PointsSquare(on: "a steward's detail")
+        app.backOnTheStack()
+        let topic = element("fleet-topic-nix-config")
+        for _ in 0..<4 where !topic.exists { app.swipeUp() }
+        bringClearOfTheFoot(topic)
+        topic.tap()
+        XCTAssertTrue(app.buttons["Steward nix-steward"].waitForExistence(timeout: 60))
+        assertButtonsAreAtLeast44PointsSquare(on: "a topic")
+    }
+
+    /// Scrolls the list up, a quarter of the screen at a time, until `row` stands clear of the screen's last 100 pt. A
+    /// `List` holds a row as soon as its top edge is drawn, and on an iPhone the Fleet's search field floats over the
+    /// foot of the list: a row tapped there is tapped on the field, and opens nothing. Which rows stand there follows
+    /// the height of the rows above them, which a row's layout changes.
+    private func bringClearOfTheFoot(_ row: XCUIElement) {
+        for _ in 0..<8 where row.exists && row.frame.maxY > app.frame.maxY - 100 {
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+        }
+    }
+
     /// The composer's capsule is 44 pt tall about a field one line of text tall: a tap on the capsule above the field puts
     /// John in the field (§15), on the Mac as on an iPhone or an iPad.
     func testATapOnTheComposersCapsuleFocusesItsField() throws {
@@ -147,8 +191,7 @@ final class AccessibilityUITests: XCTestCase {
             measured.append(reading("Mark read's swipe", app.buttons["Mark read"]))
             app.launchArguments = ["-AIFixture", "history-actions", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
             app.launch()
-            XCTAssertTrue(app.buttons["history"].waitForExistence(timeout: 60))
-            app.buttons["history"].tap()
+            app.openHistory()
             XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 60))
             app.staticTexts["Answered A · D-3"].swipeLeft()
             measured.append(reading("the history's Undo D-3", app.buttons["Undo D-3"]))
@@ -258,7 +301,7 @@ final class AccessibilityUITests: XCTestCase {
         chat.tap()
         measured.append(reading("Done for now, bordered", app.buttons["done-for-now"], file: file, line: line))
         app.backOnTheStack()
-        app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
+        app.openFleet()
         measured.append(reading("Digest, bordered in a list", app.buttons["Digest"], file: file, line: line))
         app.buttons["Digest"].tap()
         measured.append(reading("Undo, on the strip's glass", app.buttons["Undo"], file: file, line: line))

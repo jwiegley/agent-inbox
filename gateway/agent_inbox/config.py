@@ -1,4 +1,5 @@
-"""Configuration and paths: `gateway.toml`, the state directory (C0.1, C4.6) and the tag key."""
+"""Configuration and paths: `gateway.toml`, the state directory (C0.1, C4.6), the tag key, and the notifier's
+configuration with its webhook's address (C7.6)."""
 import base64
 import ipaddress
 import os
@@ -8,25 +9,53 @@ import stat
 import subprocess
 import tempfile
 import tomllib
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from agent_inbox import ids
 
 PORTS = {"prod": 7443, "dev": 7444}  # CC-1: defaults, which `gateway.toml` may override
 STATE_DIRS = {"prod": "agent-inbox", "dev": "agent-inbox-dev"}  # under ~/.local/share
 FACTORS = ("localauth", "yubikey")  # what production accepts; development has none (C4.6)
 # The development gateway's agent-deck: the fixture fleet's stand-in (Task 39), in the gateway's own `devbin/`.
 DEV_AGENT_DECK = Path(__file__).resolve().parents[1] / "devbin" / "agent-deck"
+# The development gateway's agent-mail: the fixture fleet's stand-in beside it, which answers `channels` and `doctor`
+# (C3.7) and nothing else.
+DEV_AGENT_MAIL = Path(__file__).resolve().parents[1] / "devbin" / "agent-mail"
 KEYCHAIN_ARGV = ("/usr/bin/security", "find-generic-password", "-s", "agent-inbox-tag-key", "-w")
 KEYCHAIN_TIMEOUT_S = 30  # an access prompt on hera's screen would wait for no one under launchd
+# The webhook's address is no key of gateway.toml, since its id is a bearer secret (C7.6): the keychain's in production.
+WEBHOOK_KEYCHAIN_ARGV = ("/usr/bin/security", "find-generic-password", "-s", "agent-inbox-ha-webhook", "-w")
+WEBHOOK_FILE = "ha-webhook-url"  # the development gateway's, one line in its state directory (C4.6)
 HELPER_SHA256_KEY = "factor_helper_sha256"
 _SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 _HELPER_SHA256_LINE = re.compile(rf"""[ \t]*(["']?){HELPER_SHA256_KEY}\1[ \t]*=""")  # the key, bare or quoted
 _TABLE_HEADER = re.compile(r"[ \t]*\[")
+# The notifier's configuration (C7.6): the five keys that are set together or not at all, in the order in which a
+# missing one is named, and the two options that stand only beside them.
+HA_KEYS = ("ha_host", "ha_secret_sha256", "ha_user_id", "ha_watch_id", "ha_iphone")
+HA_OPTIONS = ("ha_webhook_pin", "ha_webhook_http")
+_HA_USER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# C7.6's form of the webhook's address, whole: scheme, host, port, path. The host is a name or an IPv4 address, held
+# to what the call can encode (F1 of the notifier's whole-branch review): it begins with a letter or a digit, and is
+# labels of 1 to 63 characters with a dot between each two, none before the first and none after the last, 253
+# characters at most. Python's codec refuses a name with an empty label or a longer one at every post
+# (`webhook._connect`), so the start refuses it once. `parse_webhook` holds the length and a host that ends in digits.
+_WEBHOOK = re.compile(r"(https?)://((?!-)[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*)(?::([1-9][0-9]{0,4}))?"
+                      r"(/api/webhook/[A-Za-z0-9_-]{16,128})")
+_HOST_MAX = 253
+_DIGITS = re.compile(r"[0-9]+")
+_WEBHOOK_OUT_OF_FORM = "the webhook's address is not of the form http(s)://host[:port]/api/webhook/<id>"
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+# Where plain http may go (C7.6): a private address of the home LAN, and for the development gateway hera's loopback.
+_PRIVATE_LAN = tuple(ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+_LOOPBACK = ipaddress.IPv4Network("127.0.0.0/8")
 # The keys that gateway.toml may hold, each a row of the README's table. Any other is refused by its name, so that a
 # misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
 # coordinator's ruling on the whole-branch review's triage).
 KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
-                  "app_repo", "agent_deck", "remote_delivery_proven"})
+                  "app_repo", "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS})
 
 
 @dataclass(frozen=True)
@@ -108,6 +137,28 @@ def _same_directory(given: Path, other: Path) -> bool:
 
 
 @dataclass(frozen=True)
+class HaConfig:
+    """The notifier's configuration (C7.6): gateway.toml's five `ha_` keys and its two options, each in its form."""
+    host: str  # Home Assistant's IPv4 address on the home LAN, the one source address that H2 takes
+    secret_sha256: str  # the SHA-256 of Home Assistant's secret, in lowercase hex; the secret is never hera's
+    user_id: str  # John's Home Assistant user id, the `user_id` of H3
+    watch_id: str  # the Watch's `sourceDeviceID`; empty where no Watch is told apart
+    iphone: str  # the device id that John's iPhone has in the roster (C7.7)
+    webhook_pin: str | None  # the SHA-256 of the SubjectPublicKeyInfo of Home Assistant's certificate, or none
+    webhook_http: bool  # true says in so many words that the webhook is called over plain http
+
+
+@dataclass(frozen=True)
+class Webhook:
+    """The webhook's address in its parts (C7.6). The path holds the webhook's id, a bearer secret, so the `repr`
+    leaves it out: what a log line or a traceback shows of a Webhook is its scheme, host and port."""
+    scheme: str  # "http" or "https"
+    host: str
+    port: int
+    path: str = field(repr=False)  # /api/webhook/<id>
+
+
+@dataclass(frozen=True)
 class Config(StatePaths):
     name: str
     lan: str
@@ -121,8 +172,10 @@ class Config(StatePaths):
     factor: str  # "localauth", "yubikey" or "none"
     factor_helper_sha256: str | None  # bin/hera-factor's SHA-256 as `agent-inbox factor install` recorded it
     agent_deck: str  # gateway.toml's in production; in development always the fixture fleet's stand-in
+    agent_mail: str  # likewise: the agent-mail command, of which the gateway runs `channels` and `doctor` alone (C3.7)
     tmux_tmpdir: Path | None  # in development `<state>/tmux`, the fixture fleet's tmux server's; None in production
     remote_delivery_proven: bool  # false until the supervised deliveries to andoria-08 of §7.4 step 7 pass
+    ha: HaConfig | None  # the notifier's configuration, whole; None with none of the seven keys: the notifier is off
 
 
 def _setting(raw: dict, key: str, kind: type, default):
@@ -133,24 +186,67 @@ def _setting(raw: dict, key: str, kind: type, default):
     return value
 
 
-def _unicast_ipv4(raw: dict, key: str) -> str:
+def _unicast_ipv4(raw: dict, key: str, *, said: bool = True) -> str:
+    """The unicast IPv4 address that `key` holds. A refusal says the value written unless `said` is false, as it is
+    for `ha_host`: at setup the notifier's values are pasted side by side, and what stands in the host's place may
+    be Home Assistant's secret or the webhook's address, which no line on stderr or in a log may hold (the
+    whole-branch review's triage, ruled must-fix)."""
     if key not in raw:
         raise ValueError(f"gateway.toml: {key} is required")
     value = _setting(raw, key, str, None)
+    written = f", not {value!r}" if said else ""
     try:
         address = ipaddress.IPv4Address(value)
     except ValueError:
-        raise ValueError(f"gateway.toml: {key} must be an IPv4 address, not {value!r}") from None
+        raise ValueError(f"gateway.toml: {key} must be an IPv4 address{written}") from None
     if address.is_unspecified or address.is_multicast:
-        raise ValueError(f"gateway.toml: {key} must be a unicast address, not {value!r}")
+        raise ValueError(f"gateway.toml: {key} must be a unicast address{written}")
     return str(address)
+
+
+def _sha256_hex(raw: dict, key: str) -> str:
+    value = raw[key]
+    if not (isinstance(value, str) and _SHA256_HEX.fullmatch(value)):
+        raise ValueError(f"gateway.toml: {key} must be a SHA-256 in lowercase hex")  # the value is never said
+    return value
+
+
+def _ha_config(raw: dict) -> HaConfig | None:
+    """The notifier's configuration, whole or absent (C7.6): None with none of the seven keys; with any of them, the
+    five of `HA_KEYS` are all required, the first one missing named, and each value is held to its form."""
+    if not any(key in raw for key in HA_KEYS + HA_OPTIONS):
+        return None
+    for key in HA_KEYS:
+        if key not in raw:
+            raise ValueError(f"gateway.toml: {key} is required with the other ha_ keys")
+    host = _unicast_ipv4(raw, "ha_host", said=False)
+    secret_sha256 = _sha256_hex(raw, "ha_secret_sha256")
+    user_id = _setting(raw, "ha_user_id", str, None)
+    if not _HA_USER_ID.fullmatch(user_id):  # the value is never said: what is out of form may be anything
+        raise ValueError("gateway.toml: ha_user_id must be 1 to 64 characters of A-Z, a-z, 0-9, _ and -")
+    watch_id = _setting(raw, "ha_watch_id", str, None)
+    if len(watch_id) > 64 or any(unicodedata.category(char) == "Cc" for char in watch_id):
+        raise ValueError("gateway.toml: ha_watch_id must be at most 64 characters, none of them a control")
+    iphone = _setting(raw, "ha_iphone", str, None)
+    if not ids.DEVICE_ID.fullmatch(iphone):
+        raise ValueError("gateway.toml: ha_iphone must be a device id, 12 characters of lowercase hex")
+    return HaConfig(
+        host=host,
+        secret_sha256=secret_sha256,
+        user_id=user_id,
+        watch_id=watch_id,
+        iphone=iphone,
+        webhook_pin=_sha256_hex(raw, "ha_webhook_pin") if "ha_webhook_pin" in raw else None,
+        webhook_http=_setting(raw, "ha_webhook_http", bool, False),
+    )
 
 
 def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     """Read `gateway.toml` from the state directory (the environment's own unless one is given).
     A key that is not listed (`KEYS`), named in the refusal, and a value that is missing where required, of the wrong
-    type, or refused are each a ValueError, as is a file that is not UTF-8 (`UnicodeDecodeError`) or not TOML
-    (`tomllib.TOMLDecodeError`); a file that cannot be read is that OSError."""
+    type, or refused are each a ValueError, the notifier's keys among them, which are whole or absent (`_ha_config`),
+    as is a file that is not UTF-8 (`UnicodeDecodeError`) or not TOML (`tomllib.TOMLDecodeError`); a file that cannot
+    be read is that OSError."""
     paths = StatePaths.of(env, state_dir)
     state_dir = paths.state_dir
     with open(paths.config_path, "rb") as f:
@@ -166,16 +262,16 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         raise ValueError("gateway.toml: positron_hosts must be a list of strings")
     if env == "dev":
         factor = "none"  # C4.6, whatever gateway.toml says
-        # Every agent-deck and tmux call reaches the fixture fleet, the router copy's too, whatever gateway.toml says
-        agent_deck, tmux_tmpdir = str(DEV_AGENT_DECK), state_dir / "tmux"
+        # Every agent-deck, agent-mail and tmux call reaches the fixture fleet, the router copy's too, whatever
+        # gateway.toml says
+        agent_deck, agent_mail, tmux_tmpdir = str(DEV_AGENT_DECK), str(DEV_AGENT_MAIL), state_dir / "tmux"
     else:
         factor = _setting(raw, "factor", str, "localauth")
         if factor not in FACTORS:
             raise ValueError(f"gateway.toml: factor must be one of {', '.join(FACTORS)} in production, not {factor!r}")
         agent_deck, tmux_tmpdir = _setting(raw, "agent_deck", str, "agent-deck"), None
-    helper_sha256 = raw.get(HELPER_SHA256_KEY)
-    if helper_sha256 is not None and not (isinstance(helper_sha256, str) and _SHA256_HEX.fullmatch(helper_sha256)):
-        raise ValueError(f"gateway.toml: {HELPER_SHA256_KEY} must be a SHA-256 in lowercase hex")
+        agent_mail = _setting(raw, "agent_mail", str, "agent-mail")
+    helper_sha256 = _sha256_hex(raw, HELPER_SHA256_KEY) if HELPER_SHA256_KEY in raw else None
     conductor_dir = Path(_setting(raw, "conductor_dir", str, "~/.local/share/agent-deck/conductor")).expanduser()
     return Config(
         env=env,
@@ -192,8 +288,10 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         factor=factor,
         factor_helper_sha256=helper_sha256,
         agent_deck=agent_deck,
+        agent_mail=agent_mail,
         tmux_tmpdir=tmux_tmpdir,
         remote_delivery_proven=_setting(raw, "remote_delivery_proven", bool, False),
+        ha=_ha_config(raw),
     )
 
 
@@ -279,3 +377,93 @@ def load_tag_key(cfg: Config, run=subprocess.run) -> bytes:
     if len(key) != 32:
         raise RuntimeError("the tag key must be 32 bytes")
     return key
+
+
+def parse_webhook(text: str) -> Webhook:
+    """The webhook's address `text` in its parts, when it has C7.6's form: `http` or `https`, a host, an optional
+    port (else 80 or 443), and the path `/api/webhook/<id>`, with nothing else. One final line break, and then the
+    spaces and tabs around the line, are stripped before the form is judged; anything else is judged as it stands.
+    Whatever is wrong, the ValueError says the same words and never the text, since the text may hold the id.
+
+    The host is one the call can encode: at most 253 characters of letters, digits, `-` and `.`, beginning with a
+    letter or a digit, each label between its dots 1 to 63 characters, so no empty label and no final dot. One whose
+    last label is all digits is an IPv4 address and must be one in full, four numbers of 0 to 255 with no leading
+    zero: `999.999.999.999` and `10.1` are neither a name nor an address."""
+    line = text.removesuffix("\n").removesuffix("\r").strip(" \t")
+    found = _WEBHOOK.fullmatch(line)
+    if found is None:
+        raise ValueError(_WEBHOOK_OUT_OF_FORM)
+    scheme, host, port, path = found.groups()
+    if port is not None and int(port) > 65535:  # the pattern takes 1 to 99999
+        raise ValueError(_WEBHOOK_OUT_OF_FORM)
+    if len(host) > _HOST_MAX or (_DIGITS.fullmatch(host.rpartition(".")[2]) and not _ipv4(host)):
+        raise ValueError(_WEBHOOK_OUT_OF_FORM)
+    return Webhook(scheme=scheme, host=host, port=int(port) if port else _DEFAULT_PORTS[scheme], path=path)
+
+
+def _ipv4(host: str) -> bool:
+    """Whether `host` is an IPv4 address written in full, as `ipaddress` reads one."""
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _keychain_webhook(run) -> str:
+    try:
+        # undecodable bytes become a character that the form refuses, rather than an error that carries them
+        done = run(list(WEBHOOK_KEYCHAIN_ARGV), capture_output=True, text=True, errors="replace",
+                   timeout=KEYCHAIN_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("the keychain did not give up the webhook's address in time") from None
+    if done.returncode != 0:
+        raise RuntimeError("the keychain would not give up the webhook's address")
+    return done.stdout
+
+
+def _dev_webhook(path: Path) -> str:
+    try:
+        return path.read_bytes().decode("utf-8", errors="replace")  # as above: bytes that are no text are out of form
+    except OSError as exc:
+        raise RuntimeError(f"the development gateway's {WEBHOOK_FILE} cannot be read in its state directory: "
+                           f"{exc.strerror}") from None
+
+
+def _private_lan(host: str, env: str) -> bool:
+    """Whether plain http may go to `host` (C7.6): an IPv4 address of a private LAN, or for the development gateway
+    one of hera's loopback; a host that is no IPv4 literal, a name among them, is neither."""
+    try:
+        address = ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return any(address in net for net in _PRIVATE_LAN) or (env == "dev" and address in _LOOPBACK)
+
+
+def load_webhook(cfg: Config, run=subprocess.run) -> Webhook | None:
+    """The webhook's address, read once at the start (C7.6): None with no configuration for the notifier, and
+    nothing is then read; else the login keychain's in production and the one line of `ha-webhook-url` in
+    development. An address that cannot be read, is out of form, or whose transport C7.6 refuses is a RuntimeError,
+    which stops the start: its sentence names the rule broken and the key of gateway.toml in it, never the address."""
+    if cfg.ha is None:
+        return None
+    text = _keychain_webhook(run) if cfg.env == "prod" else _dev_webhook(cfg.state_dir / WEBHOOK_FILE)
+    try:
+        hook = parse_webhook(text)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+    if hook.scheme == "https":
+        if cfg.ha.webhook_http:
+            raise RuntimeError("the webhook's address is https, where ha_webhook_http = true in gateway.toml says "
+                               "that it is called over plain http")
+        return hook
+    if not cfg.ha.webhook_http:
+        raise RuntimeError("the webhook's address is plain http, which takes ha_webhook_http = true in gateway.toml")
+    if cfg.ha.webhook_pin is not None:
+        raise RuntimeError("the webhook's address is plain http, where ha_webhook_pin in gateway.toml has no "
+                           "certificate to pin")
+    if not _private_lan(hook.host, cfg.env):
+        raise RuntimeError("the webhook's address is plain http to a host that is no private LAN address: "
+                           "ha_webhook_http allows an IPv4 address in 10/8, 172.16/12 or 192.168/16"
+                           + (", or in 127/8 for the development gateway" if cfg.env == "dev" else ""))
+    return hook

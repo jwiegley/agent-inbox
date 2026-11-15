@@ -1,14 +1,22 @@
 import AgentInboxCore
 import SwiftUI
 
-/// The command palette (§11), which ⌘K opens: any action the keys take where they were when it opened, any conductor, and any
-/// item of the stream by its id or its title, found by the text typed into its field. Return takes the one highlighted, the
-/// first found until ↓ or ↑ moves the highlight; a tap takes any. An action is done by the screen or the window that does it
-/// once the palette has closed; a conductor opens its chat once hera holds it, as the conductors' screen opens it, or says
-/// why it cannot; an item opens its screen, a chat's for a chat, as its row opens it.
+/// The command palette (§11), which ⌘K opens: any action the keys take where they were when it opened, any conductor, any
+/// session of the fleet, and any item of the stream by its id or its title, found by the text typed into its field. Return
+/// takes the one highlighted, the first found until ↓ or ↑ moves the highlight; a tap takes any. The highlight is held
+/// by the entry's id (`PaletteHighlight`), so that what the fleet's read lists before an entry never moves Return to
+/// another one. An action is done by the
+/// screen or the window that does it once the palette has closed; a conductor opens its chat once hera holds it
+/// (`FleetModel.openChat(session:)`), or the palette stays open and the model's line says why it cannot; a session opens
+/// its detail; an item opens its screen, a chat's for a chat, as its row opens it.
 ///
-/// The items are the stream's as the store holds them, a Positron item withheld, so that the palette keeps no Positron text
-/// (C1.6, §13.13), and its title is the row's (`RowPresentation`). Views call `Lines` members and compose no text (C11.0).
+/// The conductors and the sessions are the fleet's as its model holds them (`InboxApp.fleet`): the palette is a fleet view
+/// (`showsFleet`), so the snapshot is read as it opens, and without a pairing it lists neither. The sessions show only
+/// while the snapshot serves them, which an older gateway's does not (C3.7 "An older gateway"). The palette draws the
+/// model and holds nothing of the fleet itself, so a session's title, a Positron session's too, goes with the model at
+/// every purge of Positron text (C1.6, §13.13). The items are the stream's as the store holds them, a Positron item
+/// withheld, so that the palette keeps no Positron text of its own, and an item's title is its row's (`RowPresentation`).
+/// Views call `Lines` members and compose no text (C11.0).
 struct CommandPaletteView: View {
     let app: InboxApp
     /// What the keys did where they were when the palette opened, the screen's commands, then the window's, chosen by a
@@ -19,38 +27,31 @@ struct CommandPaletteView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
-    @State private var highlighted = 0
-    /// The fleet's model, made from the pairing's client; `nil` without a pairing, which lists no conductor.
-    @State private var conductors: ConductorsModel?
+    /// The entry Return takes, held by its id (`PaletteHighlight`).
+    @State private var highlight = PaletteHighlight()
     /// Whether a chat is being opened, so that a second choice opens nothing more.
     @State private var opening = false
     @FocusState private var typing: Bool
 
-    init(
-        app: InboxApp, commands: @escaping @MainActor (KeyAction, AnswerPath) -> (@MainActor () -> Void)?,
-        open: @escaping @MainActor (Destination) -> Void
-    ) {
-        self.app = app
-        self.commands = commands
-        self.open = open
-        _conductors = State(initialValue: app.client.map { ConductorsModel(client: $0, offlineLine: { app.offlineLine }) })
-    }
-
     var body: some View {
         let found = found()
+        let ids = found.map(\.id)
+        // Where the highlighted entry stands in what is found now, resolved at each drawing.
+        let highlighted = highlight.place(in: ids)
         NavigationStack {
             ScrollViewReader { proxy in
                 List {
-                    if let line = conductors?.line {
+                    if let line = app.fleet?.line {
                         Text(verbatim: line)
                             .font(.footnote)
                     }
-                    section(Lines.actions, found, of: .action)
-                    section(Lines.conductors, found, of: .conductor)
-                    section(Lines.items, found, of: .item)
+                    section(Lines.actions, found, of: .action, highlighted: highlighted)
+                    section(Lines.conductors, found, of: .conductor, highlighted: highlighted)
+                    section(Lines.sessions, found, of: .session, highlighted: highlighted)
+                    section(Lines.items, found, of: .item, highlighted: highlighted)
                 }
-                .onChange(of: highlighted) { _, place in
-                    if found.indices.contains(place) { proxy.scrollTo(found[place].id) }
+                .onChange(of: highlight.id) { _, id in
+                    if let id { proxy.scrollTo(id) }
                 }
             }
             .safeAreaBar(edge: .top) { field(found) }
@@ -67,9 +68,19 @@ struct CommandPaletteView: View {
                 }
             }
         }
-        .task { await conductors?.load() }
+        .showsFleet(app, .fleet)
         .onAppear { typing = true }
-        .onChange(of: query) { highlighted = 0 }
+        // What is found, or the text it is found by, changed: a new text highlights the first found, and the same text
+        // keeps the entry that was highlighted wherever the fleet's arrival has moved it.
+        .onChange(of: Finding(query: query, ids: ids), initial: true) { _, finding in
+            highlight.found(finding.ids, for: finding.query)
+        }
+    }
+
+    /// What the highlight follows: the text in the field and the ids of what it finds.
+    private struct Finding: Equatable {
+        let query: String
+        let ids: [String]
     }
 
     /// The field the palette finds by, which takes Return, ↓ and ↑.
@@ -82,14 +93,14 @@ struct CommandPaletteView: View {
         .textInputAutocapitalization(.never)
         .submitLabel(.go)
         .onSubmit {
-            if found.indices.contains(highlighted) { choose(found[highlighted], by: .keyboard) }
+            if let place = highlight.place(in: found.map(\.id)) { choose(found[place], by: .keyboard) }
         }
         .onKeyPress(.downArrow) {
-            highlighted = min(highlighted + 1, max(found.count - 1, 0))
+            highlight.move(down: true, in: found.map(\.id))
             return .handled
         }
         .onKeyPress(.upArrow) {
-            highlighted = max(highlighted - 1, 0)
+            highlight.move(down: false, in: found.map(\.id))
             return .handled
         }
         .padding(.horizontal, 14)
@@ -101,9 +112,10 @@ struct CommandPaletteView: View {
         .accessibilityIdentifier("palette-field")
     }
 
-    /// The section of what was found of `kind`, under `title`, when anything of it was.
+    /// The section of what was found of `kind`, under `title`, when anything of it was; the entry at `highlighted` in
+    /// `found` is the one Return takes.
     @ViewBuilder
-    private func section(_ title: String, _ found: [Found], of kind: Found.Kind) -> some View {
+    private func section(_ title: String, _ found: [Found], of kind: Found.Kind, highlighted: Int?) -> some View {
         let places = found.indices.filter { found[$0].kind == kind }
         if !places.isEmpty {
             Section {
@@ -140,17 +152,20 @@ struct CommandPaletteView: View {
 
     // MARK: What it finds
 
-    /// What the palette has found for the text in its field, actions first, then conductors, then items; everything while
-    /// the field is empty. An action is found by its name, a conductor by its name, and an item by its id, short or whole,
-    /// or by its title.
+    /// What the palette has found for the text in its field, actions first, then conductors, then sessions, then items;
+    /// everything while the field is empty. An action is found by its name, a conductor by its name, a session by its
+    /// title, or by its id when it has none, and an item by its id, short or whole, or by its title. The conductors are
+    /// the snapshot's, and the sessions too while it serves them (C3.7).
     private func found() -> [Found] {
         let actions = KeyCommands.actions.filter { $0 != .palette && commands($0, .keyboard) != nil }.map(Found.action)
-        let fleet = (conductors?.conductors ?? []).map(Found.conductor)
+        let snapshot = app.fleet?.snapshot
+        let conductors = (snapshot?.conductors ?? []).map(Found.conductor)
+        let sessions = (snapshot?.sessions ?? []).map(Found.session)
         let items = app.stream.rows.map { item in
             let row = RowPresentation.make(item: item, local: app.local, now: app.now(), timeZone: app.timeZone)
             return Found.item(item, title: row.title)
         }
-        return (actions + fleet + items).filter { $0.matches(query) }
+        return (actions + conductors + sessions + items).filter { $0.matches(query) }
     }
 
     /// Takes `entry`, chosen by a tap, `screen`, or by Return, `keyboard` (ruling on Task 39's pointer path).
@@ -161,18 +176,22 @@ struct CommandPaletteView: View {
             commands(action, path)?()
         case .conductor(let conductor):
             openChat(with: conductor)
+        case .session(let session):
+            dismiss()
+            open(.session(session.id))
         case .item(let item, _):
             dismiss()
             open(.of(item))
         }
     }
 
-    /// Opens the chat with `conductor` once hera holds it (C3.4), else leaves the palette open with the model's line.
+    /// Opens the chat with `conductor` once hera holds it (C3.4; `FleetModel.openChat(session:)`), else leaves the palette
+    /// open with the model's line.
     private func openChat(with conductor: Conductor) {
-        guard let conductors, !opening else { return }
+        guard let fleet = app.fleet, !opening else { return }
         opening = true
         Task {
-            let chatId = await conductors.openChat(conductor)
+            let chatId = await fleet.openChat(session: conductor.sessionId)
             opening = false
             guard let chatId else { return }
             dismiss()
@@ -185,17 +204,20 @@ struct CommandPaletteView: View {
 private enum Found: Identifiable {
     case action(KeyAction)
     case conductor(Conductor)
+    /// A session of the fleet, as the snapshot lists it.
+    case session(FleetSession)
     /// An item of the stream, with its row's title.
     case item(Item, title: String)
 
     enum Kind {
-        case action, conductor, item
+        case action, conductor, session, item
     }
 
     var kind: Kind {
         switch self {
         case .action: .action
         case .conductor: .conductor
+        case .session: .session
         case .item: .item
         }
     }
@@ -204,6 +226,7 @@ private enum Found: Identifiable {
         switch self {
         case .action(let action): "action-\(KeyCommands.title(of: action))"
         case .conductor(let conductor): "conductor-\(conductor.name)"
+        case .session(let session): "session-\(session.id)"
         case .item(let item, _): "item-\(item.id)"
         }
     }
@@ -212,15 +235,17 @@ private enum Found: Identifiable {
         switch self {
         case .action(let action): KeyCommands.title(of: action)
         case .conductor(let conductor): conductor.name
+        case .session(let session): session.title ?? session.id
         case .item(_, let title): title
         }
     }
 
-    /// What shows under the title: a conductor's line, and an item's id.
+    /// What shows under the title: a conductor's line, a session's host, and an item's id.
     var detail: String? {
         switch self {
         case .action: nil
         case .conductor(let c): Lines.conductor(role: c.role, host: c.host, running: c.running)
+        case .session(let session): session.host
         case .item(let item, _): item.id
         }
     }

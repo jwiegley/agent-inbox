@@ -37,11 +37,29 @@ Registration is slice 1's rows of §4.3, as this module decides them; withdrawal
   and before withdrawal, so that a closed topic's rule 4 finds an answer that its own evidence settled already; and
   first, one whose executor was cut off, from its steward's lines and then its send's row
   (`executors.steward.settle_cut_off`, §4.7). A settle's notice is raised once its write has landed.
+- A declared poll's answer left `sending` with no executor of this process at work on it, its executor cut off, is
+  settled from its send's row once the replies' own settle of the cut-off sends has run
+  (`executors.declared.settle_cut_off`; C8.12), `Not sent` or `Uncertain`, so that none waits for the next start.
 - A message of John's that the discussion route carries, left `sending` with no executor of this process at work on
   it, is settled from its turn's row once R2's bound has passed since its call began, and at once when no call began
   (`executors.discussion.settle_left`), so that none waits for the next start.
 - The gateway's health checks (`health.Health.evaluate`, §8.1, §12.10), when the context has them, run last, over the
   tick's snapshot, so that the reconciliation finds the items that the tick registered.
+- A declared question (C8.12) is judged once the cards are registered (`declared.Declared`): each record of the
+  spool that the sources read is bound to its session and waits for that session's next ask. A menu's card that
+  answers it, read from the store, is decorated by it, and no item is made; else it is accepted only when the
+  session's next completed response holds its ask word for word, with options as an `ask:` item, and with none on
+  its session's chat, which takes the response as its message. A card or a chat that a declaration stands on is
+  written, at every write of the engine's, as that declaration decorates it (`_store`), so no shaper learns of
+  declarations. A judging that fails is logged as `engine.declarations_failed`, and the tick goes on.
+- One wait makes one row (C8.12): while a session has an `ask:` item whose declaration stands, open or marked read,
+  or a declaration stands on its chat, the scanner's page of that question, known by its letters and its window,
+  is the question's own and makes nothing (`Declared._takes_page`), and a prose
+  yes/no card of the session from a router row created since the question was asked is stored closed,
+  `superseded`, and never enters the stream (`_register_card`).
+- The decision-89 signal (`stewardlines.observe`, C8.11) reads each tick's snapshot once the pages are registered: the
+  stewards' lines and the pass's pages of them, counted in the store for `agent-inbox report` and nowhere else. It
+  makes no item, and what it passed over is kept in memory, by ids and hashes alone.
 Registration notes for withdrawal what only it sees: each card registered as an item of its own, each chat that took
 an agent's new message, and a steward's q-id asked again in a new topic, whose old question it closes first. The notes
 are kept until withdrawal's rule 5 has used them, so a tick that fails before then leaves them to the next.
@@ -65,11 +83,13 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from agent_inbox import copycaps
+from agent_inbox import copycaps, stewardlines
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
+from agent_inbox.declared import Declared, asked_since, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, conductor_name_of, empty, following, made_chat, match_replies,
                                              sent_again, session_of_conductor)
+from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut_off
 from agent_inbox.executors.discussion import settle_left
 from agent_inbox.executors.router import EXPIRED
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
@@ -86,6 +106,7 @@ from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
 from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick_replies, shape_discussion_chat,
                                      shape_session_chat)
+from agent_inbox.shape.declared import overlay
 from agent_inbox.shape.pages import (form_of, missed_menus, page_form, prose_message, recorded_session,
                                      shape_missed_menu, shape_page, steward_of)
 from agent_inbox.shape.risk import assess
@@ -191,13 +212,16 @@ class _Card:
     pane_read: bool = False
 
 
-class Engine(Withdrawal):
-    """Registration over the sources, and then withdrawal (`Withdrawal`), a tick at a time. What it keeps between ticks
-    is in memory and costs nothing to lose: each card's snapshot and transcript read, each steward's last response,
-    each chat's inputs, when each session was first seen in a menu, and the timers' starts that withdrawal keeps."""
+class Engine(Withdrawal, Declared):
+    """Registration over the sources, with the judging of the declared questions that wait (`Declared`), and then
+    withdrawal (`Withdrawal`), a tick at a time. What it keeps between ticks is in memory and costs nothing to lose:
+    each card's snapshot and transcript read, each steward's last response, each chat's inputs, when each session was
+    first seen in a menu, the timers' starts that withdrawal keeps, and each declaring session's last response and
+    the time of its last read."""
 
     def __init__(self, ctx: Context, sources: Sources) -> None:
         super().__init__()
+        self._declared_begin()
         self.ctx = ctx
         self.sources = sources
         # Each is called with an item's id and C3.1's winner, or None, when an item leaves `open`, `held` or `sending`
@@ -214,6 +238,9 @@ class Engine(Withdrawal):
         # question, from which its missed menu counts (§4.3 row 19).
         self._asked_until: dict[str, float] = {}
         self._unknown_stewards: set[str] = set()  # those whose Q line was paged with no files read, logged once each
+        # The decision-89 signal's lines met with no row made, each as (steward, q-id, the line's SHA-256): no text,
+        # and a restart forgets them (`stewardlines.observe`, C8.11).
+        self._lines_passed: set[tuple[str, str, str]] = set()
         # The first start: when its first tick was, the stores it has read since, what it last read of the router's
         # rows, and when it last said that it waits.
         self._first_tick_at: float | None = None
@@ -262,14 +289,19 @@ class Engine(Withdrawal):
     async def _tick(self) -> TickReport:
         """One pass: the router copy's check of the stores, and its capabilities read again while their last read
         failed (`_read_capabilities`); then one snapshot, the stored chats made to follow its
-        catalog (`_follow_chats`), and the snapshot registered source by source, the pages of a pass whenever
-        `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`); while the
+        catalog (`_follow_chats`), and the snapshot registered source by source, the declared questions that wait
+        judged once the cards are registered, whether or not the router's store was read
+        (`Declared._judge_declarations`, C8.12), the pages of a pass whenever
+        `state.json` changed and again while one of them waits for its host's first listing (`_pages_wait`), and after
+        them the decision-89 signal's reading of the stewards' lines (`_observe_steward_lines`); while the
         first start lasts, then its count of the stores read (`_first_start`); then the conductor route's replies
         (`_match_replies`), and the steward answers that they and the stewards' files, read again after them, settle
-        (`_settle_steward_answers`); then John's discussion messages left `sending` (`_settle_messages`); then the
+        (`_settle_steward_answers`); then the declared polls' answers whose executor was cut off
+        (`_settle_declared_answers`); then John's discussion messages left `sending` (`_settle_messages`); then the
         rules of withdrawal and the timers, in their order (`Withdrawal._withdraw`); then the sweep of the held Chats
-        that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); and last the
-        gateway's health checks (`_check_health`). Every write of the tick, a matched reply's, a settle's and a
+        that rule 1, or an applier, closed answered without opening their chats (`_sweep_held_chats`); then the
+        gateway's health checks (`_check_health`); and last the snapshot fed to the fleet collector (`_feed_fleet`),
+        once every item of the tick is written. Every write of the tick, a matched reply's, a settle's and a
         notice's included, moves the head, so `tick` wakes the streams for it."""
         self._report = Counter()
         await self._check_stores(self.ctx.clock.now())
@@ -283,10 +315,15 @@ class Engine(Withdrawal):
         seen = _first_start_read(self.ctx.db)
         if snap.router_rows is not None:
             await self._register_cards(snap, seen)
+        try:
+            await self._judge_declarations(snap)
+        except Exception as error:  # a declaration decorates what the sources hold: its failure stops none of it
+            log_event("engine.declarations_failed", error=type(error).__name__.lower())
         await self._register_steward_questions(snap)
         if ((snap.state_changed or self._pages_wait) and snap.state is not None
                 and snap.state.pass_result is not None):
             self._register_pages(snap)
+        self._observe_steward_lines(snap)
         if snap.discussions is not None:
             await self._register_chats(snap)
         await self._register_missed_menus(snap)
@@ -294,10 +331,12 @@ class Engine(Withdrawal):
             self._first_start(snap)
         await self._match_replies(snap.now)
         await self._settle_steward_answers(snap.now)
+        self._settle_declared_answers(snap.now)
         await self._settle_messages()
         await self._withdraw(snap)
         await self._sweep_held_chats(snap.now)
         await self._check_health(snap)
+        self._feed_fleet(snap)
         return TickReport(self._report["created"], self._report["updated"], self._report["closed"])
 
     def _follow_chats(self, snap: Snapshot) -> None:
@@ -346,6 +385,18 @@ class Engine(Withdrawal):
             await self.ctx.health_checks.evaluate(snap, snap.now)
         except Exception as error:
             log_event("engine.health_failed", error=type(error).__name__.lower())
+
+    def _feed_fleet(self, snap: Snapshot) -> None:
+        """The tick's snapshot fed to the fleet collector, when the context has one (`fleet.FleetCollector.feed`): its
+        stewards' files and its scanner state, from which, with the catalog and the items as the tick left them, the
+        collector builds C3.7's snapshot again (ruling 23 of phase 2B), at the clock's time as the tick ends, not at
+        the snapshot's, when it began. A failure is logged by its class, and the tick ends as it would."""
+        if self.ctx.fleet is None:
+            return
+        try:
+            self.ctx.fleet.feed(snap)
+        except Exception as error:
+            log_event("engine.fleet_failed", error=type(error).__name__.lower())
 
     def _first_start(self, snap: Snapshot) -> None:
         """The first start's end (§12.11; the coordinator's ruling on Task 25): once each of the router's store, the
@@ -432,7 +483,13 @@ class Engine(Withdrawal):
         return list(dict.fromkeys(row_id for row_id in named if row_id))
 
     def _store(self, item: dict, stored: dict | None, now: float) -> dict:
-        """Write `item` and count it: created when the store held none, updated when the write changed what it held."""
+        """Write `item` and count it: created when the store held none, updated when the write changed what it held.
+        A chat and a router card are written as the declaration that stands on them decorates them
+        (`shape.declared.overlay`, `declared.standing`; C8.12), a card only while its current router row is the one
+        that the declaration matched, so that every shaping of them that the engine stores carries what was
+        declared, and no shaper learns of declarations."""
+        if item["id"].startswith(("chat:", "qna:")):
+            item = overlay(item, standing(self.ctx.db, item["id"]))
         written = put_item(self.ctx.db, item, now, self.ctx.tag_key)
         if stored is None:
             self._report["created"] += 1
@@ -492,7 +549,11 @@ class Engine(Withdrawal):
         router holds it pending; a passed row whose read joins nothing cannot be placed, and is its own item. A newer
         row is a later tab only when its question's index passes the form's step, the review's last; one at or before
         that step asks a question again, as its own item, for withdrawal's rules 1 and 2 (§4.8; `_place`). A card
-        registered as an item of its own is noted for rule 2 (`_new_cards`)."""
+        registered as an item of its own is noted for rule 2 (`_new_cards`). But a new prose yes/no card of a
+        session with a declared question standing, from a row created at or after that question's `since`
+        (`declared.asked_since`), is the router's sight of the declared question: it is stored closed,
+        `resolved_elsewhere`, `superseded`, straight into the history, and noted for nothing (C8.12, "One wait, one
+        row")."""
         card = self._card(row)
         row = dataclasses.replace(row, snapshot=card.snapshot)
         source, _ = classify(row.snapshot)
@@ -524,6 +585,10 @@ class Engine(Withdrawal):
             item["form"] = copy.deepcopy(stored["form"])
             item["native"].update(question_index=stored["native"]["question_index"],
                                   tool_use_id=stored["native"]["tool_use_id"])
+        if own and source == "prose-yesno" and _asked_before(self.ctx.db, row):
+            self._store(close(item, "resolved_elsewhere", "superseded", snap.now, self.ctx.cfg.tz,
+                              reach=self._reach(item)), None, snap.now)
+            return
         merged = merge(stored, item)
         later = first is not None and first["native"]["router_id"] != row.id
         if later:  # back in its run at a new step, with that step's escapes
@@ -623,8 +688,11 @@ class Engine(Withdrawal):
                                    paged: tuple[Page, QLine] | None, response: str | None, session: Session | None,
                                    snap: Snapshot) -> None:
         """Question `q_id` of the steward whose files are `files`. Its line is the current page's, else the last line of
-        the steward's last response that is that question's (ruling S2130-14), else the one its item shows; its detail
-        is what stands above that line in the last response, else what its item shows (`_shown_line`). The item's
+        the steward's last response that is that question's (ruling S2130-14), else its record's own (C8.11), else the
+        one its item shows; its detail is what stands above that line in the last response, else what its item shows
+        (`_shown_line`). The question's record is taken only while it is open: `files.records` holds the valid ones of
+        the current topic, open and closed, and a closed one fills nothing. A record makes no item and closes none:
+        it only fills the item of a question that its row or its page asks (`shape_steward_question`). The item's
         `since` is the `first_seen` of every shaping, from which a deadline of `HH:MMZ` is counted. The page that
         brought the line keys the item while no newer one shows. While the steward's ledger cannot be read, the item
         keeps what its ledger said of it, its risk, deadline, default and blocking (`_LEDGER_SAYS`). A row that asks
@@ -646,11 +714,15 @@ class Engine(Withdrawal):
         page, line = paged if paged is not None else (None, None)
         shown_line, shown_detail = _shown_line(stored, q_id)
         said, detail = steward_line_and_detail(response, q_id)
+        record = files.records.get(q_id)
+        if record is not None and not record.open:
+            record = None
         item = shape_steward_question(files, q_id=q_id, row=row, page=page, session=session,
-                                      qline=line or said or shown_line,
+                                      qline=line or said or (None if record is None else record.qline) or shown_line,
                                       detail=shown_detail if said is None else detail,
                                       positron_hosts=self.ctx.cfg.positron_hosts,
-                                      first_seen=snap.now if stored is None else parse_ts(stored["since"]))
+                                      first_seen=snap.now if stored is None else parse_ts(stored["since"]),
+                                      record=record)
         if page is None and stored is not None:
             item["native"]["dedupe_key"] = stored["native"]["dedupe_key"]
         self._store(merge(stored, item, keep=_LEDGER_SAYS if files.ledger is None else ()), before, snap.now)
@@ -741,6 +813,32 @@ class Engine(Withdrawal):
                 log_event("steward.settle_failed", item=item["id"], error=type(error).__name__.lower())
         return written
 
+    def _settle_declared_answers(self, now: float) -> list[dict]:
+        """Each declared poll's `ask:` item still `sending` whose answer no executor of this process holds any more,
+        its executor cut off by its task's cancellation or a failure, or held past its bound, settled from its
+        send's row of `conductor_sends`, which `_match_replies` settled first when the send was cut off too
+        (`executors.declared.settle_cut_off`; C8.12; the coordinator's ruling on Task 10's parked finding): `Not
+        sent`, the item back `open` in its run, or `Uncertain: check the session`, never sent again; and the
+        listeners told that it left `sending`, as the steward answers' settle tells them. The items that left
+        `sending` are returned. One that cannot be settled is logged as `declared.settle_failed`, and keeps no
+        other from its settle."""
+        written = []
+        for item in open_items(self.ctx.db):
+            if not item["id"].startswith("ask:") or item["state"] != "sending":
+                continue
+            try:
+                if settle_declared_cut_off(self.ctx, item, now) is None:
+                    continue
+                stored = get_item(self.ctx.db, item["id"])
+                if stored["rev"] != item["rev"]:
+                    self._report["updated"] += 1
+                if stored["state"] != "sending":
+                    written.append(stored)
+                    self._tell(item["id"], None)
+            except Exception as error:
+                log_event("declared.settle_failed", item=item["id"], error=type(error).__name__.lower())
+        return written
+
     def _answer_in_call(self, item: dict) -> bool:
         """Whether agent-deck is called now for the send of the app's answer that the steward question `item` holds in
         `sending` (`executors.steward.answer_in_call`), which registration's asked-again close and withdrawal's rule 4
@@ -776,7 +874,11 @@ class Engine(Withdrawal):
         holds already (`_folded`) stays the chat's whatever form its session's substate would now give it, so that a
         folded question never becomes a menu's `page:` item beside its chat (M11, Task 6's review), and adds nothing
         to it while its question has stayed on screen; once the question has left the pane and the same key is paged
-        again, it is a new asking, folded as one (`_asked_anew`, CC-9). The pass's pages
+        again, it is a new asking, folded as one (`_asked_anew`, CC-9). But before any of that a prose question's
+        page that a declared question of its session takes, an `ask:` item whose declaration stands, open or
+        marked read, or the declared message of a declared chat, is that question's own (`Declared._takes_page`;
+        C8.12, "One wait, one row"): it is folded nowhere and makes no `page:` item, and a `page:` item stored for
+        it before then closes `superseded`, as a fold closes one. The pass's pages
         are read against the clean passes before it (`_clean_passes`), and then the pass is noted among them. A prose
         question left unfolded for want of its host's first listing (`_fold_prose`) has the pass read again at the
         next tick (`_pages_wait`)."""
@@ -796,6 +898,10 @@ class Engine(Withdrawal):
                 held = named is not None and _folded(self.ctx.db, page, named)
                 folded = held and not _asked_anew(self.ctx.db, page, named, p, clean)
                 if held or (named is not None and form_of(page, session, kept) == "prose"):
+                    if self._takes_page(page, named, snap):
+                        if stored is not None and (stored["reason"] or {}).get("code") != "superseded":
+                            self._close(stored, "resolved_elsewhere", "superseded", snap.now, None)
+                        continue
                     self._fold_prose(page, named, session, stored, snap, folded=folded, anew=held and not folded,
                                      clean=clean)
                     continue
@@ -810,6 +916,15 @@ class Engine(Withdrawal):
                 meta_set(self.ctx.db, CLEAN_PASSES, json.dumps(_noted_clean(clean, p), separators=(",", ":")))
         except sqlite3.Error as error:
             log_event("shape.failed", item=CLEAN_PASSES, error=type(error).__name__.lower())
+
+    def _observe_steward_lines(self, snap: Snapshot) -> None:
+        """The decision-89 signal's reading of the tick's snapshot (`stewardlines.observe`, C8.11), once a tick, after
+        the pages are registered, over `_lines_passed`, the lines it met and made no row for. It has no log line of
+        its own: a failure is logged as `shape.failed`, as a shaping's is, and the tick goes on."""
+        try:
+            stewardlines.observe(self.ctx.db, snap, self._lines_passed)
+        except Exception as error:
+            log_event("shape.failed", item="steward_lines", error=type(error).__name__.lower())
 
     def _fold_prose(self, page: Page, session_id: str, session: Session | None, stored: dict | None,
                     snap: Snapshot, *, folded: bool, anew: bool = False, clean: dict[str, float]) -> None:
@@ -1081,11 +1196,14 @@ def _letters(text: str) -> str:
     return "".join(ch for ch in text.casefold() if ch.isalnum())
 
 
-def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at: float | None) -> bool:
+def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at: float | None, *,
+                key: str = REPLY_KEY) -> bool:
     """Whether a prose question's page, `text` as the pane showed it, is the reply of the direct route that `chat` has
     just taken (Task 6's review: a reply that ends in a question, which the scanner then pages). Each of these holds:
     - the chat's newest agent message, `newest` (`store.newest_message`), is a reply to a send (`REPLY_KEY`), and no
       page has yet taken the chat's kind (the conductor executor's `_with_reply` clears it, `_asking_at` sets it);
+      with `key` given, the message is the one stored under that source key instead, as the response that a
+      declaration made the chat's message, which is read the same way (`Declared._takes_page`; C8.12);
     - the reply's window is open: no pass begun after the reply has read the page's location cleanly and found no
       question there, `clean_at` being when the newest such pass began (`_clean_passes`), None for none. Such a pass
       shows that the reply's question left the pane, answered there, so that a page after it is a new question;
@@ -1097,7 +1215,7 @@ def _asks_again(chat: dict, newest: tuple[str, dict] | None, text: str, clean_at
     if newest is None or chat["native"].get("kind") is not None:
         return False
     source_key, message = newest
-    if not source_key.startswith(REPLY_KEY) or (clean_at is not None and clean_at > parse_ts(message["at"])):
+    if not source_key.startswith(key) or (clean_at is not None and clean_at > parse_ts(message["at"])):
         return False
     letters = _letters(text)
     return bool(letters) and letters in _letters(message["text"] or "")
@@ -1206,6 +1324,15 @@ def _read_closed(row: RouterRow, seen: dict) -> bool:
     if newest is None:
         return seen.get("cutoff") is not None and row.created <= seen["cutoff"]
     return (row.created, row.id) <= tuple(newest) and row.id not in seen["open"]
+
+
+def _asked_before(db: sqlite3.Connection, row: RouterRow) -> bool:
+    """Whether a declared question stands for the session that `row` is bound to (C8.1's identity), asked at or
+    before the row was created (`declared.asked_since`): a prose yes/no card from such a row is the router's own
+    sight of that question (C8.12, "One wait, one row"). A row from before the question is another question's."""
+    session_id = row.identity.get("session")
+    since = asked_since(db, session_id) if isinstance(session_id, str) else None
+    return since is not None and row.created >= since
 
 
 def _session(row: RouterRow, snap: Snapshot) -> Session | None:

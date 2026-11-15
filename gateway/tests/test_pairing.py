@@ -19,6 +19,9 @@ from agent_inbox.pairing import (PAIR_CODE_TTL_S, PENDING_TTL_S, KeyRef, build_r
 from agent_inbox.sanitize import sanitize
 from agent_inbox.store import events_after
 from agent_inbox.tlsid import ensure_tls, leaf_pin
+from agent_inbox.api.app import build_app
+from agent_inbox.store import txn
+from tests.helpers import HA_SECRET_SHA256, client_for, enrol, ha_ctx, ha_due, poll, run, signed
 
 
 # Every store a test opens is closed when it ends (conftest's `stores_closed`; the whole-branch review's M64).
@@ -986,6 +989,88 @@ def test_revoke_at_hera_takes_no_factor(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr() == ("", "no device ffffffffffff\n")
 
 
+def test_devices_lists_the_roster_and_writes_nothing(tmp_path, monkeypatch, capsys):
+    # rulings-2c.md, 12: `ha_iphone` names a device by its id, which only `agent-inbox pair` printed until now.
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2))
+    second = pair(db, cfg, (4, 5), name="iPad of John")["device_id"]  # confirmed by nobody: pending
+    monkeypatch.setattr(cli, "factor_for", lambda cfg: pytest.fail("devices asked for hera's factor"))
+    before = tables(db)  # the audit's records among them
+    assert main(["--state-dir", str(tmp_path), "devices"]) == 0
+    out, err = capsys.readouterr()
+    assert (out.splitlines(), err) == ([f"{first}  active  ios  iPhone", f"{second}  pending  ios  iPad of John"], "")
+    assert tables(db) == before
+    assert main(["--state-dir", str(tmp_path), "revoke", first]) == 0 and capsys.readouterr()
+    assert main(["--state-dir", str(tmp_path), "devices"]) == 0
+    assert capsys.readouterr().out.splitlines()[0] == f"{first}  revoked  ios  iPhone"  # it keeps its line
+
+
+def test_devices_prints_nothing_for_an_empty_roster_and_one_tab_free_line_a_device(tmp_path, monkeypatch, capsys):
+    db, cfg = setup(tmp_path)
+    opened = []
+
+    def open_and_note(path, *names):
+        opened.append(open_store(path, *names))
+        return opened[-1]
+
+    monkeypatch.setattr(cli, "open_store", open_and_note)
+    assert main(["--state-dir", str(tmp_path), "devices"]) == 0
+    assert capsys.readouterr() == ("", "")
+    # A name is kept as the sanitizer leaves it, which keeps a line break and a tab: the line shows each run of
+    # whitespace as one space, as the terminal's confirmation does (`pair_confirm_prompt`).
+    device = pair(db, cfg, name="John’s\tiPad\r\nmini ", platform="ipados")["device_id"]
+    assert main(["--state-dir", str(tmp_path), "devices"]) == 0
+    assert capsys.readouterr() == (f"{device}  pending  ipados  John’s iPad mini\n", "")
+    assert len(opened) == 2
+    for store in opened:  # each run closes the store it opened
+        with pytest.raises(sqlite3.ProgrammingError):
+            store.execute("SELECT 1")
+
+
+def test_devices_reads_no_gateway_toml_and_so_runs_whatever_the_notifiers_keys_hold(tmp_path, capsys):
+    # M1 of the notifier's whole-branch review, as ruled: John runs `devices` to find the id that `ha_iphone` takes,
+    # so it must run while the keys he already knows are written and that one is not. It takes the state directory
+    # alone, as the kill switch's commands do.
+    db, cfg = setup(tmp_path)
+    first = enrolled(db, cfg, (1, 2))
+    base = 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n'
+    four = f'ha_host = "192.168.1.21"\nha_secret_sha256 = "{HA_SECRET_SHA256}"\nha_user_id = "u"\nha_watch_id = ""\n'
+    before = tables(db)
+    for text in (base + four, base + four + 'ha_iphone = "the id to find"\n', base + "ha_webhook_http = true\n",
+                 "neither TOML [ nor", None):
+        if text is None:
+            (tmp_path / "gateway.toml").unlink()
+        else:
+            (tmp_path / "gateway.toml").write_text(text)
+        assert main(["--state-dir", str(tmp_path), "devices"]) == 0, text
+        assert capsys.readouterr() == (f"{first}  active  ios  iPhone\n", "")
+    assert tables(db) == before
+    # the same four keys still stop a command that reads gateway.toml
+    (tmp_path / "gateway.toml").write_text(base + four)
+    assert main(["--state-dir", str(tmp_path), "audit", "verify"]) == 2
+    assert capsys.readouterr() == ("", "agent-inbox: gateway.toml: ha_iphone is required with the other ha_ keys\n")
+
+
+def test_devices_makes_no_store_where_there_is_none_and_reads_no_other_environments(tmp_path, capsys):
+    # With no gateway.toml to stand in its way, a state directory misnamed must not gain a store: nothing is made.
+    absent = tmp_path / "mistyped"
+    assert main(["--state-dir", str(absent), "devices"]) == 2
+    assert capsys.readouterr() == ("", f"agent-inbox: no store at {absent / 'inbox.sqlite3'}\n")
+    assert not absent.exists()
+    absent.mkdir()
+    assert main(["--env", "dev", "--state-dir", str(absent), "devices"]) == 2
+    assert capsys.readouterr() == ("", f"agent-inbox: no store at {absent / 'inbox.sqlite3'}\n")
+    assert list(absent.iterdir()) == []
+    # a store of the other environment is refused in one line, as every command that reads gateway.toml refuses it
+    open_store(absent / "inbox.sqlite3", "dev").close()
+    assert main(["--env", "prod", "--state-dir", str(absent), "devices"]) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and err == (f"agent-inbox: the store {absent / 'inbox.sqlite3'} is the dev gateway's, not the "
+                                 "prod gateway's: give --env dev, or the prod gateway's own --state-dir\n")
+    assert main(["--env", "dev", "--state-dir", str(absent), "devices"]) == 0
+    assert capsys.readouterr() == ("", "")
+
+
 def test_pair_and_revoke_close_the_store_they_open(tmp_path, monkeypatch, capsys):
     db, cfg = setup(tmp_path)
     opened = []
@@ -1072,3 +1157,77 @@ def test_the_approve_and_revoke_responses_carry_rekey_pending(tmp_path):
     revoked = revoke_device(db, second, f"device:{first}", T0 + 3)
     assert (revoked["state"], revoked["rekey_pending"]) == ("revoked", True)
     assert revoke_device(db, second, "terminal", T0 + 4) == revoked  # revoked already: returned as it is
+
+
+# The notifier plan's Task 12 (C7.5, C7.7, C7.9): revoking the iPhone that `ha_iphone` names voids every unused nonce
+# and drops what the queue holds, in the revoking transaction; no other device's revocation touches either.
+
+def nonce_states(db):
+    return {r["state"] for r in db.execute("SELECT state FROM ha_nonces")}
+
+
+def test_revoking_the_iphone_voids_every_nonce_and_stops_the_notifier(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    ipad = enrol(ctx, 3, 4)
+    item = poll(ctx); run(ctx.notifier.step()); ctx.clock.t += 20; run(ctx.notifier.step())
+    with txn(ctx.db):
+        ctx.notifier.sender.enqueue(item["tag"], "item", ctx.clock.now(), level="passive")
+        ctx.notifier.sender.enqueue("52594a91128aeb51", "summary", ctx.clock.now())
+        ctx.notifier.sender.enqueue("52594a91128aeb51", "clear", ctx.clock.now())
+    revoke_device(ctx.db, ipad, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    assert {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} == {"unused"}   # no other device's
+    assert ctx.db.execute("SELECT COUNT(*) FROM ha_queue").fetchone()[0] == 3
+    revoke_device(ctx.db, ctx.cfg.ha.iphone, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    assert {r["state"] for r in ctx.db.execute("SELECT state FROM ha_nonces")} == {"void"}
+    assert ctx.db.execute("SELECT COUNT(*) FROM ha_queue").fetchone()[0] == 0
+    records = [json.loads(r["body"]) for r in ctx.db.execute("SELECT body FROM audit WHERE op = 'ha-notify' ORDER BY seq")]
+    assert [(r["what"], r["result"]) for r in records] == [("item", "sent"), ("item", "dropped"), ("summary", "dropped"),
+                                                           ("clear", "dropped")]     # each body dropped is a record
+    n = len(posts)
+    poll(ctx, item_id="qna:aaaaaaaaaaaa"); run(ctx.notifier.step()); ctx.clock.t += 30; run(ctx.notifier.step())
+    assert len(posts) == n and ctx.notifier.health(ctx.clock.now())["state"] == "off"
+    written = tables(ctx.db)
+    revoke_device(ctx.db, ctx.cfg.ha.iphone, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    assert tables(ctx.db) == written                                        # revoked already: nothing is written
+
+
+def test_a_revocation_that_names_no_iphone_and_one_that_fails_touch_no_nonce_and_no_queue(tmp_path, monkeypatch):
+    ctx, posts = ha_ctx(tmp_path)
+    iphone = ctx.cfg.ha.iphone
+    poll(ctx); ha_due(ctx)
+    with txn(ctx.db):
+        ctx.notifier.sender.enqueue("52594a91128aeb51", "summary", ctx.clock.now())
+    # the revocation and what it voids and drops are one transaction: a failure after them leaves all as it was
+    monkeypatch.setattr("agent_inbox.pairing.recount_refreshes", lambda *args: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        revoke_device(ctx.db, iphone, "terminal", ctx.clock.now(), notices=object(), ha_iphone=iphone)
+    assert nonce_states(ctx.db) == {"unused"} and len(ctx.notifier.sender.queued()) == 1 and ctx.notifier.on()
+    revoke_device(ctx.db, iphone, "terminal", ctx.clock.now())              # with no configuration: none named
+    assert nonce_states(ctx.db) == {"unused"} and len(ctx.notifier.sender.queued()) == 1 and not ctx.notifier.on()
+
+
+def test_the_api_and_the_cli_revoke_pass_the_iphone(tmp_path, capsys):
+    ctx, posts = ha_ctx(tmp_path / "api")
+    iphone, ipad = ctx.cfg.ha.iphone, enrol(ctx, 3, 4)
+    poll(ctx); ha_due(ctx)                                                  # a card, whose buttons hold nonces
+    assert nonce_states(ctx.db) == {"unused"}
+
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", f"/v1/devices/{iphone}/revoke", keyid=ipad + ".roster", scalar=4,
+                             created=int(ctx.clock.now()), body=b'{"confirmed": true}')
+            assert (r.status, (await r.json())["device"]["state"]) == (200, "revoked")
+    run(go())
+    assert nonce_states(ctx.db) == {"void"}
+
+    state = tmp_path / "cli"
+    ctx, posts = ha_ctx(state)
+    iphone, ipad = ctx.cfg.ha.iphone, enrol(ctx, 3, 4)
+    poll(ctx); ha_due(ctx)
+    with (state / "gateway.toml").open("a") as toml:                        # the five keys, as gateway.toml has them
+        toml.write(f'ha_host = "127.0.0.1"\nha_secret_sha256 = "{HA_SECRET_SHA256}"\nha_user_id = "devuser"\n'
+                   f'ha_watch_id = "dev-watch"\nha_iphone = "{iphone}"\n')
+    assert main(["--env", "dev", "--state-dir", str(state), "revoke", ipad]) == 0
+    assert nonce_states(ctx.db) == {"unused"}                               # no other device's revocation
+    assert main(["--env", "dev", "--state-dir", str(state), "revoke", iphone]) == 0
+    assert nonce_states(ctx.db) == {"void"} and capsys.readouterr().out == f"revoked {ipad}\nrevoked {iphone}\n"

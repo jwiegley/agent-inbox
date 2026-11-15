@@ -3,30 +3,43 @@
 
 Their forms are steward/CLAUDE.md's: STATUS, the one line a steward rewrites at the end of every turn (section 12);
 LEDGER.md, whose Items and Questions tables are read (section 11); DECISIONS.md, one line for each decision, kept from
-topic to topic (section 11); steward-state.json, of whose keys the gateway reads `text_version`, `closed` and
-`topic_since` (section 11, C8.5); TOPIC.md, whose heading names the channel (section 3); the question line a turn ends
-with (section 9); and the receipt a steward prints once it has applied an answer, or S2's line for an answer to a
-question already closed (section 10, C8.5).
+topic to topic (section 11); steward-state.json, of whose keys the gateway reads `text_version`, `closed`,
+`topic_since` and `paused`, the stamp of a pause (section 11, C8.5 and its S4); TOPIC.md, whose heading names the
+channel, with the text under its `## Purpose` and the rows of its `## Members` table (section 3); the question line a
+turn ends with (section 9); the receipt a steward prints once it has applied an answer, or S2's line for an answer
+to a question already closed (section 10, C8.5); and the question records under `questions/`, one `<q-id>.json` for
+each question a steward that has read S1 carries to John (section 9, C8.11), which `readers.questionrecords` validates
+and parses. DIGEST.md is read by no scan: `read_digest` reads it, bounded, when it is asked for (C3.7, C8.5).
 
 What a steward wrote is kept as written; whoever serves it sanitizes it first (§12.2 item 2). Reading never withdraws
 anything (§4.8): a LEDGER.md that is missing, cannot be read or is out of its template's form (`parse_ledger`) is no
-ledger, never an empty one, and every other file that is missing or cannot be read reads as empty."""
+ledger, never an empty one, and every other file that is missing or cannot be read reads as empty. A question record
+that is missing or malformed is no record, and no last good one stands in for it (C8.11)."""
+import codecs
 import json
 import os
 import re
 import stat
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from agent_inbox import ids
+from agent_inbox.clock import carried, zoned_seconds
+from agent_inbox.logrule import log_event
+
+if TYPE_CHECKING:  # the records' module reads this one, so it is imported here only for the annotations
+    from agent_inbox.readers.questionrecords import Record
 
 # A steward's stamp, `date -u +%Y%m%dT%H%M%SZ`, which the director's scanner also takes with six digits of fraction.
 _STAMP = re.compile(r"([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})(?:\.([0-9]{6}))?Z")
 
 
-def _stamp_time(text: str) -> float | None:
-    """Unix seconds for a steward's stamp; None for anything else, a date or time that does not exist included."""
+def _stamp_seconds(text: str) -> float | None:
+    """Unix seconds for a text in the stamp's form, whatever its year; None for anything else, a date or time that
+    does not exist included."""
     m = _STAMP.fullmatch(text)
     if m is None:
         return None
@@ -34,6 +47,12 @@ def _stamp_time(text: str) -> float | None:
         return datetime(*(int(part or 0) for part in m.groups()), tzinfo=UTC).timestamp()
     except ValueError:
         return None
+
+
+def _stamp_time(text: str) -> float | None:
+    """Unix seconds for a steward's stamp; None for anything else (`_stamp_seconds`), and for one that C0.3 cannot
+    carry (`clock.carried`): a stamp before 1970 or past 9998 is no stamp."""
+    return carried(_stamp_seconds(text))
 
 
 @dataclass(frozen=True)
@@ -68,6 +87,11 @@ def parse_status(text: str) -> StewardStatus | None:
         return None
     tick, opened, active, waiting = (int(count) for count in counts)
     return StewardStatus(stamp, tick, opened, active, waiting, _stamp_time(fields["last-post"]), fields["doorbell"])
+
+
+def stale(status: StewardStatus | None, now: float) -> bool:
+    """Whether STATUS's line is more than two of its ticks old at `now` (C3.7); False with no status."""
+    return status is not None and now - status.stamp > 2 * status.tick * 60
 
 
 @dataclass(frozen=True)
@@ -216,6 +240,10 @@ class StewardState:
     closed: bool  # the file holds `closed`: the topic is closed
     topic_since: float | None = None  # when the topic began, Unix seconds; None when the file gives no time
     text_ok: bool = True  # False when the steward's own CLAUDE.md is readable and has no `Text version:` line of 1+
+    paused_since: float | None = None  # `paused`, S4's stamp of the pause, Unix seconds; None for no key or no time
+    # The number on the steward's own `Text version:` line (C8.5), 0 for a text that can be read and has no such line;
+    # None when its CLAUDE.md cannot be read, which leaves steward-state.json to decide.
+    text_line: int | None = None
 
 
 _DIGITS = re.compile(r"[0-9]+")
@@ -223,18 +251,13 @@ _NO_STATE = StewardState(None, False)
 
 
 def _since(value: object) -> float | None:
-    """Unix seconds for `topic_since` as steward-signals reads it: a steward's stamp, or an ISO 8601 time that names its
-    zone; None for anything else."""
+    """Unix seconds for `topic_since` as steward-signals reads it, and for S4's `paused` (C8.5): a steward's stamp, or
+    an ISO 8601 time that names its zone (`clock.zoned_seconds`); None for anything else, a time that C0.3 cannot
+    carry among them."""
     if not isinstance(value, str):
         return None
     when = _stamp_time(value)
-    if when is None:
-        try:
-            parsed = datetime.fromisoformat(value)
-        except ValueError:
-            return None
-        when = parsed.timestamp() if parsed.tzinfo is not None else None
-    return when
+    return zoned_seconds(value) if when is None else when
 
 
 def _state(text: str) -> StewardState:
@@ -248,13 +271,15 @@ def _state(text: str) -> StewardState:
         version = int(version) if _DIGITS.fullmatch(version) else None
     elif isinstance(version, bool) or not isinstance(version, int):
         version = None
-    return StewardState(version, "closed" in raw, _since(raw.get("topic_since")))
+    return StewardState(version, "closed" in raw, _since(raw.get("topic_since")),
+                        paused_since=_since(raw.get("paused")))
 
 
 def parse_state(text: str) -> StewardState:
     """steward-state.json (steward/CLAUDE.md section 11): `text_version` as an integer, from a JSON integer or a string
-    of ASCII digits, else None; `closed` when the key is there, whatever it holds; `topic_since` in Unix seconds. A file
-    that holds no JSON object reads as a state with none of them, which is not ready."""
+    of ASCII digits, else None; `closed` when the key is there, whatever it holds; `topic_since` and `paused`, each in
+    Unix seconds when it holds a time (`_since`). A file that holds no JSON object reads as a state with none of them,
+    which is not ready."""
     try:
         return _state(text)
     except (ValueError, RecursionError):
@@ -265,6 +290,16 @@ def ready(state: StewardState) -> bool:
     """Whether the steward takes answers from the app (C8.5): a `text_version` of 1 or more, its own text carrying its
     version line (`text_ok`), and no `closed`."""
     return state.text_version is not None and state.text_version >= 1 and state.text_ok and not state.closed
+
+
+def read_s1(state: StewardState) -> bool:
+    """Whether the steward has read S1, the text's version 2 (C8.11, "The text version"): a `text_version` of 2 or
+    more, and on its own text a `Text version:` line of 2 or more, by C8.5's mechanism, so that a text that cannot be
+    read (`text_line` None) leaves steward-state.json to decide. The decision-89 signal counts a steward's lines only
+    from then on (`agent_inbox.stewardlines`); answers need version 1 alone (`ready`), and a closed topic is no
+    part of it."""
+    return (state.text_version is not None and state.text_version >= 2
+            and (state.text_line is None or state.text_line >= 2))
 
 
 @dataclass(frozen=True)
@@ -301,12 +336,13 @@ _HHMM = re.compile(r"([0-9]{2}):([0-9]{2})Z")
 
 def _deadline(word: str, ref: float) -> float | None:
     """The time `word` names when it is a stamp a `default by` cell may hold, else None: `YYYYMMDDTHHMMSSZ` and
-    `YYYY-MM-DDTHH:MMZ` are their own times, and `HH:MMZ` is the first UTC instant with that time at or after `ref`."""
+    `YYYY-MM-DDTHH:MMZ` are their own times, when C0.3 can carry them (`clock.carried`), and `HH:MMZ` is the first UTC
+    instant with that time at or after `ref`."""
     try:
         if _FULL.fullmatch(word):
             return _stamp_time(word)
         if m := _ISO_MINUTE.fullmatch(word):
-            return datetime(*(int(part) for part in m.groups()), tzinfo=UTC).timestamp()
+            return carried(datetime(*(int(part) for part in m.groups()), tzinfo=UTC).timestamp())
         if m := _HHMM.fullmatch(word):
             start = datetime.fromtimestamp(ref, UTC)
             at = datetime.combine(start.date(), time(int(m[1]), int(m[2])), UTC)
@@ -355,10 +391,41 @@ _HEADING = re.compile(r"# \+([a-z0-9](?:[a-z0-9.]|-(?!-)){0,63})")
 _VERSION_LINE = re.compile(r"Text version: ([0-9]{1,9})")
 
 
-def _channel(text: str) -> str | None:
-    """The channel TOPIC.md's first line names, `# +nix-config`; None when it names none."""
+@dataclass(frozen=True)
+class Member:
+    name: str  # an agent-mail name
+    host: str
+    harness: str
+
+
+_MEMBER_COLUMNS = ("name", "host", "harness")  # Member's order
+
+
+def parse_topic(text: str) -> tuple[str | None, str | None, tuple[Member, ...]]:
+    """TOPIC.md (steward/CLAUDE.md section 3), as (channel, purpose, members). The channel is the one its first line
+    names, `# +nix-config`, or None when it names none. The purpose is the text under its one `## Purpose` heading up
+    to the next line that starts a heading, as `_table` ends a section, its lines as written and the blank ones at
+    either end removed; None when the heading is missing or given twice, or when nothing but blank lines stands under
+    it. The members are the rows of the one table under `## Members`, by its header's `name`, `host` and `harness`,
+    each cell as written and a row of another width passed over; () when `_table` finds no such table."""
     m = _HEADING.fullmatch(text.partition("\n")[0].strip())
-    return m[1] if m and not m[1].endswith("-") else None
+    channel = m[1] if m and not m[1].endswith("-") else None
+    lines = text.splitlines()
+    purpose = None
+    starts = [n for n, line in enumerate(lines) if _words(line) == "## purpose"]
+    if len(starts) == 1:
+        end = next((n for n in range(starts[0] + 1, len(lines)) if lines[n].lstrip().startswith("#")), len(lines))
+        under = lines[starts[0] + 1:end]
+        while under and not under[0].strip():
+            del under[0]
+        while under and not under[-1].strip():
+            del under[-1]
+        purpose = "\n".join(under) or None
+    try:
+        where, rows, _ = _table(lines, "## members", _MEMBER_COLUMNS, exact=False)
+    except ValueError:  # no one heading, no table under it, a header without the three columns, or a broken table
+        return channel, purpose, ()
+    return channel, purpose, tuple(Member(*(row[where[name]] for name in _MEMBER_COLUMNS)) for row in rows)
 
 
 def _text_version(text: str) -> int | None:
@@ -379,18 +446,28 @@ class StewardFiles:
     status_mtime: float | None  # STATUS's mtime, Unix seconds; None when there was no regular file to read
     ledger: Ledger | None  # None when LEDGER.md is missing, cannot be read or is out of form; never an empty Ledger
     decisions: tuple[Decision, ...]  # the topic's own: those stamped at or after its topic_since
-    state: StewardState  # text_ok False when the steward's own text has no version line of 1 or more
+    # text_ok False when the steward's own text has no version line of 1 or more; text_line that line's number
+    state: StewardState
+    purpose: str | None = None  # TOPIC.md's purpose as written, kept while the topic is closed; None when it has none
+    members: tuple[Member, ...] = ()  # TOPIC.md's Members rows as written, kept while the topic is closed
+    # the valid question records of the current topic, open and closed, by q-id in their files' name order (C8.11)
+    records: dict[str, Record] = field(default_factory=dict)
 
 
+_NO_TOPIC: tuple[None, None, tuple[Member, ...]] = (None, None, ())  # a TOPIC.md that is missing or cannot be read
 _UNREAD = object()  # what StewardReader._read gives for a file it could not read, decode or parse
 _Stamps = dict[Path, tuple[tuple[int, int], Any]]  # each file's stamp and the parse it gave
+_RECORD_SUFFIX = ".json"  # a question record's name is its q-id and this
+_NOT_REGULAR = -1  # in a stamp, the size of a record's path that holds no regular file: no file's own
 
 
-def _read_regular(path: Path, known: tuple[int, int] | None) -> tuple[tuple[int, int], bytes | None]:
+def _read_regular(path: Path, known: tuple[int, int] | None,
+                  most: int | None = None) -> tuple[tuple[int, int], bytes | None]:
     """The stamp of the regular file at `path`, its `(st_mtime_ns, st_size)` taken from the handle before the read, and
-    its bytes, or None for them when the stamp is `known`. An OSError when there is no file to open and for one that is
-    not a regular file: a FIFO is opened without waiting for a writer and never read, so a stray one cannot hold up a
-    scan."""
+    its bytes, or None for them when the stamp is `known`. With `most`, the read stops one byte past it: a file of more
+    than `most` bytes gives its first `most + 1`, which is how its reader knows it for a longer one. An OSError when
+    there is no file to open and for one that is not a regular file: a FIFO is opened without waiting for a writer and
+    never read, so a stray one cannot hold up a scan."""
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
@@ -399,20 +476,53 @@ def _read_regular(path: Path, known: tuple[int, int] | None) -> tuple[tuple[int,
         stamp = (info.st_mtime_ns, info.st_size)
         if stamp == known:
             return stamp, None
-        chunks = []
-        while chunk := os.read(fd, 1 << 16):
+        chunks, left = [], None if most is None else most + 1
+        while chunk := os.read(fd, 1 << 16 if left is None else min(1 << 16, left)):
             chunks.append(chunk)
+            if left is not None:
+                left -= len(chunk)
         return stamp, b"".join(chunks)
     finally:
         os.close(fd)
 
 
+DIGEST_READ_MOST = 1 << 20  # the bytes of DIGEST.md one read takes; whoever serves it cuts it to its own cap (CC-24)
+
+
+@dataclass(frozen=True)
+class Digest:
+    text: str  # as written; whoever serves it sanitizes and cuts it
+    mtime: float  # DIGEST.md's mtime, Unix seconds
+    whole: bool  # False when the file is longer than DIGEST_READ_MOST bytes, and `text` only its start
+
+
+def read_digest(steward_dir: Path) -> Digest | None:
+    """The DIGEST.md of the steward whose directory is `steward_dir`, read now and never by a scan (C3.7): its first
+    DIGEST_READ_MOST bytes at most, opened as `_read_regular` opens every file, so that a FIFO is never waited on. Where
+    the file is longer, the one to three bytes at the read's end that begin a character the bound cut are left out, so
+    that a long digest in any script is read. None when there is no regular file to read, and when its bytes are not
+    UTF-8 anywhere else: a character cut short by the end of a file within the bound is no text."""
+    try:
+        stamp, data = _read_regular(steward_dir / "DIGEST.md", None, most=DIGEST_READ_MOST)
+    except OSError:
+        return None
+    if data is None:  # never: with no known stamp to match, the bytes are always read
+        return None
+    whole = len(data) <= DIGEST_READ_MOST
+    try:  # told that more follows, the decoder keeps back a character unfinished at the end, and raises for no other
+        text = codecs.getincrementaldecoder("utf-8")().decode(data[:DIGEST_READ_MOST], final=whole)
+    except UnicodeDecodeError:
+        return None
+    return Digest(text, stamp[0] / 1_000_000_000, whole)
+
+
 class StewardReader:
     """The stewards under `conductor_dir`, each a directory named `*-steward`, read by `scan`. A file is read again only
     when its stamp, `(st_mtime_ns, st_size)`, moves; a file that could not be read, decoded or parsed records no stamp,
-    so the next scan reads it again. A scan reads, never waits, and keeps the stamps it finds in a dict of its own,
-    which becomes the cache once it ends, so that scans that overlap, as from an executor's threads, each leave a cache
-    of their own reads whole."""
+    so the next scan reads it again, but for a question record, whose failure is what its stamp keeps, so that a
+    malformed record is read and logged once for each stamp (`_record`). A scan reads, never waits, and keeps the
+    stamps it finds in a dict of its own, which becomes the cache once it ends, so that scans that overlap, as from an
+    executor's threads, each leave a cache of their own reads whole."""
 
     def __init__(self, conductor_dir: Path) -> None:
         self._dir = conductor_dir
@@ -461,26 +571,88 @@ class StewardReader:
         return mtime, value
 
     def _steward(self, path: Path, kept: _Stamps) -> StewardFiles:
-        """One steward's files, read into `kept`, this scan's stamps. The state is steward-state.json's, its last good
+        """One steward's files, read into `kept`, this scan's stamps. TOPIC.md is read once, for its channel, its
+        purpose and its members (`parse_topic`): one that cannot be read or decoded gives none of them, and a closed
+        topic keeps its purpose and its members and has no channel. The state is steward-state.json's, its last good
         read kept through a read that does not parse (C8.5); its `text_ok` is False when the steward's own CLAUDE.md,
         read through its link, has no `Text version:` line of 1 or more, since that steward reads a text without S2 and
         S3, while its `text_version` stays as steward-state.json gives it; a CLAUDE.md that cannot be read leaves the
-        state to decide. DECISIONS.md is kept from topic to topic while q-ids start again at 1, so the lines stamped
-        before `topic_since` are another topic's and are left out."""
+        state to decide. Its `text_line` is the number on that line, by which `read_s1` knows a text with S1: 0 for a
+        text that has none, and None for one that cannot be read. DECISIONS.md is kept from topic to topic while q-ids
+        start again at 1, so the lines stamped before `topic_since` are another topic's and are left out, as the
+        question records opened before it are (`_records`)."""
         status_mtime, status = self._read(path / "STATUS", parse_status, kept)
-        _, channel = self._read(path / "TOPIC.md", _channel, kept)
+        _, topic = self._read(path / "TOPIC.md", parse_topic, kept)
         _, ledger = self._read(path / "LEDGER.md", parse_ledger, kept)
         _, decisions = self._read(path / "DECISIONS.md", lambda text: tuple(parse_decisions(text)), kept)
         _, state = self._read(path / "steward-state.json", _state, kept, keep_last_good=True)
         _, version = self._read(path / "CLAUDE.md", _text_version, kept)
         if state is _UNREAD:
             state = _NO_STATE
-        if version is not _UNREAD and (version is None or version < 1):
-            state = replace(state, text_ok=False)
+        if version is not _UNREAD:  # a text that was read: its line's number, 0 for a text with none
+            state = replace(state, text_ok=(version or 0) >= 1, text_line=version or 0)
         if decisions is _UNREAD:
             decisions = ()
         elif state.topic_since is not None:
             decisions = tuple(decision for decision in decisions if decision.at >= state.topic_since)
-        return StewardFiles(path.name, path, None if channel is _UNREAD or state.closed else channel,
+        channel, purpose, members = _NO_TOPIC if topic is _UNREAD else topic
+        return StewardFiles(path.name, path, None if state.closed else channel,
                             None if status is _UNREAD else status, status_mtime,
-                            None if ledger is _UNREAD else ledger, decisions, state)
+                            None if ledger is _UNREAD else ledger, decisions, state, purpose, members,
+                            self._records(path, kept, state.topic_since))
+
+    def _records(self, path: Path, kept: _Stamps, topic_since: float | None) -> dict[str, Record]:
+        """The valid question records of the current topic of the steward at `path`, open and closed, by q-id (C8.11),
+        read into `kept`. Of `questions/` the names that are a q-id and `.json` are read, in name order and
+        MAX_FILES of them at most; every other name is passed over, the temporary ones among them, and a directory
+        that is missing or cannot be listed holds none. A record is the current topic's only while `topic_since` is a
+        time and its `opened` is at or after it, as a line of DECISIONS.md is (C8.5): q-ids start again at 1 with each
+        topic. A file that is malformed, or another topic's, is no record."""
+        from agent_inbox.readers.questionrecords import MAX_FILES, Record  # its module reads this one: it comes in here
+        try:
+            names = os.listdir(path / "questions")
+        except OSError:
+            return {}
+        names = sorted(name for name in names if name.endswith(_RECORD_SUFFIX)
+                       and ids.QID.fullmatch(name.removesuffix(_RECORD_SUFFIX)))
+        found = {}
+        for name in names[:MAX_FILES]:
+            q_id = name.removesuffix(_RECORD_SUFFIX)
+            record = self._record(path / "questions" / name, path.name, q_id, kept)
+            if isinstance(record, Record) and topic_since is not None and record.opened >= topic_since:
+                found[q_id] = record
+        return found
+
+    def _record(self, path: Path, steward: str, q_id: str, kept: _Stamps) -> Record | str | None:
+        """The question record at `path`, the file of question `q_id` in the directory of the steward `steward`: its
+        Record, or the name of its first failure (`questionrecords.failure`), or None for a file that is gone or that
+        could not be opened and read, which records no stamp and is read again by the next scan. Either of the first
+        two stands while the file's stamp has not moved, and is kept for that stamp in `kept`, this scan's. A file
+        whose stamp is new and that fails is logged once, `steward.record_malformed`, by the steward, the q-id that
+        its name gives and the failure's name, one of a fixed list: nothing the file says is logged (C8.11). A path
+        that holds no regular file, a directory or a FIFO, fails as `file`, as a file of more than MAX_BYTES bytes
+        does; its stamp is its mtime with _NOT_REGULAR for a size."""
+        from agent_inbox.readers.questionrecords import MAX_BYTES, failure, parse  # its module reads this one
+        known = self._cache.get(path)
+        try:
+            stamp, data = _read_regular(path, known[0] if known else None, most=MAX_BYTES)
+        except OSError:
+            try:
+                info = os.stat(path)
+            except OSError:
+                return None
+            if stat.S_ISREG(info.st_mode):  # a regular file that could not be opened or read, or one just put there
+                return None
+            stamp, data = (info.st_mtime_ns, _NOT_REGULAR), None
+            if known is None or known[0] != stamp:
+                known = (stamp, "file")
+                log_event("steward.record_malformed", steward=steward, q=q_id, field="file")
+        if data is None:
+            kept[path] = known
+            return known[1]
+        title = "conductor-" + steward  # the steward's session title, which its records name (C8.11)
+        failed = failure(data, q_id, title)
+        if failed is not None:
+            log_event("steward.record_malformed", steward=steward, q=q_id, field=failed)
+        kept[path] = (stamp, failed or parse(data, q_id, title, stamp[0] / 1_000_000_000))
+        return kept[path][1]

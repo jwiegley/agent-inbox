@@ -3,7 +3,9 @@ import SwiftUI
 
 /// A context whose `context_format` is `markdown` (§6.2, C1.1, C2.2), as `MarkdownBlocks` reads it: the blocks in order, each
 /// one's inline Markdown as `MarkdownBlocks.inline` renders it, and a fenced block set in SF Mono as written, never read as
-/// Markdown. A text whose inline Markdown cannot be read shows as written. Every bullet takes one glyph, the same dot, since a
+/// Markdown. A table is a grid that scrolls sideways, as a fenced block does: its header's cells in semibold over a divider,
+/// then its rows, each cell a text of its own, so that VoiceOver reads the cells in order and a UI test finds one by its
+/// words. A text whose inline Markdown cannot be read shows as written. Every bullet takes one glyph, the same dot, since a
 /// block cannot tell `- 1. two` from `1. two`: both keep `1. two` as their text, so a numbered item reads with its own number
 /// after the dot. Only this view reads Markdown; a `plain` or `pane` context, and every other string from the gateway, shows as
 /// sent (C0.4).
@@ -70,6 +72,26 @@ struct MarkdownView: View {
                 }
         case .rule:
             Divider()
+        case .table(let header, let rows):
+            ScrollView(.horizontal) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                    GridRow {
+                        ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
+                            Self.inline(cell)
+                                .font(.body.weight(.semibold))
+                        }
+                    }
+                    Divider()
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        GridRow {
+                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                                Self.inline(cell)
+                                    .font(.body)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

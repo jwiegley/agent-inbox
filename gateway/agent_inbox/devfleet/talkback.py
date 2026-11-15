@@ -3,10 +3,12 @@ does once John writes to it, kept where agent-deck's stand-in (`fake_cli`) answe
 gateway reads the session as agent-deck and the copy's transcript reader would read a real one.
 
 - Each session's live state, `<state>/fleet/live/<id>.json`: its `status`, `substate`, `last_activity_at` and last
-  `response`, each merged over its row of fleet.json, which stays as `fleet.write_fleet` wrote it. `live_substate` is
-  the one reading of the session's substate now. With them, the `form` in which the session's menu or dialog was
-  last opened again (`fleet.rearm_menu`), null for its own, which no row shows and `fleet.up` starts a lacking pane
-  by.
+  `response`, each merged over its row of fleet.json, which stays as `fleet.write_fleet` wrote it or as `dev-fleet
+  set` changed it since (`fleet.set_session`, which takes the live `status` and `substate` out again with
+  `clear_live`, so that the row it wrote is the one listed). `live_substate` is the one reading of the session's
+  substate now. With them, `response_at`, when that response was said, which `write_live` stamps and no caller
+  gives; and the `form` in which the session's menu or dialog was last opened again (`fleet.rearm_menu`), null for
+  its own, which no row shows and `fleet.up` starts a lacking pane by.
 - Its transcript's records, as Claude writes them: a human prompt, and the assistant's turn that answers it.
 - The scripted replies of the fixture sessions that are not the steward, whose answers are `fixture_steward`'s.
 
@@ -19,7 +21,7 @@ import uuid
 from pathlib import Path
 
 LIVE = Path("fleet") / "live"  # under the state directory
-LIVE_KEYS = ("status", "substate", "last_activity_at", "response", "form")
+LIVE_KEYS = ("status", "substate", "last_activity_at", "response", "response_at", "form")
 
 # Each fixture session's replies, by its title, in the order a session gives them, going round once all are given.
 # dev-prose's second ends with a question, so that the app offers its chips.
@@ -65,19 +67,45 @@ def read_live(state: Path, session_id: str) -> dict:
         return {}
 
 
-def write_live(state: Path, session_id: str, **fields) -> None:
-    """`fields`, each of LIVE_KEYS, merged into the session's live state, which is written whole by temp file and
-    rename, mode 0600, into `<state>/fleet/live`, which `fleet.write_fleet` makes."""
+def write_live(state: Path, session_id: str, *, said_at: float | None = None, **fields) -> None:
+    """`fields`, each of LIVE_KEYS but `response_at`, merged into the session's live state, which is written whole by
+    temp file and rename, mode 0600, into `<state>/fleet/live`, which `fleet.write_fleet` makes. A `response` is
+    stamped: its `response_at` is the wall clock's time now, or `said_at`, Unix seconds, where the caller says when
+    the response was said (`fleet.declare`, whose response follows its record by a second), as a transcript's record
+    time (`_timestamp`), so that whoever reads the response reads when it was said. The stamp itself is given by no
+    caller: one that names `response_at` is a ValueError, as a key that is no live key is, and as a `said_at` with
+    no response to stamp, and nothing is written."""
     unknown = set(fields) - set(LIVE_KEYS)
     if unknown:
         raise ValueError(f"not a live key: {', '.join(sorted(unknown))}")
+    if "response_at" in fields:
+        raise ValueError("response_at is stamped with a response, and given by no caller")
+    if said_at is not None and "response" not in fields:
+        raise ValueError("said_at is the time of a response, and none is given")
+    if "response" in fields:
+        fields["response_at"] = _timestamp(time.time() if said_at is None else said_at)
     replace_text(_live(state, session_id), json.dumps({**read_live(state, session_id), **fields}))
 
 
-def live_substate(state: Path, session_id: str, row: dict) -> str:
+def clear_live(state: Path, session_id: str, keys: tuple[str, ...]) -> None:
+    """`keys`, each of LIVE_KEYS, taken out of the session's live state, which is then written whole, as `write_live`
+    writes it, so that the session reads its row's own for each again. Nothing is written when it holds none of
+    them, as while the session has no live state. A key that is no live key is a ValueError, and nothing is
+    written."""
+    unknown = set(keys) - set(LIVE_KEYS)
+    if unknown:
+        raise ValueError(f"not a live key: {', '.join(sorted(unknown))}")
+    live = read_live(state, session_id)
+    kept = {key: value for key, value in live.items() if key not in keys}
+    if len(kept) != len(live):
+        replace_text(_live(state, session_id), json.dumps(kept))
+
+
+def live_substate(state: Path, session_id: str, row: dict) -> str | None:
     """The session's substate now: its live state's, else that of its row in fleet.json, so that a session whose pane
-    has written no live state yet reads its static one."""
-    return read_live(state, session_id).get("substate") or row["substate"]
+    has written no live state yet reads its static one; None for a row that names none, as one that `dev-fleet set`
+    wrote with `substate=none`."""
+    return read_live(state, session_id).get("substate") or row.get("substate")
 
 
 def append(transcript: Path, records: list[dict]) -> None:

@@ -5,7 +5,9 @@ import SwiftUI
 /// marks (`InboxApp.local`): what scrolls, opening at the top as a mail message does — the header line, the status line, the
 /// context mark, the context as its `context_format` says, and the Options block with each option's whole description —
 /// under the pinned panel, which holds the question and the answers (`PinnedPanelView`). From AX3 up the panel may cover the
-/// context, and its Context button opens it in a sheet (§6.2).
+/// context, and its Context button opens it in a sheet (§6.2). The header line of an item that a session or a steward asks
+/// is a button, which opens that session's detail, or that steward's (§10.7; `ItemHeaderLine`), in the Context sheet too,
+/// which closes for it, since there the panel may cover the screen's own.
 ///
 /// While the screen is the one John sees, it marks the item opened, which takes the row's unopened dot (§5.2), times it in
 /// the time log from each appearance, and reports how far down its text he has seen (§6.12): `reportsReading`, which a
@@ -27,6 +29,9 @@ struct ItemScreenView: View {
     var armedKey: String?
     /// The pages Space and ⇧Space have turned on this item, which page the context (§11).
     var pageTurn = PageTurn()
+    /// What the header line opens, the detail of the session that asks the item (§10.7); `nil` for an item no session and
+    /// no steward asks, whose header stays a text.
+    var openSession: (@MainActor () -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingContext = false
@@ -35,7 +40,7 @@ struct ItemScreenView: View {
         TimelineView(.everyMinute) { _ in
             let shown = shownScreen()
             ScrollView {
-                ItemText(screen: shown.content)
+                ItemText(screen: shown.content, openSession: openSession)
             }
             .reportsReading(of: item, in: app, active: active)
             .pagedByKeys(pageTurn)
@@ -50,7 +55,7 @@ struct ItemScreenView: View {
                 }
             }
             .sheet(isPresented: $showingContext) {
-                ContextSheet(screen: shown.content)
+                ContextSheet(screen: shown.content, openSession: openSession)
             }
         }
     }
@@ -130,17 +135,15 @@ private struct ReadingReport: ViewModifier {
 /// What scrolls (§6.2): the header line; the status line, unless the item's source has none; the context mark, when the
 /// item's action word was found only in its context (§4.6); the context by its `context_format` (`FormattedText`: through
 /// `MarkdownView` only for `markdown`, in SF Mono for `pane`, and as body text for `plain` or a format this build does not
-/// know; C0.4, C1.1, C2.2); and the Options block.
+/// know; C0.4, C1.1, C2.2); and the Options block. The header line opens the session's detail where `openSession` is given.
 private struct ItemText: View {
     let screen: ItemScreen
+    var openSession: (@MainActor () -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: screen.header.first)
-                    .font(Theme.meta)
-                    .foregroundStyle(Theme.secondary)
-                    .accessibilityIdentifier("item-header")
+                ItemHeaderLine(text: screen.header.first, open: openSession)
                 if !screen.header.status.isEmpty {
                     Text(verbatim: screen.header.status)
                         .font(Theme.meta)
@@ -160,6 +163,37 @@ private struct ItemText: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
+    }
+}
+
+/// The header line of an item's screen and of a notice's (§6.2, §8.3), its words as `ItemScreen.header` gives them. With
+/// `open`, as for an item that a session or a steward asks, it is a plain button that opens that session's detail, or that
+/// steward's, in one tap (§10.7), at least 44 pt tall and as wide as the screen's text (§15); with none it is the text
+/// alone. Either is identified `item-header`.
+struct ItemHeaderLine: View {
+    let text: String
+    let open: (@MainActor () -> Void)?
+
+    var body: some View {
+        Group {
+            if let open {
+                Button(action: open) {
+                    line
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                line
+            }
+        }
+        .accessibilityIdentifier("item-header")
+    }
+
+    private var line: some View {
+        Text(verbatim: text)
+            .font(Theme.meta)
+            .foregroundStyle(Theme.secondary)
     }
 }
 
@@ -205,16 +239,21 @@ extension TypeSize {
     }
 }
 
-/// The context from AX3 up, where the pinned panel may fill the screen (§6.2, r2 F10).
+/// The context from AX3 up, where the pinned panel may fill the screen (§6.2, r2 F10). Its header line opens the session's
+/// detail as the screen's own does (§10.7), which the panel may cover: the sheet closes, and the detail opens over the item.
+/// The sheet's text is found as `context-sheet`, so that its header is told from the one of the screen under it.
 private struct ContextSheet: View {
     let screen: ItemScreen
+    let openSession: (@MainActor () -> Void)?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                ItemText(screen: screen)
+                ItemText(screen: screen, openSession: closeAndOpenSession)
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("context-sheet")
             .navigationTitle(Text(verbatim: Lines.context))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -226,6 +265,15 @@ private struct ContextSheet: View {
                     }
                 }
             }
+        }
+    }
+
+    /// What the sheet's header line does: the sheet closes, and the session's detail opens over the item's screen.
+    private var closeAndOpenSession: (@MainActor () -> Void)? {
+        guard let openSession else { return nil }
+        return {
+            dismiss()
+            openSession()
         }
     }
 }

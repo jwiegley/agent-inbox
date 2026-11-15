@@ -510,15 +510,18 @@ def test_build_context_makes_one_context_whose_parts_share_the_engines_sources_a
 
 # Serving (§12.1, §12.2): one app on both listeners, the loops, and the stop.
 
-from tests.helpers import recording_sites, until  # the whole-branch review's M64
+from tests.helpers import CHANNELS_TEXT, fake_text_runner, recording_sites, until  # the whole-branch review's M64
 
 def serving_ctx(tmp_path, monkeypatch):
-    """A context as build_context makes one, over the fixture fleet, whose every program is refused: its engine,
-    holds, health and catalog, and both listeners on 127.0.0.1, each on a free port. The runner that the serving
-    starts is kept in `ctx.runners`."""
+    """A context as build_context makes one, over the fixture fleet, whose every program is refused but agent-mail,
+    a stand-in that answers its two calls: its engine, holds, health and catalog, and both listeners on 127.0.0.1,
+    each on a free port. The runner that the serving starts is kept in `ctx.runners`."""
     ctx = make_ctx(tmp_path, with_fixture_fleet=True)
     ctx.cfg = dataclasses.replace(ctx.cfg, wg="127.0.0.1", port=0)
     ctx.run = refusing()
+    # the dashboard's Task 9: the fleet's loop reads agent-mail's two calls, which here answer, so that no serving
+    # test's log gains a failed round
+    ctx.run_text = fake_text_runner({"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, [])
     ctx.engine = Engine(ctx, ctx.sources)
     ctx.holds.attach(ctx.engine)
     ctx.attach_health(Health(ctx))
@@ -968,8 +971,8 @@ def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypat
     ctx = serving_ctx(tmp_path, monkeypatch)
     wound = []
     wind_down = server._wind_down
-    async def watched(loops):
-        await wind_down(loops)
+    async def watched(loops, carried=None):
+        await wind_down(loops, carried)
         wound.append({name: task.cancelled() for name, task in loops.items()})
     monkeypatch.setattr(server, "_wind_down", watched)
     cleanup = web.AppRunner.cleanup
@@ -986,8 +989,82 @@ def test_the_wind_down_runs_though_the_runners_cleanup_fails(tmp_path, monkeypat
             await serving
     run(go())
     # amended for M21, M28 and M43 of the whole-branch review: the engine's tick settles the messages left `sending`,
-    # so the one-shot loop that did so once is gone; and for M25 and M69: the listeners' retry is a loop of its own
-    assert wound == [dict.fromkeys(("engine", "catalog", "holds", "minute", "hour", "listeners"), False)]  # each ended
+    # so the one-shot loop that did so once is gone; and for M25 and M69: the listeners' retry is a loop of its own;
+    # and for the dashboard's Task 9: the fleet collector's loop, agent-mail's two reads
+    assert wound == [dict.fromkeys(("engine", "catalog", "fleet", "holds", "minute", "hour", "listeners"), False)]  # each ended
+
+
+# M7 of the notifier's whole-branch review: the tasks that carry the answers and the replies accepted from a
+# notification (`Context.ha_tasks`) are part of the stop: given WIND_DOWN_S beside the loops, and one still at work
+# then is cancelled and waited for, so that none touches the store once the serving has ended.
+
+CARRIED = ("0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
+
+def test_the_wind_down_waits_for_the_tasks_that_carry_accepted_answers_and_cuts_off_a_late_one(tmp_path, monkeypatch):
+    setup_logging(tmp_path / "gateway.log")
+    monkeypatch.setattr(server, "WIND_DOWN_S", 0.5)
+    ended = []
+    async def in_time():                                                    # at work when the wind-down begins, and
+        await asyncio.sleep(0)                                              # done a turn of the loop later: no clock's
+        ended.append("in time")                                             # time, so only the late one meets the bound
+    async def late():
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            ended.append("cut off")
+            raise
+    async def a_loop():
+        return None
+    async def go():
+        loops = {"engine": asyncio.create_task(a_loop())}
+        carried = dict(zip(CARRIED, (asyncio.create_task(in_time()), asyncio.create_task(late()))))
+        await server._wind_down(loops, carried)
+        assert all(task.done() for task in carried.values())                # each waited for, to its end
+        return [task.cancelled() for task in carried.values()]
+    assert run(go()) == [False, True] and ended == ["in time", "cut off"]
+    assert [(line.get("loop"), line.get("answer")) for line in logged(tmp_path, "server.cut_off")] == [
+        (None, CARRIED[1])]
+    async def none_carried():                                               # as a context without the notifier's
+        loops = {"engine": asyncio.create_task(a_loop())}
+        await server._wind_down(loops)
+        await server._wind_down(loops, {})
+    run(none_carried())
+
+
+def test_a_stop_waits_for_the_task_of_an_accepted_answer_before_the_serving_ends(tmp_path, monkeypatch):
+    ctx = serving_ctx(tmp_path, monkeypatch)
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    wrote = []
+    async def carrying():                                                   # as R1 at work for a card's answer
+        await asyncio.sleep(0.5)
+        wrote.append(ctx.db.execute("SELECT COUNT(*) FROM items").fetchone()[0])   # the store is still open
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        await until(lambda: ctx.runners, timeout=10.0)
+        task = ctx.ha_tasks[CARRIED[0]] = asyncio.create_task(carrying())
+        os.kill(os.getpid(), signal.SIGTERM)
+        async with asyncio.timeout(server.WIND_DOWN_S + 5):
+            await serving
+        return task.done() and not task.cancelled()
+    assert run(go()) is True and wrote == [0]
+    assert logged(tmp_path, "server.cut_off") == []
+
+
+def test_the_serving_runs_the_fleets_loop_which_reads_agent_mails_two_calls_until_the_stop(tmp_path, monkeypatch):
+    # the dashboard's Task 9: the collector's loop is one of the serving's, and health's sources follow its reads
+    ctx = serving_ctx(tmp_path, monkeypatch); calls = []
+    ctx.run_text = fake_text_runner({"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}, calls)
+    paths = ensure_tls(ctx.cfg.tls_dir, (ctx.cfg.lan, ctx.cfg.wg), T0)
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, server_context(paths)))
+        await until(lambda: ctx.runners and len(calls) == 2 and ctx.fleet.mail.paused() is False, timeout=60)
+        sources = ctx.health()["sources"]
+        assert (sources["channels"], sources["mail_doctor"], sources["session_output"]) == ("ok", "ok", "ok")
+        os.kill(os.getpid(), signal.SIGTERM)
+        await serving
+    run(go())
+    assert sorted(argv for argv, _, _ in calls) == [[ctx.cfg.agent_mail, "channels"], [ctx.cfg.agent_mail, "doctor"]]
+    assert logged(tmp_path, "fleet.refresh_failed") == [] and logged(tmp_path, "server.cut_off") == []
 
 
 def test_before_the_first_approval_a_transcript_read_is_held_and_runs_no_launcher(tmp_path):
@@ -1312,3 +1389,195 @@ def test_r2s_bound_counts_from_the_calls_calling_record_not_from_the_messages_en
     assert deliveries(ctx)[mid] == ("refused", "Not sent")
     assert [(r["status"], r["reason"]) for r in records(ctx, "discussion-call")] == [("calling", None),
                                                                                     ("error", "cut_off")]
+
+
+# The notifier in the context, the startup and the loops (C7.6, C7.8; the notifier plan's Task 7). All three use
+# `load_config("dev", ...)`: a production configuration would make build_context read the login keychain. `_loops`
+# returns coroutine objects, so each is closed unawaited, and each context's store is closed in a `finally`.
+
+from contextlib import closing
+
+from agent_inbox.notify.notifier import Notifier
+from agent_inbox.store import meta_get, meta_set, open_store, txn
+from agent_inbox.vocab import NOTICE_ASKS_ONE
+from tests.helpers import ha_ctx, poll
+
+HA_TOML = ('ha_host = "127.0.0.1"\nha_secret_sha256 = "fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5"\n'
+           'ha_user_id = "devuser"\nha_watch_id = "dev-watch"\nha_iphone = "7c1e2b9a40d3"\nha_webhook_http = true\n')
+
+def dev_cfg(tmp_path, extra=""):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "gateway.toml").write_text(
+        f'lan = "127.0.0.1"\nwg = "10.6.0.1"\nconductor_dir = {json.dumps(str(tmp_path / "c"))}\n' + extra)
+    return load_config("dev", state_dir=tmp_path)
+
+def loop_names(ctx):
+    loops = server._loops(ctx, asyncio.Event(), None)
+    for loop in loops.values():
+        loop.close()                                                        # never awaited: closed, so that none warns
+    return set(loops)
+
+def test_a_context_without_ha_keys_has_no_notifier_and_no_loop(tmp_path):
+    ctx = server.build_context(dev_cfg(tmp_path))
+    try:
+        assert ctx.notifier is None and not {"notifier", "ha"} & loop_names(ctx)
+    finally:
+        ctx.db.close()
+
+def test_a_development_context_with_the_keys_reads_the_webhooks_file_and_runs_the_loop(tmp_path):
+    cfg = dev_cfg(tmp_path / "a", HA_TOML)
+    (cfg.state_dir / "ha-webhook-url").write_text("http://127.0.0.1:7445/api/webhook/" + "d" * 32 + "\n")
+    ctx = server.build_context(cfg)
+    try:
+        assert isinstance(ctx.notifier, Notifier) and {"notifier", "ha"} <= loop_names(ctx)   # its step, and the
+        assert ctx.ha_tasks == {} and ctx.ha_unsettled == {}                # intake's look at what its tasks left
+    finally:
+        ctx.db.close()
+    bare = dev_cfg(tmp_path / "b", HA_TOML)                                 # the keys and no file: the start stops
+    with pytest.raises(RuntimeError, match="ha-webhook-url"):
+        server.build_context(bare)
+    assert not bare.store_path.exists()                                     # before the store is opened: nothing leaks
+
+def test_a_start_without_the_keys_forgets_that_the_notifier_was_on(tmp_path):
+    cfg = dev_cfg(tmp_path)
+    with closing(open_store(cfg.store_path, "dev")) as db, txn(db):
+        meta_set(db, "ha_on_since", "1794090000.0")                         # the last run ended with the notifier on
+    ctx = server.build_context(cfg)
+    try:
+        assert meta_get(ctx.db, "ha_on_since") is None
+    finally:
+        ctx.db.close()
+
+def test_the_startup_takes_up_the_notifiers_queue_last_and_goes_on_when_that_fails(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    setup_logging(tmp_path / "gateway.log")
+    item = poll(ctx)
+    with txn(ctx.db):                                                       # a notification the stop left unsent
+        ctx.notifier.sender.enqueue(item["tag"], "item", ctx.clock.now(), level="active")
+        ctx.db.execute("UPDATE ha_queue SET next_at = next_at + 60")        # its next attempt a minute away
+    order, check_files, at_start = [], ctx.copy.check_files, ctx.notifier.at_start
+
+    def copy_checked(now):
+        order.append("copy")
+        return check_files(now)
+
+    def queue_taken_up(now):
+        order.append("notifier")
+        at_start(now)
+
+    ctx.copy.check_files, ctx.notifier.at_start = copy_checked, queue_taken_up
+    ctx.clock.advance(5)
+    run(startup(ctx))
+    assert order == ["copy", "notifier"]                                    # after the last of the start's checks
+    assert get_item(ctx.db, "pipe:ha-unsent:1")["ask"] == NOTICE_ASKS_ONE["ha-unsent"] == "Gateway restarted with 1 unsent notification"
+    assert [r["next_at"] for r in ctx.notifier.sender.queued()] == [ctx.clock.now()] and posts == []
+
+    def fails(now):
+        raise sqlite3.OperationalError("database is locked")
+
+    ctx.notifier.at_start = fails
+    assert logged(tmp_path, "startup.notifier_failed") == []
+    assert set(run(startup(ctx))) == {"holds_dropped", "sends_settled", "pending_expired"}
+    assert [line["error"] for line in logged(tmp_path, "startup.notifier_failed")] == ["operationalerror"]
+    assert len(logged(tmp_path, "server.recovered")) == 2                   # the second start went on to its end too
+
+
+# The fix wave of the notifier's whole-branch review, F3 with F8: with gateway.toml's keys taken out there is no
+# Notifier and no step, so the start does once what the off step's upkeep would have done in time (rulings-2c.md, 13).
+
+from agent_inbox.clock import FakeClock
+from agent_inbox.health import Notices
+from agent_inbox.notify.webhook import NotAccepted
+from tests.helpers import ha_due, ha_step
+
+
+async def not_accepted(body):
+    raise NotAccepted("connect")
+
+
+def left_failing(tmp_path):
+    """A store as a run leaves it whose notifier was on while Home Assistant failed: on `ha_ctx`, one poll's card
+    unaccepted through 120 s, so that the outage and `ha-down` are open and the item's summary waits in the queue;
+    an `ha-refused` and an `ha-limit` episode open; and a failed-notify report just taken. The context."""
+    ctx, posts = ha_ctx(tmp_path)
+    ctx.notifier.sender.post = not_accepted
+    poll(ctx)
+    ha_due(ctx)
+    for dt in (5, 10, 20, 40, 45):
+        ha_step(ctx, dt)
+    ctx.notifier.refused("secret", ctx.clock.now())
+    ctx.notifier.limited(ctx.clock.now())
+    ctx.notifier.sender.note_failed_report(ctx.clock.now())
+    ha_step(ctx)
+    assert Notices(ctx).open_checks() >= {"ha-down", "ha-refused", "ha-limit"} and ctx.notifier.sender.outage()
+    assert [row["what"] for row in ctx.notifier.sender.queued()] == ["summary"]
+    return ctx
+
+
+def kept(db, *keys):
+    return {key: meta_get(db, key) for key in keys}
+
+
+def test_a_start_without_the_keys_ends_what_the_notifier_left_open(tmp_path):
+    ctx = left_failing(tmp_path)
+    cfg, stopped = ctx.cfg, ctx.clock.now()
+    (cfg.state_dir / "tag.key").write_bytes(ctx.tag_key)                    # the development gateway's key file
+    ctx.db.close()
+    bare = server.build_context(dataclasses.replace(cfg, ha=None), FakeClock(stopped + 30))   # the keys taken out
+    try:
+        assert bare.notifier is None and "notifier" not in loop_names(bare)
+        assert meta_get(bare.db, "ha_on_since") is None and Notices(bare).open_checks() >= {"ha-down"}
+        server._start_notifier(bare, bare.clock.now())                      # the last act of the startup
+        down = get_item(bare.db, "pipe:ha-down:1")                          # though its report is 30 s old
+        assert (down["state"], down["reason"]["text"]) == ("cleared", "Running again 14:23")
+        assert Notices(bare).open_checks() & {"ha-down", "ha-refused", "ha-limit"} == set()
+        for settled in ("pipe:ha-refused:1", "pipe:ha-limit:1"):            # settled, not cleared: John reads them
+            assert get_item(bare.db, settled)["stream"] is not None
+        assert kept(bare.db, "ha_outage", "ha_down", "ha_refused", "ha_limited", "ha_on_since") == {
+            "ha_outage": None, "ha_down": None, "ha_refused": None, "ha_limited": None, "ha_on_since": None}
+        assert bare.db.execute("SELECT COUNT(*) FROM ha_queue").fetchone()[0] == 0
+        assert [(r["what"], r["result"]) for r in records(bare, "ha-notify")] == [("item", "dropped"),
+                                                                                 ("summary", "dropped")]
+        assert get_item(bare.db, "pipe:ha-unsent:1") is None
+        before = bare.db.total_changes
+        server._start_notifier(bare, bare.clock.now() + 60)                 # and a second such start writes nothing
+        assert bare.db.total_changes == before
+    finally:
+        bare.db.close()
+    (cfg.state_dir / "ha-webhook-url").write_text("http://127.0.0.1:7445/api/webhook/" + "d" * 32 + "\n")
+    again = server.build_context(cfg, FakeClock(stopped + 3 * 86400))       # the keys put back, three days on
+    try:
+        posts = []
+
+        async def accept(body):
+            posts.append(json.loads(body))
+
+        again.notifier.sender.post = accept
+        server._start_notifier(again, again.clock.now())
+        run(again.notifier.step())
+        assert again.notifier.health(again.clock.now()) == {"state": "ok", "since": None, "sent_today": 0,
+                                                            "limit": 500, "mode": "normal"}
+        assert not again.notifier.sender.outage() and again.notifier.sender.outage_ended_at() is None
+        assert posts == [] and get_item(again.db, "pipe:ha-unsent:1") is None and get_item(again.db, "pipe:ha-down:2") is None
+    finally:
+        again.db.close()
+
+
+def test_the_startup_settles_the_notifiers_leavings_where_there_is_no_notifier_and_goes_on_when_that_fails(tmp_path,
+                                                                                                         monkeypatch):
+    ctx = left_failing(tmp_path)
+    setup_logging(tmp_path / "gateway.log")
+    ctx.cfg, ctx.notifier = dataclasses.replace(ctx.cfg, ha=None), None     # as build_context makes it without the keys
+
+    def fails(ctx, now):
+        raise sqlite3.OperationalError("database is locked")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(server, "settle_unconfigured", fails)
+        assert set(run(startup(ctx))) == {"holds_dropped", "sends_settled", "pending_expired"}
+    assert [line["error"] for line in logged(tmp_path, "startup.notifier_failed")] == ["operationalerror"]
+    assert Notices(ctx).open_checks() >= {"ha-down", "ha-refused", "ha-limit"}
+    run(startup(ctx))
+    assert Notices(ctx).open_checks() & {"ha-down", "ha-refused", "ha-limit"} == set()
+    assert ctx.db.execute("SELECT COUNT(*) FROM ha_queue").fetchone()[0] == 0
+    assert len(logged(tmp_path, "startup.notifier_failed")) == 1

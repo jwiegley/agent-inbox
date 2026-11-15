@@ -5,10 +5,13 @@ import string
 from pathlib import Path
 
 import pytest
+from agent_inbox import health
 from agent_inbox.ids import PIPE_CHECKS
 from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, line,
                                already_answered_line, CONTROL_EFFECTS, DEVICE_PENDING_APPROVE,
-                               DELIVERY, NOTICE_ASKS, REASONS, REPLY_MOST, SENDING_LINE)
+                               DELIVERY, NOTICE_ASKS, NOTICE_ASKS_ONE, REASONS, REPLY_MOST, SENDING_LINE,
+                               AUTOMATION_LINES, BREAKER_CAUSES, HA_REFUSED_WORDS, KIND_LABELS, NOTIFICATION,
+                               REPLACEMENTS)
 
 TZ = "America/Los_Angeles"
 
@@ -16,8 +19,8 @@ def test_refusal_table_is_c11_1():
     # `store_busy` is gone: the Task 33 ruling keeps a store-busy message sending, so nothing says it. Amended for the
     # whole-branch review's finding on gitrepo.py:79 and M36 (the coordinator's rulings): `review_altered` and
     # `review_stale`, the phone's two refusals of an approval whose review it may not approve; phase 2A's `one_line`
-    # and `placeholder_text`
-    assert len(REFUSALS) == 69
+    # and `placeholder_text`; phase 2B's `session_not_listed`; phase 2C's nine of the notification answer intake
+    assert len(REFUSALS) == 79
     assert REFUSALS["item_changed"] == (409, "Item changed: look again.")
     assert REFUSALS["writes_disabled"] == (503, "Answers paused on hera.")
     assert REFUSALS["invalid_hold"] == (422, "The hold must be 0 to 10 seconds.")
@@ -65,7 +68,7 @@ def test_control_effects():
 CONTRACTS = (Path(__file__).resolve().parents[2] / "docs" / "superpowers" / "specs"
              / "2026-11-07-agent-inbox-contracts.md")
 RENAMES = {"{HH:MM}": "{hhmm}", "{device name}": "{device}", "{q-id}": "{q_id}", "{iPhone or Watch}": "{via}",
-           "{secret or host}": "{what}"}
+           "{secret, host or user}": "{what}"}
 
 def contract_table(heading):
     """The rows of the table under the contracts' section `### <heading> `, each as its list of cells."""
@@ -95,8 +98,9 @@ def placeholders(template):
 def test_refusals_are_c11_1_row_for_row():
     rows = contract_table("11.1")
     # amended for the whole-branch review's gitrepo.py:79 and M36: review_altered, review_stale; phase 2A: one_line,
-    # and placeholder_text, a Reply's or a No, then chat's text that is its field's own placeholder
-    assert len(rows) == 69
+    # and placeholder_text, a Reply's or a No, then chat's text that is its field's own placeholder; phase 2B:
+    # session_not_listed; phase 2C: the intake's nine (ha_action to ha_device, unknown_tag, the three nonce refusals)
+    assert len(rows) == 79
     # C11.1's `text_too_long` row prints its limit as `{n}` (the coordinator's ruling on Task 31, in 35c; the docs pass).
     assert REFUSALS == {quoted(code)[0]: (int(status), quoted(text)[0]) for code, status, text in rows}
     # C0.6 names these eleven statuses
@@ -119,6 +123,7 @@ def test_reasons_are_c1_5():
     rows = contract_table("1.5")
     assert len(rows) == 21  # phase 2A: answered_chat
     assert REASONS == {quoted(code)[0]: tuple(quoted(text)) for code, text in rows}
+    assert REASONS["cleared"][3] == "Hold ended {time}"  # phase 2D: a held page's, the row's fourth text (C8.10)
 
 def test_receipts_are_c11_2():
     expected = {}
@@ -189,17 +194,17 @@ def test_control_effects_are_c11_6():
 def test_notice_asks_are_c11_8_for_every_check():
     rows = contract_table("11.8")
     assert NOTICE_ASKS == {quoted(check)[0].replace("host-<host>", "host"): quoted(ask)[0] for check, ask in rows}
-    assert set(NOTICE_ASKS) == ({check.replace("host-<host>", "host") for check in PIPE_CHECKS}
-                                | {"ha-down", "ha-limit", "ha-refused", "ha-unsent"})
+    assert set(NOTICE_ASKS) == {check.replace("host-<host>", "host") for check in PIPE_CHECKS}
 
 def test_placeholders_are_the_python_names_the_callers_pass():
     # the tables' own; `already_answered_line` fills the `{device}` of C11.1's winner lines
     templates = ([text for _, text in REFUSALS.values()] + [DEVICE_PENDING_APPROVE] + list(RECEIPTS.values())
                  + [text for texts in REASONS.values() for text in texts] + list(DELIVERY.values())
-                 + list(NOTICE_ASKS.values()) + list(CONTROL_EFFECTS.values()))
+                 + list(NOTICE_ASKS.values()) + list(CONTROL_EFFECTS.values())
+                 + list(REPLACEMENTS.values()) + [text for texts in NOTIFICATION.values() for text in texts])
     assert set().union(*map(placeholders, templates)) == {
         "key", "secs", "via", "default", "hhmm", "time", "time_s", "title", "n", "m", "path", "host", "effect", "age",
-        "decision", "steward", "topic", "name", "q_id", "cause", "date", "what"}
+        "decision", "steward", "topic", "name", "q_id", "cause", "date", "what", "reason", "kind", "label", "by"}
 
 def test_gateway_error_carries_its_parts():
     err = GatewayError("rate_limited", {"receipt": None}, 7, n=7)
@@ -352,7 +357,8 @@ def test_reasons_with_more_than_one_text_are_chosen_by_position():
     assert [line(text, TZ, key="B") for text in REASONS["answered_in_pane"]] == [
         "Answered in the pane", "Answered in the pane: B"]
     assert [line(text, TZ, time=stamp) for text in REASONS["cleared"]] == [
-        "Progress resumed 14:40", "Running again 14:40", "STATUS fresh again 14:40"]
+        "Progress resumed 14:40", "Running again 14:40", "STATUS fresh again 14:40",
+        "Hold ended 14:40"]  # amended for phase 2D: a held page's (C8.10)
     assert line(REASONS["default_applied"][0], TZ, default="hold", hhmm="17:00") == "Default applied: hold, 17:00Z"
     assert line(REASONS["not_applied"][0], TZ, default="hold", hhmm="17:00", key="B") == (
         "Default applied 17:00Z: hold; your B was not applied")
@@ -447,7 +453,8 @@ def test_the_held_line_without_its_title_is_an_entry_of_its_own():
 # Phase 2A (the amended contracts): a Reply, a held Chat and a No, then chat; the direct route's delivery lines.
 
 def test_phase_2a_refusals():
-    assert len(REFUSALS) == 69 and len(contract_table("11.1")) == 69
+    # 69 in phase 2A; phase 2B: session_not_listed; phase 2C: the intake's nine
+    assert len(REFUSALS) == 79 and len(contract_table("11.1")) == 79
     assert REFUSALS["one_line"] == (422, "One line only: no line break or tab.")
     assert REFUSALS["placeholder_text"] == (422, "That is the field's own placeholder: word it differently.")
     assert REFUSALS["resend_needs_pane"] == (422, "Not sent: the session is no longer listed.")
@@ -477,3 +484,149 @@ def test_untitled_held_lines_are_c11_0s():
     assert HELD_UNTITLED == {None: "Answered {key} · Undo", "reply": "Replied · Undo", "chat": "Chat · Undo",
                              "no_then_chat": "No, then chat · Undo"}
     assert all(f"`{line}`" in text for line in HELD_UNTITLED.values())
+
+
+# Phase 2B (the dashboard's contracts): C3.8's status words and their reasons, C11.9's doing lines, C11.1's
+# `session_not_listed`, and the fleet's three sources of C10.1.
+
+from agent_inbox.vocab import FLEET_STATUSES, FLEET_REASONS, DOING, FLEET_SOURCES
+
+
+def test_fleet_reasons_are_c3_8_row_for_row():
+    rows = contract_table("3.8")
+    assert len(rows) == 26 == len(FLEET_REASONS)
+    # the usage_limit row's When cell holds an escaped bar, which contract_table splits: a row is read from its two ends
+    assert [quoted(row[-2])[0] for row in rows] == list(FLEET_REASONS)
+    for row in rows:
+        status, code = quoted(row[1])[0], quoted(row[-2])[0]
+        assert FLEET_REASONS[code] == (status, tuple(quoted(row[-1])))
+        assert int(row[0]) == FLEET_STATUSES.index(status) + 1 and row[2] == status.replace("_", " ").capitalize()
+    assert FLEET_STATUSES == ("unreachable", "needs_you", "error", "limited", "paused", "stale", "working", "idle",
+                              "stopped")
+    assert FLEET_REASONS["host_unreachable"] == ("unreachable", ("{host} unreachable since {time}",))
+    assert FLEET_REASONS["waiting_on_you"] == ("needs_you", ("{n} waiting on you",))
+    assert FLEET_REASONS["process_exited"] == ("error", ("process exited with code {n}", "process exited"))
+    assert FLEET_REASONS["usage_limit"] == ("limited", ("usage limit, resets {time}", "usage limit"))
+    assert FLEET_REASONS["paused"] == ("paused", ("paused since {hhmm}Z",))
+    assert FLEET_REASONS["status_old"] == ("stale", ("no STATUS since {hhmm}Z",))
+    assert FLEET_REASONS["no_progress"] == ("stale", ("no pane progress since {time}", "no pane progress for 30 min"))
+    assert FLEET_REASONS["queued"] == ("stopped", ("queued; starts when its group has room",))
+
+
+def test_doing_lines_are_c11_9_row_for_row():
+    assert [quoted(row[1])[0] for row in contract_table("11.9")] == list(DOING.values())
+    assert DOING == {"workflow_task": "workflow: {task}", "workflow": "workflow", "agent_task": "agent: {task}",
+                     "agent": "agent", "shell": "background shell", "monitor": "monitor", "watcher": "watcher armed",
+                     "other": "background work", "progress": " · {step}/{steps}", "elapsed": " · {elapsed}",
+                     "detail": "{detail}"}
+
+
+def test_session_not_listed_is_c11_1s_row():
+    assert len(REFUSALS) == 79 and len(contract_table("11.1")) == 79  # phase 2C: the intake's nine
+    assert REFUSALS["session_not_listed"] == (404, "Session not listed.")
+    assert list(REFUSALS)[list(REFUSALS).index("not_a_steward") + 1] == "session_not_listed"
+
+
+def test_the_fleet_headers_failure_lines_name_the_sources_health_serves():
+    text = CONTRACTS.read_text(encoding="utf-8")
+    lines = {"channels": "Topics unreadable: agent-mail channels failed",
+             "mail_doctor": "Mail pause unknown: agent-mail doctor failed",
+             "session_output": "Last responses unreadable: agent-deck session output failed"}
+    assert FLEET_SOURCES == tuple(lines)
+    header = next(line for line in text.split("\n") if line.startswith("**The Fleet's header line**"))
+    row = next(row for row in contract_table("11.10") if row[0].startswith("a fleet source that is"))
+    for source, said in lines.items():
+        assert f"`{source}`, `{said}`" in header and f"`{said}`" in row[1] and f"| `sources.{source}` |" in text
+
+
+# Phase 2C (the notifier's contracts): C11.1's nine refusals of the notification answer intake, C0.5's four `ha-`
+# checks, the three words of `ha-refused`, C11.5's replacements, C11.11's notification lines and the breaker's causes.
+
+def test_the_intakes_refusals_are_c11_1s_rows():
+    assert len(REFUSALS) == 79 == len(contract_table("11.1"))
+    assert {code: REFUSALS[code] for code in ("ha_action", "ha_secret", "ha_source", "ha_user", "ha_device",
+                                              "unknown_tag", "nonce_invalid", "nonce_used", "nonce_expired")} == {
+        "ha_action": (400, "Notification answer refused: its action is not the inbox's."),
+        "ha_secret": (401, "Notification answer refused: wrong secret."),
+        "ha_source": (403, "Notification answer refused: not from Home Assistant's host."),
+        "ha_user": (403, "Notification answer refused: not your Home Assistant user."),
+        "ha_device": (403, "Notification answers are off: the iPhone is not an active device."),
+        "unknown_tag": (404, "No item for that notification."),
+        "nonce_invalid": (409, "That button no longer works."),
+        "nonce_used": (409, "That button was already used."),
+        "nonce_expired": (409, "That button has expired.")}
+
+
+def test_each_refusal_stands_where_c11_1_has_it():
+    assert list(REFUSALS) == [quoted(row[0])[0] for row in contract_table("11.1")]
+
+
+def test_pipe_checks_are_c0_5s_fifteen():
+    text = CONTRACTS.read_text(encoding="utf-8")
+    listed = next(line for line in text.split("\n") if line.startswith("- **The gateway's notice checks**"))
+    assert tuple(re.findall(r"`([a-z<>-]+)`", listed.split("):", 1)[1].split(". The episode")[0])) == PIPE_CHECKS
+    assert PIPE_CHECKS[-4:] == ("ha-down", "ha-limit", "ha-refused", "ha-unsent") and len(PIPE_CHECKS) == 15
+
+
+def test_ha_unsent_counts_one_notification_in_the_singular():
+    # RR6 of the first runs on the development gateway: `1 unsent notifications` was the vocabulary's own line
+    assert quoted(contract_row("11.8", "`ha-unsent`")[1]) == [NOTICE_ASKS["ha-unsent"], NOTICE_ASKS_ONE["ha-unsent"]]
+    assert set(NOTICE_ASKS_ONE) == {"ha-unsent"} and "{" not in NOTICE_ASKS_ONE["ha-unsent"]
+    assert [health._ask("ha-unsent", TZ, n=n) for n in (1, 2, 11)] == [
+        "Gateway restarted with 1 unsent notification", "Gateway restarted with 2 unsent notifications",
+        "Gateway restarted with 11 unsent notifications"]
+    assert health._ask("host-clio", TZ, host="clio", n=1) == "clio unreachable 15 min with 1 open items"   # C11.8 gives that row no other form
+
+
+def test_ha_refused_names_one_of_three_words():
+    assert HA_REFUSED_WORDS == ("secret", "host", "user")
+    for word in HA_REFUSED_WORDS:
+        assert line(NOTICE_ASKS["ha-refused"], TZ, what=word) == f"Notification answer refused: {word}"
+    assert quoted(contract_row("11.8", "`ha-refused`")[1]) == [NOTICE_ASKS["ha-refused"]]
+
+
+def test_replacements_are_c11_5():
+    said = [text for row in contract_table("11.5") for text in quoted(row[1])]
+    for code, text in REPLACEMENTS.items():
+        assert text in said, code
+    assert REPLACEMENTS == {"withdrawn": "{reason} · {time}", "unconfirmed": "Unconfirmed: check the pane",
+                            "changed": "Not sent: the question changed", "not_sent": "Not sent",
+                            "answered_in_pane": "Not sent: already answered in the pane ({key})",
+                            "paused": "Not sent: answers paused on hera"}
+    assert list(AUTOMATION_LINES) == quoted(contract_table("11.5")[-1][1])
+    assert line(REPLACEMENTS["withdrawn"], TZ, reason="Answered in the pane", time="2026-11-07T22:21:00.000Z") == (
+        "Answered in the pane · 14:21")
+
+
+def test_notification_lines_are_c11_11_row_for_row():
+    rows = contract_table("11.11")
+    assert len(rows) == 10 == len(NOTIFICATION)
+    assert [tuple(quoted(row[1])) for row in rows] == list(NOTIFICATION.values())
+    assert list(NOTIFICATION) == ["kind", "title", "option", "default", "positron", "unfit", "answer", "button",
+                                  "summary_title", "summary"]
+    assert NOTIFICATION["kind"] == tuple(KIND_LABELS.values()) == ("POLL", "YES/NO", "CHAT", "NOTICE")
+    assert NOTIFICATION["title"] == ("{kind} · {title} · {host}", "{kind} ! · {title} · {host}", "{kind} · {host}",
+                                     "{kind} ! · {host}")
+    assert NOTIFICATION["default"] == ("Default by {by}: {default}", "Default: {default}", "Deadline {time}",
+                                       "No deadline. The session waits.")
+    assert NOTIFICATION["unfit"] == ("Open it in the app to read it whole.",)
+    assert NOTIFICATION["button"] == ("Later", "Open", "Reply", "Mark read", "Done for now")
+    assert NOTIFICATION["summary"] == ("{n} blocking items from {host}", "1 blocking item from {host}",
+                                       "{n} blocking items", "1 blocking item")
+
+
+def test_the_breakers_causes():
+    assert BREAKER_CAUSES == ("rate-minute", "rate-hour", "roster", "digest", "ha-refused")
+
+
+# Phase 2D: the one line of `agent-inbox report` that the vocabulary holds, the decision-89 signal's (C8.11).
+from agent_inbox.vocab import REPORT_LINES
+from tests.helpers import contract_section
+
+
+def test_the_reports_steward_line_is_c8_11s():
+    assert list(REPORT_LINES) == ["steward_lines"]
+    # the section's back-quoted texts, line by line: its fenced example would pair the quotes of the lines after it
+    said = [text for row in contract_section("8.11").split("\n") for text in quoted(row)]
+    assert said.count(REPORT_LINES["steward_lines"]) == 1
+    assert placeholders(REPORT_LINES["steward_lines"]) == {"lines", "stewards", "missed", "paged_twice", "undecided"}

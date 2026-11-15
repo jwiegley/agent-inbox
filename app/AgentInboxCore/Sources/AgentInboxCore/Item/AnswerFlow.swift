@@ -84,7 +84,10 @@ public enum WriteOp: Equatable, Sendable {
 /// hera takes one answer to an item.
 ///
 /// A write settles once, by whichever comes first of what can settle it: hera's answer to its call or to its Undo, its hold's
-/// end, or its answer's final receipt. The strip offers Undo only for a write that can still be undone, and no longer once its
+/// end, or its answer's final receipt. An answer to a steward's question settles on `sent`, `Sent · the steward applies it at
+/// its next turn`, and its item leaves `sending`; the flow then watches for the receipt the steward's turn leaves, `✓ Applied`
+/// or what else it ends on, and shows that line for 2 s when a sync brings it, as it shows a card's `✓ Recorded`
+/// (`awaitingSteward`; the ruling on RR1 of the first runs on the development gateway). The strip offers Undo only for a write that can still be undone, and no longer once its
 /// Undo is under way. A write whose Undo John asked for before a 202 that never came back, an answer's that could not be read,
 /// and a lost answer that may not wait in the outbox, may be held on hera all the same: the hold hera reported while its call
 /// was out, or else a later sync, decides it (rulings on Task 23's lost Undo, Task 25b, and on F8, F9 and F23).
@@ -193,11 +196,19 @@ public final class AnswerFlow {
     /// Memory only: an id, never text.
     private var unsentChatIds: [String: (messageId: String, digest: String)] = [:]
     /// The items whose answer the flow must learn from a sync though no write marks them and no sheet draft is kept for
-    /// them: each Chat about this whose `message_id` it keeps unbound (S6), so that a sync showing hera took one binds it.
+    /// them: each Chat about this whose `message_id` it keeps unbound (S6), so that a sync showing hera took one binds it;
+    /// and each steward's question whose answer of this device's is `sent` and not yet applied (`awaitingSteward`).
     /// `InboxApp.refresh` feeds their stored snapshots to `itemsChanged`, beside `sending` and the sheet drafts' items.
     public var itemsToWatch: Set<String> {
-        Set(unsentChatIds.keys).union(takenDrafts.keys)
+        Set(unsentChatIds.keys).union(takenDrafts.keys).union(awaitingSteward.values)
     }
+
+    /// The answers of this device's that settled on the receipt `sent`, a steward's letter typed and not yet applied
+    /// (C1.2, §12.4 B, step 4), by answer id, each with its item's id: the steward's next turn moves the receipt on,
+    /// `applied`, `not_applied`, `refused` or `uncertain`, and the flow shows that receipt's line when a sync brings it
+    /// (`stewardSettled`). Memory only, ids alone: an answer sent in an earlier launch, one given from a notification
+    /// and another device's are not here, and say nothing on this device's strip.
+    private var awaitingSteward: [String: String] = [:]
 
     /// Each Positron item's sheet draft that hera took on a call whose answer was lost, by item id, out of the sheet and in
     /// memory only, until its receipt is final (M18): it comes back when hera refuses or drops it, since a Positron item's
@@ -1165,6 +1176,10 @@ public final class AnswerFlow {
     /// A sheet draft whose `message_id` an item's answer names was taken by hera though its call came back with no answer:
     /// it goes, or, when the receipt puts the text back, comes back under a new id with the receipt's `text` (C3.3). The
     /// feed holds the stored items of the sheet drafts too (`InboxApp.refresh`), whose items have left `sending`.
+    ///
+    /// An answer to a steward's question that settled on `sent` settles a second time when its receipt moves on, the
+    /// steward's turn having come: the strip shows that receipt's text for 2 s, with the tones above, unless a newer
+    /// write's Undo strip is live (`stewardSettled`). The feed holds those questions too (`itemsToWatch`).
     public func itemsChanged(_ items: [Item], serverTime: WireTime? = nil) {
         takeMessagesTurnedPositron()
         for item in items {
@@ -1184,6 +1199,26 @@ public final class AnswerFlow {
         }
         for item in items {
             learnDraft(from: item)
+            stewardSettled(item)
+        }
+    }
+
+    /// `item`, a steward's question whose answer of this device's settled on `sent`, as a sync shows it now. While the
+    /// receipt is `sent` still, nothing: the steward has not had its turn. Once it has moved on, the receipt's line
+    /// shows for 2 s, `✓ Applied` in the confirmed tone as a card's `✓ Recorded` is, a default's `not_applied` and a
+    /// closed question's refusal plainly, `uncertain` as a warning, unless a newer write's Undo strip is live; and the
+    /// answer is watched no longer. An item that no longer holds that answer, another having taken its place, says
+    /// nothing of it, and it is let go.
+    private func stewardSettled(_ item: Item) {
+        for (answerId, itemId) in awaitingSteward where itemId == item.id {
+            guard let answer = item.answer, answer.answerId == answerId else {
+                awaitingSteward[answerId] = nil
+                continue
+            }
+            guard answer.receipt.state != .sent, Self.finalReceiptStates.contains(answer.receipt.state) else { continue }
+            awaitingSteward[answerId] = nil
+            guard let text = answer.receipt.text, !undoStripIsLive else { continue }
+            show(outcome: text, tone: Self.tone(of: answer.receipt.state), target: item.id)
         }
     }
 
@@ -1360,7 +1395,8 @@ public final class AnswerFlow {
 
     /// The answer `answerId` to `itemId` settled with `receipt`: its writes leave `sending` and can no longer be undone, the
     /// text a Reply's or a No, then chat's carries goes back into its sheet or for good by the receipt's state
-    /// (`settleSheet`), and no other write on the item is touched.
+    /// (`settleSheet`), and no other write on the item is touched. One that settled on `sent` is watched on for the
+    /// receipt the steward's turn leaves (`awaitingSteward`).
     private func settle(itemId: String, answerId: String, receipt: Receipt) {
         for write in onTheirWay + writes where write.answerId == answerId {
             settleSheet(of: write, receipt: receipt)
@@ -1370,6 +1406,8 @@ public final class AnswerFlow {
         for write in writes where write.answerId == answerId {
             forget(write)
         }
+        // A steward's letter typed and not yet applied: the receipt its turn leaves is shown when it comes.
+        if receipt.state == .sent { awaitingSteward[answerId] = itemId }
         guard let text = receipt.text, !undoStripIsLive else { return }
         show(outcome: text, tone: Self.tone(of: receipt.state), target: itemId)
     }
@@ -1495,7 +1533,7 @@ public final class AnswerFlow {
     private var lastHealth: Health?
 
     /// The scopes `entry` is in: itself, its item's host and session, and the write path that carries it, router for a
-    /// router card, conductor for a steward question, and its route's for a chat (C10.1).
+    /// router card, conductor for a steward question and for a declared poll (C3.3), and its route's for a chat (C10.1).
     private func scopes(of entry: OutboxEntry) -> Set<FlushScope> {
         let item = try? outbox.store.item(id: entry.target)
         var scopes: Set<FlushScope> = [.entry(entry.id)]
@@ -1508,7 +1546,7 @@ public final class AnswerFlow {
     /// The write path (`writes.paused[].path`) an entry to `target` takes, `nil` when the device cannot tell.
     private static func path(of target: String, item: Item?) -> String? {
         if target.hasPrefix("qna:") { return "router" }
-        if target.hasPrefix("stq:") { return "conductor" }
+        if target.hasPrefix("stq:") || target.hasPrefix("ask:") { return "conductor" }
         switch item?.chat?.route {
         case .discussion?: return "discussion"
         case .conductor?: return "conductor"
@@ -2063,6 +2101,7 @@ public final class AnswerFlow {
         if !sheetDrafts.isEmpty { sheetDrafts = [:] }
         takenDrafts = [:]
         unsentChatIds = [:]
+        awaitingSteward = [:]
         rereadItems = [:]
         putBack = nil
         readAgain = nil

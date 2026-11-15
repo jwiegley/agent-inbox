@@ -48,7 +48,12 @@ reply.
 The delivery written goes on the message only while the message is still as its applier left it, by its `seq`: one
 that the engine settled meanwhile from the turn's own row keeps what the engine gave it, and its hold, which took
 effect, stays applied. It goes on the message's row of `answers` too (`record_delivery`), which says how far the gateway
-carried the message."""
+carried the message.
+
+A reply from a notification (C7.3, C7.7) is John's message with `via` `ha` and no device. The store keeps its write
+under the pseudo device (`receipts.writer_of`), which is where its row of `answers`, its `discussion-call` records and
+its place in `_SUBMITTING` stand, and its turn's event is `app:ha:<via>:<answer_id>` (`ha_event`, `event_of`), the
+via the one that its row of `answers` keeps."""
 import asyncio
 import copy
 import functools
@@ -67,7 +72,7 @@ from agent_inbox.logrule import log_event
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import RunResult
-from agent_inbox.receipts import new_receipt, record_receipt
+from agent_inbox.receipts import HA_DEVICE, new_receipt, record_receipt, writer_of, writer_sql
 from agent_inbox.store import get_item, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, RECEIPTS, REFUSALS, GatewayError
 
@@ -108,16 +113,42 @@ class _Outcome:
 _SAVED = _Outcome("saved", _SAVED_LINE, None)
 _REFUSED = _Outcome("refused", NOT_SENT_LINE, "not_sent")
 
-# The messages of John's that an executor of this process carries to R2 (`submit_turn`), by device and message id, from
-# its start to its end, however it ends: the engine's settle of the messages left `sending` passes each over
-# (`settle_left`). None outlives the process, so that after a restart every message still `sending` is settled from
-# its records.
+# The messages of John's that an executor of this process carries to R2 (`submit_turn`), by the device that the store
+# keeps each under (`receipts.writer_of`) and its message id, from its start to its end, however it ends: the engine's
+# settle of the messages left `sending` passes each over (`settle_left`). None outlives the process, so that after a
+# restart every message still `sending` is settled from its records.
 _SUBMITTING: set[tuple[str, str]] = set()
+_HA_VIA = "iphone"  # C7.3: the via of a tap that no Watch is named for, and of a write whose row keeps none
 
 
 def app_event(device_id: str, message_id: str) -> str:
     """The event of John's turn from the app's device `device_id` (C8.4): `app:<device>:<message_id>`."""
     return f"app:{device_id}:{message_id}"
+
+
+def ha_event(via: str, answer_id: str) -> str:
+    """The event of John's reply from a notification (C8.4, C7.3): `app:ha:<via>:<answer_id>`, `via` `iphone` or
+    `watch` and `answer_id` the id the gateway gave the reply, its `message_id`."""
+    return f"app:{HA_DEVICE}:{via}:{answer_id}"
+
+
+def write_event(db: sqlite3.Connection, writer: str | None, message_id: str) -> str:
+    """The event of John's turn whose write the store keeps under `writer` and `message_id`, as a send's row or a
+    message names it (`receipts.writer_of`): for the pseudo device, `ha_event` with the via that the write's row of
+    `answers` keeps in its payload, the iPhone's for a row that keeps none or is gone; else `app_event`."""
+    if writer != HA_DEVICE:
+        return app_event(writer, message_id)
+    row = db.execute("SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.via') END AS via "
+                     "FROM answers WHERE device_id = ? AND answer_id = ?", (HA_DEVICE, message_id)).fetchone()
+    via = None if row is None else row["via"]
+    return ha_event(via if isinstance(via, str) else _HA_VIA, message_id)
+
+
+def event_of(db: sqlite3.Connection, message: dict) -> str:
+    """The event of the turn that John's `message` is (C8.4): for one from a notification, its `via` `ha`,
+    `app:ha:<via>:<message_id>` with the via that its row of `answers` (`ha`, `message_id`) keeps in its payload;
+    else `app:<device>:<message_id>` (`write_event` of the message's writer). Its source key is `turn_key` of it."""
+    return write_event(db, writer_of(message), message["message_id"])
 
 
 def turn_key(event: str) -> str:
@@ -144,10 +175,11 @@ def stored_message(db: sqlite3.Connection, source_key: str) -> dict | None:
 
 def record_delivery(db: sqlite3.Connection, device_id: str, message_id: str, given: dict, code: str | None,
                     now: float) -> None:
-    """In the caller's transaction: the message's row of `answers`, keyed by its device and its id, given its delivery
-    `given` as a receipt is given (`receipts.record_receipt`): its state, and its line, with `code` the reason of a
-    refusal or a drop. No replay returns it, since C3.4's 202 carries no receipt; it says how far the gateway carried
-    the message, which the engine's reading of the turn's row takes on from there."""
+    """In the caller's transaction: the message's row of `answers`, keyed by the device that the store keeps it under
+    (`receipts.writer_of` of the message) and its id, given its delivery `given` as a receipt is given
+    (`receipts.record_receipt`): its state, and its line, with `code` the reason of a refusal or a drop. No replay
+    returns it, since C3.4's 202 carries no receipt; it says how far the gateway carried the message, which the
+    engine's reading of the turn's row takes on from there."""
     record_receipt(db, device_id, message_id, new_receipt(given["state"], code, given["line"], now))
 
 
@@ -166,9 +198,9 @@ async def submit_turn(ctx: Context, chat: dict, message: dict) -> dict:
     on Task 33, in 35c). A message that the engine settled meanwhile keeps what it was given, and that delivery is
     returned. While it runs, the message is this process's (`_SUBMITTING`), which the engine's settle of the messages
     left `sending` passes over (`settle_left`)."""
-    event = app_event(message["device_id"], message["message_id"])
+    event = event_of(ctx.db, message)
     payload = submit_payload(message["binding"], message["text"], event)
-    carried = (message["device_id"], message["message_id"])
+    carried = (writer_of(message), message["message_id"])
     _SUBMITTING.add(carried)
     try:
         async with ctx.locks.lock(chat["chat"]["session_id"]):
@@ -210,7 +242,7 @@ def _record_call(ctx: Context, chat_id: str, message: dict, status: str, reason:
     `chat_id`, in the caller's transaction when it has one (§12.9): the ids, R2's status and reason, or the gateway's
     for a call that gave none of C8.4's shape (`_reply`; `cut_off` for one that a stop cut off, `settle_cut_off`),
     never text."""
-    append_audit(ctx.db, audit_body("discussion-call", now, device_id=message["device_id"],
+    append_audit(ctx.db, audit_body("discussion-call", now, device_id=writer_of(message),
                                     message_id=message["message_id"], target=chat_id,
                                     discussion_id=message["binding"], status=status, reason=reason), now)
 
@@ -221,7 +253,7 @@ def _calling(ctx: Context, chat_id: str, message: dict, now: float) -> bool:
     never text; and whether it was written. One that cannot be written is logged as `discussion.calling_unrecorded`
     by its error's class."""
     try:
-        append_audit(ctx.db, audit_body("discussion-call", now, device_id=message["device_id"],
+        append_audit(ctx.db, audit_body("discussion-call", now, device_id=writer_of(message),
                                         message_id=message["message_id"], target=chat_id,
                                         discussion_id=message["binding"], status=CALLING, reason=None), now)
     except Exception as error:  # a store locked past its busy timeout, or full: the submit is not made
@@ -246,12 +278,11 @@ async def settle_cut_off(ctx: Context, chat_id: str, message: dict) -> dict | No
     and reason `cut_off`, with what is written (`_write`), or alone while the message stays `sending`, so that a later
     settle finds the submit heard and makes no second record of it (`_record_cut_off`)."""
     now = ctx.clock.now()
-    call = last_call(ctx.db, "discussion-call", message["device_id"], message_id=message["message_id"])
+    call = last_call(ctx.db, "discussion-call", writer_of(message), message_id=message["message_id"])
     if call is None:
         outcome = _REFUSED  # no submit was ever begun for it
     else:
-        outcome = await _by_row(ctx, chat_id, message["message_id"], app_event(message["device_id"],
-                                                                               message["message_id"]))
+        outcome = await _by_row(ctx, chat_id, message["message_id"], event_of(ctx.db, message))
         if outcome is _REFUSED and now - call.began_at < CUT_OFF_BOUND_S:
             outcome = None  # R2 may insert the turn yet: the message waits out its bound
     if outcome is None:
@@ -271,10 +302,10 @@ async def settle_left(ctx: Context) -> int:
     settle."""
     settled = 0
     for chat_id, message in _left_sending(ctx.db):
-        if (message["device_id"], message["message_id"]) in _SUBMITTING:
+        if (writer_of(message), message["message_id"]) in _SUBMITTING:
             continue
         try:
-            call = last_call(ctx.db, "discussion-call", message["device_id"], message_id=message["message_id"])
+            call = last_call(ctx.db, "discussion-call", writer_of(message), message_id=message["message_id"])
             if call is not None and ctx.clock.now() - call.began_at < CUT_OFF_BOUND_S:
                 continue
             settled += await settle_cut_off(ctx, chat_id, message) is not None
@@ -285,13 +316,15 @@ async def settle_left(ctx: Context) -> int:
 
 
 def _left_sending(db: sqlite3.Connection) -> list[tuple[str, dict]]:
-    """Each message of John's still `sending` that the discussion route carries, as its row of `answers` names the
-    route, in the order of their last change: its chat and the message. A row that is no JSON names nothing, and is
-    passed over."""
+    """Each message of John's still `sending` that the discussion route carries, a first send's or a Send again's
+    (C3.4), as its row of `answers` names the route, in the order of their last change: its chat and the message.
+    The row is the one that the store keeps under
+    the message's writer (`receipts.writer_sql`), the pseudo device for a reply from a notification. A row that is no
+    JSON names nothing, and is passed over."""
     rows = db.execute(
-        "SELECT m.chat_id, m.data FROM messages AS m JOIN answers AS a ON a.op = 'message' "
+        "SELECT m.chat_id, m.data FROM messages AS m JOIN answers AS a ON a.op IN ('message', 'resend') "
         "AND a.answer_id = m.message_id "
-        "AND a.device_id = CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.device_id') END "
+        f"AND a.device_id = CASE WHEN json_valid(m.data) THEN {writer_sql('m.data')} END "
         "WHERE CASE WHEN json_valid(m.data) THEN json_extract(m.data, '$.delivery.state') END = 'sending' "
         "AND CASE WHEN json_valid(a.payload) THEN json_extract(a.payload, '$.route') END = 'discussion' "
         "ORDER BY m.seq").fetchall()
@@ -303,7 +336,7 @@ def _record_cut_off(ctx: Context, chat_id: str, message: dict, now: float) -> No
     was heard, status `error`, reason `cut_off`, while the newest `calling` record of the message has no outcome after
     it (`audit.last_call`): never for a submit that never began, nor a second for one heard, by its executor or by a
     settle before this one."""
-    call = last_call(ctx.db, "discussion-call", message["device_id"], message_id=message["message_id"])
+    call = last_call(ctx.db, "discussion-call", writer_of(message), message_id=message["message_id"])
     if call is not None and call.outcome is None:
         _record_call(ctx, chat_id, message, "error", "cut_off", now)
 
@@ -356,12 +389,12 @@ def _write(ctx: Context, chat_id: str, message: dict, outcome: _Outcome, now: fl
     (`_record_cut_off`). A message that changed meanwhile, which only the engine's reading of the turn's row does,
     keeps what it was given, and that delivery is returned: R2 saved that turn, so its hold took effect."""
     given = delivery(outcome.state, outcome.line, saved_at=ts(now) if outcome.state == "saved" else None)
-    key = turn_key(app_event(message["device_id"], message["message_id"]))
+    key = turn_key(event_of(ctx.db, message))
     db = ctx.db
     with txn(db):
         if cut_off:
             _record_cut_off(ctx, chat_id, message, now)
-        record_delivery(db, message["device_id"], message["message_id"], given, outcome.code, now)
+        record_delivery(db, writer_of(message), message["message_id"], given, outcome.code, now)
         stored = stored_message(db, key)
         if stored is None or stored["seq"] != message["seq"]:
             log_event("discussion.settled_elsewhere", chat=chat_id, message=message["message_id"])

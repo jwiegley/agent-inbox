@@ -366,6 +366,72 @@ import Testing
         let deleting = Listeners()
         _ = try? await client(deleting).call(.cancelHold(id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b"))
         #expect(deleting.attempts == [A(method: "DELETE", listener: .lan, timeout: .seconds(15))])
+        // The two reads hera may hold 5 s (C3.7) wait 8 s there, and 15 s like any other once WireGuard comes first.
+        let held = Listeners([.lan: [.answer, .answer, .fail(TransportError.notConnected)]]), e = client(held)
+        _ = try? await e.call(.sessions(ids: [Self.session]))
+        _ = try? await e.call(.session(id: Self.session))
+        _ = try? await e.call(.session(id: Self.session))
+        _ = try? await e.call(.sessions(ids: [Self.session]))
+        #expect(held.attempts == [A(method: "GET", listener: .lan, timeout: .seconds(8)),
+                                  A(method: "GET", listener: .lan, timeout: .seconds(8)),
+                                  A(method: "GET", listener: .lan, timeout: .seconds(8)),
+                                  A(method: "GET", listener: .wg, timeout: .seconds(15)),
+                                  A(method: "GET", listener: .wg, timeout: .seconds(15))])
+        #expect(Endpoint.sessions(ids: []).firstLANWait == .seconds(8) && Endpoint.session(id: Self.session).firstLANWait == .seconds(8))
+        #expect(Endpoint.fleet().firstLANWait == .seconds(3) && Endpoint.pane(sessionId: Self.session).firstLANWait == .seconds(3))
+        #expect(Endpoint.steward(name: "nix-steward").firstLANWait == .seconds(3) && Self.endpoint("GET", idempotent: true).firstLANWait == .seconds(3))
+    }
+
+    static let session = "0a1b2c3d-1794000000"
+
+    /// A transport whose LAN listener answers a request to `/v1/sessions` and under it only after `hold`, as hera holds the
+    /// on-screen read and a session's detail for the reads they wait on (C3.7): an attempt that waits no longer than that
+    /// is lost, as a request that timed out is. Everything else, and WireGuard, answers at once with 204.
+    final class HoldingLAN: HTTPTransport {
+        private let hold: Duration
+        private let state = Mutex([Listeners.Attempt]())
+        init(hold: Duration) { self.hold = hold }
+        var attempts: [Listeners.Attempt] { state.withLock { $0 } }
+        func send(_ request: HTTPRequest, via listener: Listener, timeout: Duration) async throws -> HTTPResponse {
+            state.withLock { $0.append(Listeners.Attempt(method: request.method, listener: listener, timeout: timeout)) }
+            if listener == .lan, request.path.hasPrefix("/v1/sessions"), timeout <= hold { throw TransportError.lost }
+            return HTTPResponse(status: 204, body: Data(), listener: listener)
+        }
+        func lines(_ request: HTTPRequest, via listener: Listener) async throws
+            -> (status: Int, body: Data?, lines: AsyncThrowingStream<String, any Error>)
+        {
+            (204, nil, AsyncThrowingStream { $0.finish() })
+        }
+    }
+
+    /// F1 and F9 of the dashboard's whole-branch review, G-W6: hera answers the on-screen read and a session's detail
+    /// only once it has waited, at most 5 s, for the reads of their sessions. At home that answer is taken on the LAN, in
+    /// one attempt, and the LAN stays the listener: with the LAN known and with none known, as after a network change.
+    @Test func aSessionReadHeraHoldsFiveSecondsIsAnsweredOnTheLAN() async throws {
+        typealias A = Listeners.Attempt
+        for known in [true, false] {
+            let t = HoldingLAN(hold: .seconds(5)), c = client(t)
+            if known {
+                _ = try await c.call(Self.endpoint("GET", idempotent: true))
+                #expect(await c.listener == .lan)
+            }
+            _ = try? await c.call(.sessions(ids: [Self.session]))
+            var (listener, home) = (await c.listener, await c.isHome)
+            #expect(listener == .lan && home, "known \(known)")
+            _ = try? await c.call(.session(id: Self.session))
+            let reads = Array(t.attempts.dropFirst(known ? 1 : 0))
+            #expect(reads == [A(method: "GET", listener: .lan, timeout: .seconds(8)), A(method: "GET", listener: .lan, timeout: .seconds(8))],
+                    "known \(known)")
+            (listener, home) = (await c.listener, await c.isHome)
+            #expect(listener == .lan && home, "known \(known)")
+        }
+        // The transport does lose a read that gives up sooner: one with the plain 3 s goes on to WireGuard, which then
+        // comes first.
+        let t = HoldingLAN(hold: .seconds(5)), c = client(t)
+        let plain = Endpoint<NoContent>(method: "GET", path: "/v1/sessions", query: [], body: nil, signWith: .sig, idempotent: true, journal: nil)
+        _ = try await c.call(plain)
+        #expect(t.attempts == [A(method: "GET", listener: .lan, timeout: .seconds(3)), A(method: "GET", listener: .wg, timeout: .seconds(15))])
+        #expect(await c.listener == .wg)
     }
 
     @Test func failoverByC01() async throws {

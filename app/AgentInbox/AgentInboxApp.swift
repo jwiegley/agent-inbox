@@ -5,7 +5,8 @@ import UIKit
 import os
 
 /// The app (§3.3): its windows over one `InboxApp`, the stream's (`RootView`) and, on the iPad, a chat's of its own, which a
-/// chat's ⋯ opens with the chat's id (`ChatWindowView`, §11), and the key map's commands in the menu bar (`KeyCommands`). It
+/// chat's ⋯ opens with the chat's id (`ChatWindowView`, §11), and the Fleet's, which the Fleet's toolbar opens
+/// (`FleetWindowView`), and the key map's commands in the menu bar (`KeyCommands`). It
 /// launches the app's model before anything else reaches it, then tells it of each move to and from the front, each link that
 /// opens the app, each change of network path, each touch and, on an iPhone and an iPad, each shake. Each window keeps its own
 /// `Touches`, and is blurred whenever the front's rule covers it, so that the app switcher's snapshot shows nothing (§9.4).
@@ -32,6 +33,7 @@ struct AgentInboxApp: App {
                     .modifier(NarrowWhenAsked())
                     .modifier(StackWhenNarrowOnTheMac())
             }
+            .rootOfWindow(.stream)
             .linksToTheOpenWindowOnTheMac()
         }
         .streamWindowDefaultSize()
@@ -51,6 +53,15 @@ struct AgentInboxApp: App {
                     ChatWindowView(app: app, chatId: chatId)
                 }
             }
+            .rootOfWindow(.own)
+        }
+        .handlesExternalEvents(matching: [])
+        // The Fleet's window, which `Open in New Window` in the Fleet's toolbar opens: no link opens one either.
+        WindowGroup(id: FleetWindowView.windowID) {
+            AppWindow(running: running) { app in
+                FleetWindowView(app: app)
+            }
+            .rootOfWindow(.own)
         }
         .handlesExternalEvents(matching: [])
     }

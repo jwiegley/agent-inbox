@@ -20,9 +20,6 @@ import AgentInboxCore
             build: BuildReport(commit: "dev", profileExpiresAt: t))
         let breaker = Breaker(tripped: true, since: t, cause: "c")
         let commit = CommitInfo(commit: "c", subject: "s", at: t)
-        let conductor = Conductor(
-            name: "director", role: "director", sessionId: "s", title: "t", host: "hera", topic: nil, textVersion: 1, answersEnabled: true,
-            running: true, chatId: nil)
         let health = Health(
             at: t, gateway: GatewayInfo(env: "prod", commit: "c", startedAt: t),
             scanner: ScannerInfo(lastPassAt: t, lastPassOk: true, silentS: 40, hostsOk: ["hera"], hostsFailed: []),
@@ -51,11 +48,9 @@ import AgentInboxCore
         #expect(try again(HoldCancelled(holdId: "h", state: .cancelled, op: .answer, target: "t")))
         #expect(try again(ChatOpened(chatId: "chat:1-1", created: true)))
         #expect(try again(PaneResponse(sessionId: "s", text: "t", capturedAt: t, lines: 1)))
-        #expect(try again(conductor))
         #expect(try again(OpenItemsResponse(items: [Lossy(value: nil)], head: 1)))
         #expect(try again(ItemsResponse(items: [])))
         #expect(try again(HistoryResponse(items: [], nextCursor: "c", head: 5)))
-        #expect(try again(FleetResponse(fleetRev: nil, at: t, conductors: [conductor])))
         let file = FileDiff(path: "p", approvedSha256: "a", headSha256: "h", diff: "d", diffTruncated: true, diffAltered: true)
         let added = FileDiff(path: "q", approvedSha256: nil, headSha256: "h", diff: "d", diffTruncated: false)
         #expect(try again(RouterResponse(approved: ReviewApproval(commit: "a"), head: "h", commits: [commit], files: [file, added])))

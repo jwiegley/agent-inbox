@@ -121,7 +121,8 @@ from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.routercopy import COPY_KEY, current
 from agent_inbox.store import events_after, put_message, txn
 from tests.fakes import FakeSources
-from tests.helpers import discussion_store_of, make_discussion_db
+from tests.helpers import discussion_store_of, make_discussion_db, set_capabilities
+from agent_inbox import copycaps
 
 SID = "c3d4e5f6-1794010000"
 MID = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"
@@ -842,39 +843,67 @@ def test_a_positron_chats_message_is_stored_whole_and_announced_withheld(tmp_pat
     announced = events(ctx, "message")
     assert len(announced) == 3 and all(m["withheld"] and m["text"] is None and m["ask"] is None for m in announced)
 
-# Send again (C3.4, CC-20): in slice 1 it binds no new conversation.
+# Send again (C3.4, CC-20) of a discussion's message: a new turn of the same discussion, by R2 (John's decision of
+# 2026-11-14), under a first send's checks. This context has no catalog, which a discussion's Send again never reads.
 
 def held_unsent(ctx, d, resend=True):
     (stored,) = johns(ctx)
     put_message(ctx.db, {**stored, "delivery": {**stored["delivery"], "state": "held_unsent", "resend": resend,
-                                                "line": "Held: the session changed; nothing sent"}},
+                                                "line": "Held: nothing sent"}},
                 float(NOW), f"turn:app:{d}:{MID}", False)
 
 def resend(c, d, payload, mid=MID, chat_id=CHAT):
     return post(c, d, f"/v1/chats/{chat_id}/messages/{mid}/resend", payload)
 
 @pytest.mark.parametrize("offered,mid,chat_id,payload,status,code", [
-    (True, MID, CHAT, {"resend_id": OTHER_MID, "hold_ms": 3000}, 422, "resend_needs_pane"),
+    ("no_r2", MID, CHAT, {"resend_id": OTHER_MID, "hold_ms": 3000}, 422, "needs_pane"),
     (False, MID, CHAT, {"resend_id": OTHER_MID, "hold_ms": 3000}, 409, "resend_unavailable"),
     (True, OTHER_MID, CHAT, {"resend_id": OTHER_MID, "hold_ms": 3000}, 409, "resend_unavailable"),
     (True, MID, "chat:0a1b2c3d-1794000000", {"resend_id": OTHER_MID, "hold_ms": 3000}, 404, "not_found"),
     (True, MID, CHAT, {"resend_id": OTHER_MID.upper(), "hold_ms": 3000}, 400, "malformed"),
     (True, MID, CHAT, {"resend_id": OTHER_MID, "hold_ms": -1}, 422, "invalid_hold"),
 ])
-def test_send_again_needs_the_pane_while_it_is_offered_and_is_unavailable_otherwise(tmp_path, offered, mid, chat_id,
-                                                                                     payload, status, code):
+def test_send_again_needs_the_pane_while_the_copy_lacks_r2_and_is_unavailable_unless_offered(tmp_path, offered, mid,
+                                                                                             chat_id, payload, status,
+                                                                                             code):
     ctx, d = setup(tmp_path)
     async def go():
         async with client_for(build_app(ctx)) as c:
             await message(c, d)
             await ctx.holds.tick(NOW + 4)
-            held_unsent(ctx, d, resend=offered)
+            held_unsent(ctx, d, resend=bool(offered))
+            if offered == "no_r2":                                # offered, and the approved copy has R2 no longer
+                set_capabilities(ctx, copycaps.Capabilities(r1=True))
             return await refusal(await resend(c, d, payload, mid=mid, chat_id=chat_id))
     assert run(go()) == (status, code)
     assert len(launcher_calls(ctx)) == 1 and ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 1
     (record,) = records(ctx, "resend")
     assert (record["verdict"], record["code"], record["resend_of"], record["device_id"]) == ("refused", code, mid, d)
     assert record["message_id"] == (OTHER_MID if code != "malformed" else None) and all(record[n] for n in SIG_KEYS)
+
+def test_send_again_of_a_discussions_message_is_submitted_to_its_discussion_under_its_own_event(tmp_path):
+    ctx, d = setup(tmp_path)
+    async def r2(argv, *, stdin=None, timeout, env=None):        # R2, saving each turn under the event it is given
+        ctx.calls.append((list(argv), stdin))
+        return result_of({**saved_reply(d), "event_id": json.loads(stdin)["event_id"]})
+    ctx.run = r2
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            await message(c, d)
+            await ctx.holds.tick(NOW + 4)
+            held_unsent(ctx, d)
+            r = await resend(c, d, {"resend_id": OTHER_MID, "hold_ms": 3000})
+            assert r.status == 202 and (await r.json())["message_id"] == OTHER_MID
+            assert len(launcher_calls(ctx)) == 1                  # held first, as a first send is
+            await ctx.holds.tick(NOW + 8)
+    run(go())
+    first, again = [json.loads(stdin) for _, stdin in launcher_calls(ctx)]
+    assert again == {"discussion_id": DISC, "body": TEXT, "event_id": f"app:{d}:{OTHER_MID}"} and first["body"] == TEXT
+    original, new = sorted(johns(ctx), key=lambda m: m["message_id"] != MID)
+    assert (original["delivery"]["resend"], new["message_id"], new["binding"], new["delivery"]["state"]) == (
+        False, OTHER_MID, DISC, "saved")
+    assert (answers_row(ctx, d, OTHER_MID)["op"], answers_row(ctx, d, OTHER_MID)["state"]) == ("resend", "saved")
+    assert ctx.db.execute("SELECT COUNT(*) FROM conductor_sends").fetchone()[0] == 0     # nothing by the direct route
 
 def test_send_again_meets_the_kill_switch_first(tmp_path):
     ctx, d = setup(tmp_path)

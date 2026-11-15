@@ -637,7 +637,7 @@ import AgentInboxFixtures
             (.queued, .sent, "Queued; the session is working", false, .agent),
             (.notSentMenu, .heldUnsent, "Not sent: a menu or a draft is open in the session", true, .john),
             (.notSentWorking, .heldUnsent, "Not sent: the session is working", true, .john),
-            (.sessionChanged, .heldUnsent, "Held: the session changed; nothing sent", true, .john),
+            (.sessionChanged, .heldUnsent, "Held: nothing sent", true, .john),
             (.uncertain, .heldUncertain, "Held: input may have landed; check the session", false, .john),
             (.sessionStopped, .sessionStopped, "Session stopped 14:20; your message was not sent", false, .john),
             (.refused, .refused, "Not sent", false, .john),
@@ -867,6 +867,79 @@ import AgentInboxFixtures
             let head = try await sync(c).head
             advance(fake, clock, 1)
             #expect(try await sync(c).head == head, "shaped once")
+        }
+    }
+
+    /// John's decision of 2026-11-14, as hera does it since e974c05 (C3.4, C2.2; `_resend`, `_resend_route`): Send again
+    /// goes by the route that held its original. A discussion's turn held before its send, the message whose `binding`
+    /// names its discussion, is sent again as a new turn of that same discussion, never by the direct route: the new
+    /// message carries the original's binding and ends as a discussion's message does, `saved`, and the direct
+    /// route's `resend_needs_pane` does not apply to it, a session the catalog no longer lists among them. A message
+    /// the direct route held, which binds none, goes by the direct route as before, and is refused for such a session.
+    @Test func sendAgainGoesByTheRouteThatHeldItsOriginal() async throws {
+        let discussion = "chat:48d63b54-1793914207", session = "48d63b54-1793914207", binding = "9a8b7c6d5e4f3a2b1c0d9e8f"
+        let turn = "7d8e9f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a"
+        /// A fake over `stream-basic`, whose discussion chat holds John's turn `turn`, held before its send.
+        func held() async throws -> (FakeGateway, GatewayClient, TestClock) {
+            let clock = TestClock(); let fake = FakeGateway(fixture: "stream-basic", now: { clock.now })
+            let c = GatewayClient(transport: fake, identity: TestIdentity(), journal: nil, now: { clock.now })
+            let head = try await sync(c).head
+            fake.emit(#"""
+                {"seq": \#(head + 1), "at": "2026-11-07T22:20:00.000Z", "type": "message", "data": {"chat_id": "\#(discussion)",
+                 "message_id": "\#(turn)", "seq": \#(head + 1), "rev": 1, "from": "john", "via": "app",
+                 "device_id": "7c1e2b9a40d3", "at": "2026-11-07T22:20:00.000Z", "text": "Use the second index.",
+                 "format": "plain", "ask": null, "binding": "\#(binding)", "divider": null, "after_other_input": false,
+                 "withheld": false,
+                 "delivery": {"state": "held_unsent", "wait": null, "line": "Held: nothing sent", "hold_id": null,
+                              "due_at": null, "saved_at": null, "sent_at": null, "replied_at": null, "resend": true}}}
+                """#)
+            return (fake, c, clock)
+        }
+        do {
+            let (fake, c, clock) = try await held()
+            // The direct route's next send would end held: a discussion's Send again never takes it.
+            fake.nextSendOutcome(.notSentWorking)
+            let body = ResendBody(resendId: Ids.newUUID(), holdMs: 3000)
+            let accepted = try await c.call(.resend(chatId: discussion, messageId: turn, body: body))
+            #expect(accepted.op == .resend && accepted.target == discussion && accepted.messageId == body.resendId)
+            let written = try await messages(c, discussion)
+            let new = try #require(written.first { $0.messageId == body.resendId })
+            #expect(new.text == "Use the second index." && new.delivery?.state == .inHold && new.binding == binding)
+            #expect(written.first { $0.messageId == turn }?.delivery?.resend == false)
+            advance(fake, clock, 3)
+            let sent = try #require(try await messages(c, discussion).first { $0.messageId == body.resendId })
+            #expect(sent.delivery?.state == .saved && sent.delivery?.line == "Saved" && sent.delivery?.resend == false)
+            #expect(sent.binding == binding)
+            // The outcome set for the direct route is still unspent: its next send takes it.
+            let again = await refused {
+                try await c.call(.resend(chatId: discussion, messageId: turn, body: ResendBody(resendId: Ids.newUUID(), holdMs: 3000)))
+            }
+            #expect(summary(again) == "409 resend_unavailable Nothing to send again.")
+        }
+        do {
+            // A session the catalog no longer lists: the direct route's refusal is not a discussion's.
+            let (fake, c, _) = try await held()
+            fake.catalogDrops(session: session)
+            let accepted = try await c.call(.resend(
+                chatId: discussion, messageId: turn, body: ResendBody(resendId: Ids.newUUID(), holdMs: 3000)))
+            #expect(accepted.op == .resend)
+        }
+        do {
+            // The direct route's own: by the direct route, and refused for a session no longer listed.
+            let (fake, c, clock) = setup()
+            fake.nextSendOutcome(.notSentWorking)
+            let body = ResendBody(resendId: Ids.newUUID(), holdMs: 3000)
+            _ = try await c.call(.resend(chatId: proseChat, messageId: unsent, body: body))
+            #expect(try await messages(c, proseChat).first { $0.messageId == body.resendId }?.binding == nil)
+            advance(fake, clock, 3)
+            let sent = try await messages(c, proseChat).first { $0.messageId == body.resendId }
+            #expect(sent?.delivery?.state == .heldUnsent && sent?.delivery?.line == "Not sent: the session is working")
+            let (other, d, _) = setup()
+            other.catalogDrops(session: pollSession)
+            let unlisted = await refused {
+                try await d.call(.resend(chatId: proseChat, messageId: unsent, body: ResendBody(resendId: Ids.newUUID(), holdMs: 3000)))
+            }
+            #expect(summary(unlisted) == "422 resend_needs_pane Not sent: the session is no longer listed.")
         }
     }
 

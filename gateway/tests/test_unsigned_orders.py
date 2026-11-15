@@ -9,12 +9,16 @@ import json
 import pytest
 
 from agent_inbox.api.app import build_app
+from agent_inbox.api.writes import bind_write, binding_sha256
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
 from agent_inbox.health import CHECKED_KEY, Health
+from agent_inbox.lifecycle import stream_of
+from agent_inbox.model import blank_item
 from agent_inbox.readers.catalog import parse_session
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.store import get_item, meta_get, put_item
+from agent_inbox.receipts import HA_DEVICE, new_receipt
+from agent_inbox.store import get_item, meta_get, put_item, txn
 from tests.fakes import FIXTURES, FakeSources
 from tests.helpers import client_for, enrol, fake_runner, make_ctx, open_ids, router_row, run, signed
 
@@ -227,3 +231,70 @@ def test_an_answer_sent_and_then_recorded_while_a_later_write_holds_its_card_is_
     row = ctx.db.execute("SELECT state, receipt FROM answers WHERE answer_id = ?", (ANSWER,)).fetchone()
     assert (row["state"], json.loads(row["receipt"])["text"]) == ("recorded", "✓ Recorded")
     assert hold_of(ctx)[0] == "applied" and unsigned(ctx) == []
+
+
+# Phase 2C (C7.7's `app:ha:` rows; the notifier plan's Task 12): a reply in the name of an answer from a notification
+# is the gateway's own only when its store holds that answer, under the pseudo device `ha`, to that row's question.
+
+FROM_A_CARD = "6d1f0a52-7c3e-4b8a-9f21-3e5d7c9b1a20"  # the `answer_id` that the reply names
+
+
+def kept_as(ctx, device, op, target, answer_id=FROM_A_CARD):
+    """A row of `answers` as the intake keeps one for a tap of a notification's button (C7.7): `device`'s write
+    `answer_id`, `op` on `target`, with no hold and no signature."""
+    now = ctx.clock.now()
+    with txn(ctx.db):
+        bind_write(ctx.db, device, answer_id, op, target, binding_sha256(device, target, "1", "0" * 64), None,
+                   new_receipt("recorded", None, None, now), {"choice": "1", "via": "watch"}, None, now)
+
+
+def checked(ctx, *rows):
+    """One run of the health's checks at the clock's time over a snapshot whose router rows are `rows`."""
+    now = ctx.clock.now()
+    snapshot = FakeSources(now=now, router_rows=[RouterRow(**row) for row in rows], stewards={}).snapshot_now()
+    run(Health(ctx).evaluate(snapshot, now))
+
+
+@pytest.mark.parametrize("holds, raised", [
+    ((HA_DEVICE, "answer", CARD), False),                                   # the answer to that row's question
+    (None, True),                                                           # no answer of that id
+    ((HA_DEVICE, "answer", "qna:ffffffffffff"), True),                      # an answer to another item
+    ((HA_DEVICE, "read", CARD), True),                                      # a Mark read from the card, no answer
+    (("7c1e2b9a40d3", "answer", CARD), True)])                              # an app's answer, not the pseudo device's
+def test_an_app_ha_row_is_the_gateways_own_only_when_it_holds_that_answer(tmp_path, holds, raised):
+    ctx = make_ctx(tmp_path)
+    if holds is not None:
+        kept_as(ctx, *holds)
+    reply = f"app:ha:watch:{FROM_A_CARD}"
+    row = router_row(status="recorded", reply=reply, choice=1)
+    checked(ctx, row)
+    assert unsigned(ctx) == (["pipe:answer-unsigned:1"] if raised else [])
+    if raised:
+        assert get_item(ctx.db, "pipe:answer-unsigned:1")["ask"] == (
+            "An answer was recorded in your Watch's name that it did not send")
+    assert kept(ctx) == [("2b3b5c56de32", reply)]
+    ctx.clock.advance(5)
+    checked(ctx, row)                                                       # judged once
+    assert len(unsigned(ctx)) == int(raised)
+
+
+def test_a_forms_tab_answered_from_a_notification_under_the_forms_item_is_the_gateways_own(tmp_path):
+    # The form's item is the item of its first tab, and showed the second tab's row as its current step (§4.3 row 12):
+    # an answer from the form's card is kept under the form's item id, and R1 writes its reply on the step's row.
+    ctx = make_ctx(tmp_path)
+    now = ctx.clock.now()
+    form = blank_item("qna:dddddddddddd", "poll", "menu", "hera")
+    form.update(since=ts(now), ask="Ship it?", native={**form["native"], "router_id": "dddddddddddd"})
+    form["stream"] = stream_of(form)
+    form = put_item(ctx.db, form, now, ctx.tag_key)
+    put_item(ctx.db, {**form, "native": {**form["native"], "router_id": "eeeeeeeeeeee"}}, now, ctx.tag_key)
+    kept_as(ctx, HA_DEVICE, "answer", "qna:dddddddddddd")
+    reply = f"app:ha:iphone:{FROM_A_CARD}"
+    step = router_row(id="eeeeeeeeeeee", status="recorded", reply=reply, choice=1)
+    checked(ctx, step)
+    assert unsigned(ctx) == [] and kept(ctx) == [("eeeeeeeeeeee", reply)]
+    ctx.clock.advance(5)
+    checked(ctx, step, router_row(id="ffffffffffff", status="recorded", reply=reply, choice=1))
+    assert unsigned(ctx) == ["pipe:answer-unsigned:1"]                      # the reply copied onto another row
+    assert get_item(ctx.db, "pipe:answer-unsigned:1")["ask"] == (
+        "An answer was recorded in your iPhone's name that it did not send")

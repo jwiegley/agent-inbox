@@ -41,10 +41,10 @@ import AgentInboxFixtures
     /// The director's chat opens through the same call: one `POST /v1/chats`, and the chat hera names.
     @Test func theConductorsOpenTheirsTheSameWay() async throws {
         let fake = fake()
-        let model = ConductorsModel(client: client(fake), offlineLine: { Self.offline })
-        await model.load()
-        let director = try #require(model.conductors.first { $0.name == "director" })
-        #expect(await model.openChat(director) == "chat:0d1e2c3f-1793990000")
+        let model = FleetModel(client: client(fake), now: { [clock] in clock.now }, offlineLine: { Self.offline }, mayRead: { true })
+        await model.show(.fleet)
+        let director = try #require(model.snapshot?.conductors.first { $0.name == "director" })
+        #expect(await model.openChat(session: director.sessionId) == "chat:0d1e2c3f-1793990000")
         #expect(opens(fake).count == 1 && model.line == nil)
     }
 }

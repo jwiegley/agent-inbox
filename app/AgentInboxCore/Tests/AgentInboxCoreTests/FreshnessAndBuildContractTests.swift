@@ -70,6 +70,11 @@ import AgentInboxFixtures
         #""notifier": {"state": "\#(state)", "since": \#(quoted(since)), "sent_today": 0, "limit": 500, "mode": "normal"}"#
     }
 
+    /// A notifier in `mode`, with `sent` notifications of its day's `limit` sent.
+    func limited(_ state: String, _ mode: String, sent: Int = 312, limit: Int = 500) -> String {
+        #""notifier": {"state": "\#(state)", "since": null, "sent_today": \#(sent), "limit": \#(limit), "mode": "\#(mode)"}"#
+    }
+
     func counts(check: Int, unreachable: [String: Int] = [:]) -> Counts {
         Counts(unread: 3, blocking: 1, rest: 2, badge: 1, check: check, unreachable: unreachable)
     }
@@ -174,6 +179,26 @@ import AgentInboxFixtures
         }
         // A notifier that is down with no time given: the segment shows, with no time.
         #expect(others(health: try health(notifier("down"))) == ["Notifications down"])
+    }
+
+    @Test func notificationsLimitedOnlyWhileOkAndInALimitedMode() throws {
+        #expect(others(health: try health(limited("ok", "summaries"))) == ["Notifications limited to summaries: 312 of 500 today"])
+        #expect(others(health: try health(limited("ok", "health_only", sent: 451)))
+            == ["Notifications limited to health notices: 451 of 500 today"])
+        #expect(others(health: try health(limited("ok", "summaries", sent: 300, limit: 480)))
+            == ["Notifications limited to summaries: 300 of 480 today"])                    // {limit} is notifier.limit
+        for (state, mode) in [("ok", "normal"), ("off", "summaries"), ("down", "health_only"), ("ok", "Summaries"), ("ok", "")] {
+            let segments = others(health: try health(limited(state, mode)))
+            #expect(!segments.contains { $0.hasPrefix("Notifications limited") }, "\(state) \(mode)")
+        }
+        #expect(Lines.notificationsLimited(mode: "summaries", sent: 312, limit: 500) == "Notifications limited to summaries: 312 of 500 today")
+        #expect(Lines.notificationsLimited(mode: "normal", sent: 0, limit: 500) == nil)
+        // Its place in C10.2's order: where the notifier's segment stands, after the hosts' and before `Build expires`
+        // and `{n} to check`.
+        let placed = try health(limited("ok", "health_only", sent: 451), hosts((name: "clio", reachable: false, since: t0 - 7_200)))
+        #expect(others(health: placed, counts: counts(check: 2), days: 1)
+            == ["clio unreachable 2h", "Notifications limited to health notices: 451 of 500 today", "Build expires in 1 day",
+                "2 to check"])
     }
 
     @Test func theBuildSegmentFromThreeDaysDownWithASingularForOne() {

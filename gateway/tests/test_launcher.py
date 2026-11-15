@@ -652,3 +652,51 @@ def test_dev_tick_runs_the_copy_s_tick_once_and_prints_an_empty_object(tmp_path)
     got, _, _ = launch(tmp_path, "dev-tick", None, extra={
         "direct_threads.py": f"def tick():\n    open({str(ticks)!r}, 'a').write('tick\\n')\n"})
     assert got == {} and ticks.read_text() == "tick\n"
+
+
+# Phase 2D, Task 1: `dev-scan`'s page kind `held` (C8.7, C8.10), the scanner's withheld key as its pass carries it.
+
+from agent_inbox.readers.scanstate import parse_pass
+
+MONITORED = {"local/dev-limited": X_ID}
+HELD_ENTRY = {"where": "local/dev-limited", "session": {"id": X_ID}, "text": "", "question": "a draft", "kind": "held"}
+
+def test_dev_scan_writes_a_hold_as_the_scanner_does_and_keeps_its_since(tmp_path):
+    code, data = code_and_data(tmp_path, STUBS)             # a `held` entry registers nothing with the copy
+
+    def scan(questions):
+        out = launcher(code, data, "dev-scan", {"questions": questions, "sessions": MONITORED})
+        assert out.returncode == 0, out.stderr
+        return json.loads((data / "state.json").read_text())["last_full_monitor_pass"]
+
+    first, again, last = scan([HELD_ENTRY]), scan([HELD_ENTRY]), scan([])
+    assert first["held_keys"] == [{"where": "local/dev-limited", "key": "Continue",
+                                   "detail": "a draft; answer or recover it in the session.", "since": first["timestamp"]}]
+    assert first["recovery_holds"] == {"local/dev-limited|Continue": {"reason": "a draft", "since": first["timestamp"]}}
+    assert again["held_keys"][0]["since"] == first["timestamp"] == again["recovery_holds"]["local/dev-limited|Continue"]["since"]
+    assert last["held_keys"] == [] and last["recovery_holds"] == {}
+    assert [page.kind for page in parse_pass(first, "America/Los_Angeles").pages] == ["held"]      # as readers.scanstate reads it
+
+
+def test_dev_scan_starts_a_hold_anew_when_its_reason_changes_or_the_pass_before_cannot_say(tmp_path):
+    # C8.7: the `since` is the one the pass before holds for that slot with that reason, else this pass's `timestamp`.
+    code, data = code_and_data(tmp_path, STUBS)
+    slot = "local/dev-limited|Continue"
+
+    def scan(reason, before):
+        """One pass that holds for `reason`, over a state whose pass before carries `before` as its `recovery_holds`."""
+        (data / "state.json").write_text(json.dumps({"last_full_monitor_pass": {"recovery_holds": before}, "other": 1}))
+        out = launcher(code, data, "dev-scan", {"questions": [{**HELD_ENTRY, "question": reason}], "sessions": MONITORED})
+        assert out.returncode == 0, out.stderr
+        state = json.loads((data / "state.json").read_text())
+        assert state["other"] == 1
+        return state["last_full_monitor_pass"]
+
+    kept = scan("a draft", {slot: {"reason": "a draft", "since": "2026-11-07T14:10:00"}})
+    assert kept["recovery_holds"][slot]["since"] == kept["held_keys"][0]["since"] == "2026-11-07T14:10:00"
+    for before in ({slot: {"reason": "a menu is open", "since": "2026-11-07T14:10:00"}},    # another reason
+                   {"local/other|Continue": {"reason": "a draft", "since": "2026-11-07T14:10:00"}},  # another slot
+                   {slot: {"reason": "a draft", "since": 5}}, {slot: "x"}, [], None):       # nothing it can read
+        anew = scan("a draft", before)
+        assert anew["recovery_holds"] == {slot: {"reason": "a draft", "since": anew["timestamp"]}}, before
+        assert anew["held_keys"][0]["since"] == anew["timestamp"], before

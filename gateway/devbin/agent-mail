@@ -1,0 +1,16 @@
+#!/bin/sh
+# The development gateway's agent-mail: the fixture fleet's stand-in, agent_inbox/devfleet/fake_mail.py, which answers
+# `channels` and `doctor` from <state>/fleet/fleet.json, refuses every other call, and writes nothing. Like the
+# stand-in for agent-deck beside it, it runs nothing without TMUX_TMPDIR; and unless AGENT_INBOX_STATE names the state
+# directory, it takes TMUX_TMPDIR's parent, since the gateway gives each call TMUX_TMPDIR=<state>/tmux.
+if [ -z "${TMUX_TMPDIR:-}" ]; then
+    echo "agent-mail (development fleet): TMUX_TMPDIR is unset, as outside the development gateway: nothing run" >&2
+    exit 2
+fi
+if [ -z "${AGENT_INBOX_STATE:-}" ]; then
+    AGENT_INBOX_STATE=$(dirname "$TMUX_TMPDIR")
+    export AGENT_INBOX_STATE
+fi
+here=$(cd "$(dirname "$0")/.." && pwd)
+# -P: the caller's working directory is not put first on sys.path, so that no json.py there is the stand-in's json
+PYTHONPATH="$here" exec "$here/.venv/bin/python" -P -m agent_inbox.devfleet.fake_mail "$@"

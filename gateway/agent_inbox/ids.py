@@ -27,6 +27,8 @@ ITEM_ID = re.compile("|".join((
 )))
 SESSION_ID = re.compile(_SESSION)  # agent-deck's id, e.g. 48d63b54-1793914207
 STEWARD = re.compile(_STEWARD)  # the conductor's name, e.g. nix-steward
+# agent-mail's channel without its +, e.g. nix-config: at most 64 characters, no two hyphens together, never ending in -
+CHANNEL = re.compile(r"[a-z0-9](?:[a-z0-9.]|-(?!-)){0,63}(?<!-)")
 QID = re.compile(_QID)  # a steward's question, e.g. nix-4
 UUID4 = re.compile(_UUID4)  # lowercase, version 4: answer, message, resend, hold and request ids
 DEVICE_ID = re.compile(_DEVICE)
@@ -37,13 +39,15 @@ DECISION = re.compile(r"D-[1-9][0-9]{0,5}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 OPTION_KEY = re.compile(r"[1-9][0-9]?|[A-Z]")  # a router card's number, or a steward's letter
 
-# The twelve lines of C0.5, in its order.
-PATTERNS = (ITEM_ID, SESSION_ID, STEWARD, QID, UUID4, DEVICE_ID, KEY_ID, NONCE, TAG, DECISION, COMMIT, OPTION_KEY)
+# The thirteen lines of C0.5, in its order.
+PATTERNS = (ITEM_ID, SESSION_ID, STEWARD, CHANNEL, QID, UUID4, DEVICE_ID, KEY_ID, NONCE, TAG, DECISION, COMMIT,
+            OPTION_KEY)
 
 # The `<check>` of a `pipe:<check>:<episode>` notice (C0.5), in its order; `<host>` stands for the unreachable host's
-# name. From slice 2 there are four more: ha-down, ha-limit, ha-refused and ha-unsent.
+# name.
 PIPE_CHECKS = ("scanner-silent", "host-<host>", "router-drift", "router-changed", "refresh-failed", "build-unapproved",
-               "reconcile", "answer-unsigned", "not-applied", "breaker", "roster-unseen")
+               "reconcile", "answer-unsigned", "not-applied", "breaker", "roster-unseen", "ha-down", "ha-limit",
+               "ha-refused", "ha-unsent")
 
 
 def new_uuid() -> str:

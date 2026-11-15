@@ -1,13 +1,17 @@
 """Helpers the test modules share. Each name is added by the task that first needs it and reused, never redefined."""
+import ast
 import asyncio
 import atexit
 import base64
+import contextlib
 import copy
 import dataclasses
 import functools
 import hashlib
+import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
@@ -15,10 +19,15 @@ import tempfile
 import textwrap
 import threading
 import time
+import warnings
 import weakref
 from collections.abc import Awaitable, Callable
 from contextlib import closing
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 from urllib.parse import quote
 
 import pytest
@@ -30,27 +39,38 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yarl import URL
 
-from agent_inbox import copycaps
-from agent_inbox.clock import Clock, FakeClock, ts
-from agent_inbox.config import Config, load_config
+from agent_inbox import copycaps, routercopy
+from agent_inbox.api.writes import binding_sha256
+from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
+from agent_inbox.config import Config, HaConfig, load_config, parse_webhook
 from agent_inbox.context import Context
-from agent_inbox.devfleet import fleet
+from agent_inbox.devfleet import fake_cli, fleet
+from agent_inbox.executors.discussion import delivery, turn_key
+from agent_inbox.fleet import FleetCollector
+from agent_inbox.gitrepo import run_git
 from agent_inbox.holds import Holds
-from agent_inbox.ids import new_token
+from agent_inbox.ids import new_token, new_uuid
 from agent_inbox.launch import LAUNCHER, data_dir
+from agent_inbox.lifecycle import stream_of
 from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.model import blank_item, blank_message
+from agent_inbox.notify.notifier import Notifier
 from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
-from agent_inbox.readers.catalog import Catalog
+from agent_inbox.readers.catalog import Catalog, HostState
 from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import read_row
-from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.readers.run import RunResult, TextResult, run_json
+from agent_inbox.readers.scanstate import StateView
 from agent_inbox.readers.transcripts import Transcripts
+from agent_inbox.receipts import HA_DEVICE, new_receipt
 from agent_inbox.routercopy import COPY_FILES, COPY_KEY, STORES, CopyInfo, approve, current
 from agent_inbox.server import build_context
+from agent_inbox.shape.chats import shape_session_chat
 from agent_inbox.sigs import content_digest, signature_base
-from agent_inbox.sources import LiveSources
-from agent_inbox.store import SCHEMA, meta_get, meta_set, open_items, open_ro, open_store, put_item, txn
+from agent_inbox.sources import LiveSources, Snapshot
+from agent_inbox.store import (SCHEMA, get_item, meta_get, meta_set, open_items, open_ro, open_store, put_item,
+                               put_message, txn)
 from tests.fakes import FIXTURES
 
 
@@ -240,13 +260,17 @@ def before_native_kind(item: dict) -> dict:
 
 def version_2_store(path: Path, items: list[dict], now: float) -> Path:
     """A store at `path` as its schema's version 2 left it, holding `items` as the gateway wrote them then: the schema
-    without the holds' two indexes that version 3 adds and the audit's that version 5 adds (Task 40c), and each item,
-    and the event that announced it, without `native.kind` (`before_native_kind`), stored at `now` under `make_ctx`'s
-    tag key. Closed before it returns."""
+    without the holds' two indexes that version 3 adds, the audit's that version 5 adds (Task 40c), the notifier's
+    four tables, with the nonces' two indexes, that version 7 adds (phase 2C), the steward lines' table that
+    version 8 adds and the declarations' that version 9 adds (phase 2D), and each item, and the event that announced
+    it, without `native.kind` (`before_native_kind`), stored at `now` under `make_ctx`'s tag key. Closed before it
+    returns."""
+    later = ("CREATE INDEX holds_", "CREATE INDEX audit_op", "CREATE TABLE ha_", "CREATE INDEX ha_",
+             "CREATE TABLE notifications", "CREATE TABLE steward_lines", "CREATE TABLE declarations")
     with closing(sqlite3.connect(path, isolation_level=None)) as db:
         db.row_factory = sqlite3.Row
         for statement in SCHEMA.split(";"):
-            if statement.strip() and not any(f"CREATE INDEX {name}" in statement for name in ("holds_", "audit_op")):
+            if statement.strip() and not any(made in statement for made in later):
                 db.execute(statement)
         meta_set(db, "schema_version", "2")
         for item in items:
@@ -277,6 +301,20 @@ def fake_runner(replies: dict, calls: list) -> Callable[..., Awaitable[RunResult
             return replies[key]
         stdout = json.dumps(replies[key]).encode("utf-8")
         return RunResult(0, json.loads(stdout), len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+    return fake
+
+
+def fake_text_runner(replies: dict[str, str | TextResult], calls: list) -> Callable[..., Awaitable[TextResult]]:
+    """An async stand-in for `run_text` that appends each call to `calls` as `(argv, timeout, env)` and answers it by
+    `argv[1]`, agent-mail's call, from `replies` as they stand at the call: a string as a program that exits 0 and
+    prints it, a TextResult as it is, for an exit other than 0, a timeout, a program never started or text that is not
+    UTF-8. A call that no key answers is a KeyError: the test's mistake, never a program's failure."""
+    async def fake(argv: list[str], *, timeout: float, env: dict[str, str] | None = None) -> TextResult:
+        calls.append((list(argv), timeout, env))
+        if len(argv) < 2 or argv[1] not in replies:
+            raise KeyError(tuple(argv[1:]))
+        reply = replies[argv[1]]
+        return reply if isinstance(reply, TextResult) else TextResult(0, reply, False)
     return fake
 
 
@@ -404,7 +442,11 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     Its runner, `ctx.run`, refuses every program, as `fixture_sources` does (a call is a KeyError), so that no path of
     the gateway reaches agent-deck by PATH, the launcher or the live conductor's python by default: a test that runs a
     program through the context opts in, with `fake_runner`'s replies or the real `run_json` (the whole-branch
-    review's M57)."""
+    review's M57). Its text runner, `ctx.run_text`, refuses every program likewise (the dashboard's Task 6), so that
+    none reaches agent-mail, hera's own, by PATH: a test opts in with `fake_text_runner`'s replies.
+
+    The dashboard's Task 8 adds the fleet collector, `ctx.fleet`, which no tick has fed: a test feeds it (`feed`), or
+    runs an engine that does."""
     _close_left_open()
     tmp_path.mkdir(parents=True, exist_ok=True)
     settings = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
@@ -418,9 +460,11 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
     cfg = load_config(env, state_dir=tmp_path)
     db = open_store(cfg.store_path)
     ctx = Context(cfg=cfg, db=db, clock=FakeClock(CTX_NOW), tag_key=bytes(range(32)), pin=PIN,
-                  switches=Switches(db, cfg), addresses=AddressLimiter(), run=fake_runner({}, []))
+                  switches=Switches(db, cfg), addresses=AddressLimiter(), run=fake_runner({}, []),
+                  run_text=fake_text_runner({}, []))
     weakref.finalize(ctx, _close_store, db, threading.get_ident())
     ctx.holds = Holds(ctx)
+    ctx.fleet = FleetCollector(ctx)
     approve_copy(ctx)
     ctx.copy = ApprovedCopy()
     ctx.read_row = functools.partial(read_row, router_store_of(cfg, tmp_path))
@@ -434,10 +478,12 @@ def make_ctx(tmp_path: Path, env: str = "prod", *, with_fixture_fleet: bool = Fa
 def fixture_sources(ctx: Context) -> LiveSources:
     """The LiveSources of `ctx`'s configuration and catalog, as Task 38 makes them for the engine and the context. No
     program is ever run through them: a call is a KeyError (`fake_runner` with no replies), so that none reaches the
-    live agent-deck or the launcher."""
+    live agent-deck or the launcher. Their spool of declared questions is `declarations` under the context's state
+    directory, whatever its environment, so that a production context's engine never lists the one under the home
+    (phase 2D, Task 7a)."""
     refuse = fake_runner({}, [])
     return LiveSources(ctx.cfg, ctx.catalog, Transcripts(ctx.cfg, lambda: ctx.cfg.router_copy_dir, run=refuse),
-                       run=refuse)
+                       run=refuse, spool=ctx.cfg.state_dir / "declarations")
 
 
 # The approved copy as a stub that answers each executor's call through the real launcher as the director answers it
@@ -594,6 +640,36 @@ def until_sync(done: Callable[[], object], timeout: float = 10.0, interval: floa
         time.sleep(interval)
 
 
+# The contracts, whose examples and vectors the tests read where they stand.
+CONTRACTS = (Path(__file__).resolve().parents[2] / "docs" / "superpowers" / "specs"
+             / "2026-11-07-agent-inbox-contracts.md")
+_JSON_BLOCK = re.compile(r"^```json\n(.*?)^```$", re.MULTILINE | re.DOTALL)
+
+
+def contract_section(section: str) -> str:
+    """The text of the contracts' section `### <section> `, by its number: from its heading's own words down to the
+    next heading of its level or the one above, so that a test reads what the contracts say where they say it."""
+    found = CONTRACTS.read_text(encoding="utf-8").split(f"\n### {section} ")
+    assert len(found) == 2, f"the contracts give the heading ### {section} {len(found) - 1} times"
+    return re.split(r"^#{2,3} ", found[1], maxsplit=1, flags=re.MULTILINE)[0]
+
+
+def contract_blocks(section: str) -> list[str]:
+    """The fenced `json` blocks of the contracts' section `### <section> ` (`contract_section`), in order, each as
+    written; so that a test serves the contracts' own example and copies none."""
+    return _JSON_BLOCK.findall(contract_section(section))
+
+
+def poll(ctx: Context, item_id: str = "qna:2b3b5c56de32", **fields: object) -> dict:
+    """C1.7's first example, D1's item, stored in `ctx`'s store under `item_id` with `fields` over it, and returned as
+    stored: a blocking, routine poll with option 1 recommended. Its `stream` is the one its state gives it
+    (`lifecycle.stream_of`), and the store fills its `seq`, `rev`, `display_digest` and `tag`, the last from the
+    context's tag key."""
+    item = {**json.loads(contract_blocks("1.7")[0]), "id": item_id, **fields}
+    item["stream"] = stream_of(item)
+    return put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
+
+
 def open_ids(ctx: Context) -> list[str]:
     """The ids of the items open in `ctx`'s store (`store.open_items`): in the stream, or out of it while their answer
     is on its way, in the order of their last change (Task 36)."""
@@ -661,8 +737,44 @@ def dev_config(tmp_path: Path, commit: str | None = None) -> Config:
     return cfg
 
 
+def dev_state(tmp_path: Path) -> Config:
+    """A development configuration over `tmp_path`, `lan` and `wg` both `127.0.0.1`, with the fixture fleet's files
+    written (`fleet.write_fleet`), for the tests that read the fleet as its stand-ins answer from it (Task 12a of the
+    dashboard plan): no tmux server, no approved copy and no store."""
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "127.0.0.1"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    fleet.write_fleet(cfg)
+    return cfg
+
+
+def stand_in_runner(cfg: Config) -> Callable[..., Awaitable[RunResult]]:
+    """An async stand-in for `run_json` whose every call is answered by agent-deck's own stand-in, in this process
+    (Task 12b of the dashboard plan): `fake_cli.main(argv[1:])`, with AGENT_INBOX_STATE `cfg`'s state directory and
+    the call's `env` added to the environment while it runs, and `stdin` its stdin, an empty one when None. What it
+    prints is captured and read as `run_json` reads a program's, JSON or no data, under the exit code it returned, so
+    that a call it refuses is exit 2 with nothing printed; what it says on stderr is dropped. The environment and the
+    three streams are the process's own again once the call returns. Nothing is awaited in it, so calls made together
+    are answered one after another, and `timeout` bounds nothing."""
+    async def stand_in(argv: list[str], *, stdin: str | None = None, timeout: float,
+                       env: dict[str, str] | None = None) -> RunResult:
+        printed = io.StringIO()
+        fed = io.TextIOWrapper(io.BytesIO((stdin or "").encode("utf-8")), encoding="utf-8")
+        with (mock.patch.dict(os.environ, {**(env or {}), fake_cli.STATE_ENV: str(cfg.state_dir)}),
+              mock.patch.object(sys, "stdin", fed), contextlib.redirect_stdout(printed),
+              contextlib.redirect_stderr(io.StringIO())):
+            code = fake_cli.main(list(argv[1:]))
+        stdout = printed.getvalue().encode("utf-8")
+        data = None
+        with contextlib.suppress(ValueError):
+            data = json.loads(stdout)
+        return RunResult(code, data, len(stdout), hashlib.sha256(stdout).hexdigest(), False)
+    return stand_in
+
+
 # The director's commit that the dialog's end-to-end tests run on (Task 14 of the dialog plan): R1 and R2's, or the
-# director plan's R6 and R8 commit, by its full id.
+# director plan's R6 and R8 commit, by its full id. From the whole-branch review of phase 2D on, every hera-marked run
+# names the tip of the director's line as recomposed on AR1, 10abc17e705dd4bc5f71e6e306f693fd80843f75 (its landing
+# candidate, 8290d01db22c49694a8d664bab8556f4bcebaad0, skips the No, then chat paths).
 DIALOG_COMMIT_ENV = "AGENT_INBOX_DIALOG_COMMIT"
 
 
@@ -689,6 +801,47 @@ def dialog_config(tmp_path: Path) -> tuple[Config, copycaps.Capabilities]:
         fleet.down(cfg)
         raise
     return cfg, caps
+
+
+def copy_imports_outside_it(repo: Path, commit: str) -> list[tuple[str, str]]:
+    """Each import of the router copy's files at `commit` that the copy cannot serve: (the copied file, the module),
+    in the order of the copy's files, for every `import X` and `from X import` anywhere in a file of the copy whose
+    `X`, by its first name, is a module of the director's at that commit, `director/X.py` or a directory
+    `director/X`, and is not itself among the copy's files, the six and each optional one the commit holds
+    (`routercopy.COPY_FILES`, `OPTIONAL_COPY_FILES`). The launcher puts the copy's `director/` first on `sys.path`
+    and nothing else of the director's (C8.7), so each such import ends the copy at its first line, as
+    `import heartbeat_wake` did at 041c845. Everything is read from `repo`'s git objects, by `git ls-tree` and
+    `git show` alone, and nothing of its working tree; a relative import names no module of the directory, which is
+    no package, and a module named only in a string, as `importlib.import_module` takes one, is not read."""
+    def git(*args: str) -> bytes:
+        done = run_git(repo, *args)
+        assert done.returncode == 0, f"git {args[0]} failed at {commit}: {done.stderr.decode(errors='replace')}"
+        return done.stdout
+
+    files, modules = set(), set()  # the director's files, and its modules by the name an import takes
+    for line in git("ls-tree", commit, "director/").decode().splitlines():  # <mode> <type> <id>\t<path>
+        entry, path = line.split("\t", 1)
+        name = path.removeprefix("director/")
+        if entry.split()[1] == "tree":
+            modules.add(name)
+        elif name.endswith(".py"):
+            files.add(name)
+            modules.add(name.removesuffix(".py"))
+    copied = [name for name in routercopy.COPY_FILES + routercopy.OPTIONAL_COPY_FILES if name in files]
+    held = {name.removesuffix(".py") for name in copied}
+    outside = []
+    for name in copied:
+        with warnings.catch_warnings():  # the director's source may warn, of an escape say, which -W error raises
+            warnings.simplefilter("ignore")
+            tree = ast.parse(git("show", f"{commit}:director/{name}"), filename=name)
+        named = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                named += [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                named.append(node.module.split(".")[0])
+        outside += [(name, module) for module in dict.fromkeys(named) if module in modules and module not in held]
+    return outside
 
 
 def nothing_posted(cfg: Config) -> None:
@@ -743,3 +896,294 @@ def short_tmux_dir(cfg: Config) -> None:
     short = tempfile.mkdtemp(prefix="aif-")  # mode 0700
     atexit.register(shutil.rmtree, short, ignore_errors=True)
     cfg.tmux_tmpdir.symlink_to(short, target_is_directory=True)
+
+
+# The SHA-256 of the notifier's test secret, H1's (C12), as `ha_secret_sha256` holds it: the secret itself is no part
+# of a configuration.
+HA_SECRET_SHA256 = "fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5"
+
+# Two sessions of tests/fixtures/catalog_list.json, neither with a viewer: `ares-pipeline`, D1's asker, and the
+# steward's conductor session.
+ARES = "0a1b2c3d-1794000000"
+NIX = "5e6f7a8b-1794003600"
+
+
+def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, list[dict]]:
+    """A context whose notifier is on, and the list its posts are recorded in: `make_ctx` in `env` with the fixture
+    fleet; an enrolled iPhone (`enrol`); a configuration whose `ha` names it, with the test secret's hash, a webhook
+    over plain http and `over` applied; the store's `ha_on_since` a second before CTX_NOW and its `ha_on_device` the
+    iPhone that the configuration names, so that the notifier was on, with that iPhone, before anything the test
+    stores; and `ctx.notifier`, a Notifier whose `post` appends each body it is given,
+    decoded, to the list and accepts it. Nothing is posted anywhere: a test that wants a failure gives
+    `ctx.notifier.sender.post` a coroutine of its own.
+
+    In development `<tmp_path>/tmux` is made, a plain directory, since `launch.call_launcher` runs nothing in
+    development while it is absent, and a test's fake launcher would then never be called; no tmux server is started
+    there, the context's runner being `fake_runner`'s. A test on `ha_ctx` never calls `copycaps.refresh` and reads no
+    transcript, the two launcher calls that take `run_json` itself: one that needs the copy's capabilities sets them
+    (`set_capabilities`)."""
+    ctx = make_ctx(tmp_path, env, with_fixture_fleet=True)
+    ha = HaConfig(host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id="devuser", watch_id="dev-watch",
+                  iphone=enrol(ctx), webhook_pin=None, webhook_http=True)
+    ctx.cfg = dataclasses.replace(ctx.cfg, ha=dataclasses.replace(ha, **over))
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))
+        meta_set(ctx.db, "ha_on_device", ctx.cfg.ha.iphone)
+    posts: list[dict] = []
+
+    async def record(body: bytes) -> None:
+        posts.append(json.loads(body))
+
+    ctx.notifier = Notifier(ctx, parse_webhook("http://127.0.0.1:7445/api/webhook/" + "w" * 32), post=record)
+    if ctx.cfg.tmux_tmpdir is not None:
+        ctx.cfg.tmux_tmpdir.mkdir()
+    return ctx, posts
+
+
+def ha_step(ctx: Context, dt: float = 0) -> None:
+    """Move `ctx`'s clock on by `dt` seconds and run one step of its notifier at that time: nothing else moves it."""
+    ctx.clock.t += dt
+    run(ctx.notifier.step())
+
+
+def ha_due(ctx: Context) -> None:
+    """Two steps of `ctx`'s notifier, 20 s apart: what the first saw arrive falls due at the second."""
+    ha_step(ctx)
+    ha_step(ctx, 20)
+
+
+def ha_burst(ctx: Context, n: int, session: str = ARES, start: int = 0) -> list[dict]:
+    """`n` polls of `session` stored at once (`poll`), `qna:` and the 12 hex digits of `start + i`, as stored."""
+    asker = {**json.loads(contract_blocks("1.7")[0])["asker"], "session_id": session}
+    return [poll(ctx, item_id=f"qna:{start + i:012x}", asker=asker) for i in range(n)]
+
+
+def blocking_chat(ctx: Context, session: str = ARES, route: str = "conductor", binding: str | None = None) -> dict:
+    """The chat of `session`, a session of the fixture catalog, stored blocking and returned as stored: the item that
+    `shape.chats.shape_session_chat` makes of the catalog's row for it, on hera, by `route` with `binding`, its
+    `since` the clock's time, its `blocking.value` true, which nothing of phase 2C sets on a chat (C7.8), and its
+    `stream` the one its state gives it. Its id is `chat:<session>` and it has its `chat` block. It is given an ask,
+    the agent's line that John is to answer, which the shaper leaves None for a chat with no message yet: a card's
+    body is the item's ask, and a chat with none does not fit and takes Later and Open alone, where this one's card
+    carries Later, Reply, Done for now and Open (C7.2)."""
+    item = shape_session_chat(session, ctx.catalog.session(session), host="hera", route=route, binding=binding,
+                              positron_hosts=ctx.cfg.positron_hosts)
+    item["ask"] = "Which of the two shall I take?"
+    item["since"] = ts(ctx.clock.now())
+    item["blocking"] = {**item["blocking"], "value": True}
+    item["stream"] = stream_of(item)
+    return put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
+
+
+def ha_answer(state: str, text: str | None = None, **over: object) -> dict:
+    """An item's `answer` (C1.2) as an answer from a notification leaves it (C7.3): a new UUID as its `answer_id`,
+    `by` `ha` with no device, from the iPhone, the choice `1`, given at CTX_NOW, and its receipt in `state` with
+    `text`, stamped CTX_NOW; `over` applied over it."""
+    return {"answer_id": new_uuid(), "by": "ha", "device_id": None, "via": "iphone", "path": "notification",
+            "choice": "1", "condition": None, "text": None, "given_at": ts(CTX_NOW), "hold_id": None, "due_at": None,
+            "receipt": new_receipt(state, None, text, CTX_NOW), "decision": None, **over}
+
+
+def _ha_row(ctx: Context, write_id: str, op: str, target: str, choice: str, receipt: dict, payload: dict) -> None:
+    """In the caller's transaction: the row of `answers` that the intake keeps for a write from a notification
+    (C7.7), under the pseudo device and `write_id`, made at the clock's time: no hold and no signature, and in its
+    payload the via, a stand-in for the nonce's hash and the user id, with `payload` over them."""
+    stand_in = "0" * 64
+    kept = {"via": "iphone", "nonce_sha256": stand_in, "ha_user_id": ctx.cfg.ha.user_id, **payload}
+    ctx.db.execute("INSERT INTO answers (device_id, answer_id, op, target, binding_sha256, hold_id, state, receipt, "
+                   "payload, signature, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, ?)",
+                   (HA_DEVICE, write_id, op, target, binding_sha256(HA_DEVICE, target, choice, stand_in),
+                    receipt["state"], json.dumps(receipt, ensure_ascii=False), json.dumps(kept), ctx.clock.now()))
+
+
+def ha_answer_row(ctx: Context, item: dict, state: str, text: str | None = None) -> str:
+    """An answer from a notification to `item` whose receipt is in `state` with `text`, at the clock's time, kept as
+    the intake and the executors leave one: `ha_answer` as the answer of the item as the store now holds it, and its
+    row of `answers` (`ha`, its id), op `answer`, with the same receipt. The item's state is left as it is. Returns
+    the answer's id."""
+    now = ctx.clock.now()
+    answer = ha_answer(state, text, given_at=ts(now), receipt=new_receipt(state, None, text, now))
+    with txn(ctx.db):
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "answer": answer}, now, ctx.tag_key)
+        _ha_row(ctx, answer["answer_id"], "answer", item["id"], answer["choice"], answer["receipt"],
+                {"choice": answer["choice"], "given_at": answer["given_at"], "path": answer["path"]})
+    return answer["answer_id"]
+
+
+def ha_reply_row(ctx: Context, chat: dict, state: str, line: str | None = None) -> str:
+    """A reply from a notification in `chat` whose delivery is in `state` with `line`, at the clock's time, kept as
+    the intake and the chat's route leave one: John's message, `via` `ha` with no device, under a new UUID, and its
+    row of `answers` (`ha`, that id), op `message`, its target the chat. The chat is left as it is. Returns the
+    message's id."""
+    now = ctx.clock.now()
+    message_id = new_uuid()
+    message = {**blank_message(chat["id"], message_id, "john", ts(now)), "via": "ha", "text": "do the second one",
+               "binding": chat["chat"]["binding"], "delivery": delivery(state, line)}
+    with txn(ctx.db):
+        put_message(ctx.db, message, now, turn_key(f"app:ha:iphone:{message_id}"), chat["positron"])
+        _ha_row(ctx, message_id, "message", chat["id"], "reply", new_receipt(state, None, line, now),
+                {"route": chat["chat"]["route"]})
+    return message_id
+
+
+# The dashboard (Task 8): the collector's feed, and C3.7's first example as a fleet (the contracts' own examples
+# are read by `contract_blocks`, above).
+
+
+
+def feed(ctx: Context, state: StateView | None = None) -> None:
+    """Feed `ctx.fleet` as a tick of the engine would: a Snapshot at the clock's time whose stewards' files are
+    `ctx.sources.stewards()` read now, whose scanner state is `state`, and whose sessions and hosts are the
+    catalog's; the director's stores read and holding nothing."""
+    ctx.fleet.feed(Snapshot(ctx.clock.now(), [], "ok", ([], []), state, False, run(ctx.sources.stewards()),
+                            ctx.catalog.sessions(), ctx.catalog.hosts()))
+
+
+def session_item(ctx: Context, item_id: str, kind: str, source: str, session_id: str, since: str, *,
+                 stream: str | None = None, state: str = "open", native_kind: str | None = None) -> dict:
+    """Store an item that the session `session_id` asked at `since`, at the clock's time: in the run `stream` of the
+    unread stream, or out of it in `state`; `native_kind` is a page's kind, as the scanner paged it."""
+    item = blank_item(item_id, kind, source)
+    item.update(since=since, ask="Ship the build?", stream=stream, state=state)
+    item["asker"]["session_id"] = session_id
+    item["blocking"]["value"] = stream == "blocking"
+    item["native"]["kind"] = native_kind
+    return put_item(ctx.db, item, ctx.clock.now(), ctx.tag_key)
+
+
+# C3.7's sessions, in its first example's order: four on hera, the director's and a steward's among them, one on
+# andoria-08 and one on clio. The first, the second and the fourth are also `fixtures/catalog_list.json`'s three.
+ARES, POSITRON, DIRECTOR = "0a1b2c3d-1794000000", "9b8a7c6d-1794005000", "3c4d5e6f-1794001200"
+NIX, LEDGER, PI = "5e6f7a8b-1794003600", "7f6e5d4c-1794002400", "1a2b3c4d-1794000600"
+
+# `agent-mail channels` as it prints the example's two topics, with no name given (C3.7).
+CHANNELS_TEXT = (
+    "agent-mail: 2 channel(s)\n"
+    "+fleet: Fleet-wide notices; every host reads them; 3 post(s) in 7 days; last post 20261111T170244Z; "
+    "subscribers listed: none\n"
+    "+nix-config: nix-config changes, pins and host rollouts; 12 post(s) in 7 days; last post 20261112T184803Z; "
+    "subscribers listed: ares-1, nix-1, nix-steward\n"
+    "known sessions (approximate; member records are written by peers): none\n"
+    "bound name none; host hera; watch backend poll; mailbox on NFS: no (apfs)\n")
+_EXAMPLE_PURPOSE = ("Keep nix-config's pins and host rollouts agreed across the fleet (John, in this pane, "
+                    "20261102T180000Z)")
+
+
+def _listed(session_id: str, title: str, tool: str, group: str, status: str, active: str, **more: object) -> dict:
+    """A row as agent-deck lists a session, last active at `active` on 2026-11-12, with `more` of its keys."""
+    return {"id": session_id, "title": title, "tool": tool, "group": group, "status": status,
+            "last_activity_at": f"2026-11-12T{active}Z", "viewers": [], **more}
+
+
+def example_fleet(tmp_path: Path) -> SimpleNamespace:
+    """A fixture-fleet context whose collector serves C3.7's first example (ruling 22 of phase 2B), every value of it
+    made by the readers themselves from what agent-deck, the steward, the store and agent-mail would give:
+
+    - `.ctx`, the context, its clock at 2026-11-12T22:20:05Z. Its catalog has read hera's listing (four sessions and
+      two archived), andoria-08's and clio's, clio once and then failing, and `conductor status` at 22:19:50Z; its
+      hosts' states are set as the example's. Its steward's STATUS and purpose are the example's, fed to the
+      collector at 22:20:01Z. Its store holds ARES's poll and the steward's question in the blocking run, and the
+      director's and the steward's chats out of the stream. Its mail reader has read `doctor` at 22:17:00Z and
+      `channels` at 22:19:31Z.
+    - `.deck`, the dict of the catalog's agent-deck replies, by call: `("list",)`, `("remote", "list")`,
+      `("remote", "sessions", <name>)` and `("conductor", "status")`. A test changes a reply and reads it again.
+    - `.mail`, the dict of the mail reader's agent-mail replies, by call: `channels` and `doctor`."""
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True)
+
+    def at(stamp: str) -> float:
+        """The clock stood at `stamp` of 2026-11-12, its monotonic reading where it was."""
+        ctx.clock.t = parse_ts(f"2026-11-12T{stamp}.000Z")
+        return ctx.clock.t
+
+    deck = {
+        ("list",): [
+            _listed(ARES, "ares-pipeline", "claude", "my-sessions", "waiting", "22:08:10",
+                    substate="idle-at-empty-prompt"),
+            _listed(POSITRON, "positron-eval-harness", "claude", "Positron", "running", "22:19:58",
+                    substate="running"),
+            _listed(DIRECTOR, "conductor-director", "codex", "conductor", "idle", "22:19:24",
+                    conductor_name="director"),
+            _listed(NIX, "conductor-nix-steward", "claude", "conductor", "waiting", "22:11:02",
+                    conductor_name="nix-steward"),
+            _listed("aaaaaaa1-1794000001", "ares-archive", "claude", "my-sessions", "stopped", "09:00:00",
+                    archived=True),
+            _listed("aaaaaaa2-1794000002", "nix-archive", "claude", "my-sessions", "stopped", "09:30:00",
+                    archived=True)],
+        ("remote", "list"): [{"name": "andoria-08"}, {"name": "clio"}],
+        ("remote", "sessions", "andoria-08"): {"sessions": [
+            _listed(LEDGER, "ledger-semantics", "claude", "my-sessions", "running", "22:19:01",
+                    substate="background-work", substate_detail="workflow ledger-check 3/5 · 6m12s")], "errors": []},
+        ("remote", "sessions", "clio"): {"sessions": [
+            _listed(PI, "pi-translate", "pi", "my-sessions", "waiting", "20:05:40")], "errors": []},
+        ("conductor", "status"): {"enabled": True, "conductors": [{"name": "director"}, {"name": "nix-steward"}]}}
+    catalog = Catalog(ctx.cfg, ctx.clock, run=fake_runner(deck, []))
+    run(catalog.refresh_local())
+    run(catalog.refresh_remotes())
+    # clio's listing fails from here on, so that a later round fails as its last did
+    deck[("remote", "sessions", "clio")] = {"sessions": [], "errors": [{"name": "clio", "error": "ssh: timed out"}]}
+    at("22:19:50")
+    run(catalog.refresh_conductors())
+    catalog.set_hosts({"hera": HostState(True, at("16:00:01"), at("22:20:01")),
+                       "andoria-08": HostState(True, at("16:00:03"), at("22:19:12")),
+                       "clio": HostState(False, at("20:14:00"), at("20:13:02"))})
+    ctx.catalog = catalog
+    ctx.sources = fixture_sources(ctx)
+
+    steward = ctx.cfg.conductor_dir / "nix-steward"
+    (steward / "STATUS").write_text(
+        "20261112T221100Z tick=15 open=6 active=2 waiting-john=1 last-post=20261112T220012Z doorbell=ok\n")
+    topic = (steward / "TOPIC.md").read_text(encoding="utf-8").split("\n")
+    topic[topic.index("## Purpose") + 1] = _EXAMPLE_PURPOSE
+    (steward / "TOPIC.md").write_text("\n".join(topic), encoding="utf-8")
+    at("22:20:01")
+    feed(ctx)
+
+    session_item(ctx, "qna:2b3b5c56de32", "poll", "menu", ARES, "2026-11-12T22:08:10.000Z", stream="blocking")
+    session_item(ctx, "stq:nix-steward:nix-4", "poll", "steward", NIX, "2026-11-12T22:10:40.000Z", stream="blocking")
+    session_item(ctx, f"chat:{DIRECTOR}", "chat", "conductor", DIRECTOR, "2026-11-12T21:00:00.000Z")
+    session_item(ctx, f"chat:{NIX}", "chat", "conductor", NIX, "2026-11-12T21:30:00.000Z")
+
+    mail = {"doctor": "agent-mail doctor: 0 finding(s)\npaused: no\n", "channels": CHANNELS_TEXT}
+    ctx.run_text = fake_text_runner(mail, [])
+    at("22:17:00")
+    run(ctx.fleet.mail.refresh_doctor())
+    at("22:19:31")
+    run(ctx.fleet.mail.refresh_channels())
+    at("22:20:05")
+    return SimpleNamespace(ctx=ctx, deck=deck, mail=mail)
+
+
+def record_file(steward_dir: Path, record: dict, *, age_s: float = 0, now: float = CTX_NOW) -> Path:
+    """A steward's question record (C8.11) written as its steward would leave it: `questions/<q>.json` under
+    `steward_dir`, `json.dumps(record)`, its mtime set to `now - age_s` with `os.utime`, never waited for. The path."""
+    path = steward_dir / "questions" / f"{record['q']}.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    os.utime(path, (now - age_s, now - age_s))
+    return path
+
+
+# Phase 2D's declared questions (C8.12): `tools/inbox-declare` in this checkout, which only the development fleet and
+# the tests load, by its path, the name having a hyphen and no `.py` (as tools/tests/declare_fakes.py loads it).
+INBOX_DECLARE = Path(__file__).resolve().parents[2] / "tools" / "inbox-declare"
+
+
+@functools.cache
+def _inbox_declare():
+    """The tool as a module, loaded once: loading it runs nothing."""
+    loader = SourceFileLoader("inbox_declare", str(INBOX_DECLARE))
+    module = module_from_spec(spec_from_loader("inbox_declare", loader))
+    loader.exec_module(module)
+    return module
+
+
+def declare(spool: Path, argv: list[str], *, tmux_session: str = "agentdeck_ares-pipeline_0a1b2c3d",
+            now: float = CTX_NOW) -> dict:
+    """A declaration made by the tool's own code and written into `spool` as the tool writes one (C8.12): the record
+    that `build_record(argv, tmux_session, now)` makes, with a new id, which `write_record` leaves as `<id>.json`
+    there, making the spool when it is missing. `tmux_session` is ARES's in the fixture catalog, and `now` the
+    record's `at`. The record is returned. A malformed record is written by its test as bytes, never by this."""
+    tool = _inbox_declare()
+    record = tool.build_record(argv, tmux_session, now)
+    tool.write_record(record, spool)
+    return record

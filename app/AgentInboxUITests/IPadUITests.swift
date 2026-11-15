@@ -92,6 +92,9 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1 of 11"].exists)
         sidebar("conductors").tap()
         XCTAssertTrue(app.staticTexts["director"].waitForExistence(timeout: 60))
+        // An older gateway's list is the conductors alone, which no order moves: it offers no sort menu (M15 of the
+        // dashboard's whole-branch review).
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "fleet-sort").firstMatch.exists)
         app.buttons["conductor-director"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["nix-steward"].exists)

@@ -226,7 +226,8 @@ def approve_device(db: sqlite3.Connection, device_id: str, by_device: str, now: 
 
 
 def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *,
-                  request_sig: dict | None = None, notices: Notices | None = None) -> dict:
+                  request_sig: dict | None = None, notices: Notices | None = None,
+                  ha_iphone: str | None = None) -> dict:
     """Revoke a device from `now` (C3.6, design §13.8), and return it as it then is. `by` is `terminal`, which
     revokes any device, or `device:<id>`, an active device revoking another one: itself is `self_revoke`, and one
     not active, or whose rekey waits, is refused as a request it signed would be. A pending device may be revoked.
@@ -235,7 +236,14 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
     a device's request (`audit_body`). With `notices`, the context's (`health.Notices`), the refresh notice is
     recomputed in the revocation's transaction, so that the device's failure no longer counts from it
     (`builds.recount_refreshes`; the coordinator's ruling on Task 37, in 40c); the terminal, which runs in a process
-    of its own with no context, gives none, and the gateway recomputes it at its next read of the results."""
+    of its own with no context, gives none, and the gateway recomputes it at its next read of the results.
+
+    `ha_iphone` is the device that gateway.toml names as the notifier's iPhone (C7.6), None with no configuration
+    for the notifier. When the device revoked is that one, the revoking transaction also voids every unused nonce
+    of a notification's buttons (`nonces.void_all`; C7.5, C7.7) and drops what the notifier's queue holds, each row
+    one `ha-notify` record with the result `dropped` (`sender.drop_queue`; C7.9): the notifier is off from then, and
+    nothing is sent to a phone that has been revoked. No other device's revocation touches either, and nothing of
+    them is logged."""
     revoker = None if by == "terminal" else by.removeprefix("device:")
     if revoker is not None and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(revoker)):
         raise ValueError(f"a revocation is by the terminal or by device:<id>, not {by!r}")
@@ -254,6 +262,11 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
         device = _announce(db, device_id, now)
         append_audit(db, audit_body("device-revoke", now, request_sig=request_sig, device_id=device_id, by=by,
                                     verdict="accepted"), now)
+        if device_id == ha_iphone:
+            # imported here: the notifier's modules import the health, which imports this module
+            from agent_inbox.notify import nonces, sender
+            nonces.void_all(db)
+            sender.drop_queue(db, now)
         if notices is not None:
             recount_refreshes(db, notices, now)
     return device

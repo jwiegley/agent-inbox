@@ -248,6 +248,35 @@ import AgentInboxFixtures
         #expect(row(poll { $0.since = ago(ms: 30_000) }).age == "now")
     }
 
+    /// Surprise 8 of the second run on the development gateway: `dev-permission`'s row drew `Bash command`, an empty line,
+    /// then its marks. A permission dialog's command is the dialog's body above `Do you want to proceed?`, verbatim but
+    /// for the blank lines at either end (the gateway's `permission_command`), so the blank line under the dialog's
+    /// heading is served, and a row that cuts the command to two lines drew it. The row's line leaves out every line
+    /// that is empty or of white space alone, whichever text it is from; each line kept stands as it was sent, with the
+    /// line break that ended it.
+    @Test func theLineLeavesOutEveryLineThatIsEmptyOrOfWhiteSpaceAlone() {
+        let served = "Bash command\n\n   pytest -q gateway/tests\n   Run the fixture fleet's tests"
+        let dialog = item("qna:9f3c0d1e2a4b") {
+            $0.ask = "Do you want to proceed?"
+            $0.command = Command(text: served, warning: nil, clipped: false)
+        }
+        #expect(dialog.kind == .yesno && dialog.risk.level == .risky)
+        let drawn = "Bash command\n   pytest -q gateway/tests\n   Run the fixture fleet's tests"
+        #expect(row(dialog).line == drawn)
+        #expect(row(dialog).accessibilityLabel
+            == "Yes or no, blocking, risky, ingest-worker-2, on andoria-08, 6 minutes ago. \(drawn). needs the pane")
+        // An ask's blank lines go the same way, with those at either end, whatever the white space and the line break.
+        func line(_ ask: String) -> String? { row(poll { $0.ask = ask }).line }
+        #expect(line("Keep both?\n \t\u{A0}\nOr one?") == "Keep both?\nOr one?")
+        #expect(line("Keep both?\r\n\r\n\r\nOr one?\r\n") == "Keep both?\r\nOr one?")
+        #expect(line("\n\n  Keep both?\u{2028}\u{2028}Or one?\n\n") == "  Keep both?\u{2028}Or one?")
+        // A text with no such line is drawn as it was sent, its bytes untouched.
+        #expect(line("Keep both?\n  Or one?  ") == "Keep both?\n  Or one?  ")
+        // Nothing but such lines is no line at all, and VoiceOver reads none.
+        #expect(line("") == nil && line(" \n\t\n") == nil)
+        #expect(row(poll { $0.ask = " \n" }).accessibilityLabel == "Poll, blocking, ares-pipeline, on hera, 11 minutes ago")
+    }
+
     @Test func theLineIsTheCommandOfARiskyOrProtectedItemElseTheAskVerbatim() throws {
         let permission = item("qna:9f3c0d1e2a4b")
         let command = try #require(permission.command?.text)

@@ -63,7 +63,10 @@ def test_run_json_parses_times_out_and_hides_text():
 # test there (the kill on a timeout, what the log holds, a failed call, the precedence between listings, the loop).
 import collections, hashlib, logging, os, signal, time, types
 from agent_inbox.readers import catalog as catalog_module, run as run_module
-from agent_inbox.readers.catalog import KEEP, HostState, Session, present
+from agent_inbox.readers.catalog import (BACKGROUND_KEYS, BACKGROUND_KINDS, COUNT_MOST, DETAIL_KEPT, ELAPSED,
+                                         ELAPSED_MOST, KEEP, TASK_MOST, Background, HostState, Session,
+                                         parse_background, present)
+from agent_inbox.sanitize import sanitize
 
 T0 = 1794090000.0
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
@@ -257,6 +260,80 @@ def test_run_json_logs_a_timeout_by_program_alone(caplog):
     assert "half an answer" not in record.getMessage()
 
 
+# The runner's text (the dashboard's Task 6): `run_text`, for agent-mail's two calls, which print text and no JSON.
+# A child that ends by itself is given 60 s, a loaded hera's time to start a Python (M39 of the dashboard's
+# whole-branch review); a timeout that is meant to end the wait stays short, since a slow start only meets it sooner.
+
+from agent_inbox.readers.run import TextResult, run_text
+
+
+def test_run_text_gives_the_text_whatever_the_exit():
+    code = "import sys; sys.stdout.buffer.write('caf\\u00e9\\n'.encode('utf-8'))"
+    assert run(run_text([sys.executable, "-c", code], timeout=60)) == TextResult(0, "café\n", False)
+    failed = run(run_text([sys.executable, "-c", "print('finding: paused: p'); raise SystemExit(1)"], timeout=60))
+    assert failed == TextResult(1, "finding: paused: p\n", False)
+    assert run(run_text([sys.executable, "-c", "pass"], timeout=60)) == TextResult(0, "", False)
+    kept = "import sys; sys.stdout.buffer.write(b'one\\r\\ntwo\\x0b\\n\\n'); raise SystemExit(3)"
+    assert run(run_text([sys.executable, "-c", kept], timeout=60)) == TextResult(3, "one\r\ntwo\x0b\n\n", False)  # as printed
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        failed.text = "other"
+
+
+def test_run_text_gives_no_text_for_a_program_that_never_exited_or_printed_no_utf8(tmp_path):
+    slow = run(run_text([sys.executable, "-c", "import time; print('half', flush=True); time.sleep(5)"], timeout=0.5))
+    assert slow == TextResult(None, None, True)
+    for argv in ([str(tmp_path / "no-such-program")], [str(tmp_path)]):
+        assert run(run_text(argv, timeout=60)) == TextResult(None, None, False)
+    for bad in (b"\xff", b"caf\xe9\n", b"\xed\xa0\x80", b"ok\n\xc3"):  # Latin-1, a surrogate's bytes, a cut-off character
+        code = f"import sys; sys.stdout.buffer.write({bad!r})"
+        assert run(run_text([sys.executable, "-c", code], timeout=60)) == TextResult(0, None, False)
+
+
+def test_run_text_adds_env_and_gives_the_program_an_empty_stdin(monkeypatch):
+    monkeypatch.setenv("INBOX_TEST_KEPT", "kept")
+    code = ("import os, sys; "
+            "print(os.environ.get('INBOX_TEST_KEPT'), os.environ.get('INBOX_TEST_ADDED'), repr(sys.stdin.read()))")
+    assert run(run_text([sys.executable, "-c", code], timeout=60, env={"INBOX_TEST_ADDED": "added"})).text == "kept added ''\n"
+    assert run(run_text([sys.executable, "-c", code], timeout=60)).text == "kept None ''\n"
+
+
+def test_run_text_kills_a_child_that_outlives_its_timeout(monkeypatch):
+    # The child's pid is taken where the runner starts it, not from a file the child writes once its Python is up: so
+    # the timeout that ends the wait can be short, and nothing waits on how soon a loaded hera starts a child (M39).
+    started, start = [], asyncio.create_subprocess_exec
+    async def recorded(*argv, **how):
+        process = await start(*argv, **how)
+        started.append(process.pid)
+        return process
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", recorded)
+    began = time.monotonic()
+    result = run(run_text([sys.executable, "-c", "import time; time.sleep(120)"], timeout=1))
+    assert time.monotonic() - began < 60  # the child sleeps for 120 s: the call did not wait for it to end
+    assert result == TextResult(None, None, True)
+    (pid,) = started
+    assert gone(pid)
+
+
+def test_run_text_logs_what_run_json_logs_and_none_of_the_text(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    printed = "agent-mail: 1 channel(s)\n+positron: SECRET purpose caf\u00e9; 0 post(s) in 7 days\n".encode("utf-8")
+    stand_in(tmp_path / "agent-mail", f"import sys\nsys.stdout.buffer.write({printed!r})\nraise SystemExit(1)\n")
+    result = run(run_text(["agent-mail", "channels"], timeout=60,
+                          env={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "INBOX_TEST_ADDED": "PRIVATE"}))
+    assert result == TextResult(1, printed.decode("utf-8"), False)
+    run(run_text([sys.executable, "-c", "import time; print('half an answer', flush=True); time.sleep(5)"], timeout=1))
+    run(run_text([str(tmp_path / "no-such-program"), "doctor"], timeout=60))
+    done, timeout, unstarted = (json.loads(record.getMessage()) for record in caplog.records)
+    assert set(done) == {"at", "event", "argv0", "code", "stdout"}
+    assert (done["event"], done["argv0"], done["code"]) == ("run.done", "agent-mail", 1)
+    assert done["stdout"] == {"len": len(printed), "sha256": hashlib.sha256(printed).hexdigest()}  # bytes, hashed once
+    assert set(timeout) == {"at", "event", "argv0"} and timeout["event"] == "run.timeout"
+    assert set(unstarted) == {"at", "event", "argv0", "error"}
+    assert (unstarted["event"], unstarted["error"]) == ("run.unstarted", "filenotfounderror")
+    for private in ("SECRET", "positron", "purpose", "channels", "doctor", "PRIVATE", "half an answer"):
+        assert all(private not in record.getMessage() for record in caplog.records)
+
+
 # Time
 
 @pytest.mark.parametrize("text,expected", [
@@ -271,6 +348,23 @@ def test_other_spellings_of_the_three_forms(text, expected):
     ["2026-11-07T03:12:41Z"], {"t": "2026-11-07T03:12:41Z"}])
 def test_a_time_with_no_offset_or_not_text_is_none(text):
     assert parse_time(text) is None
+
+
+# M3 of the dashboard's whole-branch review: a time that C0.3 cannot carry is no time (`clock.zoned_seconds`).
+UNCARRIED = ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00", "0001-01-01T00:00:00Z", "1969-12-31T23:59:59Z",
+             "9999-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z"]
+
+
+@pytest.mark.parametrize("text", UNCARRIED)
+def test_a_time_c0_3_cannot_carry_is_none_in_a_row_and_in_a_viewer(text):
+    assert parse_time(text) is None
+    row = {**ROWS[0], "last_activity_at": text, "viewers": [{"activity": text}, {"activity": "2026-11-06T19:14:47-08:00"}]}
+    session = parse_session(row, "hera", None)
+    assert (session.last_activity_at, session.viewer_activity) == (None, (1794021287.0,))
+
+
+def test_the_first_and_the_last_times_carried_are_kept():
+    assert (parse_time("1970-01-01T00:00:00Z"), parse_time("9998-12-31T23:59:59Z")) == (0.0, 253370764799.0)
 
 
 # Rows
@@ -292,14 +386,123 @@ def test_a_session_keeps_the_named_fields_and_times_only():
     assert first.last_activity_at == 1794021161.0 and first.viewer_activity == ()
 
 
-def test_no_field_outside_keep_is_read_and_a_viewer_gives_its_activity_only():
+BASH = {"kind": "bash", "source": "transcript", "pid": 4242, "command": "LEAK-command", "env": {"LEAK": "1"},
+        "task": "export TOKEN=sk-ant-api03-LEAKLEAKLEAKLEAKLEAK && agent-mail watch x --doorbell --parent 4242"}
+NO_WORK = (None,) * 6  # a Background's fields after its kind, when none of them is kept
+
+
+# Rewritten for ruling 13 (SEC-11): the test that asserted `background_work` is never read asserts exactly what is kept.
+def test_background_work_keeps_its_named_sub_keys_and_never_a_shells_task():
     others = ("command", "env", "environment", "extra_args", "path", "account", "profile", "model", "model_id",
-              "background_work", "created_at", "status_source", "skip_permissions", "parent_project_path")
+              "created_at", "status_source", "skip_permissions", "parent_project_path")
     viewer = {"name": "LEAK-name", "tty": "LEAK-tty", "user": "LEAK-user", "width": 137, "height": 43,
               "activity": "2026-11-06T19:14:47-08:00"}
-    row = {**ROWS[0], **{name: "LEAK-" + name for name in others}, "viewers": [viewer]}
+    work = ReadsByKeyOnly(BASH)
+    row = {**ROWS[0], **{name: "LEAK-" + name for name in others}, "viewers": [viewer], "background_work": work,
+           "archived": True, "exit_code": 137}
     session = parse_session(row, "hera", None)
-    assert "LEAK" not in repr(session) and session.viewer_activity == (1794021287.0,)
+    assert session.background == Background("bash", None, None, None, None, None, "transcript")
+    assert sorted(work.reads) == sorted(BACKGROUND_KEYS)            # each named sub-key once, and nothing else of it
+    assert (session.archived, session.exit_code, session.viewer_activity) == (True, 137, (1794021287.0,))
+    assert "LEAK" not in repr(session)
+
+
+@pytest.mark.parametrize("given,kept", [
+    (None, None), ({}, None), ("", None), ([], None),
+    ("yes", Background("unknown", None, None, None, None, None, None)),
+    (["sleep"], Background("unknown", None, None, None, None, None, None)),
+    ({"kind": "workflow", "task": "ledger-check", "step": 3, "steps": 5, "elapsed": "6m12s", "source": "pane"},
+     Background("workflow", None, "ledger-check", 3, 5, "6m12s", "pane")),
+    ({"kind": "workflow", "task": "audit  ghp_" + "A1b2C3d4" * 5 + "\nline two", "step": 0, "steps": 5},
+     Background("workflow", None, "audit ghp_⟨masked 44⟩C3d4 line two", 0, 5, None, None)),
+    ({"kind": "agent", "task": "x" * 200}, Background("agent", None, "x" * 79 + "…", None, None, None, None)),
+    ({"kind": "monitor", "count": 1, "task": "1 monitor", "source": "pane"},
+     Background("monitor", 1, None, None, None, None, "pane")),
+    ({"kind": "watcher", "task": "Wait for the build marker"}, Background("watcher", None, None, None, None, None, None)),
+    ({"kind": "teammate", "task": "1 shell"}, Background("unknown", None, None, None, None, None, None)),
+    ({"task": "tail -f x"}, Background("unknown", None, None, None, None, None, None)),
+    ({"kind": "workflow", "step": True, "steps": "5", "elapsed": "soon; rm -rf /", "source": "LEAK", "task": " "},
+     Background("workflow", None, None, None, None, None, None))])
+def test_parse_background(given, kept):
+    assert parse_background(given) == kept
+
+
+# The ruling on Task 2 (SEC-11): a task is sanitized again once its white space is joined, since a key word and its
+# value on two lines are a credential only when they stand on one. Each vector's second word group is the value.
+SPLIT_CREDENTIALS = [
+    ("deploy --password\nhunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("deploy --password\r\nhunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("deploy --password\u00a0hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),      # a no-break space
+    ("deploy --password\u2028hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),      # a line separator
+    ("deploy --password \n\t hunter2hunter2abc", "deploy --password hunt⟨masked 17⟩2abc"),
+    ("run token\n= abcdefgh12345678XYZ", "run token = abcd⟨masked 19⟩8XYZ"),
+    ("export API_KEY\n=abcdefgh12345678XYZ", "export API_KEY =abcd⟨masked 19⟩8XYZ"),
+    ("curl -H 'Authorization: Bearer\nLEAKLEAKLEAKLEAKLEAK'", "curl -H 'Authorization: Bearer LEAK⟨masked 20⟩LEAK'")]
+
+
+@pytest.mark.parametrize("task,kept", SPLIT_CREDENTIALS)
+@pytest.mark.parametrize("kind", ["workflow", "agent"])
+def test_a_credential_split_across_white_space_in_a_task_is_masked(kind, task, kept):
+    got = parse_background({"kind": kind, "task": task}).task
+    assert got == kept and sanitize(got) == got
+    assert not any(word in got for word in ("hunter2hunter2abc", "abcdefgh12345678XYZ", "LEAKLEAKLEAKLEAKLEAK"))
+
+
+def test_a_tasks_first_pass_stands_and_its_cut_counts_the_second_passes_mask():
+    token = "ghp_" + "A1b2C3d4" * 5
+    assert parse_background({"kind": "agent", "task": f"audit\u200b {token}\x07 --password\nhunter2hunter2abc"}).task == (
+        "audit ghp_⟨masked 44⟩C3d4 --password hunt⟨masked 17⟩2abc")
+    long = "x" * 60 + " --password\nhunter2hunter2abc"                # 89 characters once joined, 91 once masked
+    assert parse_background({"kind": "agent", "task": long}).task == "x" * 60 + " --password hunt⟨ma…"
+
+
+def test_the_background_names_and_the_record_are_the_ones_the_contract_names():
+    assert BACKGROUND_KEYS == ("kind", "count", "task", "step", "steps", "elapsed", "source")
+    assert BACKGROUND_KINDS == ("workflow", "agent", "bash", "monitor", "watcher") and TASK_MOST == 80
+    assert ELAPSED.pattern == r"[0-9]+[hms](?: ?[0-9]+[hms])*" and (ELAPSED_MOST, COUNT_MOST) == (16, 999_999_999)
+    assert tuple(f.name for f in dataclasses.fields(Background)) == BACKGROUND_KEYS
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        parse_background({"kind": "agent"}).kind = "bash"
+
+
+@pytest.mark.parametrize("given,kept", [
+    # a count and a step are kept whatever the kind, when an int that is no bool and not negative
+    ({"kind": "bash", "count": 3, "step": 1, "steps": 2}, Background("bash", 3, None, 1, 2, None, None)),
+    ({"kind": "bash", "count": -1, "step": 2.0, "steps": None}, Background("bash", *NO_WORK)),
+    ({"kind": "teammate", "count": 2, "elapsed": "1h 2m 3s", "source": "pane+transcript"},
+     Background("unknown", 2, None, None, None, "1h 2m 3s", "pane+transcript")),
+    ({"kind": ["workflow"], "task": "x"}, Background("unknown", *NO_WORK)),  # a kind that is no text names none
+    # a task that is no text, or of which the sanitizer leaves nothing, is none; one of exactly the cap is whole
+    ({"kind": "agent", "task": ["Collect the details"]}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "task": "\u200b \x07"}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "task": "y" * 80}, Background("agent", None, "y" * 80, None, None, None, None)),
+    ({"kind": "agent", "task": "\tfirst\r\nsecond \u2028 third  "},
+     Background("agent", None, "first second third", None, None, None, None)),
+    # an elapsed time is kept only in agent-deck's own form, the whole of it
+    ({"kind": "agent", "elapsed": "45s"}, Background("agent", None, None, None, None, "45s", None)),
+    ({"kind": "agent", "elapsed": "6m12s\n"}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "elapsed": "6m 12s LEAK"}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "elapsed": 372}, Background("agent", *NO_WORK)),
+    # and only at a length a row's line can carry (M2, M16 and M40 of the whole-branch review): 16 characters, 9 digits
+    ({"kind": "agent", "elapsed": "999h 59m 59s 59s"}, Background("agent", None, None, None, None, "999h 59m 59s 59s", None)),
+    ({"kind": "agent", "elapsed": "9999h 59m 59s 59s"}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "elapsed": "9" * 5000 + "s"}, Background("agent", *NO_WORK)),
+    ({"kind": "agent", "elapsed": "1s" * 5001}, Background("agent", *NO_WORK)),
+    ({"kind": "workflow", "count": 999_999_999, "step": 999_999_999, "steps": 999_999_999},
+     Background("workflow", 999_999_999, None, 999_999_999, 999_999_999, None, None)),
+    ({"kind": "workflow", "count": 10 ** 9, "step": 10 ** 9, "steps": 10 ** 4000}, Background("workflow", *NO_WORK)),
+    ({"kind": "agent", "source": ["pane"]}, Background("agent", *NO_WORK))])
+def test_a_background_sub_key_out_of_its_form_reads_as_no_value(given, kept):
+    assert parse_background(given) == kept
+
+
+def test_archived_and_exit_code_are_read_only_in_their_own_types():
+    got = [(s.archived, s.exit_code) for s in (parse_session({**ROWS[0], "archived": a, "exit_code": e}, "hera", None)
+                                               for a, e in ((True, 0), ("true", "1"), (None, True), (1, 2.5)))]
+    assert got == [(True, 0), (False, None), (False, None), (False, None)]
+    plain = parse_session(ROWS[0], "hera", None)  # a row that names none of the three
+    assert (plain.background, plain.archived, plain.exit_code) == (None, False, None)
+    assert parse_session({**ROWS[0], "exit_code": -1}, "hera", None).exit_code == -1  # a signal's, as Go reports it
 
 
 class ReadsByKeyOnly(dict):
@@ -340,13 +543,43 @@ def test_a_row_is_read_by_the_names_in_keep_and_a_viewer_by_its_activity_alone()
 def test_keep_and_the_session_fields_are_the_ones_the_contract_names():
     assert KEEP == ("id", "title", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
                     "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-                    "viewers", "parent_session_id")
+                    "viewers", "parent_session_id", "background_work", "archived", "exit_code")
     assert [f.name for f in dataclasses.fields(Session)] == [
         "id", "title", "host", "remote", "tool", "status", "substate", "substate_detail", "group", "conductor_name",
         "claude_session_id", "codex_session_id", "tmux_session", "transcript_path", "last_activity_at",
-        "viewer_activity", "parent_session_id"]
+        "viewer_activity", "parent_session_id", "background", "archived", "exit_code"]
     with pytest.raises(dataclasses.FrozenInstanceError):
         parse_session(ROWS[0], "hera", None).status = "stopped"
+
+
+# R2 of the dashboard's residual round: a row's doing line is made at each serve, on the event loop, by two sanitizer
+# passes over its `substate_detail`, so the catalog keeps no more of one than DETAIL_KEPT characters.
+@pytest.mark.parametrize("length", [0, 1, 3_999, 4_000, 4_001, 1_000_000])
+def test_a_substate_detail_is_kept_to_its_first_4000_characters_cut_as_agent_deck_gave_it(length):
+    detail = ("bash \x1b[1mmake\x1b[0m\n\ttoken=x " * (length // 24 + 1))[:length]   # nothing of it sanitized or joined
+    session = parse_session({**ROWS[0], "substate_detail": detail}, "hera", None)
+    assert DETAIL_KEPT == 4_000 and detail[:4_000].startswith(session.substate_detail)
+    # a detail that fits is kept whole; a longer one loses at most the word that the cut fell in
+    assert session.substate_detail == detail if length <= 4_000 else 4_000 - 24 < len(session.substate_detail) <= 4_000
+
+
+def test_a_word_that_the_cut_of_a_substate_detail_falls_in_is_dropped_whole():
+    # the sanitizer reads what is kept: a credential cut after a few characters of its value would be too short for it
+    # to know, and those characters would be served in a live line (shape.chats), so no word is kept in part
+    secret = "hunter2hunter2hunter2abc"
+    for lead in ("--password ", "token=", "export API_KEY="):
+        for kept_of_value in (0, 1, 3, 8):
+            head = "make all " * 500
+            head = head[:DETAIL_KEPT - len(lead) - kept_of_value]
+            head = head[:-1] + " " if not head.endswith(" ") else head
+            detail = head + lead + secret + " && ./run"
+            got = parse_session({**ROWS[0], "substate_detail": detail}, "hera", None).substate_detail
+            assert len(got) <= DETAIL_KEPT and detail.startswith(got)
+            assert not any(got.endswith(lead.rstrip() + secret[:n]) or got.endswith(secret[:n]) for n in range(1, len(secret)))
+    whole = "a" * 3_990 + " tail"          # the cut falls at a word's end: nothing is dropped
+    assert parse_session({**ROWS[0], "substate_detail": whole + " " + "b" * 50}, "hera", None).substate_detail == whole
+    blob = "c" * 5_000                      # no white space at all: its first 4,000 characters stand
+    assert parse_session({**ROWS[0], "substate_detail": blob}, "hera", None).substate_detail == blob[:DETAIL_KEPT]
 
 
 def test_a_field_of_the_wrong_type_reads_as_no_value():
@@ -641,6 +874,29 @@ def test_a_remote_list_that_cannot_be_read_leaves_the_hosts_as_they_were(tmp_pat
         assert (cat.hosts(), cat.sessions()) == before
 
 
+def test_a_remote_list_that_cannot_be_read_is_logged_by_its_code_alone(tmp_path, caplog):
+    # M18 of the dashboard's whole-branch review: the contracts give a failed `remote list` no place in the snapshot
+    # or in health (C3.7's Host is of a remote that was listed), so it shows in the log alone, at each round.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    replies = replies_for()
+    replies[("remote", "list")] = RunResult(1, {"error": "config LEAK"}, 5, "0" * 64, False)
+    cat, clock = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    assert cat.hosts() == {}                                             # at a start: no remote is known, and nothing says so
+    for unreadable in (TIMED_OUT, {"not": "a list"}, RunResult(0, None, 5, "0" * 64, False)):
+        replies[("remote", "list")] = unreadable
+        run(cat.refresh_remotes())
+    replies[("remote", "list")] = [{"name": "andoria-08"}]
+    run(cat.refresh_remotes())                                           # a list that was read logs nothing
+    events = [json.loads(record.getMessage()) for record in caplog.records]
+    assert [{k: v for k, v in e.items() if k != "at"} for e in events] == [
+        {"event": "catalog.remote_list_failed", "code": 1, "timed_out": False},
+        {"event": "catalog.remote_list_failed", "code": None, "timed_out": True},
+        {"event": "catalog.remote_list_failed", "code": 0, "timed_out": False},
+        {"event": "catalog.remote_list_failed", "code": 0, "timed_out": False}]
+    assert "LEAK" not in caplog.text and list(cat.hosts()) == ["andoria-08"]
+
+
 def test_only_remote_names_that_are_safe_as_an_argument_are_called(tmp_path):
     replies = replies_for()
     replies[("remote", "list")] = [
@@ -684,6 +940,59 @@ def test_conductor_status_gives_the_conductors_names_and_whether_they_are_enable
     replies[("conductor", "status")] = {"enabled": False, "conductors": [{"name": "director"}]}
     run(cat.refresh_conductors())
     assert (cat.conductors(), cat.conductors_enabled()) == (["director"], False)
+
+
+def test_by_host_lists_hera_first_then_each_remote_and_says_when_the_conductors_were_read(tmp_path):
+    replies = replies_for()
+    replies[("remote", "sessions", "clio")] = {"sessions": [], "errors": [{"name": "clio", "host": "clio", "error": "x"}]}
+    cat, clock = make_catalog(tmp_path, scripted(replies))  # as test_refresh_lists_hosts_and_marks_failures builds it
+    async def go():
+        await cat.refresh_local(); await cat.refresh_remotes(); await cat.refresh_conductors()
+    assert cat.by_host() == [] and cat.conductors_at() is None  # nothing has been read
+    run(go())
+    assert cat.conductors_at() == 1794090000.0
+    assert [(host, [s.id for s in rows]) for host, rows in cat.by_host()] == [
+        ("hera", ["0a1b2c3d-1794000000", "5e6f7a8b-1794003600"]),    # 9b8a7c6d is andoria-08's, whatever hera lists
+        ("andoria-08", ["9b8a7c6d-1794005000"]), ("clio", [])]
+    assert [(s.host, s.remote) for _, rows in cat.by_host() for s in rows] == [
+        ("hera", None), ("hera", None), ("andoria-08", "andoria-08")]
+    for failure in (FAILED, TIMED_OUT, {"daemon_running": False}):  # a read that fails leaves the earlier time
+        clock.advance(30)
+        replies[("conductor", "status")] = failure
+        run(cat.refresh_conductors())
+        assert cat.conductors_at() == T0
+    replies[("conductor", "status")] = {"enabled": False}  # agent-deck's word while no conductor is set up: a read
+    run(cat.refresh_conductors())
+    assert cat.conductors_at() == T0 + 90
+
+
+def test_by_host_keeps_each_listings_order_its_archived_sessions_and_any_other_host(tmp_path):
+    replies = replies_for()
+    late = {**ROWS[0], "id": "1a1a1a1a-1794000001", "title": "late", "archived": True}
+    early = {**ROWS[0], "id": "ffffffff-1794000002", "title": "early"}
+    replies[("list",)] = [ROWS[2], early, ROWS[1], late, ROWS[0]]  # agent-deck's order, which is not the ids'
+    replies[("remote", "list")] = [{"name": "clio"}, {"name": "andoria-08"}]
+    replies[("remote", "sessions", "clio")] = {"sessions": [{**ROWS[1], "id": "2b2b2b2b-1794000003"}, ROWS[1]],
+                                               "errors": []}
+    cat, _ = make_catalog(tmp_path, scripted(replies))
+    run(cat.refresh_remotes())
+    assert [(host, [s.id for s in rows]) for host, rows in cat.by_host()] == [  # hera not yet tried: no host of hosts()
+        ("clio", ["2b2b2b2b-1794000003"]), ("andoria-08", ["9b8a7c6d-1794005000"])]
+    run(cat.refresh_local())
+    listed = cat.by_host()
+    assert [(host, [s.id for s in rows]) for host, rows in listed] == [
+        ("hera", ["5e6f7a8b-1794003600", "ffffffff-1794000002", "1a1a1a1a-1794000001", "0a1b2c3d-1794000000"]),
+        ("clio", ["2b2b2b2b-1794000003"]),  # 9b8a7c6d, which both remotes list, is the later one's, as sessions() has it
+        ("andoria-08", ["9b8a7c6d-1794005000"])]
+    assert [s.archived for s in listed[0][1]] == [False, False, True, False]  # an archived session is in it
+    everyone = [s for _, rows in listed for s in rows]
+    assert {s.id: s for s in everyone} == cat.sessions() and len(everyone) == len(cat.sessions())
+    assert all(s.host == host for host, rows in listed for s in rows)
+    cat.set_hosts({**cat.hosts(), "andoria-t2": HostState(False, T0, None)})  # a host that is no remote of agent-deck's
+    assert [host for host, _ in cat.by_host()] == ["hera", "clio", "andoria-08", "andoria-t2"]
+    assert cat.by_host()[-1] == ("andoria-t2", [])
+    cat.by_host()[0][1].clear()  # what it hands out is a copy
+    assert len(cat.by_host()[0][1]) == 4
 
 
 def test_what_the_catalog_hands_out_is_a_copy(tmp_path):

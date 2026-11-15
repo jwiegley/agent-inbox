@@ -51,7 +51,8 @@ def test_snapshot_shape(tmp_path):
 def test_report_command(tmp_path, capsys):
     ctx = make_ctx(tmp_path)
     assert main(["--env", "prod", "--state-dir", str(ctx.cfg.state_dir), "report", "--json"]) == 0
-    assert {"resolve_times", "prose_waits", "noise", "missed_menus", "risk", "reconciliation"} <= set(json.loads(capsys.readouterr().out))
+    # amended for phase 2D: the decision-89 signal's section, `steward_lines` (C8.11)
+    assert {"resolve_times", "prose_waits", "noise", "missed_menus", "risk", "reconciliation", "steward_lines"} <= set(json.loads(capsys.readouterr().out))
 
 
 # The brief's five tests end here. The ones below cover the rest of the notices, the checks, the snapshot, the
@@ -483,7 +484,8 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
                                "hosts_failed": []}
     assert snap["hosts"] == [] and snap["sources"] == {
         "router_store": "unreadable", "discussion_store": "unreadable", "state_json": "unreadable",
-        "catalog": "unreadable", "stewards": "unreadable"}
+        "catalog": "unreadable", "stewards": "unreadable",
+        "channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}   # the dashboard's Task 9
     assert snap["writes"] == {"enabled": True, "kill_switch": False, "breaker": UNTRIPPED, "paused": []}
     assert snap["router_copy"] == ApprovedCopy().status() and snap["notifier"] == NOTIFIER_OFF
     # Task 2 of the dialog plan: make_ctx's copy carries the slice-1 copy's markers, R1 and R2 (C8.9)
@@ -510,12 +512,42 @@ def test_the_snapshot_reads_the_scanner_the_sources_and_the_hosts(tmp_path):
     assert got["scanner"] == {"last_pass_at": "2026-11-07T22:20:05.000Z", "last_pass_ok": False, "silent_s": 120,
                               "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"]}
     assert got["sources"] == {"router_store": "locked", "discussion_store": "ok", "state_json": "stale",
-                              "catalog": "ok", "stewards": "unreadable"}
+                              "catalog": "ok", "stewards": "unreadable",
+                              "channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}
     assert got["hosts"] == [
         {"host": "hera", "reachable": True, "since": ts(T0), "open_items": 0, "blocking_items": 0},
         {"host": "clio", "reachable": False, "since": ts(T0 - 60), "open_items": 2, "blocking_items": 1}]
     check(h, T0 + 135, stewards={"nix-steward": nix})
     assert h.snapshot(T0 + 135)["sources"]["stewards"] == "ok" and floats(h.snapshot(T0 + 135)) == []
+
+
+# The fleet's three sources (C10.1; the dashboard's Task 9), after `stewards` and in the vocabulary's order.
+
+from agent_inbox.readers.run import RunResult, TextResult
+from agent_inbox.vocab import FLEET_SOURCES
+from tests.helpers import CHANNELS_TEXT, fake_text_runner
+
+def test_the_fleets_three_sources_follow_their_readers(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); h = Health(ctx); replies = {"channels": CHANNELS_TEXT, "doctor": "paused: no\n"}
+    ctx.run_text = fake_text_runner(replies, [])
+    assert list(h.snapshot(T0)["sources"]) == ["router_store", "discussion_store", "state_json", "catalog", "stewards",
+                                               "channels", "mail_doctor", "session_output"]
+    run(ctx.fleet.mail.refresh_channels()); run(ctx.fleet.mail.refresh_doctor())
+    now = ctx.clock.now(); sources = lambda t: {k: h.snapshot(t)["sources"][k] for k in FLEET_SOURCES}
+    assert sources(now) == {"channels": "ok", "mail_doctor": "ok", "session_output": "ok"}
+    assert sources(now + 181) == {"channels": "stale", "mail_doctor": "ok", "session_output": "ok"}
+    replies["doctor"] = TextResult(2, "", False); run(ctx.fleet.mail.refresh_doctor())
+    assert sources(now)["mail_doctor"] == "unreadable"
+    ctx.fleet = None; assert sources(now) == {"channels": "unreadable", "mail_doctor": "unreadable", "session_output": "ok"}
+
+def test_session_output_is_unreadable_while_heras_last_three_reads_failed(tmp_path):
+    ctx = make_ctx(tmp_path, with_fixture_fleet=True); h = Health(ctx)
+    ctx.run = fake_runner({("session", "output"): RunResult(1, None, 0, "0" * 64, False)}, [])
+    hera = list(ctx.catalog.sessions().values())
+    run(ctx.fleet.said.ensure(hera, fresh_s=60.0))                              # three sessions of hera's, each read failing
+    assert len(hera) == 3 and h.snapshot(T0)["sources"]["session_output"] == "unreadable"
+    assert list(h.snapshot(T0)["sources"])[-3:] == list(FLEET_SOURCES)
+    run(ctx.fleet.said.aclose())
 
 
 def test_the_snapshot_reports_the_switches_the_executors_and_the_builds(tmp_path):
@@ -783,7 +815,9 @@ def test_the_report_prints_counts_and_times_and_never_a_title(tmp_path, capsys, 
         "      1 vocab:git push",
         "Reconciliation, by day:",
         ("  2026-11-07: Discord pages 142 · in the app 141 · missing 1 · in the app only 0 · "
-         "menus not read by the scanner 1")]
+         "menus not read by the scanner 1"),
+        # amended for phase 2D: the decision-89 signal's line, last (C8.11)
+        "Steward lines: 0 from 0 stewards · missed 0 · paged twice 0 · undecided 0"]
     assert main([*argv, "--json", "--days", "1"]) == 0
     out = capsys.readouterr().out
     assert "Secret" not in out and json.loads(out)["resolve_times"]["menu"]["count"] == 1
@@ -1177,3 +1211,57 @@ def test_a_reply_keyed_by_r1_for_an_answer_that_left_no_option_and_no_outcome_is
     for at in (T0, T0 + 5, T0 + 10):
         check(h, at, router_rows=[recorded_row(device, COPIED, None)])
     assert (unsigned(ctx), kept_pairs(ctx)) == ([], [])
+
+
+# The notifier's own health (C10.1's `notifier`; the notifier plan's Task 7).
+
+from tests.helpers import ha_ctx
+
+def test_the_snapshots_notifier_is_the_notifiers_own(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    ctx.attach_health(Health(ctx))
+    assert ctx.health()["notifier"] == {"state": "ok", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_day", json.dumps({"day": "2026-11-07", "n": 312}))
+    assert ctx.health()["notifier"]["mode"] == "summaries" and ctx.health()["notifier"]["sent_today"] == 312
+    ctx.notifier.sender.note_failed_report(ctx.clock.now() - 5)
+    ctx.notifier.sender.check_down(ctx.clock.now())
+    assert ctx.health()["notifier"] == {"state": "down", "since": ts(ctx.clock.now() - 5), "sent_today": 312,
+                                        "limit": 500, "mode": "summaries"}
+    plain = make_ctx(tmp_path / "plain")
+    plain.attach_health(Health(plain))
+    assert plain.health()["notifier"] == {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}
+
+
+# Phase 2D, Task 1: a held page's receipt (C8.10).
+
+def test_a_held_receipt_reconciles_with_its_page(tmp_path):
+    ctx = make_ctx(tmp_path); h = Health(ctx); check(h, T0)
+    key = "a" * 64
+    page = page_item(ctx, key, T0 + 10)
+    put_item(ctx.db, {**page, "native": {**page["native"], "kind": "held"}}, T0 + 10, ctx.tag_key)
+    check(h, T0 + 60, state=StateView(1, PASS, {key: receipt(key, kind="held")}, {}), state_changed=True)
+    day = h.snapshot(T0 + 60)["reconciliation"]
+    assert (day["discord_pages"], day["app_items"], day["missing"], day["app_only"]) == (1, 1, 0, 0)   # by its key, as any page's (C8.10)
+
+
+# Phase 2D, Task 8: the page that a declared question's `ask:` item took (C8.12, "One wait, one row"; C10.1).
+
+def test_a_receipt_for_the_page_an_ask_item_took_reconciles_with_it(tmp_path):
+    ctx = make_ctx(tmp_path); h = Health(ctx); check(h, T0)
+    key = "a" * 64
+    native = {**blank_item("ask:x", "poll", "declared")["native"], "dedupe_key": key, "location": "local/ares-pipeline", "kind": "question"}
+    stored(ctx, "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", source="declared", since=T0 + 10, native=native)
+    check(h, T0 + 60, state=StateView(1, PASS, {key: receipt(key, kind="question")}, {}), state_changed=True)
+    day = h.snapshot(T0 + 60)["reconciliation"]
+    assert (day["discord_pages"], day["missing"], day["app_only"]) == (1, 0, 0) and notices(ctx) == {}    # no `reconcile` notice
+
+def test_a_page_that_an_ask_item_showed_before_its_newest_is_the_items_still(tmp_path):
+    ctx = make_ctx(tmp_path); h = Health(ctx); check(h, T0)
+    old, new = "a" * 64, "b" * 64
+    native = {**blank_item("ask:x", "poll", "declared")["native"], "dedupe_key": old, "location": "local/ares-pipeline", "kind": "question"}
+    item = stored(ctx, "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", source="declared", since=T0 + 10, native=native)
+    put_item(ctx.db, {**item, "native": {**native, "dedupe_key": new}}, T0 + 20, ctx.tag_key)    # a newer page of the question took its place
+    check(h, T0 + 60, state=StateView(1, PASS, {old: receipt(old, kind="question")}, {}), state_changed=True)
+    day = h.snapshot(T0 + 60)["reconciliation"]
+    assert (day["discord_pages"], day["missing"], day["app_only"]) == (1, 0, 1) and notices(ctx) == {}    # `new` is the app's alone so far

@@ -1,5 +1,6 @@
 """The item (C1) and the chat message (C2.2) as plain dicts, and what is derived from them: the display digest (C5),
-the tag (C7.1) and the forms in which an item travels in events and reads (C2.1, C1.6).
+the tag and the other names its notifications go under (C7.1), and the forms in which an item travels in events and
+reads (C2.1, C1.6).
 
 An item is a dict so that it is JSON as it stands, with every key of its schema present and null for no value
 (C0.2). No function here changes its argument. No float appears in an item (C0.3).
@@ -98,6 +99,27 @@ def display_digest(item: dict) -> str:
 def tag_of(item_id: str, key: bytes) -> str:
     """C7.1: the item's opaque name, the first 16 hex characters of HMAC-SHA256(tag key, UTF-8(item id))."""
     return hmac.new(key, item_id.encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+
+
+def group_of(session_id: str | None, key: bytes) -> str:
+    """C7.1: the group of a session's notifications, the first 16 hex characters of HMAC-SHA256(tag key,
+    UTF-8("group:" + session id)); and the literal `health` for an item with no session, as each of the gateway's own
+    notices is."""
+    if session_id is None:
+        return "health"
+    return hmac.new(key, f"group:{session_id}".encode("utf-8"), hashlib.sha256).hexdigest()[:16]
+
+
+def summary_tag(key: bytes) -> str:
+    """C7.1: the tag of the summary, which is no item's: the first 16 hex characters of HMAC-SHA256(tag key,
+    UTF-8("summary")). No item id has that form (C0.5), so it is no item's tag."""
+    return hmac.new(key, b"summary", hashlib.sha256).hexdigest()[:16]
+
+
+def summary_group(key: bytes) -> str:
+    """C7.1: the summary's group, the first 16 hex characters of HMAC-SHA256(tag key, UTF-8("group:summary")). No
+    session id has the form `summary` (C0.5), so it is no session's group."""
+    return hmac.new(key, b"group:summary", hashlib.sha256).hexdigest()[:16]
 
 
 def withhold(item: dict) -> dict:

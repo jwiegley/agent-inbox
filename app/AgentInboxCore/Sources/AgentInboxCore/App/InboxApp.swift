@@ -121,6 +121,10 @@ public struct DeviceSummary: Equatable, Sendable {
 ///
 /// Every swipe answer and every Undo in the app goes through here, so that the time log sees each one (§5.6).
 ///
+/// The fleet (§10) is the stored pairing's too: its model is made with the client and goes with it, hears the stream's `fleet`
+/// frames, the foreground, each reconnection and the ticks, and is emptied at every purge of Positron text (C1.6, C2.4). The
+/// app waits for none of its reads.
+///
 /// Every call of the stored pairing carries its token (`PairingToken`), which closes as a revocation begins: from then on the
 /// pairing's client, flow and identity refuse each call before anything is signed, and drop every reply, so that nothing signs
 /// after the keys are discarded or writes after the wipe (ruling on Task 30's revocation, Task 30b).
@@ -155,6 +159,12 @@ public final class InboxApp {
     public var mayShowPositronText: Bool {
         inFront && !idled
     }
+    /// Whether the app is in front and has idled there (`idle()`), which only a platform that idles does, a Mac: its
+    /// Positron text and the fleet are gone until a touch or a key press, and the Fleet says so in its list
+    /// (`Lines.hiddenWhileIdle`).
+    public var idledInFront: Bool {
+        inFront && idled
+    }
     public let store: InboxStore
     public let outbox: Outbox
     public let timing: TimingLog
@@ -167,6 +177,9 @@ public final class InboxApp {
     public let build: BuildReport
     /// The client of the stored pairing; set with `flow`.
     public private(set) var client: GatewayClient?
+    /// The fleet as the dashboard holds it (§10), in memory only (C1.6); set with `client`, and emptied and let go with it, so
+    /// that a revocation leaves none.
+    public private(set) var fleet: FleetModel?
     /// The stored pairing, and the counts, health and roster that hera last sent: read at launch and after each change.
     public private(set) var pairing: Pairing?
     public private(set) var counts: Counts?
@@ -233,6 +246,9 @@ public final class InboxApp {
     @ObservationIgnored private var live: Task<Void, Never>?
     @ObservationIgnored private var ticking: Task<Void, Never>?
     @ObservationIgnored private var flushing: Task<Void, Never>?
+    /// The fleet's reads on their way (`tick()`), which may wait on hera for the snapshot, a detail or the rows' lines: no
+    /// tick starts them again until they have ended. The fleet's clock moves at every tick meanwhile.
+    @ObservationIgnored private var fleetTicking: Task<Void, Never>?
     @ObservationIgnored private var syncing: [UUID: Task<SyncOutcome, Never>] = [:]
     /// The token of the stored pairing, which every call of it carries; closed once `revoked()` begins.
     @ObservationIgnored private var token: PairingToken?
@@ -334,10 +350,12 @@ public final class InboxApp {
     /// may have stayed suspended across a change of it (§13.3; F24); the time log runs again and the app ticks; the flush tries
     /// again every scope a refusal had it pass over (`AnswerFlow.cameToFront()`; ruling on F10); it prunes the store, forgets
     /// which listener answered last, so that a read relearns the order and `isHome` can turn true (§13.1, §14.3), and syncs.
-    /// The sync's first read is that read, and a write made meanwhile waits for it (`GatewayClient.call`). Then the app follows
-    /// hera live, sends the outbox's due entries once hera has answered, moves expired chat messages back to their chats, and
-    /// asks for a refresh when `RefreshPolicy` says so (§9.5, §12.6, §14.3). It stops wherever the app left the front
-    /// meanwhile. First, with or without a pairing, it discards the keys a revocation could not (`discardKeysLeftOver()`).
+    /// The sync's first read is that read, and a write made meanwhile waits for it (`GatewayClient.call`). Then the fleet
+    /// hears that the app came to the front, which reads the snapshot while a fleet view is shown (C2.4), in a task of its
+    /// own that nothing here waits for; the app follows hera live, sends the outbox's due entries once hera has answered,
+    /// moves expired chat messages back to their chats, and asks for a refresh when `RefreshPolicy` says so (§9.5, §12.6,
+    /// §14.3). It stops wherever the app left the front meanwhile. First, with or without a pairing, it discards the keys a
+    /// revocation could not (`discardKeysLeftOver()`).
     public func foreground() async {
         visits += 1
         let visit = visits
@@ -356,6 +374,7 @@ public final class InboxApp {
         guard visit == visits else { return }
         let outcome = await sync()
         guard visit == visits else { return }
+        Task { [weak fleet] in await fleet?.cameToFront() }
         startLive()
         if outcome?.caughtUp == true { await flushOutbox() }
         guard visit == visits else { return }
@@ -364,10 +383,10 @@ public final class InboxApp {
     }
 
     /// The app left the front: the ticks and the time log stop, the Positron text in memory goes (C1.6), the titles in the
-    /// flow's lines with it, and the screens' with `positronPurges`, the live loop, the syncs and the flush on their way stop,
-    /// as before the device locks (§13.7), and then hera hears that John left (CC-16). A network change after it still syncs
-    /// and flushes (`networkChanged()`): on an iPhone and an iPad in the moments before iOS suspends the app; a Mac's driver
-    /// sends none while the app is out of the front (`FrontDriver.networkChanged()`).
+    /// flow's lines and the fleet with it, and the screens' with `positronPurges`, the live loop, the syncs and the flush on
+    /// their way stop, as before the device locks (§13.7), and then hera hears that John left (CC-16). A network change after
+    /// it still syncs and flushes (`networkChanged()`): on an iPhone and an iPad in the moments before iOS suspends the app;
+    /// a Mac's driver sends none while the app is out of the front (`FrontDriver.networkChanged()`).
     public func background() async {
         visits += 1
         let visit = visits
@@ -683,9 +702,8 @@ public final class InboxApp {
     public var freshness: String {
         let at = now()
         let daysLeft = build.profileExpiresAt.map { BuildExpiry.daysLeft(expires: $0.date, now: at) }
-        let refusal: String? = connection.isLive ? nil : lastRefusalLine
         var segments = FreshnessLine.kindedSegments(
-            connection: connection, refusal: refusal, alarms: alarms.count, health: health, counts: counts,
+            connection: connection, refusal: refusalLine, alarms: alarms.count, health: health, counts: counts,
             buildDaysLeft: daysLeft, now: at, timeZone: timeZone)
         if daysLeft == 0, let expiry = segments.firstIndex(where: { $0.kind == .buildExpires }) {
             segments[expiry].text = Lines.buildExpired
@@ -693,6 +711,13 @@ public final class InboxApp {
         var texts = segments.map(\.text)
         if let unreadableLine { texts.append(unreadableLine) }
         return FreshnessLine.text(texts)
+    }
+
+    /// hera's refusal while it is the last request's: the line of the last sync hera refused, as it stands (C11.0), while
+    /// the connection is not live, and `nil` once hera is heard again. The freshness line begins with it, and so does the
+    /// Fleet's header (§10.1).
+    public var refusalLine: String? {
+        connection.isLive ? nil : lastRefusalLine
     }
 
     /// This device's key storage and key fingerprints, `nil` when its keys cannot be read.
@@ -745,8 +770,8 @@ public final class InboxApp {
 
     // MARK: Pairing and revocation
 
-    /// Builds the client, the sync engine and the flow of `pairing`, with its token, and applies what the engine reports from
-    /// now on.
+    /// Builds the client, the sync engine, the flow and the fleet model of `pairing`, with its token, and applies what the
+    /// engine reports from now on.
     private func connect(_ pairing: Pairing) {
         let token = PairingToken()
         let client = GatewayClient(
@@ -777,6 +802,10 @@ public final class InboxApp {
         self.client = client
         self.engine = engine
         self.flow = flow
+        fleet = FleetModel(
+            client: client, now: now,
+            offlineLine: { [weak self] in self?.offlineLine ?? Lines.offline(lastSynced: nil) },
+            mayRead: { [weak self] in self?.mayShowPositronText ?? false })
         self.reports = reports
         revocationNote = note
         applying = Task { [weak self] in
@@ -916,8 +945,9 @@ public final class InboxApp {
     /// The connection of the pairing in force goes, at once: its token closes and its flow with it, so that nothing of it
     /// signs, sends or keeps anything from now on and every reply on its way is dropped; its client, engine, flow and
     /// pairing, its chats' models, its swipes and its engine's lines go, and what its engine reported is applied no more,
-    /// what it reported before and has yet to be taken included (`apply(_:from:)`). What is on its way stops at
-    /// `stopTalking()`; the store and the keys stay.
+    /// what it reported before and has yet to be taken included (`apply(_:from:)`). Its fleet model is emptied and let go,
+    /// so that a view that still holds it shows nothing of the fleet and a read on its way keeps nothing (C1.6). What is on
+    /// its way stops at `stopTalking()`; the store and the keys stay.
     private func dropConnection() {
         token?.close()
         flow?.close()
@@ -925,6 +955,9 @@ public final class InboxApp {
         engine = nil
         client = nil
         flow = nil
+        fleet?.forget()
+        fleet = nil
+        fleetTicking = nil
         pairing = nil
         chats = [:]
         chatScreens = [:]
@@ -992,7 +1025,8 @@ public final class InboxApp {
     /// kept told that hera was heard, so that its offline line goes (ruling on the chat's lines, Task 25b), each of them that
     /// the change names, by its item or one of its messages, given its stored messages again, every one after a resync
     /// (ruling on Task 30's chat models, Task 30b; review 1 of Task 30b), and the outbox flushed while it holds due entries
-    /// (§9.5).
+    /// (§9.5). The stream's `fleet` frame, when the change carries one, goes to the fleet model, in a task of its own: the
+    /// read of the snapshot it may start holds up no later change (C2.4).
     ///
     /// A change of an engine whose connection has gone is not applied, before or after it waits: a stream that has finished
     /// still gives what was reported into it before, so the changes behind one that takes long, as a revocation does, come
@@ -1006,6 +1040,9 @@ public final class InboxApp {
         if change.resynced { try? store.prune(now: WireTime(date: now())) }
         await readEngine()
         guard engine === reporter else { return }
+        if let frame = change.fleet {
+            Task { [weak fleet] in await fleet?.frame(frame) }
+        }
         refresh(holds: change.holds, serverTime: change.serverTime)
         let named = change.items.union(change.messages)
         for (chatId, chat) in chats {
@@ -1019,7 +1056,8 @@ public final class InboxApp {
 
     /// Reads the engine's connection, its last refusal and its unreadable count after each sync, change and tick, since a
     /// sync the live loop makes reports no outcome (ruling on Task 15). A connection that comes back live flushes the outbox
-    /// while it holds due entries (§9.5).
+    /// while it holds due entries (§9.5), and the fleet hears of the reconnection, which reads the snapshot while a fleet view
+    /// is shown (C2.4), in a task of its own that no caller waits for.
     private func readEngine() async {
         guard let engine else { return }
         let heard = await engine.connection
@@ -1031,13 +1069,17 @@ public final class InboxApp {
         if lastRefusalLine != refusal { lastRefusalLine = refusal }
         if unreadableLine != unreadable { unreadableLine = unreadable }
         if cameBack, hasDueEntries { startFlush() }
+        if cameBack {
+            Task { [weak fleet] in await fleet?.reconnected() }
+        }
     }
 
     /// Brings the screens into step with the store: the counts, the health, the roster and the alarms; the flow, with the
     /// stored snapshot of every item it marks as sending, changed or not, in the stream or out of it, so that an Undo that
     /// waits for a sync learns its fate (rulings on Task 23's lost Undo, Task 25b), of every item it keeps a sheet draft
     /// for, so that a draft whose Reply hera took though its call was lost goes (C3.3), and of every item it watches
-    /// (`AnswerFlow.itemsToWatch`), so that a lost Chat about this hera took is learned (S6), with `serverTime`, the `server_time`
+    /// (`AnswerFlow.itemsToWatch`), so that a lost Chat about this hera took is learned (S6) and a steward's applied
+    /// receipt shows once its turn has come (RR1), with `serverTime`, the `server_time`
     /// of the sync page the change applied when that page reached hera's head, `nil` for any other (`SyncChange.serverTime`;
     /// ruling on Task 25b's I-2, Task 30b), and `holds`, with the same `serverTime`, by which a write other than an answer
     /// whose Undo waits learns that hera holds nothing of it (ruling on F23); then the models of the chats closed whose holds
@@ -1206,6 +1248,10 @@ public final class InboxApp {
     /// One tick: the strip's time and the filter's idle time (§5.5, §6.5), the engine's state, the outbox's answers that have
     /// aged into `Not sent ({n}) · Review`, its messages that have aged past going by themselves (§9.5), and, where the
     /// platform idles, the idle purge once `idlePurgeAfter` has passed in front with no click or key press (§13.13, C1.6).
+    /// Last the fleet's tick in its two parts. Its clock moves at every tick (`FleetModel.clockMoved()`), whatever read is
+    /// on its way, so that the fleet's ages go on and its values grey at their 90 s while hera does not answer (C3.7).
+    /// Its reads, of the snapshot, the shown details and the rows on screen when they are due (C2.4, C3.7), go in a task
+    /// of their own, so that a slow hera holds up no tick; none starts while the task before has not ended.
     private func tick() async {
         let at = now()
         flow?.tick(now: at)
@@ -1217,13 +1263,21 @@ public final class InboxApp {
            at.timeIntervalSince(lastActivityAt) >= after {
             await idle()
         }
+        fleet?.clockMoved()
+        if fleetTicking == nil, let fleet {
+            fleetTicking = Task { [weak self, weak fleet] in
+                await fleet?.readDue(now: at)
+                // A connection that went meanwhile let the task go itself, and a later one's task is not this one's to end.
+                if let self, let fleet, self.fleet === fleet { self.fleetTicking = nil }
+            }
+        }
     }
 
     /// The app has stayed in front with no click or key press in it for `Platform.idlePurgeAfter`, as a Mac's window does when
-    /// John has gone from it: the Positron text goes as at the background, the titles in the flow's lines with it, and the
-    /// screens' with `positronPurges`, and `mayShowPositronText` turns false until a touch, a key press or the next coming to
-    /// the front (§13.13, C1.6). Nothing else stops: the ticks, the live stream and the presence reports go on, and hera hears
-    /// nothing of it.
+    /// John has gone from it: the Positron text goes as at the background, the titles in the flow's lines and the fleet with
+    /// it, and the screens' with `positronPurges`, and `mayShowPositronText` turns false until a touch, a key press or the
+    /// next coming to the front (§13.13, C1.6). Nothing else stops: the ticks, the live stream and the presence reports go on,
+    /// and hera hears nothing of it.
     public func idle() async {
         idled = true
         await forgetPositronText()
@@ -1258,10 +1312,13 @@ public final class InboxApp {
         }
     }
 
-    /// Drops the Positron text the app holds (C1.6, §13.13): the titles in the flow's lines (`withholdPositronTitles()`), the
-    /// flow's Positron sheet drafts and the text its writes carry (`forgetPositronDrafts()`), the strip when it names a
-    /// Positron item, the cache, and every open chat's.
+    /// Drops the Positron text the app holds (C1.6, §13.13): the fleet, every session's alike, first and before anything
+    /// here waits, so that it is empty as soon as the purge begins and a read of it on its way keeps nothing
+    /// (`FleetModel.forget()`); the titles in the flow's lines (`withholdPositronTitles()`), the flow's Positron sheet drafts
+    /// and the text its writes carry (`forgetPositronDrafts()`), the strip when it names a Positron item, the cache, and
+    /// every open chat's.
     private func forgetPositronText() async {
+        fleet?.forget()
         flow?.withholdPositronTitles()
         flow?.forgetPositronDrafts()
         if let flow, let target = flow.strip?.target, await isPositron(target), flow.strip?.target == target {

@@ -1,11 +1,15 @@
-import asyncio, dataclasses, fcntl, hashlib, io, json, logging, os, re, runpy, stat, subprocess, sys, time, types
+import asyncio, dataclasses, fcntl, hashlib, io, json, logging, os, re, runpy, stat, subprocess, sys, time, tomllib
+import traceback, types
 from contextlib import closing
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 import pytest
 from agent_inbox import cli, ids
-from agent_inbox.config import load_config, ensure_state_dir, load_tag_key
+from agent_inbox.config import (HA_KEYS, HaConfig, load_config, ensure_state_dir, load_tag_key, load_webhook,
+                                parse_webhook)
+from agent_inbox.config import DEV_AGENT_DECK, DEV_AGENT_MAIL, HA_OPTIONS, KEYS, load_config, ensure_state_dir, load_tag_key
 from agent_inbox.clock import Clock, FakeClock, ts, parse_ts, is_timestamp, local_hhmm, local_hhmmss, utc_hhmm
+from agent_inbox.clock import CARRIED_FROM, CARRIED_BEFORE, carried, zoned_seconds
 from agent_inbox.logrule import setup_logging, log_event, safe_value
 from agent_inbox.cli import main
 from agent_inbox.store import open_store
@@ -78,6 +82,30 @@ def test_timestamps_and_local_lines():
     assert local_hhmm(1794090005.0, "America/Los_Angeles") == "14:20"
     assert utc_hhmm(1794090005.0) == "22:20"
 
+# M3 of the dashboard's whole-branch review: a reader keeps only a time that C0.3 can carry.
+
+def test_a_time_is_carried_from_1970_to_the_end_of_9998_and_every_such_time_can_be_written():
+    import datetime as dt
+    assert CARRIED_FROM == 0.0 and CARRIED_BEFORE == dt.datetime(9999, 1, 1, tzinfo=dt.UTC).timestamp() == 253370764800.0
+    for t in (0, 0.0, 0.0004, 1794090005.123, CARRIED_BEFORE - 1, CARRIED_BEFORE - 0.0006, CARRIED_BEFORE - 0.0001):
+        assert carried(t) == t and is_timestamp(ts(t)) and len(utc_hhmm(t)) == 5
+        assert all(len(local_hhmm(t, zone)) == 5 for zone in ("America/Los_Angeles", "Pacific/Kiritimati", "Etc/GMT+12"))
+    assert ts(CARRIED_BEFORE - 0.0006) == "9998-12-31T23:59:59.999Z" and ts(0.0004) == "1970-01-01T00:00:00.000Z"
+    for t in (-0.001, -1, -62135596800.0, CARRIED_BEFORE, 1.79e12, 253402300800.0, 10 ** 400, -10 ** 400,
+              float("inf"), float("-inf"), float("nan"), None, True, "1794090005", [0.0]):
+        assert carried(t) is None
+
+@pytest.mark.parametrize("text,seconds", [
+    ("2026-11-07T03:12:41Z", 1794021161.0), ("2026-11-06T19:15:08.61824-08:00", 1794021308.61824),
+    ("2026-11-06T19:15:08-08:00", 1794021308.0), ("1970-01-01T00:00:00Z", 0.0), ("1970-01-01T14:00:00+14:00", 0.0),
+    ("9998-12-31T23:59:59Z", 253370764799.0), ("9998-12-31T11:59:59-12:00", 253370764799.0),
+    ("2026-11-06T19:15:08", None), ("yesterday", None), ("", None), (None, None), (1794021308, None),
+    ("1969-12-31T23:59:59Z", None), ("0001-01-01T00:00:00Z", None), ("0001-01-01T00:00:00+14:00", None),
+    ("9999-01-01T00:00:00Z", None), ("9999-12-31T23:59:59Z", None), ("9999-12-31T23:59:59-12:00", None)])
+def test_an_iso_time_is_read_only_with_its_offset_and_only_where_it_is_carried(text, seconds):
+    assert zoned_seconds(text) == seconds
+    assert seconds is None or is_timestamp(ts(seconds))
+
 def test_log_event_keeps_ids_and_hashes_everything_else(tmp_path):
     setup_logging(tmp_path / "gateway.log")
     log_event("answer.accepted", item="qna:2b3b5c56de32", device="7c1e2b9a40d3",
@@ -113,6 +141,7 @@ def test_optional_keys_and_their_defaults(tmp_path):
     defaults = load_config("prod", state_dir=tmp_path)
     assert (defaults.app_repo, defaults.agent_deck, defaults.tmux_tmpdir, defaults.remote_delivery_proven) == (
         Path("/Users/johnw/src/sys/agent-inbox"), "agent-deck", None, False)
+    assert defaults.agent_mail == "agent-mail"
     write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera-test"\nport = 8443\ntz = "UTC"\n'
                          'positron_hosts = ["andoria-08", "andoria-t2"]\nconductor_dir = "~/conductor"\n'
                          'app_repo = "/srv/agent-inbox"\nagent_deck = "/opt/bin/agent-deck"\nremote_delivery_proven = true\n')
@@ -123,8 +152,21 @@ def test_optional_keys_and_their_defaults(tmp_path):
     assert (cfg.app_repo, cfg.agent_deck, cfg.remote_delivery_proven) == (
         Path("/srv/agent-inbox"), "/opt/bin/agent-deck", True)
 
+# The dashboard's Task 6 (C3.7): `agent_mail` is the agent-mail command, gateway.toml's in production and the fixture
+# fleet's stand-in in development whatever the file says, as `agent_deck` is agent-deck's.
+def test_agent_mail_is_the_files_in_production_and_always_the_stand_in_in_development(tmp_path):
+    write_toml(tmp_path)
+    assert load_config("prod", state_dir=tmp_path).agent_mail == "agent-mail"
+    assert load_config("dev", state_dir=tmp_path).agent_mail == str(DEV_AGENT_MAIL)
+    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nagent_mail = "/opt/bin/agent-mail"\n')
+    assert load_config("prod", state_dir=tmp_path).agent_mail == "/opt/bin/agent-mail"
+    dev = load_config("dev", state_dir=tmp_path)
+    assert (dev.agent_mail, dev.agent_deck) == (str(DEV_AGENT_MAIL), str(DEV_AGENT_DECK))
+    assert DEV_AGENT_MAIL == GATEWAY / "devbin" / "agent-mail" and DEV_AGENT_MAIL.parent == DEV_AGENT_DECK.parent
+
 @pytest.mark.parametrize("line", ['positron_hosts = "andoria-08"', 'positron_hosts = [1]', 'remote_delivery_proven = "false"',
-                                  'port = "7443"', 'port = true', 'port = 70000', 'name = 7', 'tz = false'])
+                                  'port = "7443"', 'port = true', 'port = 70000', 'name = 7', 'tz = false',
+                                  'agent_mail = 7', 'agent_mail = ["agent-mail"]'])
 def test_config_refuses_values_of_the_wrong_type(tmp_path, line):
     write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\n' + line + "\n")
     with pytest.raises(ValueError):
@@ -212,6 +254,7 @@ IDENTIFIERS = {
                  "ask:0f8e5a52-3c1d-1b8e-9a77-5d2c8e1f6b10", "pipe:Host:1", "pipe:host-clio:0", "qna:2b3b5c56de32\n"]),
     "SESSION_ID": (["48d63b54-1793914207", "a-1"], ["48d63b54", "48D63B54-1793914207", "-1"]),
     "STEWARD": (["nix-steward", "a-steward"], ["steward", "-steward", "Nix-steward", "nix-steward-"]),
+    "CHANNEL": (["nix-config", "fleet", "a", "a.b-c", "a" * 64], ["-a", "a--b", "a-", "Fleet", "a" * 65, "+fleet", ""]),
     "QID": (["nix-4", "ares-1"], ["nix-0", "nix", "nix-1234567", "Nix-4"]),
     "UUID4": (["0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"], ["0F8E5A52-3C1D-4B8E-9A77-5D2C8E1F6B10",
               "0f8e5a52-3c1d-1b8e-9a77-5d2c8e1f6b10", "0f8e5a52-3c1d-4b8e-7a77-5d2c8e1f6b10"]),
@@ -225,8 +268,8 @@ IDENTIFIERS = {
     "OPTION_KEY": (["1", "9", "12", "A", "Z"], ["0", "100", "a", "AB", "01"]),
 }
 
-def test_ids_has_the_twelve_c05_lines_in_order():
-    assert len(IDENTIFIERS) == 12
+def test_ids_has_the_thirteen_c05_lines_in_order():
+    assert len(IDENTIFIERS) == 13
     assert [getattr(ids, name) for name in IDENTIFIERS] == list(ids.PATTERNS)
 
 @pytest.mark.parametrize("name", IDENTIFIERS)
@@ -248,6 +291,12 @@ def test_safe_value_passes_ids_codes_and_counts(value):
     "IQ1fYFGJ1gIYLRsnaQhxhg"], ids=repr)  # the last is nonce-shaped: C7.5, nonces never appear in a log
 def test_safe_value_refuses_everything_else(value):
     assert not safe_value(value)
+
+# The dashboard's Task 6: C0.5's thirteenth identifier, the channel, is not loggable for its shape, which any lowercase
+# word of up to 64 characters has, so that a code's 40 characters stay the bound on a word in the log (SEC-11).
+@pytest.mark.parametrize("value", ["z" * 41, "a" * 64, "1.5", "9lives", "2026.11", "x" * 41 + ".y-z"], ids=repr)
+def test_a_value_of_a_channels_shape_alone_is_not_logged_as_it_stands(value):
+    assert ids.CHANNEL.fullmatch(value) and not safe_value(value)
 
 def test_log_event_hashes_bytes_and_text_it_cannot_encode(tmp_path):
     setup_logging(tmp_path / "gateway.log")
@@ -378,8 +427,12 @@ def test_config_takes_every_key_it_lists(tmp_path):
     write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera"\nport = 7443\ntz = "UTC"\n'
                          'positron_hosts = []\nfactor = "localauth"\nfactor_helper_sha256 = "' + "a" * 64 + '"\n'
                          'conductor_dir = "~/c"\napp_repo = "/srv/app"\nagent_deck = "agent-deck"\n'
-                         'remote_delivery_proven = false\n')
+                         'agent_mail = "agent-mail"\nremote_delivery_proven = false\n')
     assert load_config("prod", state_dir=tmp_path).factor_helper_sha256 == "a" * 64
+    keys = set(tomllib.loads((tmp_path / "gateway.toml").read_text()))
+    # every key the configuration lists, `agent_mail` among them, and no other, but the notifier's: those are whole or
+    # absent together and have their own tests below (C7.6)
+    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS)
 
 def test_the_command_line_refuses_a_gateway_toml_with_a_key_not_listed_on_one_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "COMMANDS", {})
@@ -499,7 +552,7 @@ def test_a_store_made_by_one_environment_is_refused_by_the_other(tmp_path, monke
     assert main(["--env", made, "--state-dir", str(tmp_path), "audit", "verify"]) == 0
     capsys.readouterr()
     monkeypatch.setattr(cli, "factor_for", lambda cfg, on_mismatch=None: pytest.fail("the factor was asked for"))
-    for command in (["audit", "verify"], ["pair", "--name", "iPhone"], ["revoke", "ffffffffffff"],
+    for command in (["audit", "verify"], ["pair", "--name", "iPhone"], ["revoke", "ffffffffffff"], ["devices"],
                     ["approve-router"]):
         assert main(["--env", opened, "--state-dir", str(tmp_path), *command]) == 2, command
         assert capsys.readouterr() == ("", f"agent-inbox: the store {tmp_path / 'inbox.sqlite3'} is the {made} "
@@ -548,7 +601,8 @@ def test_an_environment_refuses_the_other_ones_default_state_directory_before_an
     theirs = default_state_dir(tmp_path, other)
     refused = (f"agent-inbox: {theirs} is the {other} gateway's state directory, not the {env} gateway's: give --env "
                f"{other}, or the {env} gateway's own --state-dir\n")
-    for command in (["audit", "verify"], ["serve"], ["disable"], ["enable"], ["pair", "--name", "iPhone"]):
+    for command in (["audit", "verify"], ["serve"], ["disable"], ["enable"], ["pair", "--name", "iPhone"],
+                    ["devices"]):
         assert main(["--env", env, "--state-dir", str(theirs), *command]) == 2, command
         assert capsys.readouterr() == ("", refused)
     assert not (tmp_path / ".local").exists()  # nothing made
@@ -606,3 +660,292 @@ def test_disable_sets_the_switch_and_enable_leaves_it_on_over_a_store_of_the_oth
     assert "its record could not be written to" in capsys.readouterr().err
     with closing(open_store(tmp_path / "inbox.sqlite3", made)) as db:
         assert db.execute("SELECT count(*) FROM audit").fetchone()[0] == 0
+
+
+# The notifier's configuration (C7.6): seven keys of gateway.toml, the first five whole or absent, and the webhook's
+# address, which is no key: the login keychain's in production, through a runner that every test here injects, and
+# the file `ha-webhook-url` in development. The secret's hash is the plan's fixed value; every address is made up.
+BASE = 'lan = "127.0.0.1"\nwg = "10.6.0.1"\n'
+FIVE = ('ha_host = "192.168.1.20"\n'
+        'ha_secret_sha256 = "fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5"\n'
+        'ha_user_id = "0123456789abcdef0123456789abcdef"\nha_watch_id = ""\nha_iphone = "7c1e2b9a40d3"\n')
+OUT_OF_FORM = "the webhook's address is not of the form http(s)://host[:port]/api/webhook/<id>"
+
+
+def cfg_of(tmp_path, text, env="prod"):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "gateway.toml").write_text(text)
+    return load_config(env, state_dir=tmp_path)
+
+
+def keychain_says(text, returncode=0):
+    """A stand-in for `security`, which prints `text`: no test runs the real one."""
+    return lambda argv, **kw: subprocess.CompletedProcess(argv, returncode, text, "")
+
+
+def test_no_ha_key_leaves_the_notifier_off(tmp_path):
+    assert cfg_of(tmp_path, BASE).ha is None
+
+
+def test_the_five_keys_make_the_notifiers_configuration(tmp_path):
+    ha = cfg_of(tmp_path, BASE + FIVE).ha
+    assert ha == HaConfig(host="192.168.1.20",
+                          secret_sha256="fc696bf8d3c0708a7d7081b21abb54f93a37bf798e3d67c4e83ac2936653e7f5",
+                          user_id="0123456789abcdef0123456789abcdef", watch_id="", iphone="7c1e2b9a40d3",
+                          webhook_pin=None, webhook_http=False)
+    pinned = cfg_of(tmp_path, BASE + FIVE + f'ha_webhook_pin = "{"ab" * 32}"\n').ha
+    assert (pinned.webhook_pin, pinned.webhook_http) == ("ab" * 32, False)
+    plain_http = cfg_of(tmp_path, BASE + FIVE.replace('ha_watch_id = ""', 'ha_watch_id = "Watch of John \\u231a"')
+                        + "ha_webhook_http = true\n").ha
+    assert (plain_http.watch_id, plain_http.webhook_pin, plain_http.webhook_http) == (
+        "Watch of John \u231a", None, True)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        ha.host = "192.168.1.21"
+
+
+@pytest.mark.parametrize("missing", HA_KEYS)
+def test_some_of_the_five_and_not_all_is_refused_by_the_missing_keys_name(tmp_path, missing):
+    text = BASE + "".join(line + "\n" for line in FIVE.splitlines() if not line.startswith(missing + " "))
+    with pytest.raises(ValueError, match=rf"gateway\.toml: {missing} is required"):
+        cfg_of(tmp_path, text)
+
+
+def test_the_first_missing_key_in_the_fives_order_is_the_one_named(tmp_path):
+    assert HA_KEYS == ("ha_host", "ha_secret_sha256", "ha_user_id", "ha_watch_id", "ha_iphone")
+    with pytest.raises(ValueError) as refused:
+        cfg_of(tmp_path, BASE + 'ha_iphone = "7c1e2b9a40d3"\nha_host = "192.168.1.20"\n')
+    assert str(refused.value) == "gateway.toml: ha_secret_sha256 is required with the other ha_ keys"
+
+
+@pytest.mark.parametrize("option", ['ha_webhook_http = true\n', f'ha_webhook_pin = "{"ab" * 32}"\n'])
+def test_an_option_without_the_five_is_refused(tmp_path, option):
+    with pytest.raises(ValueError, match=r"gateway\.toml: ha_host is required"):
+        cfg_of(tmp_path, BASE + option)
+
+
+@pytest.mark.parametrize("key, value", [
+    ("ha_host", '"homeassistant.local"'), ("ha_host", '"0.0.0.0"'), ("ha_secret_sha256", '"FC69"'),
+    ("ha_secret_sha256", f'"{"G" * 64}"'), ("ha_user_id", '""'), ("ha_user_id", '"a b"'), ("ha_user_id", f'"{"a" * 65}"'),
+    ("ha_watch_id", f'"{"w" * 65}"'), ("ha_watch_id", '"a\\tb"'), ("ha_watch_id", "7"), ("ha_iphone", '"7C1E2B9A40D3"'),
+    ("ha_iphone", '"ha"'), ("ha_webhook_pin", '"abcd"'), ("ha_webhook_http", '"true"'), ("ha_webhook_http", "1"),
+    ("ha_host", "7"), ("ha_secret_sha256", "7"), ("ha_secret_sha256", f'"{"a" * 64}\\n"'), ("ha_user_id", "7"),
+    ("ha_user_id", '"abc\\n"'), ("ha_watch_id", '"a\\u0085b"'), ("ha_iphone", "7"), ("ha_iphone", '"7c1e2b9a40d3\\n"'),
+    ("ha_webhook_pin", "7"), ("ha_webhook_pin", f'"{"AB" * 32}"')])
+def test_a_value_out_of_form_is_refused_by_its_keys_name(tmp_path, key, value):
+    lines = [line for line in FIVE.splitlines() if not line.startswith(key + " ")] + [f"{key} = {value}"]
+    for env in ("prod", "dev"):
+        with pytest.raises(ValueError, match=rf"gateway\.toml: {key} "):
+            cfg_of(tmp_path, BASE + "\n".join(lines) + "\n", env)
+
+
+# The last three are `ha_host`'s (the whole-branch review's triage, ruled must-fix): at setup John pastes five values
+# side by side, and the secret or the webhook's address pasted as the host must not be said on stderr, nor in the log
+# that launchd keeps of every restart. Each value here is made up.
+@pytest.mark.parametrize("key, value", [("ha_secret_sha256", "f" * 63 + "G"), ("ha_user_id", "not a user id"),
+                                        ("ha_webhook_pin", "e" * 63 + "G"),
+                                        ("ha_host", "Zm9yLXRoZS10ZXN0LW9ubHktbm8tc2VjcmV0"),
+                                        ("ha_host", "https://192.168.1.20:8123/api/webhook/" + "k" * 32),
+                                        ("ha_host", "224.0.0.251")],
+                         ids=["the secret's hash", "the user id", "the pin", "a secret as the host",
+                              "the webhook's address as the host", "a multicast host"])
+def test_a_refusal_never_says_the_value_of_a_hash_or_of_the_user_id(tmp_path, key, value):
+    lines = [line for line in FIVE.splitlines() if not line.startswith(key + " ")] + [f'{key} = "{value}"']
+    with pytest.raises(ValueError) as refused:
+        cfg_of(tmp_path, BASE + "\n".join(lines) + "\n")
+    said = str(refused.value)
+    assert said.startswith(f"gateway.toml: {key} must be ") and value not in said and value[:8] not in said
+    assert value[:8] not in "".join(traceback.format_exception(refused.value))        # nor in a traceback's chain
+
+
+def test_the_gateways_own_addresses_are_still_said_in_their_refusals(tmp_path):
+    # `lan` and `wg` are hera's own addresses and no secret's neighbours: their refusals say what was written.
+    with pytest.raises(ValueError, match=r"gateway\.toml: lan must be an IPv4 address, not 'hera\.local'"):
+        cfg_of(tmp_path, 'lan = "hera.local"\nwg = "10.6.0.1"\n')
+    with pytest.raises(ValueError, match=r"gateway\.toml: wg must be a unicast address, not '0\.0\.0\.0'"):
+        cfg_of(tmp_path, 'lan = "127.0.0.1"\nwg = "0.0.0.0"\n')
+
+
+def test_the_webhooks_form():
+    hook = parse_webhook("https://192.168.1.20:8123/api/webhook/" + "A-b_9" * 8 + "\n")
+    assert (hook.scheme, hook.host, hook.port, hook.path) == ("https", "192.168.1.20", 8123, "/api/webhook/" + "A-b_9" * 8)
+    assert parse_webhook("http://10.0.0.5/api/webhook/" + "x" * 16).port == 80
+    assert "x" * 16 not in repr(parse_webhook("http://10.0.0.5/api/webhook/" + "x" * 16))
+    for bad in ("", "ftp://h/api/webhook/" + "x" * 16, "https://u:p@h/api/webhook/" + "x" * 16,
+                "https://h/api/webhook/" + "x" * 15, "https://h/api/webhook/" + "x" * 129,
+                "https://h/api/webhook/" + "x" * 16 + "?a=1", "https://h/api/webhook/" + "x" * 16 + "#f",
+                "https://h/api/webhook/" + "x" * 16 + "/", "https://h/hook/" + "x" * 16,
+                "https://h:0/api/webhook/" + "x" * 16, "https://h/api/webhook/" + "x" * 16 + "\nhttps://evil/"):
+        with pytest.raises(ValueError) as refused:
+            parse_webhook(bad)
+        assert "x" * 15 not in str(refused.value) and "evil" not in str(refused.value)
+
+
+def test_the_webhooks_form_at_its_edges():
+    tail = "/api/webhook/" + "x" * 16
+    hook = parse_webhook("https://ha.example-home.net" + tail)
+    assert (hook.scheme, hook.host, hook.port, hook.path) == ("https", "ha.example-home.net", 443, tail)
+    assert repr(hook) == "Webhook(scheme='https', host='ha.example-home.net', port=443)" and "x" * 16 not in str(hook)
+    assert parse_webhook("http://h:1" + tail).port == 1 and parse_webhook("http://h:65535" + tail).port == 65535
+    assert len(parse_webhook("https://h/api/webhook/" + "x" * 128).path) == len("/api/webhook/") + 128
+    # the host (F1 of the notifier's whole-branch review): labels of 1 to 63 characters, 253 in all
+    longest = ".".join(["h" * 63] * 3 + ["h" * 61])
+    assert len(longest) == 253 and parse_webhook("https://" + longest + tail).host == longest
+    for host in ("h" * 63, "h-h.example", "h-.x", "7.example", "1a.2b", "0.0.0.0", "255.255.255.255", "10.0.0.5"):
+        assert parse_webhook("https://" + host + tail).host == host
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        hook.port = 80
+    # what is stripped: spaces and tabs around the line, and one final line break; anything else is judged as it stands
+    assert parse_webhook("  https://h" + tail + " \t\r\n") == parse_webhook("https://h" + tail)
+    for bad in ("https://h" + tail + "\n\n", "\nhttps://h" + tail, "https://h" + tail + "\n ",
+                "https://h" + tail + "\x0b", "https://h" + tail + "\r\r\n", "https: //h" + tail,
+                "https://h" + tail[:-4] + " " + tail[-4:], "HTTPS://h" + tail, "https:/h" + tail,
+                "//h" + tail, "h" + tail, "https://" + tail, "https://h:" + tail, "https://h:65536" + tail,
+                "https://h:080" + tail, "https://h:+80" + tail, "https://h:8a" + tail, "https://[::1]" + tail,
+                "https://h/x/.." + tail, "https://h/" + tail, "https://h/API/webhook/" + "x" * 16,
+                "https://h/api/webhook/" + "x" * 15 + "%78", "https://h/api/webhook/" + "x" * 15 + "\u00e9",
+                "https://h\u00e9" + tail, "https://-h" + tail, "https://h_h" + tail, "https://" + "h" * 254 + tail,
+                "https://" + longest + "h" + tail,                           # 254 characters in labels that would do
+                # what the call cannot encode: an empty label, or one of 64 characters
+                "https://h..h" + tail, "https://ha..home.lan" + tail, "https://192.168..1.20" + tail,
+                "https://.h" + tail, "https://" + "a" * 64 + ".lan" + tail, "https://h." + "a" * 64 + tail,
+                # a final dot
+                "https://h." + tail, "https://ha.home.lan." + tail, "https://1.2.3.4." + tail,
+                # a last label of digits makes the host an IPv4 address, which is then one in range and in full
+                "https://999.999.999.999" + tail, "https://256.1.1.1" + tail, "https://1.2.3.256" + tail,
+                "https://10.1" + tail, "https://010.0.0.1" + tail, "https://1.2.3" + tail,
+                "https://1.2.3.4.5" + tail, "https://7" + tail, "https://ha.7" + tail,
+                "http://999.999.999.999" + tail, "http://h..h" + tail):
+        with pytest.raises(ValueError) as refused:
+            parse_webhook(bad)
+        assert str(refused.value) == OUT_OF_FORM and refused.value.__cause__ is None
+        assert "999" not in "".join(traceback.format_exception(refused.value))   # an address's own error is not chained
+
+
+def test_production_reads_the_webhook_from_the_keychain_and_development_from_its_file(tmp_path):
+    calls = []
+    def security(argv, **kwargs):
+        calls.append((argv, kwargs.get("timeout")))
+        return subprocess.CompletedProcess(argv, 0, "https://192.168.1.20:8123/api/webhook/" + "k" * 32 + "\n", "")
+    cfg = cfg_of(tmp_path, BASE + FIVE)
+    assert load_webhook(cfg, run=security).host == "192.168.1.20"
+    assert calls == [(["/usr/bin/security", "find-generic-password", "-s", "agent-inbox-ha-webhook", "-w"], 30)]
+    assert load_webhook(cfg_of(tmp_path, BASE), run=None) is None            # no configuration: nothing is read
+    dev = cfg_of(tmp_path / "dev", BASE + FIVE.replace("192.168.1.20", "127.0.0.1") + "ha_webhook_http = true\n", "dev")
+    (dev.state_dir / "ha-webhook-url").write_text("http://127.0.0.1:7445/api/webhook/" + "d" * 32 + "\n")
+    assert load_webhook(dev, run=None).port == 7445                          # development never runs `security`
+
+
+def test_production_never_reads_the_development_file(tmp_path):
+    cfg = cfg_of(tmp_path, BASE + FIVE)
+    (tmp_path / "ha-webhook-url").write_text("https://192.168.1.20:8123/api/webhook/" + "d" * 32 + "\n")
+    assert load_webhook(cfg, run=keychain_says("https://192.168.1.20:8123/api/webhook/" + "k" * 32 + "\n")).path == (
+        "/api/webhook/" + "k" * 32)
+    with pytest.raises(RuntimeError, match="the keychain would not give up the webhook's address"):
+        load_webhook(cfg, run=keychain_says("", returncode=44))
+
+
+@pytest.mark.parametrize("address, extra, env", [
+    ("http://192.168.1.20:8123", "", "prod"),                                 # http without the key
+    ("http://192.168.1.20:8123", f'ha_webhook_http = true\nha_webhook_pin = "{"ab" * 32}"\n', "prod"),   # http with a pin
+    ("http://8.8.8.8", "ha_webhook_http = true\n", "prod"),                   # http to a public address
+    ("http://ha.local:8123", "ha_webhook_http = true\n", "prod"),             # http to a name
+    ("http://127.0.0.1:7445", "ha_webhook_http = true\n", "prod"),            # loopback is development's alone
+    ("http://172.32.0.1", "ha_webhook_http = true\n", "prod"),                # outside 172.16/12
+    ("https://192.168.1.20:8123", "ha_webhook_http = true\n", "prod")])       # https with the http key
+def test_a_transport_that_c7_6_refuses_stops_the_start(tmp_path, address, extra, env):
+    cfg = cfg_of(tmp_path, BASE + FIVE + extra, env)
+    run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, address + "/api/webhook/" + "s" * 32, "")
+    with pytest.raises(RuntimeError) as stopped:
+        load_webhook(cfg, run=run)
+    assert "s" * 16 not in str(stopped.value)
+
+
+@pytest.mark.parametrize("address, extra, env, named", [
+    ("http://192.168.1.20:8123", "", "prod", "ha_webhook_http"),
+    ("http://192.168.1.20:8123", f'ha_webhook_http = true\nha_webhook_pin = "{"ab" * 32}"\n', "prod", "ha_webhook_pin"),
+    ("http://8.8.8.8", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://169.254.1.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),      # link-local is no private LAN
+    ("http://172.15.255.255", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://192.169.0.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://11.0.0.1", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://ha.lan", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),           # no IPv4 literal: a name
+    ("http://10.1.lan", "ha_webhook_http = true\n", "prod", "ha_webhook_http"),
+    ("http://8.8.8.8", "ha_webhook_http = true\n", "dev", "ha_webhook_http"),           # development's public is public
+    ("http://192.168.1.20:8123", "", "dev", "ha_webhook_http"),
+    ("https://192.168.1.20:8123", "ha_webhook_http = true\n", "dev", "ha_webhook_http")])
+def test_a_refused_transport_names_its_key_and_never_the_address(tmp_path, address, extra, env, named):
+    cfg = cfg_of(tmp_path, BASE + FIVE + extra, env)
+    (tmp_path / "ha-webhook-url").write_text(address + "/api/webhook/" + "s" * 32 + "\n")
+    with pytest.raises(RuntimeError) as stopped:
+        load_webhook(cfg, run=keychain_says(address + "/api/webhook/" + "s" * 32 + "\n"))
+    said = str(stopped.value)
+    assert named in said and "s" * 16 not in said and address.partition("://")[2].partition(":")[0] not in said
+    assert stopped.value.__cause__ is None
+
+
+@pytest.mark.parametrize("address", ["http://10.1.2.3", "http://172.16.0.9:8123", "http://172.31.255.1", "http://192.168.0.2"])
+def test_plain_http_goes_to_a_private_lan_address_when_the_key_says_so(tmp_path, address):
+    cfg = cfg_of(tmp_path, BASE + FIVE + "ha_webhook_http = true\n")
+    run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, address + "/api/webhook/" + "s" * 32, "")
+    assert load_webhook(cfg, run=run).scheme == "http"
+
+
+@pytest.mark.parametrize("address, extra", [
+    ("https://192.168.1.20:8123", ""), ("https://ha.example-home.net", ""), ("https://8.8.8.8", ""),
+    ("https://192.168.1.20:8123", f'ha_webhook_pin = "{"ab" * 32}"\n'), ("https://127.0.0.1:8123", "")])
+def test_https_goes_to_any_host_with_a_pin_or_without(tmp_path, address, extra):
+    cfg = cfg_of(tmp_path, BASE + FIVE + extra)
+    assert load_webhook(cfg, run=keychain_says(address + "/api/webhook/" + "s" * 32 + "\n")).scheme == "https"
+
+
+def test_an_address_that_cannot_be_read_stops_the_start(tmp_path):
+    cfg = cfg_of(tmp_path, BASE + FIVE)
+    with pytest.raises(RuntimeError, match="the keychain would not give up the webhook's address"):
+        load_webhook(cfg, run=lambda argv, **kw: subprocess.CompletedProcess(argv, 44, "", "no such item"))
+    dev = cfg_of(tmp_path / "dev", BASE + FIVE, "dev")
+    with pytest.raises(RuntimeError, match="ha-webhook-url"):
+        load_webhook(dev, run=None)
+
+
+def test_a_keychain_that_never_answers_stops_the_start(tmp_path):
+    def hung(argv, **kw):
+        raise subprocess.TimeoutExpired(argv, kw["timeout"])
+    with pytest.raises(RuntimeError, match="the keychain did not give up the webhook's address in time") as stopped:
+        load_webhook(cfg_of(tmp_path, BASE + FIVE), run=hung)
+    assert stopped.value.__cause__ is None
+
+
+@pytest.mark.parametrize("text", ["", "\n", "https://192.168.1.20:8123/api/webhook/" + "s" * 15 + "\n",
+                                  "https://192.168.1.20:8123/api/webhook/" + "s" * 32 + "\nhttps://192.168.1.21/\n",
+                                  "https://192.168.1.20:8123/api/webhook/" + "s" * 32 + "?id=" + "s" * 32 + "\n"],
+                         ids=["empty", "a line break alone", "a short id", "two lines", "a query"])
+def test_an_address_out_of_form_stops_the_start_and_is_never_said(tmp_path, text):
+    for env in ("prod", "dev"):
+        cfg = cfg_of(tmp_path / env, BASE + FIVE, env)
+        (cfg.state_dir / "ha-webhook-url").write_text(text)
+        with pytest.raises(RuntimeError) as stopped:
+            load_webhook(cfg, run=keychain_says(text))
+        assert str(stopped.value) == OUT_OF_FORM and stopped.value.__cause__ is None
+
+
+def test_a_keychain_item_that_is_no_text_is_out_of_form(tmp_path):
+    def security(argv, **kw):  # decodes what the item holds as subprocess.run does, by the caller's own arguments
+        assert kw["capture_output"] and kw["text"]
+        printed = b"https://192.168.1.20/api/webhook/" + b"s" * 31 + b"\xff\n"
+        return subprocess.CompletedProcess(argv, 0, printed.decode("utf-8", errors=kw.get("errors", "strict")), "")
+    with pytest.raises(RuntimeError) as stopped:
+        load_webhook(cfg_of(tmp_path, BASE + FIVE), run=security)
+    assert str(stopped.value) == OUT_OF_FORM
+
+
+def test_a_development_file_that_is_no_text_is_out_of_form(tmp_path):
+    dev = cfg_of(tmp_path, BASE + FIVE, "dev")
+    (tmp_path / "ha-webhook-url").write_bytes(b"https://192.168.1.20/api/webhook/" + b"s" * 31 + b"\xff\n")
+    with pytest.raises(RuntimeError) as stopped:
+        load_webhook(dev, run=None)
+    assert str(stopped.value) == OUT_OF_FORM
+    (tmp_path / "ha-webhook-url").unlink()
+    (tmp_path / "ha-webhook-url").mkdir()
+    with pytest.raises(RuntimeError, match="ha-webhook-url cannot be read") as stopped:
+        load_webhook(dev, run=None)
+    assert stopped.value.__cause__ is None

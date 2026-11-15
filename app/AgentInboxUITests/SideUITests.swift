@@ -68,8 +68,17 @@ final class SideUITests: XCTestCase {
         XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.buttons["freshness"].label, "Live · synced 0 s ago · clio unreachable 1h")
     }
+    /// CC-66: a notifier that is `ok` and limited to summaries, which `notifier-limited` serves, says so in the freshness
+    /// line, after the hosts, with the day's count against its limit (C10.2).
+    func testALimitedNotifierShowsInTheFreshnessLine() {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "notifier-limited", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
+        app.launch()
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        XCTAssertEqual(app.buttons["freshness"].label, "Live · synced 0 s ago · clio unreachable 1h · Notifications limited to summaries: 312 of 500 today")
+    }
     func testConductorsAndSettings() {
-        app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
+        app.openFleet()
         app.buttons["conductor-director"].tap()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         if app.showsColumns {
@@ -161,7 +170,7 @@ final class SideUITests: XCTestCase {
 
     /// A steward's Digest is a held write with no item: the strip says so, with its Undo (C3.4, §6.6). The director has none.
     func testAStewardsDigestIsHeldWithItsUndo() {
-        app.buttons["more-menu"].tap(); app.buttons["Conductors"].tap()
+        app.openFleet()
         XCTAssertTrue(app.staticTexts["nix-steward"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.buttons.matching(identifier: "Digest").count, 1)
         app.buttons["Digest"].tap()

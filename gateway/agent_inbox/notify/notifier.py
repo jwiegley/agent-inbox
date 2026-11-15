@@ -1,0 +1,456 @@
+"""The notifier (design §9, §12.2 item 3; C7.6 to C7.9, C10.1): the one object that holds the policy and the sender
+together, and its loop.
+
+A step is everything the notifier does at one moment, in one order: it sees whether it is on (C7.7); where it has
+just turned on, what was already waiting is settled (C7.8); the hosts it has seen unreachable are brought up to
+date; the items newly in the stream are noted, and those whose time has come fall due, each queued for a
+notification of its own or joined to the summary; the summary is queued where one was owed and its hour has ended,
+and its clear where none of its items is left; a steward's re-page is queued, and the fresh notification of an item
+that changed under its own; an item back in the stream is one whose next close will be dealt with; the card of an
+item that closed is withdrawn, by a line and then a clear; the outcome of an answer or a reply from a card that did
+not end well is queued as its line (`policy`); the queue is pumped (`sender`); and the episodes of its notices are
+brought up to date. While it is off a step forgets that it was on, does that upkeep, and nothing else: nothing is
+noted, composed, queued or posted, and no nonce is issued.
+
+The episodes are `ha-down`'s, the sender's (C7.9), and two of the notifier's own (C7.4). `ha-refused`'s: the intake
+tells it of each call refused for the secret, the host or the user (`refused`), and the upkeep ends the episode once
+a day has passed without one. And `ha-limit`'s: a report that names the relay's rate limit opens it (`limited`), one
+episode a UTC day, and the upkeep ends it at midnight UTC. While the notifier is off the upkeep also ends Home
+Assistant's outage, so that unaccepted posts hold `ha-down` open no longer (C7.7): nothing is down while nothing is
+sent.
+
+The sender's `compose` is the notifier's: a row of the queue becomes a body, and its buttons take their nonces, at
+each attempt and never before (C7.5, C7.9), each new body voiding the nonces of the one before it under its tag.
+What the summary counts, the host it names and its level are judged then too, since each depends on the moment, and
+so is the text of a replacement's line: the queue holds the line's code and the keys and ids it takes, never words.
+And the sender's `on_outage` is the policy's: when an outage of Home Assistant's opens, the blocking items whose
+first notification is still queued join the summary (C7.9).
+"""
+import asyncio
+import contextlib
+import json
+import sqlite3
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
+
+from agent_inbox.clock import ts
+from agent_inbox.config import Webhook
+from agent_inbox.health import NOTIFIER_OFF, Notices
+from agent_inbox.logrule import log_event
+from agent_inbox.model import summary_tag
+from agent_inbox.notify import nonces, policy, webhook
+from agent_inbox.notify.compose import (compose_clear, compose_item, compose_replacement, line_or_not_sent,
+                                        replacement_text)
+from agent_inbox.notify.sender import (DOWN_KEY, LIMIT, OUTAGE_KEY, RETRY_S, RETRY_THEN_S, Composed, Sender,
+                                       _utc_day)
+from agent_inbox.pairing import roster
+from agent_inbox.receipts import HA_DEVICE
+from agent_inbox.store import meta_get, meta_set, txn
+from agent_inbox.vocab import HA_REFUSED_WORDS, REPLACEMENTS
+from agent_inbox.vocab import line as vocab_line
+
+if TYPE_CHECKING:  # the context names the notifier, so its module is imported only for the annotations
+    from agent_inbox.context import Context
+
+# The codes of a replacement's line beyond `vocab.REPLACEMENTS`' own (C11.5): the three whose text is no template's
+# but is read where it stands at each attempt, a receipt's, a delivery's and a winner's line.
+_READ_AT_THE_ATTEMPT = frozenset({"receipt", "delivery", "resolved"})
+_REFUSED = "ha-refused"  # C11.8: the check whose episode is a run of calls refused for the secret, the host or the user
+# meta: the open `ha-refused` episode (C7.4), `{"at": <its latest refusal>, "word": <the furthest check that one of
+# its refusals failed, a word of `vocab.HA_REFUSED_WORDS`>}`; absent while none is open.
+REFUSED_KEY = "ha_refused"
+REFUSED_ENDS_S = 86400.0  # C7.4: the episode ends once this long has passed without such a refusal
+_LIMIT = "ha-limit"  # C11.8: the check whose episode is a UTC day in which a report named the relay's rate limit
+# meta: the `ha-limit` episode of a UTC day (C7.4), `{"day": "<the UTC date>", "n": <the day's count when its first
+# such report came>}`, kept from that report until the day has ended; absent otherwise.
+LIMITED_KEY = "ha_limited"
+
+
+class Notifier:
+    """The notifier of one context. `hook` is the webhook's address, read once at the start (C7.6); `sender` the
+    queue and its poster, whose `post` is `post`, or for want of one the webhook call to `hook`, and whose
+    `on_outage` has the blocking items whose first notification is still queued join the summary
+    (`policy.join_queued`)."""
+
+    STEP_S = 1.0  # a step this often, and at each word on the bus
+    # After a step that failed, the wait before the next, by the failures in a row, the last of them going on: C7.9's
+    # waits. No word on the bus cuts one short, so that a step that fails each time is not run, and logged, at every
+    # word.
+    FAILED_S = (*RETRY_S, RETRY_THEN_S)
+
+    def __init__(self, ctx: Context, hook: Webhook,
+                 post: Callable[[bytes], Awaitable[None]] | None = None) -> None:
+        self.ctx = ctx
+        self.hook = hook
+        self.sender = Sender(ctx, self._compose, post or (lambda body: webhook.post(hook, ctx.cfg.ha, body)),
+                             on_outage=lambda now: policy.join_queued(ctx, self.sender, now))
+        # The seq up to which a step of this notifier has judged the items (`policy.newest`): its next reads only
+        # those changed since. A new notifier has judged none, so a start's first step reads them all.
+        self.judged = 0
+
+    def on(self) -> bool:
+        """Whether the notifier works (C7.6, C7.7): the configuration is there, and the device it names as the
+        iPhone is `active` with the platform `ios`, or in development `ios` or `simulator`. A device that is
+        pending, revoked, of another platform or unknown to the roster leaves it off."""
+        ha = self.ctx.cfg.ha
+        if ha is None:
+            return False
+        iphone = next((device for device in roster(self.ctx.db) if device["device_id"] == ha.iphone), None)
+        platforms = ("ios", "simulator") if self.ctx.cfg.env == "dev" else ("ios",)  # C4.6: the Simulator's iPhone
+        return iphone is not None and iphone["state"] == "active" and iphone["platform"] in platforms
+
+    async def step(self, now: float | None = None) -> None:
+        """One step at `now`, the clock's time unless given (see the module's docstring). The upkeep of the notices'
+        episodes runs in every step, on or off, and last: `ha-down`'s, so that a failed-notify report opens it and
+        its 600 s end it while the iPhone is not active too, and `ha-refused`'s and `ha-limit`'s, whose day runs
+        out likewise (C7.4). A step that is off first ends Home Assistant's outage (`_forget_outage`), so that the
+        upkeep clears an `ha-down` that only unaccepted posts held open (C7.7).
+
+        The upkeep runs though the step before it failed (F6 of the whole-branch review), so that no error of the
+        policy's or the pump's keeps an outage from being said or an episode from ending; the step's own error is
+        then the one raised, whatever the upkeep came to after it."""
+        now = self.ctx.clock.now() if now is None else now
+        db = self.ctx.db
+        if not self.on():
+            policy.turn_off(db)
+            self._forget_outage()
+            self._upkeep(now)
+            return
+        try:
+            newest = policy.newest(db)
+            policy.turn_on(self.ctx, now)
+            policy.note_hosts_down(self.ctx, now)
+            policy.note_arrivals(db, now, after=self.judged)
+            policy.fall_due(self.ctx, self.sender, now)
+            policy.queue_owed_summary(self.ctx, self.sender, now)
+            policy.clear_summary(self.ctx, self.sender, now)
+            policy.repage(self.ctx, self.sender, now, after=self.judged)
+            policy.refresh_changed(self.ctx, self.sender, now)
+            policy.note_returns(db)
+            policy.withdraw(self.ctx, now)
+            policy.say_outcomes(self.ctx, now)
+            self.judged = newest  # read before any of it, so that what a step itself writes is judged at the next
+            await self.sender.pump(now)
+        except Exception:
+            with contextlib.suppress(Exception):  # the step's error is the one that is raised, and logged
+                self._upkeep(now)
+            raise
+        self._upkeep(now)
+
+    async def run(self, stop: asyncio.Event) -> None:
+        """A step every STEP_S, and at each word on the bus, until `stop` is set, which ends the wait at once. A step
+        that fails is logged by its error's class, in one line, and the next one runs after the next of FAILED_S, by
+        the failures in a row, whatever is said on the bus meanwhile; the first step that does not fail brings the
+        loop back to its second and the bus's words."""
+        stopped = asyncio.ensure_future(stop.wait())
+        failures = 0
+        try:
+            while not stop.is_set():
+                try:
+                    await self.step()
+                    failures = 0
+                except Exception as error:
+                    log_event("notifier.step_failed", error=type(error).__name__.lower())
+                    failures += 1
+                if failures:
+                    wait = self._failed_wait(self.FAILED_S[min(failures, len(self.FAILED_S)) - 1])
+                else:
+                    wait = self.ctx.bus.wait(self.STEP_S)
+                word = asyncio.ensure_future(wait)
+                try:
+                    await asyncio.wait({word, stopped}, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    word.cancel()
+        finally:
+            stopped.cancel()
+
+    async def _failed_wait(self, seconds: float) -> None:
+        """The loop's wait after a step that failed: `seconds`, which nothing but the stop ends. It is a method of
+        its own so that a test can stand in for the time."""
+        await asyncio.sleep(seconds)
+
+    def send_line(self, tag: str, code: str, now: float, **args: object) -> None:
+        """Queue one line of C11.5 under `tag`, wanted at `now`, in the caller's transaction: the tag's unused nonces
+        are voided, since a replacement goes out under it (C7.5), and a `replacement` row is queued whose `line` is
+        `{"code": code, "args": args}`, which removes a card still queued for the tag (`Sender.enqueue`). The text is
+        made when the row is posted (`_line_text`), so `args` are keys, ids and times and never an item's words.
+
+        `code` is a row of `vocab.REPLACEMENTS`, `withdrawn` taking nothing and the others what their line names,
+        or one of three whose text is read where it stands at the attempt: `receipt`, with `answer_id`, the
+        `receipt.text` of the answer that `answers` keeps under the pseudo device and that id; `delivery`, with
+        `answer_id`, the `delivery.line` of the message of that id in the tag's chat; and `resolved`, with `winner`,
+        C3.1's winner or None, the line of an answer that lost to it (`Holds.resolved_line`). Any other code is a
+        ValueError, and a line of the vocabulary that `args` cannot fill a KeyError, each before anything is
+        written: a row that could never be composed would hold the queue behind it for good."""
+        if code not in REPLACEMENTS and code not in _READ_AT_THE_ATTEMPT:
+            raise ValueError(f"no line of a replacement: {code!r}")
+        if code in REPLACEMENTS and code != "withdrawn":
+            vocab_line(REPLACEMENTS[code], self.ctx.cfg.tz, **args)
+        db = self.ctx.db
+        with txn(db):
+            nonces.void_tag(db, tag)
+            self.sender.enqueue(tag, "replacement", now, line={"code": code, "args": args})
+
+    def line_then_card(self, tag: str, code: str, now: float, **args: object) -> bool:
+        """Queue a refusal's line under `tag` (`send_line`, which this is in everything else) and, where that line
+        takes the place of a card whose buttons worked or drops one still on its way, the item's own notification
+        behind it, in one transaction; whether the card was queued (C7.3's H6 paragraph: "The fresh notification of
+        C7.8 then takes the place of either line"; F5 with F9 of the whole-branch review, and R2 of its round R).
+
+        It is for the intake's refusal of a tap that did not come from the card that stands: the tap of an old
+        card's button, delivered after the changed item's fresh card or a re-page took its place, is refused, and
+        its line, as any replacement, voids the tag's nonces and replaces what stands. Without the card again the
+        phone would end on `Not sent` with every button void, for an item that still waits. The card is queued
+        where one stood that worked (`policy.card_works`, judged before the line voids anything): `passive`, taking
+        no place and opening no window, counted, in every mode, as a changed item's fresh notification is; its body
+        and its new nonces are made when it is posted, after the line.
+
+        And it is queued where a card of the item is still on its way (`policy.card_on_its_way`), which the line
+        would drop from the queue (`Sender.enqueue`): the card behind an earlier such line, a second late tap of
+        the tag having come before the step that posts it, when no card works any more, the first line having
+        voided the nonces; or a re-page's. That card goes behind this line at the level it was queued with.
+
+        A line over neither, a card whose buttons were void already with none queued, a card with Later and Open
+        alone, or an item out of the stream, is the line alone."""
+        db = self.ctx.db
+        with txn(db):
+            coming = policy.card_on_its_way(db, tag)
+            card = coming is not None or policy.card_works(db, tag)
+            self.send_line(tag, code, now, **args)
+            if card:
+                self.sender.enqueue(tag, "item", now, level="passive" if coming is None else coming["level"])
+        return card
+
+    def refused(self, word: str, now: float) -> None:
+        """A call from Home Assistant was refused at `now` for `word`, its secret, its host or its user (`secret`,
+        `host`, `user`: C7.4's `ha-refused`, raised by `ha_secret`, `ha_source` and `ha_user` and by no other
+        refusal). The episode's notice is opened, `pipe:ha-refused:<n>`, or the open one kept, and its ask names the
+        furthest check that a refusal of the episode failed: the word moves only forward in
+        `vocab.HA_REFUSED_WORDS`, since a call refused at a later check passed the ones before it. The time of the
+        latest refusal is kept with the word (`meta.ha_refused`), from which the episode's day runs
+        (`_end_refused`). It is called whether the notifier is on or not, a refusal coming while the iPhone is
+        revoked too. Any other word is a ValueError, and nothing is written."""
+        place = HA_REFUSED_WORDS.index(word)
+        db = self.ctx.db
+        with txn(db):
+            kept = meta_get(db, REFUSED_KEY)
+            if kept is not None:
+                word = HA_REFUSED_WORDS[max(place, HA_REFUSED_WORDS.index(json.loads(kept)["word"]))]
+            meta_set(db, REFUSED_KEY, json.dumps({"at": now, "word": word}))
+            Notices(self.ctx).open(_REFUSED, now, what=word)
+
+    def limited(self, now: float) -> None:
+        """A report that names the relay's rate limit came at `now` (C7.4's `ha-limit`). The first of a UTC day
+        opens the day's episode, `pipe:ha-limit:<n>`, its ask's `{n}` the bodies accepted that day until then
+        (`Sender.sent_today`), and the day and that number are kept (`meta.ha_limited`); an episode still open from
+        a day before, where no step has run since its midnight, is ended first (`_end_limit`). A later one that day
+        changes nothing: the number stays the one John first read, and a notice he has read is not raised again. It
+        changes nothing in what is sent either, since the mode follows the gateway's own count (C7.8). It is called
+        whether the notifier is on or not, a report being taken while the iPhone is revoked too."""
+        db, day = self.ctx.db, _utc_day(now)
+        with txn(db):
+            self._end_limit(now)
+            if meta_get(db, LIMITED_KEY) is not None:
+                return
+            n = self.sender.sent_today(now)
+            meta_set(db, LIMITED_KEY, json.dumps({"day": day, "n": n}))
+            Notices(self.ctx).open(_LIMIT, now, n=n)
+
+    def at_start(self, now: float) -> None:
+        """What a start does with the queue it finds: the sender's (`Sender.at_start`, C7.9), and only where the
+        notifier is on as the last run left it, on with the same iPhone (`policy.on_with`). While it is off nothing
+        is taken up. And where the last run ended with it off, or on with another iPhone, its first step is a turning
+        on, which drops what the queue holds (`policy.turn_on`; C7.8): no `ha-unsent` is raised and no outage opened
+        for rows that will never be posted (F4 of the whole-branch review)."""
+        if self.on() and policy.on_with(self.ctx.db, self.ctx.cfg.ha.iphone):
+            self.sender.at_start(now)
+
+    def health(self, now: float) -> dict:
+        """C10.1's `notifier` at `now`: off, whatever the upkeep holds open, while the notifier is not on; else
+        `down`, with the time of what opened the episode, while `ha-down` is open (C7.9), and `ok` otherwise, with
+        the day's count, the relay's limit and the mode the count gives (C7.8)."""
+        if not self.on():
+            return dict(NOTIFIER_OFF)
+        since = self.sender.down_since(now)
+        return {"state": "ok" if since is None else "down", "since": None if since is None else ts(since),
+                "sent_today": self.sender.sent_today(now), "limit": LIMIT, "mode": self.sender.mode(now)}
+
+    def _upkeep(self, now: float) -> None:
+        """The episodes of the notifier's notices brought up to `now`: `ha-down`'s (`Sender.check_down`),
+        `ha-refused`'s (`_end_refused`) and `ha-limit`'s (`_end_limit`)."""
+        self.sender.check_down(now)
+        self._end_refused(now)
+        self._end_limit(now)
+
+    def _forget_outage(self) -> None:
+        """The notifier is off (C7.7; rulings-2c.md, 13): what the sender keeps of Home Assistant's outage
+        (`meta.ha_outage`) is forgotten, whatever went unaccepted before, since nothing is down while nothing is
+        sent. `Sender.outage` is false from then and `ha-down` is held open by nothing but a failed-notify report
+        inside its 600 s, so that the upkeep clears its notice at this step, or at the report's end; and a later
+        turning on starts clean, with no outage open and none just ended. Nothing is written while nothing is kept,
+        and `ha-unsent` is left as it is: John reads it."""
+        db = self.ctx.db
+        if meta_get(db, OUTAGE_KEY) is not None:
+            with txn(db):
+                db.execute("DELETE FROM meta WHERE key = ?", (OUTAGE_KEY,))
+
+    def _end_limit(self, now: float) -> None:
+        """The `ha-limit` episode ends at midnight UTC, when the relay's count begins again (C7.4): in the first
+        step at or past it, on or off, its notice is settled, not cleared (`Notices.settle`), with the number it was
+        raised with, so that it stays in the stream until John reads it, and the day is forgotten, so that the next
+        such report opens a new episode. Nothing is written while no day is kept or the kept day is still on."""
+        db = self.ctx.db
+        kept = meta_get(db, LIMITED_KEY)
+        if kept is None or json.loads(kept)["day"] == _utc_day(now):
+            return
+        notices = Notices(self.ctx)
+        with txn(db):
+            if _LIMIT in notices.open_checks():
+                notices.settle(_LIMIT, now, n=json.loads(kept)["n"])
+            db.execute("DELETE FROM meta WHERE key = ?", (LIMITED_KEY,))
+
+    def _end_refused(self, now: float) -> None:
+        """The `ha-refused` episode ends once 86,400 s have passed since its latest refusal (C7.4): its notice is
+        settled, not cleared (`Notices.settle`), so that the one sign of a forged call stays in the stream until
+        John reads it, and the word is forgotten, so that the next such refusal opens a new episode with its own.
+        Nothing is written while no episode is kept or its day has not passed."""
+        db = self.ctx.db
+        kept = meta_get(db, REFUSED_KEY)
+        if kept is None or now - json.loads(kept)["at"] < REFUSED_ENDS_S:
+            return
+        notices = Notices(self.ctx)
+        with txn(db):
+            if _REFUSED in notices.open_checks():
+                notices.settle(_REFUSED, now, what=json.loads(kept)["word"])
+            db.execute("DELETE FROM meta WHERE key = ?", (REFUSED_KEY,))
+
+    def _compose(self, row: sqlite3.Row, now: float) -> Composed | None:
+        """The body of `row`, a row of the queue, for one attempt at `now` (the sender's `Compose`), or None, so that
+        the row is dropped unposted (C7.9).
+
+        An `item` row's is its item's own notification, the item read from the store by its tag as it now stands, at
+        the row's level: in one transaction the nonces issued before under the tag are voided (C7.5) and the body's
+        own are issued, their hashes kept for the audit. None for an item that is gone or has left the stream, and
+        the nonces issued under the tag are voided then too: those of a body that was posted and never recorded as
+        accepted, which may be on the phone all the same, and which a close could not void, the item having no
+        `notifications` row to be found by (C7.5; M4 and M10 of the whole-branch review). The notice of an
+        unreachable host whose name is withheld (`policy.withholds_host`) is composed as a Positron item is: an
+        empty title, `Positron item`, Later and Open, and so no nonce.
+
+        A `summary` row's is the summary as it stands at `now` (`policy.summary`): None when no item that joined it
+        is still in the stream. A `clear` row's is the clear of its tag; None for the summary's own while an item
+        that joined it is in the stream, so that a clear queued before that join never takes the summary of it off
+        the phone (C7.8).
+
+        A `replacement` row's is its line under its item's title (`_replacement`)."""
+        db = self.ctx.db
+        if row["what"] == "summary":
+            body = policy.summary(self.ctx, now)
+            return None if body is None else Composed(body)
+        if row["what"] == "clear":
+            wanted = row["tag"] != summary_tag(self.ctx.tag_key) or not policy.summarized(db)
+            return Composed(compose_clear(row["tag"])) if wanted else None
+        if row["what"] == "replacement":
+            return self._replacement(row)
+        stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (row["tag"],)).fetchone()
+        if stored is None:
+            with txn(db):
+                nonces.void_tag(db, row["tag"])
+            return None
+        item = json.loads(stored["data"])
+        digest = item["display_digest"]
+        if policy.withholds_host(self.ctx, item):  # a Positron host's notice goes as a Positron item does
+            item = {**item, "positron": True}
+        hashes: list[str] = []
+
+        def issue(choice: str, kind: str, auth: bool, destructive: bool) -> str:
+            nonce = nonces.issue(db, item, choice, kind, auth=auth, destructive=destructive, now=now)
+            hashes.append(nonces.hash_of(nonce))
+            return nonce
+
+        with txn(db):
+            nonces.void_tag(db, row["tag"])
+            body = compose_item(item, level=row["level"], key=self.ctx.tag_key, tz=self.ctx.cfg.tz, issue=issue)
+        return Composed(body, tuple(hashes), item["id"], digest)
+
+    def _replacement(self, row: sqlite3.Row) -> Composed | None:
+        """The body of the `replacement` row `row` for one attempt: C7.2's replacement for the item of its tag, read
+        from the store as it now stands, in the stream or out of it, with the row's line as its text (`_line_text`):
+        passive, with no button, and so with no nonce. None for an item the store no longer holds, and for a line
+        that is no longer to be said."""
+        stored = self.ctx.db.execute("SELECT data FROM items WHERE tag = ?", (row["tag"],)).fetchone()
+        if stored is None:
+            return None
+        item = json.loads(stored["data"])
+        text = self._line_text(item, json.loads(row["line"]))
+        return None if text is None else Composed(compose_replacement(item, text, key=self.ctx.tag_key))
+
+    def _line_text(self, item: dict, line: dict) -> str | None:
+        """The text of `line`, a replacement row's `{"code", "args"}` (`send_line`), for `item` as it now stands, or
+        None for a line that is no longer to be said.
+
+        A code of `vocab.REPLACEMENTS` is `compose.replacement_text`'s. `withdrawn`, the item's reason and its time,
+        is said only while the item is closed (`policy.closed`) and has a reason: one that came back into the stream
+        while its withdrawal waited in the queue has that reason no longer, and None drops the row; the clear queued
+        behind it still takes the card, whose buttons are void, off the phone.
+
+        The three read at the attempt are taken as they stand (C11.5): `receipt`, the `receipt.text` of the answer
+        (`ha`, `args["answer_id"]`) in `answers`; `delivery`, the `delivery.line` of the message of that id in the
+        item's chat; and `resolved`, the line of an answer that lost to `args["winner"]` (`Holds.resolved_line`).
+        Each goes through the composer's one rule for a replacement's line (`compose.line_or_not_sent`): one that is
+        not to be had, is empty, holds a tab or a line break, passes 1,500 characters, or makes the webhook body
+        pass its 3,000 bytes is `Not sent`, and nothing is guessed."""
+        code, args = line["code"], line["args"]
+        if code in REPLACEMENTS:
+            if code == "withdrawn" and not (policy.closed(item) and item["reason"]):
+                return None
+            return replacement_text(item, code, self.ctx.cfg.tz, **args)
+        db = self.ctx.db
+        if code == "receipt":
+            text = _text_of(db.execute("SELECT json_extract(receipt, '$.text') FROM answers WHERE device_id = ? "
+                                       "AND answer_id = ?", (HA_DEVICE, args.get("answer_id"))).fetchone())
+        elif code == "delivery":
+            text = _text_of(db.execute("SELECT json_extract(data, '$.delivery.line') FROM messages WHERE chat_id = ? "
+                                       "AND message_id = ?", (item["id"], args.get("answer_id"))).fetchone())
+        else:
+            text = self.ctx.holds.resolved_line(args.get("winner"), item["id"])
+        return line_or_not_sent(item, text)
+
+
+def settle_unconfigured(ctx: Context, now: float) -> None:
+    """What a start does where gateway.toml holds no configuration for the notifier (C7.6; rulings-2c.md, 13; F3 and
+    F8 of the whole-branch review). There is then no Notifier and no step, so nothing would ever do what the off
+    step's upkeep does in time; and with no configuration `/v1/ha/*` answers 404, so nothing new can arise. So it is
+    done here, once and whatever the times, in one transaction:
+
+    - what the sender kept of Home Assistant's outage and of `ha-down` is forgotten (`meta.ha_outage`,
+      `meta.ha_down`), a failed report still inside its 600 s with it, and an open `ha-down` notice is cleared,
+      `Running again`: nothing is down while nothing is sent, and a later start with the keys finds no outage open;
+    - an open `ha-refused` and an open `ha-limit` episode are settled, each notice left in the stream for John to
+      read with the word or the number it had (`Notices.settle`), and their keys forgotten;
+    - and what the queue holds is dropped unposted, each row a `dropped` record, the nonces of a first card among
+      them voided (`policy.drop_unposted`): nothing wanted before the keys went is posted when they return, but
+      what a card that stands is owed, the withdrawal of an item that closed and working buttons for one that still
+      waits, which that drop leaves for the turning on to find on the iPhone that has the card (`policy.turn_on`).
+
+    `ha-unsent` is left as it is: John reads it. Nothing is written where nothing of this is kept, as at every later
+    such start."""
+    db, notices = ctx.db, Notices(ctx)
+    episodes = ((_REFUSED, REFUSED_KEY, "what", "word"), (_LIMIT, LIMITED_KEY, "n", "n"))
+    kept = [key for key in (OUTAGE_KEY, DOWN_KEY, REFUSED_KEY, LIMITED_KEY) if meta_get(db, key) is not None]
+    queued = db.execute("SELECT 1 FROM ha_queue LIMIT 1").fetchone() is not None
+    if not (kept or queued or notices.open_checks() & {"ha-down", _REFUSED, _LIMIT}):
+        return
+    with txn(db):
+        policy.drop_unposted(db, now)
+        notices.clear("ha-down", now)
+        for check, key, takes, holds in episodes:
+            episode = meta_get(db, key)
+            if episode is not None and check in notices.open_checks():
+                notices.settle(check, now, **{takes: json.loads(episode)[holds]})
+        db.executemany("DELETE FROM meta WHERE key = ?", [(key,) for key in kept])
+
+
+def _text_of(row: sqlite3.Row | None) -> object:
+    """The one value of `row`, the row of a query for one text, or None where the query found no row."""
+    return None if row is None else row[0]

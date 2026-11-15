@@ -1,6 +1,7 @@
 """The context that the gateway's parts share (design §12.2): its configuration, its store, its clock, its keys and
 its switches. Later tasks each add the field they name, with a default, so that a context made with these seven
 alone still builds; `attach_health` gives it the gateway's health (Task 36)."""
+import asyncio
 import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -14,13 +15,15 @@ from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import Turn
 from agent_inbox.readers.routerstore import RouterRow
-from agent_inbox.readers.run import RunResult, run_json
+from agent_inbox.readers.run import RunResult, TextResult, run_json, run_text
 from agent_inbox.routercopy import CopyGuard
 
 if TYPE_CHECKING:  # the engine and the holds take a context, so their modules are imported only for the annotations
     from agent_inbox.engine import Engine
+    from agent_inbox.fleet import FleetCollector
     from agent_inbox.health import Health
     from agent_inbox.holds import Holds
+    from agent_inbox.notify.notifier import Notifier
     from agent_inbox.sources import Sources
 
 
@@ -42,6 +45,7 @@ class Context:
     health: Callable[[], dict] = lambda: {}
     keepalive_s: float = 15.0  # C2.4: a stream with nothing to send sends a comment line this often
     run: Callable[..., Awaitable[RunResult]] = run_json  # the subprocess runner that every call path uses (§12.2)
+    run_text: Callable[..., Awaitable[TextResult]] = run_text  # the same runner for agent-mail's two calls (C3.7)
     holds: Holds | None = None  # the undo holds (§6.6): placed by the writes, applied as they fall due
     locks: SessionLocks = field(default_factory=SessionLocks)  # one write at a time for each session (§12.2 item 5)
     # The router's row by its id, read off the event loop, for the router executor's waits and settles (C8.2); None
@@ -54,6 +58,9 @@ class Context:
     # The engine's sources, which whoever makes the engine (Task 38) gives the context too: the fleet reads the
     # stewards' files through them (CC-22; the coordinator's ruling on Task 28). None reads no steward's files.
     sources: Sources | None = None
+    # The fleet collector (§12.2 item 8; C3.7): the snapshot `GET /v1/fleet` serves and its `fleet_rev`, which the
+    # engine feeds at the end of each tick. None feeds none; `api.app.build_app` gives a context without one its own.
+    fleet: FleetCollector | None = None
     # The gateway's notices (§8.1, C11.8): `raise_notice(check, **args)` raises the notice of `check` with the arguments
     # of its ask, as the settle of a steward's answer raises `not-applied` with `q_id` and `key` (Task 35, UX-4). A
     # no-op until `attach_health` gives the live one.
@@ -61,6 +68,15 @@ class Context:
     # The gateway's health (Task 36): its checks, which the engine runs at each tick, and its notices. None runs no
     # check; `attach_health` sets it.
     health_checks: Health | None = None
+    # The notifier (C7.6): None while gateway.toml holds no configuration for it, and nothing is then notified.
+    notifier: Notifier | None = None
+    # The tasks that carry the answers and the replies accepted from a notification to their owners (`api.ha`), by
+    # the `answer_id`, each from its start until it ends: a stop waits for them with the loops
+    # (`server._wind_down`), and the settle of what such a task left passes over one still at work. And the answers
+    # whose task failed and whose settle failed too, each with its item, kept for the intake's next look
+    # (`api.ha.settle_left`). Neither outlives the process: a start settles what a stop left from the store.
+    ha_tasks: dict[str, asyncio.Task] = field(default_factory=dict)
+    ha_unsettled: dict[str, str] = field(default_factory=dict)
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event
