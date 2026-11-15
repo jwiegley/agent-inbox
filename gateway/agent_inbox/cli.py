@@ -851,15 +851,42 @@ def dev_fleet_run(args: argparse.Namespace, cfg: Config) -> int:
 
 
 @command("dev-fleet bind", "bind a fixture session a discussion through the approved router copy, active",
-         (("title",), {"help": "the fixture session, as dev-prose"}))
+         (("title",), {"help": "the fixture session, as dev-prose"}),
+         (("--channel",), {"action": "store_true",
+                           "help": "a discussion with a main-channel surface, its opening posted to Discord's "
+                                   "stand-in, where its own is a thread's without a thread"}))
 def dev_fleet_bind(args: argparse.Namespace, cfg: Config) -> int:
     """Bind the fixture session `title` an active discussion through the router copy's own `direct_threads.save`
-    (`devfleet.fleet.bind_discussion`). Print the discussion's id and return 0, or say why not on stderr and return
-    1."""
+    (`devfleet.fleet.bind_discussion`; C4.6): a thread's without a thread, for which nothing is posted, or with
+    `--channel` one with a main-channel surface, whose opening the copy's `publish` posts to the launcher's stand-in
+    for Discord. Print the discussion's id and return 0, or say why not on stderr and return 1."""
     def bind() -> int:
-        print(fleet.bind_discussion(cfg, args.title))
+        print(fleet.bind_discussion(cfg, args.title, channel=args.channel))
         return 0
     return _dev_fleet(bind)
+
+
+@command("dev-fleet later", "have a fixture session say a further response with no prompt before it, and post it as a "
+         "later message of its main-channel discussion",
+         (("title",), {"help": "the fixture session, as dev-prose"}),
+         (("--unposted",), {"action": "store_true",
+                            "help": "the session says it and nothing is posted: the chat gains it as the message "
+                                    "shown after the next hold; before the title, or first after it"}),
+         (("words",), {"nargs": argparse.REMAINDER, "metavar": "WORD",
+                       "help": "the text the session says, its words joined by one space"}))
+def dev_fleet_later(args: argparse.Namespace, cfg: Config) -> int:
+    """Have the fixture session `title` say the rest of the line, its words joined by one space, as a further
+    completed response with no prompt of John's before it, and post it through the router copy as a later message
+    of the session's main-channel discussion (`devfleet.fleet.later`; C4.6); with `--unposted`, the session says it
+    and nothing more is done. `--unposted` is taken before the title, where argparse reads it, or as the first word
+    after it, which argparse leaves with the rest, as `dev-fleet declare` takes `--menu`; anywhere later it is a word
+    of the text. Print the launcher's `dev-later` object as one line of JSON, `{"discussion_id", "digest"}`, both
+    null with `--unposted`, and return 0, or say why not on stderr and return 1."""
+    words = list(args.words)
+    unposted = args.unposted or words[:1] == ["--unposted"]
+    if words[:1] == ["--unposted"]:
+        words = words[1:]
+    return _dev_fleet(lambda: _print_json(fleet.later(cfg, args.title, " ".join(words), unposted=unposted)))
 
 
 @command("dev-fleet reset", "kill the fixture fleet's tmux server, remove its files and stores, and start it again")

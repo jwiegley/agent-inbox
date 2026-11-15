@@ -72,6 +72,7 @@ from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.sources import LiveSources, Snapshot
 from agent_inbox.store import (SCHEMA, get_item, meta_get, meta_set, open_items, open_ro, open_store, put_item,
                                put_message, txn)
+from launcher import STAND_IN_SETTINGS
 from tests.fakes import FIXTURES
 
 
@@ -848,15 +849,36 @@ def copy_imports_outside_it(repo: Path, commit: str) -> list[tuple[str, str]]:
 def nothing_posted(cfg: Config) -> None:
     """Assert that the fixture fleet's director stores hold nothing bound for Discord: no row of the router store's
     `messages`, which the copy writes for each question it publishes there; no row of the discussion store's `posts`,
-    its queue of what it posts; and no discussion with a thread. The development gateway's launcher leaves the copy's
-    Discord configuration where it is, the live bot's, so that the fleet stays off Discord by the approved copy's own
-    rules alone, which this is the tripwire for: a copy that began to post from `dev-scan` or `dev-tick` would leave
-    one of these."""
+    its queue of what it posts; and no discussion with a thread. It holds for a fleet whose discussions are threads'
+    without a thread, as `dev-fleet bind` with no flag leaves one: the copy posts nothing for such a discussion, by
+    its own rules, and a copy that began to post from `dev-scan` or `dev-tick` would leave one of these. It does not
+    hold once a discussion has a main-channel surface (`dev-fleet bind --channel`): that discussion's posts are the
+    stand-in's, which the launcher answers for Discord under every development subcommand (C8.7), and the check
+    for them is `only_the_stand_in_posted`."""
     director = data_dir(cfg)
     with closing(open_ro(director / "discord-qna.sqlite3")) as db:
         assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0, "the copy published a question"
     with closing(open_ro(director / "direct-threads.sqlite3")) as db:
         assert db.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 0, "the copy queued a post"
+        assert db.execute("SELECT COUNT(*) FROM discussions WHERE thread IS NOT NULL").fetchone()[0] == 0, (
+            "a discussion has a thread")
+
+
+def only_the_stand_in_posted(cfg: Config) -> None:
+    """Assert that everything the fixture fleet's director stores hold as posted went to the launcher's stand-in for
+    Discord (C8.7), for a fleet with a main-channel discussion, where `nothing_posted` cannot hold: no row of the
+    router store's `messages`; every row of the discussion store's `posts` in the stand-in's channel, `100`
+    (`launcher.STAND_IN_SETTINGS`), `done`, under a message id of digits, as the stand-in answers a post; and no
+    discussion with a thread, which the stand-in makes none of. A failure names the keys of the posts that are not
+    so, and nothing of their text."""
+    director = data_dir(cfg)
+    with closing(open_ro(director / "discord-qna.sqlite3")) as db:
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0, "the copy published a question"
+    with closing(open_ro(director / "direct-threads.sqlite3")) as db:
+        strays = [row["key"] for row in db.execute("SELECT key, channel, state, message FROM posts")
+                  if not (row["channel"] == STAND_IN_SETTINGS["channel_id"] and row["state"] == "done"
+                          and isinstance(row["message"], str) and re.fullmatch(r"[0-9]+", row["message"]))]
+        assert not strays, f"a post is not the stand-in's, done in its channel under an id of digits: {strays}"
         assert db.execute("SELECT COUNT(*) FROM discussions WHERE thread IS NOT NULL").fetchone()[0] == 0, (
             "a discussion has a thread")
 

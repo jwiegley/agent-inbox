@@ -29,7 +29,13 @@ session it monitors; `tick` stands in for the discussion worker (`dev-tick`), th
 `run` is the fleet's loop of the two, every 60 s and every 5 s (C8.7), which the production gateway has none of (§7.4
 step 3); `register` is one `scan`, for the menu's row; `bind_discussion` binds a session a discussion through the
 copy's own `direct_threads.save` (`dev-bind`), active, as the opening of its thread would leave it, and opened a
-minute before, so that the director's line takes a reply from the inbox at once; `rearm_menu` opens
+minute before, so that the director's line takes a reply from the inbox at once, or, with `channel`, one with a
+main-channel surface, whose opening the copy's own `publish` posts to the launcher's stand-in for Discord (`dev-fleet
+bind --channel`); `later` has a fixture session say a further completed response with no prompt before it and posts
+it under that discussion as a later message (`dev-fleet later`; the launcher's `dev-later`), or with `unposted` only
+says it, so that the chat gains it as the message shown after the next hold; `own_discussion` names the discussion
+whose own message a response is, its opening, a turn's reply or a later or shown message, by which the fleet's pass
+pages a question that is one (`questions`' `discussion_id`; C4.6, C8.3); `rearm_menu` opens
 a fresh menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`), the dialog in
 either of its forms (`FORMS`); `declare` declares a question for a fixture session (`dev-fleet declare`; C8.12), a
 record made by `tools/inbox-declare`'s own functions, written into the development gateway's spool, and the response
@@ -67,9 +73,11 @@ from agent_inbox.devfleet import fake_cli, panes, talkback
 from agent_inbox.ids import ITEM_ID
 from agent_inbox.launch import call_launcher, data_dir, development_env
 from agent_inbox.readers.declarations import spool_dir
+from agent_inbox.readers.discussions import read_discussions
+from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import run_json
 from agent_inbox.routercopy import CopyInfo, current, verify
-from agent_inbox.sources import STATE_FILE, stewards_dir
+from agent_inbox.sources import DISCUSSION_STORE, STATE_FILE, stewards_dir
 from agent_inbox.store import open_store
 
 PANES = Path(panes.__file__).resolve()
@@ -100,6 +108,10 @@ _NO_SERVER = ("no server running on", "(No such file or directory)")
 INBOX_DECLARE = Path(__file__).resolve().parents[3] / "tools" / "inbox-declare"
 DECLARED_LEAD = "Declared by the development fleet.\n\n"  # what the response that asks says before the ask
 DECLARED_AFTER_S = 1.0  # that response is said this long after its record's `at`
+# The states of a turn that the session has replied to, as the gateway reads them (C8.3: a turn in `notice` is read
+# as one in `done`), whose `result` `own_discussion` takes for a message of its discussion: in any other state it
+# is none, or the reason of a hold.
+REPLIED = ("ready", "done", "notice")
 
 
 class FleetError(Exception):
@@ -346,13 +358,16 @@ def questions(cfg: Config) -> list[dict]:
     "session", "text", "question", "kind"}`, `session` the row as the fleet lists it and `text` the pane as it stands):
     dev-menu and dev-permission while their substate is `interactive-menu` (`talkback.live_substate`), asking the menu's
     question and the dialog's; dev-prose while its response, its live one or else its first, ends with a question,
-    asking that response's last line. The steward's question is its files', and none of them. The list ends with what
-    the scanner would page that asks nothing, the stall of dev-stalled (`stalls`) and then the keys it withheld
-    (`holds`)."""
+    asking that response's last line. A prose session's question whose whole response is a discussion's own message
+    (`own_discussion`) carries that discussion as `discussion_id`, as the scanner's page of such a message carries
+    one, so that it is its chat's own message and folds no second one (C4.6, C8.3); any other question has no such
+    key. The steward's question is its files', and none of them. The list ends with what the scanner would page
+    that asks nothing, the stall of dev-stalled (`stalls`) and then the keys it withheld (`holds`)."""
     _development(cfg)
     asked = []
     for fixture in FLEET:
         row = _listed(cfg, fixture.title)
+        discussion = None
         if fixture.pane in ("menu", "permission"):
             if talkback.live_substate(cfg.state_dir, fixture.id, row) != "interactive-menu":
                 continue
@@ -362,11 +377,47 @@ def questions(cfg: Config) -> list[dict]:
             if not response.endswith("?"):
                 continue
             question = response.split("\n")[-1]
+            discussion = own_discussion(cfg, _where(fixture), response)
         else:
             continue
         asked.append({"where": _where(fixture), "session": row, "text": capture(cfg, fixture.title),
-                      "question": question, "kind": "question"})
+                      "question": question, "kind": "question",
+                      **({} if discussion is None else {"discussion_id": discussion})})
     return asked + stalls(cfg) + holds(cfg)
+
+
+def own_discussion(cfg: Config, where: str, response: str) -> str | None:
+    """The discussion whose own message `response` is, for a session at `where`: the id of the newest discussion at
+    that location in the fleet's own discussion store, read and never written (`readers.discussions`), of which the
+    response is the opening, its `context`; a turn's reply, the `result` of a turn of it that is `ready`, `done` or
+    `notice` (REPLIED); or a later message or a message shown after a hold, the `context` of one of its rows (C8.3).
+    Each is compared with the response with white space folded on both sides (`_folded`): the director compares a
+    later message's words so, and the worker's stored result and the fleet's live response may differ in the white
+    space at their ends, which is no other message. None where it is none of them, and for a store that is not there
+    or cannot be read, as before the fleet is up and as a store of other tables."""
+    _development(cfg)
+    try:
+        discussions, turns = read_discussions(data_dir(cfg) / DISCUSSION_STORE)
+    except RouterUnavailable:
+        return None
+    said = _folded(response)
+    replies: dict[str, list[str]] = {}
+    for turn in turns:
+        if turn.state in REPLIED and isinstance(turn.result, str):
+            replies.setdefault(turn.discussion, []).append(turn.result)
+    for discussion in reversed(discussions):  # the reader's are oldest first
+        if discussion.location != where:
+            continue
+        own = (discussion.context, *replies.get(discussion.id, ()), *(row.context for row in discussion.rows))
+        if any(isinstance(message, str) and _folded(message) == said for message in own):
+            return discussion.id
+    return None
+
+
+def _folded(text: str) -> str:
+    """`text` with each run of white space one space and none at its ends, as the director folds a message's words
+    where it compares them."""
+    return " ".join(text.split())
 
 
 def stalls(cfg: Config) -> list[dict]:
@@ -458,27 +509,110 @@ def register(cfg: Config) -> list[str]:
             if asked["where"] == _where(_fixture(MENU_TITLE)) and question_id is not None]
 
 
-def bind_discussion(cfg: Config, title: str) -> str:
+def bind_discussion(cfg: Config, title: str, *, channel: bool = False) -> str:
     """An active discussion bound to the fixture session `title`, made by the copy's own `direct_threads.save` (the
     launcher's `dev-bind`): its identity the copy's own, from the launcher's `identity` (C8.3), its context the
     session's last response, and its request the human request of its transcript, named as the transcript reader names
     a request, `<conversation>:<record>`. `dev-bind` leaves its opening 60 s before now (the launcher's BOUND_AGO_S):
     the director's line holds a reply from the inbox as not sent while the opening it follows has stood under 20 s,
-    and a chat bound here is written to at once. The discussion's id."""
+    and a chat bound here is written to at once. The discussion's id.
+
+    With `channel` the discussion has a main-channel surface (C4.6; `dev-fleet bind --channel`): `dev-bind` is given
+    `surface` `channel` and, as `human`, the request that it is given as `request`, and the copy's own `publish`
+    posts the opening to the launcher's stand-in for Discord, so that the discussion takes replies, a hold in it is
+    followed by the session's current message, and a later message is posted under it (`later`). Its opening stands
+    as `save` made it, now. A session that was bound before without it keeps that discussion, a thread's, and the
+    launcher refuses it a main-channel surface until the fleet is reset."""
     copy = _approved(cfg)
     fixture = _fixture(title)
     if title not in _running(cfg):
         raise FleetError("the fixture fleet is not up: run dev-fleet up first")
     where = _where(fixture)
-    identity = _launch(cfg, copy, "identity", {"where": where, "session": {"id": fixture.id}})
-    if identity.get("session") != fixture.id:
-        raise FleetError(f"the approved copy gave no identity of {title}")
+    identity = _identity(cfg, copy, fixture)
+    request = f"{_uuid(fixture, 'thread')}:{_uuid(fixture, 'request')}"
     got = _launch(cfg, copy, "dev-bind", {"where": where, "identity": identity, "context": fixture.response,
-                                         "request": f"{_uuid(fixture, 'thread')}:{_uuid(fixture, 'request')}"})
+                                         "request": request,
+                                         **({"surface": "channel", "human": request} if channel else {})})
     discussion = got.get("discussion_id")
     if not isinstance(discussion, str) or not discussion:
         raise FleetError("the approved copy's dev-bind named no discussion")
     return discussion
+
+
+def _identity(cfg: Config, copy: CopyInfo, fixture: Fixture) -> dict:
+    """The copy's own identity of the fixture's session, from the launcher's `identity` (C8.3); a FleetError where
+    it names another session, or none."""
+    identity = _launch(cfg, copy, "identity", {"where": _where(fixture), "session": {"id": fixture.id}})
+    if identity.get("session") != fixture.id:
+        raise FleetError(f"the approved copy gave no identity of {fixture.title}")
+    return identity
+
+
+def later(cfg: Config, title: str, text: str, *, unposted: bool = False) -> dict:
+    """The fixture session `title` says `text` as a further completed response, with no prompt of John's before it
+    (`dev-fleet later`; C4.6): the response is made the session's live response and appended to its transcript as
+    the assistant's turn that ends, as `declare` makes the response that asks (`_say`), and fleet.json's `outputs` is
+    not written.
+
+    Then the session is read as the scanner's registration reads one, by the copy's own `question` read (the
+    launcher's `transcript`, its request `{"op": "question"}`, under the launcher's `identity` of the session), and
+    the launcher's `dev-later` is run with `text` as `context`, the read's `observed_request_id` as `request` and
+    its `human_request_id` as `human`: the copy's own `save` and `publish`, which post the message through the
+    stand-in for Discord under the session's main-channel discussion (`bind_discussion` with `channel`).
+    `dev-later`'s object, `{"discussion_id", "digest"}`.
+
+    With `unposted` the session says the text and nothing more is done: no read is made, `dev-later` is not run and
+    no row is made, and `{"discussion_id": None, "digest": None}` is returned. The chat then gains the response only
+    as the message shown after the next hold of a turn in a main-channel discussion of the session (C8.4).
+
+    A FleetError, with nothing written and before the session says anything, for a production configuration, a
+    posted message while no copy is approved, a title that is no pane fixture's, a text of no words and a fleet that
+    is not up. Once the session has said the text, a read that is not `completed` or that lacks either request, an
+    object of `dev-later`'s that is not of its form, and a launcher's subcommand that fails, as `dev-later` ends,
+    exit 1, where the session has no main-channel discussion under that request, are each a FleetError that says the
+    session said it and nothing was posted, with the launcher's own last line where it gave one, and none of the
+    text."""
+    _development(cfg)
+    copy = None if unposted else _approved(cfg)
+    fixture = _fixture(title)
+    if not text.strip():
+        raise FleetError("dev-fleet later takes the text that the session says, after its title")
+    if title not in _running(cfg):
+        raise FleetError("the fixture fleet is not up: run dev-fleet up first")
+    _say(cfg, fixture, _listed(cfg, title), text, time.time())
+    if copy is None:
+        return {"discussion_id": None, "digest": None}
+    try:
+        identity = _identity(cfg, copy, fixture)
+        read = _launch(cfg, copy, "transcript", {"identity": identity, "request": {"op": "question"}})
+        if read.get("outcome") != "completed":
+            raise FleetError("the approved copy read no completed response of the session")
+        state = read.get("state") if isinstance(read.get("state"), dict) else {}
+        request, human = state.get("observed_request_id"), state.get("human_request_id")
+        if not all(isinstance(name, str) and name for name in (request, human)):
+            raise FleetError("the approved copy's read of the session names no request for the response, or none of "
+                             "John's above it")
+        got = _launch(cfg, copy, "dev-later", {"where": _where(fixture), "identity": identity, "context": text,
+                                              "request": request, "human": human})
+        discussion, digest = got.get("discussion_id"), got.get("digest")
+        if not (isinstance(discussion, str) and discussion and (digest is None or isinstance(digest, str))):
+            raise FleetError("the approved copy's dev-later named no discussion")
+    except FleetError as error:
+        raise FleetError(f"{title} said it, and nothing was posted: {error}") from None
+    return {"discussion_id": discussion, "digest": digest}
+
+
+def _say(cfg: Config, fixture: Fixture, row: dict, text: str, at: float) -> None:
+    """The fixture's session says `text` at `at`, Unix seconds, as a completed response with no prompt before it:
+    `text` is made its live response, stamped `at`, and then appended to its transcript as the assistant's turn
+    that ends, under the transcript's last record, the live response first, as the stand-in's `session send` says a
+    reply (`fake_cli._talk_back`), so that no read pairs the transcript's new version with the words it had
+    before. `row` is the session's row as the fleet lists it."""
+    transcript = _transcript(cfg, fixture)
+    said = talkback.assistant_record([{"type": "text", "text": text}], parent=talkback.last_uuid(transcript),
+                                     session_uuid=row["claude_session_id"], now=at)
+    talkback.write_live(cfg.state_dir, fixture.id, response=text, said_at=at)
+    talkback.append(transcript, [said])
 
 
 def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
@@ -547,12 +681,7 @@ def declare(cfg: Config, title: str, argv: list[str], *, menu: bool = False) -> 
     except tool.Refused as refused:
         raise FleetError(f"inbox-declare: {refused}; nothing declared") from None
     if not menu:
-        text = DECLARED_LEAD + record["ask"]
-        transcript = _transcript(cfg, fixture)
-        said = talkback.assistant_record([{"type": "text", "text": text}], parent=talkback.last_uuid(transcript),
-                                         session_uuid=row["claude_session_id"], now=now + DECLARED_AFTER_S)
-        talkback.write_live(cfg.state_dir, fixture.id, response=text, said_at=now + DECLARED_AFTER_S)
-        talkback.append(transcript, [said])
+        _say(cfg, fixture, row, DECLARED_LEAD + record["ask"], now + DECLARED_AFTER_S)
     return record["id"]
 
 

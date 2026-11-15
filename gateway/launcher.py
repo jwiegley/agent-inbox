@@ -65,8 +65,11 @@ by whatever name (`in_live_conductor`), and each run with Discord stood in (belo
   so that it never opens a discussion.
 - `dev-scan`: the scanner's stand-in, one pass. Stdin `{"questions": [{"where", "session", "text", "question",
   "kind"}], "sessions": {<where>: <id>}}`, `session` the agent-deck row as `dev-register` takes it, `kind` C1.2's
-  page kind, and `sessions` every session the pass monitors, asking or not, each `where` with its agent-deck id; each
-  `question` is offered to the copy's `discord_qna.register` as the scanner offers it, and the pass then replaces
+  page kind, and `sessions` every session the pass monitors, asking or not, each `where` with its agent-deck id; a
+  `question` entry may also carry `discussion_id`, 24 lowercase hex, the discussion whose own message the question
+  is, which the pass writes on that question's entry beside `question_id`, as the scanner's page of a discussion's
+  message carries one (C8.3); any other value ends it, exit 1, before any question is registered. Each `question`
+  is offered to the copy's `discord_qna.register` as the scanner offers it, and the pass then replaces
   `last_full_monitor_pass` in `monitor_sessions.STATE`, every other key kept, the whole file written by a temporary
   file and a rename. The pass is the scanner's (`readers.scanstate`): its `timestamp` and `completed_at`, naive and
   local as the scanner writes them, no error of a host's listing, `session_ids` mapping the `where` of every
@@ -170,6 +173,7 @@ def refuse_sockets() -> None:
 
 
 _CHANNEL_MESSAGES = re.compile(r"/channels/[0-9]+/messages")
+_DISCUSSION_ID = re.compile(r"[0-9a-f]{24}")  # a discussion's id, as a `question` entry of `dev-scan` may carry one
 _posts = itertools.count()  # this process's posts to the stand-in, the one thing it keeps
 
 
@@ -376,6 +380,11 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
         raise SystemExit(f"dev-scan: not a page kind: {', '.join(map(str, unknown))}")
     if not (isinstance(monitored, dict) and all(isinstance(session_id, str) for session_id in monitored.values())):
         raise SystemExit("dev-scan: sessions maps each where to its session's id")
+    for entry in questions:  # before any question is registered
+        if entry["kind"] == "question" and "discussion_id" in entry:
+            named = entry["discussion_id"]
+            if not (isinstance(named, str) and _DISCUSSION_ID.fullmatch(named)):
+                raise SystemExit("dev-scan: a question's discussion_id is a discussion's id, 24 lowercase hex")
     result = {"timestamp": _scanner_time(), "questions": [], "stalled_sessions": [], "steward_alerts": [],
               "held_keys": [], "recovery_holds": {}, "actions": [], "errors": [], "session_ids": dict(monitored)}
     held = []  # each `held` entry's where and reason, written once STATE has given the pass before
@@ -390,7 +399,11 @@ def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
             if question_id is not None:
                 registered_at = time.time()  # at or after the row's own `created`
             page = {"where": where, "question": said}
-            result["questions"].append(page if question_id is None else {**page, "question_id": question_id})
+            if question_id is not None:
+                page["question_id"] = question_id
+            if "discussion_id" in entry:  # the discussion whose own message the question is (C8.3)
+                page["discussion_id"] = entry["discussion_id"]
+            result["questions"].append(page)
         elif kind == "stall":
             result["stalled_sessions"].append({"where": where})
         elif kind == "steward":
