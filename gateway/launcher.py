@@ -34,18 +34,35 @@ Subcommands, each with at most one JSON object on stdin and one on stdout:
   `direct_threads` defines `submit_main`; `discord_qna.APP_OPS` holds `text` and `chat`; `discord_qna.APP_ONE_TIME`
   is True; `APP_OPS` holds `no-then-chat`; `direct_threads.APP_HANDOVER` is True. It reads no store.
 
-The development fleet's five (Task 39; Task 13 of the dialog plan), each refused, exit 3 and nothing imported, for a
-`--data` inside the live conductor, `Path.home()`'s `.local/share/agent-deck/conductor`, by whatever name
-(`in_live_conductor`):
+The development fleet's six (Task 39; Task 13 of the dialog plan; Task 6 of the handover plan), each refused, exit 3
+and nothing imported, for a `--data` inside the live conductor, `Path.home()`'s `.local/share/agent-deck/conductor`,
+by whatever name (`in_live_conductor`), and each run with Discord stood in (below):
 - `init-stores`: both stores made, empty, by the copy's own `connect()`.
 - `dev-register`: stdin `{"where", "session", "text", "question"}`; the copy's `discord_qna.register`, called as the
   scanner calls it, `session` the agent-deck row; `{"question_id"}`, null when it registered none.
-- `dev-bind`: stdin `{"where", "identity", "context", "request"}`; the copy's `direct_threads.save`, then the
-  discussion marked `active`, the state that a thread's opening leaves it in, its `thread` left unset, and its
-  `created` put BOUND_AGO_S (60 s) before now where it is later than that, since the director's line holds a reply
-  from the inbox while the opening it follows has stood under 20 s, and the copy's `save` opens a discussion now;
-  one opened earlier, as one bound a second time, keeps its time. `{"discussion_id"}`, or exit 1 and no stdout when
-  the save left no discussion of that id to mark.
+- `dev-bind`: stdin `{"where", "identity", "context", "request"}`, and where a main-channel surface is wanted
+  `"surface"` and `"human"` beside them; the copy's `direct_threads.save`. With no `surface`, or with `thread`, the
+  discussion is then marked `active`, the state that a thread's opening leaves it in, its `thread` left unset, and
+  its `created` put BOUND_AGO_S (60 s) before now where it is later than that, since the director's line holds a
+  reply from the inbox that is handed over with nothing while the opening it follows has stood under 20 s, and the
+  copy's `save` opens a discussion now; one opened earlier, as one bound a second time, keeps its time. With
+  `surface` `channel`, which needs `human`, a request, the call is `save(where, identity, context, None,
+  request_key=request, human=human, kind="channel")`, and the copy's own `publish` then posts the opening through
+  the stand-in and leaves the discussion `active`, its `created` as `save` made it; where `save` names a discussion
+  whose surface is not `channel`, the session's own from a bind without the flag, it ends before any publish.
+  `{"discussion_id"}`; a `surface` that is neither, a `channel` without `human`, a save that left no discussion of
+  that id to mark, and a save or a publish that fails end it, exit 1, with nothing on stdout.
+- `dev-later`: stdin `{"where", "identity", "context", "request", "human"}`, a later message under a request that
+  has a main-channel surface, saved as the scanner's registration saves one and published as its delivery publishes
+  it. Where a discussion of `where` and `identity` whose surface is `channel` stands under `human`, as its
+  surface's request or as the request of one of its turns, it runs the copy's `direct_threads.save(where, identity,
+  context, None, request_key=request, human=human)` and then the copy's `publish` of the discussion that `save`
+  named, which posts the message through the stand-in under its receipts; `{"discussion_id", "digest"}`, `digest`
+  that of the row of `surface_messages` whose `discussion` is that one and whose `context` is the given one, read
+  after `save`, null where no such row stands, the words being the opening's own or a turn's own answer. Where
+  `save` names a discussion whose surface is not `channel` it ends, exit 1 and no stdout, before any publish; where
+  no such discussion stands, or `request` or `human` is no name, it ends so with nothing written and no store made,
+  so that it never opens a discussion.
 - `dev-scan`: the scanner's stand-in, one pass. Stdin `{"questions": [{"where", "session", "text", "question",
   "kind"}], "sessions": {<where>: <id>}}`, `session` the agent-deck row as `dev-register` takes it, `kind` C1.2's
   page kind, and `sessions` every session the pass monitors, asking or not, each `where` with its agent-deck id; each
@@ -66,11 +83,29 @@ The development fleet's five (Task 39; Task 13 of the dialog plan), each refused
   holds a permission dialog's card until a pass has completed after its row was made (§4.3 rows 6 to 8).
   `{"question_ids": [<id or null>, ...], "at"}`, `at` the pass's `completed_at`. A kind of no section, `sessions`
   that are no such map, or a STATE that is not a JSON object, ends it, exit 1, no stdout and STATE as it was.
-- `dev-tick`: the discussion worker's stand-in, the copy's `direct_threads.tick()` once; `{}`."""
+- `dev-tick`: the discussion worker's stand-in, the copy's `direct_threads.tick()` once, its posts, as that of the
+  session's current message after a hold (C8.4), going to the stand-in; `{}`.
+
+Discord is stood in for every development subcommand (C8.7), so that the copy's own `save`, `publish`, `post` and
+`show_current` run in development as they run live, their receipts written to the fleet's own store, and nothing of
+John's Discord is read or reached: under a development subcommand this process opens no socket and reads no line of
+his Discord settings, `~/.config/agent-deck/config.toml`. Before anything of the copy is imported, every opening of
+a socket in the process is made to fail with an OSError, and `urllib.request.urlopen` to raise one
+(`refuse_sockets`). After the import and before the subcommand's function runs, three things of the copy are
+replaced (`stand_in_discord`): `notify_discord.CONFIG`, the path of that file, is pointed at a path inside `--data`
+that names no file; `notify_discord.settings` gives the fixed settings STAND_IN_SETTINGS; and `direct_threads.api`
+is `stand_in_api`, which reaches nothing: it answers `POST /channels/<id>/messages` with an id made as Discord makes
+one from the time now, `GET /users/@me` with `{"id": "400"}` and `GET` of a channel's messages with `[]`, and raises
+ValueError for any other call, so that no thread is made in development; it keeps nothing, the copy's own rows being
+the record. The launcher imports the copy's `notify_discord` itself for these subcommands, where the copy holds it,
+so that the stand-in does not follow the copy's order of imports. The subcommands that run everywhere are not stood
+in, in development or in production, and no `notify_discord` is imported for them."""
 import argparse
+import itertools
 import json
 import math
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -92,6 +127,15 @@ COPY_LACKS_R2 = 4
 # the agent inbox as not sent while the opening it follows has stood under 20 s (its INBOX_SHOWN_AFTER, at 10abc17),
 # and the copy's `save` makes a discussion now: a discussion that the fleet has just bound takes a reply at once.
 BOUND_AGO_S = 60
+# What a development subcommand's process is told when anything of it opens a socket (C8.7; `refuse_sockets`).
+REFUSED_SOCKET = "refused: a development subcommand opens no socket"
+# Discord's stand-in for the development subcommands (C8.7; `stand_in_discord`): the settings that the copy reads in
+# place of John's, the bot's id, the name inside `--data` that the copy's settings path is pointed at, which names no
+# file, and the epoch of a Discord id, the milliseconds of 2015-01-01T00:00:00Z.
+STAND_IN_SETTINGS = {"channel_id": "100", "user_id": "200", "guild_id": "300", "bot_token": "development"}
+STAND_IN_BOT = "400"
+NO_CONFIG = "no-discord-config.toml"
+DISCORD_EPOCH_MS = 1420070400000
 
 
 def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads, command_judge=None) -> None:
@@ -104,6 +148,60 @@ def point_data_at(data: Path, monitor_sessions, discord_qna, direct_threads, com
     direct_threads.DB = data / "direct-threads.sqlite3"
     if command_judge is not None:
         command_judge.JUDGMENT_LOG = data / "command-judgments.log"
+
+
+def refuse_sockets() -> None:
+    """From now on in this process, nothing opens a socket (C8.7): every audit event of the `socket` module but
+    `socket.gethostname`, a name read with no socket, raises OSError(REFUSED_SOCKET) before the call is made, a
+    socket's making, its connecting and binding and a name's resolution among them, and `urllib.request.urlopen` is a
+    function that raises the same. `socket.socket` stays the class it is, which the import of `ssl` needs. An audit
+    hook cannot be taken out again: this is called by `main` alone, for a development subcommand, before anything of
+    the copy is imported."""
+    def refuse(event: str, args: tuple) -> None:
+        if event.startswith("socket.") and event != "socket.gethostname":
+            raise OSError(REFUSED_SOCKET)
+
+    def urlopen(*args: object, **more: object):
+        raise OSError(REFUSED_SOCKET)
+
+    sys.addaudithook(refuse)
+    import urllib.request  # under the hook, and here alone: for the other subcommands only the copy imports it
+    urllib.request.urlopen = urlopen
+
+
+_CHANNEL_MESSAGES = re.compile(r"/channels/[0-9]+/messages")
+_posts = itertools.count()  # this process's posts to the stand-in, the one thing it keeps
+
+
+def stand_in_api(method: str, path: str, payload=None) -> dict | list:
+    """The copy's `direct_threads.api` in development (C8.7), of its signature and reaching nothing. `POST
+    /channels/<id>/messages` answers `{"id"}`, a text of digits made as Discord makes an id from the time now, the
+    milliseconds since DISCORD_EPOCH_MS shifted left 22 bits, with the count of this process's posts before it in the
+    low bits, so that each is greater than the one before and stands on the clock by which the director places a
+    post (C8.4). `GET /users/@me` answers the stand-in bot, and `GET` of a channel's messages, with a query or
+    without, `[]`. Any other call is a ValueError, so that no thread is made in development. The payload is not
+    kept: the copy's own rows are the record."""
+    if method == "POST" and _CHANNEL_MESSAGES.fullmatch(path):
+        return {"id": str(((int(time.time() * 1000) - DISCORD_EPOCH_MS) << 22) | next(_posts))}
+    if method == "GET" and path == "/users/@me":
+        return {"id": STAND_IN_BOT}
+    if method == "GET" and _CHANNEL_MESSAGES.fullmatch(path.split("?", 1)[0]):
+        return []
+    raise ValueError(f"Discord's stand-in in development takes no {method} {path}")
+
+
+def stand_in_discord(data: Path, direct_threads, notify_discord) -> None:
+    """Stand Discord in for a development subcommand (C8.7), after the copy is imported and before the subcommand's
+    function runs: `direct_threads.api` is `stand_in_api`; and where the copy holds `notify_discord`, the module that
+    `main` imported from it and not None, its `CONFIG`, the path of John's Discord settings, is pointed at a name
+    inside `data` that names no file, and its `settings`, by which the copy's modules read them, gives a copy of
+    STAND_IN_SETTINGS. The module is given, never looked for among those the copy has imported: the stand-in does not
+    depend on which of the copy's files imports `notify_discord`, nor on whether it does so at its top or inside a
+    function."""
+    direct_threads.api = stand_in_api
+    if notify_discord is not None:
+        notify_discord.CONFIG = data / NO_CONFIG
+        notify_discord.settings = lambda: dict(STAND_IN_SETTINGS)
 
 
 def run_router(monitor_sessions, discord_qna, direct_threads) -> None:
@@ -206,8 +304,32 @@ def run_dev_register(monitor_sessions, discord_qna, direct_threads) -> None:
                                                           event["question"])}))
 
 
+def surface_of(direct_threads, key: str) -> str | None:
+    """The `kind` of the discussion `key`'s row of `surfaces`, read through the copy's own `connect()`; None where
+    it has no row, which the copy reads as a thread's."""
+    with closing(direct_threads.connect()) as db:
+        row = db.execute("SELECT kind FROM surfaces WHERE discussion = ?", (key,)).fetchone()
+    return row[0] if row else None
+
+
 def run_dev_bind(monitor_sessions, discord_qna, direct_threads) -> None:
     event = json.load(sys.stdin)
+    surface, human = event.get("surface", "thread"), event.get("human")
+    if surface not in ("thread", "channel"):  # before anything of the copy is called
+        raise SystemExit("dev-bind: a surface is thread or channel")
+    if surface == "channel":
+        if not (isinstance(human, str) and human):
+            raise SystemExit("dev-bind: a main-channel surface needs human, the request it stands under")
+        key = direct_threads.save(event["where"], event["identity"], event["context"], None,
+                                  request_key=event["request"], human=human, kind="channel")
+        # A session bound before without the flag keeps that discussion: `save` names it again for the same words
+        # and request, and the copy's `publish` would try to make its thread.
+        if surface_of(direct_threads, key) != "channel":
+            raise SystemExit("dev-bind: the session's discussion is a thread's; reset the fleet to bind it a "
+                             "main-channel surface")
+        direct_threads.publish(key)  # the opening, posted to the stand-in; `active`, its `created` as `save` made it
+        print(json.dumps({"discussion_id": key}))
+        return
     # save()'s source_key, the session output's content_version for the scanner, is a value it keeps nowhere
     key = direct_threads.save(event["where"], event["identity"], event["context"], None, request_key=event["request"])
     with closing(direct_threads.connect()) as db, db:  # MIN of two values is SQLite's scalar: the earlier of them
@@ -216,6 +338,34 @@ def run_dev_bind(monitor_sessions, discord_qna, direct_threads) -> None:
     if marked != 1:  # the save made no discussion of that id: none is named (the coordinator's ruling on Task 39, 40d)
         raise SystemExit("dev-bind: the copy's save left no discussion to mark active")
     print(json.dumps({"discussion_id": key}))
+
+
+def run_dev_later(monitor_sessions, discord_qna, direct_threads) -> None:
+    event = json.load(sys.stdin)
+    where, identity, context = event["where"], event["identity"], event["context"]
+    request, human = event["request"], event["human"]
+    # The copy's `save` looks for a surface under `human` only where it is given both names, and opens a discussion
+    # otherwise: neither is left empty here.
+    if not all(isinstance(name, str) and name for name in (request, human)):
+        raise SystemExit("dev-later: request and human are each a request's name")
+    stands = False
+    if Path(direct_threads.DB).exists():  # connect() would make a store that is not there
+        with closing(direct_threads.connect()) as db:  # the rule of `save`'s own step, narrowed to a main channel's
+            stands = any(json.loads(stored) == identity for (stored,) in db.execute(
+                "SELECT d.identity FROM discussions d JOIN surfaces s ON s.discussion = d.id "
+                "WHERE d.location = ? AND s.kind = 'channel' AND (s.human = ? OR EXISTS ("
+                "SELECT 1 FROM turns t JOIN turn_requests r ON r.event = t.event "
+                "WHERE t.discussion = d.id AND r.request = ?))", (where, human, human)).fetchall())
+    if not stands:  # nothing is written: it never opens a discussion
+        raise SystemExit("dev-later: no main-channel discussion stands under that request")
+    key = direct_threads.save(where, identity, context, None, request_key=request, human=human)
+    if surface_of(direct_threads, key) != "channel":  # `save`'s match of a turn's answer or of an opening's words
+        raise SystemExit("dev-later: the discussion that the copy's save named has no main-channel surface")
+    direct_threads.publish(key)
+    with closing(direct_threads.connect()) as db:  # no row where the words are the opening's own or a turn's answer
+        row = db.execute("SELECT digest FROM surface_messages WHERE discussion = ? AND context = ?",
+                         (key, context)).fetchone()
+    print(json.dumps({"discussion_id": key, "digest": row[0] if row else None}))
 
 
 def run_dev_scan(monitor_sessions, discord_qna, direct_threads) -> None:
@@ -307,9 +457,9 @@ def run_dev_tick(monitor_sessions, discord_qna, direct_threads) -> None:
 SUBCOMMANDS = {"router": run_router, "discussion-submit": run_discussion_submit, "transcript": run_transcript,
                "identity": run_identity, "schema": run_schema, "probe": run_probe, "capabilities": run_capabilities,
                "init-stores": run_init_stores, "dev-register": run_dev_register, "dev-bind": run_dev_bind,
-               "dev-scan": run_dev_scan, "dev-tick": run_dev_tick}
-# the development fleet's, which live data refuses
-DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-scan", "dev-tick")
+               "dev-later": run_dev_later, "dev-scan": run_dev_scan, "dev-tick": run_dev_tick}
+# the development fleet's, which live data refuses and for which Discord is stood in
+DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-later", "dev-scan", "dev-tick")
 
 
 def in_live_conductor(data: Path) -> bool:
@@ -344,16 +494,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--data", type=Path, required=True, help="the director directory the copy's data lives in")
     parser.add_argument("subcommand", choices=SUBCOMMANDS)
     args = parser.parse_args(argv)
-    if args.subcommand in DEV_ONLY and in_live_conductor(args.data):  # before anything of the copy is imported
+    development = args.subcommand in DEV_ONLY
+    if development and in_live_conductor(args.data):  # before anything of the copy is imported
         print("refused: live conductor data", file=sys.stderr)
         return REFUSED_LIVE
     sys.dont_write_bytecode = True  # before the copy is imported, even when run without -B: -I alone writes bytecode
+    if development:
+        refuse_sockets()  # before the copy is on the path: its import opens none either
     sys.path.insert(0, str(args.code))
     import monitor_sessions, discord_qna, direct_threads  # the copy's, from --code
     command_judge = None
     if (args.code / "command_judge.py").exists():  # J7's, which its discord_qna imports (C8.7)
         import command_judge
+    notify_discord = None
+    # The copy's own, imported here and not left to the copy: at 10abc17 `direct_threads` imports it at its top and
+    # `discord_qna` inside functions, and a copy that imported it only so would else load it, after the stand-in, with
+    # its real CONFIG and settings. The import reads nothing: the module's top sets CONFIG and defines functions.
+    if development and (args.code / "notify_discord.py").exists():
+        import notify_discord
     point_data_at(args.data, monitor_sessions, discord_qna, direct_threads, command_judge)
+    if development:
+        stand_in_discord(args.data, direct_threads, notify_discord)
     if args.subcommand == "discussion-submit" and not hasattr(direct_threads, "submit_main"):
         print("refused: the copy's direct_threads has no submit_main (R2)", file=sys.stderr)
         return COPY_LACKS_R2

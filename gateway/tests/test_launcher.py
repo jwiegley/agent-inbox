@@ -287,8 +287,10 @@ def test_launcher_imports_only_the_standard_library_and_the_copy():
     nodes = list(ast.walk(ast.parse(LAUNCHER.read_text())))
     names = {alias.name.split(".")[0] for node in nodes if isinstance(node, ast.Import) for alias in node.names}
     names |= {node.module.split(".")[0] for node in nodes if isinstance(node, ast.ImportFrom)}
-    # amended for Task 2 of the dialog plan: J7's command_judge, imported where the copy holds it (C8.7)
-    assert names - sys.stdlib_module_names == {"monitor_sessions", "discord_qna", "direct_threads", "command_judge"}
+    # amended for Task 2 of the dialog plan: J7's command_judge, imported where the copy holds it (C8.7); and for
+    # Task 6 of the handover plan: the copy's notify_discord, imported for a development subcommand to stand it in
+    assert names - sys.stdlib_module_names == {"monitor_sessions", "discord_qna", "direct_threads", "command_judge",
+                                               "notify_discord"}
 
 
 def test_call_launcher_sends_json_on_stdin_and_adds_no_environment_in_production(tmp_path, monkeypatch):

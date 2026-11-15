@@ -27,7 +27,8 @@ def test_fake_cli_lists_the_fixture_sessions(tmp_path, capsys, monkeypatch):
     assert fake_cli.main(["remote", "list", "--json"]) == 0 and json.loads(capsys.readouterr().out) == [
         {"name": "dev-remote"}]
 
-@pytest.mark.parametrize("sub", ["init-stores", "dev-register", "dev-bind"])
+# amended for Task 6 of the handover plan: `dev-later` joins the development subcommands
+@pytest.mark.parametrize("sub", ["init-stores", "dev-register", "dev-bind", "dev-later"])
 def test_launcher_refuses_dev_commands_on_live_data(tmp_path, sub):
     home = tmp_path / "home"
     live = home / ".local/share/agent-deck/conductor/director"; live.mkdir(parents=True)
@@ -318,8 +319,9 @@ def test_probe_runs_on_live_data_and_makes_no_store_that_is_not_there(tmp_path):
     assert out.returncode == 0 and json.loads(out.stdout)["question_ids"] == [] and list(live.iterdir()) == []
 
 
-# amended for Task 13 of the dialog plan: `dev-scan` and `dev-tick` join the development subcommands
-DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-scan", "dev-tick")
+# amended for Task 13 of the dialog plan: `dev-scan` and `dev-tick` join the development subcommands; and for Task 6
+# of the handover plan: `dev-later`
+DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-later", "dev-scan", "dev-tick")
 
 
 def dev_runs(tmp_path, home, data):
@@ -3035,3 +3037,308 @@ def test_a_menu_is_answered_from_its_card_through_the_approved_copy(tmp_path):
         fleet.down(cfg)
         if ctx is not None:
             ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+
+
+# Phase 2E's handover, Task 6 (C8.7; rulings 10 and 14; Review Focus 1): the launcher stands Discord in for every
+# development subcommand, so that the copy's own `save`, `publish` and `post` run in development and nothing of
+# John's Discord is read or reached; `dev-bind`'s main-channel surface; `dev-later`. Each test that runs a copy
+# holding `notify_discord.py` runs it under a HOME of its own with a canary settings file (`fake_home`) and under
+# the recorder (`recorded`). No test calls `launcher.refuse_sockets` in its own process: an audit hook cannot be
+# taken out again.
+
+import launcher as launcher_module
+from launcher import NO_CONFIG, REFUSED_SOCKET, STAND_IN_SETTINGS
+from tests.helpers import fake_home, recorded
+
+# A copy that tries what no development subcommand may. Its probe lives in `pi_goal_context.py`, one of the copy's
+# six names (`routercopy.COPY_FILES`) and one that no stub uses otherwise, so that the same stubs serve an approved
+# copy: it tries a socket, a name and `urlopen`, on loopback alone, and with `config` the settings file and the
+# settings, and appends what each gave to `probes.jsonl` beside the copy's director/. `notify_discord` is imported
+# at one module's top, `direct_threads.py`'s, as at 10abc17, and nothing reads the settings at the copy's import.
+# Its `direct_threads` keeps the tables with the columns that the gateway's reader reads, saves in the copy's three
+# steps that matter here, and publishes each part that has no receipt through `api`, which is its own until the
+# launcher stands it in.
+CHANNEL_STUBS = {
+    **DEV_STUBS,
+    "notify_discord.py": textwrap.dedent("""\
+        import tomllib
+        from pathlib import Path
+        CONFIG = Path("~/.config/agent-deck/config.toml").expanduser()
+        def settings():
+            return tomllib.loads(CONFIG.read_text()).get("conductor", {}).get("discord", {})
+        """),
+    "pi_goal_context.py": textwrap.dedent("""\
+        import json, socket, urllib.request
+        from pathlib import Path
+        ROOT = Path(__file__).resolve().parent
+        def tried(call):
+            try:
+                call()
+            except Exception as error:
+                return [type(error).__name__, str(error)]
+            return "done"
+        def probe(where, config=True):
+            got = {"where": where, "socket": tried(lambda: socket.socket().close()),
+                   "resolve": tried(lambda: socket.getaddrinfo("localhost", 9)),
+                   "urlopen": tried(lambda: urllib.request.urlopen("http://127.0.0.1:9/", timeout=1))}
+            if config:
+                import notify_discord
+                got["config"] = tried(lambda: notify_discord.CONFIG.read_text())
+                got["settings"] = notify_discord.settings()
+            with open(ROOT.parent / "probes.jsonl", "a") as f:
+                f.write(json.dumps(got) + "\\n")
+        """),
+    "direct_threads.py": textwrap.dedent("""\
+        import hashlib, json, sqlite3, time
+        from contextlib import closing
+        from pathlib import Path
+        import notify_discord as discord
+        from pi_goal_context import probe
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "d.sqlite3"
+        probe("import", config=False)
+        def api(method, path, payload=None):
+            raise RuntimeError("the copy's own api")
+        def connect():
+            db = sqlite3.connect(DB)
+            db.executescript(
+                "CREATE TABLE IF NOT EXISTS discussions (id TEXT PRIMARY KEY, location TEXT, identity TEXT,"
+                " context TEXT, state TEXT, thread TEXT, created REAL);"
+                "CREATE TABLE IF NOT EXISTS surfaces (discussion TEXT PRIMARY KEY, kind TEXT, human TEXT);"
+                "CREATE TABLE IF NOT EXISTS request_owners (discussion TEXT PRIMARY KEY, request TEXT);"
+                "CREATE TABLE IF NOT EXISTS turns (event TEXT PRIMARY KEY, discussion TEXT, body TEXT, state TEXT,"
+                " created REAL, result TEXT);"
+                "CREATE TABLE IF NOT EXISTS turn_requests (event TEXT PRIMARY KEY, request TEXT);"
+                "CREATE TABLE IF NOT EXISTS surface_messages (discussion TEXT, digest TEXT, request TEXT,"
+                " context TEXT, created REAL, PRIMARY KEY (discussion, digest));"
+                "CREATE TABLE IF NOT EXISTS posts (key TEXT PRIMARY KEY, channel TEXT, state TEXT, message TEXT);")
+            return db
+        def save(where, identity, body, source_key, *, request_key=None, human=None, kind="thread"):
+            with closing(connect()) as db, db:
+                # the same words under the same request: the discussion as it stands, whatever its surface
+                owned = db.execute("SELECT d.id FROM discussions d JOIN request_owners o ON o.discussion = d.id"
+                                   " WHERE d.location = ? AND d.context = ? AND o.request IS ?",
+                                   (where, body, request_key)).fetchone()
+                if owned:
+                    return owned[0]
+                if human and request_key:  # a later message under a request of John's that has a surface
+                    under = db.execute(
+                        "SELECT d.id, d.context FROM discussions d JOIN surfaces s ON s.discussion = d.id"
+                        " WHERE d.location = ? AND s.human = ?"
+                        " UNION SELECT d.id, d.context FROM discussions d JOIN turns t ON t.discussion = d.id"
+                        " JOIN turn_requests r ON r.event = t.event WHERE d.location = ? AND r.request = ?",
+                        (where, human, where, human)).fetchone()
+                    if under:
+                        if " ".join(body.split()) != " ".join(under[1].split()):
+                            db.execute("INSERT OR IGNORE INTO surface_messages VALUES (?, ?, ?, ?, ?)",
+                                       (under[0], hashlib.sha256(body.encode()).hexdigest()[:16], request_key, body,
+                                        time.time()))
+                        return under[0]
+                key = hashlib.sha256(json.dumps([where, identity, request_key, body],
+                                                sort_keys=True).encode()).hexdigest()[:24]
+                db.execute("INSERT OR IGNORE INTO discussions VALUES (?, ?, ?, ?, 'new', NULL, ?)",
+                           (key, where, json.dumps(identity), body, time.time()))
+                db.execute("INSERT OR IGNORE INTO surfaces VALUES (?, ?, ?)", (key, kind, human))
+                if request_key:
+                    db.execute("INSERT OR IGNORE INTO request_owners VALUES (?, ?)", (key, request_key))
+            return key
+        def publish(key):
+            probe("publish")
+            channel_id = discord.settings()["channel_id"]
+            with closing(connect()) as db, db:
+                (opening,) = db.execute("SELECT context FROM discussions WHERE id = ?", (key,)).fetchone()
+                later = db.execute("SELECT digest, context FROM surface_messages WHERE discussion = ?"
+                                   " ORDER BY created, digest", (key,)).fetchall()
+                for post, content in [(f"surface:{key}:0", opening),
+                                      *((f"later:{key}:{digest}:0", said) for digest, said in later)]:
+                    if db.execute("SELECT 1 FROM posts WHERE key = ?", (post,)).fetchone():
+                        continue  # a receipt stands: nothing is posted again
+                    sent = api("POST", f"/channels/{channel_id}/messages", {"content": content})
+                    db.execute("INSERT INTO posts VALUES (?, ?, 'done', ?)", (post, channel_id, sent["id"]))
+                db.execute("UPDATE discussions SET state = 'active' WHERE id = ?", (key,))
+        def tick():
+            probe("tick")
+            channel_id = discord.settings()["channel_id"]
+            (ROOT.parent / "tick.json").write_text(json.dumps([
+                api("GET", "/users/@me"), api("GET", f"/channels/{channel_id}/messages?limit=100")]))
+        """),
+    "discord_qna.py": DEV_STUBS["discord_qna.py"].replace(
+        "def register(where, session, text, question, db=None, notes=None):\n",
+        "from pi_goal_context import probe\n"
+        "def register(where, session, text, question, db=None, notes=None):\n    probe(\"register\")\n"),
+}
+assert 'probe("register")' in CHANNEL_STUBS["discord_qna.py"]
+
+IDENTITY = {"session": PROSE_ID, "tool": "claude", "runtime": {}}
+BIND = {"where": "local/dev-prose", "identity": IDENTITY, "context": panes.PROSE, "request": "t:r"}
+CHANNEL = {**BIND, "surface": "channel", "human": "t:r"}
+LATER = {"where": "local/dev-prose", "identity": IDENTITY, "context": "One more thing.", "request": "t:r", "human": "t:r"}
+ASKED = {"where": "local/dev-prose", "session": {"id": PROSE_ID}, "text": "no menu", "question": "q"}
+PAYLOADS = {"init-stores": None, "dev-bind": CHANNEL, "dev-later": LATER, "dev-tick": None, "dev-register": ASKED,
+            "dev-scan": {"questions": [{**ASKED, "kind": "question"}], "sessions": {}}}
+
+
+def probes(code):
+    return [json.loads(line) for line in (code.parent / "probes.jsonl").read_text().splitlines()]
+
+
+def discussion_rows(data, sql):
+    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
+        return db.execute(sql).fetchall()
+
+
+@pytest.mark.parametrize("sub", DEV_ONLY)
+def test_under_a_development_subcommand_no_socket_is_opened_and_the_settings_file_is_never_opened(tmp_path, sub):
+    home, canary = fake_home(tmp_path)                                       # Review Focus 1; rulings 10 and 14
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    if sub == "dev-later":                                                   # it needs a main-channel discussion to stand
+        assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
+    out, events = recorded(sys.executable, code, data, sub, PAYLOADS[sub], home)
+    assert out.returncode == 0, out.stderr
+    tried = probes(code)
+    assert tried[-1]["where"] != "import" or sub == "init-stores"            # the subcommand's own function tried too
+    for got in tried:
+        assert got["socket"] == got["resolve"] == got["urlopen"] == ["OSError", REFUSED_SOCKET], got
+        if got["where"] != "import":
+            assert got["config"][0] == "FileNotFoundError" and got["settings"] == STAND_IN_SETTINGS, got
+    names = [event for event, _ in events]
+    assert "socket.__new__" in names and "socket.connect" not in names and "socket.bind" not in names
+    assert str(canary) not in [path for event, path in events if event == "open"]
+    assert not (data / NO_CONFIG).exists()
+
+
+def test_where_nothing_is_stood_in_the_recorder_sees_the_socket_and_the_settings_file(tmp_path):
+    # The control: `capabilities` runs everywhere and is not stood in (C8.7), so the copy's import opens its socket,
+    # and a read of the settings, here the canary's under the test's HOME, is an `open` that the recorder writes.
+    home, canary = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, {**CHANNEL_STUBS, "direct_threads.py": CHANNEL_STUBS["direct_threads.py"]
+                                          + "probe('everywhere')\n"})
+    out, events = recorded(sys.executable, code, data, "capabilities", None, home)
+    assert out.returncode == 0, out.stderr
+    got = probes(code)[-1]
+    assert got["socket"] == "done" and got["config"] == "done" and got["settings"]["bot_token"] == "canary"
+    assert str(canary) in [path for event, path in events if event == "open"]
+
+
+def test_a_copy_that_imports_notify_discord_only_inside_a_function_is_stood_in_all_the_same(tmp_path):
+    # At 10abc17 direct_threads.py imports notify_discord at its top, and discord_qna.py only inside functions. A copy
+    # whose direct_threads did the same would have no notify_discord imported when the launcher stands Discord in: the
+    # launcher imports the copy's own itself, so that the first import inside a function finds it stood in (ruling 10).
+    home, canary = fake_home(tmp_path)
+    top = "import notify_discord as discord\n"
+    late = CHANNEL_STUBS["direct_threads.py"].replace(top, "", 1).replace(
+        "def publish(key):\n", "def publish(key):\n    " + top, 1)
+    assert late.count(top) == 1 and "notify_discord" not in late.split("def publish(key):")[0]
+    code, data = code_and_data(tmp_path, {**CHANNEL_STUBS, "direct_threads.py": late})
+    out, events = recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)
+    assert out.returncode == 0, out.stderr
+    assert str(canary) not in [path for event, path in events if event == "open"]
+    (published,) = [got for got in probes(code) if got["where"] == "publish"]
+    assert published["config"][0] == "FileNotFoundError" and published["settings"] == STAND_IN_SETTINGS
+    assert discussion_rows(data, "SELECT channel, state FROM posts") == [("100", "done")]    # posted to the stand-in
+
+
+def test_the_stood_in_api_answers_three_calls_and_refuses_every_other():
+    first = launcher_module.stand_in_api("POST", "/channels/100/messages", {"content": "x"})
+    second = launcher_module.stand_in_api("POST", "/channels/100/messages", {"content": "y"})
+    assert set(first) == {"id"} and first["id"].isdigit() and int(second["id"]) > int(first["id"])
+    assert abs(((int(first["id"]) >> 22) + 1420070400000) / 1000 - time.time()) < 60       # on Discord's clock
+    assert launcher_module.stand_in_api("GET", "/users/@me") == {"id": "400"}
+    assert launcher_module.stand_in_api("GET", "/channels/100/messages?limit=100") == []
+    for method, path in (("POST", "/channels/100/threads"), ("PUT", "/channels/1/thread-members/200"),
+                         ("GET", "/channels/100"), ("DELETE", "/channels/100/messages/1")):
+        with pytest.raises(ValueError):
+            launcher_module.stand_in_api(method, path, {})
+
+
+def test_dev_bind_with_a_main_channel_surface_publishes_its_opening_to_the_stand_in(tmp_path):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    out, _ = recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)
+    key = json.loads(out.stdout)["discussion_id"]
+    ((state, created),) = discussion_rows(data, "SELECT state, created FROM discussions")
+    assert state == "active" and time.time() - created < 60                 # as `save` made it: not put 60 s back
+    assert discussion_rows(data, "SELECT kind, human FROM surfaces") == [("channel", "t:r")]
+    ((post, channel, posted, message),) = discussion_rows(data, "SELECT key, channel, state, message FROM posts")
+    assert (post, channel, posted) == (f"surface:{key}:0", "100", "done") and message.isdigit()
+
+
+@pytest.mark.parametrize("bad", [{**BIND, "surface": "forum"}, {**BIND, "surface": "channel"},
+                                 {**BIND, "surface": "channel", "human": ""}])
+def test_dev_bind_refuses_a_surface_it_does_not_know_and_a_channel_without_its_human_request(tmp_path, bad):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    out, _ = recorded(sys.executable, code, data, "dev-bind", bad, home)
+    assert (out.returncode, out.stdout) == (1, "") and not (data / "direct-threads.sqlite3").exists()
+
+
+def test_dev_later_saves_and_publishes_a_later_message_and_never_opens_a_discussion(tmp_path):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    key = json.loads(recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].stdout)["discussion_id"]
+    digest = hashlib.sha256(b"One more thing.").hexdigest()[:16]
+    out, _ = recorded(sys.executable, code, data, "dev-later", LATER, home)
+    assert json.loads(out.stdout) == {"discussion_id": key, "digest": digest}
+    posts = dict(discussion_rows(data, "SELECT key, message FROM posts"))
+    assert set(posts) == {f"surface:{key}:0", f"later:{key}:{digest}:0"}
+    assert int(posts[f"later:{key}:{digest}:0"]) > int(posts[f"surface:{key}:0"])
+    again, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "context": panes.PROSE}, home)
+    assert json.loads(again.stdout) == {"discussion_id": key, "digest": None}          # the opening's own words
+    before = discussion_rows(data, "SELECT COUNT(*) FROM discussions")
+    for refused in ({**LATER, "human": "t:other"}, {**LATER, "where": "local/dev-menu"}):
+        out, _ = recorded(sys.executable, code, data, "dev-later", refused, home)
+        assert (out.returncode, out.stdout) == (1, "")
+    assert discussion_rows(data, "SELECT COUNT(*) FROM discussions") == before
+    assert len(discussion_rows(data, "SELECT 1 FROM surface_messages")) == 1
+
+
+def test_dev_later_ends_before_any_publish_where_save_names_a_discussion_that_is_no_main_channels(tmp_path):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    words = "A thread's own opening."
+    thread = json.loads(recorded(sys.executable, code, data, "dev-bind", {**BIND, "context": words}, home)[0].stdout)
+    assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
+    posts = discussion_rows(data, "SELECT COUNT(*) FROM posts")
+    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "context": words}, home)
+    assert (out.returncode, out.stdout) == (1, "") and thread["discussion_id"]
+    assert discussion_rows(data, "SELECT COUNT(*) FROM posts") == posts
+
+
+def test_dev_bind_with_channel_ends_before_any_publish_where_the_sessions_discussion_is_a_threads(tmp_path):
+    # A session bound without the flag keeps that discussion: the copy's `save` names it again for the same words and
+    # request, and its `publish` of a thread's discussion that is `active` with no thread raises `Thread creation
+    # outcome uncertain` (direct_threads.py:368-370 and 540-544 at 10abc17). The launcher says why, in its own words.
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    thread = json.loads(recorded(sys.executable, code, data, "dev-bind", BIND, home)[0].stdout)["discussion_id"]
+    out, _ = recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)
+    assert (out.returncode, out.stdout) == (1, "")
+    assert "dev-bind: the session's discussion is a thread's; reset the fleet to bind it a main-channel surface" in out.stderr
+    assert discussion_rows(data, "SELECT id, state FROM discussions") == [(thread, "active")]
+    assert discussion_rows(data, "SELECT kind FROM surfaces") == [("thread",)]
+    assert discussion_rows(data, "SELECT COUNT(*) FROM posts") == [(0,)]
+    assert "publish" not in [got["where"] for got in probes(code)]          # the copy's publish was never called
+
+
+@pytest.mark.parametrize("lacking", ["request", "human"])
+@pytest.mark.parametrize("value", ["", None])
+def test_dev_later_ends_before_the_copy_is_called_where_its_request_or_its_human_is_no_name(tmp_path, lacking, value):
+    # The copy's `save` looks for a surface under a human request only where it is given both names, and opens a
+    # discussion otherwise (direct_threads.py:375 and 387 at 10abc17): `dev-later` never opens one (C8.7).
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
+    before = discussion_rows(data, "SELECT id, state FROM discussions")
+    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, lacking: value}, home)
+    assert (out.returncode, out.stdout) == (1, "") and "dev-later: " in out.stderr
+    assert discussion_rows(data, "SELECT id, state FROM discussions") == before
+    assert discussion_rows(data, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
+
+
+def test_dev_later_makes_no_store_where_there_is_none(tmp_path):
+    home, _ = fake_home(tmp_path)                                            # C8.7: it ends with nothing written
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    out, _ = recorded(sys.executable, code, data, "dev-later", LATER, home)
+    assert (out.returncode, out.stdout) == (1, "")
+    assert "dev-later: no main-channel discussion stands under that request" in out.stderr
+    assert not (data / "direct-threads.sqlite3").exists()

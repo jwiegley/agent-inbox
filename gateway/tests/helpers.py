@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -1187,3 +1188,54 @@ def declare(spool: Path, argv: list[str], *, tmux_session: str = "agentdeck_ares
     record = tool.build_record(argv, tmux_session, now)
     tool.write_record(record, spool)
     return record
+
+
+# Phase 2E's handover (C8.7): the launcher stands Discord in for its development subcommands. A test that runs one
+# against a copy that holds `notify_discord.py` runs it under a HOME of its own, whose settings file is a canary, and
+# under a recorder that writes what the launcher's process opened and which sockets it tried.
+
+def fake_home(tmp_path: Path) -> tuple[Path, Path]:
+    """A HOME under `tmp_path` and the canary in it, `(home, canary)`: a Discord settings file where the copy's
+    `notify_discord` looks for John's, `~/.config/agent-deck/config.toml`, so that a stand-in that failed could open
+    the canary alone, and a recorder would name it."""
+    home = tmp_path / "home"
+    canary = home / ".config" / "agent-deck" / "config.toml"
+    canary.parent.mkdir(parents=True)
+    canary.write_text('[conductor.discord]\nchannel_id = "999"\nuser_id = "998"\nbot_token = "canary"\n')
+    return home, canary
+
+
+# A program for `python -I -B -c`: `<log> <script> <the script's arguments>`. It appends to `<log>` one JSON line,
+# `[event, str(args[0]) if args else None]`, for each `open` audit event and each event of the `socket` module, then
+# runs `<script>` as `__main__` with its arguments. Its hook is added first, so it sees an event before a hook of the
+# script's own refuses it. The hook keeps the log and `json.dumps` as its own defaults, and writes nothing once the
+# log is closed, so that it raises nothing while the interpreter ends.
+RECORDER = textwrap.dedent("""\
+    import json, runpy, sys
+    log = open(sys.argv[1], "a", buffering=1)
+    def record(event, args, log=log, dumps=json.dumps):
+        if (event == "open" or event.startswith("socket.")) and not log.closed:
+            log.write(dumps([event, str(args[0]) if args else None]) + "\\n")
+    sys.addaudithook(record)
+    sys.argv = sys.argv[2:]
+    runpy.run_path(sys.argv[0], run_name="__main__")
+    """)
+
+
+def recorded(python: Path | str, code: Path, data: Path, sub: str, payload: dict | None, home: Path,
+             env: dict | None = None) -> tuple[subprocess.CompletedProcess, list[list]]:
+    """The launcher's `sub` run by `python` under RECORDER, from the copy at `code` on `data`, with `payload` as JSON
+    on its stdin (an empty stdin when None) and HOME at `home`, over `env`, else over this process's environment: the
+    finished process, and the events the recorder wrote, each `[event, first argument as a text or None]`. It adds
+    nothing but HOME: a caller that runs a real copy gives, as `env`, the development gateway's whole launch
+    environment, `development_env(cfg)` and the development PATH as `launch.call_launcher` makes it, so that the
+    copy's `agent-deck` is the fleet's stand-in; a stub copy that calls no `agent-deck` takes the test's own. The
+    log is kept in a directory of its own beside `home`, gone when this returns."""
+    with tempfile.TemporaryDirectory(dir=home.parent) as scratch:
+        log = Path(scratch) / "events.jsonl"
+        out = subprocess.run([str(python), "-I", "-B", "-c", RECORDER, str(log), str(LAUNCHER), "--code", str(code),
+                              "--data", str(data), sub], input="" if payload is None else json.dumps(payload),
+                             capture_output=True, text=True, timeout=60,
+                             env={**(os.environ if env is None else env), "HOME": str(home)})
+        events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return out, events
