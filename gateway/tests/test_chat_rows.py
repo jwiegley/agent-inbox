@@ -13,11 +13,14 @@ import pytest
 from agent_inbox.clock import ts
 from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
+from agent_inbox.executors.conductor import _with_reply
 from agent_inbox.executors.discussion import stored_message
 from agent_inbox.lifecycle import close
+from agent_inbox.model import blank_message
 from agent_inbox.readers.discussions import Row, read_discussions
+from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.shape.chats import shape_discussion_chat
-from agent_inbox.store import get_item, put_item
+from agent_inbox.store import get_item, newest_message, put_item, put_message
 from tests import test_engine_withdraw as W
 from tests import test_session_chats as chats
 from tests.fakes import FakeSources
@@ -259,7 +262,9 @@ def test_the_marker_gained_shapes_the_chat_again_and_the_marker_lost_takes_no_st
     assert key in keys(ctx)
     set_capabilities(ctx, Capabilities(r1=True, r2=True))
     read(ctx, engine, store, NOW + 10)
-    assert key in keys(ctx) and get_item(ctx.db, CHAT_ID)["ask"] == "Should the index be rebuilt now?"
+    # The stored message is still the chat's newest agent message, though no shaper makes it now: the chat goes on
+    # reading from it (ruling 22 of phase 2E), and its chips are never an older question's under it.
+    assert key in keys(ctx) and (reads_from(ctx)[0], reads_from(ctx)[3]) == ("Anything else?", ts(NOW - 300))
 
 
 def test_a_rows_message_brings_the_chat_back_only_when_it_is_the_chats_newest_agent_message(tmp_path):  # Review Focus 5
@@ -276,6 +281,124 @@ def test_a_rows_message_brings_the_chat_back_only_when_it_is_the_chats_newest_ag
     read(ctx, engine, store, NOW + 10)
     back = get_item(ctx.db, CHAT_ID)
     assert (back["state"], back["stream"] is not None, back["since"]) == ("open", True, ts(NOW - 30))
+
+
+# The chat's newest agent message is the newest that the store holds of any source (C8.3, "When the chat is shaped
+# again"; ruling 22 of phase 2E): a prose question's page and a reply of the direct route stand in a discussion's
+# chat too, and the shaper sees neither.
+
+PROSE = "The flush is slow on the old disks.\n\nShall I move it to the new host?"
+PROSE_ASK = "Shall I move it to the new host?"
+SEND_KEY = "reply:send:5f0e1d2c-3b4a-4c5d-8e6f-7a8b9c0d1e2f"
+
+
+def done_for_now(ctx, at):
+    put_item(ctx.db, close(get_item(ctx.db, CHAT_ID), "done_for_now", "done_for_now", at, TZ), at, ctx.tag_key)
+
+
+def paged(ctx, engine, store, now, number, *questions):
+    """`read`, with the scanner's pass `number` that pages `questions` as SESSION's, the session idle at its prompt,
+    so that a question of it is prose and joins its chat (CC-9)."""
+    raw = {**chats.RAW_PASS, "timestamp": f"2026-11-07T14:{20 + number}:40", "questions": list(questions),
+           "completed_at": f"2026-11-07T14:{20 + number}:50", "stalled_sessions": [], "steward_alerts": [],
+           "errors": [], "actions": [], "session_ids": {"local/ingest-worker-3": SESSION}}
+    sessions = ctx.catalog.sessions()
+    sessions = {**sessions, SESSION: dataclasses.replace(sessions[SESSION], substate="idle-at-empty-prompt")}
+    ctx.clock.t = now
+    engine.sources = FakeSources(now=now, router_rows=[], discussions=read_discussions(store), stewards={},
+                                 sessions=sessions, hosts=ctx.catalog.hosts(), state_changed=True,
+                                 state=StateView(number, parse_pass(raw, "America/Los_Angeles"), {}, {}))
+    run(engine.tick())
+
+
+def a_message_of_another_source(ctx, engine, store, source, at, key=SEND_KEY):
+    """The chat given a newest agent message that the shaper never sees, at `at`: with `prose`, a prose question that
+    the scanner pages, folded by the engine's own tick; with `send`, a reply of the direct route as its executor
+    stores one under `key`, the message and the chat that reads from it (`_with_reply`). Its source key."""
+    if source == "prose":
+        paged(ctx, engine, store, at, 1, {"where": "local/ingest-worker-3", "status": "waiting", "question": PROSE})
+        return newest_message(ctx.db, CHAT_ID, "agent")[0]
+    reply = {**blank_message(CHAT_ID, None, "agent", ts(at)), "text": PROSE, "format": "markdown", "ask": PROSE_ASK}
+    chat = get_item(ctx.db, CHAT_ID)
+    put_item(ctx.db, _with_reply(chat, reply, "john", bring_back=True), at, ctx.tag_key)
+    put_message(ctx.db, reply, at, key, False)
+    return key
+
+
+def reads_from(ctx):
+    item = get_item(ctx.db, CHAT_ID)
+    return item["ask"], item["chat"]["quick_replies"], item["chat"]["last_agent_at"], item["since"]
+
+
+@pytest.mark.parametrize("source", ["prose", "send"])
+def test_a_chat_shaped_again_still_reads_from_its_newest_agent_message_of_another_source(tmp_path, source):
+    # The parked finding of Task 4, its wider root: the shaper's newest is the newest of the discussion's messages
+    # alone, and a reshape wrote its ask, chips and time over a newer prose page's or direct-route reply's.
+    row = f"later:{DISCUSSION}:{D16}"
+    ctx, store, engine = rows_ctx(tmp_path, later=[(D16, "conv:req-1", LATER, NOW + 100)],
+                                  posts=[(row + ":0", "posting", None)])
+    read(ctx, engine, store, NOW)
+    assert reads_from(ctx) == ("Should the index be rebuilt now?", [], ts(NOW - 598), ts(NOW - 598))
+    key = a_message_of_another_source(ctx, engine, store, source, NOW + 50)
+    theirs = (PROSE_ASK, ["Yes", "No"], ts(NOW + 50), ts(NOW + 50))
+    assert key not in (DISC_KEY, REPLY_KEY) and reads_from(ctx) == theirs
+    risk = get_item(ctx.db, CHAT_ID)["risk"]
+    read(ctx, Engine(ctx, None), store, NOW + 60)                           # a restart: the chat is shaped again
+    after = get_item(ctx.db, CHAT_ID)
+    assert reads_from(ctx) == theirs and after["risk"] == risk and newest_message(ctx.db, CHAT_ID, "agent")[0] == key
+    assert (after["chat"]["route"], after["chat"]["binding"]) == ("discussion", DISCUSSION)   # the shaper's still
+    post_done(store, row + ":0")                                            # a message of the discussion's after it
+    read(ctx, engine, store, NOW + 110)
+    assert reads_from(ctx) == ("Anything else?", [], ts(NOW + 100), ts(NOW + 100))
+
+
+def test_a_shaped_message_that_is_the_chats_newest_is_read_as_it_is_now_shaped(tmp_path):
+    # The store's newest agent message is the reply, which the shaper makes again with other words: the chat reads
+    # from the shaping, never from the message as the store held it before this write.
+    ctx, store, engine = rows_ctx(tmp_path)
+    read(ctx, engine, store, NOW)
+    with closing(sqlite3.connect(store)) as db, db:
+        db.execute("UPDATE turns SET result = 'Append speed it is. Shall I rebuild the index now?'")
+    read(ctx, engine, store, NOW + 5)
+    assert newest_message(ctx.db, CHAT_ID, "agent")[0] == REPLY_KEY
+    assert reads_from(ctx) == ("Shall I rebuild the index now?", ["Yes", "No"], ts(NOW - 598), ts(NOW - 598))
+
+
+@pytest.mark.parametrize("source", ["prose", "send"])
+def test_a_rows_message_older_than_a_message_of_another_source_brings_no_chat_back_and_changes_no_ask(tmp_path, source):
+    # The parked finding of Task 4 (the task review's probe): a row newer than every message of its discussion,
+    # and older than a message that the chat holds from another source, is not the chat's newest agent message.
+    key = f"later:{DISCUSSION}:{D16}"
+    ctx, store, engine = rows_ctx(tmp_path, later=[(D16, "conv:req-1", LATER, NOW - 300)],
+                                  posts=[(key + ":0", "posting", None)])
+    read(ctx, engine, store, NOW)
+    other = a_message_of_another_source(ctx, engine, store, source, NOW + 50)
+    theirs = reads_from(ctx)
+    done_for_now(ctx, NOW + 51)
+    post_done(store, key + ":0")
+    read(ctx, engine, store, NOW + 60)
+    assert key in keys(ctx) and newest_message(ctx.db, CHAT_ID, "agent")[0] == other
+    assert get_item(ctx.db, CHAT_ID)["state"] == "done_for_now" and reads_from(ctx) == theirs
+
+
+def test_of_two_messages_at_one_time_the_chats_newest_is_the_one_the_store_took_last(tmp_path):
+    # `store.newest_message`'s own order, `at` and then `seq`: a row's message stored after a message of another
+    # source at the same time is the chat's newest and brings it back; one stored before it is not.
+    key, again = f"later:{DISCUSSION}:{D16}", SEND_KEY[:-1] + "0"
+    ctx, store, engine = rows_ctx(tmp_path, later=[(D16, "conv:req-1", LATER, NOW + 50)],
+                                  posts=[(key + ":0", "posting", None)])
+    read(ctx, engine, store, NOW)
+    a_message_of_another_source(ctx, engine, store, "send", NOW + 50)
+    done_for_now(ctx, NOW + 51)
+    post_done(store, key + ":0")
+    read(ctx, engine, store, NOW + 60)
+    assert newest_message(ctx.db, CHAT_ID, "agent")[0] == key
+    assert get_item(ctx.db, CHAT_ID)["state"] == "open" and reads_from(ctx)[0] == "Anything else?"
+    a_message_of_another_source(ctx, engine, store, "send", NOW + 50, key=again)    # and now the other way round
+    done_for_now(ctx, NOW + 61)
+    read(ctx, Engine(ctx, None), store, NOW + 90)
+    assert newest_message(ctx.db, CHAT_ID, "agent")[0] == again
+    assert get_item(ctx.db, CHAT_ID)["state"] == "done_for_now" and reads_from(ctx)[0] == PROSE_ASK
 
 
 @pytest.mark.parametrize("later,repeated_at", [(False, NOW - 600), (True, NOW - 300)])

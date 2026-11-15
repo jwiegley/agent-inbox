@@ -87,8 +87,8 @@ from agent_inbox import copycaps, stewardlines
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.declared import Declared, asked_since, standing
-from agent_inbox.executors.conductor import (REPLY_KEY, conductor_name_of, empty, following, made_chat, match_replies,
-                                             sent_again, session_of_conductor)
+from agent_inbox.executors.conductor import (REPLY_KEY, _with_reply, conductor_name_of, empty, following, made_chat,
+                                             match_replies, sent_again, session_of_conductor)
 from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut_off
 from agent_inbox.executors.discussion import note_held, settle_left
 from agent_inbox.executors.router import EXPIRED
@@ -1052,12 +1052,16 @@ class Engine(Withdrawal, Declared):
         a message however often it is shaped (`executors.discussion.note_held`; C8.4). The chat is shaped with the
         approved copy's marker `handover` (C8.9), which shows the discussions' later messages and the messages shown
         after a hold (C8.3), and again when the marker is gained or lost; a row gained and a receipt that moved stand
-        on the discussions themselves, and a message that the store took under the marker stays when it is lost. A
-        chat that takes an agent's message the store did not hold is noted for withdrawal's rule 5
-        (`_new_agent_messages`), but a row's message, under a source key `later:` or `shown:`, only where its `at`
-        is the shaped chat's `chat.last_agent_at`, the time of its newest agent message: a row that joins the chat
-        before a message it already holds, as one made long before the copy carried the marker may, takes the place
-        its time gives it and brings nothing back (C8.3, "When the chat is shaped again")."""
+        on the discussions themselves, and a message that the store took under the marker stays when it is lost.
+        The shaper's newest agent message is the newest of the discussions' own, and the chat is stored reading from
+        the newest that it holds of any source, a prose question's or a reply of the direct route among them
+        (`_reading_newest`). A chat that takes an agent's message the store did not hold is noted for withdrawal's
+        rule 5 (`_new_agent_messages`), but for a row's message, under a source key `later:` or `shown:`, only
+        where one of them is, once the shaping's messages are stored, the chat's newest agent message of any source
+        as the store holds it (`store.newest_message`): a row that joins the chat before a message it already
+        holds, as one made long before the copy carried the marker may, or one older than a prose question's page
+        that John has since read, takes the place its time gives it and brings nothing back (C8.3, "When the chat
+        is shaped again")."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
         absent = self._absent_from(session_id, snap)
@@ -1072,7 +1076,8 @@ class Engine(Withdrawal, Declared):
             positron_hosts=self.ctx.cfg.positron_hosts, tz=self.ctx.cfg.tz, now=snap.now, remote_unproven=unproven,
             absent_from=absent, handover=handover)
         stored = get_item(self.ctx.db, item["id"])
-        written = self._store(merge(stored, item), stored, snap.now)
+        written = self._store(merge(stored, _reading_newest(self.ctx.db, item, messages)), stored, snap.now)
+        rows = set()  # the rows' messages that the store did not hold
         for source_key, message in messages:
             try:
                 if (message["delivery"] or {}).get("resend") and sent_again(self.ctx.db, item["id"],
@@ -1084,9 +1089,13 @@ class Engine(Withdrawal, Declared):
                 continue
             if kept["from"] == "john" and (kept["delivery"] or {}).get("state") == "held_unsent":
                 note_held(self.ctx.db, written["id"], kept)  # logged once, by the write's own row (C8.4)
-            if kept["from"] == "agent" and kept["rev"] == 1 and kept["seq"] > head and (
-                    not source_key.startswith(_ROW_KEYS) or kept["at"] == item["chat"]["last_agent_at"]):
-                self._new_agent_messages.add(written["id"])
+            if kept["from"] == "agent" and kept["rev"] == 1 and kept["seq"] > head:
+                if source_key.startswith(_ROW_KEYS):
+                    rows.add(source_key)
+                else:
+                    self._new_agent_messages.add(written["id"])
+        if rows and (newest := newest_message(self.ctx.db, written["id"], "agent")) is not None and newest[0] in rows:
+            self._new_agent_messages.add(written["id"])
         self._chats[session_id] = read
 
     def _absent_from(self, session_id: str, snap: Snapshot) -> frozenset[str]:
@@ -1158,6 +1167,33 @@ class Engine(Withdrawal, Declared):
         if stored is not None:  # a new wait, with its escapes as shaped
             merged = {**reopen(merged), "since": item["since"], "escapes": copy.deepcopy(item["escapes"])}
         self._store(merged, stored, snap.now)
+
+
+def _reading_newest(db: sqlite3.Connection, chat: dict, messages: list[tuple[str, dict]]) -> dict:
+    """`chat`, a discussion's chat as its shaper made it with `messages`, reading from the chat's newest agent
+    message of any source (C8.3, "When the chat is shaped again"; C1.1, C1.2). The shaper reads the discussion store
+    alone, so its newest is the newest of the openings, the replies and the rows' messages; the chat may also hold a
+    prose question's message, a reply of the direct route, or a message that the shaper no longer makes, a reply
+    past its 30 days among them. Where the newest agent message that the store holds (`store.newest_message`) is
+    none of `messages` and stands after each of them, the chat is returned as a copy with its `since`, its ask, its
+    chips, its risk and `chat.last_agent_at` that message's, as its executor read them when it stored it
+    (`executors.conductor._with_reply`), so that shaping the chat again writes an older question's over none of
+    them; everything else stays the shaper's, the route, the binding and the turn among it. Else `chat` as it is.
+    The place is the store's own, `at` and then `seq`: of two at one time the stored message stands after a shaped
+    one that the store holds already, which it took earlier, and before one that it has yet to take."""
+    found = newest_message(db, chat["id"], "agent")
+    if found is None:
+        return chat
+    source_key, message = found
+    shaped = [key for key, made in messages if made["from"] == "agent"]
+    last = chat["chat"]["last_agent_at"]
+    if source_key in shaped or message["at"] < last:
+        return chat
+    if message["at"] == last:
+        newest = [key for key, made in messages if made["from"] == "agent" and made["at"] == last][-1]
+        if not holds_message(db, newest):
+            return chat
+    return _with_reply(chat, message, chat["chat"]["turn"], bring_back=False)
 
 
 def _row_within(discussion: Discussion, turns: list[Turn], now: float, cutoff: float) -> bool:
