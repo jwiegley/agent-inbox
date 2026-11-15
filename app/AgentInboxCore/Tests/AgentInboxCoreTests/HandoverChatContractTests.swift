@@ -6,8 +6,9 @@ import AgentInboxFixtures
 /// The chat's side of the handover of what it showed (C3.4, C8.3, C8.4; CC-74), on the manifest `handover-basic`, whose
 /// fake gateway captures as hera does and whose director takes a turn written under the surface's newest question and
 /// holds one written under any other message: a reply and a Send again under the newest message are taken; a message
-/// that leaves the outbox after the session has said more is held, never put to the later message; and a reply under a
-/// page that the director does not hold reads `Held: nothing sent` with Send again, the app sending nothing by itself.
+/// that leaves the outbox after the session has said more is held, never put to the later message; a reply under a
+/// page that the director does not hold is sent by hera's direct route (CC-75); and one that names no message reads
+/// `Held: nothing sent` with Send again, the app sending nothing by itself.
 ///
 /// It imports `AgentInboxCore` without `@testable`, so it compiles only against the public API, as the app does (PP-20).
 @MainActor @Suite struct HandoverChatContractTests {
@@ -169,8 +170,9 @@ import AgentInboxFixtures
 
     // MARK: Under a message the director does not hold
 
-    /// Review Focus 2; rulings 4 and 15.
-    @Test func aReplyUnderAPageTheDirectorDoesNotHoldReadsHeldWithSendAgain() async throws {
+    /// John's decision of 2026-11-15 (C3.4, CC-75), in place of rulings 4 and 15: the app names the page as it names
+    /// any newest message, and hera sends the reply by the direct route. The app does nothing of its own for it.
+    @Test func aReplyUnderAPageTheDirectorDoesNotHoldIsSentByTheDirectRoute() async throws {
         let c = try await open()
         c.fake.proseQuestion(
             session: HandoverIDs.session, detail: "Which window, 22:00 or 02:00?", ask: "Which window, 22:00 or 02:00?")
@@ -181,18 +183,31 @@ import AgentInboxFixtures
         await c.model.send()
         let sent = try #require(bodies(c, "/messages").last), id = try #require(sent["message_id"] as? String)
         #expect(sent["shown_message_id"] as? String == page && c.fake.captured(id) == "other")
+        #expect(c.fake.capturedKind(id) == "not_directors")
+        advance(c, 3); advance(c, 1); try await refresh(c)
+        let mine = try #require(message(id, in: c.model.entries))
+        #expect(mine.delivery?.state == .sent && mine.delivery?.line == "Sent; no reply matched yet" && mine.delivery?.resend == false)
+        #expect(mine.binding == nil)
+        // The app shows hera's line and no other, and sent nothing by itself.
+        #expect(c.model.line == nil && bodies(c, "/messages").count == 1 && bodies(c, "/resend").isEmpty)
+        // The session's reply joins the chat, and is what the next message names.
+        c.fake.sessionReplies(HandoverIDs.session, text: "02:00 it is.")
+        try await refresh(c)
+        #expect(message(id, in: c.model.entries)?.delivery?.state == .replied)
+        let reply = try #require(ChatModel.shownMessageId(in: c.model.entries))
+        #expect(reply != page && reply == c.model.entries.last?.id)
+    }
+
+    /// A tap made while the chat lists no agent message names none: hera hands it over as `other`, and it is held,
+    /// never typed by the direct route (C3.4; ruling 17).
+    @Test func aReplyThatNamesNoMessageReadsHeldWithSendAgain() async throws {
+        let c = try await open()
+        let id = Ids.newUUID()
+        _ = try await c.client.call(.postMessage(chatId: HandoverIDs.chat, body: MessageBody(
+            messageId: id, text: "Yes.", asCommand: false, confirm: nil, holdMs: 3000, shownMessageId: nil)))
+        #expect(c.fake.captured(id) == "other" && c.fake.capturedKind(id) == "none")
         advance(c, 3); advance(c, 1); try await refresh(c)
         let mine = try #require(message(id, in: c.model.entries))
         #expect(mine.delivery?.state == .heldUnsent && mine.delivery?.line == "Held: nothing sent" && mine.delivery?.resend == true)
-        // The app shows hera's line and no other, and sent nothing by itself.
-        #expect(c.model.line == nil && bodies(c, "/messages").count == 1 && bodies(c, "/resend").isEmpty)
-        // Send again, the page still the chat's newest agent message: it names the page again, and is held again.
-        await c.model.resend(id)
-        let again = try #require(bodies(c, "/resend").last), resendId = try #require(again["resend_id"] as? String)
-        #expect(bodies(c, "/resend").count == 1 && again["shown_message_id"] as? String == page)
-        advance(c, 3); advance(c, 1); try await refresh(c)
-        let heldAgain = try #require(message(resendId, in: c.model.entries))
-        #expect(heldAgain.delivery?.state == .heldUnsent && heldAgain.delivery?.line == "Held: nothing sent")
-        #expect(heldAgain.delivery?.resend == true)
     }
 }

@@ -19,8 +19,9 @@ import Foundation
 /// `ask:` item: the fixture holds each declared item as accepted, and a test that needs another shape `emit`s it. Of the
 /// handover of what the chat showed (C3.4, C8.3, C8.4): the equivalence of a message shown after a hold with the one it
 /// repeats, the rule after a hold (`NOT_SHOWN`), `ANOTHER_TURNS_SEND`, the 20 s rule of a turn handed over with nothing,
-/// the session's reply to a turn the director took, the post after a hold, the check of a name against C8.4's pattern,
-/// and the log line `handover.held`. A test that needs a message after a hold calls `discussionSays` with a `shown:`
+/// the session's reply to a turn the director took, the post after a hold, and the log line `handover.held`; of the
+/// direct route's wait for the discussion's own writer (C8.6), a turn that the director took and that waits for its
+/// reply, and a Discord turn, of which the fake has none; and of a notification's reply, everything. A test that needs a message after a hold calls `discussionSays` with a `shown:`
 /// source.
 ///
 /// Time is the injected clock's, and it moves only when a test says so: a hold takes effect at the first `advance(to:)` that
@@ -99,13 +100,21 @@ import Foundation
 ///   the session's tool, and a steward's grammar on the direct route. `GET /v1/chats/{id}/messages` serves
 ///   `chat-messages.json` and the messages posted since.
 ///   Its `shown_message_id` (C3.4, CC-74) is checked with the body's shape, on either route: given, it is `null` or
-///   `m-` and a seq, else 400 `malformed`; a body without the key is taken. On the route `discussion` the fake captures
-///   at the acceptance, and never after, the director's name for the message named (`captured(_:)`): by the source of
-///   the chat's agent message of that id, which a manifest's message entry names (`source`) or `discussionSays` gives,
-///   `opening:<discussion>` for `disc:<discussion>`, `answer:<event>` for `reply:<event>`, a `later:` or `shown:` key as
-///   it stands; `other` for a message with no source, a `null`, and an id that names no agent message of the chat; and
-///   for a body without the key, the name of the chat's newest agent message, by `at`, then `seq`, `other` where it has
-///   none. A replay captures nothing anew, whatever its body names, and the direct route captures nothing. While the
+///   `m-` and a seq, else 400 `malformed`; a body without the key is taken. In a chat whose route is `discussion` the
+///   fake captures at the acceptance, and never after, the director's name for the message named (`captured(_:)`): by
+///   the source of the chat's agent message of that id, which a manifest's message entry names (`source`) or
+///   `discussionSays` gives, `opening:<discussion>` for `disc:<discussion>`, `answer:<event>` for `reply:<event>`, a
+///   `later:` or `shown:` key as it stands; `other` for a message with no source, a name that C8.4's pattern refuses, a
+///   `null`, and an id that names no agent message of the chat; and for a body without the key, the name of the chat's
+///   newest agent message, by `at`, then `seq`, `other` where it has none. With the name it keeps the capture's kind,
+///   as hera does (`capturedKind(_:)`). A replay captures nothing anew, whatever its body names, and a chat that binds
+///   no discussion captures nothing. A message whose kind is `not_directors`, written under a message that the
+///   director does not hold which is the chat's newest agent message, as a prose question's page and the session's
+///   reply to an earlier such message, goes by the direct route while the copy carries `handover` (C3.4, CC-75): it
+///   binds no discussion, meets a steward's grammar, and ends as `nextSendOutcome` says, `sent` by default, with
+///   `sessionReplies` bringing its reply; but while a message of John's to the chat's discussion is in its hold,
+///   `sending` or `saved`, nothing is typed and it reads `held_unsent`, `Held: nothing sent`, with Send again (C8.6
+///   "One writer at a time"). Every other message goes to its discussion. While the
 ///   copy carries `handover`, the tick after the `saved` is the director's (C8.4): N is the chat's newest agent message
 ///   that has a source and binds the turn's own discussion, and a turn whose capture is no `other` and names N is
 ///   taken, `sent`, `Sent {time_s}` at the tick's time in hera's zone, `sent_at` that time and `saved_at` kept; any
@@ -114,11 +123,12 @@ import Foundation
 /// - `POST /v1/chats/{id}/messages/{message_id}/resend`, Send again: refused in hera's order (C3.4); 202 held, op `resend`,
 ///   John's new message under `resend_id` with the original's text, `in_hold`, and the original's `resend` false; when
 ///   the hold is due, the new message `sending`, then by the route that held the original: a discussion's turn held
-///   before its send, the message that binds its discussion, as that discussion's next turn, `saved`, never by the
-///   direct route; any other as a send of the direct route ends. An undo cancels it and offers the original's Send
-///   again, as a drop for a held Chat under way does. Its `shown_message_id` is checked and, for a discussion's turn,
-///   captured as a message's is, under the `resend_id`: what its own body names, never what the original's did (C3.4),
-///   and the director's tick takes or holds the new message by it.
+///   before its send, the message that binds its discussion, as that discussion's next turn, `saved`; any other as a
+///   send of the direct route ends. An undo cancels it and offers the original's Send again, as a drop for a held Chat
+///   under way does. Its `shown_message_id` is checked and, for a discussion's turn, captured as a message's is, under
+///   the `resend_id`: what its own body names, never what the original's did (C3.4), and the director's tick takes or
+///   holds the new message by it; where that capture is of the kind `not_directors` while the copy carries `handover`,
+///   the new message binds none and goes by the direct route instead, as a first send would (CC-75).
 /// - `POST /v1/chats` and `POST /v1/items/{id}/chat` with `{}`, the only body it takes without a `message_id`: the
 ///   chat of any session the fake's catalog lists, which stands for hera's: the sessions the log's items that are no
 ///   chat name, the served fleet's sessions and conductors and the manifest's `sessions` (422 `chat_unavailable` for
@@ -318,10 +328,18 @@ public final class FakeGateway: HTTPTransport, @unchecked Sendable {
     /// What hera captured at the acceptance of John's message or Send again `messageId`, its `message_id` or its
     /// `resend_id` (C3.4 "What the gateway captures"): the director's name for the message that the write named,
     /// `opening:<discussion>`, `answer:<event>`, `later:<discussion>:<digest>` or `shown:<discussion>:<digest>`, or
-    /// `other`. `nil` for a write of the direct route, on which nothing is captured, and for an id that no accepted write
-    /// of a discussion's carries.
+    /// `other`. `nil` for a write in a chat that no discussion binds, on which nothing is captured, for a Send again of
+    /// a message of the direct route's, and for an id that no accepted write carries.
     public func captured(_ messageId: String) -> String? {
         lock.withLock { gateway.captures[messageId]?.name }
+    }
+
+    /// The kind of what hera captured at the acceptance of the write `messageId` (C3.4), by which the write is routed
+    /// and `handover.held` counts: `own_discussion` or `another_discussion` for a name of the director's; and for the
+    /// name `other`, `not_directors`, the one kind that goes by the direct route (CC-75), `not_newest`, `none`,
+    /// `unknown` or `unnamed`. `nil` where `captured(_:)` is.
+    public func capturedKind(_ messageId: String) -> String? {
+        lock.withLock { gateway.captures[messageId]?.kind }
     }
 
     /// A row of the director's store makes a message in the discussion chat `chatId`, now (C8.3), and its `message_id` is
@@ -590,6 +608,30 @@ private struct HoldRecord {
     }
 }
 
+/// What hera captures at the acceptance of a write in a chat that a discussion binds (C3.4): the director's name for
+/// the message named, or `other`; that message's id where the write named an agent message of the chat; and the kind,
+/// by which the write is routed and the log counts (C8.4).
+private struct Capture {
+    let name: String
+    let named: String?
+    let kind: String
+}
+
+/// A pattern matched against the whole string, as hera's `fullmatch`. `NSRegularExpression` and not `Regex`: a `Regex`
+/// is not `Sendable`, so Swift 6 refuses it as a static constant.
+private struct WholeMatch {
+    private let regex: NSRegularExpression
+
+    /// `\A` and `\z`, not `^` and `$`: `$` also matches before a final line break.
+    init(_ pattern: String) {
+        regex = try! NSRegularExpression(pattern: "\\A(?:\(pattern))\\z")
+    }
+
+    func matches(_ string: String) -> Bool {
+        regex.firstMatch(in: string, range: NSRange(location: 0, length: string.utf16.count)) != nil
+    }
+}
+
 /// What an `answer_id` or a `message_id` was accepted with, and the hold it made (C3.1, CC-18).
 private struct Binding {
     /// The call that bound the id: a replay is of the same call (hera's `replay_bound`).
@@ -704,10 +746,13 @@ private struct Gateway {
     /// Whether the approved copy carries the handover (C8.9): the manifest's
     /// `health.router_copy.capabilities.handover` is `true`.
     let handover: Bool
-    /// What hera captured at the acceptance of each write of a discussion's, by the write's id, a `message_id` or a
-    /// `resend_id` (C3.4): the director's name for the message named, or `other`, and that message's id where the write
-    /// named an agent message of the chat.
-    var captures: [String: (name: String, named: String?)] = [:]
+    /// What hera captured at the acceptance of each write in a chat that a discussion binds, by the write's id, a
+    /// `message_id` or a `resend_id` (C3.4): the director's name for the message named, or `other`, that message's id
+    /// where the write named an agent message of the chat, and the capture's kind (`Capture`).
+    var captures: [String: Capture] = [:]
+    /// The writes that go by the direct route in a chat that a discussion binds, by the write's id (C3.4, CC-75): a
+    /// message whose capture is of the kind `not_directors`, accepted while the copy carries the handover.
+    var directed: Set<String> = []
     /// The discussion turns `saved` that the director has not bound yet, in the order saved (`directorBinds`).
     var unbound: [(chatId: String, messageId: String)] = []
     /// John's text of a held Reply or a No, then chat on a Positron item, by item id, which no stored or pushed form
@@ -1128,27 +1173,67 @@ private struct Gateway {
         }
     }
 
-    /// What hera captures at the acceptance of a write of a discussion's whose body is `body`, in the chat `chatId`
-    /// (C3.4 "What the gateway captures"). The message named is the chat's agent message whose id `shown_message_id`
-    /// gives, or, for a body without the key, the chat's newest agent message. Its name goes by its source (`sources`):
+    /// What hera captures at the acceptance of a write whose body is `body`, in the chat `chatId`, a turn of which
+    /// would go to `discussion` (C3.4 "What the gateway captures"; hera's `executors.discussion.capture`). The message
+    /// named is the chat's agent message whose id `shown_message_id` gives, or, for a body without the key, the chat's
+    /// newest agent message. A message of one of the director's rows, by its source (`sources`), is named:
     /// `opening:<discussion>` for `disc:<discussion>`, `answer:<event>` for `reply:<event>`, and a `later:` or `shown:`
-    /// key as it stands. Every other case is `other`: a message with no source, as a prose question's page; a key of
-    /// `null`; an id that names no agent message of the chat; and, without the key, a chat with no agent message.
-    private func capture(in chatId: String, _ body: JSONValue) -> (name: String, named: String?) {
+    /// key as it stands, its kind `own_discussion` where the message binds `discussion` and `another_discussion` where
+    /// it binds another; one whose name C8.4's pattern refuses is `other`, `unnamed` (`Self.directorsName`). Every other
+    /// case is `other` too, under the kind that says why: `not_directors` for a message that came by none of the
+    /// director's rows, one with no source, as a prose question's page and a reply of the direct route's, while it is
+    /// the chat's newest agent message, and `not_newest` once the chat has taken one since; `none` for a key of `null`
+    /// and, without the key, a chat with no agent message; `unknown` for an id that names no agent message of the chat.
+    private func capture(in chatId: String, _ body: JSONValue, discussion: JSONValue) -> Capture {
         let agents = agentMessages(of: chatId)
-        let named = body["shown_message_id"].map { key in agents.first { $0["message_id"] == key } } ?? Self.newest(agents)
-        guard let id = named?["message_id"]?.stringValue else { return ("other", nil) }
+        let newest = Self.newest(agents)
+        let given = body["shown_message_id"]
+        let named = given.map { key in agents.first { $0["message_id"] == key } } ?? newest
+        guard let named, let id = named["message_id"]?.stringValue else {
+            return Capture(name: "other", named: nil, kind: given.map { $0.isNull ? "none" : "unknown" } ?? "none")
+        }
         let source = sources[id] ?? ""
+        let directors = ["disc:", "later:", "shown:"].contains { source.hasPrefix($0) }
+            || (source.hasPrefix("reply:") && !source.hasPrefix("reply:send:"))
+        guard directors else {
+            let stands = newest?["message_id"]?.stringValue == id
+            return Capture(name: "other", named: id, kind: stands ? "not_directors" : "not_newest")
+        }
         let name: String = if source.hasPrefix("disc:") {
             "opening:" + source.dropFirst("disc:".count)
         } else if source.hasPrefix("reply:") {
             "answer:" + source.dropFirst("reply:".count)
-        } else if source.hasPrefix("later:") || source.hasPrefix("shown:") {
-            source
         } else {
-            "other"
+            source
         }
-        return (name, id)
+        guard Self.directorsName.matches(name) else { return Capture(name: "other", named: id, kind: "unnamed") }
+        return Capture(name: name, named: id, kind: named["binding"] == discussion ? "own_discussion" : "another_discussion")
+    }
+
+    /// C8.4's one pattern of `shown`, less `other`: the director's own name for a question that a reply may answer.
+    private static let directorsName = WholeMatch(
+        "opening:[0-9a-f]{24}"
+            + "|answer:(?:[0-9]+|app:(?:[0-9a-f]{12}|ha:(?:iphone|watch)):"
+            + "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})"
+            + "|(?:later|shown):[0-9a-f]{24}:[0-9a-f]{16}")
+
+    /// Whether a write whose capture is `capture` goes by the direct route though a discussion binds its chat (C3.4,
+    /// CC-75; hera's `routed_direct`): its kind is `not_directors`, and the copy carries the handover.
+    private func routedDirect(_ capture: Capture) -> Bool {
+        handover && capture.kind == "not_directors"
+    }
+
+    /// Whether a writer of the discussion route stands before a send of the direct route into the chat `chatId` (C8.6
+    /// "One writer at a time"; hera's `_other_writer`): the chat binds a discussion, and a message of John's that binds
+    /// one is in its hold, `sending`, or `saved` and not yet bound by the director's tick. A turn that the director
+    /// took, `sent`, which on hera waits for its reply and holds the direct route too, does not here: the fake brings
+    /// no reply to it, and would hold every later send.
+    private func otherWriter(in chatId: String) -> Bool {
+        guard let chat = self.chat(chatId), chat["chat"]?["binding"]?.isNull == false else { return false }
+        return messageList(chat: chatId).contains {
+            $0["from"]?.stringValue == "john" && $0["binding"]?.stringValue != nil
+                && ["in_hold", "sending", "saved"].contains($0["delivery"]?["state"]?.stringValue ?? "")
+        }
     }
 
     /// The Chat of an item that is its session's chat, unheld, by C1.2's order (hera's `escapes.session_chat_escape`): via
@@ -2006,16 +2091,18 @@ private struct Gateway {
     /// held or being sent (a Done for now holds it), 409 `already_answered`, and while a held Chat on an item of its
     /// session is under way (`heldChat(of:)`), 409 `already_answered` with that Chat as the winner (C3.3); an original
     /// whose delivery does not offer Send again, and one a Send again stands for, accepted and neither undone nor dropped,
-    /// whatever its delivery then says (`sentAgain`), 409 `resend_unavailable`; then the checks of the route that held
-    /// the original (hera's `_resend_route`; John's decision of 2026-11-14). A discussion's turn held before its send,
-    /// the message whose `binding` names its discussion, goes again as a new turn of that discussion and never by the
-    /// direct route: its one check, `needs_pane` while the approved copy lacks R2, is hera's evidence, which `script`
-    /// stands for. A message that binds none is the direct route's: a chat whose session the catalog no longer lists
-    /// is 422 `resend_needs_pane`, and `host_unreachable` is `script`'s. Accepted, it holds the chat, op `resend`,
-    /// stores John's new message under `resend_id` with the original's text, `in_hold`, its `binding` the original's
-    /// discussion for a discussion's and none for the direct route's, and turns the original's `resend` false. For a
-    /// discussion's turn it captures what its own body names, under `resend_id` (`capture`; CC-74), where the hold is
-    /// placed, so that a replay, which returns before it, changes none.
+    /// whatever its delivery then says (`sentAgain`), 409 `resend_unavailable`; then the checks of the route that the
+    /// Send again goes by (hera's `_resend_route`; John's decisions of 2026-11-14 and of 2026-11-15). A discussion's
+    /// turn held before its send, the message whose `binding` names its discussion, captures what its own body names,
+    /// under `resend_id` (`capture`; CC-74), after the replay's return, so that a replay changes none, and goes again
+    /// as a new turn of that discussion: its one check, `needs_pane` while the approved copy lacks R2, is hera's
+    /// evidence, which `script` stands for. Where that capture is of the direct route's kind while the copy carries
+    /// the handover (`routedDirect`; CC-75), it goes by the direct route instead, under that route's checks, a
+    /// steward's grammar on the original's text among them. A message that binds none is the direct route's, and
+    /// captures nothing: a chat whose session the catalog no longer lists is 422 `resend_needs_pane`, and
+    /// `host_unreachable` is `script`'s. Accepted, it holds the chat, op `resend`, stores John's new message under
+    /// `resend_id` with the original's text, `in_hold`, its `binding` the original's discussion where it goes to that
+    /// discussion and none where the direct route carries it, and turns the original's `resend` false.
     private mutating func resend(chat chatId: String, message original: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
         guard let resendId = body["resend_id"]?.stringValue, Ids.isUUID(resendId) else { throw malformed }
@@ -2029,17 +2116,23 @@ private struct Gateway {
         if let held = chat["chat"]?["session_id"]?.stringValue.flatMap(heldChat(of:)) { throw alreadyAnswered(held) }
         guard let sent = message(chatId, original), sent["delivery"]?["resend"] == .bool(true), !sentAgain.contains(original)
         else { throw refused("resend_unavailable") }
-        let discussion = sent["binding"]?.stringValue
+        // A discussion's turn captures what the chat shows at this tap, against its own discussion, and goes again as
+        // a turn of it unless that capture is of the direct route's kind (hera's `_resend_captured`, `_resend_route`).
+        let captured = sent["binding"]?.stringValue == nil ? nil : capture(in: chatId, body, discussion: sent["binding"] ?? .null)
+        let discussion = captured.map(routedDirect) ?? true ? nil : sent["binding"]?.stringValue
         if discussion == nil {
             guard let session = chat["chat"]?["session_id"]?.stringValue, isListed(session) else {
                 throw refused("resend_needs_pane")
+            }
+            if captured != nil, let steward = steward(of: session, chat: chat), let words = withWords(sent)["text"]?.stringValue {
+                try checkStewardText(words, confirm: nil, steward: steward.name, topic: steward.topic)
             }
         }
         var hold = HoldRecord(op: "resend", target: chatId, dueAt: due(in: ms),
                               effect: .resend(chatId: chatId, messageId: resendId, original: original))
         hold.messageId = resendId
         bindings[resendId] = Binding(op: "resend", tuple: tuple, holdId: hold.id)
-        if discussion != nil { captures[resendId] = capture(in: chatId, body) }
+        captures[resendId] = captured
         sentAgain.insert(original)
         // hera's `_accept`: the hold is placed, and announced, before the messages change (F25).
         place(hold)
@@ -2408,7 +2501,9 @@ private struct Gateway {
             }
         case .message(let chatId, let messageId):
             guard beginSend(hold, chatId, messageId, original: nil, at: at), let chat = self.chat(chatId) else { break }
-            if chat["chat"]?["route"]?.stringValue == "conductor" {
+            // By the route it was accepted for: the chat's, or the direct route for a reply under a message that the
+            // director does not hold (`directed`; C3.4, CC-75).
+            if chat["chat"]?["route"]?.stringValue == "conductor" || directed.contains(messageId) {
                 sendDirect(chatId, messageId, at: at)
             } else {
                 changeMessage(chatId, messageId, at: at) {
@@ -2417,8 +2512,8 @@ private struct Gateway {
                 unbound.append((chatId, messageId))
             }
         case .resend(let chatId, let messageId, let original):
-            // Send again goes by the route that held its original (C3.4): a discussion's turn, the message that binds
-            // its discussion, is that discussion's next turn, `saved` as a first send is; any other is the direct route's.
+            // Send again goes by the route that its acceptance settled (C3.4): one that binds its original's discussion
+            // is that discussion's next turn, `saved` as a first send is; any other is the direct route's.
             guard beginSend(hold, chatId, messageId, original: original, at: at) else { break }
             if message(chatId, messageId)?["binding"]?.stringValue != nil {
                 changeMessage(chatId, messageId, at: at) {
@@ -2484,7 +2579,17 @@ private struct Gateway {
     /// the message then waiting for its reply (`waiting`); `held_unsent` with Send again; `held_uncertain`;
     /// `session_stopped`, its time in hera's zone; or `refused`, `Not sent`. A message `sent` closes the session's open
     /// `ask:` items and ends its chat's declaration (`johnsMessageSent`; C8.12). The chat's turn follows (`turnFollows`).
+    /// Into a chat that a discussion binds, a send that a writer of the discussion route stands before is not made
+    /// (`otherWriter`; C8.6): `held_unsent`, `Held: nothing sent`, with Send again.
     private mutating func sendDirect(_ chatId: String, _ messageId: String, at: WireTime) {
+        if otherWriter(in: chatId) {
+            // One writer at a time (C8.6): nothing is typed, and the outcome that a test set stays for the next send.
+            changeMessage(chatId, messageId, at: at) {
+                $0.setting("delivery", deliveryJSON("held_unsent", line: "Held: nothing sent", resend: true))
+            }
+            turnFollows(chatId, at: at)
+            return
+        }
         let outcome = sendOutcome
         sendOutcome = .sent
         let delivery = switch outcome {
@@ -2906,9 +3011,11 @@ private struct Gateway {
     /// non-blank character is `!` or `/` without `as_command`, whatever the session's tool and the chat's route, and for a
     /// steward's chat by the direct route the steward's grammar (`checkStewardText`), a control going once `confirm` names
     /// it. The message holds the text as it will be typed, sanitized. A chat out of the stream comes back into its run when
-    /// the message goes (`apply`). On the route `discussion` it captures what the body names, under `message_id`
-    /// (`capture`; CC-74), where the hold is placed, so that a replay, which returns before it, changes none; on the
-    /// direct route nothing is captured.
+    /// the message goes (`apply`). In a chat whose route is `discussion` it captures what the body names, under
+    /// `message_id` (`capture`; CC-74), after the replay's return, so that a replay changes none; in a chat that binds no
+    /// discussion nothing is captured. A message whose capture is of the direct route's kind, while the copy carries the
+    /// handover, goes by the direct route (`routedDirect`; CC-75): it meets the steward's grammar as a message of that
+    /// route does, binds no discussion, and is kept in `directed` for its applier.
     private mutating func postMessage(chat chatId: String, _ request: HTTPRequest) throws(Refusal) -> Reply {
         let body = try object(of: request)
         guard let messageId = body["message_id"]?.stringValue, Ids.isUUID(messageId), let text = body["text"]?.stringValue,
@@ -2926,21 +3033,25 @@ private struct Gateway {
         if route != "conductor" && !(route == "discussion" && chat["chat"]?["binding"]?.isNull == false) {
             throw refused("needs_pane")
         }
+        // The capture is read before the route's checks, since it decides the route (hera's `captured_of`, `route_of`).
+        let captured = route == "discussion" ? capture(in: chatId, body, discussion: chat["chat"]?["binding"] ?? .null) : nil
+        let direct = route == "conductor" || (captured.map(routedDirect) ?? false)
         let typed = try outbound(text, most: Self.messageMost)
         if Self.looksLikeCommand(typed), !asCommand { throw refused("confirm_command") }
-        if route == "conductor", let session = chat["chat"]?["session_id"]?.stringValue,
-           let steward = steward(of: session, chat: chat) {
+        if direct, let session = chat["chat"]?["session_id"]?.stringValue, let steward = steward(of: session, chat: chat) {
             try checkStewardText(typed, confirm: body["confirm"]?.stringValue, steward: steward.name, topic: steward.topic)
         }
         var hold = HoldRecord(op: "message", target: chatId, dueAt: due(in: ms),
                               effect: .message(chatId: chatId, messageId: messageId))
         hold.messageId = messageId
         bindings[messageId] = Binding(op: "message", tuple: tuple, holdId: hold.id)
-        if route == "discussion" { captures[messageId] = capture(in: chatId, body) }
+        captures[messageId] = captured
+        if direct, route == "discussion" { directed.insert(messageId) }
         // hera's `_accept`: the hold is placed, and announced, before John's message is stored (F25).
         place(hold)
         appendMessage(johnsMessage(
-            chatId: chatId, messageId: messageId, text: .string(typed), binding: chat["chat"]?["binding"] ?? .null,
+            chatId: chatId, messageId: messageId, text: .string(typed),
+            binding: direct ? .null : chat["chat"]?["binding"] ?? .null,
             delivery: deliveryJSON("in_hold", holdId: hold.id, dueAt: hold.dueAt), at: currentTime),
             positron: chat["positron"] == .bool(true), at: currentTime)
         return accept(hold.id)

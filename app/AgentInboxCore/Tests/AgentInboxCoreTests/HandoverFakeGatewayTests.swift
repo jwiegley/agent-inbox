@@ -4,8 +4,9 @@ import AgentInboxCore
 import AgentInboxFixtures
 
 /// The fake gateway's side of the handover of what the chat showed (C3.4, C8.3, C8.4, C8.9), on the manifest
-/// `handover-basic`: the form of `shown_message_id`, what hera captures at acceptance, and the director's tick, which
-/// takes a turn written under the surface's newest question and holds one written under any other message.
+/// `handover-basic`: the form of `shown_message_id`, what hera captures at acceptance, with its kind, the director's
+/// tick, which takes a turn written under the surface's newest question and holds one written under any other
+/// message, and the direct route for a reply under a message that the director does not hold (CC-75).
 ///
 /// It imports `AgentInboxCore` without `@testable`, as `FakeGatewayContractTests` does, so it compiles only against the
 /// public API.
@@ -87,9 +88,10 @@ import AgentInboxFixtures
 
     /// C3.4 "What the gateway captures".
     @Test func theCaptureIsTheDirectorsNameForTheMessageNamed() async throws {
-        let rows: [(named: String?, name: String)] = [
-            ("m-2001", HandoverIDs.openingName), ("m-2002", HandoverIDs.laterName), ("m-2004", HandoverIDs.shownName),
-            (nil, "other"), ("m-2999", "other"),                                   // m-2999 names no message of this chat
+        let rows: [(named: String?, name: String, kind: String)] = [
+            ("m-2001", HandoverIDs.openingName, "own_discussion"), ("m-2002", HandoverIDs.laterName, "own_discussion"),
+            ("m-2004", HandoverIDs.shownName, "own_discussion"),
+            (nil, "other", "none"), ("m-2999", "other", "unknown"),                // m-2999 names no message of this chat
         ]
         for row in rows {
             let (fake, c, _) = setup()
@@ -97,6 +99,7 @@ import AgentInboxFixtures
             let held = try await c.call(.postMessage(chatId: chat, body: sent))
             #expect(held.op == .message && held.messageId == sent.messageId && !held.replayed, "\(row.named ?? "null")")
             #expect(fake.captured(sent.messageId) == row.name, "\(row.named ?? "null")")
+            #expect(fake.capturedKind(sent.messageId) == row.kind, "\(row.named ?? "null")")
         }
         do {
             // The session's reply to a turn: the director names it by that turn's event.
@@ -106,7 +109,24 @@ import AgentInboxFixtures
             let sent = body(shown: reply)
             _ = try await c.call(.postMessage(chatId: chat, body: sent))
             #expect(try await message(c, reply).binding == D)
-            #expect(fake.captured(sent.messageId) == "answer:\(event)")
+            #expect(fake.captured(sent.messageId) == "answer:\(event)" && fake.capturedKind(sent.messageId) == "own_discussion")
+        }
+        do {
+            // A director's row whose name C8.4's pattern refuses is `other`, and held: never the direct route's kind.
+            let (fake, c, _) = setup()
+            let reply = fake.discussionSays(chat, source: "reply:app:not-a-device:x", text: "Migrating.")
+            let sent = body(shown: reply)
+            _ = try await c.call(.postMessage(chatId: chat, body: sent))
+            #expect(fake.captured(sent.messageId) == "other" && fake.capturedKind(sent.messageId) == "unnamed")
+        }
+        do {
+            // A post of another discussion than the turn's is named as it is, for the director to hold.
+            let (fake, c, _) = setup()
+            let elsewhere = fake.discussionSays(chat, source: "disc:0f1e2d3c4b5a69788796a5b4", text: "Which host?")
+            let sent = body(shown: elsewhere)
+            _ = try await c.call(.postMessage(chatId: chat, body: sent))
+            #expect(fake.captured(sent.messageId) == "opening:0f1e2d3c4b5a69788796a5b4")
+            #expect(fake.capturedKind(sent.messageId) == "another_discussion")
         }
         /// The prose page of `fake`'s session, outside its discussion: the chat's newest agent message.
         func page(_ fake: FakeGateway, _ c: GatewayClient) async throws -> ChatMessage {
@@ -120,7 +140,16 @@ import AgentInboxFixtures
             let (fake, c, _) = setup()
             let sent = body(shown: try await page(fake, c).messageId)
             _ = try await c.call(.postMessage(chatId: chat, body: sent))
-            #expect(fake.captured(sent.messageId) == "other")
+            #expect(fake.captured(sent.messageId) == "other" && fake.capturedKind(sent.messageId) == "not_directors")
+        }
+        do {
+            // The same page once the session has said more: no longer the chat's newest agent message.
+            let (fake, c, _) = setup()
+            let named = try await page(fake, c).messageId
+            fake.discussionSays(chat, source: "later:\(D):0a1b2c3d4e5f6a7b", text: "Stop the migration?", ask: "Stop the migration?")
+            let sent = body(shown: named)
+            _ = try await c.call(.postMessage(chatId: chat, body: sent))
+            #expect(fake.captured(sent.messageId) == "other" && fake.capturedKind(sent.messageId) == "not_newest")
         }
         /// A body without the key, as a build that names no message sends it.
         func keyless(_ id: String) -> String {
@@ -138,15 +167,15 @@ import AgentInboxFixtures
             _ = try await page(fake, c)
             let id = Ids.newUUID()
             #expect(try await raw(fake, "POST", "/v1/chats/\(chat)/messages", keyless(id)).status == 202)
-            #expect(fake.captured(id) == "other")
+            #expect(fake.captured(id) == "other" && fake.capturedKind(id) == "not_directors")
         }
         do {
-            // The direct route captures nothing.
+            // A chat that no discussion binds captures nothing.
             let (fake, c, _) = setup("dialog-basic")
             let sent = body("Keep it greppable.", shown: "m-1007")
             let held = try await c.call(.postMessage(chatId: directChat, body: sent))
             #expect(held.op == .message && held.messageId == sent.messageId)
-            #expect(fake.captured(sent.messageId) == nil)
+            #expect(fake.captured(sent.messageId) == nil && fake.capturedKind(sent.messageId) == nil)
             #expect(fake.captured(Ids.newUUID()) == nil)                           // an id never accepted
         }
     }
@@ -305,8 +334,9 @@ import AgentInboxFixtures
         }
     }
 
-    /// Rulings 4 and 15: the fake's side of Review Focus 2.
-    @Test func aReplyUnderAMessageTheDirectorDoesNotHoldIsHeldAndHeldAgain() async throws {
+    /// John's decision of 2026-11-15 (C3.4, C8.6, CC-75), which takes the place of rulings 4 and 15: a reply under a
+    /// message that the director does not hold, while that message is the chat's newest, goes by the direct route.
+    @Test func aReplyUnderAMessageTheDirectorDoesNotHoldGoesByTheDirectRoute() async throws {
         let (fake, c, clock) = setup()
         fake.proseQuestion(session: HandoverIDs.session, detail: "Which window, 22:00 or 02:00?", ask: "Which window, 22:00 or 02:00?")
         let page = try #require(try await messages(c, chat).last { $0.from == .agent })
@@ -314,21 +344,125 @@ import AgentInboxFixtures
 
         let sent = body("22:00.", shown: page.messageId)
         _ = try await c.call(.postMessage(chatId: chat, body: sent))
-        #expect(fake.captured(sent.messageId) == "other")
-        advance(fake, clock, 3); advance(fake, clock, 1)
-        let held = try await message(c, sent.messageId).delivery
-        #expect(held?.state == .heldUnsent && held?.line == "Held: nothing sent" && held?.resend == true)
+        #expect(fake.captured(sent.messageId) == "other" && fake.capturedKind(sent.messageId) == "not_directors")
+        #expect(try await message(c, sent.messageId).binding == nil)               // no turn of the discussion's
+        advance(fake, clock, 3)
+        let typed = try await message(c, sent.messageId).delivery                  // at the hold's end, and by no director's tick
+        #expect(typed?.state == .sent && typed?.line == "Sent; no reply matched yet" && typed?.resend == false)
+        #expect(typed?.sentAt == time("2026-11-07T22:20:08.000Z") && typed?.savedAt == nil)
+        advance(fake, clock, 1); advance(fake, clock, 60)                          // the director's ticks: nothing of theirs
+        #expect(try await message(c, sent.messageId).delivery?.state == .sent)
+        let item = try #require(try await latest(c, chat))
+        #expect(item.chat?.route == .discussion && item.chat?.binding == D && item.chat?.turn == .agent)
 
-        // Send again, the page still the chat's newest: held again.
-        let again = Ids.newUUID()
-        _ = try await c.call(.resend(chatId: chat, messageId: sent.messageId,
-                                     body: ResendBody(resendId: again, holdMs: 3000, shownMessageId: page.messageId)))
-        #expect(fake.captured(again) == "other")
-        advance(fake, clock, 3); advance(fake, clock, 1)
-        let heldAgain = try await message(c, again).delivery
-        #expect(heldAgain?.state == .heldUnsent && heldAgain?.line == "Held: nothing sent" && heldAgain?.resend == true)
-        advance(fake, clock, 60)
-        #expect(try await messages(c, chat).allSatisfy { $0.delivery?.state != .sent })
+        // The session answers, and its reply, which is none of the director's either, is the chat's newest: the next
+        // reply goes by the direct route too.
+        fake.sessionReplies(HandoverIDs.session, text: "22:00 it is. Shall I also notify the list?", ask: "Shall I also notify the list?")
+        #expect(try await message(c, sent.messageId).delivery?.state == .replied)
+        let reply = try #require(try await messages(c, chat).last { $0.from == .agent })
+        #expect(reply.binding == nil && reply.ask == "Shall I also notify the list?")
+        let next = body("Yes.", shown: reply.messageId)
+        _ = try await c.call(.postMessage(chatId: chat, body: next))
+        #expect(fake.capturedKind(next.messageId) == "not_directors")
+        advance(fake, clock, 3)
+        #expect(try await message(c, next.messageId).delivery?.state == .sent)
+
+        // A reply that names the director's own question is still a turn of the discussion.
+        let turn = body("Migrate.", shown: HandoverIDs.shown)
+        _ = try await c.call(.postMessage(chatId: chat, body: turn))
+        #expect(fake.captured(turn.messageId) == HandoverIDs.shownName)
+        #expect(try await message(c, turn.messageId).binding == D)
+    }
+
+    /// Ruling 22's second bullet: everything else that is `other` keeps the built path, and is held by the director.
+    @Test func everyOtherCaptureOfOtherIsHeldAsBefore() async throws {
+        for kind in ["none", "unknown", "not_newest", "unnamed"] {
+            let (fake, c, clock) = setup()
+            fake.proseQuestion(session: HandoverIDs.session, detail: "Which window, 22:00 or 02:00?", ask: "Which window, 22:00 or 02:00?")
+            var shown = try #require(try await messages(c, chat).last { $0.from == .agent }).messageId as String?
+            switch kind {
+            case "none": shown = nil
+            case "unknown": shown = "m-2999"
+            case "not_newest": fake.discussionSays(chat, source: "later:\(D):0a1b2c3d4e5f6a7b", text: "Stop the migration?")
+            default: shown = fake.discussionSays(chat, source: "reply:app:not-a-device:x", text: "Migrating.")
+            }
+            let sent = body("22:00.", shown: shown)
+            _ = try await c.call(.postMessage(chatId: chat, body: sent))
+            #expect(fake.captured(sent.messageId) == "other" && fake.capturedKind(sent.messageId) == kind, "\(kind)")
+            #expect(try await message(c, sent.messageId).binding == D, "\(kind)")
+            advance(fake, clock, 3)
+            #expect(try await message(c, sent.messageId).delivery?.state == .saved, "\(kind)")
+            advance(fake, clock, 1)
+            let held = try await message(c, sent.messageId).delivery
+            #expect(held?.state == .heldUnsent && held?.line == "Held: nothing sent" && held?.resend == true, "\(kind)")
+        }
+    }
+
+    /// C3.4: Send again goes by the route that held the original, and a discussion's turn is judged at its own tap.
+    @Test func sendAgainFollowsItsOriginalsRouteAndADiscussionsTurnIsJudgedAtItsOwnTap() async throws {
+        func again(_ c: GatewayClient, _ original: String, under id: String, shown: String?) async throws -> HoldAccepted {
+            try await c.call(.resend(chatId: chat, messageId: original,
+                                     body: ResendBody(resendId: id, holdMs: 3000, shownMessageId: shown)))
+        }
+        func paged(_ fake: FakeGateway, _ c: GatewayClient) async throws -> String {
+            fake.proseQuestion(session: HandoverIDs.session, detail: "Which window, 22:00 or 02:00?", ask: "Which window, 22:00 or 02:00?")
+            return try #require(try await messages(c, chat).last { $0.from == .agent }).messageId
+        }
+        do {
+            // The turn that the director held, sent again while the chat ends with a page: no turn could be bound to
+            // it, and the words go by the direct route.
+            let (fake, c, clock) = setup()
+            let page = try await paged(fake, c), r1 = Ids.newUUID()
+            _ = try await again(c, HandoverIDs.heldTurn, under: r1, shown: page)
+            #expect(fake.captured(r1) == "other" && fake.capturedKind(r1) == "not_directors")
+            #expect(try await message(c, r1).binding == nil)
+            advance(fake, clock, 3)
+            let typed = try await message(c, r1)
+            #expect(typed.delivery?.state == .sent && typed.delivery?.line == "Sent; no reply matched yet" && typed.text == "Migrate tonight.")
+            #expect(try await message(c, HandoverIDs.heldTurn).delivery?.resend == false)
+        }
+        do {
+            // A reply that went by the direct route and was held there: its Send again is the direct route's, whatever
+            // the chat shows by then, and captures nothing.
+            let (fake, c, clock) = setup()
+            let page = try await paged(fake, c)
+            fake.nextSendOutcome(.notSentWorking)
+            let sent = body("22:00.", shown: page)
+            _ = try await c.call(.postMessage(chatId: chat, body: sent))
+            advance(fake, clock, 3)
+            let held = try await message(c, sent.messageId).delivery
+            #expect(held?.state == .heldUnsent && held?.line == "Not sent: the session is working" && held?.resend == true)
+            let r1 = Ids.newUUID()
+            _ = try await again(c, sent.messageId, under: r1, shown: HandoverIDs.shown)
+            #expect(fake.captured(r1) == nil)
+            #expect(try await message(c, r1).binding == nil)
+            advance(fake, clock, 3)
+            #expect(try await message(c, r1).delivery?.state == .sent)
+        }
+    }
+
+    /// C8.6 "One writer at a time", as far as the fake has it: while a message of John's to the discussion is on its
+    /// way, the direct route types nothing, and the reply reads held with Send again.
+    @Test func theDirectRouteWaitsForADiscussionMessageThatIsOnItsWay() async throws {
+        let (fake, c, clock) = setup()
+        fake.proseQuestion(session: HandoverIDs.session, detail: "Which window, 22:00 or 02:00?", ask: "Which window, 22:00 or 02:00?")
+        let page = try #require(try await messages(c, chat).last { $0.from == .agent }).messageId
+        let turn = body("Migrate.", shown: HandoverIDs.shown)                       // under the director's question: a turn
+        _ = try await c.call(.postMessage(chatId: chat, body: turn))
+        let reply = body("22:00.", shown: page)                                   // under the page: the direct route's
+        _ = try await c.call(.postMessage(chatId: chat, body: reply))
+        advance(fake, clock, 3)                                                    // both holds fall due: the turn is `saved`
+        #expect(try await message(c, turn.messageId).delivery?.state == .saved)
+        let held = try await message(c, reply.messageId).delivery
+        #expect(held?.state == .heldUnsent && held?.line == "Held: nothing sent" && held?.resend == true)
+        advance(fake, clock, 1)                                                    // the director's tick takes the turn
+        #expect(try await message(c, turn.messageId).delivery?.state == .sent)
+        #expect(try await message(c, reply.messageId).delivery?.state == .heldUnsent)   // and nothing sends the reply again
+        let r1 = Ids.newUUID()
+        _ = try await c.call(.resend(chatId: chat, messageId: reply.messageId,
+                                     body: ResendBody(resendId: r1, holdMs: 3000, shownMessageId: page)))
+        advance(fake, clock, 3)
+        #expect(try await message(c, r1).delivery?.state == .sent)
     }
 
     /// C8.9: with `handover` false nothing is handed over.
@@ -344,5 +478,15 @@ import AgentInboxFixtures
         advance(fake, clock, 1); advance(fake, clock, 60)
         let after = try await message(c, sent.messageId, in: other).delivery
         #expect(after?.state == .saved && after?.line == "Saved" && after?.resend == false)
+
+        // Nor is anything routed by a capture (C3.4): a reply under a page goes to its discussion, as before.
+        fake.proseQuestion(session: "48d63b54-1793914207", detail: "Which window, 22:00 or 02:00?", ask: "Which window, 22:00 or 02:00?")
+        let page = try #require(try await messages(c, other).last { $0.from == .agent })
+        let under = body("22:00.", shown: page.messageId)
+        _ = try await c.call(.postMessage(chatId: other, body: under))
+        #expect(fake.capturedKind(under.messageId) == "not_directors")
+        advance(fake, clock, 3)
+        let turn = try await message(c, under.messageId, in: other)
+        #expect(turn.delivery?.state == .saved && turn.binding != nil)
     }
 }
