@@ -415,7 +415,8 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     Without it no row is shown. `since` and `chat.last_agent_at` are the newest agent message's time, among
     openings, replies and those rows' messages, and the item's `ask` that message's ask, from which the chips come:
     the newest of what the discussion store holds, which is all that a shaper reads. A chat may hold a newer
-    message of another source, and the engine stores the chat reading from that one (`engine._reading_newest`).
+    message of another source, and while the copy carries the marker the engine stores the chat reading from that
+    one (`engine._reading_newest`).
     The risk is `assess` over that ask, no options and no command, with the message as its context but for the ask's
     sentence, what stands before it and after it, the whole message where it asks nothing (`around_ask`; §6.3, §4.6,
     C1.2; the coordinator's ruling on Task 25c, and M8 of the whole-branch review).

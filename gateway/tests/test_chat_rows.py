@@ -288,9 +288,10 @@ def test_the_marker_gained_shapes_the_chat_again_and_the_marker_lost_takes_no_st
     assert key in keys(ctx)
     set_capabilities(ctx, Capabilities(r1=True, r2=True))
     read(ctx, engine, store, NOW + 10)
-    # The stored message is still the chat's newest agent message, though no shaper makes it now: the chat goes on
-    # reading from it (ruling 22 of phase 2E), and its chips are never an older question's under it.
-    assert key in keys(ctx) and (reads_from(ctx)[0], reads_from(ctx)[3]) == ("Anything else?", ts(NOW - 300))
+    # The stored message stays, and the chat reads from the newest of its discussion's own again, as a copy without
+    # the marker read it before the phase (the plan's decision 7; R2 of the fix wave's return).
+    assert key in keys(ctx) and newest_message(ctx.db, CHAT_ID, "agent")[0] == key
+    assert reads_from(ctx) == ("Should the index be rebuilt now?", [], ts(NOW - 598), ts(NOW - 598))
 
 
 def test_a_rows_message_brings_the_chat_back_only_when_it_is_the_chats_newest_agent_message(tmp_path):  # Review Focus 5
@@ -376,6 +377,26 @@ def test_a_chat_shaped_again_still_reads_from_its_newest_agent_message_of_anothe
     post_done(store, row + ":0")                                            # a message of the discussion's after it
     read(ctx, engine, store, NOW + 110)
     assert reads_from(ctx) == ("Anything else?", [], ts(NOW + 100), ts(NOW + 100))
+
+
+@pytest.mark.parametrize("source", ["prose", "send"])
+def test_without_the_marker_a_chat_shaped_again_reads_from_its_discussions_newest_as_before_the_phase(tmp_path, source):
+    # R2 of the fix wave's return: a copy without the handover behaves as before the phase. There a reply under a
+    # prose page's chips is still submitted to the discussion and typed under its newest question (the 20 s path),
+    # so the page's ask and chips stand only from the fold until the next shaping, never steadily.
+    ctx, store, engine = rows_ctx(tmp_path, handover=False)
+    read(ctx, engine, store, NOW)
+    ours = reads_from(ctx)
+    assert ours == ("Should the index be rebuilt now?", [], ts(NOW - 598), ts(NOW - 598))
+    key = a_message_of_another_source(ctx, engine, store, source, NOW + 50)
+    theirs = (PROSE_ASK, ["Yes", "No"], ts(NOW + 50), ts(NOW + 50))
+    if source == "send":                    # its executor's own write; the tick that folds the page shapes the chat too
+        assert reads_from(ctx) == theirs
+    read(ctx, Engine(ctx, None), store, NOW + 60)                           # a restart: the chat is shaped again
+    assert reads_from(ctx) == ours and newest_message(ctx.db, CHAT_ID, "agent")[0] == key
+    set_capabilities(ctx, HANDOVER)                                         # the marker gained shapes it once more
+    read(ctx, engine, store, NOW + 65)
+    assert reads_from(ctx) == theirs
 
 
 def test_a_shaped_message_that_is_the_chats_newest_is_read_as_it_is_now_shaped(tmp_path):

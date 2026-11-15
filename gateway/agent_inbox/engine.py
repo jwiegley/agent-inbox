@@ -1053,10 +1053,12 @@ class Engine(Withdrawal, Declared):
         approved copy's marker `handover` (C8.9), which shows the discussions' later messages and the messages shown
         after a hold (C8.3), and again when the marker is gained or lost; a row gained and a receipt that moved stand
         on the discussions themselves, and a message that the store took under the marker stays when it is lost.
-        The shaper's newest agent message is the newest of the discussions' own, and the chat is stored reading from
-        the newest that it holds of any source, a prose question's or a reply of the direct route among them
-        (`_reading_newest`). A chat that takes an agent's message the store did not hold is noted for withdrawal's
-        rule 5 (`_new_agent_messages`), but for a row's message, under a source key `later:` or `shown:`, only
+        The shaper's newest agent message is the newest of the discussions' own, and while the copy carries the
+        marker the chat is stored reading from the newest that it holds of any source, a prose question's or a reply
+        of the direct route among them (`_reading_newest`); without the marker it is stored as shaped, as before the
+        handover, since a reply is then typed under the discussion's newest question whatever the chat ends with
+        (C8.3, "Without the marker"). A chat that takes an agent's message the store did not hold is noted for
+        withdrawal's rule 5 (`_new_agent_messages`), but for a row's message, under a source key `later:` or `shown:`, only
         where one of them is, once the shaping's messages are stored, the chat's newest agent message of any source
         as the store holds it (`store.newest_message`): a row that joins the chat before a message it already
         holds, as one made long before the copy carried the marker may, or one older than a prose question's page
@@ -1076,7 +1078,9 @@ class Engine(Withdrawal, Declared):
             positron_hosts=self.ctx.cfg.positron_hosts, tz=self.ctx.cfg.tz, now=snap.now, remote_unproven=unproven,
             absent_from=absent, handover=handover)
         stored = get_item(self.ctx.db, item["id"])
-        written = self._store(merge(stored, _reading_newest(self.ctx.db, item, messages)), stored, snap.now)
+        if handover:  # C8.3: without the marker a chat reads from its discussions' own newest, as before the handover
+            item = _reading_newest(self.ctx.db, item, messages)
+        written = self._store(merge(stored, item), stored, snap.now)
         rows = set()  # the rows' messages that the store did not hold
         for source_key, message in messages:
             try:
@@ -1171,7 +1175,8 @@ class Engine(Withdrawal, Declared):
 
 def _reading_newest(db: sqlite3.Connection, chat: dict, messages: list[tuple[str, dict]]) -> dict:
     """`chat`, a discussion's chat as its shaper made it with `messages`, reading from the chat's newest agent
-    message of any source (C8.3, "When the chat is shaped again"; C1.1, C1.2). The shaper reads the discussion store
+    message of any source, as it is stored while the approved copy carries the marker `handover` and only then
+    (C8.3, "When the chat is shaped again" and "Without the marker"; C1.1, C1.2). The shaper reads the discussion store
     alone, so its newest is the newest of the openings, the replies and the rows' messages; the chat may also hold a
     prose question's message, a reply of the direct route, or a message that the shaper no longer makes, a reply
     past its 30 days among them. Where the newest agent message that the store holds (`store.newest_message`) is
