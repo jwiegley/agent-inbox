@@ -401,6 +401,24 @@ def test_of_two_messages_at_one_time_the_chats_newest_is_the_one_the_store_took_
     assert get_item(ctx.db, CHAT_ID)["state"] == "done_for_now" and reads_from(ctx)[0] == PROSE_ASK
 
 
+@pytest.mark.parametrize("source", ["prose", "send"])
+def test_a_shown_row_collapses_only_onto_a_message_of_its_discussions_own(tmp_path, source):
+    # Ruling 7's words, "the director-side message before it" (ruling 24 of phase 2E): the chat's last message is a
+    # prose question's, or a reply of the direct route, and the session's current message after a hold has its very
+    # words. The director holds no such message, so the shown one is made: the chat then ends with a message that a
+    # reply can be bound to, and that reply is the discussion's.
+    key = f"shown:{DISCUSSION}:{E16}"
+    ctx, store, engine = rows_ctx(tmp_path, shown=[(E16, "conv:req-7", PROSE, NOW + 80)],
+                                  posts=[(key + ":0", "posting", None)])
+    read(ctx, engine, store, NOW)
+    other = a_message_of_another_source(ctx, engine, store, source, NOW + 50)
+    assert stored_message(ctx.db, other)["text"] == PROSE and key not in keys(ctx)
+    post_done(store, key + ":0")
+    read(ctx, engine, store, NOW + 90)
+    assert keys(ctx)[-2:] == [other, key] and stored_message(ctx.db, key)["text"] == PROSE
+    assert reads_from(ctx) == (PROSE_ASK, ["Yes", "No"], ts(NOW + 80), ts(NOW + 80))
+
+
 @pytest.mark.parametrize("later,repeated_at", [(False, NOW - 600), (True, NOW - 300)])
 def test_a_collapsed_shown_row_brings_no_closed_chat_back_once_the_message_it_repeats_is_30_days_old(tmp_path, later,
                                                                                                      repeated_at):
