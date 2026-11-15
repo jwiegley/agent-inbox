@@ -128,6 +128,99 @@ final class ChatUITests: XCTestCase {
         assertWhole(next, in: answered)
         XCTAssertTrue(next.isHittable)
     }
+    /// Surprise 1 of the third run on the development gateway: with the keyboard up, the chat's newest messages lay under
+    /// the composer's panel, and a held message's Send again could not be tapped. The composer focused, the list goes to its
+    /// end: the newest message ends over the pinned bottom and Send again is in reach. Tapped, it sends again, and the list
+    /// follows the message that joins, whose `Sent` line shows over the pinned bottom. `handover-basic`'s chat is longer
+    /// than an iPhone's list with the keyboard up.
+    func testTheNewestMessageIsInSightOverThePinnedBottomWhileJohnWrites() {
+        let composer = openTheHandoverChat(), own = panel("chat-panel"), sendAgain = app.buttons["Send again"]
+        composer.tap()
+        XCTAssertTrue(eventually { self.isOver(self.app.textsOfTheDetail("Migrate tonight without those three?").first, own) })
+        XCTAssertTrue(eventually { self.isOver(sendAgain, own) })
+        sendAgain.tap()
+        let sent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Sent ")).firstMatch
+        XCTAssertTrue(sent.waitForExistence(timeout: 120))
+        XCTAssertTrue(eventually { self.isOver(sent, own) })
+        XCTAssertFalse(sendAgain.exists)
+    }
+    /// The same after a message is sent, from wherever John read: he writes, scrolls the list back, and sends, and the list
+    /// goes to its end, where his message joins in sight, over the pinned bottom, the keyboard still up. The held
+    /// message's Send again, which the list has left behind on an iPhone, is scrolled back to; tapped, it sends again and
+    /// takes the list to its end, where the message that joins, under the held one's words, shows over the pinned bottom.
+    func testAMessageJohnSendsJoinsInSightAndSendAgainTakesTheListToItsEnd() {
+        let composer = openTheHandoverChat(), own = panel("chat-panel"), sendAgain = app.buttons["Send again"]
+        composer.tap(); composer.typeText("Skip those three.")
+        XCTAssertTrue(eventually { self.isOver(self.app.textsOfTheDetail("Migrate tonight without those three?").first, own) })
+        scrollBack(over: own)
+        app.buttons["send"].tap()
+        let mine = app.staticTexts["Skip those three."]
+        XCTAssertTrue(mine.waitForExistence(timeout: 60))
+        XCTAssertTrue(eventually { self.isOver(mine, own) })
+        if !isOver(sendAgain, own) { scrollBack(over: own) }
+        XCTAssertTrue(eventually { self.isOver(sendAgain, own) })
+        sendAgain.tap()
+        XCTAssertTrue(sendAgain.waitForNonExistence(timeout: 120))
+        XCTAssertTrue(eventually {
+            let again = self.app.textsOfTheDetail("Migrate tonight.")
+            return again.count == 2 && self.isOver(again.last, own)
+        })
+    }
+    /// A chat longer than the screen, as `handover-basic`'s is on an iPhone at the largest of the standard sizes, opens at
+    /// its first unread message with its newest under the pinned bottom. The composer taking the focus takes the list to
+    /// its end, the newest message in sight over the pinned bottom; and from where John has scrolled back, so does a
+    /// chip, whose message joins in sight.
+    func testTakingTheComposerOrAChipTakesALongChatToItsEnd() throws {
+        let composer = openTheHandoverChat(size: "UICTContentSizeCategoryXXXL"), own = panel("chat-panel")
+        let newest = { self.app.textsOfTheDetail("Migrate tonight without those three?").first }
+        XCTAssertTrue(app.staticTexts["Shall I migrate it tonight?"].firstMatch.waitForExistence(timeout: 60))
+        try XCTSkipIf(isOver(newest(), own), "the chat shows whole on this screen")
+        composer.tap()
+        XCTAssertTrue(eventually { self.isOver(newest(), own) })
+        scrollBack(over: own)
+        XCTAssertTrue(eventually { !self.isOver(newest(), own) })
+        app.buttons["chip-Yes"].tap()
+        let yes = app.staticTexts.matching(NSPredicate(format: "label == %@", "Yes"))
+        XCTAssertTrue(eventually { yes.allElementsBoundByIndex.contains { self.isOver($0, own) } })
+    }
+    /// Opens `handover-basic`'s chat, whose held message offers Send again under an agent message shown after it, with the
+    /// fixture's gateway ticking, at the text size `size` where one is given, and answers its composer.
+    private func openTheHandoverChat(size: String? = nil) -> XCUIElement {
+        app.terminate()
+        app.launchArguments = ["-AIFixture", "handover-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIFixtureTicks", "YES"]
+            + (size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? [])
+        app.launch()
+        let chat = app.row("chat:e6f7a8b9-1794060000"), composer = app.textFields["composer"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 60))
+        chat.tap()
+        XCTAssertTrue(composer.waitForExistence(timeout: 60))
+        return composer
+    }
+    /// Scrolls the list back a little, as John does to read: a drag down it, over the pinned bottom, which begins at
+    /// `bottom`'s top, slow and held at its end, so that the list does not coast on.
+    private func scrollBack(over bottom: XCUIElement) {
+        let origin = app.coordinate(withNormalizedOffset: .zero), top = bottom.frame.minY, x = bottom.frame.midX
+        origin.withOffset(CGVector(dx: x, dy: top - 140)).press(
+            forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: x, dy: top - 50)), withVelocity: .slow,
+            thenHoldForDuration: 0.5)
+    }
+    /// Whether `element` is in sight over the pinned bottom, which begins at `bottom`'s top: it ends above it and begins
+    /// under the navigation bar, which an element of the list scrolled beneath it still counts as hittable under, and it
+    /// can be tapped.
+    private func isOver(_ element: XCUIElement?, _ bottom: XCUIElement) -> Bool {
+        guard let element, element.exists, bottom.exists else { return false }
+        let bars = app.navigationBars.allElementsBoundByIndex.map(\.frame.maxY).max() ?? 0
+        return element.frame.minY >= bars && element.frame.maxY <= bottom.frame.minY + 1 && element.isHittable
+    }
+    /// Waits until `holds` does, asked four times a second, for a minute at most.
+    private func eventually(_ holds: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(60)
+        while !holds() {
+            if Date() > end { return false }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return true
+    }
     /// The container `id` names: a pinned question's panel, `pinned-<item id>`, or the chat's own, `chat-panel`.
     private func panel(_ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
