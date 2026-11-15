@@ -9,7 +9,9 @@ acceptance, is typed at the session's prompt by the direct route, under that rou
 nothing submitted to the director; every other capture of `other` is submitted and held as before. Send again is
 judged the same way at its own tap. At the send, under the session's lock, the direct route types nothing into such a
 session while a turn of its discussions is unsettled, or a discussion message of the gateway's own is on its way:
-the message is held with Send again. A direct-routed message logs no `handover.held`."""
+the message is held with Send again. A direct-routed message logs no `handover.held`. And withdrawal's rule 5
+counts the request of every send of the gateway's own among those that the chat knows, so that John's own message
+does not close his chat as `Answered in the pane`."""
 import json
 import logging
 import sqlite3
@@ -22,7 +24,8 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion
 from agent_inbox.logrule import log_event
 from agent_inbox.store import get_item, put_item, txn
-from tests.helpers import discussion_store_of, run
+from tests.helpers import discussion_store_of, make_ctx, run
+from tests.test_engine_withdraw import DISCUSSION, T0, chat_sources, slot_after, turn
 from tests.test_handover import (CHAT, DISCORD_EVENT, HANDOVER, MESSAGES, OTHER, bound_chat, events, named, payload,
                                  said)
 from tests.test_session_chats import (AGAIN, BOUND, DISC, MID, NOW, ORIGINAL, RESEND, WORKER, WORKING,
@@ -36,6 +39,7 @@ DECLARED = "declared:" + "b" * 32                            # a declared questi
 TEXT = "Append speed most."
 APP_TURN = "app:7c1e2b9a40d3:8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"
 SECOND = "9f3a4b5c-6d7e-4f8a-9b0c-1d2e3f4a5b6c"
+SESSION = DISCUSSION.identity["session"]                     # the session of `test_engine_withdraw`'s chat: BOUND
 
 def paged(tmp_path, key=PAGE, caps=HANDOVER):
     """BOUND's chat under a copy of `caps`, holding its discussion's opening and, after it, a message stored under
@@ -390,3 +394,74 @@ def test_a_direct_routed_message_is_never_logged_as_a_hold_of_the_directors(tmp_
     log_event("test.listening")
     heard = [e["event"] for e in events(caplog)]
     assert "test.listening" in heard and "handover.held" not in heard
+
+# Rule 5 knows the gateway's own sends (J-4; ruling 22's fifth bullet; S5 with its verifier's changes).
+
+OPENING_TURN = [turn("1435990000000000000", T0 - 3000, "native:r2")]
+JOHNS = "native:johns-direct-prompt"                         # the request that the session took John's own send as
+
+def own_send(ctx, state, *, request=None, baseline=True, send_id="s-1"):
+    """A row of the direct route's for a send into the chat's session: `state`, with a baseline, which says that
+    agent-deck was called for it, unless `baseline` is false, and with the request that a poll gave it, if any."""
+    kept = {"identity": {}, "state": {}, **({} if request is None else {"request_id": request})}
+    with txn(ctx.db):
+        ctx.db.execute("INSERT OR REPLACE INTO conductor_sends (send_id, session_id, chat_id, op, prompt, baseline, "
+                       "state, created_at) VALUES (?, ?, ?, 'message', 'Append speed most.', ?, ?, ?)",
+                       (send_id, SESSION, CHAT, json.dumps(kept) if baseline else None, state, T0 + 1))
+
+def read_at(ctx, engine, at, observed):
+    """The engine's tick at `at`, its `question` read of the chat's session finding `observed` as the newest
+    request: the chat's state then, and its reason's text."""
+    engine.sources = chat_sources(at, OPENING_TURN, observed)
+    run(engine.tick())
+    chat = get_item(ctx.db, CHAT)
+    return chat["state"], (chat["reason"] or {}).get("text")
+
+def open_chat_of(tmp_path):
+    ctx = make_ctx(tmp_path)
+    engine = Engine(ctx, chat_sources(T0, OPENING_TURN))
+    run(engine.tick())
+    assert get_item(ctx.db, CHAT)["state"] == "open"
+    return ctx, engine, slot_after(CHAT, T0)
+
+@pytest.mark.parametrize("state", ["sending", "sent"])
+def test_rule_5_leaves_the_chat_open_through_johns_own_direct_message_and_through_its_reply(tmp_path, monkeypatch,
+                                                                                           state):
+    # S5's probe as its test: the minute read finds the request of John's own direct-route message, which no
+    # discussion and no turn owns. While the send's request is not on record the chat is not judged; once a poll
+    # gave it, it is a request that the chat knows, whatever the send's state, so that the read a minute after the
+    # reply does not close the chat either. A request that nothing of the gateway's sent still closes it.
+    ctx, engine, at = open_chat_of(tmp_path)
+    if state == "sending":                                                   # agent-deck is called for it now
+        monkeypatch.setitem(conductor._FLIGHTS, "s-1", conductor._Flight(conductor._Send(SESSION, CHAT, "message",
+                                                                                         None, None, None, None)))
+    own_send(ctx, state)
+    assert read_at(ctx, engine, at, JOHNS) == ("open", None)
+    own_send(ctx, "replied", request=JOHNS)                                  # the reply is matched
+    assert read_at(ctx, engine, at + 60, JOHNS) == ("open", None)
+    assert read_at(ctx, engine, at + 120, "native:typed-in-the-pane") == ("resolved_elsewhere", "Answered in the pane")
+
+@pytest.mark.parametrize("state", ["sent", "uncertain", "held", "replied"])
+def test_a_send_that_may_have_typed_with_no_request_on_record_leaves_the_chat_unjudged(tmp_path, state):
+    # ... as a turn past `received` whose request is not on record does (`_unjudged`): any request would read as
+    # one the gateway did not send. A send held `uncertain`, or held for want of a reply, is in that case too.
+    ctx, engine, at = open_chat_of(tmp_path)
+    own_send(ctx, state)
+    assert read_at(ctx, engine, at, "native:whatever-it-was") == ("open", None)
+    own_send(ctx, state, request=JOHNS)                                      # judged again once it is on record
+    assert read_at(ctx, engine, at + 60, "native:typed-in-the-pane")[0] == "resolved_elsewhere"
+
+@pytest.mark.parametrize("state,baseline", [("refused", False), ("refused", True)])
+def test_a_send_that_typed_nothing_shields_nothing(tmp_path, state, baseline):
+    # The guard is for what the gateway may have typed: a send refused before agent-deck typed is no request of
+    # anyone's, and the chat is judged as before.
+    ctx, engine, at = open_chat_of(tmp_path)
+    own_send(ctx, state, baseline=baseline)
+    assert read_at(ctx, engine, at, "native:typed-in-the-pane") == ("resolved_elsewhere", "Answered in the pane")
+
+def test_a_send_into_another_session_says_nothing_of_this_chat(tmp_path):
+    ctx, engine, at = open_chat_of(tmp_path)
+    own_send(ctx, "sent")
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE conductor_sends SET session_id = ?", (WORKER,))
+    assert read_at(ctx, engine, at, "native:typed-in-the-pane")[0] == "resolved_elsewhere"

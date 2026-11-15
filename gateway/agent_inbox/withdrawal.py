@@ -513,8 +513,13 @@ class Withdrawal:
         a re-read that fails closes nothing. While the approved copy carries the marker `handover` (C8.9), the
         request of every row of the chat's discussions, a later message's and a shown message's, whether Discord holds
         its post yet or not, is one that the chat knows too: a later message can stand under a request that no
-        discussion and no turn owns (C8.3, "Withdrawal's rule 5"); without the marker no row counts. The chat is read
-        again from the store too."""
+        discussion and no turn owns (C8.3, "Withdrawal's rule 5"); without the marker no row counts. And the request
+        of every send of the gateway's own direct route to the session is one that the chat knows, whatever the
+        send's state, as a poll of its reply gave it (`own_requests`): John's own message under a message that the
+        director does not hold is typed so into a session that a discussion binds (C3.4), and so is the label of a
+        declared poll's option; while a send that may have typed has no request on record the chat is not judged,
+        since any request would read as one that the gateway did not send. The chat is read again from the store
+        too."""
         session_id = item["chat"]["session_id"]
         mine, bound, theirs = _chat_of(session_id, discussions, turns)
         if _unjudged(bound, theirs) or not _read_due(item["id"], reads[item["id"]], snap.now):
@@ -532,7 +537,8 @@ class Withdrawal:
         known = {discussion.request for discussion in mine} | {turn.request for turn in theirs}
         if copycaps.of(self.ctx.db).handover:
             known |= {row.request for discussion in mine for row in discussion.rows}
-        if _unjudged(bound, theirs) or observed in known:
+        own = own_requests(self.ctx.db, session_id)
+        if _unjudged(bound, theirs) or own is None or observed in known | own:
             return None
         current = get_item(self.ctx.db, item["id"])
         if current is None or current["state"] != "open":
@@ -885,6 +891,27 @@ def send_in_flight(db: sqlite3.Connection, session_id: str) -> bool:
     yet matched (CC-9)."""
     return db.execute("SELECT 1 FROM conductor_sends WHERE session_id = ? AND state IN ('sending', 'sent') LIMIT 1",
                       (session_id,)).fetchone() is not None
+
+
+def own_requests(db: sqlite3.Connection, session_id: str) -> set[str] | None:
+    """The requests that the session `session_id` took the gateway's own direct-route sends as, for rule 5 (C1.8,
+    C8.3; S5 of phase 2E's whole-branch review): of every send to the session that may have typed, whatever its
+    state, `sending`, `sent`, `replied`, `uncertain` or `held`, the request that a poll gave for it, which its row
+    keeps in its baseline (`executors.conductor._learned`). None where one of them has no request on record, or a
+    baseline that cannot be read: the newest request that a read of the session finds may then be the gateway's
+    own, and nothing can be judged by it. A send that typed nothing counts for nothing: one refused, and one whose
+    row keeps no baseline yet, which is kept just before agent-deck is called."""
+    known = set()
+    for row in db.execute("SELECT baseline FROM conductor_sends WHERE session_id = ? AND baseline IS NOT NULL "
+                          "AND state != 'refused'", (session_id,)):
+        try:
+            request = json.loads(row["baseline"]).get("request_id")
+        except (ValueError, AttributeError):
+            return None
+        if not (isinstance(request, str) and request):
+            return None
+        known.add(request)
+    return known
 
 
 def _refused_at(item: dict) -> float:
