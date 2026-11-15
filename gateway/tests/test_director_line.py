@@ -463,3 +463,19 @@ def test_the_words_copied_here_are_the_dialog_commits_own():
             assert f"raise ValueError('{TOO_EARLY}')" in source
         else:
             assert 'return refused("box_open", row, f"Q:{row[\'id\']}: " + BOX_OPEN)' in source
+
+
+@pytest.mark.hera
+def test_the_handovers_names_are_the_dialog_commits_own():
+    commit = os.environ.get(DIALOG_COMMIT_ENV)
+    if not commit or not (CONDUCTOR / ".git").exists():
+        pytest.skip(f"needs hera's conductor and {DIALOG_COMMIT_ENV}")
+    source = subprocess.run(["git", "-C", str(CONDUCTOR), "show", f"{commit}:director/direct_threads.py"], check=True,
+                            capture_output=True, text=True, timeout=30).stdout
+    if "APP_HANDOVER" not in source:
+        pytest.skip("the commit carries no handover (C8.9)")
+    constants = _constants(source)
+    assert constants.get("APP_HANDOVER") is True and "turn_shown" in source
+    for name in ("INBOX_AFTER_HOLD_SHOWN", "SUPERSEDED", "NOT_THIS_DISCUSSION"):   # their words are the director's
+        assert isinstance(constants.get(name), str) and constants[name].strip(), name
+    assert constants.get("INBOX_AFTER_HOLD") == INBOX_AFTER_HOLD                   # word for word as at 10abc17 (C8.3)

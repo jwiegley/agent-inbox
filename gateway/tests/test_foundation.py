@@ -282,13 +282,15 @@ def test_identifier_patterns_follow_c05(name):
 @pytest.mark.parametrize("value", [None, True, False, 0, 3, -7, "qna:2b3b5c56de32", "chat:48d63b54-1793914207",
     "stq:nix-steward:nix-4", "pipe:host-clio:2", "48d63b54-1793914207", "7c1e2b9a40d3", "7c1e2b9a40d3.sig",
     "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", "2805c8d5d9dfcc11", "a" * 40, "D-12", "A", "12",
-    "held", "answer.accepted", "router-drift", "z" * 40], ids=repr)
+    "held", "answer.accepted", "router-drift", "z" * 40,
+    "9a8b7c6d5e4f3a2b1c0d9e8f"], ids=repr)  # the last is the director's discussion id, 24 lowercase hex (C8.3)
 def test_safe_value_passes_ids_codes_and_counts(value):
     assert safe_value(value)
 
 @pytest.mark.parametrize("value", ["Push the fix?", "Held", "", "z" * 41, "1.5", "held\n", "qna:2b3b5c56de32\n",
     "qna:2B3B5C56DE32", "/Users/johnw/x", 1.5, b"abc", ["held"], {"a": 1},
-    "IQ1fYFGJ1gIYLRsnaQhxhg"], ids=repr)  # the last is nonce-shaped: C7.5, nonces never appear in a log
+    "IQ1fYFGJ1gIYLRsnaQhxhg",  # nonce-shaped: C7.5, nonces never appear in a log
+    "9a8b7c6d5e4f3a2b1c0d9e8"], ids=repr)  # 23 hex: one short of a discussion id
 def test_safe_value_refuses_everything_else(value):
     assert not safe_value(value)
 

@@ -85,7 +85,7 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.executors import conductor, declared, router
-from agent_inbox.executors.discussion import SENDING_LINE, delivery, ha_event, turn_key
+from agent_inbox.executors.discussion import SENDING_LINE, capture, delivery, ha_event, turn_key
 from agent_inbox.ids import TAG, new_uuid
 from agent_inbox.lifecycle import close, reopen, stream_of
 from agent_inbox.logrule import log_event
@@ -701,9 +701,11 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     a Positron chat (C1.6); its row of `answers` under the pseudo device (`writes.bind_write`), op `message` on the
     chat, bound to the nonce, with no hold and no signature, its receipt `accepted`, and in its payload the route
     that carries it, the via, by which its turn's event is read again (`discussion.event_of`), the nonce's hash and
-    the user id; and the accepted `ha-answer` record. No nonce is voided, and the chat stays where it is: a reply
-    closes nothing (C7.9). The event streams are told, and the message is handed to a task of its own (`_carry`),
-    which the context keeps until it ends (`_spawn`)."""
+    the user id, and on the route `discussion` what the chat showed, `shown` and `shown_kind`, settled here and never
+    after as the gateway's own newest agent message of the chat, since a notification names no message of it
+    (`discussion.capture`; C3.4, C7.3); and the accepted `ha-answer` record. No nonce is voided, and the chat stays
+    where it is: a reply closes nothing (C7.9). The event streams are told, and the message is handed to a task of
+    its own (`_carry`), which the context keeps until it ends (`_spawn`)."""
     db, now = ctx.db, ctx.clock.now()
     chat = chats._chat(ctx, item["id"])
     chats._check_switches(ctx, chat, now)
@@ -714,6 +716,8 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     message.update(via="ha", text=text, binding=chat["chat"]["binding"], delivery=delivery("sending", SENDING_LINE))
     payload = {"route": route, "via": via, "nonce_sha256": nonce["hash"], "ha_user_id": given["user_id"]}
     with txn(db):
+        if route == "discussion":  # a notification names no message: the chat's own newest agent message (C7.3)
+            payload.update(capture(db, chat_id, chat["chat"]["binding"], False, None))
         message = put_message(db, message, now, turn_key(ha_event(via, answer_id)), chat["positron"])
         writes.bind_write(db, HA_DEVICE, answer_id, "message", chat_id,
                           writes.binding_sha256(HA_DEVICE, chat_id, nonce["choice"], nonce["hash"]), None,

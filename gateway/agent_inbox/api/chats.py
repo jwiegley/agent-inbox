@@ -1,6 +1,6 @@
 """John's chats, his messages, Send again and Done for now, and the steward calls Digest and D-n undo (design §6.6,
-§7.3, §7.4, §7.6, §7.7, §7.8, §12.5, §12.7; contracts C2.2, C2.3, C3.1, C3.4, C8.6, C11.4, C11.6; CC-17, CC-18, CC-20):
-the chat calls, each write held like every write John makes in the app.
+§7.3, §7.4, §7.6, §7.7, §7.8, §12.5, §12.7; contracts C2.2, C2.3, C3.1, C3.4, C8.6, C11.4, C11.6; CC-17, CC-18, CC-20,
+CC-74): the chat calls, each write held like every write John makes in the app.
 
 `POST /v1/chats` (C3.4, §7.8; the coordinator's ruling 1 of phase 2A) takes `{"session"}`: any session the catalog
 lists, hera's or a remote's, opens its chat, `chat:<session>`, the one the store holds, else one made now
@@ -35,6 +35,16 @@ request's signature and the hold's id, which no record of the hold's own names (
 device's journal is never told a message id as an answer's). The chat itself stays where it is: replying does not take
 it out of the stream (§7.3).
 
+What the chat showed (C3.4, CC-74). A message's body and a Send again's may carry `shown_message_id`, the newest agent
+message that the chat listed at the tap: `m-` and a seq, or null for none, anything else `malformed`, checked with the
+body's shape on either route; a body without the key is accepted, and is not read as null (`_shown_given`). On the
+route `discussion` the accepting transaction settles from it, and never after, the director's own name for that
+message and its kind (`executors.discussion.capture`), kept in the payload of the write's row of `answers` as `shown`
+and `shown_kind`: the message named, or without the key the chat's own newest agent message, against the discussion
+that the turn goes to, the chat's binding for a message and the original's for a Send again. The key is no part of the
+binding tuple, so a replay changes nothing of it; the submit hands it to R2 while the copy carries the handover
+(`executors.discussion`). On the direct route nothing is captured.
+
 The message's applier (`HOLD_APPLIERS["message"]`) moves the message to `sending` before anything is awaited, a chat
 that a call made empty coming into its run of the stream with it (the plan's decision 6), and hands it to its route's
 executor, the discussion route's being R2's (`executors.discussion.submit_turn`), which writes the outcome, and leaves
@@ -52,7 +62,8 @@ held before its send keeps, with Send again offered. It goes by the route that h
 John's decision of 2026-11-14): a discussion's turn held before its send, the message whose `binding` names its
 discussion, is sent again as a new turn of that same discussion, by R2, and never by the direct route; a message of
 the direct route's, which binds none, by the direct route. Its checks, in this order, the first failure its refusal:
-the body's shape (`resend_id` a lowercase UUID v4, `malformed`; `hold_ms`, `invalid_hold`); the switches and
+the body's shape (`resend_id` a lowercase UUID v4 and `shown_message_id` in its form, `malformed`; `hold_ms`,
+`invalid_hold`); the switches and
 `router_drift` on that route's path, `discussion` or `conductor` (`executors.router.writable_copy`); idempotency, by
 the device and `resend_id` over the chat id and the original message's id, a replay answering its 202 again; the
 chat, `not_found`, and one held or being sent, `already_answered`, and so while a held Chat on an item of the chat's
@@ -113,8 +124,9 @@ from agent_inbox.clock import ts
 from agent_inbox.context import Context
 from agent_inbox.executors.conductor import (apply_typed, follow_catalog, give_back, open_chat, send_again,
                                              send_message, sent_again, session_chat, steward_note)
-from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, app_event, delivery, record_delivery,
-                                              repark, stored_message, submit_turn, turn_key, unfinished)
+from agent_inbox.executors.discussion import (NOT_SENT_LINE, SENDING_LINE, SHOWN_MESSAGE_ID, app_event, capture,
+                                              delivery, record_delivery, repark, stored_message, submit_turn,
+                                              turn_key, unfinished)
 from agent_inbox.executors.router import writable_copy
 from agent_inbox.grammar import check_steward_text
 from agent_inbox.lifecycle import close, reopen
@@ -267,14 +279,30 @@ def _message(ctx: Context, request: web.Request, device_id: str, chat_id: str, b
 
 
 def _message_given(body: dict) -> dict:
-    """C3.4's body of a message: `message_id` a lowercase UUID v4, `text` text, `as_command` a boolean and `confirm`
-    text or null, else `malformed`; then `hold_ms` (`_hold_ms`). A key the body lacks reads as null (CC-3)."""
+    """C3.4's body of a message: `message_id` a lowercase UUID v4, `text` text, `as_command` a boolean, `confirm`
+    text or null and `shown_message_id` in its form (`_shown_given`), else `malformed`; then `hold_ms` (`_hold_ms`).
+    A key the body lacks reads as null (CC-3), but `shown_message_id`, whose absence is kept as `shown` gives it."""
     message_id, text, as_command, confirm = (body.get(name) for name in ("message_id", "text", "as_command", "confirm"))
     if not (_uuid(message_id) and isinstance(text, str) and isinstance(as_command, bool)
             and (confirm is None or isinstance(confirm, str))):
         raise GatewayError("malformed")
-    return {"message_id": message_id, "text": text, "as_command": as_command, "confirm": confirm,
+    shown = _shown_given(body)
+    return {"message_id": message_id, "text": text, "as_command": as_command, "confirm": confirm, "shown": shown,
             "hold_ms": _hold_ms(body)}
+
+
+def _shown_given(body: dict) -> tuple[bool, str | None]:
+    """C3.4's `shown_message_id` of a message's or a Send again's `body`, as `(whether the body names what the chat
+    showed, the message's id)`: `(False, None)` for a body without the key, as a build that names no message sends
+    it, which is not read as null (C0.2); `(True, None)` for null, the chat having listed no agent message; `(True,
+    <id>)` for an id in its form, `m-` and a seq (C2.2); and `malformed` for anything else. The pair is what
+    `executors.discussion.capture` takes as `named` and `message_id`."""
+    if "shown_message_id" not in body:
+        return False, None
+    shown = body["shown_message_id"]
+    if shown is not None and not (isinstance(shown, str) and SHOWN_MESSAGE_ID.fullmatch(shown)):
+        raise GatewayError("malformed")
+    return True, shown
 
 
 def _check_switches(ctx: Context, chat: dict | None, now: float) -> None:
@@ -349,8 +377,9 @@ def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, give
     """The message accepted, in one transaction (§12.9): its hold, op `message`, on the chat, due `hold_ms` from now;
     John's message of `text`, as it will be typed, stored under its turn's source key, `in_hold` with the hold, its
     `binding` the chat's, where it goes (C1.2); its row of `answers`, bound to its tuple, with the route that carries it
-    and its delivery's state; and the `message` record, with the request's signature and the hold's id. C3.1's 202
-    body."""
+    and its delivery's state, and on the route `discussion` with what the chat showed, `shown` and `shown_kind`,
+    settled here and never after against the chat's binding (`executors.discussion.capture`; C3.4); and the `message`
+    record, with the request's signature and the hold's id. C3.1's 202 body."""
     sig, db, message_id = request_sig(request), ctx.db, given["message_id"]
     with txn(db):
         hold = ctx.holds.place(device_id, "message", chat["id"], given["hold_ms"], now, request_sig=sig)
@@ -360,6 +389,8 @@ def _accept(ctx: Context, request: web.Request, device_id: str, chat: dict, give
         put_message(db, message, now, turn_key(app_event(device_id, message_id)), chat["positron"])
         payload = {"route": chat["chat"]["route"], "as_command": given["as_command"], "confirm": given["confirm"],
                    "hold_ms": given["hold_ms"]}
+        if payload["route"] == "discussion":
+            payload.update(capture(db, chat["id"], chat["chat"]["binding"], *given["shown"]))
         bind_write(db, device_id, message_id, "message", chat["id"], binding, hold["hold_id"],
                    new_receipt(held["state"], None, None, now), payload, sig, now)
         append_audit(db, audit_body("message", now, request_sig=sig, device_id=device_id, message_id=message_id,
@@ -468,7 +499,8 @@ def settle(ctx: Context, key: str, message: dict, chat: dict | None, given: dict
 def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, message_id: str,
             body: dict) -> dict:
     """The checks of Send again of the chat's message `message_id`, in C3.4's order, and then its acceptance
-    (`_accept_resend`) or its replay: `resend_id` a lowercase UUID v4, else `malformed`, and `hold_ms` (`_hold_ms`);
+    (`_accept_resend`) or its replay: `resend_id` a lowercase UUID v4 and `shown_message_id` in its form
+    (`_shown_given`), else `malformed`, and `hold_ms` (`_hold_ms`);
     the switches, the copy and the pause of the path that the original's route takes (`_resend_route`;
     `executors.router.writable_copy`), the `conductor` path's for a message that the chat lacks; idempotency, by the
     device and `resend_id`, bound to the chat id and `message_id`, a replay answering C3.1's body again; the chat,
@@ -485,6 +517,7 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
     resend_id = _uuid(body.get("resend_id"))
     if resend_id is None:
         raise GatewayError("malformed")
+    shown = _shown_given(body)
     hold_ms = _hold_ms(body)
     now = ctx.clock.now()
     route = _resend_route(_original(ctx.db, chat_id, message_id))
@@ -516,7 +549,7 @@ def _resend(ctx: Context, request: web.Request, device_id: str, chat_id: str, me
             raise GatewayError("resend_needs_pane")
         _check_host(ctx, chat)
     ctx.switches.take_typed(device_id, False, now)
-    return _accept_resend(ctx, request, device_id, chat, original, resend_id, hold_ms, binding, route, now)
+    return _accept_resend(ctx, request, device_id, chat, original, resend_id, hold_ms, shown, binding, route, now)
 
 
 def _resend_route(original: tuple[str, dict] | None) -> str:
@@ -535,14 +568,17 @@ def _original(db: sqlite3.Connection, chat_id: str, message_id: str) -> tuple[st
 
 
 def _accept_resend(ctx: Context, request: web.Request, device_id: str, chat: dict, original: tuple[str, dict],
-                   resend_id: str, hold_ms: int, binding: str, route: str, now: float) -> dict:
+                   resend_id: str, hold_ms: int, shown: tuple[bool, str | None], binding: str, route: str,
+                   now: float) -> dict:
     """Send again accepted for `route` (`_resend_route`), in one transaction (§12.9): its hold, op `resend`, on the
     chat, due `hold_ms` from now; the new message, John's, stored under its turn's source key with `resend_id`, the
     original's text, `in_hold` with the hold, its `binding` the original's discussion where the discussion route
     carries it, the turn being that discussion's, and none where the direct route does (C2.2); its row of `answers`,
-    bound to its tuple, with the route, which its applier and a start's settle read, and the original's id, which
-    its `on_drop` reads; the original's `resend` turned false; and the `resend` record, with the request's signature
-    and the hold's id. C3.1's 202 body, `message_id` the `resend_id`."""
+    bound to its tuple, with the route, which its applier and a start's settle read, the original's id, which
+    its `on_drop` reads, and for a discussion's what the chat shows at this tap, `shown` (`_shown_given`), settled
+    here and never after against the original's discussion, where the new turn goes
+    (`executors.discussion.capture`; C3.4); the original's `resend` turned false; and the `resend` record, with the
+    request's signature and the hold's id. C3.1's 202 body, `message_id` the `resend_id`."""
     sig, db = request_sig(request), ctx.db
     key, again = original
     with txn(db):
@@ -554,6 +590,8 @@ def _accept_resend(ctx: Context, request: web.Request, device_id: str, chat: dic
         put_message(db, message, now, turn_key(app_event(device_id, resend_id)), chat["positron"])
         _offer_again(ctx, key, again, False, chat["positron"], now)
         payload = {"route": route, "resend_of": again["message_id"], "hold_ms": hold_ms}
+        if route == "discussion":
+            payload.update(capture(db, chat["id"], again["binding"], *shown))
         bind_write(db, device_id, resend_id, "resend", chat["id"], binding, hold["hold_id"],
                    new_receipt(held["state"], None, None, now), payload, sig, now)
         append_audit(db, audit_body("resend", now, request_sig=sig, device_id=device_id, message_id=resend_id,

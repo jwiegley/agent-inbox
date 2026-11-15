@@ -1,0 +1,208 @@
+# gateway/tests/test_handover.py
+"""The handover of what the chat showed (phase 2E, Task 2; contracts C3.4, C7.3, C8.4, C8.9, CC-74; the coordinator's
+rulings 2 to 5, 12 and 15 to 17): `shown_message_id` in its form on a message's and a Send again's body; the capture
+at acceptance, in the accepting transaction and never after, as the director's own name for the message named, with
+its kind; C8.4's fourth key, `shown`, sent only while the approved copy carries the marker `handover`, the write's row
+marked as handed over before the launcher is called; and the log line `handover.held`, once for a handed-over turn
+that the director holds before its send, by ids and the kind alone."""
+import json
+import logging
+
+import pytest
+
+from agent_inbox.clock import ts
+from agent_inbox.copycaps import Capabilities
+from agent_inbox.engine import Engine
+from agent_inbox.executors.discussion import SHOWN
+from agent_inbox.logrule import log_event
+from agent_inbox.model import blank_message
+from agent_inbox.readers.discussions import Turn
+from agent_inbox.store import put_message, txn
+from tests.helpers import run, set_capabilities
+from tests.test_session_chats import (AGAIN, BOUND, DISC, MID, NOW, ORIGINAL, RESEND, WORKER, calls, held_original,
+                                      held_turn_sources, message, msg, resend_path, setup, submits)
+
+# Test helpers
+CHAT = f"chat:{BOUND}"
+OTHER = "0f1e2d3c4b5a69788796a5b4"                       # another discussion than the chat binds
+DIGEST = "0123456789abcdef"
+DISCORD_EVENT = "1435990000000000123"                    # a Discord turn's event
+APP_REPLY = "app:7c1e2b9a40d3:8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"
+HA_REPLY = "app:ha:watch:8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f"
+HANDOVER = Capabilities(r1=True, r2=True, handover=True)
+MESSAGES = f"/v1/chats/{CHAT}/messages"
+
+def bound_chat(tmp_path, caps=None):
+    """`setup`'s context with BOUND's chat opened, and the copy's capabilities `caps` where given."""
+    ctx, d = setup(tmp_path)
+    calls(ctx, d, ("/v1/chats", {"session": BOUND}))
+    if caps is not None:
+        set_capabilities(ctx, caps)
+    return ctx, d
+
+def said(ctx, key, at, *, binding=DISC, sender="agent", chat_id=CHAT):
+    """A message stored under the source key `key` at `at`, the agent's unless `sender` says otherwise: its id."""
+    stored = blank_message(chat_id, None, sender, ts(at))
+    stored.update(text="words", binding=binding)
+    with txn(ctx.db):
+        return put_message(ctx.db, stored, at, key, False)["message_id"]
+
+def payload(ctx, write_id):
+    return json.loads(ctx.db.execute("SELECT payload FROM answers WHERE answer_id = ?", (write_id,)).fetchone()["payload"])
+
+def named(shown, **over):
+    return {**msg(**over), "shown_message_id": shown}
+
+def events(caplog):
+    return [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+
+@pytest.mark.parametrize("bad", ["m-0", "m-", "48213", "M-5", " m-5", "m-12345678901234567890", "", 7, ["m-5"]])
+def test_a_shown_message_id_out_of_its_form_is_malformed_on_either_route_and_nothing_is_held(tmp_path, bad):
+    ctx, d = bound_chat(tmp_path)
+    calls(ctx, d, ("/v1/chats", {"session": WORKER}))                       # a chat of the direct route's
+    held_original(ctx, d, CHAT)
+    for path, body in ((MESSAGES, named(bad)), (f"/v1/chats/chat:{WORKER}/messages", named(bad)),
+                       (resend_path(CHAT), {**AGAIN, "shown_message_id": bad})):
+        ((status, got),) = calls(ctx, d, (path, body))
+        assert (status, got["error"]["code"]) == (400, "malformed")
+    assert ctx.db.execute("SELECT COUNT(*) FROM holds").fetchone()[0] == 0
+
+@pytest.mark.parametrize("key,binding,shown,kind", [
+    (f"disc:{DISC}", DISC, f"opening:{DISC}", "own_discussion"),
+    (f"reply:{APP_REPLY}", DISC, f"answer:{APP_REPLY}", "own_discussion"),
+    (f"reply:{DISCORD_EVENT}", DISC, f"answer:{DISCORD_EVENT}", "own_discussion"),
+    (f"reply:{HA_REPLY}", DISC, f"answer:{HA_REPLY}", "own_discussion"),
+    (f"later:{DISC}:{DIGEST}", DISC, f"later:{DISC}:{DIGEST}", "own_discussion"),
+    (f"shown:{DISC}:{DIGEST}", DISC, f"shown:{DISC}:{DIGEST}", "own_discussion"),
+    (f"disc:{OTHER}", OTHER, f"opening:{OTHER}", "another_discussion"),      # handed over as it is: the director holds it
+    ("prose:" + "a" * 64, None, "other", "other"),                           # a prose question's page
+    ("reply:send:8d3e1f2a-5b6c-4d7e-9f80-1a2b3c4d5e6f", None, "other", "other"),   # a reply of the direct route's
+    ("reply:app:not-a-device:x", DISC, "other", "other"),                    # an event in neither of C8.4's forms
+    (f"later:{DISC}:0123", DISC, "other", "other"),                          # no name that the pattern refuses is kept
+])
+def test_the_message_named_is_captured_under_the_directors_name_with_its_kind(tmp_path, key, binding, shown, kind):
+    ctx, d = bound_chat(tmp_path)
+    ((status, _),) = calls(ctx, d, (MESSAGES, named(said(ctx, key, NOW - 60, binding=binding))))
+    got = payload(ctx, MID)
+    assert status == 202 and (got["shown"], got["shown_kind"]) == (shown, kind)
+    assert SHOWN.fullmatch(got["shown"]) and "handed_over" not in got
+
+@pytest.mark.parametrize("given,shown", [
+    ("missing", f"answer:{DISCORD_EVENT}"),     # no key, an older build: the gateway's own newest agent message
+    ("null", "other"),                          # null: the chat listed none
+    ("opening", f"opening:{DISC}"),             # the message named, though a newer one stands
+    ("johns", "other"), ("elsewhere", "other"), ("m-999999", "other"),      # no agent message of this chat
+])
+def test_what_the_body_names_decides_the_capture(tmp_path, given, shown):
+    ctx, d = bound_chat(tmp_path)
+    ids = {"opening": said(ctx, f"disc:{DISC}", NOW - 600), "reply": said(ctx, f"reply:{DISCORD_EVENT}", NOW - 60),
+           "johns": said(ctx, f"turn:{DISCORD_EVENT}", NOW - 90, sender="john"),
+           "elsewhere": said(ctx, f"disc:{OTHER}", NOW - 30, binding=OTHER, chat_id=f"chat:{WORKER}")}
+    body = msg() if given == "missing" else named(None if given == "null" else ids.get(given, given))
+    assert calls(ctx, d, (MESSAGES, body))[0][0] == 202 and payload(ctx, MID)["shown"] == shown
+
+def test_a_body_without_the_key_in_a_chat_that_holds_no_agent_message_is_other(tmp_path):
+    ctx, d = bound_chat(tmp_path)
+    assert calls(ctx, d, (MESSAGES, msg()))[0][0] == 202
+    assert (payload(ctx, MID)["shown"], payload(ctx, MID)["shown_kind"]) == ("other", "other")
+
+def test_what_the_chat_takes_during_the_hold_and_a_replay_change_nothing_of_the_capture(tmp_path):   # Review Focus 2
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    opening = said(ctx, f"disc:{DISC}", NOW - 600)
+    calls(ctx, d, (MESSAGES, named(opening)))
+    newer = said(ctx, f"reply:{DISCORD_EVENT}", NOW + 1)                    # the session speaks during the undo hold
+    ((status, again),) = calls(ctx, d, (MESSAGES, named(newer)))            # the same id and text, another value
+    assert (status, again["replayed"]) == (202, True) and payload(ctx, MID)["shown"] == f"opening:{DISC}"
+    calls(ctx, d, tick=NOW + 4)
+    assert submits(ctx) == [{"discussion_id": DISC, "body": "Append speed most.", "event_id": f"app:{d}:{MID}",
+                             "shown": f"opening:{DISC}"}]
+    assert payload(ctx, MID)["handed_over"] is True
+
+@pytest.mark.parametrize("caps", [None, Capabilities(r1=True, r2=True, r6=True, r8=True, no_then_chat=True)])
+def test_a_copy_without_the_marker_is_sent_three_keys_alone_and_the_capture_is_kept_unsent(tmp_path, caps):  # Focus 3
+    ctx, d = bound_chat(tmp_path, caps)
+    calls(ctx, d, (MESSAGES, named(said(ctx, f"disc:{DISC}", NOW - 600))), tick=NOW + 4)
+    assert submits(ctx) == [{"discussion_id": DISC, "body": "Append speed most.", "event_id": f"app:{d}:{MID}"}]
+    got = payload(ctx, MID)
+    assert got["shown"] == f"opening:{DISC}" and "handed_over" not in got
+
+def test_the_row_is_marked_handed_over_before_the_launcher_is_called(tmp_path):
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    inner, seen = ctx.run, []
+
+    async def watching(argv, **kw):
+        if argv[-1] == "discussion-submit":
+            seen.append(payload(ctx, MID).get("handed_over"))
+        return await inner(argv, **kw)
+    ctx.run = watching
+    calls(ctx, d, (MESSAGES, named(said(ctx, f"disc:{DISC}", NOW - 600))), tick=NOW + 4)
+    assert seen == [True]
+
+def test_the_direct_route_captures_nothing(tmp_path):
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    calls(ctx, d, ("/v1/chats", {"session": WORKER}))
+    assert calls(ctx, d, (f"/v1/chats/chat:{WORKER}/messages", named(None)))[0][0] == 202
+    assert "shown" not in payload(ctx, MID) and "shown_kind" not in payload(ctx, MID)
+
+def test_send_again_captures_what_the_chat_shows_at_its_tap_against_the_originals_discussion(tmp_path):   # ruling 5
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    held_original(ctx, d, CHAT, binding=OTHER)                              # the original was a turn of OTHER's
+    newest = said(ctx, f"shown:{DISC}:{DIGEST}", NOW - 5)
+    calls(ctx, d, (resend_path(CHAT), {**AGAIN, "shown_message_id": newest}), tick=NOW + 4)
+    got = payload(ctx, RESEND)
+    assert (got["shown"], got["shown_kind"], got["resend_of"], got["handed_over"]) == (
+        f"shown:{DISC}:{DIGEST}", "another_discussion", ORIGINAL, True)
+    assert submits(ctx) == [{"discussion_id": OTHER, "body": "Append speed most.", "event_id": f"app:{d}:{RESEND}",
+                             "shown": f"shown:{DISC}:{DIGEST}"}]
+
+@pytest.mark.parametrize("key,binding,kind", [("prose:" + "a" * 64, None, "other"),
+                                              (f"disc:{OTHER}", OTHER, "another_discussion"),
+                                              (f"disc:{DISC}", DISC, "own_discussion")])
+def test_a_handed_over_turn_that_the_director_holds_is_logged_once_by_ids_and_kind(tmp_path, caplog, key, binding, kind):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    calls(ctx, d, (MESSAGES, named(said(ctx, key, NOW - 60, binding=binding), hold_ms=0)), tick=NOW + 1)
+    for now in (NOW + 10, NOW + 20):            # the worker holds the turn; a new engine each time, as after a restart
+        run(Engine(ctx, held_turn_sources(ctx, d, now)).tick())
+    assert message(ctx, MID)["delivery"]["state"] == "held_unsent"
+    held = [e for e in events(caplog) if e["event"] == "handover.held"]
+    assert [{k: v for k, v in e.items() if k != "at"} for e in held] == [
+        {"event": "handover.held", "chat": CHAT, "message": MID, "discussion": DISC, "kind": kind}]
+
+def test_a_held_turn_that_no_submit_handed_over_is_logged_nothing(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = bound_chat(tmp_path)                                            # a copy without the marker
+    calls(ctx, d, (MESSAGES, named(said(ctx, f"disc:{DISC}", NOW - 60), hold_ms=0)), tick=NOW + 1)
+    run(Engine(ctx, held_turn_sources(ctx, d, NOW + 10)).tick())
+    assert message(ctx, MID)["delivery"]["state"] == "held_unsent"
+    got = payload(ctx, MID)                                                  # the row itself says that no line was logged:
+    assert got["shown"] == f"opening:{DISC}" and "handed_over" not in got and "held_logged" not in got
+    log_event("test.listening")                                              # and the log was heard: the positive beside it
+    heard = [e["event"] for e in events(caplog)]
+    assert "test.listening" in heard and "handover.held" not in heard
+
+def test_where_the_chats_order_and_the_directors_differ_the_chats_newest_is_handed_over(tmp_path):   # ruling 17
+    # A reply is dated by its send and a row by its making, while the director places each post on Discord's clock: a
+    # later row made before a reply's send and posted after it is the director's newest question and not the chat's.
+    # The gateway hands over the chat's newest, the reply, and corrects nothing: the director then holds the turn as
+    # superseded (C8.4), which fails closed.
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    said(ctx, f"later:{DISC}:{DIGEST}", NOW - 120)
+    said(ctx, f"reply:{DISCORD_EVENT}", NOW - 60)
+    calls(ctx, d, (MESSAGES, msg()), tick=NOW + 4)
+    assert submits(ctx)[0]["shown"] == f"answer:{DISCORD_EVENT}"
+
+@pytest.mark.parametrize("state", ["ready", "notice"])
+def test_a_discord_turns_answer_is_handed_over_as_the_chat_shows_it_the_accepted_hold(tmp_path, state):  # rulings 12, 17
+    # The chat shows a Discord turn's answer from the moment its row holds it, and a turn in `notice` as one in `done`
+    # (C8.3); the director counts neither until its post is done, and holds a reply written under it once,
+    # NOT_THIS_DISCUSSION (C8.4). The gateway hands over what the chat showed and builds nothing around that hold.
+    ctx, d = bound_chat(tmp_path, HANDOVER)
+    sources = held_turn_sources(ctx, d, NOW)
+    answer = Turn(event=DISCORD_EVENT, discussion=DISC, body="From Discord.", state=state, created=NOW - 50,
+                  result="Done. Anything else?", wait=None, wait_at=None, sent_at=NOW - 40, hold=None, request="r2")
+    sources.discussion_rows = (sources.discussion_rows[0], [answer])
+    run(Engine(ctx, sources).tick())
+    calls(ctx, d, (MESSAGES, msg()), tick=NOW + 4)
+    assert (payload(ctx, MID)["shown"], payload(ctx, MID)["shown_kind"]) == (f"answer:{DISCORD_EVENT}", "own_discussion")
+    assert submits(ctx)[0]["shown"] == f"answer:{DISCORD_EVENT}"

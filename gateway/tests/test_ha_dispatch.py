@@ -18,6 +18,7 @@ from agent_inbox.api import chats, ha, writes
 from agent_inbox.api.app import build_app
 from agent_inbox.audit import CALLING, append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
+from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion, router, steward
 from agent_inbox.executors.conductor import follow_catalog, match_replies, send, send_message
@@ -26,13 +27,13 @@ from agent_inbox.executors.discussion import (CUT_OFF_BOUND_S, app_event, event_
 from agent_inbox.executors.router import send_router_answer, settle_cut_off
 from agent_inbox.executors.steward import answer_in_call, send_steward_answer, sent_answer
 from agent_inbox.lifecycle import close, stream_of
-from agent_inbox.model import option
+from agent_inbox.model import blank_message, option
 from agent_inbox.notify import nonces
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.receipts import HA_DEVICE, as_write
-from agent_inbox.store import events_after, get_item, get_messages, head_seq, put_item, txn
+from agent_inbox.store import events_after, get_item, get_messages, head_seq, put_item, put_message, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
 from tests.fakes import FakeSources
@@ -372,6 +373,23 @@ def test_a_reply_by_the_discussion_route_is_submitted_as_app_ha_under_the_pseudo
     assert answers_row(ctx, mid)["state"] == "saved"
     assert [(r["device_id"], r["message_id"], r["status"]) for r in records(ctx, "discussion-call")] == [
         ("ha", mid, "calling"), ("ha", mid, "saved")]
+
+
+def test_a_reply_whose_row_keeps_a_capture_is_submitted_with_it_while_the_copy_carries_the_marker(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
+    chat, message = reply(ctx, "discussion", binding=DISC)
+    mid = message["message_id"]
+    with txn(ctx.db):                                                        # as the intake's acceptance captured it
+        ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.shown', ?, '$.shown_kind', 'own_discussion') "
+                       "WHERE answer_id = ?", (f"opening:{DISC}", mid))
+    event, calls = f"app:ha:iphone:{mid}", []
+    ctx.run = fake_runner({"discussion-submit": {"status": "saved", "reason": None, "state": "received",
+                                                 "event_id": event, "discussion_id": DISC}}, calls)
+    run(submit_turn(ctx, chat, message))
+    assert json.loads(calls[0][1]) == {"discussion_id": DISC, "body": "do the second one", "event_id": event,
+                                       "shown": f"opening:{DISC}"}
+    assert answers_row(ctx, mid)["payload"]["handed_over"] is True          # `answers_row` gives the payload decoded
 
 
 def test_a_reply_left_sending_on_the_discussion_route_is_settled_by_the_tick_from_its_own_records(tmp_path):
@@ -1311,6 +1329,29 @@ def submitting(ctx):
 
     ctx.run = r2
     return submitted
+
+
+@pytest.mark.parametrize("key,binding,shown,kind", [
+    (f"disc:{DISC}", DISC, f"opening:{DISC}", "own_discussion"),
+    ("prose:" + "a" * 64, None, "other", "other"),                           # as a declared question's response is
+])
+def test_a_reply_from_a_notification_captures_the_gateways_own_newest_agent_message(tmp_path, key, binding, shown, kind):
+    # Ruling 3 (C7.3): a notification names no message, so the acceptance captures the chat's own newest agent message.
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
+    submitted = submitting(ctx)
+    at = ctx.clock.now() - 60                                                # in the chat a minute before the tap
+    stored = blank_message(chat["id"], None, "agent", ts(at))
+    stored.update(text="words", binding=binding)
+    with txn(ctx.db):
+        put_message(ctx.db, stored, at, key, False)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"], ctx=ctx)
+    answer_id = run(go())
+    got = answers_row(ctx, answer_id)["payload"]
+    assert (got["route"], got["shown"], got["shown_kind"]) == ("discussion", shown, kind)
+    assert "handed_over" not in got                                          # the copy here carries no marker: kept, unsent
+    assert submitted == [{"discussion_id": DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}"}]
 
 
 def not_sent(tmp_path, session, text, refusal, fault=None, line="Not sent"):

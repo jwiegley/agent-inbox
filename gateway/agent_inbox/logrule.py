@@ -18,8 +18,11 @@ BACKUPS = 5
 _CODE = re.compile(r"[a-z][a-z0-9_.-]{0,39}")
 # C0.5 names thirteen identifiers and each may be logged but the nonce and the channel: "Nonces never appear in a log"
 # (C7.5), and a pairing code (C6.1) has a nonce's shape; and any lowercase word of up to 64 characters has a channel's,
-# so a channel is logged only where it is a code too, and a code's 40 characters stay the bound (SEC-11).
-_LOGGABLE = (_CODE, *(pattern for pattern in ids.PATTERNS if pattern not in (ids.NONCE, ids.CHANNEL)))
+# so a channel is logged only where it is a code too, and a code's 40 characters stay the bound (SEC-11). The director's
+# discussion id, 24 lowercase hex (C8.3), is no line of C0.5's and is logged as it stands, an id of no word of anyone's,
+# so that `handover.held` names its turn's discussion (C8.4).
+_LOGGABLE = (_CODE, *(pattern for pattern in ids.PATTERNS if pattern not in (ids.NONCE, ids.CHANNEL)),
+             re.compile(r"[0-9a-f]{24}"))
 
 
 def safe_value(value: object) -> bool:

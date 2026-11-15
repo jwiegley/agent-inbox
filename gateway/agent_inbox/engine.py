@@ -90,7 +90,7 @@ from agent_inbox.declared import Declared, asked_since, standing
 from agent_inbox.executors.conductor import (REPLY_KEY, conductor_name_of, empty, following, made_chat, match_replies,
                                              sent_again, session_of_conductor)
 from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut_off
-from agent_inbox.executors.discussion import settle_left
+from agent_inbox.executors.discussion import note_held, settle_left
 from agent_inbox.executors.router import EXPIRED
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
@@ -1039,8 +1039,10 @@ class Engine(Withdrawal, Declared):
         clock while a turn of John's is `received`, whose delivery line counts its age (C11.4) or says that its session
         stopped (§7.6). A turn held before its send offers Send again by its row alone, so a message of John's that
         a Send again names, accepted and neither undone nor dropped (`executors.conductor.sent_again`), is stored
-        offering none, however often it is shaped (C3.4). A chat that takes an agent's message the store did not hold
-        is noted for withdrawal's rule 5 (`_new_agent_messages`)."""
+        offering none, however often it is shaped (C3.4). A message of John's that the director holds before its
+        send, `held_unsent`, is noted for the log where its turn was handed over with what the chat showed, once for
+        a message however often it is shaped (`executors.discussion.note_held`; C8.4). A chat that takes an agent's
+        message the store did not hold is noted for withdrawal's rule 5 (`_new_agent_messages`)."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
         absent = self._absent_from(session_id, snap)
@@ -1064,6 +1066,8 @@ class Engine(Withdrawal, Declared):
             except Exception as error:  # one message the store refuses is not the chat's others
                 log_event("message.failed", item=written["id"], error=type(error).__name__.lower())
                 continue
+            if kept["from"] == "john" and (kept["delivery"] or {}).get("state") == "held_unsent":
+                note_held(self.ctx.db, written["id"], kept)  # logged once, by the write's own row (C8.4)
             if kept["from"] == "agent" and kept["rev"] == 1 and kept["seq"] > head:
                 self._new_agent_messages.add(written["id"])
         self._chats[session_id] = read

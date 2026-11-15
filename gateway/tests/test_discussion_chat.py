@@ -27,6 +27,10 @@ def send(c, d, text, **kw):
 def test_payload():
     assert submit_payload(DISC, "Append speed most.", "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d") == {
         "discussion_id": DISC, "body": "Append speed most.", "event_id": "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"}
+    event = "app:7c1e2b9a40d3:4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d"                   # C8.4's fourth key, the handover
+    assert submit_payload(DISC, "x", event, "other") == {"discussion_id": DISC, "body": "x", "event_id": event,
+                                                         "shown": "other"}
+    assert "shown" not in submit_payload(DISC, "x", event)
 
 def test_message_is_held_then_submitted(tmp_path):
     ctx = make_ctx(tmp_path); chat(ctx); d = enrol(ctx); calls = []
