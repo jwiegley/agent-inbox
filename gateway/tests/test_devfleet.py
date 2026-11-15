@@ -3378,6 +3378,63 @@ def test_dev_later_ends_before_the_copy_is_called_where_its_request_or_its_human
     assert discussion_rows(data, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
 
 
+# `dev-later`'s first check, the launcher's own read of the store (the second parked finding of Task 6): a
+# main-channel discussion of the same location and identity stands under `human`, as its surface's request or as
+# the request of one of its turns. Each of its three conditions decides a case here.
+
+def under_a_turn(data, discussion, request):
+    """A turn of `discussion` and its request, written as the worker leaves a sent one."""
+    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db, db:
+        db.execute("INSERT INTO turns VALUES ('1435990000000000001', ?, 'Yes.', 'done', ?, 'Done.')",
+                   (discussion, time.time()))
+        db.execute("INSERT INTO turn_requests VALUES ('1435990000000000001', ?)", (request,))
+
+
+def test_dev_later_takes_the_request_of_a_turn_of_a_main_channel_discussion_as_human(tmp_path):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    key = json.loads(recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].stdout)["discussion_id"]
+    under_a_turn(data, key, "t:turn")
+    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "request": "t:next", "human": "t:turn"}, home)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {"discussion_id": key, "digest": LATER_DIGEST}
+    assert discussion_rows(data, "SELECT discussion, request FROM surface_messages") == [(key, "t:next")]
+    assert f"later:{key}:{LATER_DIGEST}:0" in dict(discussion_rows(data, "SELECT key, state FROM posts"))
+
+
+def test_dev_later_refuses_another_identity_than_the_discussions_with_nothing_written(tmp_path):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
+    before = discussion_rows(data, "SELECT id, state FROM discussions")
+    other = {**IDENTITY, "session": "de0e00ff-1794100000"}                  # the same location, another session
+    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "identity": other}, home)
+    assert (out.returncode, out.stdout) == (1, "")
+    assert "dev-later: no main-channel discussion stands under that request" in out.stderr
+    assert discussion_rows(data, "SELECT id, state FROM discussions") == before
+    assert discussion_rows(data, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
+    assert [got["where"] for got in probes(code)].count("publish") == 1    # dev-bind's: the copy was not called again
+
+
+@pytest.mark.parametrize("under", ["surface", "turn"])
+def test_dev_later_refuses_a_threads_discussion_alone_under_human_with_nothing_written(tmp_path, under):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    thread = json.loads(recorded(sys.executable, code, data, "dev-bind", BIND, home)[0].stdout)["discussion_id"]
+    if under == "surface":                                                  # its own surface stands under the request
+        with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db, db:
+            assert db.execute("UPDATE surfaces SET human = 't:r' WHERE discussion = ? AND kind = 'thread'",
+                              (thread,)).rowcount == 1
+    else:                                                                   # or one of its turns does
+        under_a_turn(data, thread, "t:r")
+    out, _ = recorded(sys.executable, code, data, "dev-later", LATER, home)
+    assert (out.returncode, out.stdout) == (1, "")
+    assert "dev-later: no main-channel discussion stands under that request" in out.stderr
+    assert discussion_rows(data, "SELECT id FROM discussions") == [(thread,)]
+    assert discussion_rows(data, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
+    assert discussion_rows(data, "SELECT COUNT(*) FROM posts") == [(0,)]
+
+
 def test_dev_later_makes_no_store_where_there_is_none(tmp_path):
     home, _ = fake_home(tmp_path)                                            # C8.7: it ends with nothing written
     code, data = code_and_data(tmp_path, CHANNEL_STUBS)
