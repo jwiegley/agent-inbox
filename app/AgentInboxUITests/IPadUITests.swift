@@ -96,11 +96,11 @@ final class IPadUITests: XCTestCase {
         // dashboard's whole-branch review).
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "fleet-sort").firstMatch.exists)
         app.buttons["conductor-director"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["nix-steward"].exists)
         sidebar("inbox").press()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
-        XCTAssertTrue(app.textFields["composer"].exists)
+        XCTAssertTrue(app.field("composer").exists)
     }
 
     /// The health view opens in the detail column, beside the stream, which stays as it was.
@@ -116,8 +116,8 @@ final class IPadUITests: XCTestCase {
         let poll = app.row("qna:2b3b5c56de32")
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
         poll.rightClick()
-        XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForExistence(timeout: 60))
-        XCTAssertTrue(app.buttons["Open pane"].exists && app.buttons["Copy id"].exists)
+        XCTAssertTrue(app.menuEntry("Answer 1: File (2) only, recommended").waitForExistence(timeout: 60))
+        XCTAssertTrue(app.menuEntry("Open pane").exists && app.menuEntry("Copy id").exists)
     }
 
     /// The inspector shows the status line and the pane of the session of the item selected, and follows the selection.
@@ -131,7 +131,7 @@ final class IPadUITests: XCTestCase {
         XCTAssertEqual(status.label, "Waiting at a menu for 11 min · Claude · my-sessions")
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["pane-text"].label, "$ make test\nok  42 tests")
-        app.row("chat:48d63b54-1793914207").press()
+        app.rowInReach("chat:48d63b54-1793914207").press()
         let chatsStatus = NSPredicate(format: "label == 'Waiting for you for 48 min'")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: chatsStatus, evaluatedWith: status)], timeout: 60), .completed)
         app.buttons["inspector-button"].press()
@@ -148,22 +148,23 @@ final class IPadUITests: XCTestCase {
         sidebar("conductors").press()
         XCTAssertTrue(app.buttons["conductor-director"].waitForExistence(timeout: 60))
         app.buttons["conductor-director"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         app.buttons["Next"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForNonExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["item-question"].exists, "Next opened a pass")
         XCTAssertTrue(app.buttons["conductor-director"].exists)
     }
 
     /// A chat's ⋯ opens it in a window of its own beside the stream's, and going on from it there closes that window.
     func testAChatOpensInAWindowOfItsOwn() {
-        let chat = app.row("chat:48d63b54-1793914207")
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        let chat = app.rowInReach("chat:48d63b54-1793914207")
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         chat.press()
-        let composers = app.textFields.matching(identifier: "composer")
+        let composers = app.descendants(matching: .any).matching(identifier: "composer")
         XCTAssertTrue(composers.firstMatch.waitForExistence(timeout: 60))
         app.buttons["chat-menu"].press()
-        app.buttons["Open in New Window"].press()
+        app.menuEntry("Open in New Window").press()
         let two = NSPredicate(format: "count == 2"), one = NSPredicate(format: "count == 1")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: two, evaluatedWith: composers)], timeout: 60), .completed)
         // M50: the chat's own window is found by what it holds, a chat with no stream beside it, never by its place among
@@ -211,7 +212,7 @@ final class IPadUITests: XCTestCase {
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
         XCTAssertTrue(answered.waitForNonExistence(timeout: 60))
         poll.openMenu()
-        app.buttons["Answer 1: File (2) only, recommended"].press()
+        app.menuEntry("Answer 1: File (2) only, recommended").press()
         XCTAssertTrue(answered.waitForExistence(timeout: 60), "The stream draws no strip for a row's answer")
         XCTAssertEqual(undos.count, 1)
     }

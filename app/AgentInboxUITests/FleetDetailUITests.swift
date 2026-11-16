@@ -92,15 +92,15 @@ final class FleetDetailUITests: XCTestCase {
         back.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         app.typeKey("c", modifierFlags: [])
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         app.typeKey("p", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
         back.press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["pane-text"].waitForNonExistence(timeout: 60))
         back.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
-        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForNonExistence(timeout: 60))
         back.press()
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["session-word"].waitForNonExistence(timeout: 60))
@@ -109,15 +109,15 @@ final class FleetDetailUITests: XCTestCase {
     /// §10.6, ruling 1: Chat by the direct route, and the pane read-only.
     func testChatAndPaneOpenFromTheDetail() {
         openAresDetail()
-        XCTAssertGreaterThanOrEqual(app.buttons["session-chat"].frame.height, 44)
-        XCTAssertGreaterThanOrEqual(app.buttons["session-pane"].frame.height, 44)
+        XCTAssertGreaterThanOrEqual(app.buttons["session-chat"].frame.height, hitTarget)
+        XCTAssertGreaterThanOrEqual(app.buttons["session-pane"].frame.height, hitTarget)
         app.buttons["session-pane"].press()
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
         // The pane lies over the detail on the iPhone's stack and in the iPad's detail column alike.
         app.navigationBars.buttons["BackButton"].firstMatch.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         app.buttons["session-chat"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
     }
 
     /// The text grows with Dynamic Type (§15): at the largest size the detail still opens, by the Context sheet's
@@ -201,7 +201,7 @@ final class FleetDetailUITests: XCTestCase {
         let reply = app.buttons["Reply (letter, condition)"]
         for _ in 0..<4 where !reply.isHittable { app.swipeTheDetail(up: true) }
         reply.press()
-        let condition = app.textFields["condition"]
+        let condition = app.field("condition")
         XCTAssertTrue(condition.waitForExistence(timeout: 60))
         let letter = app.segmentedControls.buttons["A"]
         letter.press()
@@ -241,15 +241,15 @@ final class FleetDetailUITests: XCTestCase {
     /// button does, in the iPad's detail column, where the detail holds the keys.
     func testChatOpensFromAStewardsDetail() {
         openStewardDetail()
-        XCTAssertGreaterThanOrEqual(app.buttons["steward-chat"].frame.height, 44)
+        XCTAssertGreaterThanOrEqual(app.buttons["steward-chat"].frame.height, hitTarget)
         app.buttons["steward-chat"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
         app.navigationBars.buttons["BackButton"].firstMatch.press()
         XCTAssertTrue(app.buttons["steward-chat"].waitForExistence(timeout: 60))
-        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForNonExistence(timeout: 60))
         app.typeKey("c", modifierFlags: [])
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
     }
 
     /// C1.6, §13.13: the detail holds no DIGEST.md of its own, so the purge as the app leaves the front, which empties the

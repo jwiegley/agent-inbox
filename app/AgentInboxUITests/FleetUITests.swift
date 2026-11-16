@@ -31,10 +31,7 @@ final class FleetUITests: XCTestCase {
     /// Scrolls the Fleet up a quarter of the screen: by a drag on an iPhone or an iPad, and on the Mac, whose application
     /// element has no frame for a drag to begin in, by the pointer's wheel, a quarter of the window's height.
     private func dragUpAQuarter() {
-        if onTheMac {
-            let window = app.windows.firstMatch
-            return window.scroll(byDeltaX: 0, deltaY: -window.frame.height / 4)
-        }
+        if onTheMac { return app.listPoint.scroll(byDeltaX: 0, deltaY: -app.surface.frame.height / 4) }
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
     }
@@ -223,7 +220,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["session-doing"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-doing"].label, "workflow ledger-check 3/5 · 6m12s")
         app.buttons["session-chat"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["ledger-semantics"].exists)
     }
 
@@ -237,7 +234,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["session-title"].label, "positron-eval-harness")
         XCTAssertFalse(app.navigationBars["positron-eval-harness"].exists)
         app.buttons["session-chat"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["Positron item"].exists && !app.navigationBars["positron-eval-harness"].exists)
     }
 
@@ -284,7 +281,7 @@ final class FleetUITests: XCTestCase {
         }
         let stopped = element("fleet-stopped-hera"); reach(stopped)
         XCTAssertEqual(stopped.label, "Stopped 2 ›")
-        XCTAssertGreaterThanOrEqual(stopped.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(stopped.frame.height, hitTarget)
         XCTAssertFalse(element("fleet-session-e000000a-1794100000").exists)
         reachAndTap(stopped)
         let queued = element("fleet-session-e000000b-1794100000"); reach(queued)
@@ -304,7 +301,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertFalse(element("fleet-section-topics").exists || element("fleet-section-needsYou").exists)
         XCTAssertFalse(app.staticTexts["Item not found."].exists)
         app.buttons["conductor-director"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
     }
 
     /// The search filters the Fleet by a session's title, its host and its word, each tried in turn; and its field
@@ -484,7 +481,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.buttons["steward-chat"].waitForExistence(timeout: 60))
         app.buttons["steward-chat"].press()
         XCTAssertTrue(app.staticTexts["Chat with this session in the pane for now."].waitForExistence(timeout: 60))
-        XCTAssertFalse(app.textFields["composer"].exists)
+        XCTAssertFalse(app.field("composer").exists)
     }
 
     // MARK: Beyond the brief

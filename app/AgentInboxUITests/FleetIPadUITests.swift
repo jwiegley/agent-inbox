@@ -54,20 +54,20 @@ final class FleetIPadUITests: XCTestCase {
     func testTheFleetSortsByStatusHostAndLastActivity() {
         sidebar("hosts").press()
         XCTAssertTrue(element("fleet-sort").waitForExistence(timeout: 60))
-        element("fleet-sort").press(); app.buttons["Status"].press()
+        element("fleet-sort").press(); app.menuEntry("Status").press()
         XCTAssertTrue(app.staticTexts["Sessions · hera"].waitForNonExistence(timeout: 60))
         // Unreachable, then the two at work in the snapshot's order: pi-translate, positron-eval-harness, ledger-semantics.
         let clio = element("fleet-session-1a2b3c4d-1794000600"), positron = element(Self.positron), andoria = element(Self.andoria)
         XCTAssertTrue(clio.waitForExistence(timeout: 60))
         XCTAssertLessThan(clio.frame.minY, positron.frame.minY); XCTAssertLessThan(positron.frame.minY, andoria.frame.minY)
-        element("fleet-sort").press(); app.buttons["Last activity"].press()
+        element("fleet-sort").press(); app.menuEntry("Last activity").press()
         // Newest first: 22:19:58, 22:19:01, 20:05:40. The block is not the main actor's, so it says so, as
         // `KeyMapUITests.settled(_:)` does; without it the test does not compile under strict concurrency.
         let newestFirst = NSPredicate { _, _ in
             MainActor.assumeIsolated { positron.frame.minY < andoria.frame.minY && andoria.frame.minY < clio.frame.minY }
         }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: newestFirst, object: nil)], timeout: 60), .completed)
-        element("fleet-sort").press(); app.buttons["Host"].press()
+        element("fleet-sort").press(); app.menuEntry("Host").press()
         XCTAssertTrue(app.staticTexts["Sessions · hera"].waitForExistence(timeout: 60))
     }
 
@@ -106,11 +106,11 @@ final class FleetIPadUITests: XCTestCase {
         titled("ares-pipeline")
         // C likewise: the chat lies over ares-pipeline's detail and is no chat of the selected row's session.
         app.typeKey("c", modifierFlags: [])
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         XCTAssertFalse(app.navigationBars["conductor-nix-steward"].exists)
         // The chat on top holds the keys: its J goes on, back to the detail under it, and the list's selection stays.
         app.typeKey("j", modifierFlags: [])
-        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForNonExistence(timeout: 60))
         titled("ares-pipeline")
         XCTAssertTrue(element(Self.stewards).isSelected)
     }
@@ -136,10 +136,10 @@ final class FleetIPadUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["pane-text"].waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["nix-steward"].exists)
         app.typeKey("c", modifierFlags: [])
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         back.press()
         XCTAssertTrue(status.waitForExistence(timeout: 60))
-        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForNonExistence(timeout: 60))
     }
 
     /// G7 of the fix wave's re-review, ruled as R6: the list's own C. Beside the Fleet with no session's or steward's
@@ -153,7 +153,7 @@ final class FleetIPadUITests: XCTestCase {
         app.typeKey("p", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
         app.typeKey("c", modifierFlags: [])
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["pane-text"].waitForNonExistence(timeout: 60))
         XCTAssertFalse(back.exists, "the chat lies over another screen")
         XCTAssertFalse(app.staticTexts["session-title"].exists)
@@ -181,9 +181,9 @@ final class FleetIPadUITests: XCTestCase {
         // C is the detail's session's chat, over the detail. J there is the chat's: it goes back to the detail, and
         // the stream beside it opens no row.
         app.typeKey("c", modifierFlags: [])
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         app.typeKey("j", modifierFlags: [])
-        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForNonExistence(timeout: 60))
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         XCTAssertEqual(title.label, "ledger-semantics")
         XCTAssertFalse(app.staticTexts["item-question"].exists)
@@ -265,13 +265,13 @@ final class FleetIPadUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["session-title"].label, "ledger-semantics")
         // Waited on (M16): a C the field had not kept would have asked hera for the chat of the session the detail
         // shows, which comes a moment later.
-        XCTAssertFalse(app.textFields["composer"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.field("composer").waitForExistence(timeout: 5))
     }
 
     /// ⌘K, then Back in the palette, which lists Escape's command of the screen the keys are in: XCTest's Escape
     /// reaches no app in the iOS 26.4.1 Simulator (Conventions).
     private func escapesBack(file: StaticString = #filePath, line: UInt = #line) {
-        let field = app.textFields["palette-field"]
+        let field = app.field("palette-field")
         app.command("k", .command, until: field)
         field.typeText("Back")
         XCTAssertTrue(app.buttons["palette-action-Back"].waitForExistence(timeout: 60), file: file, line: line)
@@ -296,10 +296,10 @@ final class FleetIPadUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 60))
         XCTAssertEqual(title.label, "ares-pipeline")
         app.typeKey("c", modifierFlags: [])
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         back.press()
         XCTAssertTrue(title.waitForExistence(timeout: 60))
-        XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForNonExistence(timeout: 60))
         escapesBack()
         XCTAssertTrue(title.waitForNonExistence(timeout: 60))
         XCTAssertTrue(done.waitForExistence(timeout: 60) && done.isHittable)

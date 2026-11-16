@@ -86,7 +86,7 @@ final class AccessibilityUITests: XCTestCase {
         app.backOnTheStack()
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         chat.press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "the chat")
     }
 
@@ -142,7 +142,7 @@ final class AccessibilityUITests: XCTestCase {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         for _ in 0..<3 where !chat.exists { app.swipeTheList(up: true) }
         chat.press()
-        let composer = app.textFields["composer"]
+        let composer = app.field("composer")
         XCTAssertTrue(composer.waitForExistence(timeout: 60))
         let field = composer.frame
         XCTAssertLessThan(field.height, 44)
@@ -259,7 +259,7 @@ final class AccessibilityUITests: XCTestCase {
             NSPredicate(format: "identifier == 'default-line' AND label != 'No deadline. The session waits.'")))
         measured.append(reading("Theme.deadline, the steward's deadline on the panel's glass", deadline, file: file, line: line))
         app.backOnTheStack()
-        app.buttons["more-menu"].press(); app.buttons["Settings"].press()
+        app.buttons["more-menu"].press(); app.menuEntry("Settings").press()
         XCTAssertTrue(app.staticTexts["Hold 3 s"].waitForExistence(timeout: 60), file: file, line: line)
         for _ in 0..<3 { app.steppers.buttons["Decrement"].press() }
         XCTAssertTrue(app.staticTexts["Hold 0 s"].waitForExistence(timeout: 60), file: file, line: line)

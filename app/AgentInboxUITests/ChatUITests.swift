@@ -21,7 +21,7 @@ final class ChatUITests: XCTestCase {
         app.row("chat:48d63b54-1793914207").press()
         XCTAssertTrue(app.buttons["chip-Yes"].waitForExistence(timeout: 60) && app.buttons["done-for-now"].exists)
         // The composer is a vertical text field, which XCUITest types as a text field, though a text view draws it.
-        app.textFields["composer"].press(); app.textFields["composer"].typeText("Yes, migrate it.")
+        app.field("composer").press(); app.field("composer").typeText("Yes, migrate it.")
         app.buttons["send"].press()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
     }
@@ -37,7 +37,7 @@ final class ChatUITests: XCTestCase {
         question.press()
         // The steward question's Chat opens its steward's chat, which pins the question.
         app.buttons["Chat"].firstMatch.press()
-        let composer = app.textFields["composer"], defaultLine = app.staticTexts["default-line"]
+        let composer = app.field("composer"), defaultLine = app.staticTexts["default-line"]
         XCTAssertTrue(composer.waitForExistence(timeout: 60) && defaultLine.waitForExistence(timeout: 60))
         composer.press()
         XCTAssertTrue(defaultLine.waitForNonExistence(timeout: 60))
@@ -54,7 +54,7 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         for _ in 0..<3 where !chat.exists || !chat.isHittable { app.swipeTheList(up: true) }
         chat.press()
-        let composer = app.textFields["composer"]
+        let composer = app.field("composer")
         let command = app.staticTexts
             .containing(NSPredicate(format: "label CONTAINS %@", "sudo systemctl restart ingest-worker")).firstMatch
         let warning = app.staticTexts["Runs as root on andoria-08"]
@@ -78,7 +78,7 @@ final class ChatUITests: XCTestCase {
         for _ in 0..<3 where !question.isHittable { app.swipeTheList(up: false) }
         question.press()
         app.buttons["Chat"].firstMatch.press()
-        let composer = app.textFields["composer"], defaultLine = app.staticTexts["default-line"]
+        let composer = app.field("composer"), defaultLine = app.staticTexts["default-line"]
         let answered = panel("pinned-stq:ingest-steward:ingest-2"), own = panel("chat-panel")
         XCTAssertTrue(composer.waitForExistence(timeout: 60) && answered.waitForExistence(timeout: 60))
         // Answered there: no option is left on its panel, which keeps its place with a Next of its own, whole.
@@ -119,7 +119,7 @@ final class ChatUITests: XCTestCase {
         for _ in 0..<6 where !chat.exists || !chat.isHittable { app.swipeTheList(up: true) }
         chat.press()
         let answered = panel("pinned-qna:4a5b6c7d8e9f"), yes = answered.buttons["option-1"]
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60) && yes.waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60) && yes.waitForExistence(timeout: 60))
         // The option may lie in the part of its panel that scrolls: it is brought up before it is tapped.
         for _ in 0..<4 where !yes.isHittable { answered.swipeTheList(up: true) }
         yes.press()
@@ -190,7 +190,7 @@ final class ChatUITests: XCTestCase {
         app.launchArguments = ["-AIFixture", "handover-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIFixtureTicks", "YES"]
             + (size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? [])
         app.launchInFront()
-        let chat = app.row("chat:e6f7a8b9-1794060000"), composer = app.textFields["composer"]
+        let chat = app.row("chat:e6f7a8b9-1794060000"), composer = app.field("composer")
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         chat.press()
         XCTAssertTrue(composer.waitForExistence(timeout: 60))
@@ -241,7 +241,7 @@ final class ChatUITests: XCTestCase {
     /// hold's, found by the hold's id: the strip's Undo and the message's.
     func testAHeldMessageShowsTheUndoOfItsHold() {
         app.row("chat:48d63b54-1793914207").press()
-        let composer = app.textFields["composer"]
+        let composer = app.field("composer")
         XCTAssertTrue(composer.waitForExistence(timeout: 60))
         composer.press(); composer.typeText("Yes, migrate it.")
         app.buttons["send"].press()
@@ -264,7 +264,7 @@ final class ChatUITests: XCTestCase {
         XCTAssertFalse(rest.exists, "folded to its first three lines")
         app.buttons["Show more"].press()
         XCTAssertTrue(rest.waitForExistence(timeout: 60))
-        let composer = app.textFields["composer"]
+        let composer = app.field("composer")
         composer.press(); composer.typeText("Yes, migrate it.")
         app.buttons["send"].press()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
@@ -275,8 +275,8 @@ final class ChatUITests: XCTestCase {
         app.row("chat:48d63b54-1793914207").press()
         let send = app.buttons["send"]
         XCTAssertTrue(send.waitForExistence(timeout: 60))
-        XCTAssertGreaterThanOrEqual(send.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(send.frame.width, hitTarget)
+        XCTAssertGreaterThanOrEqual(send.frame.height, hitTarget)
     }
     /// Phase 2E (C3.4, C8.3; CC-74): a later message and a message shown after a hold are listed as the session's own, and Send
     /// again under them names the newest, so that hera's director takes the turn. Had the app named another message, or none,

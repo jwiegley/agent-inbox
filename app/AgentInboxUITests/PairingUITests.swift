@@ -25,13 +25,17 @@ final class PairingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Replace this device's pairing?"].waitForExistence(timeout: 60))
         // The fixture's pairing has another pin than the link's: the dialog says so, with the gateway and listeners the link
         // names (F7).
+        // The Mac's dialog is its own alert, whose texts carry their words as values.
+        let words = onTheMac ? "value" : "label"
         let warning = app.staticTexts.matching(NSPredicate(
-            format: "label BEGINSWITH 'This code is for a different gateway. Replace the pairing only if you just ran agent-inbox pair on hera.' AND label CONTAINS 'hera · 192.168.1.10:7444 · 10.100.0.1:7444'"))
+            format: "\(words) BEGINSWITH 'This code is for a different gateway. Replace the pairing only if you just ran agent-inbox pair on hera.' AND \(words) CONTAINS 'hera · 192.168.1.10:7444 · 10.100.0.1:7444'"))
         XCTAssertTrue(warning.firstMatch.exists)
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists)
         XCTAssertTrue(app.buttons["Replace"].exists)
         if onTheMac, app.buttons["Cancel"].exists {
-            app.buttons["Cancel"].press()
+            // Escape is the alert's Cancel: a click on that Cancel found the app out of the front after the link's
+            // opening, on hera, and the alert gone when XCTest tried it again.
+            app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         } else {
             app.surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).press()
         }

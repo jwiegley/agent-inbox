@@ -52,7 +52,7 @@ final class ItemPassUITests: XCTestCase {
     func testAnItemBackInTheStreamAfterThePassEndedIsShownAgain() {
         skipToTheLastItem()
         app.buttons["item-menu"].press()
-        app.buttons["Mark read"].press()
+        app.menuEntry("Mark read").press()
         XCTAssertTrue(app.staticTexts["End of stream · 2 on clio · 8 skipped"].waitForExistence(timeout: 60))
         app.buttons["Undo"].press()
         XCTAssertTrue(app.staticTexts["10 of 11"].waitForExistence(timeout: 60))

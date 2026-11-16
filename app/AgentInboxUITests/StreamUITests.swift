@@ -16,6 +16,16 @@ extension XCUIApplication {
         UIDevice.current.userInterfaceIdiom == .pad
     }
 
+    /// Scrolls the stream up until the row of the item `id` is drawn, at most four times, and gives the row: a list has no
+    /// cell for a row under its fold, which the rest run's rows are on an iPhone and, in the Mac's window, shorter than an
+    /// iPad's screen, its later ones.
+    @MainActor
+    func rowInReach(_ id: String) -> XCUIElement {
+        let row = row(id)
+        for _ in 0..<4 where !row.exists { swipeTheList(up: true) }
+        return row
+    }
+
     /// Opens the Fleet from the stream (§10.1): by the stream's Fleet button on an iPhone; and on an iPad, whose sidebar is
     /// the way, by its entry Needs you, which shows the Fleet at its top.
     @MainActor
@@ -33,8 +43,8 @@ extension XCUIApplication {
         XCTAssertTrue(way.waitForExistence(timeout: 60))
         way.press()
         guard !showsColumns else { return }
-        XCTAssertTrue(buttons["History"].waitForExistence(timeout: 60))
-        buttons["History"].press()
+        XCTAssertTrue(menuEntry("History").waitForExistence(timeout: 60))
+        menuEntry("History").press()
     }
 
     /// Types `key` with `modifiers`, a command that does the same however often it is given, until `shown` shows, at most
@@ -135,20 +145,20 @@ final class StreamUITests: XCTestCase {
     /// answer, the strip's `Answered …` aside (ruling on Task 32's menu test, Task 35b).
     func testMenusOfferWhatSwipesOffer() {
         app.row("qna:2b3b5c56de32").openMenu()
-        XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.menuEntry("Answer 1: File (2) only, recommended").waitForExistence(timeout: 60))
         app.surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).press()
-        XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.menuEntry("Answer 1: File (2) only, recommended").waitForNonExistence(timeout: 60))
         app.row("qna:4a5b6c7d8e9f").openMenu()
-        XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 60))
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Answer '")).firstMatch.exists)
+        XCTAssertTrue(app.menuEntry("Open").waitForExistence(timeout: 60))
+        XCTAssertFalse(app.menuEntries(beginningWith: "Answer ").firstMatch.exists)
     }
     /// Chat is in the menu of a steward's question, where hera has a chat to open for it, and opens that chat.
     func testChatOnAStewardsRowOpensTheStewardsChat() {
         XCTAssertTrue(app.row("stq:ingest-steward:ingest-2").waitForExistence(timeout: 60))
         app.row("stq:ingest-steward:ingest-2").openMenu()
-        XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 60))
-        app.buttons["Chat"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.menuEntry("Chat").waitForExistence(timeout: 60))
+        app.menuEntry("Chat").press()
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
     }
     /// While the scene is not active, as when Control Center comes down over it, a cover hides the window, the Positron row's
     /// text drawn under it, which the screen drops only at `.background` (C1.6; ruling on Task 32's cover, Task 35b).
@@ -239,7 +249,7 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(app.inactiveCover.waitForNonExistence(timeout: 60))
     }
     func testFilterBarNamesWhatItHides() {
-        app.buttons["more-menu"].press(); app.buttons["Filter"].press()
+        app.buttons["more-menu"].press(); app.menuEntry("Filter").press()
         app.buttons["host-andoria-08"].press(); app.buttons["Done"].press()
         XCTAssertTrue(app.buttons["Filtered: andoria-08 · 9 hidden (5 blocking) · Clear"].waitForExistence(timeout: 60))
         app.buttons["Filtered: andoria-08 · 9 hidden (5 blocking) · Clear"].press()

@@ -35,6 +35,10 @@ extension XCUIElement {
     }
 }
 
+/// §15's 44 pt, the least a control of the app's own measures either way, in the points XCTest gives frames in: the Mac
+/// draws the iPad's interface at 77 % ("Scale Interface to Match iPad"), so that the iPad's 44 pt measures 33.88 pt there.
+let hitTarget: CGFloat = onTheMac ? 44 * 0.77 - 0.01 : 44
+
 /// How far, in the Mac's points, one `swipeTheList(up:)` or `swipeTheDetail(up:)` turns the pointer's wheel on the Mac.
 let macSwipe: CGFloat = 300
 
@@ -42,14 +46,17 @@ extension XCUIElement {
     /// Moves the list the element is, is in or shows, as a swipe up it (`up`) or down it does on an iPhone or an iPad, where
     /// it is that swipe. The Mac has no touch, and its application element no frame for a swipe to begin in (`Unable to
     /// find hit point for Application`): there the pointer's wheel is turned `macSwipe` points over the element or, for
-    /// the application, over its first window, with a negative `deltaY` for a swipe up, which moves the content up as far
-    /// (read on hera on 2026-11-16). A swipe that is a gesture of its own, a row's actions or a pull to refresh, is not
-    /// this one's to make.
+    /// the application, over the list of its window (`listPoint`), with a negative `deltaY` for a swipe up, which moves
+    /// the content up as far (read on hera on 2026-11-16). A swipe that is a gesture of its own, a row's actions or a
+    /// pull to refresh, is not this one's to make.
     @MainActor
     func swipeTheList(up: Bool) {
         guard onTheMac else { return up ? swipeUp() : swipeDown() }
-        let list = (self as? XCUIApplication)?.surface ?? self
-        list.scroll(byDeltaX: 0, deltaY: up ? -macSwipe : macSwipe)
+        if let app = self as? XCUIApplication {
+            app.listPoint.scroll(byDeltaX: 0, deltaY: up ? -macSwipe : macSwipe)
+        } else {
+            scroll(byDeltaX: 0, deltaY: up ? -macSwipe : macSwipe)
+        }
     }
 }
 
@@ -60,6 +67,56 @@ extension XCUIApplication {
     @MainActor
     var surface: XCUIElement {
         onTheMac ? windows.firstMatch : self
+    }
+
+    /// The point of the Mac's window over the list that a swipe on the application moves on an iPad, the stream or what
+    /// stands in its column: three tenths across the window and half way down. An upright iPad's centre lies in that
+    /// column; the Mac's window opens 1280 pt of the iPad's wide, and its centre lies in the detail column (a wheel
+    /// turned there left the stream where it was, on hera). Three tenths across is the stream's column beside the
+    /// sidebar, and the one column of a window too narrow for three.
+    @MainActor
+    var listPoint: XCUICoordinate {
+        windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+    }
+}
+
+extension XCUIApplication {
+    /// The field `id` that takes John's text. A field that grows by lines, as the composer, is a text field to XCTest on
+    /// an iPhone or an iPad and a text view on the Mac, so there it is asked for by its identifier alone.
+    @MainActor
+    func field(_ id: String) -> XCUIElement {
+        onTheMac ? descendants(matching: .any).matching(identifier: id).firstMatch : textFields[id]
+    }
+
+    /// Every element named `id` that takes John's text, as `field(_:)` finds one.
+    @MainActor
+    func fields(_ id: String) -> XCUIElementQuery {
+        onTheMac ? descendants(matching: .any).matching(identifier: id) : textFields.matching(identifier: id)
+    }
+
+    /// The words `words` of a dialog the app raises over its window, a question with its buttons: a static text that reads
+    /// them on an iPhone or an iPad. On the Mac the dialog is the Mac's own alert, whose texts carry their words as values.
+    @MainActor
+    func dialogText(_ words: String) -> XCUIElement {
+        onTheMac
+            ? sheets.staticTexts.matching(NSPredicate(format: "value == %@", words)).firstMatch
+            : staticTexts.matching(NSPredicate(format: "label == %@", words)).firstMatch
+    }
+
+    /// The entry `label` of the menu that is open, a row's or a button's: a button on an iPhone or an iPad. On the Mac
+    /// the menu is the Mac's own, whose entries are menu items that carry their words as titles; they are asked of the
+    /// app's windows, which leaves the menu bar's items out.
+    @MainActor
+    func menuEntry(_ label: String) -> XCUIElement {
+        onTheMac ? windows.menuItems.matching(identifier: label).firstMatch : buttons[label]
+    }
+
+    /// The entries of the open menu whose words begin with `prefix`.
+    @MainActor
+    func menuEntries(beginningWith prefix: String) -> XCUIElementQuery {
+        onTheMac
+            ? windows.menuItems.matching(NSPredicate(format: "title BEGINSWITH %@", prefix))
+            : buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix))
     }
 }
 
@@ -106,6 +163,7 @@ extension XCUIApplication {
         launch()
         guard onTheMac else { return }
         activate()
+        XCTAssertTrue(wait(for: .runningForeground, timeout: 60), "The app did not come to the front on the Mac", file: file, line: line)
         let window = windows.firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 60), "The app showed no window on the Mac", file: file, line: line)
         let inReach = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: window)
@@ -132,15 +190,17 @@ extension XCUIApplication {
             "The app's window, \(now), is not whole on the Mac's screen, \(screen)", file: file, line: line)
     }
 
-    /// Whether a text field takes typing within `timeout`: on an iPhone or an iPad its keyboard shows; the Mac shows none, and
-    /// a text or search field holds the keyboard's focus instead.
+    /// Whether a text field takes typing within `timeout`: on an iPhone or an iPad its keyboard shows. The Mac shows none:
+    /// there a text field, a search field or a text view holds the keyboard's focus, read as XCTest's `hasKeyboardFocus`
+    /// (its `hasFocus` read false of a sheet's field with the focus ring drawn about it, on hera).
     @MainActor
     func waitForTheKeyboard(timeout: TimeInterval) -> Bool {
         guard onTheMac else { return keyboards.firstMatch.waitForExistence(timeout: timeout) }
         let typing = NSPredicate(
-            format: "(elementType == %d OR elementType == %d) AND hasFocus == true",
-            XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.searchField.rawValue)
-        return descendants(matching: .any).matching(typing).firstMatch.waitForExistence(timeout: timeout)
+            format: "(elementType == %d OR elementType == %d OR elementType == %d) AND hasKeyboardFocus == true",
+            XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.searchField.rawValue,
+            XCUIElement.ElementType.textView.rawValue)
+        return windows.descendants(matching: .any).matching(typing).firstMatch.waitForExistence(timeout: timeout)
     }
 }
 

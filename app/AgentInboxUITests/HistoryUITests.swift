@@ -35,7 +35,14 @@ final class HistoryUITests: XCTestCase {
         app.buttons["unreachable-rest-clio"].press()
         // The group's notice is drawn below the fold of an iPhone's stream once the group opens.
         app.swipeTheList(up: true)
-        app.row("page:0123456789abcdef0123456789abcdef").press(); app.row("page:00112233445566778899aabbccddeeff").press()
+        app.row("page:0123456789abcdef0123456789abcdef").press()
+        // On the Mac a plain click in Select picks its row and lets go of the others, as a Mac's list does: ⌘-click adds.
+        if onTheMac {
+            XCTAssertTrue(app.row("page:00112233445566778899aabbccddeeff").waitForExistence(timeout: 60))
+            XCUIElement.perform(withKeyModifiers: .command) { app.row("page:00112233445566778899aabbccddeeff").click() }
+        } else {
+            app.row("page:00112233445566778899aabbccddeeff").press()
+        }
         app.buttons["Mark read"].press()
         XCTAssertTrue(app.staticTexts["Marked read: 2 notices"].waitForExistence(timeout: 60))
     }
@@ -315,7 +322,7 @@ final class HistoryUITests: XCTestCase {
         row("Answered A · D-3").swipeLeft()
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         chat.press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
     }
 
     /// ⌕ opens the history with its search field in use, and a search asks hera: what it finds shows, and what it does not

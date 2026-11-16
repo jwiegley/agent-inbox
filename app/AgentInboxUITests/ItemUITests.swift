@@ -68,7 +68,7 @@ final class ItemUITests: XCTestCase {
         app.row("stq:ingest-steward:ingest-2").press()
         XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 60))
         app.buttons["Chat"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
     }
     func testStewardReplyCarriesACondition() {
         app.row("stq:ingest-steward:ingest-2").press()
@@ -76,7 +76,7 @@ final class ItemUITests: XCTestCase {
         // The condition's field takes the keyboard as the sheet opens, and an iPad's sheet rises above it: the letter is
         // chosen once the keyboard is up, where the sheet rests.
         XCTAssertTrue(app.waitForTheKeyboard(timeout: 60))
-        app.buttons["A"].press(); app.textFields["condition"].press(); app.textFields["condition"].typeText("only after 18:00")
+        app.buttons["A"].press(); app.field("condition").press(); app.field("condition").typeText("only after 18:00")
         app.buttons["Send"].press()
         XCTAssertTrue(app.staticTexts["Answered A · ingest-steward"].waitForExistence(timeout: 60))
     }

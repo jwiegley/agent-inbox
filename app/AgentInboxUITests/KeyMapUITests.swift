@@ -60,7 +60,7 @@ final class KeyMapUITests: XCTestCase {
 
     /// ⌘K opens the palette over where the keys are, and finds `text` in its field.
     private func palette(finding text: String) {
-        let field = app.textFields["palette-field"]
+        let field = app.field("palette-field")
         app.command("k", .command, until: field)
         field.typeText(text)
     }
@@ -246,7 +246,7 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertTrue(app.buttons["palette-item-stq:ingest-steward:ingest-2"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["palette-item-qna:2b3b5c56de32"].exists)
         app.buttons["palette-item-stq:ingest-steward:ingest-2"].press()
-        XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.field("palette-field").waitForNonExistence(timeout: 60))
         detailShows("no backlog, 2 workers idle: seed a backlog or wait?")
     }
 
@@ -260,7 +260,7 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertTrue(app.buttons["palette-session-7f6e5d4c-1794002400"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["palette-session-0a1b2c3d-1794000000"].exists)
         app.buttons["palette-session-7f6e5d4c-1794002400"].press()
-        XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.field("palette-field").waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-title"].label, "ledger-semantics")
         // F7 of the dashboard's whole-branch review: the palette leaves the session's detail beside the Inbox, and one
@@ -272,7 +272,7 @@ final class KeyMapUITests: XCTestCase {
         back.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         app.typeKey("c", modifierFlags: [])
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         back.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         app.typeKey("j", modifierFlags: [])
@@ -293,8 +293,8 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertTrue(app.buttons["palette-session-5e6f7a8b-1794003600"].exists)
         XCTAssertFalse(app.buttons["palette-conductor-director"].exists)
         app.buttons["palette-conductor-nix-steward"].press()
-        XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("palette-field").waitForNonExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
     }
 
     /// The key map shows §11's table, and its Done closes it; here the palette's Key map opens it, as `?` does in the brief's
@@ -315,10 +315,11 @@ final class KeyMapUITests: XCTestCase {
     /// are typed into the composer, since a key XCTest types into the app goes where UIKit's focus is, which in that
     /// Simulator stayed now and then on a control of the toolbar after the composer was tapped.
     func testSendInAChatWhoseComposerKeepsItsLetters() {
-        let chat = app.row("chat:48d63b54-1793914207")
+        XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
+        let chat = app.rowInReach("chat:48d63b54-1793914207")
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         chat.press()
-        let composer = app.textFields["composer"]
+        let composer = app.field("composer")
         XCTAssertTrue(composer.waitForExistence(timeout: 60))
         composer.press()
         composer.typeText("yes j1")
@@ -326,7 +327,7 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertTrue(composer.exists, "J left the chat")
         // ⌘K opens the palette. When XCTest leaves the ⌘ off, the bare K is the composer's, as every letter is while John
         // writes: it is taken out again before ⌘K is typed once more, so that what is sent is checked, not assumed (M48).
-        let field = app.textFields["palette-field"]
+        let field = app.field("palette-field")
         for _ in 0..<3 where !field.exists {
             app.typeKey("k", modifierFlags: .command)
             if field.waitForExistence(timeout: 3) { break }

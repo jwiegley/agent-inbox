@@ -80,14 +80,14 @@ final class SideUITests: XCTestCase {
     func testConductorsAndSettings() {
         app.openFleet()
         app.buttons["conductor-director"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         if app.showsColumns {
             // The iPad shows the conductors in the stream's place, and the sidebar's Inbox brings the stream back.
             app.staticTexts.matching(identifier: "sidebar-inbox").firstMatch.press()
         } else {
             app.backOnTheStack(); app.backOnTheStack()
         }
-        app.buttons["more-menu"].press(); app.buttons["Settings"].press()
+        app.buttons["more-menu"].press(); app.menuEntry("Settings").press()
         XCTAssertTrue(app.staticTexts["Hold 3 s"].waitForExistence(timeout: 60))
         app.steppers.buttons["Increment"].press(); XCTAssertTrue(app.staticTexts["Hold 4 s"].exists)
     }
@@ -123,8 +123,8 @@ final class SideUITests: XCTestCase {
     /// The row's Open pane, in its long-press menu, opens the pane over the stream (§5.6).
     func testARowsOpenPaneOpensThePane() {
         app.row("qna:2b3b5c56de32").openMenu()
-        XCTAssertTrue(app.buttons["Open pane"].waitForExistence(timeout: 60))
-        app.buttons["Open pane"].press()
+        XCTAssertTrue(app.menuEntry("Open pane").waitForExistence(timeout: 60))
+        app.menuEntry("Open pane").press()
         XCTAssertTrue(paneText.waitForExistence(timeout: 60) && app.buttons["Copy"].exists)
     }
 
@@ -222,8 +222,13 @@ final class SideUITests: XCTestCase {
         openTheRouterReview()
         app.buttons["Approve"].press()
         XCTAssertTrue(app.staticTexts["Approve 9e8d7c6?"].waitForExistence(timeout: 60))
-        // iOS 26 may draw the dialog's button more than once, as a sheet's and its popover's: the first is tapped.
-        app.buttons.matching(identifier: "confirm-approve").firstMatch.press()
+        // iOS 26 may draw the dialog's button more than once, as a sheet's and its popover's: the first is tapped. The
+        // Mac's dialog is its own alert, whose button carries the word as its title and none of the app's identifiers.
+        if onTheMac {
+            app.sheets.buttons["Approve"].firstMatch.press()
+        } else {
+            app.buttons.matching(identifier: "confirm-approve").firstMatch.press()
+        }
         XCTAssertTrue(app.staticTexts["fix(discord): route contextual prose questions into source discussions"].waitForNonExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Approve"].exists)
         XCTAssertFalse(app.staticTexts["2f9b1d6"].exists)

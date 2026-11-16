@@ -44,7 +44,7 @@ final class DeclaredUITests: XCTestCase {
         app.row(poll).press()
         detailShows(question)
         app.buttons["Chat"].press()
-        XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
+        XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["option-A"].waitForExistence(timeout: 60))   // the same item, above the composer
         app.buttons["option-A"].press()
         XCTAssertTrue(app.staticTexts["Answered A · ares-pipeline"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
