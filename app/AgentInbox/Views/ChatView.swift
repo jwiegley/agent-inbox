@@ -153,12 +153,15 @@ struct ChatView: View {
                 guard scrolled, !list.johnScrolls else { return }
                 // John's scroll at rest: the list is held where he left it (`ChatScroll.johnStopped`).
                 let whole = model?.entries.map(\.id).filter(list.whollyInSight.contains) ?? []
-                move(list.scroll.johnStopped(byTouch: list.byTouch, whollyInSight: whole), proxy)
+                if let measure = list.measure {
+                    move(list.scroll.johnStopped(byTouch: list.byTouch, at: measure, whollyInSight: whole), proxy)
+                }
                 list.byTouch = false
             }
             .onScrollGeometryChange(for: ChatScroll.Measure.self) { geometry in
                 Self.measure(geometry, listed: listed)
             } action: { old, new in
+                list.measure = new
                 move(list.scroll.measured(from: old, to: new, johnScrolls: list.johnScrolls), proxy)
             }
         }
@@ -273,7 +276,8 @@ struct ChatView: View {
                         Task { await model.resend(entry.id) }
                     })
                     // Which messages show whole, by one of which a list John left by the wheel is held. Whole is
-                    // within the list's own frame, so that a message under the pinned bottom counts (hera, macOS 27.2).
+                    // within what shows, between the bars and the pinned bottom: a message partly under either does
+                    // not count (measured on hera, macOS 27.2).
                     .onScrollVisibilityChange(threshold: 1) { whole in
                         if whole { list.whollyInSight.insert(entry.id) } else { list.whollyInSight.remove(entry.id) }
                     }
@@ -737,6 +741,8 @@ private final class ChatListStanding {
     var byTouch = false
     /// The messages that show whole.
     var whollyInSight: Set<String> = []
+    /// The list's last measure, `nil` before the first.
+    var measure: ChatScroll.Measure?
 }
 
 extension EnvironmentValues {

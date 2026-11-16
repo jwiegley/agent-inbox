@@ -248,22 +248,25 @@ import Testing
     /// A finger's scroll lets go of the screen's last move by itself: at its rest nothing is owed, at the end or short of it.
     @Test func aFingersScrollAtRestOwesNoMove() {
         var (scroll, opened) = openedAtAnUnreadMessage()
-        _ = scroll.measured(from: opened, to: measure(4, content: 408, visible: 281, offset: 100), johnScrolls: true)
-        #expect(scroll.johnStopped(byTouch: true, whollyInSight: ["m-1008", "m-1009"]) == nil)
-        _ = scroll.measured(
-            from: measure(4, content: 408, visible: 281, offset: 100), to: measure(4, content: 408, visible: 281, offset: 127),
-            johnScrolls: true)
+        let short = measure(4, content: 408, visible: 281, offset: 100), end = measure(4, content: 408, visible: 281, offset: 127)
+        _ = scroll.measured(from: opened, to: short, johnScrolls: true)
+        #expect(scroll.johnStopped(byTouch: true, at: short, whollyInSight: ["m-1008", "m-1009"]) == nil)
+        _ = scroll.measured(from: short, to: end, johnScrolls: true)
         #expect(scroll.standsAtEnd)
-        #expect(scroll.johnStopped(byTouch: true, whollyInSight: ["m-1008", "m-1009"]) == nil)
+        #expect(scroll.johnStopped(byTouch: true, at: end, whollyInSight: ["m-1008", "m-1009"]) == nil)
+        // Where the list stands after a finger's scroll is what its measures said while he scrolled, not this call's.
+        #expect(scroll.johnStopped(byTouch: true, at: short, whollyInSight: []) == nil)
+        #expect(scroll.standsAtEnd)
     }
 
     /// The Mac's wheel leaves the opening's move standing, which the next change in the list would put back (the click on
     /// Send again that sent nothing, on hera): a list the wheel took to its end is held there.
     @Test func aWheelsScrollToTheEndIsHeldAtTheEnd() {
         var (scroll, opened) = openedAtAnUnreadMessage()
-        #expect(scroll.measured(from: opened, to: measure(4, content: 408, visible: 281, offset: 127), johnScrolls: true) == nil)
+        let end = measure(4, content: 408, visible: 281, offset: 127)
+        #expect(scroll.measured(from: opened, to: end, johnScrolls: true) == nil)
         #expect(scroll.standsAtEnd)
-        #expect(scroll.johnStopped(byTouch: false, whollyInSight: ["m-1008", "m-1009"]) == .end)
+        #expect(scroll.johnStopped(byTouch: false, at: end, whollyInSight: ["m-1008", "m-1009"]) == .end)
         #expect(scroll.standsAtEnd)
     }
 
@@ -271,9 +274,10 @@ import Testing
     /// left it, and the list still does not stand at its end.
     @Test func aWheelsScrollShortOfTheEndIsHeldByAMessageInSight() {
         var (scroll, opened) = openedAtAnUnreadMessage()
-        #expect(scroll.measured(from: opened, to: measure(4, content: 408, visible: 281, offset: 100), johnScrolls: true) == nil)
+        let short = measure(4, content: 408, visible: 281, offset: 100)
+        #expect(scroll.measured(from: opened, to: short, johnScrolls: true) == nil)
         #expect(!scroll.standsAtEnd)
-        #expect(scroll.johnStopped(byTouch: false, whollyInSight: ["m-1008", "m-1009"]) == .inSight("m-1008"))
+        #expect(scroll.johnStopped(byTouch: false, at: short, whollyInSight: ["m-1008", "m-1009"]) == .inSight("m-1008"))
         #expect(!scroll.standsAtEnd)
         // A message that joins after it leaves the list where he reads, as after a finger's scroll.
         #expect(scroll.measured(
@@ -284,14 +288,36 @@ import Testing
     /// With no message whole in sight, one taller than what shows, there is none to hold the list by.
     @Test func aWheelsScrollWithNoMessageWholeInSightOwesNoMove() {
         var (scroll, opened) = openedAtAnUnreadMessage()
-        _ = scroll.measured(from: opened, to: measure(4, content: 408, visible: 281, offset: 60), johnScrolls: true)
-        #expect(scroll.johnStopped(byTouch: false, whollyInSight: []) == nil)
+        let within = measure(4, content: 408, visible: 281, offset: 60)
+        _ = scroll.measured(from: opened, to: within, johnScrolls: true)
+        #expect(scroll.johnStopped(byTouch: false, at: within, whollyInSight: []) == nil)
     }
 
     /// A list the wheel read back from its end is held where John reads, not at the end it stood at before.
     @Test func aWheelsScrollBackFromTheEndIsNotHeldAtTheEnd() {
         var (scroll, stood) = atEnd()
-        _ = scroll.measured(from: stood, to: measure(6, content: 900, visible: 500, offset: 120), johnScrolls: true)
-        #expect(scroll.johnStopped(byTouch: false, whollyInSight: ["m-3", "m-4"]) == .inSight("m-3"))
+        let back = measure(6, content: 900, visible: 500, offset: 120)
+        _ = scroll.measured(from: stood, to: back, johnScrolls: true)
+        #expect(scroll.johnStopped(byTouch: false, at: back, whollyInSight: ["m-3", "m-4"]) == .inSight("m-3"))
+    }
+
+    /// One step of the wheel reaches the list before the system names the scroll John's, so that its measure is taken for
+    /// the screen's own move and the list still for standing at its end: on hera a list wheeled 12 pt back from its end
+    /// was put straight back there. Where the list stands at the rest is the rest's own measure.
+    @Test func aWheelsOneStepBackFromTheEndIsNotPutBack() {
+        var (scroll, stood) = atEnd()
+        let back = measure(6, content: 900, visible: 500, offset: 388)
+        #expect(scroll.measured(from: stood, to: back, johnScrolls: false) == nil)
+        #expect(scroll.standsAtEnd)
+        #expect(scroll.johnStopped(byTouch: false, at: back, whollyInSight: ["m-5"]) == .inSight("m-5"))
+        #expect(!scroll.standsAtEnd)
+        // What joins then leaves the list where he reads.
+        #expect(scroll.measured(from: back, to: measure(7, content: 980, visible: 500, offset: 388), johnScrolls: false) == nil)
+        // And one step to the end, come the same way, leaves it standing there.
+        var (other, opened) = openedAtAnUnreadMessage()
+        let end = measure(4, content: 408, visible: 281, offset: 127)
+        #expect(other.measured(from: opened, to: end, johnScrolls: false) == nil)
+        #expect(other.johnStopped(byTouch: false, at: end, whollyInSight: []) == .end)
+        #expect(other.standsAtEnd)
     }
 }

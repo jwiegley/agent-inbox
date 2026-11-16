@@ -86,18 +86,26 @@ public struct ChatScroll: Equatable, Sendable {
         return .end
     }
 
-    /// John's own scroll came to rest: `byTouch` when a finger moved the list, and `whollyInSight` the messages that
-    /// then show whole, top first. Answers the move that holds the list where he left it, `nil` where none is owed.
+    /// John's own scroll came to rest at `measure`: `byTouch` when a finger moved the list, and `whollyInSight` the
+    /// messages that then show whole, top first. Answers the move that holds the list where he left it, `nil` where none
+    /// is owed.
     ///
     /// The screen's last move, to a message or to the end, stands as the list's place, which the system puts back when
     /// what the list draws changes, until John scrolls. A finger's scroll lets go of it, and nothing is owed. A scroll
-    /// the system does not take for his does not, as the wheel of a Mac's pointer: the next change in the list, the
-    /// press of a button in it among them, took the list back to the earlier move's place, and the press reached nothing
-    /// (a chat opened at an unread message and read on by the wheel, then Send again: seen on hera under macOS 27.2).
-    /// So the place he left it at takes the earlier move's stead: the end, where the list stands there, else a message
-    /// that shows whole, kept in sight, which moves nothing now and little after.
-    public func johnStopped(byTouch: Bool, whollyInSight: [String]) -> Move? {
+    /// with no finger does not, as the wheel of a Mac's pointer: the next change in the list, the press of a button in
+    /// it among them, took the list back to the earlier move's place, and the press reached nothing (a chat opened at an
+    /// unread message and read on by the wheel, then Send again: seen on hera under macOS 27.2). So the place he left it
+    /// at takes the earlier move's stead: the end, where the list stands there, else a message that shows whole, kept in
+    /// sight, which moves nothing now and little after. Where none shows whole, one taller than what shows filling it,
+    /// there is none to hold the list by and none is owed: the earlier move still stands.
+    ///
+    /// Such a scroll's step can reach the list before the system names the scroll his, so that `measured` took it for the
+    /// screen's own move and left the list standing where it stood before: one step of the wheel back from the end, and
+    /// the list was held at its end again. So where the list stands after a scroll with no finger is this rest's own
+    /// `measure`.
+    public mutating func johnStopped(byTouch: Bool, at measure: Measure, whollyInSight: [String]) -> Move? {
         guard !byTouch else { return nil }
+        standsAtEnd = measure.standsAtEnd
         if standsAtEnd { return .end }
         return whollyInSight.first.map(Move.inSight)
     }
