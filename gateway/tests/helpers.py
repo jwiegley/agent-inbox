@@ -658,6 +658,21 @@ def as_loopback(ctx: Context, **over: object) -> Context:
     return ctx
 
 
+def enrol_web(ctx: Context, sig: int = 1, name: str = "Phone Safari") -> str:
+    """A browser paired with the loopback context `ctx` (`as_loopback`) and confirmed at the terminal, both at the
+    context's clock, so that it is active whatever the roster holds (C6.4). Its id. It pairs with the one key whose
+    private scalar is `sig`, by a code issued with `name`, the terminal's name for it, naming the context's `origin`
+    as the page's and reporting no build. The store takes two `roster` events and two audit records."""
+    now = ctx.clock.now()
+    s = b64url(point_of(sig))
+    body = {"code": issue_pair_code(ctx.db, ctx.cfg, None, now, name=name).code, "name": None, "platform": "web",
+            "key_storage": "webcrypto", "roster_guard": "none", "sig_key": s, "roster_key": None,
+            "origin": ctx.cfg.origin, "build": None, "rekey": None}
+    device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, None, now)["device_id"]
+    confirm_pairing(ctx.db, device, now)
+    return device
+
+
 def forwarded(client: str) -> dict[str, str]:
     """The `X-Forwarded-For` header as hera's nginx hands it on for a request of `client`'s that came through Vulcan:
     the client's address, as Vulcan set it, and then Vulcan's own, FORWARDER, which hera's nginx appended."""

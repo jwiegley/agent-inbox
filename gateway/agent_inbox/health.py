@@ -475,12 +475,14 @@ def _builds(db: sqlite3.Connection, env: str) -> list[dict]:
     """C10.1's `builds`: each active device's build as it last reported it (C6.5), and whether its commit is one that a
     `build-approve` record approved, however long ago, since the prune keeps the newest approval of each build an
     active device runs (`store.KEPT_AUDIT_OPS`), or, on the development gateway, a development build (`dev`); and its
-    last refresh as the refresh script's results told it (`builds.last_refreshes`), null before any."""
+    last refresh as the refresh script's results told it (`builds.last_refreshes`), null before any. A device of
+    platform `web` is passed over: its build is its bundle's id, which no approval judges and no refresh installs
+    (C9.4, CC-80), and the roster shows it (C6.5)."""
     approved = {body.get("commit") for body in approvals(db, "build-approve")}
     refreshed = last_refreshes(db)
     builds = []
     for device in roster(db):
-        if device["state"] != "active":
+        if device["state"] != "active" or device["platform"] == "web":
             continue
         build = device["build"] or {}
         commit = build.get("commit")

@@ -658,6 +658,7 @@ A hold leaves `applied` only to be dropped, and only when its op's applier wrote
 
 - `after`: the device's cursor, 0 at first. `limit`: 1 to 500, default 500. `audit_after`: the last audit seq the device verified, 0 at first.
 - `build`: the commit embedded in the app (C9.4), or `dev`. `profile_expires`: the embedded profile's expiry, left out in the Simulator.
+- A web device (C6.2) reports its bundle's id as `build`, 64 lowercase hex (C9.4; CC-80), and sends no `profile_expires`. From a web device any other `build`, a commit or `dev` among them, a missing `build` and a `profile_expires` are each 400 `malformed`; from any other device a `build` of 64 hex is 400 `malformed`.
 - The device repeats the call until `next` equals `head`: on every open, on every return to the foreground, on reconnection and on pull to refresh. An Open link syncs first, then finds its item by `tag`.
 
 ```json
@@ -1301,6 +1302,7 @@ The gateway, in this order: caps and per-address rate; header grammar (C4.1); `c
 - **CC-26.** Each call accepts exactly one key type. A roster call signed with `sig` gets 403 `roster_required`; any other call signed with `roster` gets 403 `sig_required`.
 - `POST /v1/pair` is signed with the new `sig` key under the key id `pair:<sig key>`: the 65-byte uncompressed point, base64url without padding, 87 characters. The gateway can verify it before parsing the body, then requires the body's `sig_key` to equal it. A rekey (C6.4) is signed `<device>.sig`.
 - A pending device may sign only `GET /v1/sync`, which answers 403 `device_pending` until it is active (C6.3). A revoked device gets 403 `device_revoked` on everything.
+- **A web device** (C6.2; CC-79; the design of 2026-11-16, 5.1) has the `sig` key alone: a P-256 key that the browser makes by WebCrypto, non-extractable, and keeps, which signs every request the page makes. It has no `roster` key. The three roster calls are not open to it: each answers its `sig` key 403 `roster_required`, and its `<device>.roster` key id, which names no key, 401 `unknown_key`.
 
 ### 4.5 The audit chain the device verifies (§12.9; CC-28)
 
@@ -1316,6 +1318,8 @@ The gateway, in this order: caps and per-address rate; header grammar (C4.1); `c
 | `key_storage: "software"` in the pairing body | accepted | 403 `software_key_refused` |
 | `platform: "simulator"` | accepted | 403 `simulator_refused` |
 | `platform: "macos"` | accepted | accepted |
+| `platform: "web"` (C6.2; CC-79) | accepted by a gateway in `loopback` mode alone (C0.7); 400 `malformed` in `addresses` mode | the same |
+| `platform` `ios`, `ipados`, `macos` or `simulator` | taken by a gateway in `addresses` mode alone, as the rows above say; 400 `malformed` in `loopback` mode | the same |
 | QR `env` | `dev` | `prod` |
 | The app's build | the Simulator's; a Mac's Debug build | a device's; a Mac's Release build |
 | Store, roster, certificate, tag key, port | its own, 7444 | its own, 7443 |
@@ -1329,6 +1333,7 @@ The gateway, in this order: caps and per-address rate; header grammar (C4.1); `c
 - The app built for the Simulator refuses a QR code with `env=prod`, and a device build refuses `env=dev`. On a Mac, which runs both, the Debug build is the development gateway's and refuses `env=prod`, and the Release build is production's and refuses `env=dev`.
 - A Mac's two builds share a bundle id, so each names its keys and its store by its environment: the keychain service `agentinbox.keys` and the store directory `AgentInbox` for the Release build, `agentinbox.keys.dev` and `AgentInbox-dev` for the Debug build, the store directory in Application Support inside the app's sandbox container. A Debug pairing never replaces a Release build's keys or store. An iPhone or iPad build keeps the one service and directory of its one environment.
 - Without attestation, production cannot tell a software key from a Secure Enclave key; these refusals stop honest mistakes, and the factor and the comparison code stop the rest (§13.3).
+- `software_key_refused` and `simulator_refused` are not applied to `web` (the design of 2026-11-16, 5.5): a web device's key is a WebCrypto key in either environment, and a page calls only the gateway of its own origin, so it cannot meet the other environment's.
 
 **The development fleet and the dashboard** (§10, §18). The fixture fleet reaches every row of C3.8 that its stand-ins can show, so that the gateway's tests and the app's runs against the development gateway see every word without the live fleet:
 - **`fleet.json`** (`<state>/fleet/fleet.json`), from which agent-deck's stand-in answers, holds `sessions`, hera's rows, each with the fields agent-deck lists and the catalog keeps: `status`, `substate`, `substate_detail`, `background_work` (`{"kind", "count", "task", "step", "steps", "elapsed", "source"}`, left out when nothing is in flight), `archived`, `exit_code`, `group`, `conductor_name` and `last_activity_at`; `remotes`, `[{"name": "dev-remote", "reachable": <bool>, "sessions": [<row>]}]`, whose rows carry neither `background_work` nor `conductor_name`, as a remote's do; `outputs`, `{<session id>: {"content", "timestamp"}}`; `conductors`, the director's, each steward's and `dev-ops`'s, a conductor that is neither, as `conductor status --json` gives them, beside `conductors_enabled`; and `mail`, `{"channels": [{"name", "purpose", "posts_7d", "last_post", "subscribers"}], "paused": <bool>}`. A seventh key, `holds`, an object of a session's title to the reason a key is withheld from it, is there only while `dev-fleet set <title> hold=<reason>` holds one (below), and absent while nothing is held.
@@ -1459,7 +1464,7 @@ The app asks for the Local Network permission before this call, in the foregroun
  "rekey": null}
 ```
 
-- `platform` is `ios`, `ipados`, `macos` (the Mac Catalyst build, §11) or `simulator`. A Mac's `model` is its `hw.model` identifier, such as `Mac16,10`, and its `os` the macOS version. `sig_key` and `roster_key` are uncompressed P-256 points, base64url without padding.
+- `platform` is `ios`, `ipados`, `macos` (the Mac Catalyst build, §11), `simulator`, or `web`, a browser, whose body is given below. A Mac's `model` is its `hw.model` identifier, such as `Mac16,10`, and its `os` the macOS version. `sig_key` and `roster_key` are uncompressed P-256 points, base64url without padding.
 - `roster_guard` names what guards the roster key (C4.4): `biometry` (Face ID, or a Mac's Touch ID), `companion` (Apple Watch approval on a Mac without Touch ID) or `user-presence` (a Mac's login password, where it can make neither). A body without it, or with `null`, reads as `biometry`, which every iPhone and iPad build declares; any other value is 400 `malformed`. Both gateways accept all three, and the roster shows the guard (C6.5). Like `key_storage`, it is the device's own word, which no attestation proves (§13.3).
 - Success is 202:
 
@@ -1468,6 +1473,24 @@ The app asks for the Local Network permission before this call, in the foregroun
   ```
 
 - Errors: 401 `pair_code_invalid` (one code for unknown, used and expired); 403 `software_key_refused`, `simulator_refused`; 409 `key_reused` (a key already registered to any device, revoked ones included); 422 `malformed_key` (not a point on P-256).
+
+**A web device's body** (CC-79; the design of 2026-11-16, 5.1, 5.2 and 5.6 row 8). A browser pairs as a device of platform `web`, with the one key it has (C4.4), signed under `keyid="pair:<sig_key>"` as any pairing is; no connection of its is pinned, TLS ending at the proxies (C0.1):
+
+```json
+{"code": "day6-mTEWr8OgGabwfPAjg", "name": null, "platform": "web", "key_storage": "webcrypto", "roster_guard": "none",
+ "sig_key": "BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU",
+ "roster_key": null, "origin": "https://inbox.vulcan.lan",
+ "build": {"commit": "<64 hex>", "profile_expires_at": null}, "rekey": null}
+```
+
+- A body whose `platform` is `web` is taken by a gateway in `loopback` mode alone (C0.7), and a body of any other platform by one in `addresses` mode alone (C4.6); else 400 `malformed`.
+- A `web` body carries `key_storage` `webcrypto`, `roster_guard` `none` in so many words (for it a guard missing or null does not read as any), `name` null, `roster_key` null, `rekey` null, and `origin`; else 400 `malformed`.
+- A body of any other platform carries neither `webcrypto` nor the guard `none`; else 400 `malformed`. Its `name`, its `roster_key` and its `roster_guard` are read as above, and an `origin` in it is a key not known, which is left out (CC-3).
+- `origin` is the page's `location.origin`: a text that is one of the origins the gateway accepts, exactly as written, no letter's case changed and no final slash added or dropped. They are `gateway.toml`'s `origin` and, for a development gateway whose `origin` is another, its loopback address, `http://127.0.0.1:<port>`, beside it (C0.7, C6.1). Any other text, and a value that is no text, is 400 `malformed`. The comparison code covers it (C6.3).
+- `build` is `null`, or the bundle's id as `commit`, 64 lowercase hex, with `profile_expires_at` `null` (C9.4; CC-80); else 400 `malformed`.
+- The device's name is the terminal's: the `--name` given to `agent-inbox pair`, kept in the code's row and cleaned as a name a device gives itself is (C0.4).
+- Success is 202 with the body that every pairing's success has, its `awaiting` `["terminal"]` whatever the roster holds (C6.4) and its `comparison_code` version 2's (C6.3).
+- The body's shape is judged first, as any pairing's is. Then, in this order, the first failure is the refusal: the code, one issued, unused and unexpired, for no rekey, whose row keeps a name, else 401 `pair_code_invalid`; `sig_key` a point on P-256, else 422 `malformed_key`; the signer `pair:<sig_key>`, else 401 `signature_invalid`; the key never enrolled, else 409 `key_reused`. `software_key_refused` and `simulator_refused` are not asked of a `web` body (C4.6). A body refused spends no code.
 
 ### 6.3 The comparison code (CC-30)
 
@@ -1493,25 +1516,29 @@ code  = (the first 8 bytes of h as a big-endian unsigned integer) mod 1,000,000,
 
 `origin` is the pairing body's (C6.2), so that a page served under another name shows another code. Vector P2 in C12 has every input and the result, 170315.
 
+- The terminal shows the code and asks John to confirm the match, naming the device as the terminal named it (C6.2) and its platform, and saying that it has no roster key: `Confirm on Phone Safari (web, no roster key): 239 620 matches? [y/N]`. That confirmation takes hera's factor again (CC-31), as every pairing's does.
+- The page computes the code itself and compares it with `comparison_code`, as the app does, and then polls as the app does: `GET /v1/sync` every 2 s, which answers 403 `device_pending` with `args.awaiting` until the device is active. A pending web device not confirmed within 10 minutes of its POST is dropped.
+
 ### 6.4 A second device, and a rekey
 
 - **A second device** awaits `["terminal", "device"]`: after the terminal, an enrolled device must approve it with `roster` (`POST /v1/devices/{id}/approve`, C3.6). The app offers Approve only on a pending device whose `awaiting` is exactly `["device"]`, the terminal having confirmed it. It records that device among those it saw approved before the signed call goes, and forgets it again only when the call surely never went (hera refused it, or the key did not sign); it never reads `approved_by` for this.
 - **A rekey** after a change of the enrolment that guards the `roster` key, Face ID's, Touch ID's or a Mac's Apple Watch's (§13.3), starts with `agent-inbox pair --rekey <device>` at hera, with the factor and a QR code. The app takes that link as a rekey for as long as it keeps the change: by the alarm it raised for it, acknowledged or not, and for a Mac's Apple Watch by the change itself, which it keeps after the acknowledged alarm is pruned. The device posts `POST /v1/pair` signed `<device>.sig`, with `rekey` set to its own id, `sig_key` its enrolled key, and `roster_key` the new one. The comparison code covers the new key, and the terminal confirms it as before.
+- **A web device** (C6.2; CC-79; John's J19) awaits the terminal alone, `["terminal"]`, whatever the roster holds: the terminal confirms every browser, with hera's factor twice, and that confirmation makes it active. It is approved by no device and approves none, having no `roster` key (C4.4). A rekey is not open to it: it has no roster key to replace, its body carries `rekey` `null`, and a gateway in `loopback` mode takes no other platform's body (C6.2).
 
 ### 6.5 The Device object (roster)
 
 | Field | Type | Values |
 |---|---|---|
-| `device_id`, `name` | string | |
-| `platform` | string | `ios`, `ipados`, `macos`, `simulator` |
-| `key_storage` | string | `secure-enclave`, `software` |
-| `roster_guard` | string | `biometry`, `companion`, `user-presence`, as the device declared it at its pairing or its latest rekey (C6.2); `biometry` for a device whose pairing declared none |
+| `device_id`, `name` | string | a web device's `name` is the terminal's `--name` (C6.2) |
+| `platform` | string | `ios`, `ipados`, `macos`, `simulator`, `web` |
+| `key_storage` | string | `secure-enclave`, `software`; `webcrypto` for a web device, and for no other |
+| `roster_guard` | string | `biometry`, `companion`, `user-presence`, as the device declared it at its pairing or its latest rekey (C6.2); `biometry` for a device whose pairing declared none; `none` for a web device, which has no roster key, and for no other |
 | `state` | string | `pending`, `active`, `revoked` |
 | `awaiting` | [string] | `terminal`, `device`; `[]` once active |
 | `paired_at`, `revoked_at` | timestamp | |
 | `approved_by` | string | `terminal`, or `device:<id>` |
-| `sig_key_sha256`, `roster_key_sha256` | string | SHA-256 of each key's 65 bytes, hex |
-| `build` | object | `{"commit", "profile_expires_at"}` as the device last reported it, or `null` |
+| `sig_key_sha256`, `roster_key_sha256` | string | SHA-256 of each key's 65 bytes, hex; `roster_key_sha256` is `null` for a web device, which has no roster key (C4.4) |
+| `build` | object | `{"commit", "profile_expires_at"}` as the device last reported it, or `null`; for a web device `{"commit": <the bundle id, 64 hex>, "profile_expires_at": null}` (C9.4) |
 | `rekey_pending` | boolean | `true` while a rekey begun at hera for this device awaits the terminal's confirmation (the device stays active for its sig key; its roster calls are refused `roster_required`), else `false`; the app ends its rekey flow when its own entry turns `false` with a changed roster key (added 2026-11-08) |
 
 ## 7. Home Assistant (§9, §14.1, §14.2; slice 2)
@@ -2563,6 +2590,7 @@ A failure raises `pipe:refresh-failed:<n>`: `Refresh failed on hera: {cause} · 
 - **The commit.** The build embeds the commit it was built from in `Info.plist`, under the key `AIBuildCommit` (40 hex). The script passes it, and a Simulator or development build says `dev`. The app reports it as `build=` on every sync.
 - **The expiry.** The app reads `ExpirationDate` from its own `embedded.mobileprovision` and reports it as `profile_expires=`. A Mac build reads it from `Contents/embedded.provisionprofile`, the same envelope, and leaves `profile_expires=` out when it holds no profile, as the Simulator does.
 - **The check.** The gateway compares the commit with the approved commits in its audit chain. One that matches none raises `pipe:build-unapproved:<n>`: `Installed build matches no approved commit`. The notice's `context` (C1.1) names the device and the build it reports, `{name} reports build {commit}`, and its `notice_action` is `review-builds`, as the refresh notice's is.
+- **A web device** (C6.2; CC-80; the design of 2026-11-16, 5.6 row 10 and 9.3) reports its bundle's id, the `bundle` of the `build.json` it was served with (C0.7), 64 lowercase hex, as `build=` on every sync, and no `profile_expires` (C2.4). Its report is the device's own word, kept as reported and shown as the roster's `build` (C6.5). It is judged by no approval and raises no `build-unapproved`, whatever the id; and C10.1's `builds[]` lists no web device.
 
 ## 10. Health and the freshness line (§5.3, §12.10; CC-43)
 
@@ -3181,4 +3209,5 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-76.** The listener mode and its four keys: `listen`, `addresses` by default or `loopback`, one plain HTTP listener on 127.0.0.1 with no TLS identity, `lan` and `wg` then neither required nor read; and `origin`, `web_root` and `forwarders`, each in its form, which stand only with `listen = "loopback"`, required there in production and defaulted in development.
 - **CC-77.** The client's address in `loopback` mode: read from the end of `X-Forwarded-For`, which Vulcan's nginx sets and hera's appends to, and from a loopback peer alone; the entry before the last where the last is an address of `forwarders` and one stands before it, else the last; each read as an address, IPv4 or IPv6, the client's the chosen one's canonical text, and the peer's own where one is no address or the request has no header; the limits before authentication and H2 by it, 300 a minute, bursts of 60 and four bodies in flight as before; a production request with no header logged once as `proxy.no_forwarded_address` and shown by health's `proxy` until the next start; and nothing of it a bar to a process on hera. And the limit for each device (C3.1), which no header moves: in `loopback` mode 600 signed requests a minute with bursts of 120, counted once a request is verified and its nonce taken, whatever address it came by; one beyond 429 `rate_limited` with its `{n}` and `retry_after_s`, spending nothing; a device's two keys one count; a `pair:` key no device's and not counted; kept in memory; the paced reads of C3.2 beside it; and none in `addresses` mode.
 - **CC-78.** The static routes of `loopback` mode: thirteen, each explicit, the client's eight pages, which serve `index.html`, `/sw.js`, `/manifest.webmanifest`, `/build.json`, and one name's depth under `/assets/` and `/icons/`, each with its type by its extension, `Cache-Control` `public, max-age=31536000, immutable` for a file of `assets/` and `no-cache` for every other; served unsigned to GET alone, told by the route's canonical path, and none in `addresses` mode; no catch-all, every other path a call that is 401 `signature_missing` unsigned; a bundle serving its four root files and the named files of its two directories, each a regular file under its resolved root; `build.json`'s form, `bundle` and `files`; production's bundle read once and whole, its start refused without a whole one, and development's looked up at each request. And the headers on every response of the mode, a refusal's and the stream's included: the five security headers, each with its exact value; `Strict-Transport-Security: max-age=31536000` under an `https` origin on a request that carried `X-Forwarded-For`; `Cache-Control` `no-store` on everything but a static route's 200; `X-Accel-Buffering: no` on the stream; no `Server` header; neither proxy adding a header; none of them in `addresses` mode, which keeps aiohttp's `Server`; and the one residue, aiohttp's bare 400 for a request its parser refuses.
-- **CC-79.** The platform `web`: its link, `<origin>/pair#<code>`, the one-time code in the fragment, with a development gateway's loopback link beside it where its `origin` is another; comparison code v2, over the code, the key and the origin; and vector P2.
+- **CC-79.** The platform `web`: its link, `<origin>/pair#<code>`, the one-time code in the fragment, with a development gateway's loopback link beside it where its `origin` is another; comparison code v2, over the code, the key and the origin; and vector P2. Its body: taken by a gateway in `loopback` mode alone, as every other platform's is in `addresses` mode alone; `key_storage` `webcrypto`, `roster_guard` `none` in so many words, `name`, `roster_key` and `rekey` null, and `origin`, the page's `location.origin`, one of the origins the gateway accepts exactly as written; neither `webcrypto` nor the guard `none` on any other platform; each else 400 `malformed`; then its checks in their order, the code, whose row must keep the terminal's name, the key a point, the signer, and the key never enrolled, with neither of production's two refusals. The device: named at the terminal, awaiting the terminal alone whatever the roster holds, approved by no device and approving none, with no rekey; its one key, `sig`, a non-extractable WebCrypto key; its `roster_key_sha256` null and its guard `none`; its `<device>.roster` naming no key, 401 `unknown_key`, and the three roster calls answering its `sig` key 403 `roster_required`; and the terminal's question for it, `Confirm on Phone Safari (web, no roster key): 239 620 matches? [y/N]`.
+- **CC-80.** The build's third form: a web device's `build` is its bundle's id, 64 lowercase hex, with `profile_expires_at` null, in its pairing body or null there, and as `build=` on every sync with no `profile_expires`; taken from a web device alone, as a commit or `dev` is from every other alone, each else 400 `malformed`; judged by no approval, raising no `build-unapproved`, and left out of health's `builds[]`.

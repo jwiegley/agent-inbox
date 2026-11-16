@@ -421,11 +421,15 @@ def roster_guard_words(guard: str, platform: str) -> str:
 
 def pair_confirm_prompt(shown: str, name: str, platform: str, guard: str, was: str | None = None) -> str:
     """`Confirm on Mac (macos, roster key: login password, was Apple Watch): 239 620 matches? [y/N] `: `was` is the
-    guard a rekey replaces, named only when it differs from `guard`."""
-    key = roster_guard_words(guard, platform)
-    if was is not None and was != guard:
-        key += f", was {roster_guard_words(was, platform)}"
-    return f"Confirm on {' '.join(name.split())} ({platform}, roster key: {key}): {shown[:3]} {shown[3:]} matches? [y/N] "
+    guard a rekey replaces, named only when it differs from `guard`. For the guard `none`, a `web` device's, which
+    has no roster key and no rekey (C6.3): `Confirm on Phone Safari (web, no roster key): 239 620 matches? [y/N] `."""
+    if guard == "none":
+        key = "no roster key"
+    else:
+        key = f"roster key: {roster_guard_words(guard, platform)}"
+        if was is not None and was != guard:
+            key += f", was {roster_guard_words(was, platform)}"
+    return f"Confirm on {' '.join(name.split())} ({platform}, {key}): {shown[:3]} {shown[3:]} matches? [y/N] "
 
 
 def line(template: str, tz: str, **args: object) -> str:

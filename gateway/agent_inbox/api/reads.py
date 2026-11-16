@@ -416,8 +416,11 @@ def _count(request: web.Request, name: str, *, default: int | None = None, low: 
 def _reported_build(request: web.Request) -> dict:
     """C6.5's `build` as the query reports it (C2.4), read as a pairing body's is (`pairing.build_report`): `build`,
     the app's commit or `dev` (C9.4), and `profile_expires`, its profile's expiry, which the Simulator leaves out;
-    anything else, a missing `build` included, is `malformed`."""
-    return build_report({"commit": _one(request, "build"), "profile_expires_at": _one(request, "profile_expires")})
+    anything else, a missing `build` included, is `malformed`. A device of platform `web` reports its bundle's id, 64
+    hex, as `build` and no `profile_expires` (CC-80): for it a `profile_expires`, like a missing `build`, is
+    `malformed`."""
+    return build_report({"commit": _one(request, "build"), "profile_expires_at": _one(request, "profile_expires")},
+                        web=request[DEVICE]["platform"] == "web")
 
 
 def _open_items_body(db: sqlite3.Connection) -> dict:

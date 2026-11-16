@@ -326,7 +326,12 @@ def check_build(db: sqlite3.Connection, notices: Notices, device: dict, commit: 
     (C1.1's `review-builds`) and whose context names the device and the build, `iPhone reports build dev` (C9.4),
     cleaned as an ask is, since the device named itself, logged with the device and the commit. It writes no audit
     record and no roster event: the report is a device fact (the coordinator's ruling on Task 27). `notices` writes
-    through `db`, the context's store."""
+    through `db`, the context's store.
+
+    A device of platform `web` reports its bundle's id (CC-80), which no approval judges: True before anything else,
+    with no notice and no log."""
+    if device.get("platform") == "web":
+        return True
     if commit == "dev" and notices.ctx.cfg.env == "dev":
         return True
     if commit in {body.get("commit") for body in approvals(db, "build-approve")}:

@@ -15,6 +15,13 @@ In `loopback` mode (C0.7) a code's link is the web link, one for each origin a p
 name the terminal gave the device is kept with the code (`issue_pair_code`). A `web` pairing's comparison code is
 version 2's, over the code, the key and the page's origin (`comparison_code_v2`; CC-79).
 
+A browser pairs as a device of platform `web` (C6.2, CC-79), which a gateway in `loopback` mode takes and no other,
+as it takes no other platform. It posts one key, its `sig` key, held as a non-extractable WebCrypto key, and names the
+origin its page came by; it has no roster key, so its row holds `NO_ROSTER_KEY`, its `<device>.roster` names no key
+(`lookup_key`) and no roster call is open to it; its name is the one kept with the code; and it awaits the terminal
+alone, whatever the roster holds, is approved by no device and approves none (C6.4). Its build is its bundle's id
+(`build_report`; CC-80).
+
 Each change to a device is one `roster` event (C2.1) and one audit record (`pair-begin`, `pair-confirm`,
 `device-approve` or `device-revoke`), both written in the transaction that makes the change, so a change is never
 committed without its record (§12.9). A rekey's POST and its drop 10 minutes later change the device's C6.5
@@ -49,12 +56,15 @@ if TYPE_CHECKING:  # health reads the roster here, so its Notices is imported fo
 
 PAIR_CODE_TTL_S = 300  # C6.1: a code is valid 5 minutes
 PENDING_TTL_S = 600  # C6.3: a pending device is dropped 10 minutes after its POST
-PLATFORMS = ("ios", "ipados", "macos", "simulator")  # C6.2
-KEY_STORAGES = ("secure-enclave", "software")  # C6.5
-ROSTER_GUARDS = ("biometry", "companion", "user-presence")  # C6.2, C4.4: what guards the roster key
+PLATFORMS = ("ios", "ipados", "macos", "simulator", "web")  # C6.2; `web` in `loopback` mode alone (C4.6)
+KEY_STORAGES = ("secure-enclave", "software", "webcrypto")  # C6.5; `webcrypto` is a `web` device's, and no other's
+# C6.2, C4.4: what guards the roster key; `none` is a `web` device's, which has no roster key, and no other's
+ROSTER_GUARDS = ("biometry", "companion", "user-presence", "none")
+NO_ROSTER_KEY = b""  # what a `web` device's row holds as its roster key, the column being NOT NULL: it names no key
 COMPARISON_TEXT = "agent-inbox pair v1"  # the first line of C6.3's input
 COMPARISON_TEXT_V2 = "agent-inbox pair v2"  # the first line of C6.3's input for a `web` pairing (CC-79)
 _DEVICE_KEY = re.compile(r"([0-9a-f]{12})\.(sig|roster)")  # C0.5's key id of a device's key
+_BUNDLE_ID = re.compile(r"[0-9a-f]{64}")  # C0.7: the id of a bundle of the web client, a `web` device's build (C9.4)
 
 
 @dataclass(frozen=True)
@@ -128,7 +138,7 @@ def comparison_code_v2(code: str, sig_key: str, origin: str) -> str:
     return f"{int.from_bytes(digest[:8], 'big') % 1_000_000:06d}"
 
 
-def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, pin: str, now: float, *,
+def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, pin: str | None, now: float, *,
                   request_sig: dict | None = None) -> dict:
     """`POST /v1/pair` (C6.2), signed under `keyid`, which the caller has verified: C6.2's 202 body. The record of
     the change names its verdict, `accepted`, and keeps `request_sig`, the request's signature (`audit_body`).
@@ -154,28 +164,44 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
     with `rekey_pending` true. Its 202 body says what awaits the
     terminal: the rekey, `pending` and awaiting `["terminal"]`. The code is marked used, with the device's id and
     the comparison code. The body's `roster_guard` is kept with the new device, or for a rekey with its roster key
-    in the code's row, which the terminal's confirmation gives the device with the key (C6.2, C6.5)."""
-    name, platform, key_storage, roster_guard, build = _pairing_fields(body)
+    in the code's row, which the terminal's confirmation gives the device with the key (C6.2, C6.5).
+
+    A `web` body (`_pairing_fields`), which a gateway in `loopback` mode takes and no other, goes by the same order
+    with these differences: its code must also keep a name in its row, the terminal's, else `pair_code_invalid`;
+    production's two refusals are not asked of it, its key storage being `webcrypto` and its platform `web` (C4.6); it
+    has the one key, `sig_key`, which alone must be a point, sign the request as `pair:<sig_key>` and never have been
+    enrolled, and which alone joins `enrolled_keys`. The new device takes the code's name, holds `NO_ROSTER_KEY` as
+    its roster key, and awaits `["terminal"]` whatever the roster holds (C6.4); its comparison code is version 2's,
+    over the body's `code`, `sig_key` and `origin`, and `pin`, None in `loopback` mode, is not read; its `pair-begin`
+    record has `roster_key_sha256` null. The 202 body is the same."""
+    name, platform, key_storage, roster_guard, build = _pairing_fields(body, cfg)
+    web = platform == "web"
     with txn(db):
-        code_sha256, rekey = _usable_code(db, body.get("code"), body.get("rekey"), now)
+        code_sha256, rekey, kept = _usable_code(db, body.get("code"), body.get("rekey"), now, named=web)
+        if web:
+            name = kept  # the terminal's name for the device, which the code's row keeps
         if cfg.env != "dev" and key_storage == "software":
             raise GatewayError("software_key_refused")
         if cfg.env != "dev" and platform == "simulator":
             raise GatewayError("simulator_refused")
-        sig, roster_key = point_from_b64url(body.get("sig_key")), point_from_b64url(body.get("roster_key"))
+        sig = point_from_b64url(body.get("sig_key"))
+        roster_key = NO_ROSTER_KEY if web else point_from_b64url(body.get("roster_key"))
         if rekey is None:
             signed_with_sig_key = keyid == "pair:" + body["sig_key"]
         else:
             signed_with_sig_key = keyid == f"{rekey}.sig" and _active_device(db, rekey)["sig_key"] == sig
         if not signed_with_sig_key:
             raise GatewayError("signature_invalid")
-        new_keys = (roster_key,) if rekey is not None else (sig, roster_key)
+        new_keys = (sig,) if web else (roster_key,) if rekey is not None else (sig, roster_key)
         if sig == roster_key or any(_enrolled(db, key) for key in new_keys):
             raise GatewayError("key_reused")
-        shown = comparison_code(body["code"], body["sig_key"], body["roster_key"], pin)
+        if web:
+            shown = comparison_code_v2(body["code"], body["sig_key"], body["origin"])
+        else:
+            shown = comparison_code(body["code"], body["sig_key"], body["roster_key"], pin)
         if rekey is None:
             device_id = ids.new_device_id()
-            awaiting = ["terminal", "device"] if _an_active_device(db) else ["terminal"]
+            awaiting = ["terminal", "device"] if not web and _an_active_device(db) else ["terminal"]
             db.execute("INSERT INTO devices (device_id, name, platform, key_storage, state, awaiting, sig_key, "
                        "roster_key, comparison_code, created_at, build, roster_guard) "
                        "VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)",
@@ -194,7 +220,8 @@ def begin_pairing(db: sqlite3.Connection, cfg: Config, body: dict, keyid: str, p
         _announce(db, device_id, now)  # for a rekey, its device's rekey_pending, now true
         append_audit(db, audit_body("pair-begin", now, request_sig=request_sig, device_id=device_id, keyid=keyid,
                                     rekey=rekey, platform=platform, key_storage=key_storage, roster_guard=roster_guard,
-                                    sig_key_sha256=sha256_hex(sig), roster_key_sha256=sha256_hex(roster_key),
+                                    sig_key_sha256=sha256_hex(sig),
+                                    roster_key_sha256=None if web else sha256_hex(roster_key),
                                     verdict="accepted"), now)
     return {"device_id": device_id, "state": "pending", "awaiting": awaiting, "comparison_code": shown,
             "gateway": cfg.name, "env": cfg.env}
@@ -324,14 +351,15 @@ def rekey_pending(db: sqlite3.Connection, device_id: str) -> bool:
 
 
 def lookup_key(db: sqlite3.Connection, keyid: str) -> KeyRef | None:
-    """The key `keyid` names, or None when it names no device's key. A `pair:` key id is the point it spells, and one
-    that spells no point on P-256 is `malformed_key`, as its key in the body would be (C6.2)."""
+    """The key `keyid` names, or None when it names no device's key: an unknown device's, or `<device>.roster` of a
+    device whose roster key is `NO_ROSTER_KEY`, a `web` device, which has none (C4.4). A `pair:` key id is the point
+    it spells, and one that spells no point on P-256 is `malformed_key`, as its key in the body would be (C6.2)."""
     if keyid.startswith("pair:"):
         return KeyRef(device_id=None, kind="pair", point=point_from_b64url(keyid.removeprefix("pair:")), state=None,
                       awaiting=[])
     match = _DEVICE_KEY.fullmatch(keyid)
     row = None if match is None else _device_row(db, match[1])
-    if row is None:
+    if row is None or (match[2] == "roster" and row["roster_key"] == NO_ROSTER_KEY):
         return None
     return KeyRef(device_id=row["device_id"], kind=match[2], point=row[f"{match[2]}_key"], state=row["state"],
                   awaiting=json.loads(row["awaiting"]))
@@ -339,7 +367,8 @@ def lookup_key(db: sqlite3.Connection, keyid: str) -> KeyRef | None:
 
 def device_json(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
     """A row of `devices` as C6.5's Device, every key in C6.5's order, `roster_guard` null (a device stored before
-    version 6) read as `biometry`, and `rekey_pending` last: whether a rekey of the device waits for the terminal
+    version 6) read as `biometry`, `roster_key_sha256` null for a device whose roster key is `NO_ROSTER_KEY`, a `web`
+    device, whose guard reads `none`, and `rekey_pending` last: whether a rekey of the device waits for the terminal
     (`rekey_pending`). The one form of the Device, which every roster event, the roster and the approve and revoke
     responses carry."""
     return {"device_id": row["device_id"], "name": row["name"], "platform": row["platform"],
@@ -348,7 +377,7 @@ def device_json(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
             "paired_at": None if row["paired_at"] is None else ts(row["paired_at"]),
             "revoked_at": None if row["revoked_at"] is None else ts(row["revoked_at"]),
             "approved_by": row["approved_by"], "sig_key_sha256": sha256_hex(row["sig_key"]),
-            "roster_key_sha256": sha256_hex(row["roster_key"]),
+            "roster_key_sha256": None if row["roster_key"] == NO_ROSTER_KEY else sha256_hex(row["roster_key"]),
             "build": None if row["build"] is None else json.loads(row["build"]),
             "rekey_pending": rekey_pending(db, row["device_id"])}
 
@@ -377,31 +406,54 @@ def awaiting_terminal(db: sqlite3.Connection, device_id: str) -> tuple[str, str,
     return row["name"], row["platform"], row["roster_guard"] or "biometry", None
 
 
-def _pairing_fields(body: object) -> tuple[str, str, str, str, dict | None]:
+def _pairing_fields(body: object, cfg: Config) -> tuple[str | None, str, str, str, dict | None]:
     """The name (sanitized), platform, key storage, roster guard and build of C6.2's body, or `malformed`: a body
     that is not an object, a name that is not text or keeps nothing visible once sanitized, or a platform, a key
-    storage or a roster guard outside its list (C0.2). A roster guard missing or null reads as `biometry` (C6.2)."""
+    storage or a roster guard outside its list (C0.2). A roster guard missing or null reads as `biometry` (C6.2).
+
+    The platform `web` is taken in `loopback` mode alone and every other in `addresses` mode alone (C4.6), by
+    `cfg`'s `listen`. A `web` body carries `key_storage` `webcrypto`, `roster_guard` `none` in so many words, `name`,
+    `roster_key` and `rekey` null, and `origin`, a text that is one of `cfg.origins` exactly as written; its build is
+    read as a `web` device's (`build_report`), and its name here is None, the device taking the one kept with its
+    code. A body of any other platform carries neither `webcrypto` nor the guard `none`, and its `origin` is a key
+    not known, left out (CC-3). Anything else is `malformed`."""
     if not isinstance(body, dict):
         raise GatewayError("malformed")
     name, platform, key_storage = body.get("name"), body.get("platform"), body.get("key_storage")
     roster_guard = body.get("roster_guard")
+    if platform == "web":
+        origin = body.get("origin")
+        if (cfg.listen != "loopback" or key_storage != "webcrypto" or roster_guard != "none" or name is not None
+                or body.get("roster_key") is not None or body.get("rekey") is not None
+                or not isinstance(origin, str) or origin not in cfg.origins):
+            raise GatewayError("malformed")
+        return None, platform, key_storage, roster_guard, build_report(body.get("build"), web=True)
     roster_guard = "biometry" if roster_guard is None else roster_guard
     name = sanitize(name) if isinstance(name, str) else ""
     if (not name.strip() or platform not in PLATFORMS or key_storage not in KEY_STORAGES
-            or roster_guard not in ROSTER_GUARDS):
+            or roster_guard not in ROSTER_GUARDS or cfg.listen != "addresses" or key_storage == "webcrypto"
+            or roster_guard == "none"):
         raise GatewayError("malformed")
     return name, platform, key_storage, roster_guard, build_report(body.get("build"))
 
 
-def build_report(build: object) -> dict | None:
+def build_report(build: object, *, web: bool = False) -> dict | None:
     """C6.5's `build` from the body's: null, or its commit (40 hex, or `dev`) and its profile's expiry (a
     timestamp, or null) and nothing else. Anything else is `malformed`. The sync reads the build that its query
-    reports (C2.4) through this too."""
+    reports (C2.4) through this too.
+
+    With `web`, a `web` device's (C9.4, CC-80): null, or its commit, its bundle's id, 64 lowercase hex, with a
+    profile's expiry of null, a browser having no profile, and nothing else. Without it 64 hex is no commit, so the
+    bundle's id is no native device's build, as a commit or `dev` is no `web` device's."""
     if build is None:
         return None
     if not isinstance(build, dict):
         raise GatewayError("malformed")
     commit, expires = build.get("commit"), build.get("profile_expires_at")
+    if web:
+        if not (isinstance(commit, str) and _BUNDLE_ID.fullmatch(commit)) or expires is not None:
+            raise GatewayError("malformed")
+        return {"commit": commit, "profile_expires_at": None}
     if not (commit == "dev" or isinstance(commit, str) and ids.COMMIT.fullmatch(commit)):
         raise GatewayError("malformed")
     if expires is not None and not is_timestamp(expires):
@@ -409,18 +461,24 @@ def build_report(build: object) -> dict | None:
     return {"commit": commit, "profile_expires_at": expires}
 
 
-def _usable_code(db: sqlite3.Connection, code: object, rekey: object, now: float) -> tuple[str, str | None]:
+def _usable_code(db: sqlite3.Connection, code: object, rekey: object, now: float, *,
+                 named: bool = False) -> tuple[str, str | None, str | None]:
     """The SHA-256 of `code` and the device it rekeys, when it was issued, is unused and unexpired (it is valid
     through its last second), and is for the call: for a rekey of `rekey`, or for a pairing when `rekey` is None.
-    Anything else is `pair_code_invalid`."""
+    With `named`, a `web` pairing's, the code must also keep a name in its row, the terminal's for the device
+    (`issue_pair_code`), of which something visible is left once sanitized; that name, as `sanitize` leaves it, is
+    the third value, None without `named`. Anything else is `pair_code_invalid`."""
     if not isinstance(code, str) or ids.NONCE.fullmatch(code) is None:  # a code has a nonce's shape (C0.5, C6.1)
         raise GatewayError("pair_code_invalid")
     code_sha256 = sha256_hex(code.encode("ascii"))
-    row = db.execute("SELECT expires_at, rekey, used_at FROM pair_codes WHERE code_sha256 = ?",
+    row = db.execute("SELECT expires_at, rekey, used_at, name FROM pair_codes WHERE code_sha256 = ?",
                      (code_sha256,)).fetchone()
     if row is None or row["used_at"] is not None or now > row["expires_at"] or row["rekey"] != rekey:
         raise GatewayError("pair_code_invalid")
-    return code_sha256, row["rekey"]
+    name = sanitize(row["name"] or "") if named else None
+    if named and not name.strip():
+        raise GatewayError("pair_code_invalid")
+    return code_sha256, row["rekey"], name
 
 
 def _device_row(db: sqlite3.Connection, device_id: str) -> sqlite3.Row | None:
