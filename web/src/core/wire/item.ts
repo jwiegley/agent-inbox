@@ -5,7 +5,9 @@
 // string is kept as it arrived, never normalized or trimmed (C0.4). An
 // enumerated value outside the contracts' lists still decodes, as the string
 // it is; hasUnknownValues says whether an item holds one.
-import { DecodeError, arr, bool, int, intOrNull, json, obj, objOrNull, str, strArr, strOrNull, time, timeOrNull } from "./decode";
+import { DecodeError, asObject, bool, int, intOrNull, json, part, partOrNull, partsOrNull, str, strArr, strOrNull, time, timeOrNull,
+  under } from "./decode";
+import type { Read } from "./decode";
 import { KNOWN, isKnown } from "./enums";
 import { isTag } from "./ids";
 import type { JsonObject, JsonValue } from "./json";
@@ -276,32 +278,6 @@ export interface Marks {
   returned: boolean;
 }
 
-// The place of `key` under `path`, as the readers of decode.ts name it.
-function under(path: string, key: string): string {
-  return path === "" ? key : path + "." + key;
-}
-
-// A value that must be an object, at the place `at`: the item itself, or a member of an array.
-function asObject(value: JsonValue, at: string): JsonObject {
-  if (value === null) throw new DecodeError("valueNotFound", at);
-  if (typeof value !== "object" || Array.isArray(value)) throw new DecodeError("typeMismatch", at);
-  return value;
-}
-
-// A decoder of one sub-object: the object, and its own place.
-type Read<T> = (raw: JsonObject, at: string) => T;
-
-// The sub-object under a key that must hold one.
-function part<T>(parent: JsonObject, key: string, path: string, read: Read<T>): T {
-  return read(obj(parent, key, path), under(path, key));
-}
-
-// The sub-object under a key that may be null or missing.
-function partOrNull<T>(parent: JsonObject, key: string, path: string, read: Read<T>): T | null {
-  const raw = objOrNull(parent, key, path);
-  return raw === null ? null : read(raw, under(path, key));
-}
-
 const decodeAsker: Read<Asker> = (raw, at) => ({
   session_id: strOrNull(raw, "session_id", at),
   title: strOrNull(raw, "title", at),
@@ -321,16 +297,6 @@ const decodeOption: Read<ItemOption> = (raw, at) => ({
   enabled: bool(raw, "enabled", at),
   disabled_reason: strOrNull(raw, "disabled_reason", at),
 });
-
-// The options, each named by its index; null for a null and for no key.
-function decodeOptions(parent: JsonObject, path: string): ItemOption[] | null {
-  if (json(parent, "options", path) === null) return null;
-  const at = under(path, "options");
-  return arr(parent, "options", path).map((member, index) => {
-    const place = at + "[" + index + "]";
-    return decodeOption(asObject(member, place), place);
-  });
-}
 
 const decodeEscape: Read<Escape> = (raw, at) => ({
   enabled: bool(raw, "enabled", at),
@@ -403,13 +369,15 @@ const decodeChat: Read<ChatInfo> = (raw, at) => ({
   last_agent_at: timeOrNull(raw, "last_agent_at", at),
 });
 
-const decodeReason: Read<Reason> = (raw, at) => ({
+// A reason: an item's, and a dropped hold's (C2.3).
+export const decodeReason: Read<Reason> = (raw, at) => ({
   code: str(raw, "code", at),
   text: str(raw, "text", at),
   at: time(raw, "at", at),
 });
 
-const decodeReceipt: Read<Receipt> = (raw, at) => ({
+// A receipt: an answer's, and the one a refusal may carry beside its line (C0.6).
+export const decodeReceipt: Read<Receipt> = (raw, at) => ({
   state: str(raw, "state", at),
   code: strOrNull(raw, "code", at),
   text: strOrNull(raw, "text", at),
@@ -469,7 +437,8 @@ export function decodeItem(raw: JsonValue, path: string = ""): Item {
     ask: strOrNull(item, "ask", path),
     context: strOrNull(item, "context", path),
     context_format: strOrNull(item, "context_format", path),
-    options: decodeOptions(item, path),
+    // Each named by its index; null for a null and for no key.
+    options: partsOrNull(item, "options", path, decodeOption),
     escapes: part(item, "escapes", path, decodeEscapes),
     blocking: part(item, "blocking", path, decodeBlocking),
     time_sensitive: part(item, "time_sensitive", path, decodeTimeSensitive),

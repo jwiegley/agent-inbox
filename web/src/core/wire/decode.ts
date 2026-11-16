@@ -22,7 +22,8 @@ export class DecodeError extends Error {
   }
 }
 
-function under(path: string, key: string): string {
+// The place of `key` under `path`.
+export function under(path: string, key: string): string {
   return path === "" ? key : path + "." + key;
 }
 
@@ -104,6 +105,10 @@ export function bool(parent: JsonObject, key: string, path: string): boolean {
   return value;
 }
 
+export function boolOrNull(parent: JsonObject, key: string, path: string): boolean | null {
+  return optional(parent, key) === null ? null : bool(parent, key, path);
+}
+
 export function time(parent: JsonObject, key: string, path: string): string {
   return asTime(present(parent, key, path), under(path, key));
 }
@@ -140,4 +145,50 @@ export function hex64(parent: JsonObject, key: string, path: string): string {
 // missing key reads as one (C0.2), so this reader refuses nothing.
 export function json(parent: JsonObject, key: string, _path: string): JsonValue {
   return optional(parent, key);
+}
+
+// What a model's decoder is built from besides the readers above: the top of
+// a document, a sub-object, a list of them, and a dictionary.
+
+// A value that must be an object, at the place `at`: a document's top, or a
+// member of an array. A null is valueNotFound, as it is under a key.
+export function asObject(value: JsonValue, at: string): JsonObject {
+  if (value === null) throw new DecodeError("valueNotFound", at);
+  return asObj(value, at);
+}
+
+// A decoder of one sub-object: the object, and its own place.
+export type Read<T> = (raw: JsonObject, at: string) => T;
+
+// The sub-object under a key that must hold one.
+export function part<T>(parent: JsonObject, key: string, path: string, read: Read<T>): T {
+  return read(obj(parent, key, path), under(path, key));
+}
+
+// The sub-object under a key that may be null or missing.
+export function partOrNull<T>(parent: JsonObject, key: string, path: string, read: Read<T>): T | null {
+  const raw = objOrNull(parent, key, path);
+  return raw === null ? null : read(raw, under(path, key));
+}
+
+// The sub-objects of the array under a key that must hold one, each named by its index.
+export function parts<T>(parent: JsonObject, key: string, path: string, read: Read<T>): T[] {
+  const at = under(path, key);
+  return arr(parent, key, path).map((member, index) => {
+    const place = at + "[" + index + "]";
+    return read(asObject(member, place), place);
+  });
+}
+
+// The same for a key that may be null or missing.
+export function partsOrNull<T>(parent: JsonObject, key: string, path: string, read: Read<T>): T[] | null {
+  return optional(parent, key) === null ? null : parts(parent, key, path, read);
+}
+
+// A dictionary: every member of `raw` read by `member`, one of the readers
+// above, under the key it came with. The keys are data (a host's name, a
+// source's), so they are kept as sent, and a name that every object inherits
+// is a key of the result's own like any other.
+export function dict<T>(raw: JsonObject, at: string, member: (parent: JsonObject, key: string, path: string) => T): { [key: string]: T } {
+  return Object.fromEntries(Object.keys(raw).map((key) => [key, member(raw, key, at)]));
 }
