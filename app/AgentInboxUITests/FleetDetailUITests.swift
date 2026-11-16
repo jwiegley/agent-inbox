@@ -131,7 +131,7 @@ final class FleetDetailUITests: XCTestCase {
     /// header, reads its word and its reason, and draws the word taller than a line of the default size. A label reads
     /// whole however its text is drawn, so this shows the growth and not that nothing is cut.
     func testAtTheLargestTextTheDetailOpensAndItsWordIsDrawnLarger() throws {
-        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument is not yet tried on the Mac (README, the Mac's runbook)")
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument does not take on the Mac, which draws at its own text size (tried on hera, 2026-11-16; README)")
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launchInFront()

@@ -335,7 +335,7 @@ final class FleetUITests: XCTestCase {
     /// reason (§15). The label is Core's and reads whole however the text is drawn, so this shows the growth and not
     /// that nothing is cut.
     func testAtTheLargestTextARowIsDrawnTallerAndReadsItsWord() throws {
-        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument is not yet tried on the Mac (README, the Mac's runbook)")
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument does not take on the Mac, which draws at its own text size (tried on hera, 2026-11-16; README)")
         launch(extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         let row = element(Self.ares)
         XCTAssertTrue(row.waitForExistence(timeout: 60))
@@ -493,7 +493,7 @@ final class FleetUITests: XCTestCase {
     /// first, before the Fleet has ever shown; Needs you brings the list's top back.
     func testASidebarEntryScrollsTheFleetToItsPart() throws {
         try XCTSkipUnless(app.showsColumns, "iPad only: the sidebar is the iPad's")
-        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument is not yet tried on the Mac (README, the Mac's runbook)")
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument does not take on the Mac, which draws at its own text size (tried on hera, 2026-11-16; README)")
         app.launchArguments = ["-AIFixture", "fleet-words", "-AIFixtureNow", "2026-11-07T22:20:05.000Z",
                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         app.launchInFront()

@@ -13,7 +13,7 @@ final class AccessibilityUITests: XCTestCase {
         }
     }
     func testLargestTextStacksThePanel() throws {
-        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX5) is not yet tried on the Mac (README, the Mac's runbook)")
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX5) does not take on the Mac, which draws at its own text size (tried on hera, 2026-11-16; README)")
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launchInFront()
         app.row("qna:2b3b5c56de32").press()
@@ -34,7 +34,7 @@ final class AccessibilityUITests: XCTestCase {
     /// default size, stack at full width, in the producer's order. The fixture's Positron item has two; its bar has them once
     /// its whole copy, its text, has come.
     func testFromAX3TwoOptionsStackAtFullWidth() throws {
-        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX3) is not yet tried on the Mac (README, the Mac's runbook)")
+        try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX3) does not take on the Mac, which draws at its own text size (tried on hera, 2026-11-16; README)")
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
         app.launchInFront()
         let positron = app.row("qna:7d0e4b1c9a2f")
