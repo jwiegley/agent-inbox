@@ -19,8 +19,8 @@ final class HistoryUITests: XCTestCase {
         }
     }
     func testNoticeNextMarksItRead() {
-        app.row("page:0123456789abcdef0123456789abcdef").tap()
-        app.buttons["Next"].tap()
+        app.row("page:0123456789abcdef0123456789abcdef").press()
+        app.buttons["Next"].press()
         // The strip's lines here leave off their ` · Undo` while the Undo button shows (ruling on Task 33's strip, Task 35b).
         XCTAssertTrue(app.staticTexts["Marked read · director"].waitForExistence(timeout: 60))
     }
@@ -31,12 +31,12 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Discord pages today: 142 · in the app: 142 · menus not read by the scanner: 1"].exists)
     }
     func testNoticesBatch() {
-        app.buttons["Select"].tap()
-        app.buttons["unreachable-rest-clio"].tap()
+        app.buttons["Select"].press()
+        app.buttons["unreachable-rest-clio"].press()
         // The group's notice is drawn below the fold of an iPhone's stream once the group opens.
         app.swipeTheList(up: true)
-        app.row("page:0123456789abcdef0123456789abcdef").tap(); app.row("page:00112233445566778899aabbccddeeff").tap()
-        app.buttons["Mark read"].tap()
+        app.row("page:0123456789abcdef0123456789abcdef").press(); app.row("page:00112233445566778899aabbccddeeff").press()
+        app.buttons["Mark read"].press()
         XCTAssertTrue(app.staticTexts["Marked read: 2 notices"].waitForExistence(timeout: 60))
     }
 
@@ -46,7 +46,7 @@ final class HistoryUITests: XCTestCase {
     /// to report, since a notice asks nothing; and having it open marks it read no more than scrolling it does. On an iPad the
     /// notice stays open beside the stream, its row selected and not picked.
     func testNoticeScreenHoldsItsTextAndOnlyNextIsPinned() {
-        app.row("page:0123456789abcdef0123456789abcdef").tap()
+        app.row("page:0123456789abcdef0123456789abcdef").press()
         XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["notice-text"].label, "ledger-semantics: no meaningful pane progress for 30 min")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'running 214 tests'")).firstMatch.exists)
@@ -72,17 +72,17 @@ final class HistoryUITests: XCTestCase {
     /// Select picks notices and nothing else: a poll's row takes no pick, so Mark read, which waits for a batch of notices
     /// (`NoticeActions.canBatch`), stays off until a notice is picked; and a batch has one Undo, which brings both back.
     func testOnlyNoticesArePickedAndOneUndoBringsTheBatchBack() {
-        app.buttons["Select"].tap()
+        app.buttons["Select"].press()
         XCTAssertFalse(app.buttons["Mark read"].isEnabled)
-        app.row("stq:nix-steward:nix-4").tap()
+        app.row("stq:nix-steward:nix-4").press()
         XCTAssertFalse(app.buttons["Mark read"].isEnabled)
-        app.row("page:0123456789abcdef0123456789abcdef").tap()
+        app.row("page:0123456789abcdef0123456789abcdef").press()
         XCTAssertTrue(app.buttons["Mark read"].isEnabled)
-        app.buttons["Mark read"].tap()
+        app.buttons["Mark read"].press()
         XCTAssertTrue(app.staticTexts["Marked read: 1 notice"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.row("page:0123456789abcdef0123456789abcdef").exists)
         XCTAssertTrue(app.buttons["Select"].exists)
-        app.buttons["Undo"].tap()
+        app.buttons["Undo"].press()
         XCTAssertTrue(app.row("page:0123456789abcdef0123456789abcdef").waitForExistence(timeout: 60))
     }
 
@@ -109,7 +109,7 @@ final class HistoryUITests: XCTestCase {
     /// the item again. On an iPad, whose stream stays beside the item, the item opens once in the detail column, in place of
     /// what it showed, and its row is the list's selection, not a pick.
     func testATapOnARowOpensItOnceWithTheSelectionBound() {
-        app.row(Self.directorNotice).tap()
+        app.row(Self.directorNotice).press()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
         if app.showsColumns {
             XCTAssertTrue(app.row(Self.directorNotice).isSelected)
@@ -121,7 +121,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
         app.swipeTheList(up: false)
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         if app.showsColumns {
             XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == '1 of 11'")).count, 1)
@@ -157,10 +157,10 @@ final class HistoryUITests: XCTestCase {
 
     /// The group of an unreachable host opens with a tap outside Select, and its rows open with one.
     func testAnUnreachableGroupAndItsRowsOpenOutsideSelect() {
-        app.buttons["unreachable-rest-clio"].tap()
+        app.buttons["unreachable-rest-clio"].press()
         app.swipeTheList(up: true)
         XCTAssertTrue(app.row(Self.clioNotice).waitForExistence(timeout: 60))
-        app.row(Self.clioNotice).tap()
+        app.row(Self.clioNotice).press()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
         app.backOnTheStack()
         XCTAssertTrue(app.buttons["unreachable-rest-clio"].waitForExistence(timeout: 60))
@@ -176,11 +176,11 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.row(Self.directorNotice).isSelected)
         XCTAssertFalse(app.buttons["Select"].exists)
         XCTAssertTrue(app.buttons["Mark read"].isEnabled)
-        app.buttons["Mark read"].tap()
+        app.buttons["Mark read"].press()
         XCTAssertTrue(app.staticTexts["Marked read: 2 notices"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
-        app.buttons["Undo"].tap()
+        app.buttons["Undo"].press()
         XCTAssertTrue(app.row(Self.directorNotice).waitForExistence(timeout: 60))
     }
 
@@ -192,7 +192,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Mark read"].isEnabled)
         XCTAssertTrue(app.row(Self.directorNotice).isSelected)
         XCTAssertFalse(app.row("qna:2b3b5c56de32").isSelected)
-        app.buttons["Mark read"].tap()
+        app.buttons["Mark read"].press()
         XCTAssertTrue(app.staticTexts["Marked read: 1 notice"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.row("qna:2b3b5c56de32").exists)
     }
@@ -201,7 +201,7 @@ final class HistoryUITests: XCTestCase {
     func testDoneLetsGoOfAPickMadeOutsideSelect() {
         launchWithPicked([Self.directorNotice])
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 60))
-        app.buttons["Done"].tap()
+        app.buttons["Done"].press()
         XCTAssertTrue(app.buttons["Select"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Mark read"].exists)
         XCTAssertFalse(app.staticTexts["Marked read: 1 notice"].exists)
@@ -214,7 +214,7 @@ final class HistoryUITests: XCTestCase {
         launchWithPicked([Self.directorNotice])
         XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 60))
         app.swipeTheList(up: false)
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         app.backOnTheStack()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
@@ -251,7 +251,7 @@ final class HistoryUITests: XCTestCase {
         }
         // A switch in a row spans the row, which a tap at its centre misses: the tap is where the control is.
         let toggle = app.switches["Recently Answered"]
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -35, dy: 0)).tap()
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -35, dy: 0)).press()
         XCTAssertTrue(app.staticTexts["Marked read"].waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["Answered 2 · 9 s"].exists && app.staticTexts["Answered A · D-3"].exists)
         XCTAssertFalse(app.staticTexts["Noise"].exists || app.staticTexts["Yesterday"].exists)
@@ -267,14 +267,14 @@ final class HistoryUITests: XCTestCase {
         row("Answered A · D-3").press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Mark unread"].exists)
-        app.tap()
+        app.press()
         XCTAssertTrue(app.buttons["Chat"].waitForNonExistence(timeout: 60))
         row("Answered 2 · 9 s").swipeLeft()
         XCTAssertFalse(app.buttons["Chat"].waitForExistence(timeout: 2) || app.buttons["Mark unread"].exists)
         row("Marked read").swipeLeft()
         XCTAssertTrue(app.buttons["Mark unread"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Chat"].exists)
-        app.buttons["Mark unread"].tap()
+        app.buttons["Mark unread"].press()
         XCTAssertTrue(app.staticTexts["Marked unread · director"].waitForExistence(timeout: 60))
     }
 
@@ -284,16 +284,16 @@ final class HistoryUITests: XCTestCase {
         try XCTSkipIf(onTheMac, "a row's swipe is touch's: on the Mac a right-click opens its actions (§11)")
         openHistoryOfEachKind()
         row("Answered A · D-3").swipeLeft()
-        app.buttons["Undo D-3"].tap()
+        app.buttons["Undo D-3"].press()
         XCTAssertTrue(app.staticTexts["Confirm: undo decision D-3."].waitForExistence(timeout: 60))
         // A sheet on the iPhone, a popover on the iPad, which has no Cancel: a tap outside closes it.
-        if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() } else { app.otherElements["PopoverDismissRegion"].tap() }
+        if app.buttons["Cancel"].exists { app.buttons["Cancel"].press() } else { app.otherElements["PopoverDismissRegion"].press() }
         XCTAssertTrue(app.staticTexts["Confirm: undo decision D-3."].waitForNonExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["D-3 undo · nix-steward"].exists)
         row("Answered A · D-3").swipeLeft()
-        app.buttons["Undo D-3"].tap()
+        app.buttons["Undo D-3"].press()
         XCTAssertTrue(app.staticTexts["Confirm: undo decision D-3."].waitForExistence(timeout: 60))
-        app.buttons["Undo D-3"].tap()
+        app.buttons["Undo D-3"].press()
         XCTAssertTrue(app.staticTexts["D-3 undo · nix-steward"].waitForExistence(timeout: 60))
     }
 
@@ -314,7 +314,7 @@ final class HistoryUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Today"].exists)
         row("Answered A · D-3").swipeLeft()
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
-        chat.tap()
+        chat.press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
     }
 
@@ -322,17 +322,17 @@ final class HistoryUITests: XCTestCase {
     /// says `Nothing found.` (`Lines.searchFoundNothing`), though the store's history holds the item; and the line goes with
     /// the text.
     func testSearchAsksHeraAndHasItsFieldInUseAtOnce() {
-        app.buttons["search"].tap()
+        app.buttons["search"].press()
         XCTAssertTrue(app.waitForTheKeyboard(timeout: 60))
         app.typeText("zebra")
         XCTAssertTrue(app.staticTexts["Nothing found."].waitForExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["Answered 2 · 9 s"].exists)
-        app.buttons["Clear text"].tap()
+        app.buttons["Clear text"].press()
         XCTAssertTrue(app.staticTexts["Answered 2 · 9 s"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["Nothing found."].exists)
         // Only the item's ask, which a row does not show, holds the word: hera found it. The iPad's field gives up its keyboard
         // with the text.
-        app.searchFields.firstMatch.tap()
+        app.searchFields.firstMatch.press()
         XCTAssertTrue(app.waitForTheKeyboard(timeout: 60))
         app.typeText("suite")
         XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 60))
@@ -349,11 +349,11 @@ final class HistoryUITests: XCTestCase {
         ]
         app.launchInFront()
         XCTAssertTrue(app.buttons["search"].waitForExistence(timeout: 60))
-        app.buttons["search"].tap()
+        app.buttons["search"].press()
         XCTAssertTrue(app.waitForTheKeyboard(timeout: 60))
         app.typeText("e")
         // The keyboard covers the foot of an iPhone's list, which a spinner there does not ask from.
-        if app.keyboards.buttons["Search"].exists { app.keyboards.buttons["Search"].tap() }
+        if app.keyboards.buttons["Search"].exists { app.keyboards.buttons["Search"].press() }
         for reason in ["Answered 2 · 9 s", "Answered A · D-3", "Marked read", "Noise"] {
             XCTAssertTrue(app.staticTexts[reason].waitForExistence(timeout: 60), reason)
         }
@@ -368,18 +368,18 @@ final class HistoryUITests: XCTestCase {
         // A switch in a row spans the row, which a tap at its centre misses: the tap is where the control is.
         let toggle = app.switches["Recently Answered"]
         let flip = toggle.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -35, dy: 0))
-        flip.tap()
+        flip.press()
         XCTAssertTrue(app.staticTexts["Marked read"].waitForNonExistence(timeout: 60))
         // In the iPad's content column the history opens with its search field folded into the bar, which a pull brings out.
         for _ in 0..<2 where !app.searchFields.firstMatch.exists { app.swipeTheList(up: false) }
-        app.searchFields.firstMatch.tap()
+        app.searchFields.firstMatch.press()
         XCTAssertTrue(app.waitForTheKeyboard(timeout: 60))
         // Only the notice John marked read has this word.
         app.typeText("ledger-sync")
         XCTAssertTrue(app.descendants(matching: .any)["search-progress"].waitForNonExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["Nothing found."].exists)
         XCTAssertFalse(app.staticTexts["Marked read"].exists)
-        flip.tap()
+        flip.press()
         XCTAssertTrue(app.staticTexts["Marked read"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["Nothing found."].exists)
     }

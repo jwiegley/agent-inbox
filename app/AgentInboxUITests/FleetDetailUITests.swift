@@ -20,16 +20,16 @@ final class FleetDetailUITests: XCTestCase {
     /// sheet's, which is asked for inside the sheet (`context-sheet`), since the screen under it has a header of the
     /// same name.
     private func openAresDetail() {
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.buttons["item-header"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         if app.buttons["Context"].exists {
-            app.buttons["Context"].tap()
+            app.buttons["Context"].press()
             let sheet = app.descendants(matching: .any).matching(identifier: "context-sheet").firstMatch
             XCTAssertTrue(sheet.waitForExistence(timeout: 60))
-            sheet.buttons["item-header"].tap()
+            sheet.buttons["item-header"].press()
         } else {
-            app.buttons["item-header"].tap()
+            app.buttons["item-header"].press()
         }
         XCTAssertTrue(app.staticTexts["session-word"].waitForExistence(timeout: 60))
     }
@@ -59,7 +59,7 @@ final class FleetDetailUITests: XCTestCase {
     /// (the ruling on F5 of the dashboard's whole-branch review).
     func testAnOpenItemIsAnsweredFromTheDetail() {
         openAresDetail()
-        app.buttons["option-1"].tap()
+        app.buttons["option-1"].press()
         XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Undo"].exists && app.staticTexts["session-word"].exists)
         XCTAssertTrue(app.buttons["option-1"].waitForNonExistence(timeout: 60))
@@ -72,7 +72,7 @@ final class FleetDetailUITests: XCTestCase {
     func testTheDetailLiesOverItsItem() {
         openAresDetail()
         if app.showsColumns { XCTAssertTrue(app.row("qna:2b3b5c56de32").isSelected) }
-        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        app.navigationBars.buttons["BackButton"].firstMatch.press()
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["session-word"].waitForNonExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["item-question"].label, "Write the migration for file (2) only, or both?")
@@ -89,19 +89,19 @@ final class FleetDetailUITests: XCTestCase {
         openAresDetail()
         app.typeKey("p", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         app.typeKey("c", modifierFlags: [])
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         app.typeKey("p", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["pane-text"].waitForNonExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["session-word"].waitForNonExistence(timeout: 60))
     }
@@ -111,12 +111,12 @@ final class FleetDetailUITests: XCTestCase {
         openAresDetail()
         XCTAssertGreaterThanOrEqual(app.buttons["session-chat"].frame.height, 44)
         XCTAssertGreaterThanOrEqual(app.buttons["session-pane"].frame.height, 44)
-        app.buttons["session-pane"].tap()
+        app.buttons["session-pane"].press()
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
         // The pane lies over the detail on the iPhone's stack and in the iPad's detail column alike.
-        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        app.navigationBars.buttons["BackButton"].firstMatch.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
-        app.buttons["session-chat"].tap()
+        app.buttons["session-chat"].press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
     }
 
@@ -137,9 +137,9 @@ final class FleetDetailUITests: XCTestCase {
 
     /// Opens the question of nix-steward, and the steward's detail by the item's header.
     private func openStewardDetail() {
-        app.row("stq:nix-steward:nix-4").tap()
+        app.row("stq:nix-steward:nix-4").press()
         XCTAssertTrue(app.buttons["item-header"].waitForExistence(timeout: 60))
-        app.buttons["item-header"].tap()
+        app.buttons["item-header"].press()
         XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
     }
 
@@ -166,7 +166,7 @@ final class FleetDetailUITests: XCTestCase {
         openStewardDetail()
         let option = app.buttons["option-A"]
         for _ in 0..<4 where !option.exists { app.swipeTheDetail(up: true) }
-        option.tap()
+        option.press()
         XCTAssertTrue(app.staticTexts["Answered A · nix-steward"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
         XCTAssertTrue(option.waitForNonExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Next"].exists)
@@ -184,7 +184,7 @@ final class FleetDetailUITests: XCTestCase {
         openStewardDetail()
         let option = app.buttons["option-A"]
         for _ in 0..<4 where !option.exists { app.swipeTheDetail(up: true) }
-        option.tap()
+        option.press()
         XCTAssertTrue(app.staticTexts["✓ Applied"].waitForExistence(timeout: 120))
         XCTAssertFalse(app.buttons["Undo"].exists)
         XCTAssertTrue(option.waitForNonExistence(timeout: 60))
@@ -200,12 +200,12 @@ final class FleetDetailUITests: XCTestCase {
         openStewardDetail()
         let reply = app.buttons["Reply (letter, condition)"]
         for _ in 0..<4 where !reply.isHittable { app.swipeTheDetail(up: true) }
-        reply.tap()
+        reply.press()
         let condition = app.textFields["condition"]
         XCTAssertTrue(condition.waitForExistence(timeout: 60))
         let letter = app.segmentedControls.buttons["A"]
-        letter.tap()
-        condition.tap(); condition.typeText("only on hera")
+        letter.press()
+        condition.press(); condition.typeText("only on hera")
         XCTAssertEqual(condition.value as? String, "only on hera")
         #if !targetEnvironment(macCatalyst)
         XCUIDevice.shared.press(.home)
@@ -219,7 +219,7 @@ final class FleetDetailUITests: XCTestCase {
         // Under the sheet the detail, emptied at the purge, is read again.
         XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60), "the detail was not read again")
         // The sheet still answers: Send takes the letter and the condition to the strip.
-        app.buttons["Send"].tap()
+        app.buttons["Send"].press()
         XCTAssertTrue(app.staticTexts["Answered A · nix-steward"].waitForExistence(timeout: 60))
     }
 
@@ -231,9 +231,9 @@ final class FleetDetailUITests: XCTestCase {
         // One query for the negative and the positive: a text that only contains the words is found by both.
         let digest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Two workers idle.'")).firstMatch
         XCTAssertFalse(digest.exists)
-        read.tap()
+        read.press()
         XCTAssertTrue(digest.waitForExistence(timeout: 60))
-        app.buttons["steward-digest"].tap()
+        app.buttons["steward-digest"].press()
         XCTAssertTrue(app.staticTexts["Digest · nix-steward"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
     }
 
@@ -242,10 +242,10 @@ final class FleetDetailUITests: XCTestCase {
     func testChatOpensFromAStewardsDetail() {
         openStewardDetail()
         XCTAssertGreaterThanOrEqual(app.buttons["steward-chat"].frame.height, 44)
-        app.buttons["steward-chat"].tap()
+        app.buttons["steward-chat"].press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
-        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        app.navigationBars.buttons["BackButton"].firstMatch.press()
         XCTAssertTrue(app.buttons["steward-chat"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
         app.typeKey("c", modifierFlags: [])
@@ -259,7 +259,7 @@ final class FleetDetailUITests: XCTestCase {
         openStewardDetail()
         let read = app.buttons["steward-read-digest"]
         for _ in 0..<6 where !read.isHittable { app.swipeTheDetail(up: true) }
-        read.tap()
+        read.press()
         let digest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Two workers idle.'")).firstMatch
         XCTAssertTrue(digest.waitForExistence(timeout: 60))
         #if !targetEnvironment(macCatalyst)

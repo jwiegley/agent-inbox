@@ -21,7 +21,7 @@ final class FleetIPadUITests: XCTestCase {
         let app = app
         MainActor.assumeIsolated {
             guard let app, app.state == .runningForeground, app.buttons["fleet-window-done"].exists else { return }
-            app.buttons["fleet-window-done"].tap()
+            app.buttons["fleet-window-done"].press()
         }
     }
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
@@ -40,34 +40,34 @@ final class FleetIPadUITests: XCTestCase {
         for (part, words) in [("needsYou", "Needs you"), ("conductors", "Stewards and conductors"), ("topics", "Topics"), ("hosts", "Hosts")] {
             XCTAssertEqual(sidebar(part).label, words)
         }
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
-        sidebar("hosts").tap()
+        sidebar("hosts").press()
         XCTAssertTrue(element(Self.andoria).waitForExistence(timeout: 60) && app.staticTexts["item-question"].exists)
-        element(Self.andoria).tap()
+        element(Self.andoria).press()
         XCTAssertTrue(app.staticTexts["session-word"].waitForExistence(timeout: 60))
         XCTAssertTrue(element(Self.andoria).isSelected && element("fleet-header").exists)
-        sidebar("inbox").tap()
+        sidebar("inbox").press()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60) && app.staticTexts["session-word"].exists)
     }
 
     func testTheFleetSortsByStatusHostAndLastActivity() {
-        sidebar("hosts").tap()
+        sidebar("hosts").press()
         XCTAssertTrue(element("fleet-sort").waitForExistence(timeout: 60))
-        element("fleet-sort").tap(); app.buttons["Status"].tap()
+        element("fleet-sort").press(); app.buttons["Status"].press()
         XCTAssertTrue(app.staticTexts["Sessions · hera"].waitForNonExistence(timeout: 60))
         // Unreachable, then the two at work in the snapshot's order: pi-translate, positron-eval-harness, ledger-semantics.
         let clio = element("fleet-session-1a2b3c4d-1794000600"), positron = element(Self.positron), andoria = element(Self.andoria)
         XCTAssertTrue(clio.waitForExistence(timeout: 60))
         XCTAssertLessThan(clio.frame.minY, positron.frame.minY); XCTAssertLessThan(positron.frame.minY, andoria.frame.minY)
-        element("fleet-sort").tap(); app.buttons["Last activity"].tap()
+        element("fleet-sort").press(); app.buttons["Last activity"].press()
         // Newest first: 22:19:58, 22:19:01, 20:05:40. The block is not the main actor's, so it says so, as
         // `KeyMapUITests.settled(_:)` does; without it the test does not compile under strict concurrency.
         let newestFirst = NSPredicate { _, _ in
             MainActor.assumeIsolated { positron.frame.minY < andoria.frame.minY && andoria.frame.minY < clio.frame.minY }
         }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: newestFirst, object: nil)], timeout: 60), .completed)
-        element("fleet-sort").tap(); app.buttons["Host"].tap()
+        element("fleet-sort").press(); app.buttons["Host"].press()
         XCTAssertTrue(app.staticTexts["Sessions · hera"].waitForExistence(timeout: 60))
     }
 
@@ -101,7 +101,7 @@ final class FleetIPadUITests: XCTestCase {
         // selected row's own pane would have taken the detail's place, with nothing under it.
         app.typeKey("p", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         titled("ares-pipeline")
         // C likewise: the chat lies over ares-pipeline's detail and is no chat of the selected row's session.
@@ -137,7 +137,7 @@ final class FleetIPadUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["nix-steward"].exists)
         app.typeKey("c", modifierFlags: [])
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(status.waitForExistence(timeout: 60))
         XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
     }
@@ -166,17 +166,17 @@ final class FleetIPadUITests: XCTestCase {
     /// detail is the screen drawn last, by Back from the pane or the chat over it: where two screens claimed the keys,
     /// the one drawn last had them, and J did nothing.
     func testBesideTheInboxTheStreamHoldsTheKeysUnderASessionsDetail() {
-        sidebar("hosts").tap()
+        sidebar("hosts").press()
         XCTAssertTrue(element(Self.andoria).waitForExistence(timeout: 60))
-        element(Self.andoria).tap()
+        element(Self.andoria).press()
         let title = app.staticTexts["session-title"], chat = app.buttons["session-chat"]
         XCTAssertTrue(title.waitForExistence(timeout: 60))
-        sidebar("inbox").tap()
+        sidebar("inbox").press()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60) && title.exists)
         // The detail is drawn again, last: its Pane, and Back from it.
-        app.buttons["session-pane"].tap()
+        app.buttons["session-pane"].press()
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         // C is the detail's session's chat, over the detail. J there is the chat's: it goes back to the detail, and
         // the stream beside it opens no row.
@@ -190,7 +190,7 @@ final class FleetIPadUITests: XCTestCase {
         // P is its pane, over the detail.
         app.typeKey("p", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         // And J is the stream's: its first row opens beside it, in the detail's place.
         app.typeKey("j", modifierFlags: [])
@@ -200,7 +200,7 @@ final class FleetIPadUITests: XCTestCase {
     }
 
     func testTheInspectorShowsTheSessionsWordAndLastResponse() {
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         let word = element("inspector-word")
         app.command("i", [.command, .option], until: app.staticTexts["inspector-status"])
@@ -216,16 +216,16 @@ final class FleetIPadUITests: XCTestCase {
     /// Fleet shown has one header. The window is closed before the test ends, as the chat's test closes its own, so that
     /// no later launch finds it.
     func testTheFleetOpensInAWindowOfItsOwnAndDoneClosesIt() {
-        sidebar("needsYou").tap()
+        sidebar("needsYou").press()
         let headers = app.descendants(matching: .any).matching(identifier: "fleet-header")
         let two = NSPredicate(format: "count == 2"), one = NSPredicate(format: "count == 1")
         XCTAssertTrue(element("fleet-new-window").waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["fleet-window-done"].exists)                 // the main window's Fleet offers no Done
-        element("fleet-new-window").tap()
+        element("fleet-new-window").press()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: two, evaluatedWith: headers)], timeout: 60), .completed)
         // Only the Fleet's own window offers Done. Escape is not typed: XCTest's reaches no app in this Simulator.
         XCTAssertEqual(app.buttons.matching(identifier: "fleet-window-done").count, 1)
-        app.buttons["fleet-window-done"].tap()
+        app.buttons["fleet-window-done"].press()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: headers)], timeout: 60), .completed)
     }
 
@@ -233,16 +233,16 @@ final class FleetIPadUITests: XCTestCase {
     /// window left open on purpose, as a test that failed before its Done leaves one, is gone at the next launch, which
     /// shows the stream and, at the sidebar's Fleet, one Fleet with no Done.
     func testALaunchUnderAFixtureBeginsWithOneWindowWhateverWasLeftOpen() {
-        sidebar("needsYou").tap()
+        sidebar("needsYou").press()
         let headers = app.descendants(matching: .any).matching(identifier: "fleet-header")
         let two = NSPredicate(format: "count == 2"), one = NSPredicate(format: "count == 1")
         XCTAssertTrue(element("fleet-new-window").waitForExistence(timeout: 60))
-        element("fleet-new-window").tap()
+        element("fleet-new-window").press()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: two, evaluatedWith: headers)], timeout: 60), .completed)
         app.terminate()
         app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60), "the stream's window did not come back")
-        sidebar("needsYou").tap()
+        sidebar("needsYou").press()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: headers)], timeout: 60), .completed)
         XCTAssertTrue(element("fleet-new-window").exists)
         XCTAssertFalse(app.buttons["fleet-window-done"].exists)
@@ -253,13 +253,13 @@ final class FleetIPadUITests: XCTestCase {
     /// The search field keeps the letters the keys use (§11): typed into it, C and O are text, which filters the list,
     /// and neither opens the selected session's chat nor opens a row again.
     func testTheSearchFieldKeepsTheLettersTheKeysUse() {
-        sidebar("needsYou").tap()
+        sidebar("needsYou").press()
         XCTAssertTrue(element(Self.andoria).waitForExistence(timeout: 60))
-        element(Self.andoria).tap()
+        element(Self.andoria).press()
         XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
         let field = app.searchFields.firstMatch
         if !field.exists { element("fleet-header").swipeTheList(up: false) }
-        XCTAssertTrue(field.waitForExistence(timeout: 60)); field.tap(); field.typeText("clio")
+        XCTAssertTrue(field.waitForExistence(timeout: 60)); field.press(); field.typeText("clio")
         XCTAssertTrue(element(Self.andoria).waitForNonExistence(timeout: 60))
         XCTAssertTrue(element("fleet-session-1a2b3c4d-1794000600").exists)
         XCTAssertEqual(app.staticTexts["session-title"].label, "ledger-semantics")
@@ -275,7 +275,7 @@ final class FleetIPadUITests: XCTestCase {
         app.command("k", .command, until: field)
         field.typeText("Back")
         XCTAssertTrue(app.buttons["palette-action-Back"].waitForExistence(timeout: 60), file: file, line: line)
-        app.buttons["palette-action-Back"].tap()
+        app.buttons["palette-action-Back"].press()
         XCTAssertTrue(field.waitForNonExistence(timeout: 60), file: file, line: line)
     }
 
@@ -285,11 +285,11 @@ final class FleetIPadUITests: XCTestCase {
     /// a detail by the keys). The main window's detail column stays empty meanwhile, so that every screen found is
     /// the Fleet's window's. The window is closed before the test ends.
     func testTheFleetsOwnWindowTakesTheKeysAndEscapeGoesBack() {
-        sidebar("needsYou").tap()
+        sidebar("needsYou").press()
         let headers = app.descendants(matching: .any).matching(identifier: "fleet-header")
         let two = NSPredicate(format: "count == 2"), one = NSPredicate(format: "count == 1")
         XCTAssertTrue(element("fleet-new-window").waitForExistence(timeout: 60))
-        element("fleet-new-window").tap()
+        element("fleet-new-window").press()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: two, evaluatedWith: headers)], timeout: 60), .completed)
         let title = app.staticTexts["session-title"], done = app.buttons["fleet-window-done"]
         app.typeKey("j", modifierFlags: []); app.typeKey("o", modifierFlags: [])
@@ -297,13 +297,13 @@ final class FleetIPadUITests: XCTestCase {
         XCTAssertEqual(title.label, "ares-pipeline")
         app.typeKey("c", modifierFlags: [])
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(title.waitForExistence(timeout: 60))
         XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
         escapesBack()
         XCTAssertTrue(title.waitForNonExistence(timeout: 60))
         XCTAssertTrue(done.waitForExistence(timeout: 60) && done.isHittable)
-        done.tap()
+        done.press()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: headers)], timeout: 60), .completed)
     }
 }

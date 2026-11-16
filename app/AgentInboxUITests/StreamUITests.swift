@@ -22,7 +22,7 @@ extension XCUIApplication {
     func openFleet() {
         let way = showsColumns ? staticTexts.matching(identifier: "sidebar-needsYou").firstMatch : buttons["fleet"]
         XCTAssertTrue(way.waitForExistence(timeout: 60))
-        way.tap()
+        way.press()
     }
 
     /// Opens the read history from the stream (§5.4): on an iPhone by History, the first entry of the stream's ⋯ menu,
@@ -31,10 +31,10 @@ extension XCUIApplication {
     func openHistory() {
         let way = showsColumns ? buttons["history"] : buttons["more-menu"]
         XCTAssertTrue(way.waitForExistence(timeout: 60))
-        way.tap()
+        way.press()
         guard !showsColumns else { return }
         XCTAssertTrue(buttons["History"].waitForExistence(timeout: 60))
-        buttons["History"].tap()
+        buttons["History"].press()
     }
 
     /// Types `key` with `modifiers`, a command that does the same however often it is given, until `shown` shows, at most
@@ -59,7 +59,7 @@ extension XCUIApplication {
     @MainActor
     func backOnTheStack() {
         guard !showsColumns else { return }
-        navigationBars.buttons["BackButton"].firstMatch.tap()
+        navigationBars.buttons["BackButton"].firstMatch.press()
     }
 
     /// Swipes up, or down, the screen a notice, the health view or a review is on: the whole screen on an iPhone, and on an
@@ -136,7 +136,7 @@ final class StreamUITests: XCTestCase {
     func testMenusOfferWhatSwipesOffer() {
         app.row("qna:2b3b5c56de32").openMenu()
         XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForExistence(timeout: 60))
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        app.surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).press()
         XCTAssertTrue(app.buttons["Answer 1: File (2) only, recommended"].waitForNonExistence(timeout: 60))
         app.row("qna:4a5b6c7d8e9f").openMenu()
         XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 60))
@@ -147,7 +147,7 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(app.row("stq:ingest-steward:ingest-2").waitForExistence(timeout: 60))
         app.row("stq:ingest-steward:ingest-2").openMenu()
         XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 60))
-        app.buttons["Chat"].tap()
+        app.buttons["Chat"].press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
     }
     /// While the scene is not active, as when Control Center comes down over it, a cover hides the window, the Positron row's
@@ -174,7 +174,7 @@ final class StreamUITests: XCTestCase {
         let positron = app.row("qna:7d0e4b1c9a2f")
         XCTAssertTrue(positron.waitForExistence(timeout: 60))
         for _ in 0..<3 where !positron.isHittable { app.swipeTheList(up: true) }
-        positron.tap()
+        positron.press()
         let context = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Shard 12 failed twice.'")).firstMatch
         XCTAssertTrue(context.waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["Positron item"].exists)
@@ -197,10 +197,10 @@ final class StreamUITests: XCTestCase {
         let positron = app.row("qna:7d0e4b1c9a2f")
         XCTAssertTrue(positron.waitForExistence(timeout: 60))
         for _ in 0..<3 where !positron.isHittable { app.swipeTheList(up: true) }
-        positron.tap()
+        positron.press()
         // The bar has its options, and the Context button with them, once the item's whole copy, its text, has come.
         XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 60))
-        app.buttons["Context"].tap()
+        app.buttons["Context"].press()
         let done = app.navigationBars["Context"].buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Shard 12 failed twice.'")).count > 0)
@@ -239,10 +239,10 @@ final class StreamUITests: XCTestCase {
         XCTAssertTrue(app.inactiveCover.waitForNonExistence(timeout: 60))
     }
     func testFilterBarNamesWhatItHides() {
-        app.buttons["more-menu"].tap(); app.buttons["Filter"].tap()
-        app.buttons["host-andoria-08"].tap(); app.buttons["Done"].tap()
+        app.buttons["more-menu"].press(); app.buttons["Filter"].press()
+        app.buttons["host-andoria-08"].press(); app.buttons["Done"].press()
         XCTAssertTrue(app.buttons["Filtered: andoria-08 · 9 hidden (5 blocking) · Clear"].waitForExistence(timeout: 60))
-        app.buttons["Filtered: andoria-08 · 9 hidden (5 blocking) · Clear"].tap()
+        app.buttons["Filtered: andoria-08 · 9 hidden (5 blocking) · Clear"].press()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
     }
 }

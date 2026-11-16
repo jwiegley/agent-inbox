@@ -18,15 +18,15 @@ final class ChatUITests: XCTestCase {
         }
     }
     func testChipsComposerAndNext() {
-        app.row("chat:48d63b54-1793914207").tap()
+        app.row("chat:48d63b54-1793914207").press()
         XCTAssertTrue(app.buttons["chip-Yes"].waitForExistence(timeout: 60) && app.buttons["done-for-now"].exists)
         // The composer is a vertical text field, which XCUITest types as a text field, though a text view draws it.
-        app.textFields["composer"].tap(); app.textFields["composer"].typeText("Yes, migrate it.")
-        app.buttons["send"].tap()
+        app.textFields["composer"].press(); app.textFields["composer"].typeText("Yes, migrate it.")
+        app.buttons["send"].press()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
     }
     func testProsePagesNeedThePane() {
-        app.row("page:fedcba9876543210fedcba9876543210").tap()
+        app.row("page:fedcba9876543210fedcba9876543210").press()
         XCTAssertTrue(app.staticTexts["Answer in the pane"].waitForExistence(timeout: 60) && app.buttons["Pane"].exists)
     }
     /// Ruling on Task 34's composing (Task 35b): while John writes, a question pinned in the chat collapses to its question's
@@ -34,12 +34,12 @@ final class ChatUITests: XCTestCase {
     func testAPinnedQuestionCollapsesWhileJohnWrites() {
         let question = app.row("stq:ingest-steward:ingest-2")
         for _ in 0..<3 where !question.isHittable { app.swipeTheList(up: false) }
-        question.tap()
+        question.press()
         // The steward question's Chat opens its steward's chat, which pins the question.
-        app.buttons["Chat"].firstMatch.tap()
+        app.buttons["Chat"].firstMatch.press()
         let composer = app.textFields["composer"], defaultLine = app.staticTexts["default-line"]
         XCTAssertTrue(composer.waitForExistence(timeout: 60) && defaultLine.waitForExistence(timeout: 60))
-        composer.tap()
+        composer.press()
         XCTAssertTrue(defaultLine.waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["item-question"].exists && app.buttons["option-A"].exists && app.buttons["option-B"].exists)
     }
@@ -53,7 +53,7 @@ final class ChatUITests: XCTestCase {
         let chat = app.row("chat:c3d4e5f6-1794010000")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         for _ in 0..<3 where !chat.exists || !chat.isHittable { app.swipeTheList(up: true) }
-        chat.tap()
+        chat.press()
         let composer = app.textFields["composer"]
         let command = app.staticTexts
             .containing(NSPredicate(format: "label CONTAINS %@", "sudo systemctl restart ingest-worker")).firstMatch
@@ -62,7 +62,7 @@ final class ChatUITests: XCTestCase {
         let defaultLine = app.staticTexts["default-line"]
         XCTAssertTrue(composer.waitForExistence(timeout: 60) && command.waitForExistence(timeout: 60))
         XCTAssertTrue(warning.exists && question.exists && defaultLine.exists)
-        composer.tap()
+        composer.press()
         // The panels collapse, their default lines going, and the command, its warning and the risky question stay.
         XCTAssertTrue(defaultLine.waitForNonExistence(timeout: 60))
         XCTAssertTrue(command.exists && warning.exists && question.exists)
@@ -76,21 +76,21 @@ final class ChatUITests: XCTestCase {
     func testAnAnsweredPinnedQuestionLeavesOneWholeNextWhileJohnWrites() {
         let question = app.row("stq:ingest-steward:ingest-2")
         for _ in 0..<3 where !question.isHittable { app.swipeTheList(up: false) }
-        question.tap()
-        app.buttons["Chat"].firstMatch.tap()
+        question.press()
+        app.buttons["Chat"].firstMatch.press()
         let composer = app.textFields["composer"], defaultLine = app.staticTexts["default-line"]
         let answered = panel("pinned-stq:ingest-steward:ingest-2"), own = panel("chat-panel")
         XCTAssertTrue(composer.waitForExistence(timeout: 60) && answered.waitForExistence(timeout: 60))
         // Answered there: no option is left on its panel, which keeps its place with a Next of its own, whole.
-        answered.buttons["option-A"].tap()
+        answered.buttons["option-A"].press()
         XCTAssertTrue(answered.buttons["Next"].waitForExistence(timeout: 60))
         XCTAssertFalse(answered.buttons["option-A"].exists || answered.buttons["option-B"].exists)
         assertWhole(answered.buttons["Next"], in: answered)
         // John writes: the panel collapses to its line and its state, and the one Next is the chat's own.
-        composer.tap()
+        composer.press()
         XCTAssertTrue(defaultLine.waitForNonExistence(timeout: 60))
         composer.typeText("Seed it after the deploy.")
-        app.buttons["send"].tap()
+        app.buttons["send"].press()
         let message = app.staticTexts["Seed it after the deploy."], next = own.buttons["Next"]
         XCTAssertTrue(message.waitForExistence(timeout: 60) && next.waitForExistence(timeout: 60))
         XCTAssertTrue(answered.staticTexts["item-question"].exists && answered.staticTexts["Sending A"].exists)
@@ -117,12 +117,12 @@ final class ChatUITests: XCTestCase {
         let chat = app.row("chat:c3d4e5f6-1794010000")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         for _ in 0..<6 where !chat.exists || !chat.isHittable { app.swipeTheList(up: true) }
-        chat.tap()
+        chat.press()
         let answered = panel("pinned-qna:4a5b6c7d8e9f"), yes = answered.buttons["option-1"]
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60) && yes.waitForExistence(timeout: 60))
         // The option may lie in the part of its panel that scrolls: it is brought up before it is tapped.
         for _ in 0..<4 where !yes.isHittable { answered.swipeTheList(up: true) }
-        yes.tap()
+        yes.press()
         let next = answered.buttons["Next"]
         XCTAssertTrue(next.waitForExistence(timeout: 60))
         assertWhole(next, in: answered)
@@ -135,10 +135,10 @@ final class ChatUITests: XCTestCase {
     /// than an iPhone's list with the keyboard up.
     func testTheNewestMessageIsInSightOverThePinnedBottomWhileJohnWrites() {
         let composer = openTheHandoverChat(), own = panel("chat-panel"), sendAgain = app.buttons["Send again"]
-        composer.tap()
+        composer.press()
         XCTAssertTrue(eventually { self.isOver(self.app.textsOfTheDetail("Migrate tonight without those three?").first, own) })
         XCTAssertTrue(eventually { self.isOver(sendAgain, own) })
-        sendAgain.tap()
+        sendAgain.press()
         let sent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Sent ")).firstMatch
         XCTAssertTrue(sent.waitForExistence(timeout: 120))
         XCTAssertTrue(eventually { self.isOver(sent, own) })
@@ -150,16 +150,16 @@ final class ChatUITests: XCTestCase {
     /// takes the list to its end, where the message that joins, under the held one's words, shows over the pinned bottom.
     func testAMessageJohnSendsJoinsInSightAndSendAgainTakesTheListToItsEnd() {
         let composer = openTheHandoverChat(), own = panel("chat-panel"), sendAgain = app.buttons["Send again"]
-        composer.tap(); composer.typeText("Skip those three.")
+        composer.press(); composer.typeText("Skip those three.")
         XCTAssertTrue(eventually { self.isOver(self.app.textsOfTheDetail("Migrate tonight without those three?").first, own) })
         scrollBack(over: own)
-        app.buttons["send"].tap()
+        app.buttons["send"].press()
         let mine = app.staticTexts["Skip those three."]
         XCTAssertTrue(mine.waitForExistence(timeout: 60))
         XCTAssertTrue(eventually { self.isOver(mine, own) })
         if !isOver(sendAgain, own) { scrollBack(over: own) }
         XCTAssertTrue(eventually { self.isOver(sendAgain, own) })
-        sendAgain.tap()
+        sendAgain.press()
         XCTAssertTrue(sendAgain.waitForNonExistence(timeout: 120))
         XCTAssertTrue(eventually {
             let again = self.app.textsOfTheDetail("Migrate tonight.")
@@ -175,11 +175,11 @@ final class ChatUITests: XCTestCase {
         let newest = { self.app.textsOfTheDetail("Migrate tonight without those three?").first }
         XCTAssertTrue(app.staticTexts["Shall I migrate it tonight?"].firstMatch.waitForExistence(timeout: 60))
         try XCTSkipIf(isOver(newest(), own), "the chat shows whole on this screen")
-        composer.tap()
+        composer.press()
         XCTAssertTrue(eventually { self.isOver(newest(), own) })
         scrollBack(over: own)
         XCTAssertTrue(eventually { !self.isOver(newest(), own) })
-        app.buttons["chip-Yes"].tap()
+        app.buttons["chip-Yes"].press()
         let yes = app.staticTexts.matching(NSPredicate(format: "label == %@", "Yes"))
         XCTAssertTrue(eventually { yes.allElementsBoundByIndex.contains { self.isOver($0, own) } })
     }
@@ -192,7 +192,7 @@ final class ChatUITests: XCTestCase {
         app.launchInFront()
         let chat = app.row("chat:e6f7a8b9-1794060000"), composer = app.textFields["composer"]
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
-        chat.tap()
+        chat.press()
         XCTAssertTrue(composer.waitForExistence(timeout: 60))
         return composer
     }
@@ -240,11 +240,11 @@ final class ChatUITests: XCTestCase {
     /// Ruling on Task 34's Undo (Task 35b): John's message in its hold shows Undo under it while the strip's Undo is that
     /// hold's, found by the hold's id: the strip's Undo and the message's.
     func testAHeldMessageShowsTheUndoOfItsHold() {
-        app.row("chat:48d63b54-1793914207").tap()
+        app.row("chat:48d63b54-1793914207").press()
         let composer = app.textFields["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 60))
-        composer.tap(); composer.typeText("Yes, migrate it.")
-        app.buttons["send"].tap()
+        composer.press(); composer.typeText("Yes, migrate it.")
+        app.buttons["send"].press()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Undo'")).count, 2)
     }
@@ -253,7 +253,7 @@ final class ChatUITests: XCTestCase {
     /// which Show more opens whole. John's message is plain: its asterisks and brackets show as he sent them. Undo still shows
     /// under a message of his in its hold.
     func testTheChatsMessagesShowAsTheirFormatsSay() {
-        app.row("chat:48d63b54-1793914207").tap()
+        app.row("chat:48d63b54-1793914207").press()
         let rendered = NSPredicate(format: "label CONTAINS %@",
                                    "Two layouts would work for the archive: day segments or one file per source.")
         XCTAssertTrue(app.staticTexts.containing(rendered).firstMatch.waitForExistence(timeout: 60))
@@ -262,17 +262,17 @@ final class ChatUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Day segments it is."].exists)
         let rest = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "rotation needs its own job")).firstMatch
         XCTAssertFalse(rest.exists, "folded to its first three lines")
-        app.buttons["Show more"].tap()
+        app.buttons["Show more"].press()
         XCTAssertTrue(rest.waitForExistence(timeout: 60))
         let composer = app.textFields["composer"]
-        composer.tap(); composer.typeText("Yes, migrate it.")
-        app.buttons["send"].tap()
+        composer.press(); composer.typeText("Yes, migrate it.")
+        app.buttons["send"].press()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Undo'")).count, 2)
     }
     /// §15 (ruling on Task 34's Send, Task 35b): the Send control's hit area is at least 44 by 44 points.
     func testTheSendControlIsAtLeast44PointsSquare() {
-        app.row("chat:48d63b54-1793914207").tap()
+        app.row("chat:48d63b54-1793914207").press()
         let send = app.buttons["send"]
         XCTAssertTrue(send.waitForExistence(timeout: 60))
         XCTAssertGreaterThanOrEqual(send.frame.width, 44)
@@ -288,7 +288,7 @@ final class ChatUITests: XCTestCase {
         app.launchInFront()
         let chat = app.row("chat:e6f7a8b9-1794060000")
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
-        chat.tap()
+        chat.press()
         XCTAssertTrue(app.staticTexts["Shall I skip those three and migrate the rest?"].firstMatch.waitForExistence(timeout: 60))
         let sendAgain = app.buttons["Send again"]
         // The list is lazy: the held turn and the message after it are drawn once they are scrolled to.
@@ -298,7 +298,7 @@ final class ChatUITests: XCTestCase {
         // On an iPad the stream stays beside the chat, and the chat's row there reads the same ask: the chat's own texts
         // are asked, which hold the message shown after the hold once.
         XCTAssertEqual(app.textsOfTheDetail("Migrate tonight without those three?").count, 1)
-        sendAgain.tap()
+        sendAgain.press()
         let sent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Sent ")).firstMatch
         for _ in 0..<3 where !sent.waitForExistence(timeout: 20) { app.swipeTheList(up: true) }
         XCTAssertTrue(sent.waitForExistence(timeout: 120))

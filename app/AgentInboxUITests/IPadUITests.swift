@@ -20,9 +20,9 @@ final class IPadUITests: XCTestCase {
     /// row beside the stream, and an answer moves the list's selection to the next item, which the detail shows.
     func testStreamAndItemSideBySide() {
         XCTAssertTrue(app.staticTexts["Inbox 11"].waitForExistence(timeout: 60))
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60) && app.row("qna:2b3b5c56de32").exists)
-        app.buttons["option-1"].tap()
+        app.buttons["option-1"].press()
         XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.row("qna:7d0e4b1c9a2f").isSelected)
     }
@@ -48,17 +48,17 @@ final class IPadUITests: XCTestCase {
     func testTheSelectionIsTheRowTheDetailShows() {
         let poll = app.row("qna:2b3b5c56de32"), steward = app.row("stq:ingest-steward:ingest-2")
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
-        poll.tap()
+        poll.press()
         detailShows("Write the migration for file (2) only, or both?")
         XCTAssertTrue(poll.isSelected)
-        steward.tap()
+        steward.press()
         detailShows("no backlog, 2 workers idle: seed a backlog or wait?")
         XCTAssertTrue(steward.isSelected)
         XCTAssertFalse(poll.isSelected)
-        app.buttons["option-A"].tap()
+        app.buttons["option-A"].press()
         XCTAssertTrue(app.staticTexts["Answered A · ingest-steward"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Undo'")).count, 1)
-        app.buttons["Undo"].tap()
+        app.buttons["Undo"].press()
         detailShows("no backlog, 2 workers idle: seed a backlog or wait?")
         XCTAssertTrue(steward.waitForExistence(timeout: 60) && steward.isSelected)
     }
@@ -73,7 +73,7 @@ final class IPadUITests: XCTestCase {
         ]
         app.launchInFront()
         XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 60))
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Mark read"].waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.row("qna:2b3b5c56de32").isSelected)
@@ -85,20 +85,20 @@ final class IPadUITests: XCTestCase {
     /// conductor's chat opens in the detail, the conductors staying where they were.
     func testTheSidebarsEntriesShowBesideTheDetail() {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
-        sidebar("read").tap()
+        sidebar("read").press()
         XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["1 of 11"].exists)
-        sidebar("conductors").tap()
+        sidebar("conductors").press()
         XCTAssertTrue(app.staticTexts["director"].waitForExistence(timeout: 60))
         // An older gateway's list is the conductors alone, which no order moves: it offers no sort menu (M15 of the
         // dashboard's whole-branch review).
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "fleet-sort").firstMatch.exists)
-        app.buttons["conductor-director"].tap()
+        app.buttons["conductor-director"].press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["nix-steward"].exists)
-        sidebar("inbox").tap()
+        sidebar("inbox").press()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.textFields["composer"].exists)
     }
@@ -106,7 +106,7 @@ final class IPadUITests: XCTestCase {
     /// The health view opens in the detail column, beside the stream, which stays as it was.
     func testHealthOpensBesideTheStream() {
         XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 60))
-        app.buttons["freshness"].tap()
+        app.buttons["freshness"].press()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.row("qna:2b3b5c56de32").exists && app.staticTexts["BLOCKING 7"].exists)
     }
@@ -123,18 +123,18 @@ final class IPadUITests: XCTestCase {
     /// The inspector shows the status line and the pane of the session of the item selected, and follows the selection.
     func testTheInspectorShowsTheSelectedItemsSession() {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.buttons["inspector-button"].waitForExistence(timeout: 60))
-        app.buttons["inspector-button"].tap()
+        app.buttons["inspector-button"].press()
         let status = app.staticTexts["inspector-status"]
         XCTAssertTrue(status.waitForExistence(timeout: 60))
         XCTAssertEqual(status.label, "Waiting at a menu for 11 min · Claude · my-sessions")
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["pane-text"].label, "$ make test\nok  42 tests")
-        app.row("chat:48d63b54-1793914207").tap()
+        app.row("chat:48d63b54-1793914207").press()
         let chatsStatus = NSPredicate(format: "label == 'Waiting for you for 48 min'")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: chatsStatus, evaluatedWith: status)], timeout: 60), .completed)
-        app.buttons["inspector-button"].tap()
+        app.buttons["inspector-button"].press()
         XCTAssertTrue(status.waitForNonExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["pane-text"].exists)
     }
@@ -145,11 +145,11 @@ final class IPadUITests: XCTestCase {
     /// Next, not Done for now.
     func testAConductorsChatGoesBackToTheConductorsAtNext() {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        sidebar("conductors").tap()
+        sidebar("conductors").press()
         XCTAssertTrue(app.buttons["conductor-director"].waitForExistence(timeout: 60))
-        app.buttons["conductor-director"].tap()
+        app.buttons["conductor-director"].press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
-        app.buttons["Next"].tap()
+        app.buttons["Next"].press()
         XCTAssertTrue(app.textFields["composer"].waitForNonExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["item-question"].exists, "Next opened a pass")
         XCTAssertTrue(app.buttons["conductor-director"].exists)
@@ -159,11 +159,11 @@ final class IPadUITests: XCTestCase {
     func testAChatOpensInAWindowOfItsOwn() {
         let chat = app.row("chat:48d63b54-1793914207")
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
-        chat.tap()
+        chat.press()
         let composers = app.textFields.matching(identifier: "composer")
         XCTAssertTrue(composers.firstMatch.waitForExistence(timeout: 60))
-        app.buttons["chat-menu"].tap()
-        app.buttons["Open in New Window"].tap()
+        app.buttons["chat-menu"].press()
+        app.buttons["Open in New Window"].press()
         let two = NSPredicate(format: "count == 2"), one = NSPredicate(format: "count == 1")
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: two, evaluatedWith: composers)], timeout: 60), .completed)
         // M50: the chat's own window is found by what it holds, a chat with no stream beside it, never by its place among
@@ -172,7 +172,7 @@ final class IPadUITests: XCTestCase {
             $0.descendants(matching: .any)["done-for-now"].exists && !$0.descendants(matching: .any)["title"].exists
         }
         guard let own else { return XCTFail("no window holds the chat alone") }
-        own.buttons["done-for-now"].tap()
+        own.buttons["done-for-now"].press()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: composers)], timeout: 60), .completed)
     }
 
@@ -197,21 +197,21 @@ final class IPadUITests: XCTestCase {
         let poll = app.row("qna:2b3b5c56de32"), answered = app.staticTexts["Answered 1 · ares-pipeline"]
         let undos = app.buttons.matching(NSPredicate(format: "label == 'Undo'"))
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
-        poll.tap()
+        poll.press()
         detailShows("Write the migration for file (2) only, or both?")
         XCTAssertFalse(poll.exists && poll.isHittable, "The item shows beside the stream, not over it")
-        app.buttons["option-1"].tap()
+        app.buttons["option-1"].press()
         XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 60))
         XCTAssertTrue(answered.exists)
-        app.itemScreenBar.buttons["BackButton"].tap()
+        app.itemScreenBar.buttons["BackButton"].press()
         XCTAssertTrue(answered.waitForExistence(timeout: 60), "The stream draws no strip after Back")
         XCTAssertEqual(undos.count, 1)
         XCTAssertFalse(app.row("qna:7d0e4b1c9a2f").isSelected)
-        undos.firstMatch.tap()
+        undos.firstMatch.press()
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
         XCTAssertTrue(answered.waitForNonExistence(timeout: 60))
         poll.openMenu()
-        app.buttons["Answer 1: File (2) only, recommended"].tap()
+        app.buttons["Answer 1: File (2) only, recommended"].press()
         XCTAssertTrue(answered.waitForExistence(timeout: 60), "The stream draws no strip for a row's answer")
         XCTAssertEqual(undos.count, 1)
     }
@@ -222,15 +222,15 @@ final class IPadUITests: XCTestCase {
         relaunchNarrow()
         let poll = app.row("qna:2b3b5c56de32")
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
-        poll.tap()
+        poll.press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         for position in ["2 of 11", "3 of 11", "4 of 11", "5 of 11", "6 of 11", "8 of 11", "9 of 11", "10 of 11"] {
-            app.buttons["next-button"].tap()
+            app.buttons["next-button"].press()
             XCTAssertTrue(app.staticTexts[position].waitForExistence(timeout: 60), position)
         }
-        app.buttons["next-button"].tap()
+        app.buttons["next-button"].press()
         XCTAssertTrue(app.buttons["Review"].waitForExistence(timeout: 60))
-        app.buttons["Review"].tap()
+        app.buttons["Review"].press()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         XCTAssertTrue(poll.isHittable)
         XCTAssertFalse(app.itemScreenBar.exists)

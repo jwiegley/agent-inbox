@@ -13,9 +13,9 @@ final class LinkUITests: XCTestCase {
         XCTAssertTrue(item.waitForExistence(timeout: 60))
         if app.showsColumns {
             // The iPad's stream stays beside the item: John goes from it by opening another row.
-            app.row("qna:4a5b6c7d8e9f").tap()
+            app.row("qna:4a5b6c7d8e9f").press()
         } else {
-            item.buttons["BackButton"].tap()
+            item.buttons["BackButton"].press()
         }
         XCTAssertTrue(item.waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
@@ -25,7 +25,7 @@ final class LinkUITests: XCTestCase {
 
     func testTheStreamsLinkLeavesAnItemOpenedFromItsRow() {
         let app = launched()
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         let item = app.navigationBars["ares-pipeline"]
         XCTAssertTrue(item.waitForExistence(timeout: 60))
         openLink(URL(string: "agentinbox://stream")!, in: app)

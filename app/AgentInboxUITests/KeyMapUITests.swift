@@ -20,7 +20,7 @@ final class KeyMapUITests: XCTestCase {
     /// poll on the key, and `?` shows the key map (`questionMark()`).
     func testDigitsAnswerAndQuestionMarkShowsTheMap() {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         app.typeKey("1", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 60))
@@ -36,7 +36,7 @@ final class KeyMapUITests: XCTestCase {
     private func questionMark() {
         app.typeKey("?", modifierFlags: [.shift])
         guard !app.staticTexts["Key map"].waitForExistence(timeout: 3), app.searchFields.firstMatch.exists else { return }
-        app.staticTexts.matching(identifier: "sidebar-inbox").firstMatch.tap()
+        app.staticTexts.matching(identifier: "sidebar-inbox").firstMatch.press()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         app.typeKey("?", modifierFlags: [.shift])
     }
@@ -70,7 +70,7 @@ final class KeyMapUITests: XCTestCase {
     /// control of the toolbar once the item showed, and the digits then reached only the menu bar's commands.
     func testADigitActsOnEachItemThePassComesTo() {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         detailShows("Write the migration for file (2) only, or both?")
         app.typeKey("1", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 60))
@@ -87,7 +87,7 @@ final class KeyMapUITests: XCTestCase {
     func testARiskyAnswerIsArmedAndConfirmed() {
         let risky = app.row("qna:4a5b6c7d8e9f"), armedLine = app.staticTexts["Return to confirm"]
         XCTAssertTrue(risky.waitForExistence(timeout: 60))
-        risky.tap()
+        risky.press()
         detailShows("Shall I restart ingest-worker on andoria-08 now?")
         app.typeKey("y", modifierFlags: [])
         XCTAssertTrue(armedLine.waitForExistence(timeout: 60))
@@ -98,7 +98,7 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertFalse(app.buttons["option-1"].isSelected)
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Answered'")).firstMatch.exists)
         palette(finding: "Confirm")
-        app.buttons["palette-action-Confirm"].tap()
+        app.buttons["palette-action-Confirm"].press()
         XCTAssertTrue(app.staticTexts["Answered 2 · ingest-worker-2"].waitForExistence(timeout: 60))
         XCTAssertTrue(armedLine.waitForNonExistence(timeout: 60))
     }
@@ -106,7 +106,7 @@ final class KeyMapUITests: XCTestCase {
     /// J skips the item shown for the pass, and K shows it again, as ∨ and ∧ do (§6.10); ↓ and ↑ do the same.
     func testJKAndTheArrowsMoveThroughThePass() {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         app.typeKey("j", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["2 of 11"].waitForExistence(timeout: 60))
@@ -133,7 +133,7 @@ final class KeyMapUITests: XCTestCase {
         // as well.
         let poll = app.row("qna:2b3b5c56de32"), header = app.buttons["item-header"], end = app.staticTexts["options-detail-3"]
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
-        poll.tap()
+        poll.press()
         XCTAssertTrue(header.waitForExistence(timeout: 60))
         settled(header)
         let top = header.frame.minY, shown = panelTop() - (top - 16)
@@ -165,7 +165,7 @@ final class KeyMapUITests: XCTestCase {
         app.launchInFront()
         let poll = app.row("qna:2b3b5c56de32"), header = app.buttons["item-header"]
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
-        poll.tap()
+        poll.press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         detailShows("Write the migration for file (2) only, or both?")
         settled(header)
@@ -213,7 +213,7 @@ final class KeyMapUITests: XCTestCase {
     /// Z undoes the answer a key gave within its hold, and the pager goes back to the item (§6.6).
     func testZUndoesTheAnswer() {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         app.typeKey("1", modifierFlags: [])
         let answered = app.staticTexts["Answered 1 · ares-pipeline"]
@@ -245,7 +245,7 @@ final class KeyMapUITests: XCTestCase {
         palette(finding: "ingest-steward")
         XCTAssertTrue(app.buttons["palette-item-stq:ingest-steward:ingest-2"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["palette-item-qna:2b3b5c56de32"].exists)
-        app.buttons["palette-item-stq:ingest-steward:ingest-2"].tap()
+        app.buttons["palette-item-stq:ingest-steward:ingest-2"].press()
         XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
         detailShows("no backlog, 2 workers idle: seed a backlog or wait?")
     }
@@ -259,7 +259,7 @@ final class KeyMapUITests: XCTestCase {
         palette(finding: "ledger")
         XCTAssertTrue(app.buttons["palette-session-7f6e5d4c-1794002400"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["palette-session-0a1b2c3d-1794000000"].exists)
-        app.buttons["palette-session-7f6e5d4c-1794002400"].tap()
+        app.buttons["palette-session-7f6e5d4c-1794002400"].press()
         XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-title"].label, "ledger-semantics")
@@ -267,13 +267,13 @@ final class KeyMapUITests: XCTestCase {
         // screen holds the keys there, the stream. The detail is drawn again, last, by Back from its pane; C is then
         // its session's chat, over it, and J, once Back has shown the detail again, opens the stream's first row.
         let back = app.navigationBars.buttons["BackButton"].firstMatch
-        app.buttons["session-pane"].tap()
+        app.buttons["session-pane"].press()
         XCTAssertTrue(app.staticTexts["pane-text"].waitForExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         app.typeKey("c", modifierFlags: [])
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
-        back.tap()
+        back.press()
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         app.typeKey("j", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
@@ -292,7 +292,7 @@ final class KeyMapUITests: XCTestCase {
         XCTAssertTrue(app.buttons["palette-conductor-nix-steward"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["palette-session-5e6f7a8b-1794003600"].exists)
         XCTAssertFalse(app.buttons["palette-conductor-director"].exists)
-        app.buttons["palette-conductor-nix-steward"].tap()
+        app.buttons["palette-conductor-nix-steward"].press()
         XCTAssertTrue(app.textFields["palette-field"].waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
     }
@@ -302,11 +302,11 @@ final class KeyMapUITests: XCTestCase {
     func testTheKeyMapShowsTheTable() {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         palette(finding: "Key map")
-        app.buttons["palette-action-Key map"].tap()
+        app.buttons["palette-action-Key map"].press()
         XCTAssertTrue(app.staticTexts["Key map"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["Next or previous item, without marking anything read"].exists)
         XCTAssertTrue(app.staticTexts["Return, after an answer key on a risky or protected item"].exists)
-        app.navigationBars["Key map"].buttons["Done"].tap()
+        app.navigationBars["Key map"].buttons["Done"].press()
         XCTAssertTrue(app.staticTexts["Key map"].waitForNonExistence(timeout: 60))
     }
 
@@ -317,10 +317,10 @@ final class KeyMapUITests: XCTestCase {
     func testSendInAChatWhoseComposerKeepsItsLetters() {
         let chat = app.row("chat:48d63b54-1793914207")
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
-        chat.tap()
+        chat.press()
         let composer = app.textFields["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 60))
-        composer.tap()
+        composer.press()
         composer.typeText("yes j1")
         XCTAssertEqual((composer.value as? String)?.lowercased(), "yes j1")
         XCTAssertTrue(composer.exists, "J left the chat")
@@ -334,7 +334,7 @@ final class KeyMapUITests: XCTestCase {
         }
         XCTAssertTrue(field.exists)
         field.typeText("Send")
-        app.buttons["palette-action-Send"].tap()
+        app.buttons["palette-action-Send"].press()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["Message to ingest-worker-3"].exists)
         // The message sent is the composer's letters, J and 1 among them, as typed.
@@ -353,7 +353,7 @@ final class KeyMapUITests: XCTestCase {
     /// ⌥⌘I shows the inspector beside the item, and hides it again.
     func testOptionCommandIShowsAndHidesTheInspector() {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         let status = app.staticTexts["inspector-status"]
         app.command("i", [.command, .option], until: status)

@@ -20,29 +20,29 @@ final class ItemPassUITests: XCTestCase {
 
     /// Opens the top item, then skips with ∨ to the last item John can act on, `10 of 11`: clio's two are passed over.
     private func skipToTheLastItem() {
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         for position in ["2 of 11", "3 of 11", "4 of 11", "5 of 11", "6 of 11", "8 of 11", "9 of 11", "10 of 11"] {
-            app.buttons["next-button"].tap()
+            app.buttons["next-button"].press()
             XCTAssertTrue(app.staticTexts[position].waitForExistence(timeout: 60), position)
         }
     }
 
     func testSkippingThroughThePassEndsOnTheLineThatAccountsForTheRest() {
         skipToTheLastItem()
-        app.buttons["next-button"].tap()
+        app.buttons["next-button"].press()
         XCTAssertTrue(app.staticTexts["End of stream · 2 on clio · 9 skipped"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["next-button"].isEnabled)
-        app.buttons["Review"].tap()
+        app.buttons["Review"].press()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
     }
 
     func testUndoGoesBackToTheAnsweredItem() {
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
-        app.buttons["option-1"].tap()
+        app.buttons["option-1"].press()
         XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 60))
-        app.buttons["Undo"].tap()
+        app.buttons["Undo"].press()
         XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["1 of 11"].exists)
     }
@@ -51,10 +51,10 @@ final class ItemPassUITests: XCTestCase {
     /// go back to; marked read, it ends the pass, and its Undo brings it back into the stream.
     func testAnItemBackInTheStreamAfterThePassEndedIsShownAgain() {
         skipToTheLastItem()
-        app.buttons["item-menu"].tap()
-        app.buttons["Mark read"].tap()
+        app.buttons["item-menu"].press()
+        app.buttons["Mark read"].press()
         XCTAssertTrue(app.staticTexts["End of stream · 2 on clio · 8 skipped"].waitForExistence(timeout: 60))
-        app.buttons["Undo"].tap()
+        app.buttons["Undo"].press()
         XCTAssertTrue(app.staticTexts["10 of 11"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.staticTexts["End of stream · 2 on clio · 8 skipped"].exists)
         XCTAssertTrue(app.buttons["next-button"].isEnabled)

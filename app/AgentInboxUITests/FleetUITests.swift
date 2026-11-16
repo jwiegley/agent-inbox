@@ -49,10 +49,11 @@ final class FleetUITests: XCTestCase {
     private func reachAndTap(_ e: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         reach(e)
         var drags = 0
-        while e.exists, e.frame.maxY > app.frame.maxY, drags < 8 { dragUpAQuarter(); drags += 1 }
-        let whole = e.exists && e.frame.maxY <= app.frame.maxY
+        let foot = app.surface.frame.maxY
+        while e.exists, e.frame.maxY > foot, drags < 8 { dragUpAQuarter(); drags += 1 }
+        let whole = e.exists && e.frame.maxY <= foot
         XCTAssertTrue(whole, "the row is not whole in sight", file: file, line: line)
-        e.tap()
+        e.press()
     }
     private func launchOnTheStream(_ fixture: String) {
         app.launchArguments = ["-AIFixture", fixture, "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
@@ -193,7 +194,7 @@ final class FleetUITests: XCTestCase {
         let said = NSPredicate(format: "label ENDSWITH %@", #"said 14:11 "Asked nix-4 on +nix-config; waiting for the answer.""#)
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: said, evaluatedWith: row)], timeout: 60), .completed)
         XCTAssertFalse(row.label.contains("doing:"))
-        row.tap()
+        row.press()
         XCTAssertTrue(app.staticTexts["session-doing"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-doing"].label, "watcher armed")
         XCTAssertTrue(app.staticTexts["Last response 14:11"].waitForExistence(timeout: 60))
@@ -221,7 +222,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.buttons["session-chat"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["session-doing"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-doing"].label, "workflow ledger-check 3/5 · 6m12s")
-        app.buttons["session-chat"].tap()
+        app.buttons["session-chat"].press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["ledger-semantics"].exists)
     }
@@ -235,7 +236,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Positron item"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-title"].label, "positron-eval-harness")
         XCTAssertFalse(app.navigationBars["positron-eval-harness"].exists)
-        app.buttons["session-chat"].tap()
+        app.buttons["session-chat"].press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["Positron item"].exists && !app.navigationBars["positron-eval-harness"].exists)
     }
@@ -252,7 +253,7 @@ final class FleetUITests: XCTestCase {
         for text in ["Purpose", "nix-config changes, pins and host rollouts", "Subscribers listed", "ares-1", "nix-1"] {
             XCTAssertTrue(app.staticTexts[text].exists, text)
         }
-        app.buttons["Steward nix-steward"].tap()
+        app.buttons["Steward nix-steward"].press()
         XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
     }
 
@@ -302,7 +303,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(element("fleet-section-conductors").exists && app.buttons["Digest"].exists)
         XCTAssertFalse(element("fleet-section-topics").exists || element("fleet-section-needsYou").exists)
         XCTAssertFalse(app.staticTexts["Item not found."].exists)
-        app.buttons["conductor-director"].tap()
+        app.buttons["conductor-director"].press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
     }
 
@@ -313,7 +314,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(element(Self.ares).waitForExistence(timeout: 60))
         app.swipeTheList(up: false)
         let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 60)); field.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 60)); field.press()
         // By title: `ledger-semantics`, on andoria-08.
         field.typeText("ledger")
         XCTAssertEqual(field.value as? String, "ledger")
@@ -354,7 +355,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.navigationBars["nix-steward"].exists && app.buttons["steward-chat"].exists)
         app.backOnTheStack()
-        let director = element("conductor-director"); XCTAssertTrue(director.waitForExistence(timeout: 60)); director.tap()
+        let director = element("conductor-director"); XCTAssertTrue(director.waitForExistence(timeout: 60)); director.press()
         XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-title"].label, "conductor-director")
         XCTAssertEqual(app.staticTexts["session-word"].label, "Idle")
@@ -389,9 +390,9 @@ final class FleetUITests: XCTestCase {
     func testAStaleSessionsDetailDrawsItsNoticeWhoseNextMarksItReadAndLeavesItsChatToTheFoot() {
         launchOnTheStream("fleet-words")
         let notice = app.row("page:e0000005e0000005e0000005e0000005")
-        XCTAssertTrue(notice.waitForExistence(timeout: 60)); notice.tap()
+        XCTAssertTrue(notice.waitForExistence(timeout: 60)); notice.press()
         XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 60))
-        app.buttons["item-header"].tap()
+        app.buttons["item-header"].press()
         XCTAssertTrue(app.staticTexts["session-word"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["session-word"].label, "Stale")
         XCTAssertEqual(app.staticTexts["session-title"].label, "w-stale")
@@ -406,7 +407,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.textsOfTheDetail("Shall I restart the reindex from shard 4?").isEmpty)
         XCTAssertTrue(app.buttons["session-chat"].isEnabled)
         let next = app.buttons["Next"]
-        XCTAssertTrue(next.exists); next.tap()
+        XCTAssertTrue(next.exists); next.press()
         let marked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Marked read")).firstMatch
         XCTAssertTrue(marked.waitForExistence(timeout: 60))
         XCTAssertEqual(marked.label, "Marked read · w-stale")
@@ -437,9 +438,9 @@ final class FleetUITests: XCTestCase {
     /// fleet's.
     func testTheDetailOfASessionTheFleetDoesNotListSaysSo() {
         launchOnTheStream("fleet-words")
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.buttons["item-header"].waitForExistence(timeout: 60))
-        app.buttons["item-header"].tap()
+        app.buttons["item-header"].press()
         let line = app.staticTexts["session-line"]
         XCTAssertTrue(line.waitForExistence(timeout: 60))
         XCTAssertEqual(line.label, "Session not listed.")
@@ -463,14 +464,14 @@ final class FleetUITests: XCTestCase {
         let cut = app.staticTexts["DIGEST.md cut at 32 KB"], none = app.staticTexts["No DIGEST.md"]
         XCTAssertTrue(read.waitForExistence(timeout: 60))
         XCTAssertFalse(failed.exists || cut.exists || none.exists)
-        read.tap()
+        read.press()
         XCTAssertTrue(failed.waitForExistence(timeout: 60))
         XCTAssertEqual(failed.label, "hera is restarting.")
         XCTAssertTrue(read.isEnabled && !app.staticTexts["steward-line"].exists)
-        read.tap()
+        read.press()
         XCTAssertTrue(cut.waitForExistence(timeout: 60))
         XCTAssertTrue(text("Nothing is open on +quiet.").exists && !failed.exists)
-        read.tap()
+        read.press()
         XCTAssertTrue(none.waitForExistence(timeout: 60))
         XCTAssertFalse(cut.exists || failed.exists)
     }
@@ -481,7 +482,7 @@ final class FleetUITests: XCTestCase {
         launch("fleet-words")
         reachAndTap(element("conductor-quiet-steward"))
         XCTAssertTrue(app.buttons["steward-chat"].waitForExistence(timeout: 60))
-        app.buttons["steward-chat"].tap()
+        app.buttons["steward-chat"].press()
         XCTAssertTrue(app.staticTexts["Chat with this session in the pane for now."].waitForExistence(timeout: 60))
         XCTAssertFalse(app.textFields["composer"].exists)
     }
@@ -501,7 +502,7 @@ final class FleetUITests: XCTestCase {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         let inReach = NSPredicate(format: "isHittable == true")
         for (part, shown) in [("hosts", "fleet-section-host-hera"), ("topics", "fleet-section-topics"), ("needsYou", "fleet-header")] {
-            app.staticTexts.matching(identifier: "sidebar-\(part)").firstMatch.tap()
+            app.staticTexts.matching(identifier: "sidebar-\(part)").firstMatch.press()
             XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: inReach, evaluatedWith: element(shown))], timeout: 60), .completed, part)
             // The list did scroll: with a part further down in reach, its top is not.
             if part != "needsYou" { XCTAssertFalse(element("fleet-header").isHittable, part) }
@@ -514,7 +515,7 @@ final class FleetUITests: XCTestCase {
         app.launchArguments = ["-AIFixture", "fleet-words", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
         app.launchInFront()
         XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 60))
-        app.buttons["freshness"].tap()
+        app.buttons["freshness"].press()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 60))
         for line in ["Topics unreadable: agent-mail channels failed", "Mail pause unknown: agent-mail doctor failed",
                      "Last responses unreadable: agent-deck session output failed"] {

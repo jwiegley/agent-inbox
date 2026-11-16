@@ -13,12 +13,12 @@ final class SideUITests: XCTestCase {
         }
     }
     func testPaneReadsOnly() {
-        app.row("qna:2b3b5c56de32").tap(); app.buttons["pane-button"].tap()
+        app.row("qna:2b3b5c56de32").press(); app.buttons["pane-button"].press()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'make test'")).firstMatch.waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Copy"].exists && app.textFields.count == 0 && app.textViews.count == 0)
     }
     func testHealthAndRouterReview() {
-        app.buttons["freshness"].tap()
+        app.buttons["freshness"].press()
         // The health view is the whole snapshot, about five screens on an iPhone, and a list has no cell below its fold: the
         // reconciliation, then "This device" past it, are reached by swiping the view up, and the router copy's Review back
         // down (the swipe-to-reach rule of Tasks 34 and 35). The iPad shows it in its detail column, beside the stream.
@@ -29,7 +29,7 @@ final class SideUITests: XCTestCase {
         for _ in 0..<3 where !app.staticTexts["software"].exists { app.swipeTheDetail(up: true) }
         XCTAssertTrue(app.staticTexts["software"].exists)
         for _ in 0..<6 where !app.buttons["Review router"].exists { app.swipeTheDetail(up: false) }
-        app.buttons["Review router"].tap()
+        app.buttons["Review router"].press()
         XCTAssertTrue(app.staticTexts["fix(discord): route contextual prose questions into source discussions"].waitForExistence(timeout: 60) && app.buttons["Approve"].exists)
     }
     /// F19 and F22 (as amended): a health block with the nulls C10.1 allows, which `health-nulls` serves, shows a dash for
@@ -39,7 +39,7 @@ final class SideUITests: XCTestCase {
         app.launchArguments = ["-AIFixture", "health-nulls", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
         app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        app.buttons["freshness"].tap()
+        app.buttons["freshness"].press()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 60))
         let dash = app.staticTexts.matching(NSPredicate(format: "label == %@", "\u{2014}"))
         XCTAssertTrue(dash.firstMatch.waitForExistence(timeout: 60))
@@ -55,14 +55,14 @@ final class SideUITests: XCTestCase {
         app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         XCTAssertEqual(app.buttons["freshness"].label, "Live · synced 0 s ago · 1 alarm · clio unreachable 1h")
-        app.buttons["freshness"].tap()
+        app.buttons["freshness"].press()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 60))
         let alarm = app.descendants(matching: .any).matching(identifier: "alarm-stranger:6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b")
             .firstMatch
         // First in the view: on screen as it opens, with no swipe, above the gateway's section.
         XCTAssertTrue(alarm.waitForExistence(timeout: 60) && alarm.isHittable)
         XCTAssertTrue(app.staticTexts["Alarms"].exists)
-        alarm.buttons["Acknowledge"].tap()
+        alarm.buttons["Acknowledge"].press()
         XCTAssertTrue(alarm.waitForNonExistence(timeout: 60))
         app.backOnTheStack()
         XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 60))
@@ -79,17 +79,17 @@ final class SideUITests: XCTestCase {
     }
     func testConductorsAndSettings() {
         app.openFleet()
-        app.buttons["conductor-director"].tap()
+        app.buttons["conductor-director"].press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         if app.showsColumns {
             // The iPad shows the conductors in the stream's place, and the sidebar's Inbox brings the stream back.
-            app.staticTexts.matching(identifier: "sidebar-inbox").firstMatch.tap()
+            app.staticTexts.matching(identifier: "sidebar-inbox").firstMatch.press()
         } else {
             app.backOnTheStack(); app.backOnTheStack()
         }
-        app.buttons["more-menu"].tap(); app.buttons["Settings"].tap()
+        app.buttons["more-menu"].press(); app.buttons["Settings"].press()
         XCTAssertTrue(app.staticTexts["Hold 3 s"].waitForExistence(timeout: 60))
-        app.steppers.buttons["Increment"].tap(); XCTAssertTrue(app.staticTexts["Hold 4 s"].exists)
+        app.steppers.buttons["Increment"].press(); XCTAssertTrue(app.staticTexts["Hold 4 s"].exists)
     }
 
     // MARK: Beyond the brief
@@ -102,9 +102,9 @@ final class SideUITests: XCTestCase {
     /// The needs-the-pane bar's Pane opens the pane of the item's session, as the navigation bar's does (ruling on Task 33's
     /// pane buttons, Task 35b). The bar's button is the one that is not the navigation bar's.
     func testTheNeedsThePaneBarOpensThePane() {
-        app.row("qna:9f3c0d1e2a4b").tap()
+        app.row("qna:9f3c0d1e2a4b").press()
         XCTAssertTrue(app.staticTexts["Answer in the pane"].waitForExistence(timeout: 60))
-        app.buttons.matching(NSPredicate(format: "label == 'Pane' AND identifier != 'pane-button'")).firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label == 'Pane' AND identifier != 'pane-button'")).firstMatch.press()
         XCTAssertTrue(paneText.waitForExistence(timeout: 60))
         XCTAssertEqual(paneText.label, "$ make test\nok  42 tests")
     }
@@ -114,9 +114,9 @@ final class SideUITests: XCTestCase {
     func testAChatsPaneOpensThePane() {
         let page = app.row("page:fedcba9876543210fedcba9876543210")
         for _ in 0..<3 where !page.exists { app.swipeTheList(up: true) }
-        page.tap()
+        page.press()
         XCTAssertTrue(app.staticTexts["Answer in the pane"].waitForExistence(timeout: 60))
-        app.buttons["Pane"].tap()
+        app.buttons["Pane"].press()
         XCTAssertTrue(paneText.waitForExistence(timeout: 60))
     }
 
@@ -124,7 +124,7 @@ final class SideUITests: XCTestCase {
     func testARowsOpenPaneOpensThePane() {
         app.row("qna:2b3b5c56de32").openMenu()
         XCTAssertTrue(app.buttons["Open pane"].waitForExistence(timeout: 60))
-        app.buttons["Open pane"].tap()
+        app.buttons["Open pane"].press()
         XCTAssertTrue(paneText.waitForExistence(timeout: 60) && app.buttons["Copy"].exists)
     }
 
@@ -134,14 +134,14 @@ final class SideUITests: XCTestCase {
     /// `aLookAtThePaneBeforeAnAnswerLeavesOneRecord` holds the calls the pager makes. On an iPad the pane opens over the item
     /// in the detail column, and the stream stays beside them.
     func testThePaneOverAnItemGoesBackToItForItsAnswer() {
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
-        app.buttons["pane-button"].tap()
+        app.buttons["pane-button"].press()
         XCTAssertTrue(paneText.waitForExistence(timeout: 60))
-        app.navigationBars["Pane"].buttons["BackButton"].tap()
+        app.navigationBars["Pane"].buttons["BackButton"].press()
         XCTAssertTrue(app.staticTexts["Write the migration for file (2) only, or both?"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["1 of 11"].exists)
-        app.buttons["option-1"].tap()
+        app.buttons["option-1"].press()
         XCTAssertTrue(app.staticTexts["Answered 1 · ares-pipeline"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["Retry the shard on gpu-7?"].waitForExistence(timeout: 60))
         app.backOnTheStack()
@@ -154,7 +154,7 @@ final class SideUITests: XCTestCase {
     /// follow each other by a second at least though fixture mode's clock stands still).
     func testThePaneReadsAgainWhenTheAppComesBack() throws {
         try XCTSkipIf(onTheMac, "the Mac has no Home button")
-        app.row("qna:2b3b5c56de32").tap(); app.buttons["pane-button"].tap()
+        app.row("qna:2b3b5c56de32").press(); app.buttons["pane-button"].press()
         XCTAssertTrue(paneText.waitForExistence(timeout: 60))
         let asOf = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'as of '")).firstMatch
         XCTAssertTrue(asOf.waitForExistence(timeout: 60))
@@ -173,17 +173,17 @@ final class SideUITests: XCTestCase {
         app.openFleet()
         XCTAssertTrue(app.staticTexts["nix-steward"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.buttons.matching(identifier: "Digest").count, 1)
-        app.buttons["Digest"].tap()
+        app.buttons["Digest"].press()
         XCTAssertTrue(app.staticTexts["Digest · nix-steward"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
     }
 
     /// The builds' review (§14.3): its commit as hera listed it, and its one diff, as sent. The fixture's diff is altered, so
     /// no Approve is offered, and C11.1's `review_altered` line says that hera's terminal approves it (F5).
     func testTheBuildsReviewShowsItsCommitAndItsDiff() {
-        app.buttons["freshness"].tap()
+        app.buttons["freshness"].press()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 60))
         for _ in 0..<6 where !app.buttons["Review builds"].exists { app.swipeTheDetail(up: true) }
-        app.buttons["Review builds"].tap()
+        app.buttons["Review builds"].press()
         XCTAssertTrue(app.staticTexts["app: note how to regenerate the project after editing project.yml"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'diff --git a/app/README.md b/app/README.md'")).firstMatch.exists)
         XCTAssertTrue(app.staticTexts["e4a6c8b"].exists)
@@ -194,10 +194,10 @@ final class SideUITests: XCTestCase {
 
     /// Opens the router copy's review from the health view.
     private func openTheRouterReview() {
-        app.buttons["freshness"].tap()
+        app.buttons["freshness"].press()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 60))
         for _ in 0..<6 where !app.buttons["Review router"].exists { app.swipeTheDetail(up: true) }
-        app.buttons["Review router"].tap()
+        app.buttons["Review router"].press()
         XCTAssertTrue(app.buttons["Approve"].waitForExistence(timeout: 60))
     }
 
@@ -206,10 +206,10 @@ final class SideUITests: XCTestCase {
     /// is still listed and Approve still offered, as they would not be once hera took an approval (M19).
     func testApproveAsksAboutTheCommitFirst() {
         openTheRouterReview()
-        app.buttons["Approve"].tap()
+        app.buttons["Approve"].press()
         XCTAssertTrue(app.staticTexts["Approve 9e8d7c6?"].waitForExistence(timeout: 60))
         // A sheet or a popover, as iOS 26 draws it, which has no Cancel: a tap outside closes it (as in HistoryUITests).
-        if app.buttons["Cancel"].exists { app.buttons["Cancel"].tap() } else { app.otherElements["PopoverDismissRegion"].tap() }
+        if app.buttons["Cancel"].exists { app.buttons["Cancel"].press() } else { app.otherElements["PopoverDismissRegion"].press() }
         XCTAssertTrue(app.staticTexts["Approve 9e8d7c6?"].waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Approve"].exists)
         XCTAssertTrue(app.staticTexts["fix(discord): route contextual prose questions into source discussions"].exists)
@@ -220,10 +220,10 @@ final class SideUITests: XCTestCase {
     /// row and Approve go (F5, M19, M45).
     func testApprovingTheHeadLeavesNothingToReview() {
         openTheRouterReview()
-        app.buttons["Approve"].tap()
+        app.buttons["Approve"].press()
         XCTAssertTrue(app.staticTexts["Approve 9e8d7c6?"].waitForExistence(timeout: 60))
         // iOS 26 may draw the dialog's button more than once, as a sheet's and its popover's: the first is tapped.
-        app.buttons.matching(identifier: "confirm-approve").firstMatch.tap()
+        app.buttons.matching(identifier: "confirm-approve").firstMatch.press()
         XCTAssertTrue(app.staticTexts["fix(discord): route contextual prose questions into source discussions"].waitForNonExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Approve"].exists)
         XCTAssertFalse(app.staticTexts["2f9b1d6"].exists)

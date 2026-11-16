@@ -16,7 +16,7 @@ final class AccessibilityUITests: XCTestCase {
         try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX5) is not yet tried on the Mac (README, the Mac's runbook)")
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launchInFront()
-        app.row("qna:2b3b5c56de32").tap()
+        app.row("qna:2b3b5c56de32").press()
         XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 60))
         // The item's screen: the window on an iPhone, the detail column on an iPad.
         XCTAssertTrue(app.itemScreenBar.exists)
@@ -40,7 +40,7 @@ final class AccessibilityUITests: XCTestCase {
         let positron = app.row("qna:7d0e4b1c9a2f")
         XCTAssertTrue(positron.waitForExistence(timeout: 60))
         for _ in 0..<3 where !positron.isHittable { app.swipeTheList(up: true) }
-        positron.tap()
+        positron.press()
         XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 60))
         let first = app.buttons["option-1"].frame, second = app.buttons["option-2"].frame
         XCTAssertTrue(app.itemScreenBar.exists)
@@ -56,7 +56,7 @@ final class AccessibilityUITests: XCTestCase {
         let row = app.row("qna:2b3b5c56de32")
         XCTAssertTrue(row.waitForExistence(timeout: 60))
         XCTAssertEqual(row.value as? String, "unopened")
-        row.tap()
+        row.press()
         XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 60))
         app.backOnTheStack()
         let opened = expectation(for: NSPredicate(format: "value == ''"), evaluatedWith: row)
@@ -72,7 +72,7 @@ final class AccessibilityUITests: XCTestCase {
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "the stream")
         for id in ["qna:2b3b5c56de32", "stq:ingest-steward:ingest-2"] {
-            app.row(id).tap()
+            app.row(id).press()
             XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
             assertButtonsAreAtLeast44PointsSquare(on: id)
             app.backOnTheStack()
@@ -80,12 +80,12 @@ final class AccessibilityUITests: XCTestCase {
         }
         let notice = app.row("page:0123456789abcdef0123456789abcdef"), chat = app.row("chat:48d63b54-1793914207")
         for _ in 0..<3 where !(notice.exists && chat.exists) { app.swipeTheList(up: true) }
-        notice.tap()
+        notice.press()
         XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "the notice")
         app.backOnTheStack()
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
-        chat.tap()
+        chat.press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "the chat")
     }
@@ -103,7 +103,7 @@ final class AccessibilityUITests: XCTestCase {
         let session = element("fleet-session-0a1b2c3d-1794000000")
         XCTAssertTrue(session.waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "the Fleet")
-        session.tap()
+        session.press()
         XCTAssertTrue(app.staticTexts["session-word"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "a session's detail")
@@ -111,14 +111,14 @@ final class AccessibilityUITests: XCTestCase {
         let steward = element("conductor-nix-steward")
         for _ in 0..<4 where !steward.exists { app.swipeTheList(up: true) }
         bringClearOfTheFoot(steward)
-        steward.tap()
+        steward.press()
         XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "a steward's detail")
         app.backOnTheStack()
         let topic = element("fleet-topic-nix-config")
         for _ in 0..<4 where !topic.exists { app.swipeTheList(up: true) }
         bringClearOfTheFoot(topic)
-        topic.tap()
+        topic.press()
         XCTAssertTrue(app.buttons["Steward nix-steward"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "a topic")
     }
@@ -141,12 +141,12 @@ final class AccessibilityUITests: XCTestCase {
         let chat = app.row("chat:48d63b54-1793914207")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         for _ in 0..<3 where !chat.exists { app.swipeTheList(up: true) }
-        chat.tap()
+        chat.press()
         let composer = app.textFields["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 60))
         let field = composer.frame
         XCTAssertLessThan(field.height, 44)
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: field.midX, dy: field.minY - 7)).tap()
+        composer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -7)).press()
         XCTAssertTrue(app.waitForTheKeyboard(timeout: 60))
     }
 
@@ -237,7 +237,7 @@ final class AccessibilityUITests: XCTestCase {
         app.launchInFront()
         let poll = app.row("qna:2b3b5c56de32")
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
-        poll.tap()
+        poll.press()
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         let buttons = try XCTUnwrap(namedButtons(), "No snapshot of the stream and the item")
         XCTAssertFalse(buttons.isEmpty)
@@ -254,23 +254,23 @@ final class AccessibilityUITests: XCTestCase {
         app.launchInFront()
         let freshness = app.buttons["freshness"]
         var measured = [reading("Theme.secondary, the freshness line on the bar", freshness, timeout: 60, file: file, line: line)]
-        app.row("stq:ingest-steward:ingest-2").tap()
+        app.row("stq:ingest-steward:ingest-2").press()
         let deadline = shown(app.staticTexts.matching(
             NSPredicate(format: "identifier == 'default-line' AND label != 'No deadline. The session waits.'")))
         measured.append(reading("Theme.deadline, the steward's deadline on the panel's glass", deadline, file: file, line: line))
         app.backOnTheStack()
-        app.buttons["more-menu"].tap(); app.buttons["Settings"].tap()
+        app.buttons["more-menu"].press(); app.buttons["Settings"].press()
         XCTAssertTrue(app.staticTexts["Hold 3 s"].waitForExistence(timeout: 60), file: file, line: line)
-        for _ in 0..<3 { app.steppers.buttons["Decrement"].tap() }
+        for _ in 0..<3 { app.steppers.buttons["Decrement"].press() }
         XCTAssertTrue(app.staticTexts["Hold 0 s"].waitForExistence(timeout: 60), file: file, line: line)
         app.backOnTheStack()
         let poll = app.row("qna:2b3b5c56de32")
         XCTAssertTrue(poll.waitForExistence(timeout: 60), file: file, line: line)
-        poll.tap()
+        poll.press()
         let noDeadline = shown(app.staticTexts.matching(
             NSPredicate(format: "identifier == 'default-line' AND label == 'No deadline. The session waits.'")))
         measured.append(reading("Theme.secondary, a poll's default line on the panel's glass", noDeadline, file: file, line: line))
-        app.buttons["option-1"].tap()
+        app.buttons["option-1"].press()
         let recorded = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '✓ Recorded'")).firstMatch
         measured.append(reading("Theme.confirmed, ✓ Recorded on the strip's glass", recorded, file: file, line: line))
         return measured
@@ -289,7 +289,7 @@ final class AccessibilityUITests: XCTestCase {
     private func accentContrasts(file: StaticString = #filePath, line: UInt = #line) -> [(name: String, contrast: Contrast)] {
         app.launchInFront()
         var measured = [reading("Select, on the bar above the list", app.buttons["select"], timeout: 60, file: file, line: line)]
-        app.row("stq:ingest-steward:ingest-2").tap()
+        app.row("stq:ingest-steward:ingest-2").press()
         measured.append(reading("option A, filled", app.buttons["option-A"], file: file, line: line))
         measured.append(reading("option B, bordered", app.buttons["option-B"], file: file, line: line))
         measured.append(reading("Reply, on the panel's glass", app.buttons["Reply (letter, condition)"], file: file, line: line))
@@ -298,12 +298,12 @@ final class AccessibilityUITests: XCTestCase {
         let chat = app.row("chat:48d63b54-1793914207")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60), file: file, line: line)
         for _ in 0..<3 where !chat.exists { app.swipeTheList(up: true) }
-        chat.tap()
+        chat.press()
         measured.append(reading("Done for now, bordered", app.buttons["done-for-now"], file: file, line: line))
         app.backOnTheStack()
         app.openFleet()
         measured.append(reading("Digest, bordered in a list", app.buttons["Digest"], file: file, line: line))
-        app.buttons["Digest"].tap()
+        app.buttons["Digest"].press()
         measured.append(reading("Undo, on the strip's glass", app.buttons["Undo"], file: file, line: line))
         return measured
     }

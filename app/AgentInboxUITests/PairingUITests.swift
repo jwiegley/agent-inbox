@@ -31,9 +31,9 @@ final class PairingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists)
         XCTAssertTrue(app.buttons["Replace"].exists)
         if onTheMac, app.buttons["Cancel"].exists {
-            app.buttons["Cancel"].tap()
+            app.buttons["Cancel"].press()
         } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).tap()
+            app.surface.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).press()
         }
         XCTAssertTrue(app.staticTexts["Replace this device's pairing?"].waitForNonExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].exists)

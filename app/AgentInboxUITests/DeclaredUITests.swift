@@ -24,16 +24,16 @@ final class DeclaredUITests: XCTestCase {
     /// line, and its options with the recommended one marked; it offers no Reply, and its answer is held with its Undo.
     func testADeclaredPollIsAnsweredOnItsScreen() {
         XCTAssertEqual(app.row(poll).label, "Poll, blocking, protected, ares-pipeline, on hera, 11 minutes ago. Push the ingest fix to origin/main now?. ⏲ 16:08")
-        app.row(poll).tap()
+        app.row(poll).press()
         detailShows(question)
         XCTAssertTrue(app.staticTexts["Waiting at a prompt for 11 min · Claude · my-sessions"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["default-line"].label, "Default by 16:08: Hold · in 1 h 48 min")
         XCTAssertEqual(app.buttons["option-A"].label, "Answer A: Push now, recommended")
         XCTAssertEqual(app.buttons["option-B"].label, "Answer B: Hold")
         XCTAssertFalse(app.buttons["Reply"].exists)
-        app.buttons["option-B"].tap()
+        app.buttons["option-B"].press()
         XCTAssertTrue(app.staticTexts["Answered B · ares-pipeline"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
-        app.buttons["Undo"].tap()
+        app.buttons["Undo"].press()
         detailShows(question)   // back on the poll, its options offered again
         XCTAssertTrue(app.buttons["option-A"].waitForExistence(timeout: 60))
     }
@@ -41,12 +41,12 @@ final class DeclaredUITests: XCTestCase {
     /// While its session's chat is on screen an open declared poll is an answer bar above the composer, the same item as
     /// its row, and is answered there (C8.12, §7.1).
     func testADeclaredPollIsPinnedInItsSessionsChatAndAnsweredThere() {
-        app.row(poll).tap()
+        app.row(poll).press()
         detailShows(question)
-        app.buttons["Chat"].tap()
+        app.buttons["Chat"].press()
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["option-A"].waitForExistence(timeout: 60))   // the same item, above the composer
-        app.buttons["option-A"].tap()
+        app.buttons["option-A"].press()
         XCTAssertTrue(app.staticTexts["Answered A · ares-pipeline"].waitForExistence(timeout: 60) && app.buttons["Undo"].exists)
     }
 
@@ -55,7 +55,7 @@ final class DeclaredUITests: XCTestCase {
     func testADecoratedCardShowsWhatItsDeclarationAdds() {
         XCTAssertTrue(app.row(menu).waitForExistence(timeout: 60))
         XCTAssertEqual(app.row(menu).label, "Poll, blocking, risky, nix-rebuild, on hera, 6 minutes ago. Switch hera to the new generation now?. ⏲ 15:05. time-sensitive")
-        app.row(menu).tap()
+        app.row(menu).press()
         detailShows("Switch hera to the new generation now?")
         XCTAssertTrue(app.staticTexts["Waiting at a menu for 6 min · Claude · my-sessions"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["default-line"].label, "Default by 15:05: Wait for tonight · in 44 min")
