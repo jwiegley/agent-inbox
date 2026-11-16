@@ -20,6 +20,9 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors.discussion import SHOWN, name_of
 from agent_inbox.readers.catalog import Session
 from agent_inbox.readers.discussions import Row, read_discussions
+from agent_inbox.readers.routerstore import table_columns
+from agent_inbox.readers.scanstate import dedupe_key, parse_pass, parse_view
+from agent_inbox.routercopy import schema_drift
 from agent_inbox.shape import chats as shaper
 from agent_inbox.shape.chats import shape_discussion_chat
 from agent_inbox.store import get_item, newest_message
@@ -398,3 +401,48 @@ def test_a_main_channel_discussion_moved_while_its_chat_is_open(tmp_path):
     read(ctx, engine, store, NOW + 26)
     assert chats.message(ctx, AGAIN)["delivery"]["state"] == "replied"
     assert stored_keys(ctx)[-1] == f"reply:app:{d}:{AGAIN}" and chats.direct_sends(ctx) == 0
+
+
+# Question 3: the scanner's pass under the setting (C8.10).
+
+def test_a_pass_under_the_setting_pages_what_it_paged_before_though_discord_took_none_of_it():
+    # 6f71f03's `deliver_attention` posts nothing for an unbound question or a routine diagnostic, and records each
+    # in the pass instead (`attention_only`, `deferred_questions`, `deferred_notifications`): its sections are as
+    # they were, and the gateway's pages come from them, never from a receipt.
+    session = "0a1b2c3d-1794000000"
+    raw = {"timestamp": "2026-11-16T10:20:40", "completed_at": "2026-11-16T10:20:50", "attention_only": True,
+           "questions": [{"where": "local/ares-pipeline", "question": "Shall I rebase onto main?"}],
+           "stalled_sessions": [{"where": "local/ares-pipeline"}], "steward_alerts": [], "held_keys": [],
+           "recovery_holds": {}, "actions": [], "errors": [{"where": "local/ares-pipeline/restart", "error": "exit 1"}],
+           "session_ids": {"local/ares-pipeline": session}, "notifications": [], "notification_errors": [],
+           "deferred_questions": [{"where": "local/ares-pipeline", "ask": None,
+                                   "reason": "no actionable card or thread is bound; candidate retained for "
+                                             "reconciliation"}],
+           "deferred_notifications": [{"where": "local/ares-pipeline", "kind": kind,
+                                       "reason": "attention-only channel: diagnostic retained locally"}
+                                      for kind in ("question", "stall", "error")]}
+    pages = parse_pass(raw, TZ).pages
+    assert [(page.kind, page.where, page.detail) for page in pages] == [
+        ("question", "local/ares-pipeline", "Shall I rebase onto main?"),
+        ("stall", "local/ares-pipeline", "No meaningful pane progress for the policy threshold."),
+        ("error", "local/ares-pipeline/restart", "exit 1")]
+    assert pages[0].key == dedupe_key(session, {"where": "local/ares-pipeline", "kind": "question",
+                                                "detail": "Shall I rebase onto main?"})
+    view = parse_view({"last_full_monitor_pass": raw, "attention_delivery": {}}, 1, TZ)
+    assert view.receipts == {} and view.pass_result.pages == pages
+
+
+# Question 4: the store's schema (C8.1, C8.7).
+
+def test_the_table_that_the_move_adds_is_no_drift_and_stops_no_read(tmp_path):
+    older = tmp_path / "older.sqlite3"                             # as a copy from before 6f71f03 makes its store
+    with closing(sqlite3.connect(older)) as db, db:
+        db.executescript(LINE_STORE)
+    live = main_channel_store(tmp_path)
+    expected, found = table_columns(older), table_columns(live)
+    assert "reply_locations" in found and "reply_locations" not in expected
+    assert schema_drift(expected, found) == []
+    # the other way, a copy that makes the table holds the `discussion` path until the live store has it (C8.4)
+    assert schema_drift(found, expected) == ["reply_locations", "turn_shown"]
+    discussions, turns = read_discussions(live)
+    assert [d.id for d in discussions] == [DISCUSSION] and [t.event for t in turns] == [REPLIED]
