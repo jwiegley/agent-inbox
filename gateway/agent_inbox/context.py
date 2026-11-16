@@ -11,7 +11,7 @@ from agent_inbox.bus import Bus
 from agent_inbox.clock import Clock
 from agent_inbox.config import Config
 from agent_inbox.executors.locks import SessionLocks
-from agent_inbox.limits import AddressLimiter, Switches
+from agent_inbox.limits import AddressLimiter, DeviceRequests, Switches
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.discussions import Turn
 from agent_inbox.readers.routerstore import RouterRow
@@ -87,6 +87,9 @@ class Context:
     # The web client's bundle, which the static routes serve (C0.7, CC-78): None in `addresses` mode, which serves
     # none; in `loopback` mode `api.app.build_app` gives a context without one the bundle under `web_root`.
     bundle: Bundle | None = None
+    # The signed requests of each device, which `loopback` mode counts once a request is verified (C3.1, CC-77); in
+    # `addresses` mode nothing is taken of it.
+    device_requests: DeviceRequests = field(default_factory=DeviceRequests)
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event

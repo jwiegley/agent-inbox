@@ -1,8 +1,9 @@
 """Rate limits and switches (design §12.7 checks 0 and 3, §13.9, §13.10): the requests per source address, which
-every request passes before authentication; the pace of each device's item, history, pane, on-screen and detail reads,
-and its one capture of a pane in flight; and the switches every write passes: the typed operations per device, the
-global breaker, the kill switch, the write paths paused for router drift (C10.1's `writes.paused`) and the sessions
-whose answers are paused after the router refused them.
+every request passes before authentication; in the web mode the signed requests of each device, which every verified
+request passes whatever address it came by (C3.1, CC-77); the pace of each device's item, history, pane, on-screen and
+detail reads, and its one capture of a pane in flight; and the switches every write passes: the typed operations per
+device, the global breaker, the kill switch, the write paths paused for router drift (C10.1's `writes.paused`) and the
+sessions whose answers are paused after the router refused them.
 
 The breaker and the paused paths are kept in the store's `meta` table, so they hold across a restart, and each trip
 and reset of the breaker is recorded in the audit with the change (§12.9). The kill switch is a file that only the
@@ -25,6 +26,7 @@ from agent_inbox.store import meta_get, meta_set, txn
 from agent_inbox.vocab import GatewayError
 
 BUCKETS_MOST = 1024  # the addresses' buckets kept before those that are full again are dropped (`AddressLimiter`)
+DEVICE_PER_MINUTE, DEVICE_BURST = 600, 120  # C3.1: a device's signed requests in `loopback` mode (`DeviceRequests`)
 TYPED_PER_MINUTE, TYPED_BURST = 15, 5  # §13.9: a device's typed operations
 RISKY_PER_MINUTE, RISKY_BURST = 2, 2  # §13.9: a device's risky answers
 # §13.9, C3.2: a device's item reads, its pane reads, its on-screen reads and its detail reads, each (`ReadPacer`)
@@ -101,6 +103,24 @@ class AddressLimiter:
         if address not in self._buckets and len(self._buckets) >= BUCKETS_MOST:
             self._buckets = {known: bucket for known, bucket in self._buckets.items() if not bucket.full(now)}
         return _bucket(self._buckets, address, self.per_minute, self.burst).take(now)
+
+
+class DeviceRequests:
+    """The signed requests of each device in `loopback` mode (C3.1, CC-77; the web app's design, 5.6 row 7):
+    DEVICE_PER_MINUTE a minute with bursts of DEVICE_BURST, in a bucket for each device. Behind the proxies an address
+    is what a header says, and a process on hera writes the header as it likes (C0.7); a device's key no header
+    changes, so this is the limit that no header evades. `api.app` counts a request here once it is verified and its
+    nonce taken, so that nothing but the device's own keys spends its requests. The buckets are kept in memory, one
+    for each device that has signed since the start, and start again at a restart; the paced reads stand beside them,
+    each on a budget of its own (`ReadPacer`)."""
+
+    def __init__(self) -> None:
+        self._buckets: dict[str, TokenBucket] = {}
+
+    def take(self, device_id: str, now: float) -> None:
+        """Count one request of the device at `now`, or refuse it as `rate_limited`, its `n` and `retry_after_s` the
+        whole seconds until one would be taken, and spend nothing."""
+        _take_all([_bucket(self._buckets, device_id, DEVICE_PER_MINUTE, DEVICE_BURST)], now)
 
 
 class ReadPacer:

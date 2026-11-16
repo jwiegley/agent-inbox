@@ -18,12 +18,16 @@ Every request passes three middlewares, outermost first, and the first refusal e
   of the intake does (C7.3);
 - authentication, in C4.3's order (checks 1 and 2): the signature headers' grammar, `created`, the key and the state
   of its device, the key's type for the call (CC-26), the body's digest, the signature, and last the nonce, so that
-  only a verified request takes a place in the nonce cache. A call of `/v1/ha/*` that the caps let through carries
-  no signature and passes unsigned: Home Assistant holds no key of the app's, and its calls are authenticated by
-  their handler, by the secret's hash and the source address (`api.ha`, H1 and H2). A GET that one of the static
-  routes took passes unsigned too (`_static_call`; C0.7, CC-78): the thirteen that serve the web client's bundle in
-  `loopback` mode (`api.static`), each by its route's canonical path, so that a browser can load the page that holds
-  its key before it can sign anything. The caps count such a request by its client's address as they do any other.
+  only a verified request takes a place in the nonce cache; and in `loopback` mode, once the nonce is fresh, the
+  limit for each device (`limits.DeviceRequests`; C3.1, CC-77), 600 signed requests a minute with bursts of 120
+  whatever address each came by, one beyond `rate_limited`: a request refused before its nonce spends none of them,
+  and a pairing's `pair:` key, which is no device's, is not counted. A call of `/v1/ha/*` that the caps let through
+  carries no signature and passes unsigned: Home Assistant holds no key of the app's, and its calls are
+  authenticated by their handler, by the secret's hash and the source address (`api.ha`, H1 and H2). A GET that one
+  of the static routes took passes unsigned too (`_static_call`; C0.7, CC-78): the thirteen that serve the web
+  client's bundle in `loopback` mode (`api.static`), each by its route's canonical path, so that a browser can load
+  the page that holds its key before it can sign anything. The caps count such a request by its client's address as
+  they do any other.
 
 A handler then finds the key id that signed (`KEYID`), its device as C6.5 shows it (`DEVICE`, None for a pairing's
 `pair:` key) and the three signature headers whole (`SIG_HEADERS`), and parses the body with `json_body`. Requests
@@ -474,6 +478,8 @@ def _authenticate(ctx: Context):
         _verify(ctx, request, sig, key, now)
         if not nonce_fresh(ctx.db, sig.keyid, sig.nonce, now):
             raise GatewayError("nonce_replayed")
+        if ctx.cfg.listen == "loopback" and key.device_id is not None:  # a `pair:` key is no device's (C3.1, CC-77)
+            ctx.device_requests.take(key.device_id, now)
         if key.state == "pending":  # GET /v1/sync from a pending device, now verified (C6.3)
             raise GatewayError("device_pending", awaiting=key.awaiting)
         request[KEYID] = sig.keyid
