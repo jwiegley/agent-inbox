@@ -277,10 +277,14 @@ struct StreamView: View {
     #endif
 
     /// Lets go of what cannot be in a pick: the list selects whatever a gesture reaches, a poll's row among it, but only
-    /// notices can be marked read together (`NoticeActions.canBatch`). Outside Select the row shown keeps its selection.
+    /// notices can be marked read together (`NoticeActions.canBatch`). Outside Select the row shown keeps its selection,
+    /// and takes it again where the list let go of every row: on the Mac the list at times lets go of a row after the
+    /// click that opened it, once `selectRowShown` has selected it, and the item in the detail then had no row selected
+    /// beside it (seen on hera under macOS 27.2).
     private func prunePick() {
         let notices = Set(app.stream.rows.filter { $0.kind == .notice }.map(\.id))
-        let kept = selection.intersection(editMode.isEditing ? notices : notices.union(rowShown))
+        var kept = selection.intersection(editMode.isEditing ? notices : notices.union(rowShown))
+        if !editMode.isEditing, kept.isEmpty { kept = rowShown }
         if kept != selection { selection = kept }
     }
 
