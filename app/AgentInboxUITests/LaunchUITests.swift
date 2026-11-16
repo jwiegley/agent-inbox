@@ -5,7 +5,7 @@ final class LaunchUITests: XCTestCase {
     func testLaunchShowsTheStreamsTitle() {
         let app = XCUIApplication()
         app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.staticTexts["Inbox 11 · 2 on clio"].waitForExistence(timeout: 60))
     }
 
@@ -14,7 +14,7 @@ final class LaunchUITests: XCTestCase {
     func testAStoreThatCannotOpenSaysSo() {
         let app = XCUIApplication()
         app.launchArguments = ["-AIFixture", "unopenable", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.staticTexts["Store could not open: tries again at the app's next launch"].waitForExistence(timeout: 60))
         XCTAssertEqual(app.state, .runningForeground)
     }

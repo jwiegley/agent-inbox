@@ -14,7 +14,7 @@ final class DeclaredUITests: XCTestCase {
     let question = "Push the ingest fix to origin/main now?"
     override func setUp() {
         app = MainActor.assumeIsolated {
-            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "declared-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "declared-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
             XCTAssertTrue(app.row("ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14").waitForExistence(timeout: 60))
             return app
         }
@@ -70,7 +70,7 @@ final class DeclaredUITests: XCTestCase {
         let held = app.row("page:95b451e65285445e2e6fbec520065016"), chat = app.row("chat:d5e6f7a8-1794050000")
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         XCTAssertEqual(chat.label, "Chat, blocking, ares-eval, on hera, 3 minutes ago. What should the eval's pass mark be, and why?. ⏲ 15:20")
-        for _ in 0..<3 where !held.exists { app.swipeUp() }   // the fifth row, in the rest run: the List may not have made it yet
+        for _ in 0..<3 where !held.exists { app.swipeTheList(up: true) }   // the fifth row, in the rest run: the List may not have made it yet
         XCTAssertTrue(held.waitForExistence(timeout: 60))
         XCTAssertEqual(held.label, "Notice, nix-rebuild, on hera, 1 minute ago. Continue withheld: the composer or a live menu holds input; answer or recover it in the session.")
     }

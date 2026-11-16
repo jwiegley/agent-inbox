@@ -15,7 +15,7 @@ final class AccessibilityUITests: XCTestCase {
     func testLargestTextStacksThePanel() throws {
         try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX5) is not yet tried on the Mac (README, the Mac's runbook)")
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
+        app.launchInFront()
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 60))
         // The item's screen: the window on an iPhone, the detail column on an iPad.
@@ -23,7 +23,7 @@ final class AccessibilityUITests: XCTestCase {
         XCTAssertGreaterThan(app.buttons["option-1"].frame.width, app.itemScreenBar.frame.width * 0.8)
     }
     func testRowsSpeakKindRiskAndAsk() {
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:4a5b6c7d8e9f").waitForExistence(timeout: 60))
         XCTAssertTrue(app.row("qna:4a5b6c7d8e9f").label.hasPrefix("Yes or no, blocking, risky, ingest-worker-2, on andoria-08"))
     }
@@ -36,10 +36,10 @@ final class AccessibilityUITests: XCTestCase {
     func testFromAX3TwoOptionsStackAtFullWidth() throws {
         try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX3) is not yet tried on the Mac (README, the Mac's runbook)")
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
-        app.launch()
+        app.launchInFront()
         let positron = app.row("qna:7d0e4b1c9a2f")
         XCTAssertTrue(positron.waitForExistence(timeout: 60))
-        for _ in 0..<3 where !positron.isHittable { app.swipeUp() }
+        for _ in 0..<3 where !positron.isHittable { app.swipeTheList(up: true) }
         positron.tap()
         XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 60))
         let first = app.buttons["option-1"].frame, second = app.buttons["option-2"].frame
@@ -52,7 +52,7 @@ final class AccessibilityUITests: XCTestCase {
 
     /// VoiceOver reads `unopened` after a row's label until John opens its item, and nothing more once he has (§5.2, §15).
     func testARowReadsUnopenedUntilItsItemIsOpened() {
-        app.launch()
+        app.launchInFront()
         let row = app.row("qna:2b3b5c56de32")
         XCTAssertTrue(row.waitForExistence(timeout: 60))
         XCTAssertEqual(row.value as? String, "unopened")
@@ -68,7 +68,7 @@ final class AccessibilityUITests: XCTestCase {
     /// name of its own and which the label's row beside it opens as well; the composer's field has a test of its own.
     func testTheAppsButtonsAreAtLeast44PointsSquare() throws {
         try XCTSkipIf(onTheMac, "the Mac draws the iPad's controls at 77 %: §15's 44 pt rule is read in the iPad's points")
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "the stream")
         for id in ["qna:2b3b5c56de32", "stq:ingest-steward:ingest-2"] {
@@ -79,7 +79,7 @@ final class AccessibilityUITests: XCTestCase {
             XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 60))
         }
         let notice = app.row("page:0123456789abcdef0123456789abcdef"), chat = app.row("chat:48d63b54-1793914207")
-        for _ in 0..<3 where !(notice.exists && chat.exists) { app.swipeUp() }
+        for _ in 0..<3 where !(notice.exists && chat.exists) { app.swipeTheList(up: true) }
         notice.tap()
         XCTAssertTrue(app.staticTexts["notice-text"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "the notice")
@@ -96,7 +96,7 @@ final class AccessibilityUITests: XCTestCase {
     func testTheFleetsButtonsAreAtLeast44PointsSquare() throws {
         try XCTSkipIf(onTheMac, "the Mac draws the iPad's controls at 77 %: §15's 44 pt rule is read in the iPad's points")
         app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         app.openFleet()
         func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
@@ -109,14 +109,14 @@ final class AccessibilityUITests: XCTestCase {
         assertButtonsAreAtLeast44PointsSquare(on: "a session's detail")
         app.backOnTheStack()
         let steward = element("conductor-nix-steward")
-        for _ in 0..<4 where !steward.exists { app.swipeUp() }
+        for _ in 0..<4 where !steward.exists { app.swipeTheList(up: true) }
         bringClearOfTheFoot(steward)
         steward.tap()
         XCTAssertTrue(app.staticTexts["Status"].waitForExistence(timeout: 60))
         assertButtonsAreAtLeast44PointsSquare(on: "a steward's detail")
         app.backOnTheStack()
         let topic = element("fleet-topic-nix-config")
-        for _ in 0..<4 where !topic.exists { app.swipeUp() }
+        for _ in 0..<4 where !topic.exists { app.swipeTheList(up: true) }
         bringClearOfTheFoot(topic)
         topic.tap()
         XCTAssertTrue(app.buttons["Steward nix-steward"].waitForExistence(timeout: 60))
@@ -137,10 +137,10 @@ final class AccessibilityUITests: XCTestCase {
     /// The composer's capsule is 44 pt tall about a field one line of text tall: a tap on the capsule above the field puts
     /// John in the field (§15), on the Mac as on an iPhone or an iPad.
     func testATapOnTheComposersCapsuleFocusesItsField() throws {
-        app.launch()
+        app.launchInFront()
         let chat = app.row("chat:48d63b54-1793914207")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        for _ in 0..<3 where !chat.exists { app.swipeUp() }
+        for _ in 0..<3 where !chat.exists { app.swipeTheList(up: true) }
         chat.tap()
         let composer = app.textFields["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 60))
@@ -160,7 +160,7 @@ final class AccessibilityUITests: XCTestCase {
         try keepTheAppearance()
         XCUIDevice.shared.appearance = .light
         var measured = accentContrasts()
-        app.launch()
+        app.launchInFront()
         let poll = app.row("qna:2b3b5c56de32")
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
         // A row's swipe is touch's: on the Mac a right-click opens its actions (§11).
@@ -180,17 +180,17 @@ final class AccessibilityUITests: XCTestCase {
         for appearance in [XCUIDevice.Appearance.light, .dark] {
             XCUIDevice.shared.appearance = appearance
             app.launchArguments = stream
-            app.launch()
+            app.launchInFront()
             let poll = app.row("qna:2b3b5c56de32")
             XCTAssertTrue(poll.waitForExistence(timeout: 60))
             poll.swipeRight()
             var measured = [reading("another option's swipe", app.buttons["Answer 2: Both files — one migration"])]
-            app.launch()
+            app.launchInFront()
             XCTAssertTrue(poll.waitForExistence(timeout: 60))
             poll.swipeLeft()
             measured.append(reading("Mark read's swipe", app.buttons["Mark read"]))
             app.launchArguments = ["-AIFixture", "history-actions", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-            app.launch()
+            app.launchInFront()
             app.openHistory()
             XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 60))
             app.staticTexts["Answered A · D-3"].swipeLeft()
@@ -234,7 +234,7 @@ final class AccessibilityUITests: XCTestCase {
     /// is asserted, since the Mac draws the iPad's controls at 77 %, and the rule is read in the iPad's points.
     func testTheMacsButtonSizesAreRecorded() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
-        app.launch()
+        app.launchInFront()
         let poll = app.row("qna:2b3b5c56de32")
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
         poll.tap()
@@ -251,7 +251,7 @@ final class AccessibilityUITests: XCTestCase {
     /// a poll's `No deadline. The session waits.` on the pinned panel's glass; and `✓ Recorded` on the strip's glass, after an
     /// answer given with a hold of 0 s, which the fixture's gateway applies at once (C3.1).
     private func themeContrasts(file: StaticString = #filePath, line: UInt = #line) -> [(name: String, contrast: Contrast)] {
-        app.launch()
+        app.launchInFront()
         let freshness = app.buttons["freshness"]
         var measured = [reading("Theme.secondary, the freshness line on the bar", freshness, timeout: 60, file: file, line: line)]
         app.row("stq:ingest-steward:ingest-2").tap()
@@ -287,7 +287,7 @@ final class AccessibilityUITests: XCTestCase {
     /// (filled), the other (bordered) and Reply and Chat on the pinned panel's glass; a chat's Done for now (bordered); and on
     /// the conductors, a steward's Digest (bordered, in a list) and the Undo its strip shows on its glass.
     private func accentContrasts(file: StaticString = #filePath, line: UInt = #line) -> [(name: String, contrast: Contrast)] {
-        app.launch()
+        app.launchInFront()
         var measured = [reading("Select, on the bar above the list", app.buttons["select"], timeout: 60, file: file, line: line)]
         app.row("stq:ingest-steward:ingest-2").tap()
         measured.append(reading("option A, filled", app.buttons["option-A"], file: file, line: line))
@@ -297,7 +297,7 @@ final class AccessibilityUITests: XCTestCase {
         app.backOnTheStack()
         let chat = app.row("chat:48d63b54-1793914207")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60), file: file, line: line)
-        for _ in 0..<3 where !chat.exists { app.swipeUp() }
+        for _ in 0..<3 where !chat.exists { app.swipeTheList(up: true) }
         chat.tap()
         measured.append(reading("Done for now, bordered", app.buttons["done-for-now"], file: file, line: line))
         app.backOnTheStack()

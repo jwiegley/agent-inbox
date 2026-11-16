@@ -11,7 +11,7 @@ final class KeyMapUITests: XCTestCase {
     override func setUpWithError() throws {
         app = try MainActor.assumeIsolated {
             try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
-            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
             return app
         }
     }
@@ -128,7 +128,7 @@ final class KeyMapUITests: XCTestCase {
         try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX3) is not yet tried on the Mac (README, the Mac's runbook)")
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
-        app.launch()
+        app.launchInFront()
         // The text's last line is the Options block's last description, `Stop and report back`, which the panel's button shows
         // as well.
         let poll = app.row("qna:2b3b5c56de32"), header = app.buttons["item-header"], end = app.staticTexts["options-detail-3"]
@@ -162,7 +162,7 @@ final class KeyMapUITests: XCTestCase {
         try XCTSkipIf(onTheMac, "Dynamic Type's launch argument (AX5) is not yet tried on the Mac (README, the Mac's runbook)")
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
+        app.launchInFront()
         let poll = app.row("qna:2b3b5c56de32"), header = app.buttons["item-header"]
         XCTAssertTrue(poll.waitForExistence(timeout: 60))
         poll.tap()
@@ -232,7 +232,7 @@ final class KeyMapUITests: XCTestCase {
         detailShows("Write the migration for file (2) only, or both?")
         waitUntil(app.row("qna:2b3b5c56de32"), selected: true)
         app.terminate()
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         app.typeKey("j", modifierFlags: [])
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
@@ -254,7 +254,7 @@ final class KeyMapUITests: XCTestCase {
     func testThePaletteFindsASessionOfTheFleet() {
         app.terminate()
         app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         palette(finding: "ledger")
         XCTAssertTrue(app.buttons["palette-session-7f6e5d4c-1794002400"].waitForExistence(timeout: 60))
@@ -286,7 +286,7 @@ final class KeyMapUITests: XCTestCase {
     func testThePaletteFindsAConductorOfTheFleetAndOpensItsChat() {
         app.terminate()
         app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         palette(finding: "nix-st")
         XCTAssertTrue(app.buttons["palette-conductor-nix-steward"].waitForExistence(timeout: 60))

@@ -36,7 +36,7 @@ final class LinkUITests: XCTestCase {
     /// The app on `stream-basic`, its stream shown.
     private func launched() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+        app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         return app
     }

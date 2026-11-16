@@ -12,7 +12,7 @@ final class ItemPassUITests: XCTestCase {
         app = MainActor.assumeIsolated {
             let app = XCUIApplication()
             app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-            app.launch()
+            app.launchInFront()
             XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
             return app
         }

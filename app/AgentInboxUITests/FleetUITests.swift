@@ -16,7 +16,7 @@ final class FleetUITests: XCTestCase {
     /// the whole Fleet, so that a row tapped before they came is tapped where it no longer stands.
     private func launch(_ fixture: String = "fleet-basic", extra: [String] = []) {
         app.launchArguments = ["-AIFixture", fixture, "-AIFixtureNow", "2026-11-07T22:20:05.000Z"] + extra
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         app.openFleet()
         guard fixture.hasPrefix("fleet-") else { return }
@@ -27,9 +27,14 @@ final class FleetUITests: XCTestCase {
     }
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     /// Scrolls the Fleet up until `e` is in the list: a `List` draws its rows as they come on screen.
-    private func reach(_ e: XCUIElement) { for _ in 0..<6 where !e.exists { app.swipeUp() } }
-    /// Scrolls the Fleet up a quarter of the screen.
+    private func reach(_ e: XCUIElement) { for _ in 0..<6 where !e.exists { app.swipeTheList(up: true) } }
+    /// Scrolls the Fleet up a quarter of the screen: by a drag on an iPhone or an iPad, and on the Mac, whose application
+    /// element has no frame for a drag to begin in, by the pointer's wheel, a quarter of the window's height.
     private func dragUpAQuarter() {
+        if onTheMac {
+            let window = app.windows.firstMatch
+            return window.scroll(byDeltaX: 0, deltaY: -window.frame.height / 4)
+        }
         let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
     }
@@ -51,7 +56,7 @@ final class FleetUITests: XCTestCase {
     }
     private func launchOnTheStream(_ fixture: String) {
         app.launchArguments = ["-AIFixture", fixture, "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
     }
     private func text(_ label: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label == %@", label)).firstMatch }
@@ -100,7 +105,7 @@ final class FleetUITests: XCTestCase {
     /// layout is every launch's.
     func testALongTitledRowsHeadTakesThreeLinesOnAnIPhone() throws {
         app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIFixtureRowParts", "YES"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         try XCTSkipIf(app.showsColumns, "an iPad's row is wide enough for the head on one line")
         app.openFleet()
@@ -306,7 +311,7 @@ final class FleetUITests: XCTestCase {
     func testSearchFiltersTheFleetByTitleHostAndWord() {
         launch()
         XCTAssertTrue(element(Self.ares).waitForExistence(timeout: 60))
-        app.swipeDown()
+        app.swipeTheList(up: false)
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 60)); field.tap()
         // By title: `ledger-semantics`, on andoria-08.
@@ -492,7 +497,7 @@ final class FleetUITests: XCTestCase {
         try XCTSkipIf(onTheMac, "Dynamic Type's launch argument is not yet tried on the Mac (README, the Mac's runbook)")
         app.launchArguments = ["-AIFixture", "fleet-words", "-AIFixtureNow", "2026-11-07T22:20:05.000Z",
                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         let inReach = NSPredicate(format: "isHittable == true")
         for (part, shown) in [("hosts", "fleet-section-host-hera"), ("topics", "fleet-section-topics"), ("needsYou", "fleet-header")] {
@@ -507,7 +512,7 @@ final class FleetUITests: XCTestCase {
     /// lines found are the health view's, not the Fleet's header's.
     func testTheHealthViewNamesAFleetSourcesFailure() {
         app.launchArguments = ["-AIFixture", "fleet-words", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.buttons["freshness"].waitForExistence(timeout: 60))
         app.buttons["freshness"].tap()
         XCTAssertTrue(app.navigationBars["Health"].waitForExistence(timeout: 60))

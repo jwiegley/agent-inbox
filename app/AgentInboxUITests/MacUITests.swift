@@ -35,7 +35,41 @@ extension XCUIElement {
     }
 }
 
+/// How far, in the Mac's points, one `swipeTheList(up:)` or `swipeTheDetail(up:)` turns the pointer's wheel on the Mac.
+let macSwipe: CGFloat = 300
+
+extension XCUIElement {
+    /// Moves the list the element is, is in or shows, as a swipe up it (`up`) or down it does on an iPhone or an iPad, where
+    /// it is that swipe. The Mac has no touch, and its application element no frame for a swipe to begin in (`Unable to
+    /// find hit point for Application`): there the pointer's wheel is turned `macSwipe` points over the element or, for
+    /// the application, over its first window, with a negative `deltaY` for a swipe up. A swipe that is a gesture of its
+    /// own, a row's actions or a pull to refresh, is not this one's to make.
+    @MainActor
+    func swipeTheList(up: Bool) {
+        guard onTheMac else { return up ? swipeUp() : swipeDown() }
+        let list = (self as? XCUIApplication)?.windows.firstMatch ?? self
+        list.scroll(byDeltaX: 0, deltaY: up ? -macSwipe : macSwipe)
+    }
+}
+
 extension XCUIApplication {
+    /// Launches the app as `launch()` does, and nothing more on an iPhone or an iPad. On the Mac a launch may leave the
+    /// app behind another app or a prompt of macOS's, where its window is not the key one: a window that is not key may
+    /// take the first click as its own activation, and a key typed goes to whatever is in front. So there the app is
+    /// brought to the front, and the test goes on once its first window is there and in reach of the pointer; a window
+    /// that does not come within a minute fails the test at the launch, at `line`.
+    @MainActor
+    func launchInFront(file: StaticString = #filePath, line: UInt = #line) {
+        launch()
+        guard onTheMac else { return }
+        activate()
+        let window = windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 60), "The app showed no window on the Mac", file: file, line: line)
+        let inReach = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: window)
+        let result = XCTWaiter.wait(for: [inReach], timeout: 60)
+        XCTAssertEqual(result, .completed, "The app's window is not in reach of the pointer on the Mac", file: file, line: line)
+    }
+
     /// Whether a text field takes typing within `timeout`: on an iPhone or an iPad its keyboard shows; the Mac shows none, and
     /// a text or search field holds the keyboard's focus instead.
     @MainActor
@@ -63,7 +97,7 @@ final class MacUITests: XCTestCase {
     func launch(_ fixture: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-AIFixture", fixture, "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-        app.launch()
+        app.launchInFront()
         return app
     }
 

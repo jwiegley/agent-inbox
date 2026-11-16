@@ -8,12 +8,12 @@ final class HistoryUITests: XCTestCase {
     nonisolated(unsafe) var app: XCUIApplication!
     override func setUp() {
         app = MainActor.assumeIsolated {
-            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
             XCTAssertTrue(app.row("page:0123456789abcdef0123456789abcdef").waitForExistence(timeout: 60))
             // The notices are the rest run's, which an iPhone's stream shows at its fold: the first one's row is mostly under
             // the screen's edge, where a tap does nothing, and the rest's unreachable group has no cell yet. Once the stream
             // shows, it is swiped up until the group is drawn. The iPad shows it at launch.
-            for _ in 0..<3 where !app.buttons["unreachable-rest-clio"].exists { app.swipeUp() }
+            for _ in 0..<3 where !app.buttons["unreachable-rest-clio"].exists { app.swipeTheList(up: true) }
             XCTAssertTrue(app.buttons["unreachable-rest-clio"].waitForExistence(timeout: 60))
             return app
         }
@@ -34,7 +34,7 @@ final class HistoryUITests: XCTestCase {
         app.buttons["Select"].tap()
         app.buttons["unreachable-rest-clio"].tap()
         // The group's notice is drawn below the fold of an iPhone's stream once the group opens.
-        app.swipeUp()
+        app.swipeTheList(up: true)
         app.row("page:0123456789abcdef0123456789abcdef").tap(); app.row("page:00112233445566778899aabbccddeeff").tap()
         app.buttons["Mark read"].tap()
         XCTAssertTrue(app.staticTexts["Marked read: 2 notices"].waitForExistence(timeout: 60))
@@ -99,7 +99,7 @@ final class HistoryUITests: XCTestCase {
         app.launchArguments = [
             "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIPicked", ids.joined(separator: ","),
         ]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row(Self.directorNotice).waitForExistence(timeout: 60))
     }
 
@@ -120,7 +120,7 @@ final class HistoryUITests: XCTestCase {
         }
         XCTAssertTrue(app.buttons["Select"].exists)
         XCTAssertFalse(app.buttons["Mark read"].exists)
-        app.swipeDown()
+        app.swipeTheList(up: false)
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         if app.showsColumns {
@@ -158,7 +158,7 @@ final class HistoryUITests: XCTestCase {
     /// The group of an unreachable host opens with a tap outside Select, and its rows open with one.
     func testAnUnreachableGroupAndItsRowsOpenOutsideSelect() {
         app.buttons["unreachable-rest-clio"].tap()
-        app.swipeUp()
+        app.swipeTheList(up: true)
         XCTAssertTrue(app.row(Self.clioNotice).waitForExistence(timeout: 60))
         app.row(Self.clioNotice).tap()
         XCTAssertTrue(app.buttons["Next"].waitForExistence(timeout: 60))
@@ -213,7 +213,7 @@ final class HistoryUITests: XCTestCase {
     func testATapWhileAPickStandsOpensTheRowAndTheStreamComesBackWithNoPick() {
         launchWithPicked([Self.directorNotice])
         XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 60))
-        app.swipeDown()
+        app.swipeTheList(up: false)
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
         app.backOnTheStack()
@@ -229,7 +229,7 @@ final class HistoryUITests: XCTestCase {
     private func openHistoryOfEachKind() {
         app.terminate()
         app.launchArguments = ["-AIFixture", "history-actions", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-        app.launch()
+        app.launchInFront()
         app.openHistory()
         XCTAssertTrue(app.staticTexts["Today"].waitForExistence(timeout: 60))
     }
@@ -347,7 +347,7 @@ final class HistoryUITests: XCTestCase {
         app.launchArguments = [
             "-AIFixture", "history-actions", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIHistoryPageSize", "1",
         ]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.buttons["search"].waitForExistence(timeout: 60))
         app.buttons["search"].tap()
         XCTAssertTrue(app.waitForTheKeyboard(timeout: 60))
@@ -371,7 +371,7 @@ final class HistoryUITests: XCTestCase {
         flip.tap()
         XCTAssertTrue(app.staticTexts["Marked read"].waitForNonExistence(timeout: 60))
         // In the iPad's content column the history opens with its search field folded into the bar, which a pull brings out.
-        for _ in 0..<2 where !app.searchFields.firstMatch.exists { app.swipeDown() }
+        for _ in 0..<2 where !app.searchFields.firstMatch.exists { app.swipeTheList(up: false) }
         app.searchFields.firstMatch.tap()
         XCTAssertTrue(app.waitForTheKeyboard(timeout: 60))
         // Only the notice John marked read has this word.

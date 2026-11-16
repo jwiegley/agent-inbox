@@ -12,7 +12,7 @@ final class IPadUITests: XCTestCase {
     override func setUpWithError() throws {
         app = try MainActor.assumeIsolated {
             try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
-            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
             return app
         }
     }
@@ -71,7 +71,7 @@ final class IPadUITests: XCTestCase {
         app.launchArguments = [
             "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIPicked", notice,
         ]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 60))
         app.row("qna:2b3b5c56de32").tap()
         XCTAssertTrue(app.staticTexts["1 of 11"].waitForExistence(timeout: 60))
@@ -186,7 +186,7 @@ final class IPadUITests: XCTestCase {
         app.launchArguments = [
             "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AINarrowWindow", "YES",
         ]
-        app.launch()
+        app.launchInFront()
     }
 
     /// In a narrow window, Back from an item is the phone's Back to the list (review 1 of Task 38): the stream draws the strip

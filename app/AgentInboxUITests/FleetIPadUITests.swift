@@ -10,7 +10,7 @@ final class FleetIPadUITests: XCTestCase {
     override func setUpWithError() throws {
         app = try MainActor.assumeIsolated {
             try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
-            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
             XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
             return app
         }
@@ -240,7 +240,7 @@ final class FleetIPadUITests: XCTestCase {
         element("fleet-new-window").tap()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: two, evaluatedWith: headers)], timeout: 60), .completed)
         app.terminate()
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60), "the stream's window did not come back")
         sidebar("needsYou").tap()
         XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: one, evaluatedWith: headers)], timeout: 60), .completed)
@@ -258,7 +258,7 @@ final class FleetIPadUITests: XCTestCase {
         element(Self.andoria).tap()
         XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
         let field = app.searchFields.firstMatch
-        if !field.exists { element("fleet-header").swipeDown() }
+        if !field.exists { element("fleet-header").swipeTheList(up: false) }
         XCTAssertTrue(field.waitForExistence(timeout: 60)); field.tap(); field.typeText("clio")
         XCTAssertTrue(element(Self.andoria).waitForNonExistence(timeout: 60))
         XCTAssertTrue(element("fleet-session-1a2b3c4d-1794000600").exists)

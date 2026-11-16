@@ -7,12 +7,12 @@ final class ChatUITests: XCTestCase {
     nonisolated(unsafe) var app: XCUIApplication!
     override func setUp() {
         app = MainActor.assumeIsolated {
-            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
             // The chat's row and the page's are the rest run's second and third, below the fold of an iPhone's stream, where a
             // list has no cell for them: once the stream shows, it is swiped up until both are drawn.
             XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
             let rows = [app.row("chat:48d63b54-1793914207"), app.row("page:fedcba9876543210fedcba9876543210")]
-            for _ in 0..<3 where !rows.allSatisfy(\.exists) { app.swipeUp() }
+            for _ in 0..<3 where !rows.allSatisfy(\.exists) { app.swipeTheList(up: true) }
             XCTAssertTrue(app.row("chat:48d63b54-1793914207").waitForExistence(timeout: 60))
             return app
         }
@@ -33,7 +33,7 @@ final class ChatUITests: XCTestCase {
     /// line and its bar, so that the messages keep their room: its default line goes, and its answers stay in reach.
     func testAPinnedQuestionCollapsesWhileJohnWrites() {
         let question = app.row("stq:ingest-steward:ingest-2")
-        for _ in 0..<3 where !question.isHittable { app.swipeDown() }
+        for _ in 0..<3 where !question.isHittable { app.swipeTheList(up: false) }
         question.tap()
         // The steward question's Chat opens its steward's chat, which pins the question.
         app.buttons["Chat"].firstMatch.tap()
@@ -49,10 +49,10 @@ final class ChatUITests: XCTestCase {
     func testACollapsedPanelKeepsARiskyDialogsCommand() {
         app.terminate()
         app.launchArguments = ["-AIFixture", "chat-risky", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]
-        app.launch()
+        app.launchInFront()
         let chat = app.row("chat:c3d4e5f6-1794010000")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        for _ in 0..<3 where !chat.exists || !chat.isHittable { app.swipeUp() }
+        for _ in 0..<3 where !chat.exists || !chat.isHittable { app.swipeTheList(up: true) }
         chat.tap()
         let composer = app.textFields["composer"]
         let command = app.staticTexts
@@ -75,7 +75,7 @@ final class ChatUITests: XCTestCase {
     /// where the screen has the height for it.
     func testAnAnsweredPinnedQuestionLeavesOneWholeNextWhileJohnWrites() {
         let question = app.row("stq:ingest-steward:ingest-2")
-        for _ in 0..<3 where !question.isHittable { app.swipeDown() }
+        for _ in 0..<3 where !question.isHittable { app.swipeTheList(up: false) }
         question.tap()
         app.buttons["Chat"].firstMatch.tap()
         let composer = app.textFields["composer"], defaultLine = app.staticTexts["default-line"]
@@ -113,15 +113,15 @@ final class ChatUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-AIFixture", "chat-risky", "-AIFixtureNow", "2026-11-07T22:20:05.000Z",
                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
-        app.launch()
+        app.launchInFront()
         let chat = app.row("chat:c3d4e5f6-1794010000")
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
-        for _ in 0..<6 where !chat.exists || !chat.isHittable { app.swipeUp() }
+        for _ in 0..<6 where !chat.exists || !chat.isHittable { app.swipeTheList(up: true) }
         chat.tap()
         let answered = panel("pinned-qna:4a5b6c7d8e9f"), yes = answered.buttons["option-1"]
         XCTAssertTrue(app.textFields["composer"].waitForExistence(timeout: 60) && yes.waitForExistence(timeout: 60))
         // The option may lie in the part of its panel that scrolls: it is brought up before it is tapped.
-        for _ in 0..<4 where !yes.isHittable { answered.swipeUp() }
+        for _ in 0..<4 where !yes.isHittable { answered.swipeTheList(up: true) }
         yes.tap()
         let next = answered.buttons["Next"]
         XCTAssertTrue(next.waitForExistence(timeout: 60))
@@ -189,7 +189,7 @@ final class ChatUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-AIFixture", "handover-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIFixtureTicks", "YES"]
             + (size.map { ["-UIPreferredContentSizeCategoryName", $0] } ?? [])
-        app.launch()
+        app.launchInFront()
         let chat = app.row("chat:e6f7a8b9-1794060000"), composer = app.textFields["composer"]
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         chat.tap()
@@ -197,8 +197,13 @@ final class ChatUITests: XCTestCase {
         return composer
     }
     /// Scrolls the list back a little, as John does to read: a drag down it, over the pinned bottom, which begins at
-    /// `bottom`'s top, slow and held at its end, so that the list does not coast on.
+    /// `bottom`'s top, slow and held at its end, so that the list does not coast on. On the Mac, whose application
+    /// element has no frame to place the drag by, the pointer's wheel scrolls the list back as far, at the drag's middle.
     private func scrollBack(over bottom: XCUIElement) {
+        if onTheMac {
+            let over = bottom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -95))
+            return over.scroll(byDeltaX: 0, deltaY: 90)
+        }
         let origin = app.coordinate(withNormalizedOffset: .zero), top = bottom.frame.minY, x = bottom.frame.midX
         origin.withOffset(CGVector(dx: x, dy: top - 140)).press(
             forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: x, dy: top - 50)), withVelocity: .slow,
@@ -280,14 +285,14 @@ final class ChatUITests: XCTestCase {
     func testSendAgainNamesTheNewestMessageTheChatLists() {
         app.terminate()
         app.launchArguments = ["-AIFixture", "handover-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z", "-AIFixtureTicks", "YES"]
-        app.launch()
+        app.launchInFront()
         let chat = app.row("chat:e6f7a8b9-1794060000")
         XCTAssertTrue(chat.waitForExistence(timeout: 60))
         chat.tap()
         XCTAssertTrue(app.staticTexts["Shall I skip those three and migrate the rest?"].firstMatch.waitForExistence(timeout: 60))
         let sendAgain = app.buttons["Send again"]
         // The list is lazy: the held turn and the message after it are drawn once they are scrolled to.
-        for _ in 0..<3 where !sendAgain.isHittable { app.swipeUp() }
+        for _ in 0..<3 where !sendAgain.isHittable { app.swipeTheList(up: true) }
         XCTAssertTrue(app.staticTexts["Held: nothing sent"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["Migrate tonight without those three?"].firstMatch.waitForExistence(timeout: 60))
         // On an iPad the stream stays beside the chat, and the chat's row there reads the same ask: the chat's own texts
@@ -295,7 +300,7 @@ final class ChatUITests: XCTestCase {
         XCTAssertEqual(app.textsOfTheDetail("Migrate tonight without those three?").count, 1)
         sendAgain.tap()
         let sent = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Sent ")).firstMatch
-        for _ in 0..<3 where !sent.waitForExistence(timeout: 20) { app.swipeUp() }
+        for _ in 0..<3 where !sent.waitForExistence(timeout: 20) { app.swipeTheList(up: true) }
         XCTAssertTrue(sent.waitForExistence(timeout: 120))
         XCTAssertFalse(sendAgain.exists)   // the original offers it no longer, and the new message was not held
     }

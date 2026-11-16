@@ -63,10 +63,16 @@ extension XCUIApplication {
     }
 
     /// Swipes up, or down, the screen a notice, the health view or a review is on: the whole screen on an iPhone, and on an
-    /// iPad the detail column, at the right of its screen, where a swipe at the screen's centre scrolls the stream.
+    /// iPad the detail column, at the right of its screen, where a swipe at the screen's centre scrolls the stream. On the
+    /// Mac the detail column is the right of the app's window, and the pointer's wheel scrolls it there, as
+    /// `swipeTheList(up:)` scrolls a list.
     @MainActor
     func swipeTheDetail(up: Bool) {
         guard showsColumns else { return up ? swipeUp() : swipeDown() }
+        if onTheMac {
+            let detail = windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+            return detail.scroll(byDeltaX: 0, deltaY: up ? -macSwipe : macSwipe)
+        }
         let low = coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.75))
         let high = coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.3))
         let (from, to) = up ? (low, high) : (high, low)
@@ -115,7 +121,7 @@ final class StreamUITests: XCTestCase {
     nonisolated(unsafe) var app: XCUIApplication!
     override func setUp() {
         app = MainActor.assumeIsolated {
-            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
             return app
         }
     }
@@ -167,7 +173,7 @@ final class StreamUITests: XCTestCase {
     func testAPositronItemsScreenIsTitledPositronItem() {
         let positron = app.row("qna:7d0e4b1c9a2f")
         XCTAssertTrue(positron.waitForExistence(timeout: 60))
-        for _ in 0..<3 where !positron.isHittable { app.swipeUp() }
+        for _ in 0..<3 where !positron.isHittable { app.swipeTheList(up: true) }
         positron.tap()
         let context = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Shard 12 failed twice.'")).firstMatch
         XCTAssertTrue(context.waitForExistence(timeout: 60))
@@ -187,10 +193,10 @@ final class StreamUITests: XCTestCase {
             "-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL",
         ]
-        app.launch()
+        app.launchInFront()
         let positron = app.row("qna:7d0e4b1c9a2f")
         XCTAssertTrue(positron.waitForExistence(timeout: 60))
-        for _ in 0..<3 where !positron.isHittable { app.swipeUp() }
+        for _ in 0..<3 where !positron.isHittable { app.swipeTheList(up: true) }
         positron.tap()
         // The bar has its options, and the Context button with them, once the item's whole copy, its text, has come.
         XCTAssertTrue(app.buttons["Context"].waitForExistence(timeout: 60))

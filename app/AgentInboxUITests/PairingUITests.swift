@@ -5,7 +5,7 @@ final class PairingUITests: XCTestCase {
     func testAPairingLinkShowsTheComparisonCode() throws {
         try XCTSkipIf(onTheMac, "the Mac has no camera, so no Scan: MacUITests opens a pairing link there")
         let app = XCUIApplication()
-        app.launchArguments = ["-AIFixture", "unpaired", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+        app.launchArguments = ["-AIFixture", "unpaired", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
         // M57: before any step, the screen says what to scan and where it comes from, above Scan.
         let hint = app.staticTexts["Run agent-inbox pair on hera, then scan its code."]
         XCTAssertTrue(hint.waitForExistence(timeout: 60) && app.buttons["Scan"].exists)
@@ -19,7 +19,7 @@ final class PairingUITests: XCTestCase {
     /// a tap outside it is its Cancel. On the Mac, should the dialog carry a Cancel of its own, that Cancel closes it.
     func testAPairingLinkWhilePairedAsksFirst() {
         let app = XCUIApplication()
-        app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+        app.launchArguments = ["-AIFixture", "stream-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         openLink(URL(string: "agentinbox://pair?v=1&env=dev&gw=hera&code=day6-mTEWr8OgGabwfPAjg&lan=192.168.1.10:7444&wg=10.100.0.1:7444&pin=2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6&exp=1794090305")!, in: app)
         XCTAssertTrue(app.staticTexts["Replace this device's pairing?"].waitForExistence(timeout: 60))

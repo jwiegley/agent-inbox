@@ -10,7 +10,7 @@ final class FleetDetailUITests: XCTestCase {
     nonisolated(unsafe) var app: XCUIApplication!
     override func setUp() {
         app = MainActor.assumeIsolated {
-            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "fleet-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
             XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
             return app
         }
@@ -127,7 +127,7 @@ final class FleetDetailUITests: XCTestCase {
         try XCTSkipIf(onTheMac, "Dynamic Type's launch argument is not yet tried on the Mac (README, the Mac's runbook)")
         app.terminate()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         openAresDetail()
         XCTAssertEqual(app.staticTexts["session-word"].label, "Needs you")
@@ -179,7 +179,7 @@ final class FleetDetailUITests: XCTestCase {
     func testAStewardsInlineAnswerReadsAppliedOnceTheStewardHasAppliedIt() {
         app.terminate()
         app.launchArguments += ["-AIFixtureTicks", "YES"]
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         openStewardDetail()
         let option = app.buttons["option-A"]

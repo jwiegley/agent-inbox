@@ -12,7 +12,7 @@ final class DialogUITests: XCTestCase {
     let proseYesNo = "Shall I restart ingest-worker on andoria-08 now?"
     override func setUp() {
         app = MainActor.assumeIsolated {
-            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "dialog-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launch()
+            let app = XCUIApplication(); app.launchArguments = ["-AIFixture", "dialog-basic", "-AIFixtureNow", "2026-11-07T22:20:05.000Z"]; app.launchInFront()
             XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
             return app
         }
@@ -104,7 +104,7 @@ final class DialogUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].waitForExistence(timeout: 60))
 
         app.terminate()
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         replyFromTheKeyboard()
         app.buttons["Cancel"].tap()
@@ -364,7 +364,7 @@ final class DialogUITests: XCTestCase {
         row.swipeRight()
         XCTAssertTrue(app.buttons["Open"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Answer '")).firstMatch.exists)
-        app.launch()
+        app.launchInFront()
         XCTAssertTrue(row.waitForExistence(timeout: 60))
         row.swipeLeft()
         XCTAssertTrue(app.buttons["Mark read"].waitForExistence(timeout: 60))
