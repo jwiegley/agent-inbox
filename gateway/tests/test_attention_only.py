@@ -25,6 +25,7 @@ REPLIED = "1435990000000000300"       # the event of a reply that John made in D
 D16, E16, F16 = "0123456789abcdef", "fedcba9876543210", "00112233445566ff"
 LATER = "The index is rebuilt. Anything else?"
 SHOWN_TEXT = "The flush is in. Shall I rebuild the index now?"
+REPEATED = "Append speed it is.  Should the index\nbe rebuilt now?"     # ANSWERED, its white space otherwise
 # The tables that `connect()` makes since the line of `LINE_STORE`: the handover's (C8.4) and 6f71f03's.
 SINCE = """
     CREATE TABLE IF NOT EXISTS turn_shown (
@@ -209,3 +210,41 @@ def test_a_moved_message_is_one_message_under_the_name_that_the_director_keeps_f
     names = [name_of(key) for key in keys if not key.startswith("turn:")]
     assert names == [f"opening:{DISCUSSION}", f"answer:{REPLIED}", f"later:{DISCUSSION}:{D16}"]
     assert all(SHOWN.fullmatch(name) for name in names)
+
+
+# Question 1, the shaper: a message shown in the thread and the message of the old channel that it repeats
+# (C8.3, "An equal shown message makes none").
+
+@pytest.mark.parametrize("repeats", ["a reply made in Discord", "a reply from the inbox", "the opening"])
+def test_a_message_shown_in_the_thread_joins_the_chat_though_it_repeats_one_of_the_old_channel(tmp_path, repeats):
+    # The director counts a question by its post in the discussion's present channel, so a reply written under the
+    # old channel's message is held, and the message then shown in the thread must be one that Send again can name.
+    if repeats == "the opening":
+        store = main_channel_store(tmp_path, discord=False)
+        flip(store), claim(store), thread_made(store)              # the thread's opening is not posted yet
+        shown_after_hold(store, F16, "conv:req-1", OPENING, NOW - 30)
+    else:
+        store = moved(main_channel_store(tmp_path, discord=repeats == "a reply made in Discord",
+                                         app=repeats == "a reply from the inbox"))
+        shown_after_hold(store, F16, "conv:req-2", REPEATED, NOW - 30)
+    assert keys_of(store)[-1] == f"shown:{DISCUSSION}:{F16}"
+
+
+@pytest.mark.parametrize("repeats", ["a reply made in the thread", "a reply answered in the thread", "the opening"])
+def test_a_message_shown_in_the_thread_that_repeats_one_posted_there_makes_none(tmp_path, repeats):
+    store = moved(main_channel_store(tmp_path, discord=False, app=repeats == "a reply answered in the thread"))
+    if repeats == "the opening":
+        shown_after_hold(store, F16, "conv:req-1", OPENING, NOW - 30)
+    else:
+        event = app_event(0)
+        if repeats == "a reply made in the thread":                # a turn made since the move, of no earlier place
+            event = app_event(1)
+            with closing(sqlite3.connect(store)) as db, db:
+                db.execute("INSERT INTO turns (event, discussion, body, prompt, state, baseline, send, created, "
+                           "result, sent_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                           (event, DISCUSSION, "Append speed most.", "prompt", "done", "{}", "{}", NOW - 600,
+                            ANSWERED, NOW - 598))
+                db.execute("INSERT INTO turn_requests VALUES (?,?)", (event, "conv:req-2"))
+        post(store, f"outcome:{event}:0", THREAD)                  # the inbox's marker, posted in the thread
+        shown_after_hold(store, F16, "conv:req-2", REPEATED, NOW - 30)
+    assert f"shown:{DISCUSSION}:{F16}" not in keys_of(store)

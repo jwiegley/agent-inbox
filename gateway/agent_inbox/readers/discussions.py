@@ -27,8 +27,11 @@ _DISCUSSIONS = ("SELECT d.id, d.location, d.identity, d.context, d.state, d.thre
 _ROW_TABLES = (("later", "surface_messages"), ("shown", "shown_messages"))
 # The receipts that are read of `posts`, one for each part of a post, these rows and these columns and nothing else of
 # the table (C8.3): those of a row's Discord post, keyed `<kind>:<discussion>:<digest>:<n>`, by which the row is
-# posted. GLOB compares case as it stands.
-_RECEIPTS = "SELECT key, channel, state, message FROM posts WHERE key GLOB 'later:*' OR key GLOB 'shown:*'"
+# posted; and, for their channel alone, those of a discussion's opening, `opening:<discussion>:<n>` in a thread and
+# `surface:<discussion>:<n>` in the main channel, and of a turn's outcome, `outcome:<event>:<n>`
+# (`Discussion.elsewhere`). GLOB compares case as it stands.
+_RECEIPTS = ("SELECT key, channel, state, message FROM posts WHERE key GLOB 'later:*' OR key GLOB 'shown:*' "
+             "OR key GLOB 'opening:*' OR key GLOB 'surface:*' OR key GLOB 'outcome:*'")
 # What the director adds to the key of a post that it makes again in another channel, with that channel after it
 # (`direct_threads.post` at 6f71f03): the receipt of the first channel keeps the key as it was.
 _DESTINATION = ":destination:"
@@ -60,6 +63,10 @@ class Discussion:
     created: float  # Unix seconds
     request: str | None  # the native request that asked it, from `request_owners`
     rows: tuple[Row, ...] = ()  # its later and shown messages, oldest first by (created, kind, digest)
+    # The director's names (C8.4) of its opening, `opening:<id>`, and of its turns' answers, `answer:<event>`, that
+    # stand in another channel than its thread, where the director counts them no more (C8.3, "A discussion moved to
+    # a thread"); none while it has no thread
+    elsewhere: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -86,10 +93,10 @@ def _turns(db: sqlite3.Connection) -> str:
             "FROM turns t LEFT JOIN turn_requests r ON r.event = t.event")
 
 
-def _discussion(record: tuple, rows: tuple[Row, ...]) -> Discussion:
+def _discussion(record: tuple, rows: tuple[Row, ...], elsewhere: frozenset[str]) -> Discussion:
     discussion_id, location, identity, context, state, thread, created, request = record
     return Discussion(discussion_id, location, json_object(identity), context, state, thread, float(created), request,
-                      rows)
+                      rows, elsewhere)
 
 
 def _turn(record: tuple) -> Turn:
@@ -140,16 +147,49 @@ def _rows(db: sqlite3.Connection, present: set[str], receipts: dict[str, list[tu
             for discussion, rows in found.items()}
 
 
+def _elsewhere(discussion: str, thread: str | None, events: list[str],
+               receipts: dict[str, list[tuple[object, bool]]], written: dict[str, object]) -> frozenset[str]:
+    """`Discussion.elsewhere` of the discussion `discussion`, whose turns' events are `events`: the director's name
+    of its opening, and of each of those turns' answers, that stands in another channel than its `thread` (C8.3).
+    The opening does where it has a receipt, a thread's or the main channel's, and none of them in the thread. An
+    answer does where its outcome has a receipt and none in the thread; and, having none at all, as the answer to a
+    reply from the inbox in the main channel, for which nothing is posted (C8.4), where the director's own record of
+    where the turn was written, `reply_locations` (`written`), names another channel. A discussion without a thread
+    stands where all of its posts are, and has none."""
+    if thread is None:
+        return frozenset()
+
+    def away(parts: list[tuple[object, bool]]) -> bool:
+        return bool(parts) and not _here(parts, thread)
+
+    found = set()
+    if away(receipts.get(f"opening:{discussion}", []) + receipts.get(f"surface:{discussion}", [])):
+        found.add(f"opening:{discussion}")
+    for event in events:
+        parts = receipts.get(f"outcome:{event}", [])
+        if away(parts) or (not parts and written.get(event, thread) != thread):
+            found.add(f"answer:{event}")
+    return frozenset(found)
+
+
 def read_discussions(path: Path) -> tuple[list[Discussion], list[Turn]]:
     """Every discussion, with its rows, and every turn of the store at `path`, each once and oldest first, read in one
     transaction so that all of it agrees."""
     def read(db: sqlite3.Connection) -> tuple[list[Discussion], list[Turn]]:
         present = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         records = db.execute(_DISCUSSIONS).fetchall()
+        turns = [_turn(record) for record in db.execute(_turns(db) + " ORDER BY t.created, t.event")]
+        receipts = _receipts(db, present)
+        # where the director says each turn was written, kept when it moves a discussion (6f71f03)
+        written = dict(db.execute("SELECT event, channel FROM reply_locations")) if "reply_locations" in present else {}
         threads = {record[0]: record[5] for record in records}
-        rows = _rows(db, present, _receipts(db, present), threads)
-        discussions = [_discussion(record, rows.get(record[0], ())) for record in records]
-        return discussions, [_turn(record) for record in db.execute(_turns(db) + " ORDER BY t.created, t.event")]
+        rows = _rows(db, present, receipts, threads)
+        events: dict[str, list[str]] = {}
+        for turn in turns:
+            events.setdefault(turn.discussion, []).append(turn.event)
+        return [_discussion(record, rows.get(record[0], ()),
+                            _elsewhere(record[0], record[5], events.get(record[0], []), receipts, written))
+                for record in records], turns
     return read_ro(path, read)
 
 

@@ -339,7 +339,13 @@ def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[
     director records no later message that repeats an opening or a reply, and a message that the chat holds from
     another source, a prose page's or a direct-route reply's, is not read here (ruling 7). A shown row that made a
     message because the later row it repeats was not yet posted keeps its message in the store when that row's
-    post is done, so both then stand in the chat: accepted, the store dropping no message."""
+    post is done, so both then stand in the chat: accepted, the store dropping no message.
+
+    A row counts by its post where its discussion now stands, and a shown row there collapses onto no opening and
+    no reply that stands in another channel (`Discussion.elsewhere`; C8.3, "A discussion moved to a thread"): the
+    director moves a discussion from the main channel to a thread and counts a question by its post in the thread
+    alone, so the message shown there after a hold is the one that a reply can be put to, whatever it repeats, and
+    it makes its message for Send again to name."""
     cutoff = now - RETENTION_S
     counted = [row for row in discussion.rows if row.posted and _ROW_DIGEST.fullmatch(row.digest)]
     if not any(row.kind == "shown" and row.created >= cutoff for row in counted):  # no reply is sanitized for it
@@ -347,19 +353,20 @@ def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[
     replies = sorted((t for t in turns if t.discussion == discussion.id and _reply_text(t)),
                      key=lambda t: (t.created, t.event))
     # Each message that the chat shows of the discussion, in the chat's order, a shown row's joining as it is made:
-    # (its time, its request, its words as the director wrote them).
-    before = [(discussion.created, discussion.request, discussion.context),
-              *((_reply_at(t), t.request, t.result) for t in replies),
-              *((row.created, row.request, row.context) for row in counted if row.kind == "later")]
+    # (its time, its request, its words as the director wrote them, the director's name of an opening or an answer).
+    before = [(discussion.created, discussion.request, discussion.context, f"opening:{discussion.id}"),
+              *((_reply_at(t), t.request, t.result, f"answer:{t.event}") for t in replies),
+              *((row.created, row.request, row.context, None) for row in counted if row.kind == "later")]
     made = []
     for row in counted:  # oldest first, so a shown row that made a message stands before each one after it
         if row.kind == "shown":
             earlier = sorted((entry for entry in before if entry[0] <= row.created), key=lambda entry: entry[0])
             if earlier:
-                _, request, words = earlier[-1]  # the stable sort leaves the last of equal times last
-                if request == row.request and _folded(words) == _folded(row.context):
+                _, request, words, name = earlier[-1]  # the stable sort leaves the last of equal times last
+                if (request == row.request and _folded(words) == _folded(row.context)
+                        and name not in discussion.elsewhere):
                     continue
-            before.append((row.created, row.request, row.context))
+            before.append((row.created, row.request, row.context, None))
         made.append(row)
     return [row for row in made if row.created >= cutoff]
 
