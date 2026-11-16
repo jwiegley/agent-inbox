@@ -269,8 +269,24 @@ final class HistoryUITests: XCTestCase {
     /// reads as every held write does, with its Undo. The long press and the swipe offer the same. A poll whose chat escape is
     /// disabled offers no Chat (M8).
     func testMarkUnreadIsForWhatJohnMarkedReadAndGoesThroughTheFlow() throws {
-        try XCTSkipIf(onTheMac, "a row's swipe is touch's: on the Mac a right-click opens its actions (§11)")
         openHistoryOfEachKind()
+        if onTheMac {
+            // A row's swipe and its long press are touch's: on the Mac a right-click opens the same actions in one menu (§11).
+            row("Answered A · D-3").openMenu()
+            XCTAssertTrue(app.menuEntry("Chat").waitForExistence(timeout: 60))
+            XCTAssertFalse(app.menuEntry("Mark unread").exists)
+            app.closeTheMacsMenu()
+            XCTAssertTrue(app.menuEntry("Chat").waitForNonExistence(timeout: 60))
+            row("Answered 2 · 9 s").openMenu()
+            XCTAssertFalse(app.menuEntry("Chat").waitForExistence(timeout: 2) || app.menuEntry("Mark unread").exists)
+            app.closeTheMacsMenu()
+            row("Marked read").openMenu()
+            XCTAssertTrue(app.menuEntry("Mark unread").waitForExistence(timeout: 60))
+            XCTAssertFalse(app.menuEntry("Chat").exists)
+            app.menuEntry("Mark unread").press()
+            XCTAssertTrue(app.staticTexts["Marked unread · director"].waitForExistence(timeout: 60))
+            return
+        }
         row("Answered A · D-3").press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["Chat"].waitForExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Mark unread"].exists)
@@ -288,8 +304,26 @@ final class HistoryUITests: XCTestCase {
     /// `D-n undo` of a steward's decision waits for John's confirmation, `Confirm: undo decision D-3.`, and goes only once he
     /// has given it.
     func testUndoDecisionGoesOnlyAfterTheConfirmation() throws {
-        try XCTSkipIf(onTheMac, "a row's swipe is touch's: on the Mac a right-click opens its actions (§11)")
         openHistoryOfEachKind()
+        if onTheMac {
+            // The row's menu in place of its swipe (§11), and the Mac's own alert, whose Cancel is Escape and whose button
+            // carries its word as a title.
+            let asks = app.dialogText("Confirm: undo decision D-3.")
+            row("Answered A · D-3").openMenu()
+            XCTAssertTrue(app.menuEntry("Undo D-3").waitForExistence(timeout: 60))
+            app.menuEntry("Undo D-3").press()
+            XCTAssertTrue(asks.waitForExistence(timeout: 60))
+            app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+            XCTAssertTrue(asks.waitForNonExistence(timeout: 60))
+            XCTAssertFalse(app.staticTexts["D-3 undo · nix-steward"].exists)
+            row("Answered A · D-3").openMenu()
+            XCTAssertTrue(app.menuEntry("Undo D-3").waitForExistence(timeout: 60))
+            app.menuEntry("Undo D-3").press()
+            XCTAssertTrue(asks.waitForExistence(timeout: 60))
+            app.sheets.buttons["Undo D-3"].firstMatch.press()
+            XCTAssertTrue(app.staticTexts["D-3 undo · nix-steward"].waitForExistence(timeout: 60))
+            return
+        }
         row("Answered A · D-3").swipeLeft()
         app.buttons["Undo D-3"].press()
         XCTAssertTrue(app.staticTexts["Confirm: undo decision D-3."].waitForExistence(timeout: 60))
@@ -307,8 +341,23 @@ final class HistoryUITests: XCTestCase {
     /// Chat from the history is hera's: a steward's question opens the steward's chat, and a poll whose chat escape is
     /// disabled offers none (M8; it offered one hera refused before).
     func testChatFromTheHistoryOpensTheStewardsChat() throws {
-        try XCTSkipIf(onTheMac, "a row's swipe is touch's: on the Mac a right-click opens its actions (§11)")
         openHistoryOfEachKind()
+        if onTheMac {
+            // The row's menu in place of its swipe (§11): the steward's offers Chat, the poll's none.
+            row("Answered A · D-3").openMenu()
+            XCTAssertTrue(app.menuEntry("Chat").waitForExistence(timeout: 60))
+            app.closeTheMacsMenu()
+            XCTAssertTrue(app.menuEntry("Chat").waitForNonExistence(timeout: 60))
+            row("Answered 2 · 9 s").openMenu()
+            XCTAssertFalse(app.menuEntry("Chat").waitForExistence(timeout: 2))
+            app.closeTheMacsMenu()
+            XCTAssertTrue(app.staticTexts["Today"].exists)
+            row("Answered A · D-3").openMenu()
+            XCTAssertTrue(app.menuEntry("Chat").waitForExistence(timeout: 60))
+            app.menuEntry("Chat").press()
+            XCTAssertTrue(app.field("composer").waitForExistence(timeout: 60))
+            return
+        }
         let chat = app.buttons["Chat"]
         // M19: no wait for something not to come. The steward's row shows its Chat; the poll's row, swiped in turn, closes it
         // and shows none of its own, which a Chat it offered would have shown as the swipe ended.

@@ -111,6 +111,14 @@ extension XCUIApplication {
         onTheMac ? windows.menuItems.matching(identifier: label).firstMatch : buttons[label]
     }
 
+    /// Closes the Mac's menu that is open over the app's window, by Escape; nothing where none is open, since Escape is
+    /// then the key map's Back.
+    @MainActor
+    func closeTheMacsMenu() {
+        guard onTheMac, windows.menus.firstMatch.exists else { return }
+        typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+    }
+
     /// The entries of the open menu whose words begin with `prefix`.
     @MainActor
     func menuEntries(beginningWith prefix: String) -> XCUIElementQuery {
