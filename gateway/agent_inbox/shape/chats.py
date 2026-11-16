@@ -45,7 +45,9 @@ RETENTION_S = 30 * 86400  # §12.9: item content is kept 30 days; a turn older t
 # gateway reads it exactly as `done` (C8.3). A `held` turn is in neither: it waits for John to look at it (§7.6).
 _UNFINISHED = ("received", "submitting", "waiting")
 _ANSWERED = ("ready", "done", "notice")
-BINDABLE = ("opening", "active")  # the discussion states R2's submit accepts (C8.4): the states a chat is bound to
+# The discussion states R2's submit accepts (C8.4): the states a chat is bound in, with `new` while the director moves
+# the discussion to a thread (`binds`)
+BINDABLE = ("opening", "active")
 _WAITS = ("queue-prior", "queue-source", "queue-editor")  # the reasons R2 records for a received turn that waits (C8.4)
 _HOLDS = {"not-sent": "held_unsent", "uncertain": "held_uncertain", "no-reply": "held_no_reply"}  # R2's hold reasons
 
@@ -339,7 +341,14 @@ def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[
     director records no later message that repeats an opening or a reply, and a message that the chat holds from
     another source, a prose page's or a direct-route reply's, is not read here (ruling 7). A shown row that made a
     message because the later row it repeats was not yet posted keeps its message in the store when that row's
-    post is done, so both then stand in the chat: accepted, the store dropping no message."""
+    post is done, so both then stand in the chat: accepted, the store dropping no message.
+
+    A row counts by its post where its discussion now stands, and a shown row there collapses onto no opening and
+    no reply that does not stand in the discussion's thread (`Discussion.elsewhere`; C8.3, "A discussion moved to
+    a thread"), one posted in another channel or one whose post in the thread Discord does not hold yet: the
+    director moves a discussion from the main channel to a thread and counts a question by its post in the thread
+    alone, so the message shown there after a hold is the one that a reply can be put to, whatever it repeats, and
+    it makes its message for Send again to name."""
     cutoff = now - RETENTION_S
     counted = [row for row in discussion.rows if row.posted and _ROW_DIGEST.fullmatch(row.digest)]
     if not any(row.kind == "shown" and row.created >= cutoff for row in counted):  # no reply is sanitized for it
@@ -347,19 +356,20 @@ def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[
     replies = sorted((t for t in turns if t.discussion == discussion.id and _reply_text(t)),
                      key=lambda t: (t.created, t.event))
     # Each message that the chat shows of the discussion, in the chat's order, a shown row's joining as it is made:
-    # (its time, its request, its words as the director wrote them).
-    before = [(discussion.created, discussion.request, discussion.context),
-              *((_reply_at(t), t.request, t.result) for t in replies),
-              *((row.created, row.request, row.context) for row in counted if row.kind == "later")]
+    # (its time, its request, its words as the director wrote them, the director's name of an opening or an answer).
+    before = [(discussion.created, discussion.request, discussion.context, f"opening:{discussion.id}"),
+              *((_reply_at(t), t.request, t.result, f"answer:{t.event}") for t in replies),
+              *((row.created, row.request, row.context, None) for row in counted if row.kind == "later")]
     made = []
     for row in counted:  # oldest first, so a shown row that made a message stands before each one after it
         if row.kind == "shown":
             earlier = sorted((entry for entry in before if entry[0] <= row.created), key=lambda entry: entry[0])
             if earlier:
-                _, request, words = earlier[-1]  # the stable sort leaves the last of equal times last
-                if request == row.request and _folded(words) == _folded(row.context):
+                _, request, words, name = earlier[-1]  # the stable sort leaves the last of equal times last
+                if (request == row.request and _folded(words) == _folded(row.context)
+                        and name not in discussion.elsewhere):
                     continue
-            before.append((row.created, row.request, row.context))
+            before.append((row.created, row.request, row.context, None))
         made.append(row)
     return [row for row in made if row.created >= cutoff]
 
@@ -372,11 +382,23 @@ def _live_line(session: Session | None) -> str | None:
     return sanitize(session.substate_detail) or None
 
 
+def binds(discussion: Discussion) -> bool:
+    """Whether `discussion` binds its session's chat (C1.2): it is `opening` or `active`, the states that R2's
+    submit accepts; or it is `new` because the director is moving it from the main channel to a thread
+    (`Discussion.moving`; C8.3, "A discussion moved to a thread"). Such a discussion may hold turns that are not
+    settled, and is `new` only until its thread's creation is claimed: its chat stays bound, so that a reply
+    written meanwhile is the discussion's, which R2 refuses as `discussion_inactive` and which reads Not sent, and
+    is never typed by the direct route beside the director's own writer (C8.6). Any other discussion that is `new`
+    was never published, and binds nothing."""
+    return discussion.state in BINDABLE or discussion.moving
+
+
 def newest_binding(discussions: list[Discussion]) -> Discussion | None:
-    """The discussion that John's text goes to, C1.2's `chat.binding`: the newest of `discussions` in state `opening` or
-    `active`, the states that R2's submit accepts, by creation and then by id; one that is `new` is never bound. None
-    for none."""
-    bindable = [d for d in discussions if d.state in BINDABLE]
+    """The discussion that John's text goes to, C1.2's `chat.binding`: the newest of `discussions` that binds the
+    chat (`binds`), by creation and then by id: one in state `opening` or `active`, the states that R2's submit
+    accepts, or one that is `new` while the director moves it to a thread; any other that is `new` is never bound.
+    None for none."""
+    bindable = [d for d in discussions if binds(d)]
     return max(bindable, key=lambda d: (d.created, d.id)) if bindable else None
 
 
@@ -422,7 +444,8 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     C1.2; the coordinator's ruling on Task 25c, and M8 of the whole-branch review).
 
     `chat.binding` is the newest discussion in state `opening` or `active`, the states that R2's submit accepts
-    (`newest_binding`); one that is `new` fills the chat but is never bound. The route is C1.2's rule (`chat_route`):
+    (`newest_binding`); one that is `new` fills the chat but is never bound, unless it is `new` because the director
+    is moving it to a thread (`binds`). The route is C1.2's rule (`chat_route`):
     `discussion` while a discussion is bound; else `conductor`, the direct route, while `session`, the catalog's row,
     is given; else `pane`, no route for John's text, so that a message gets 422 `needs_pane` (C3.4), and the chat is
     marked as a native menu is. `escapes.chat` is the route's (`escapes.route_escape`). The turn is the agent's while
