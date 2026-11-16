@@ -1,6 +1,8 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "lib": ["ES2022", "WebWorker"], "types": [] },
+  // Neither JSX option is inherited: with jsxImportSource set, TypeScript adds
+  // preact/jsx-runtime to every file, and its types bring the DOM library back.
+  "compilerOptions": { "lib": ["ES2022", "WebWorker"], "types": [], "jsx": null, "jsxImportSource": null },
   "include": ["src/core"],
   "exclude": []
 }
