@@ -1,0 +1,55 @@
+// The contracts' enumerated values (C0.2). On the wire and in the client a
+// value is the string as sent, so one that a newer gateway adds is still read
+// and stays visible as what it is. These lists say which values this build
+// knows; a model that meets another shows "needs the pane" and never guesses.
+
+function known(...values: string[]): ReadonlySet<string> {
+  return new Set(values);
+}
+
+export const KNOWN = {
+  // An item's kind (C1.1).
+  itemKind: known("poll", "yesno", "chat", "notice"),
+  // An item's source (C1.3).
+  itemSource: known("menu", "review", "goal-draft", "prose-yesno", "permission", "steward", "discussion", "conductor", "page", "pipeline",
+    "declared"),
+  // An item's state (C1.4).
+  itemState: known("open", "held", "sending", "answered", "awaiting_confirmation", "uncertain", "refused", "not_applied",
+    "resolved_elsewhere", "answered_on_discord", "defaulted", "policy", "marked_read", "done_for_now", "cleared"),
+  // The unread stream's two runs, an item's stream when it is in the stream (C1.1).
+  streamRun: known("blocking", "rest"),
+  // risk.level (C1.2).
+  riskLevel: known("routine", "risky", "protected"),
+  // How a context or a chat message's text is written: an item's context_format (C1.1) and a message's format (C2.2).
+  contextFormat: known("markdown", "pane", "plain"),
+  // How an escape is carried out, escapes.<name>.via (C1.2).
+  escapeVia: known("router-text", "discussion", "steward-condition", "router-chat", "conductor", "no-then-chat"),
+  // Where a chat's messages go, chat.route (C1.2).
+  chatRoute: known("discussion", "conductor", "pane"),
+  // Whose turn it is in a chat, chat.turn (C1.2).
+  chatTurn: known("agent", "john"),
+  // Who gave an answer, answer.by (C1.2).
+  answerBy: known("app", "ha", "discord", "pane", "policy", "steward-default", "worker", "unknown"),
+  // Where an answer stands, receipt.state (C1.2).
+  receiptState: known("accepted", "held", "sending", "recorded", "awaiting_confirmation", "unconfirmed", "uncertain", "refused", "sent",
+    "applied", "not_applied", "dropped", "cancelled"),
+  // An event's type (C2.1).
+  eventType: known("item", "message", "hold", "roster"),
+  // A chat message's from (C2.2).
+  messageFrom: known("agent", "john", "other"),
+  // Where a sent message stands, delivery.state (C2.2).
+  deliveryState: known("in_hold", "saved", "waiting", "not_picked_up", "sending", "sent", "replied", "held_unsent", "held_uncertain",
+    "held_no_reply", "session_stopped", "refused", "cancelled"),
+  // A hold's state (C2.3).
+  holdState: known("held", "applied", "cancelled", "dropped"),
+  // The write a hold carries, a hold's op (C2.3).
+  holdOp: known("answer", "reply", "chat", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest",
+    "undo-decision"),
+  // A paired device's state (C6.5).
+  deviceState: known("pending", "active", "revoked"),
+} as const;
+
+// False for a value this build's contracts do not list.
+export function isKnown(list: ReadonlySet<string>, value: string): boolean {
+  return list.has(value);
+}
