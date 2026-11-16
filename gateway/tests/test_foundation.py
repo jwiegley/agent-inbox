@@ -8,6 +8,7 @@ from agent_inbox import cli, ids
 from agent_inbox.config import (HA_KEYS, HaConfig, load_config, ensure_state_dir, load_tag_key, load_webhook,
                                 parse_webhook)
 from agent_inbox.config import DEV_AGENT_DECK, DEV_AGENT_MAIL, HA_OPTIONS, KEYS, load_config, ensure_state_dir, load_tag_key
+from agent_inbox.config import WEB_KEYS
 from agent_inbox.clock import Clock, FakeClock, ts, parse_ts, is_timestamp, local_hhmm, local_hhmmss, utc_hhmm
 from agent_inbox.clock import CARRIED_FROM, CARRIED_BEFORE, carried, zoned_seconds
 from agent_inbox.logrule import setup_logging, log_event, safe_value
@@ -426,15 +427,17 @@ def test_config_refuses_a_key_that_is_not_listed_by_its_name(tmp_path, line, nam
         assert str(exc.value) == f"gateway.toml: {'keys' if ',' in named else 'key'} not listed: {named}"
 
 def test_config_takes_every_key_it_lists(tmp_path):
-    write_toml(tmp_path, 'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera"\nport = 7443\ntz = "UTC"\n'
+    write_toml(tmp_path, 'listen = "addresses"\n'
+                         'lan = "192.168.1.20"\nwg = "10.6.0.1"\nname = "hera"\nport = 7443\ntz = "UTC"\n'
                          'positron_hosts = []\nfactor = "localauth"\nfactor_helper_sha256 = "' + "a" * 64 + '"\n'
                          'conductor_dir = "~/c"\napp_repo = "/srv/app"\nagent_deck = "agent-deck"\n'
                          'agent_mail = "agent-mail"\nremote_delivery_proven = false\n')
     assert load_config("prod", state_dir=tmp_path).factor_helper_sha256 == "a" * 64
     keys = set(tomllib.loads((tmp_path / "gateway.toml").read_text()))
-    # every key the configuration lists, `agent_mail` among them, and no other, but the notifier's: those are whole or
-    # absent together and have their own tests below (C7.6)
-    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS)
+    # every key the configuration lists, `agent_mail` among them, and no other, but the notifier's, which are whole or
+    # absent together and have their own tests below (C7.6), and the web mode's three, which stand only with
+    # `listen = "loopback"` and have theirs in tests/test_web_config.py (C0.7)
+    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS) - set(WEB_KEYS)
 
 def test_the_command_line_refuses_a_gateway_toml_with_a_key_not_listed_on_one_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "COMMANDS", {})

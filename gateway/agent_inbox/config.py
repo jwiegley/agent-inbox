@@ -1,5 +1,5 @@
-"""Configuration and paths: `gateway.toml`, the state directory (C0.1, C4.6), the tag key, and the notifier's
-configuration with its webhook's address (C7.6)."""
+"""Configuration and paths: `gateway.toml`, the state directory (C0.1, C4.6), the listener mode and the web mode's
+keys (C0.7), the tag key, and the notifier's configuration with its webhook's address (C7.6)."""
 import base64
 import ipaddress
 import os
@@ -51,11 +51,26 @@ _DEFAULT_PORTS = {"http": 80, "https": 443}
 # Where plain http may go (C7.6): a private address of the home LAN, and for the development gateway hera's loopback.
 _PRIVATE_LAN = tuple(ipaddress.IPv4Network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 _LOOPBACK = ipaddress.IPv4Network("127.0.0.0/8")
+# The listener mode (C0.1, C0.7): `addresses`, the default, is the two TLS listeners on `lan` and `wg`; `loopback` is
+# one plain HTTP listener on LOOPBACK at `port`, behind the two proxies, and the only mode that takes WEB_KEYS.
+LISTEN_MODES = ("addresses", "loopback")
+# The web mode's three keys, in the order in which a missing one is named: each stands only with `listen = "loopback"`.
+WEB_KEYS = ("origin", "web_root", "forwarders")
+LOOPBACK = "127.0.0.1"
+FORWARDERS_MOST = 4  # how many proxies' addresses `forwarders` may name
+# The development gateway's bundle where gateway.toml names none: the checkout's own build of the web client.
+DEV_WEB_ROOT = Path(__file__).resolve().parents[2] / "web" / "dist"
+# `origin`'s form, whole (C0.7): `https://`, a host and an optional port. The host is lowercase labels of 1 to 63
+# characters, letters and digits with `-` only inside, a dot between each two; `_https_origin` holds its length and the
+# port's range.
+_HOST_LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_HTTPS_ORIGIN = re.compile(rf"https://({_HOST_LABEL}(?:\.{_HOST_LABEL})*)(?::([1-9][0-9]{{0,4}}))?")
 # The keys that gateway.toml may hold, each a row of the README's table. Any other is refused by its name, so that a
 # misspelt key, `positron_host` for `positron_hosts`, fails closed rather than leaving its setting at the default (the
 # coordinator's ruling on the whole-branch review's triage).
 KEYS = frozenset({"name", "lan", "wg", "port", "tz", "positron_hosts", "factor", HELPER_SHA256_KEY, "conductor_dir",
-                  "app_repo", "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS})
+                  "app_repo", "agent_deck", "agent_mail", "remote_delivery_proven", *HA_KEYS, *HA_OPTIONS,
+                  "listen", *WEB_KEYS})
 
 
 @dataclass(frozen=True)
@@ -176,6 +191,11 @@ class Config(StatePaths):
     tmux_tmpdir: Path | None  # in development `<state>/tmux`, the fixture fleet's tmux server's; None in production
     remote_delivery_proven: bool  # false until the supervised deliveries to andoria-08 of §7.4 step 7 pass
     ha: HaConfig | None  # the notifier's configuration, whole; None with none of the seven keys: the notifier is off
+    listen: str  # the listener mode, one of LISTEN_MODES; in `loopback` mode `lan` and `wg` are both LOOPBACK
+    origin: str | None  # where printed links point (C0.7); None in `addresses` mode
+    origins: tuple[str, ...]  # the origins a pairing may name, `origin` first; () in `addresses` mode
+    web_root: Path | None  # the directory that holds the web client's bundle; None in `addresses` mode
+    forwarders: tuple[str, ...]  # the proxies whose word on a client's address is taken; () in `addresses` mode
 
 
 def _setting(raw: dict, key: str, kind: type, default):
@@ -241,12 +261,90 @@ def _ha_config(raw: dict) -> HaConfig | None:
     )
 
 
+def loopback_origin(port: int) -> str:
+    """The origin of a gateway that a browser on hera reaches directly, at its loopback listener's `port`."""
+    return f"http://{LOOPBACK}:{port}"
+
+
+def _https_origin(value: object) -> bool:
+    """Whether `value` is an origin of C0.7's form, whole: `https://`, a host of lowercase labels, 253 characters at
+    most, and an optional port of 1 to 65535, with no user, path, query or final slash."""
+    found = _HTTPS_ORIGIN.fullmatch(value) if isinstance(value, str) else None
+    if found is None:
+        return False
+    host, port = found.groups()
+    return len(host) <= _HOST_MAX and (port is None or int(port) <= 65535)  # the pattern takes a port to 99999
+
+
+def _absolute_path(value: object) -> Path | None:
+    """The absolute path that the text `value` names once `~` is expanded, or None: for a value that is no text, a
+    relative path, and a `~user` whose home the machine does not know."""
+    if not isinstance(value, str):
+        return None
+    try:
+        path = Path(value).expanduser()
+    except RuntimeError:  # pathlib's word for a home it cannot find
+        return None
+    return path if path.is_absolute() else None
+
+
+def _forwarder(entry: object) -> bool:
+    """Whether `entry` is a unicast IPv4 address in its canonical spelling, as `_unicast_ipv4` reads one."""
+    try:
+        return _unicast_ipv4({"forwarders": entry}, "forwarders") == entry
+    except ValueError:
+        return False
+
+
+def _listen(raw: dict) -> str:
+    """The listener mode that gateway.toml names, `addresses` where it names none (C0.1): any other value than the two
+    of LISTEN_MODES, one of another type among them, is a ValueError."""
+    listen = raw.get("listen", LISTEN_MODES[0])
+    if not (isinstance(listen, str) and listen in LISTEN_MODES):
+        raise ValueError('gateway.toml: listen must be "addresses" or "loopback"')
+    return listen
+
+
+def _web_mode(raw: dict, env: str, port: int) -> tuple[str, tuple[str, ...], Path, tuple[str, ...]]:
+    """The web mode's `origin`, `origins`, `web_root` and `forwarders` (C0.7), read with `listen = "loopback"`.
+    Production requires each of WEB_KEYS, the first one missing named; development defaults `origin` to its own
+    loopback origin, `web_root` to DEV_WEB_ROOT and `forwarders` to none. Each value is held to its form, and a
+    ValueError says the form: an https origin, which in development may also be the gateway's own loopback origin; an
+    absolute path once `~` is expanded, of which nothing is read here; and a list of unicast IPv4 addresses in their
+    canonical spelling, each once, 1 to FORWARDERS_MOST of them in production and none to that many in development.
+    `origins` is `origin`, and in development the loopback origin after it unless that is `origin` itself."""
+    dev = env == "dev"
+    if not dev:
+        for key in WEB_KEYS:
+            if key not in raw:
+                raise ValueError(f'gateway.toml: {key} is required with listen = "loopback"')
+    own = loopback_origin(port)
+    origin = raw.get("origin", own)
+    if not (_https_origin(origin) or (dev and origin == own)):
+        raise ValueError("gateway.toml: origin must be of the form https://host[:port]")
+    web_root = _absolute_path(raw["web_root"]) if "web_root" in raw else DEV_WEB_ROOT
+    if web_root is None:
+        raise ValueError("gateway.toml: web_root must be an absolute path")
+    forwarders = raw.get("forwarders", [])
+    fewest = 0 if dev else 1
+    if not (isinstance(forwarders, list) and fewest <= len(forwarders) <= FORWARDERS_MOST
+            and all(_forwarder(entry) for entry in forwarders) and len(set(forwarders)) == len(forwarders)):
+        raise ValueError(f"gateway.toml: forwarders must be a list of {fewest} to {FORWARDERS_MOST} IPv4 addresses, "
+                         "each once")
+    origins = (origin, own) if dev and origin != own else (origin,)
+    return origin, origins, web_root, tuple(forwarders)
+
+
 def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     """Read `gateway.toml` from the state directory (the environment's own unless one is given).
     A key that is not listed (`KEYS`), named in the refusal, and a value that is missing where required, of the wrong
     type, or refused are each a ValueError, the notifier's keys among them, which are whole or absent (`_ha_config`),
     as is a file that is not UTF-8 (`UnicodeDecodeError`) or not TOML (`tomllib.TOMLDecodeError`); a file that cannot
-    be read is that OSError."""
+    be read is that OSError.
+
+    `listen` chooses the mode (C0.1): under `addresses`, the default, `lan` and `wg` are required and each of
+    WEB_KEYS is refused by its name; under `loopback` `lan` and `wg` are both LOOPBACK, whatever the file holds for
+    them, and the web mode's keys are read (`_web_mode`)."""
     paths = StatePaths.of(env, state_dir)
     state_dir = paths.state_dir
     with open(paths.config_path, "rb") as f:
@@ -254,9 +352,18 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
     unknown = sorted(set(raw) - KEYS)
     if unknown:
         raise ValueError(f"gateway.toml: {'keys' if len(unknown) > 1 else 'key'} not listed: {', '.join(unknown)}")
+    listen = _listen(raw)
+    loopback = listen == "loopback"
     port = _setting(raw, "port", int, PORTS[env])
     if not 1 <= port <= 65535:
         raise ValueError(f"gateway.toml: port must be between 1 and 65535, not {port}")
+    if loopback:
+        origin, origins, web_root, forwarders = _web_mode(raw, env, port)
+    else:
+        for key in WEB_KEYS:
+            if key in raw:
+                raise ValueError(f'gateway.toml: {key} stands only with listen = "loopback"')
+        origin, origins, web_root, forwarders = None, (), None, ()
     hosts = raw.get("positron_hosts", [])
     if not isinstance(hosts, list) or not all(isinstance(host, str) for host in hosts):
         raise ValueError("gateway.toml: positron_hosts must be a list of strings")
@@ -277,8 +384,8 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         env=env,
         state_dir=state_dir,
         name=_setting(raw, "name", str, "hera"),
-        lan=_unicast_ipv4(raw, "lan"),
-        wg=_unicast_ipv4(raw, "wg"),
+        lan=LOOPBACK if loopback else _unicast_ipv4(raw, "lan"),
+        wg=LOOPBACK if loopback else _unicast_ipv4(raw, "wg"),
         port=port,
         conductor_dir=conductor_dir,
         conductor_python=conductor_dir / "venv/bin/python3",
@@ -292,6 +399,11 @@ def load_config(env: str = "prod", state_dir: Path | None = None) -> Config:
         tmux_tmpdir=tmux_tmpdir,
         remote_delivery_proven=_setting(raw, "remote_delivery_proven", bool, False),
         ha=_ha_config(raw),
+        listen=listen,
+        origin=origin,
+        origins=origins,
+        web_root=web_root,
+        forwarders=forwarders,
     )
 
 
