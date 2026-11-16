@@ -233,19 +233,18 @@ final class MacUITests: XCTestCase {
 
     /// A Debug launch on the Mac passes `WindowOverrides.check()`, which runs in `AgentInboxApp.init` and asserts should
     /// Catalyst's UIWindow hold its own implementation of a selector the app overrides, and the menu bar holds the key map's
-    /// Go and Item menus (`Lines.goMenu`, `Lines.itemMenu`) and neither Format nor Help (§11).
+    /// Go and Item menus (`Lines.goMenu`, `Lines.itemMenu`), no Format, and in Help no entry of the app's (§11).
     func testADebugLaunchPassesTheWindowOverridesCheckAndShowsTheMenus() throws {
         try XCTSkipUnless(onTheMac, "the Mac only")
         let app = launch("stream-basic")                   // WindowOverrides.check() runs in AgentInboxApp.init
         XCTAssertTrue(app.staticTexts["BLOCKING 7"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.menuBars.menuBarItems["Go"].exists && app.menuBars.menuBarItems["Item"].exists)
         XCTAssertFalse(app.menuBars.menuBarItems["Format"].exists)
-        // Under macOS 27.2 the menu bar keeps a Help that holds the system's search field alone, though `MacMenus` takes
-        // UIKit's Help out of the main menu (README, "The UI test pass"): an expected failure until §11 is ruled on, which
-        // fails the test should the menu go.
-        XCTExpectFailure("The Mac's menu bar keeps Help, with macOS's search field alone") {
-            XCTAssertFalse(app.menuBars.menuBarItems["Help"].exists)
-        }
+        // macOS keeps a Help of its own in the menu bar, with its search field alone, though `MacMenus` takes UIKit's Help
+        // out of the main menu (README, "The UI test pass"); §11 accepts it so long as it holds no entry of the app's. The
+        // query stays inside Help: the menu bar also holds the Apple menu, whose Recent Items are not the test's to read.
+        let helps = app.menuBars.menuBarItems["Help"].menuItems.matching(NSPredicate(format: "title != ''"))
+        XCTAssertEqual(helps.count, 0)
     }
 
     /// The Mac has no shake: Z undoes, here John's answer to the routine poll that heads `stream-basic`, which J opens and

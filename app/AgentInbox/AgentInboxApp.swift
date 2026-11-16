@@ -10,13 +10,15 @@ import os
 /// launches the app's model before anything else reaches it, then tells it of each move to and from the front, each link that
 /// opens the app, each change of network path, each touch and, on an iPhone and an iPad, each shake. Each window keeps its own
 /// `Touches`, and is blurred whenever the front's rule covers it, so that the app switcher's snapshot shows nothing (§9.4).
-/// On the Mac the stream's window opens at its default size, and the menu bar holds neither Format nor Help (§11).
+/// On the Mac the stream's window opens at its default size, and the menu bar holds no Format and, in the Help macOS keeps
+/// there, no entry of the app's (§11).
 @main
 struct AgentInboxApp: App {
     @State private var running = Running()
     @Environment(\.scenePhase) private var phase
     #if targetEnvironment(macCatalyst)
-    /// Takes the Format and Help menus out of the Mac's menu bar, which the commands below cannot.
+    /// Takes the Format and Help menus out of the Mac's main menu, which the commands below cannot.
+    /// macOS still shows a Help of its own, with its search field alone (`MacMenus`).
     @UIApplicationDelegateAdaptor(MacMenus.self) private var menus
     #endif
 
@@ -39,7 +41,8 @@ struct AgentInboxApp: App {
         .streamWindowDefaultSize()
         .commands {
             KeyCommands()
-            // On the Mac the menu bar holds no Format menu, since nothing in the app formats text, and no Help (§11).
+            // On the Mac the menu bar holds no Format menu, since nothing in the app formats text, and Help holds no entry
+            // of the app's (§11).
             #if targetEnvironment(macCatalyst)
             CommandGroup(replacing: .textFormatting) {}
             CommandGroup(replacing: .help) {}
