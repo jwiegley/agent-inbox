@@ -40,6 +40,8 @@ struct ReplySheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var sending = false
+    /// Whether hera took the sheet's write and the sheet is closing: it sends nothing more while it goes.
+    @State private var taken = false
     /// Whether hera asked whether the No, then chat's text goes as a command (C11.1 `confirm_command`).
     @State private var askingCommand = false
     @FocusState private var typing: Bool
@@ -121,8 +123,12 @@ struct ReplySheet: View {
                 Text(verbatim: Lines.cancel)
             }
         }
-        // ⌘Return is the menu bar's Send, which sends by the sheet's while it is up with text to send (`SheetSend`).
-        .focusedSceneValue(\.sheetSend, text.isEmpty || sending ? nil : SheetSend(token: sendToken) { Task { await send(asCommand: false) } })
+        // ⌘Return is the menu bar's Send, which sends by the sheet's while it is up with text to send (`SheetSend`), and
+        // no longer once its write is taken: a repeat of the key while the sheet goes would send the text again, and the
+        // refusal of that would keep the text just sent as a draft.
+        .focusedSceneValue(
+            \.sheetSend,
+            text.isEmpty || sending || taken ? nil : SheetSend(token: sendToken) { Task { await send(asCommand: false) } })
         // At full height from the start, since the keyboard rises with it.
         .presentationDetents([.large])
         .onChange(of: text) { _, typed in flow.keepTyping(typed, for: item, form: form) }
@@ -153,7 +159,7 @@ struct ReplySheet: View {
     /// Sends the text through the flow, a No, then chat's `asCommand` once John has said Yes to `Send as a command?`, and
     /// closes the sheet once hera holds it.
     private func send(asCommand: Bool) async {
-        guard !text.isEmpty, !sending else { return }
+        guard !text.isEmpty, !sending, !taken else { return }
         sending = true
         defer { sending = false }
         let item = flow.sheetItem(for: item)
@@ -173,9 +179,11 @@ struct ReplySheet: View {
         }
         switch result {
         case .held:
+            taken = true
             dismiss()
             sent(chatId)
         case .uncertain:
+            taken = true
             dismiss()
         case .queued, .refused:
             break
