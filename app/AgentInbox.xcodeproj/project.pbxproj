@@ -53,6 +53,7 @@
 		9D78137563430D5ECE10D35F /* FleetIPadUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3E8E1E25C518CDF6B020807 /* FleetIPadUITests.swift */; };
 		9E0F7A529EFC0626A69BCC09 /* IPadUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45579C4EF37EB7114AC0E510 /* IPadUITests.swift */; };
 		A0F5816AAE7F6DDA6EA440F0 /* LocalNetworkProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA860F95AE5744C5EF828B76 /* LocalNetworkProbe.swift */; };
+		A28E312861C86998C0E0E7A7 /* MacTyping.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1758C87778730BA958A3FE3 /* MacTyping.swift */; };
 		A5A2BF5F3809B0A8C42818A2 /* PaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA33FFE8350C0A0E30515E58 /* PaneView.swift */; };
 		AB522DD337F74841CE46C418 /* StreamRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 150AB9C63772F89C281DD106 /* StreamRowView.swift */; };
 		ABD3D1CCE33B399A5DECA227 /* AgentInboxFixtures in Frameworks */ = {isa = PBXBuildFile; productRef = 78E52709421D7FE840E26CE6 /* AgentInboxFixtures */; };
@@ -140,6 +141,7 @@
 		A527F6B57CA5085B4B236A94 /* KeyMapUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyMapUITests.swift; sourceTree = "<group>"; };
 		A6E6402A847B4A8F9C9024DC /* StreamView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamView.swift; sourceTree = "<group>"; };
 		B0F2739C7EB5A9DECE4DBD1E /* HistoryUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryUITests.swift; sourceTree = "<group>"; };
+		B1758C87778730BA958A3FE3 /* MacTyping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacTyping.swift; sourceTree = "<group>"; };
 		B2A67E6A42F4125B0E7B9D15 /* FleetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FleetView.swift; sourceTree = "<group>"; };
 		B6683017D2467E6BAAB76EA3 /* TouchObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TouchObserver.swift; sourceTree = "<group>"; };
 		B7061A7AEED005A9A4510762 /* AgentInboxApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentInboxApp.swift; sourceTree = "<group>"; };
@@ -238,6 +240,7 @@
 				FCA068FE91DEB28D87731A40 /* BadgeSetter.swift */,
 				EA860F95AE5744C5EF828B76 /* LocalNetworkProbe.swift */,
 				96AC8FCB41739F822045ECDA /* MacMenus.swift */,
+				B1758C87778730BA958A3FE3 /* MacTyping.swift */,
 				C673DA831AF9FD436B59770F /* PositronText.swift */,
 				E3BF3D6E89A54500211FA174 /* QRScannerView.swift */,
 				C01DCE9AC8B2B527307F0A46 /* ScreenLockObserver.swift */,
@@ -461,6 +464,7 @@
 				7BAC7EE9AC13993FFE17F29B /* KeyMapView.swift in Sources */,
 				A0F5816AAE7F6DDA6EA440F0 /* LocalNetworkProbe.swift in Sources */,
 				F01E446693F88F3A3F52B8E2 /* MacMenus.swift in Sources */,
+				A28E312861C86998C0E0E7A7 /* MacTyping.swift in Sources */,
 				130FA6AD656C36176923D969 /* MarkdownView.swift in Sources */,
 				20E4AE9869AD4F4EE1A6217F /* NotSentSheet.swift in Sources */,
 				7B8B696E56B6DEC8707FF216 /* NoticeView.swift in Sources */,

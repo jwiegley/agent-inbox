@@ -68,6 +68,7 @@ struct ReplySheet: View {
                         Text(verbatim: placeholder)
                     }
                     .lineLimit(1...4)
+                    .typedAsWrittenOnTheMac()
                     .focused($typing)
                     .disabled(sending)
                     .accessibilityIdentifier("reply-field")

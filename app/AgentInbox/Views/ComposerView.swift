@@ -16,6 +16,7 @@ struct ComposerView: View {
                 Text(verbatim: Lines.message)
             }
             .lineLimit(1...6)
+            .typedAsWrittenOnTheMac()
             .focused(composing)
             .padding(.horizontal, 14)
             .padding(.vertical, 11)

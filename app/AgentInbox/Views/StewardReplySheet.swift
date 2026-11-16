@@ -50,6 +50,7 @@ struct StewardReplySheet: View {
                     TextField(text: $condition.notingKeys) {
                         Text(verbatim: Lines.condition)
                     }
+                    .typedAsWrittenOnTheMac()
                     .focused($typing)
                     .onSubmit(sendIfReady)
                     .accessibilityIdentifier("condition")
