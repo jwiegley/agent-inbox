@@ -1,5 +1,5 @@
-"""Pairing and the roster (C6, design §13.3; CC-29 to CC-31): the one-time code and its link, the comparison code, the
-devices and their keys, and the key that a request's key id names.
+"""Pairing and the roster (C6, design §13.3; CC-29 to CC-31, CC-79): the one-time code and its link, the comparison
+code, the devices and their keys, and the key that a request's key id names.
 
 `agent-inbox pair`, after hera's factor, issues a code (`issue_pair_code`). A device posts its two new keys with it
 (`begin_pairing`) and stays `pending` until the terminal confirms the comparison code, after the factor again
@@ -10,6 +10,10 @@ call (`rekey_pending`; the coordinator's ruling on Task 10, which amends S110-8)
 rekey, is dropped 10 minutes after its POST (`expire_pending`), a dropped rekey leaving its device as it was. A
 revoked device stays in the roster (`revoke_device`). No key is ever enrolled twice, whatever became of its device
 (`key_reused`).
+
+In `loopback` mode (C0.7) a code's link is the web link, one for each origin a pairing may name (`pair_urls`), and the
+name the terminal gave the device is kept with the code (`issue_pair_code`). A `web` pairing's comparison code is
+version 2's, over the code, the key and the page's origin (`comparison_code_v2`; CC-79).
 
 Each change to a device is one `roster` event (C2.1) and one audit record (`pair-begin`, `pair-confirm`,
 `device-approve` or `device-revoke`), both written in the transaction that makes the change, so a change is never
@@ -49,15 +53,17 @@ PLATFORMS = ("ios", "ipados", "macos", "simulator")  # C6.2
 KEY_STORAGES = ("secure-enclave", "software")  # C6.5
 ROSTER_GUARDS = ("biometry", "companion", "user-presence")  # C6.2, C4.4: what guards the roster key
 COMPARISON_TEXT = "agent-inbox pair v1"  # the first line of C6.3's input
+COMPARISON_TEXT_V2 = "agent-inbox pair v2"  # the first line of C6.3's input for a `web` pairing (CC-79)
 _DEVICE_KEY = re.compile(r"([0-9a-f]{12})\.(sig|roster)")  # C0.5's key id of a device's key
 
 
 @dataclass(frozen=True)
 class PairTicket:
-    """A code as `issue_pair_code` made it, for `agent-inbox pair` to show: the code, its link (C6.1), when it
-    expires and the device a rekey code is for."""
+    """A code as `issue_pair_code` made it, for `agent-inbox pair` to show: the code, its link (C6.1), every link
+    there is for it (`pair_urls`), of which `url` is the first, when it expires and the device a rekey code is for."""
     code: str
     url: str
+    urls: tuple[str, ...]
     expires_at: float
     rekey: str | None
 
@@ -83,21 +89,42 @@ def pair_url(cfg: Config, code: str, pin: str, exp: int) -> str:
     return f"agentinbox://pair?{query}"
 
 
-def issue_pair_code(db: sqlite3.Connection, cfg: Config, pin: str, now: float, rekey: str | None = None) -> PairTicket:
+def pair_urls(cfg: Config, code: str, pin: str | None, exp: int) -> tuple[str, ...]:
+    """Every link for `code` (C6.1). In `addresses` mode the native link alone (`pair_url`). In `loopback` mode the
+    web link, `<origin>/pair#<code>`, for each origin a pairing may name, in `cfg.origins`' order, `cfg.origin`'s
+    first: the code is in the fragment, which reaches no server and no log, and the link has no `pin`, `env`, `gw` or
+    `exp`."""
+    if cfg.listen != "loopback":
+        return (pair_url(cfg, code, pin, exp),)
+    return tuple(f"{origin}/pair#{code}" for origin in cfg.origins)
+
+
+def issue_pair_code(db: sqlite3.Connection, cfg: Config, pin: str | None, now: float, rekey: str | None = None,
+                    name: str | None = None) -> PairTicket:
     """A new one-time code, valid 5 minutes from `now`, for a pairing, or for a rekey of the device `rekey`. Only
-    the code's SHA-256 is stored. The link's `exp` is the expiry's whole second, so the device never takes the
-    code to live longer than the gateway does."""
+    the code's SHA-256 is stored. The native link's `exp` is the expiry's whole second, so the device never takes the
+    code to live longer than the gateway does. `pin` is None in `loopback` mode, where there is none. `name`, what the
+    terminal named the device, is kept in the code's row as given, null without one."""
     code = ids.new_token()
     expires_at = now + PAIR_CODE_TTL_S
-    db.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey) VALUES (?, ?, ?)",
-               (sha256_hex(code.encode("ascii")), expires_at, rekey))
-    return PairTicket(code=code, url=pair_url(cfg, code, pin, int(expires_at)), expires_at=expires_at, rekey=rekey)
+    db.execute("INSERT INTO pair_codes (code_sha256, expires_at, rekey, name) VALUES (?, ?, ?, ?)",
+               (sha256_hex(code.encode("ascii")), expires_at, rekey, name))
+    urls = pair_urls(cfg, code, pin, int(expires_at))
+    return PairTicket(code=code, url=urls[0], urls=urls, expires_at=expires_at, rekey=rekey)
 
 
 def comparison_code(code: str, sig_key: str, roster_key: str, pin: str) -> str:
     """C6.3's six digits: the first 8 bytes of the SHA-256 of the five lines, as a big-endian integer, modulo
     1,000,000, with leading zeros."""
     digest = hashlib.sha256("\n".join((COMPARISON_TEXT, code, sig_key, roster_key, pin)).encode("utf-8")).digest()
+    return f"{int.from_bytes(digest[:8], 'big') % 1_000_000:06d}"
+
+
+def comparison_code_v2(code: str, sig_key: str, origin: str) -> str:
+    """C6.3's six digits for a `web` pairing, which has no roster key and no pin: by `comparison_code`'s own
+    arithmetic over the four lines, the last the origin the page says it came by, each string exactly as given, so
+    that a page served under another name shows another code."""
+    digest = hashlib.sha256("\n".join((COMPARISON_TEXT_V2, code, sig_key, origin)).encode("utf-8")).digest()
     return f"{int.from_bytes(digest[:8], 'big') % 1_000_000:06d}"
 
 

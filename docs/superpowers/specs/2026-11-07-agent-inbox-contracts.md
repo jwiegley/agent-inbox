@@ -1438,6 +1438,14 @@ Because the code is a URL, the Camera app can open the app with it. The app's ow
 
 A link that arrives while the device keeps a pairing asks `Replace this device's pairing?` before anything of it changes. When the link's `pin` is not the kept pairing's, or the kept pairing cannot be read, the question says `This code is for a different gateway. Replace the pairing only if you just ran agent-inbox pair on hera.` and, under it, the link's `gw` and its two listeners, `hera · 192.168.1.10:7443 · 10.100.0.1:7443`; a pairing it then commits wipes the device's store, outbox, drafts, audit checkpoint and journal, as a revocation does (§13.7). A pairing with the same `pin` keeps all of them. The first link that waits for John's answer is kept, and any later one is let go until he answers. On a Mac, where any process John runs can open or paste a link with no tap, a link for another pairing than the one in progress waits for the same answer while that pairing runs, with the link's `gw` and listeners under the question, after the different-gateway line when its `pin` is not the running pairing's; a link the build refuses, malformed, expired or another environment's, asks nothing and leaves the pairing in progress as it is, as on an iPhone; and the confirm step shows the running pairing's `gw` and listeners beside the code.
 
+**The web link** (CC-79; the design of 2026-11-16, 5.2). In `loopback` mode (C0.7) `agent-inbox pair --name <name>`, after hera's factor, prints a QR code of this link, and the link alone on its own line:
+
+```
+<origin>/pair#<code>
+```
+
+`origin` is `gateway.toml`'s (C0.7) and `code` the one-time code, as the native link's is. The code is in the fragment, which reaches no server and no log. A development gateway whose `origin` is not its loopback address prints its loopback link, `http://127.0.0.1:<port>/pair#<code>`, on the next line. The link has no `pin`, `env`, `gw` or `exp`.
+
 ### 6.2 `POST /v1/pair`
 
 The app asks for the Local Network permission before this call, in the foreground (§13.1). It pairs only with keys never enrolled before: the two made at first launch for its first pairing, and fresh ones, replacing the old, for any later pairing, so that a revoked key never returns (CC-31). The request is signed with the new `sig` under `keyid="pair:<sig_key>"`, and the TLS connection is pinned to `pin`.
@@ -1474,6 +1482,16 @@ code  = (the first 8 bytes of h as a big-endian unsigned integer) mod 1,000,000,
 - Until then the device is `pending`. The app polls `GET /v1/sync` every 2 s, which answers 403 `device_pending` with `args.awaiting`. It succeeds once the device is active.
 - A pending device not confirmed within 10 minutes of its POST is dropped.
 - Vector P1 in C12 has every input and the result, 239620.
+
+**A `web` pairing** (CC-79; the design of 2026-11-16, 5.2) takes version 2 of the code, over the code, the key and the origin:
+
+```
+input = "agent-inbox pair v2" LF code LF sig_key LF origin      (UTF-8; the exact strings of the body)
+h     = SHA-256(input)
+code  = (the first 8 bytes of h as a big-endian unsigned integer) mod 1,000,000, as six digits with leading zeros
+```
+
+`origin` is the pairing body's (C6.2), so that a page served under another name shows another code. Vector P2 in C12 has every input and the result, 170315.
 
 ### 6.4 A second device, and a rekey
 
@@ -3037,6 +3055,22 @@ The empty body's digest, for every GET and DELETE: `sha-256=:47DEQpj8HBSa+/TImW+
 | First 8 bytes | `0x1218fb75617f5844` |
 | Comparison code | `239620`, shown `239 620` |
 
+### P2: the comparison code of a web pairing (C6.3)
+
+The gateway and the web client must both reproduce it. It was computed in Python on 2026-11-16; the app, which pairs no `web` device, has no part in it.
+
+| | Value |
+|---|---|
+| `code` | `day6-mTEWr8OgGabwfPAjg` |
+| `sig_key` (scalar 1) | `BGsX0fLhLEJH-Lzm5WOkQPJ3A32BLeszoPShOUXYmMKWT-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU` |
+| `origin` | `https://inbox.vulcan.lan` |
+| The input's length | 155 bytes |
+| SHA-256 of the input | `843dc0438dbd430ba918ffbe6356449b615404a73286b42fd06ce438ce46ab14` |
+| First 8 bytes | `0x843dc0438dbd430b` |
+| Comparison code | `170315`, shown `170 315` |
+
+The same code and key under `https://inbox-dev.vulcan.lan` give `684802`, and under `http://127.0.0.1:7444`, `734394`.
+
 ### A1: the audit chain (C4.5)
 
 | | Value |
@@ -3147,3 +3181,4 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-76.** The listener mode and its four keys: `listen`, `addresses` by default or `loopback`, one plain HTTP listener on 127.0.0.1 with no TLS identity, `lan` and `wg` then neither required nor read; and `origin`, `web_root` and `forwarders`, each in its form, which stand only with `listen = "loopback"`, required there in production and defaulted in development.
 - **CC-77.** The client's address in `loopback` mode: read from the end of `X-Forwarded-For`, which Vulcan's nginx sets and hera's appends to, and from a loopback peer alone; the entry before the last where the last is an address of `forwarders` and one stands before it, else the last; each read as an address, IPv4 or IPv6, the client's the chosen one's canonical text, and the peer's own where one is no address or the request has no header; the limits before authentication and H2 by it, 300 a minute, bursts of 60 and four bodies in flight as before; a production request with no header logged once as `proxy.no_forwarded_address` and shown by health's `proxy` until the next start; and nothing of it a bar to a process on hera. And the limit for each device (C3.1), which no header moves: in `loopback` mode 600 signed requests a minute with bursts of 120, counted once a request is verified and its nonce taken, whatever address it came by; one beyond 429 `rate_limited` with its `{n}` and `retry_after_s`, spending nothing; a device's two keys one count; a `pair:` key no device's and not counted; kept in memory; the paced reads of C3.2 beside it; and none in `addresses` mode.
 - **CC-78.** The static routes of `loopback` mode: thirteen, each explicit, the client's eight pages, which serve `index.html`, `/sw.js`, `/manifest.webmanifest`, `/build.json`, and one name's depth under `/assets/` and `/icons/`, each with its type by its extension, `Cache-Control` `public, max-age=31536000, immutable` for a file of `assets/` and `no-cache` for every other; served unsigned to GET alone, told by the route's canonical path, and none in `addresses` mode; no catch-all, every other path a call that is 401 `signature_missing` unsigned; a bundle serving its four root files and the named files of its two directories, each a regular file under its resolved root; `build.json`'s form, `bundle` and `files`; production's bundle read once and whole, its start refused without a whole one, and development's looked up at each request. And the headers on every response of the mode, a refusal's and the stream's included: the five security headers, each with its exact value; `Strict-Transport-Security: max-age=31536000` under an `https` origin on a request that carried `X-Forwarded-For`; `Cache-Control` `no-store` on everything but a static route's 200; `X-Accel-Buffering: no` on the stream; no `Server` header; neither proxy adding a header; none of them in `addresses` mode, which keeps aiohttp's `Server`; and the one residue, aiohttp's bare 400 for a request its parser refuses.
+- **CC-79.** The platform `web`: its link, `<origin>/pair#<code>`, the one-time code in the fragment, with a development gateway's loopback link beside it where its `origin` is another; comparison code v2, over the code, the key and the origin; and vector P2.
