@@ -191,6 +191,8 @@ On hera the service is to come from nix-config, by John's decision of 2026-11-16
 
    Backing it out is not approving the earlier commit alone, and it has an order of its own, in the director's record: `docs/DIRECT-THREADS.md` in the conductor repository, "Rolling back the handover" (below, "Rolling back").
 
+   **The director's attention-only channel** (the conductor's 6f71f03; the contracts' C8.3, "A discussion moved to a thread") asks nothing of the operator. The gateway reads a discussion that the director moves out of the main channel by the receipts of its thread, and keeps its chat and the chat's history through the move; the table that the move adds to the live discussion store, `reply_locations`, is no drift for a copy approved before it. A copy approved at 6f71f03 or after makes that table itself, so for it, as for `turn_shown`, the live director's reload comes before the approval. With the setting on the scanner posts no unbound question and no routine diagnostic to Discord, and the app goes on showing each from the scanner's pass: `agent-inbox report` counts them as `in the app only`, never as `missing`.
+
 5. **The check under launchd, then the agent loaded for good**, at hera's screen. The plist runs `/Users/johnw/src/sys/agent-inbox/gateway/bin/agent-inbox`, which runs the venv beside it, so the venv is made in that checkout (above, "Set up and test"). From the repository's root:
 
    ```sh
