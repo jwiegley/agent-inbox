@@ -18,11 +18,15 @@ anything: no other `npm install`, no `npm update`, no `npx` of a package that
 is not installed. `.npmrc` holds `ignore-scripts=true`, so no package's install
 script ever runs.
 
-The lockfile is committed and is what makes the install work. npm 10.9.9
-cannot resolve the pinned set from `package.json` alone (it stops with `Cannot
-read properties of null (reading 'edgesOut')`), so the lockfile was resolved
-once with npm 11.19.0 (`npm install --ignore-scripts --package-lock-only`) and
-is in the form npm 10.9.9 left it in after its own install over it.
+The lockfile is committed and is what makes the install work. npm 10.9.9,
+hera's own, cannot resolve the pinned set from `package.json` alone: it stops
+with `Cannot read properties of null (reading 'edgesOut')`, a fault in its
+resolver and no refusal of a peer range. So the lockfile was resolved once
+with npm 11.19.0, the npm beside Node 24 in hera's nix store (`npm install
+--ignore-scripts --package-lock-only`), and is in the form npm 10.9.9 left it
+in after its own install over it. Those two steps, in that order, give this
+lockfile byte for byte. A change of a pin, which is the coordinator's to
+allow, needs them again: npm 10.9.9 alone cannot make the lockfile anew.
 
 ## Build
 
