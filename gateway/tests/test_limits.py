@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from agent_inbox import cli, limits
 from agent_inbox.audit import append_audit, verify_chain
 from agent_inbox.clock import ts
-from agent_inbox.limits import AddressLimiter, ReadPacer, make_kill_switch
+from agent_inbox.limits import BUCKETS_MOST, AddressLimiter, ReadPacer, make_kill_switch
 from agent_inbox.store import meta_get, meta_set
 from agent_inbox.vocab import error_body
 
@@ -133,6 +133,16 @@ def test_addresses_have_a_bucket_each_of_300_a_minute_bursts_of_60():
     assert all(a.take("192.168.1.30", T0) for _ in range(60)) and not a.take("192.168.1.30", T0)
     assert a.take("10.6.0.2", T0)
     assert not a.take("192.168.1.30", T0 + 0.199) and a.take("192.168.1.30", T0 + 0.2)
+
+
+def test_the_address_buckets_stay_bounded_by_dropping_those_that_are_full_again():
+    limiter = AddressLimiter()
+    for i in range(BUCKETS_MOST + 1):                       # each has spent one, so none is full and none is dropped
+        assert limiter.take(f"10.{i // 62500}.{i // 250 % 250}.{i % 250}", 1000.0)
+    assert len(limiter._buckets) == BUCKETS_MOST + 1
+    assert limiter.take("192.168.1.78", 1061.0)             # a minute on, every earlier bucket is full again
+    assert list(limiter._buckets) == ["192.168.1.78"]
+    assert all(limiter.take("10.0.0.0", 1061.0) for _ in range(60)) and not limiter.take("10.0.0.0", 1061.0)
 
 
 # The paced reads (C3.2; the dashboard's Task 10): the on-screen read's budget, the fourth, and the details', the fifth

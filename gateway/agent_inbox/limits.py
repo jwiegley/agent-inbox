@@ -24,6 +24,7 @@ from agent_inbox.config import Config
 from agent_inbox.store import meta_get, meta_set, txn
 from agent_inbox.vocab import GatewayError
 
+BUCKETS_MOST = 1024  # the addresses' buckets kept before those that are full again are dropped (`AddressLimiter`)
 TYPED_PER_MINUTE, TYPED_BURST = 15, 5  # §13.9: a device's typed operations
 RISKY_PER_MINUTE, RISKY_BURST = 2, 2  # §13.9: a device's risky answers
 # §13.9, C3.2: a device's item reads, its pane reads, its on-screen reads and its detail reads, each (`ReadPacer`)
@@ -76,17 +77,29 @@ class TokenBucket:
             return 0.0
         return math.ceil((MS_PER_MINUTE - self._level) / self.per_minute) / 1000
 
+    def full(self, now: float) -> bool:
+        """Whether the bucket holds its whole burst at `now`, spending none."""
+        self.can_take(now)  # earns what is due up to `now`
+        return self._level >= self.burst * MS_PER_MINUTE
+
 
 class AddressLimiter:
     """Requests per source address, counted before authentication (§12.7 check 0, SEC-17): `per_minute` a minute
-    with bursts of `burst`, in a bucket for each address. The listeners are bound to hera's LAN and WireGuard
-    addresses alone (§13.1), so the addresses are the home network's and the peers', and the buckets stay few."""
+    with bursts of `burst`, in a bucket for each address. The address is the peer's in `addresses` mode and the
+    client's, as the proxies forward it, in `loopback` mode (C0.7, CC-77), where it may be any address that reaches
+    the proxies and, from a process on hera, any address at all. So the buckets are kept bounded: when an address
+    that has no bucket arrives while there are BUCKETS_MOST or more, every bucket that is full again is dropped. A
+    full bucket and no bucket limit alike, since a bucket is made full, so no address gains by the drop."""
 
     def __init__(self, per_minute: int = 300, burst: int = 60) -> None:
         self.per_minute, self.burst = per_minute, burst
         self._buckets: dict[str, TokenBucket] = {}
 
     def take(self, address: str, now: float) -> bool:
+        """Spend a request of `address` at `now` if it has one, and say whether it had; before that, the drop of the
+        full buckets where `address` would be one more than BUCKETS_MOST."""
+        if address not in self._buckets and len(self._buckets) >= BUCKETS_MOST:
+            self._buckets = {known: bucket for known, bucket in self._buckets.items() if not bucket.full(now)}
         return _bucket(self._buckets, address, self.per_minute, self.burst).take(now)
 
 

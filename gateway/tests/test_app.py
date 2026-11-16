@@ -27,7 +27,7 @@ from agent_inbox.pairing import approve_device, comparison_code, lookup_key, ros
 from agent_inbox.sigs import parse_sig_headers
 from agent_inbox.tlsid import ensure_tls, server_context
 from agent_inbox.vocab import GatewayError
-from tests.helpers import as_loopback, recording_sites, sign_headers
+from tests.helpers import as_loopback, forwarded, recording_sites, sign_headers
 
 PIN = "2b985badf1bac8293f6b92e8c0acc1139bc5a5ecbbf97a6271dcf0d4f6c68af6"
 NOW = 1794090005
@@ -789,7 +789,10 @@ def test_a_loopback_listener_whose_port_is_held_is_logged_by_its_name_and_serves
             await listeners.retry()
             assert (listeners.missing, listeners.addresses) == ([], [("127.0.0.1", port)])
             async with aiohttp.ClientSession() as session:
-                async with session.post(f"http://127.0.0.1:{port}/v1/breaker/reset", data=b"{}") as r:
+                # The request as the proxies hand it on (C0.7, CC-77): one with no forwarded address would be logged
+                # too, as `proxy.no_forwarded_address`, this gateway being production's.
+                async with session.post(f"http://127.0.0.1:{port}/v1/breaker/reset", data=b"{}",
+                                        headers=forwarded("192.168.1.50")) as r:
                     assert await refused(r) == (401, "signature_missing")
         finally:
             await listeners.cleanup()

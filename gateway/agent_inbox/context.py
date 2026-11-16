@@ -79,6 +79,10 @@ class Context:
     # (`api.ha.settle_left`). Neither outlives the process: a start settles what a stop left from the store.
     ha_tasks: dict[str, asyncio.Task] = field(default_factory=dict)
     ha_unsettled: dict[str, str] = field(default_factory=dict)
+    # True once a production gateway in `loopback` mode took a request that carried no forwarded address (C0.7,
+    # CC-77), which the proxies before it never send: logged once, as `proxy.no_forwarded_address`, when it turns,
+    # and it stays so until the next start.
+    unforwarded: bool = False
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event
