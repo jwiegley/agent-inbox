@@ -344,7 +344,8 @@ def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[
     post is done, so both then stand in the chat: accepted, the store dropping no message.
 
     A row counts by its post where its discussion now stands, and a shown row there collapses onto no opening and
-    no reply that stands in another channel (`Discussion.elsewhere`; C8.3, "A discussion moved to a thread"): the
+    no reply that does not stand in the discussion's thread (`Discussion.elsewhere`; C8.3, "A discussion moved to
+    a thread"), one posted in another channel or one whose post in the thread Discord does not hold yet: the
     director moves a discussion from the main channel to a thread and counts a question by its post in the thread
     alone, so the message shown there after a hold is the one that a reply can be put to, whatever it repeats, and
     it makes its message for Send again to name."""

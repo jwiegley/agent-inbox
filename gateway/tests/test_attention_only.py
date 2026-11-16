@@ -248,6 +248,26 @@ def test_a_message_shown_in_the_thread_joins_the_chat_though_it_repeats_one_of_t
     assert keys_of(store)[-1] == f"shown:{DISCUSSION}:{F16}"
 
 
+@pytest.mark.parametrize("repeats", ["the opening", "a reply"])
+@pytest.mark.parametrize("state", ["new", "posting"])
+def test_a_message_shown_in_the_thread_joins_the_chat_while_discord_does_not_hold_what_it_repeats_there(tmp_path, state,
+                                                                                                       repeats):
+    # `publish` raised after the thread was made, or a turn's outcome is still on its way: the receipt stands in
+    # the thread and is not `done`, and the director counts a post only once every receipt of it there is. A reply
+    # under such a message is held as one under the old channel's is, so the shown message is what Send again names.
+    store = main_channel_store(tmp_path, discord=False, app=repeats == "a reply")
+    flip(store), claim(store), thread_made(store)
+    if repeats == "the opening":
+        post(store, f"opening:{DISCUSSION}:0", THREAD, state)      # the discussion stays `opening`
+        shown_after_hold(store, F16, "conv:req-1", OPENING, NOW - 30)
+    else:
+        opening_posted(store)
+        post(store, f"outcome:{app_event(0)}:0", THREAD, state)
+        shown_after_hold(store, F16, "conv:req-2", REPEATED, NOW - 30)
+    last = keys_of(store)[-1]
+    assert last == name_of(last) == f"shown:{DISCUSSION}:{F16}" and SHOWN.fullmatch(last)
+
+
 @pytest.mark.parametrize("repeats", ["a reply made in the thread", "a reply answered in the thread", "the opening"])
 def test_a_message_shown_in_the_thread_that_repeats_one_posted_there_makes_none(tmp_path, repeats):
     store = moved(main_channel_store(tmp_path, discord=False, app=repeats == "a reply answered in the thread"))

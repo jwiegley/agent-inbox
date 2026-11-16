@@ -64,8 +64,9 @@ class Discussion:
     request: str | None  # the native request that asked it, from `request_owners`
     rows: tuple[Row, ...] = ()  # its later and shown messages, oldest first by (created, kind, digest)
     # The director's names (C8.4) of its opening, `opening:<id>`, and of its turns' answers, `answer:<event>`, that
-    # stand in another channel than its thread, where the director counts them no more (C8.3, "A discussion moved to
-    # a thread"); none while it has no thread
+    # do not stand in its thread, where alone the director counts them (C8.3, "A discussion moved to a thread"):
+    # posted in another channel, or in the thread with a part that Discord does not hold yet; none while it has no
+    # thread
     elsewhere: frozenset[str] = frozenset()
     # It is `new` and its opening has a receipt of the main channel's, `surface:<id>:<n>`: a main-channel discussion
     # that the director is moving to a thread, `new` only until the thread's creation is claimed (C8.3)
@@ -155,17 +156,21 @@ def _rows(db: sqlite3.Connection, present: set[str], receipts: dict[str, list[tu
 def _elsewhere(discussion: str, thread: str | None, events: list[str],
                receipts: dict[str, list[tuple[object, bool]]], written: dict[str, object]) -> frozenset[str]:
     """`Discussion.elsewhere` of the discussion `discussion`, whose turns' events are `events`: the director's name
-    of its opening, and of each of those turns' answers, that stands in another channel than its `thread` (C8.3).
-    The opening does where it has a receipt, a thread's or the main channel's, and none of them in the thread. An
-    answer does where its outcome has a receipt and none in the thread; and, having none at all, as the answer to a
-    reply from the inbox in the main channel, for which nothing is posted (C8.4), where the director's own record of
-    where the turn was written, `reply_locations` (`written`), names another channel. A discussion without a thread
-    stands where all of its posts are, and has none."""
+    of its opening, and of each of those turns' answers, that does not stand in its `thread` as the director counts
+    a post there (C8.3; `question_posts` at 6f71f03): by its receipts in the thread, at least one, each `done` with
+    a message id. The opening does not where it has a receipt, a thread's or the main channel's, and Discord does
+    not hold every part of its post in the thread: none of it is there, or a part of it there is still on its way,
+    as when `publish` failed after the thread was made. An answer does not where its outcome has a receipt and
+    stands so; and, having none at all, as the answer to a reply from the inbox in the main channel, for which
+    nothing is posted (C8.4), where the director's own record of where the turn was written, `reply_locations`
+    (`written`), names another channel. A discussion without a thread stands where all of its posts are, and has
+    none."""
     if thread is None:
         return frozenset()
 
     def away(parts: list[tuple[object, bool]]) -> bool:
-        return bool(parts) and not _here(parts, thread)
+        here = _here(parts, thread)
+        return bool(parts) and not (here and all(held for _, held in here))
 
     found = set()
     if away(receipts.get(f"opening:{discussion}", []) + receipts.get(f"surface:{discussion}", [])):
