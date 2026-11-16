@@ -1,5 +1,6 @@
-"""The HTTP app (design §12.5, §12.7 checks 0 to 2; C3.1, C4): its two TLS listeners, its three middlewares and its
-calls.
+"""The HTTP app (design §12.5, §12.7 checks 0 to 2; C3.1, C4): its listeners, its three middlewares and its calls.
+The listeners are gateway.toml's `listen` (C0.1, CC-76): in `addresses` mode two, each over TLS, on hera's address on
+the LAN and on WireGuard; in `loopback` mode one, plain HTTP on 127.0.0.1, behind the two proxies (C0.7).
 
 Every request passes three middlewares, outermost first, and the first refusal ends it:
 - errors: a refusal (`GatewayError`) becomes C0.6's body; a request that no route takes is `not_found`; any other
@@ -43,7 +44,7 @@ from aiohttp import web
 
 from agent_inbox import pairing
 from agent_inbox.audit import append_audit, audit_body
-from agent_inbox.config import Config
+from agent_inbox.config import LOOPBACK, Config
 from agent_inbox.context import Context
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.logrule import log_event
@@ -116,8 +117,11 @@ def build_app(ctx: Context) -> web.Application:
 
 
 def _listeners_of(cfg: Config) -> dict[str, str]:
-    """hera's listeners, by name, `lan` then `wg`, each with its address: one named for both, as the development
-    gateway's 127.0.0.1 is, is the `lan` listener alone, bound once (the coordinator's ruling on Task 39, in 40d)."""
+    """hera's listeners, by name, each with its address. In `addresses` mode `lan` then `wg`: one address named for
+    both, as the development gateway's 127.0.0.1 is, is the `lan` listener alone, bound once (the coordinator's ruling
+    on Task 39, in 40d). In `loopback` mode (C0.1, CC-76) the one listener `loopback`, on 127.0.0.1."""
+    if cfg.listen == "loopback":
+        return {"loopback": LOOPBACK}
     named: dict[str, str] = {}
     for name, address in (("lan", cfg.lan), ("wg", cfg.wg)):
         if address not in named.values():
@@ -150,7 +154,9 @@ def check_bindable(cfg: Config) -> None:
     coordinator): each listener's address bound at the configured port and let go (`_unbindable`), which tells whether
     this host holds the address now and no other process holds the port on it (the residual round's ruling on the
     re-review of slice D). None that can be bound is an OSError, which fails the start at once, at no cost, launchd
-    starting it again ThrottleInterval later; one that can is enough to serve (`start_listeners`)."""
+    starting it again ThrottleInterval later; one that can is enough to serve (`start_listeners`). The error names
+    each listener with its address and why it failed, after `neither of hera's addresses can be bound`, or in
+    `loopback` mode, whose listener is one, `hera's loopback address cannot be bound`."""
     failed = []
     for name, address in _listeners_of(cfg).items():
         error = _unbindable(address, cfg.port)
@@ -158,7 +164,9 @@ def check_bindable(cfg: Config) -> None:
             return
         failed.append((name, address, error))
     first = failed[0][2]
-    raise OSError(first.errno, "neither of hera's addresses can be bound ("
+    what = "hera's loopback address cannot be bound" if cfg.listen == "loopback" else (
+        "neither of hera's addresses can be bound")
+    raise OSError(first.errno, what + " ("
                   + ", ".join(f"{name} {address}: {error.strerror or _error_code(error)}"
                               for name, address, error in failed) + ")")
 
@@ -170,9 +178,12 @@ class Listeners:
     addresses only narrows who can reach hera). Each try is a line in the log: `server.listening` with the listener's
     name once it is bound, and `server.listener_failed` with its name and the error's errno name while it cannot be,
     a failed site never kept. `cleanup` stops every site, the runner giving a request still at work
-    SHUTDOWN_TIMEOUT_S, cancelling it, and giving it as long again to end; no try binds after it."""
+    SHUTDOWN_TIMEOUT_S, cancelling it, and giving it as long again to end; no try binds after it. The listeners are
+    the mode's (`_listeners_of`), each served with `ssl_ctx`: None in `loopback` mode, whose one listener, `loopback`,
+    is plain HTTP and is tried again as any other is (C0.1; `start_listeners` holds the mode and the context to each
+    other)."""
 
-    def __init__(self, runner: web.AppRunner, cfg: Config, ssl_ctx: ssl.SSLContext) -> None:
+    def __init__(self, runner: web.AppRunner, cfg: Config, ssl_ctx: ssl.SSLContext | None) -> None:
         self.runner, self._cfg, self._ssl = runner, cfg, ssl_ctx
         self._names = _listeners_of(cfg)
         self.missing: list[str] = list(self._names)
@@ -208,13 +219,22 @@ class Listeners:
             await self.runner.cleanup()
 
 
-async def start_listeners(app: web.Application, cfg: Config, ssl_ctx: ssl.SSLContext) -> Listeners:
+async def start_listeners(app: web.Application, cfg: Config, ssl_ctx: ssl.SSLContext | None) -> Listeners:
     """Serve `app` with `ssl_ctx` on hera's two addresses, the LAN's and WireGuard's, at `cfg.port`, and on no other
     (§13.1, CC-1), with aiohttp's access log off (§12.9); an address named for both, as the development gateway's
     127.0.0.1 is, is bound once (the coordinator's ruling on Task 39, in 40d). Each address is bound on its own: one
     that cannot be is logged and left to `Listeners.retry`, and the other served meanwhile (the coordinator's ruling on
     M25 and M69). The listeners are returned for their retries and their cleanup; a fault other than a bind's cleans
-    up what was started and is raised."""
+    up what was started and is raised.
+
+    In `loopback` mode (C0.1, CC-76) the one listener is 127.0.0.1 at `cfg.port`, plain HTTP, and `ssl_ctx` is None.
+    A listener is TLS exactly in `addresses` mode: a context in `loopback` mode, and none in `addresses` mode, is a
+    ValueError, raised before the runner is set up, so that nothing is ever bound in the other mode's way."""
+    loopback = cfg.listen == "loopback"
+    if loopback and ssl_ctx is not None:
+        raise ValueError("the loopback listener is plain HTTP: it takes no TLS context")
+    if not loopback and ssl_ctx is None:
+        raise ValueError("the listeners on hera's addresses are TLS: they need a TLS context")
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=SHUTDOWN_TIMEOUT_S)
     await runner.setup()
     listeners = Listeners(runner, cfg, ssl_ctx)
@@ -228,10 +248,12 @@ async def start_listeners(app: web.Application, cfg: Config, ssl_ctx: ssl.SSLCon
 
 def listener_of(request: web.Request) -> str:
     """The listener a request came through, by its socket's local address: `lan`, `wg`, or `other` for any other
-    address or a socket that is gone."""
+    address or a socket that is gone; in `loopback` mode `loopback` for 127.0.0.1, and `other` likewise."""
     cfg = request.app[CTX].cfg
     sockname = None if request.transport is None else request.transport.get_extra_info("sockname")
     address = sockname[0] if sockname else None
+    if cfg.listen == "loopback":
+        return "loopback" if address == LOOPBACK else "other"
     return "lan" if address == cfg.lan else "wg" if address == cfg.wg else "other"
 
 

@@ -33,7 +33,9 @@ class Context:
     db: sqlite3.Connection
     clock: Clock
     tag_key: bytes  # the key of C7.1's tags
-    pin: str  # the leaf certificate's pin (CC-2), the comparison code's last line (C6.3)
+    # The leaf certificate's pin (CC-2), the comparison code's last line (C6.3); None in `loopback` mode, where the
+    # gateway has no TLS identity (C0.1).
+    pin: str | None
     switches: Switches
     addresses: AddressLimiter  # requests per source address, before authentication (§12.7 check 0)
     copy: CopyGuard | None = None  # the router copy's checks and C10.1's router_copy (§12.1)
