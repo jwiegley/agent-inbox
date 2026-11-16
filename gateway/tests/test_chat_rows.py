@@ -35,20 +35,22 @@ DAY = 86400
 LATER = "The index is rebuilt. Anything else?"
 SHOWN_TEXT = "The flush is in. Shall I rebuild the index now?"
 REPEATED = "Append speed it is.  Should the index\nbe rebuilt now?"     # ANSWERED, its white space otherwise
+THREAD = "1435990000000000001"                                           # the discussion's thread
 DISC_KEY, TURN_KEY, REPLY_KEY = f"disc:{DISCUSSION}", f"turn:{app_event(0)}", f"reply:{app_event(0)}"
 
 
 def rows_store(tmp_path, *, later=(), shown=(), posts=(), turns=(), path=None):
     """`line_store`'s store, one discussion opened at NOW - 3600 under `conv:req-1` and one turn answered ANSWERED at
     NOW - 598 under `conv:req-2`, with rows `(digest, request, context, created)` in each table and receipts
-    `(key, state, message)`; `turns` are `line_store`'s further turns."""
-    path = line_store(tmp_path, list(turns), path=path)
+    `(key, state, message)`, each in the discussion's thread, where the director posts for a discussion that has
+    one (`publish`, `show_current`); `turns` are `line_store`'s further turns."""
+    path = line_store(tmp_path, list(turns), thread=THREAD, path=path)
     with closing(sqlite3.connect(path)) as db, db:
         for table, rows in (("surface_messages", later), ("shown_messages", shown)):
             for digest, request, context, created in rows:
                 db.execute(f"INSERT INTO {table} VALUES (?,?,?,?,?)", (DISCUSSION, digest, request, context, created))
         for key, state, message in posts:
-            db.execute("INSERT INTO posts VALUES (?,?,?,?,?,?,NULL)", (key, "100", "body", state, message, NOW - 1))
+            db.execute("INSERT INTO posts VALUES (?,?,?,?,?,?,NULL)", (key, THREAD, "body", state, message, NOW - 1))
     return path
 
 

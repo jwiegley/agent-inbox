@@ -1,0 +1,211 @@
+# gateway/tests/test_attention_only.py
+"""What the gateway reads of the director's stores once the director keeps its main channel for cards (the
+conductor's 6f71f03, `[conductor.discord] attention_only`; contracts C1.2, C8.3, C8.4, C8.10): a discussion that
+lived in the main channel is moved to a thread at its next publish, and its output is posted again there under
+receipts whose key gains `:destination:<channel>`.
+
+The stores below are written with the statements of the director's own code at 6f71f03, `director/direct_threads.py`:
+`publish`'s flip, its claim, its thread and its opening, `post`'s key for an output made again in another channel,
+`post_later_messages` and `show_current`. Nothing of the director is run, and no file of it is read."""
+import itertools
+import sqlite3
+from contextlib import closing
+
+import pytest
+
+from agent_inbox.executors.discussion import SHOWN, name_of
+from agent_inbox.readers.discussions import Row, read_discussions
+from agent_inbox.shape.chats import shape_discussion_chat
+from tests.test_director_line import ANSWERED, DISCUSSION, LINE_STORE, NOW, OPENING, SESSION, TZ, app_event
+
+# Test helpers
+PARENT = "100"                        # the main channel, where the discussion lived
+THREAD = "1435990000000000900"        # the thread that the move makes for it
+REPLIED = "1435990000000000300"       # the event of a reply that John made in Discord, in the main channel
+D16, E16, F16 = "0123456789abcdef", "fedcba9876543210", "00112233445566ff"
+LATER = "The index is rebuilt. Anything else?"
+SHOWN_TEXT = "The flush is in. Shall I rebuild the index now?"
+# The tables that `connect()` makes since the line of `LINE_STORE`: the handover's (C8.4) and 6f71f03's.
+SINCE = """
+    CREATE TABLE IF NOT EXISTS turn_shown (
+      event TEXT PRIMARY KEY, shown TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS reply_locations (event TEXT PRIMARY KEY, channel TEXT NOT NULL);
+"""
+_ids = itertools.count(1435990000000001000)  # Discord's ids of the posts, each greater than the one before
+
+
+def post(store, key, channel, state="done"):
+    """One receipt as 6f71f03's `post` keys and leaves it: where a receipt of `key` stands for another channel, the
+    key gains `:destination:<channel>` and the old receipt is left as it is; the row is inserted `new`, and is
+    `posting` while Discord's answer is awaited and `done` with the message's id once Discord holds it. The key."""
+    with closing(sqlite3.connect(store)) as db, db:
+        previous = db.execute("SELECT channel FROM posts WHERE key=?", (key,)).fetchone()
+        if previous and previous[0] != channel:
+            key += ":destination:" + channel
+        db.execute("INSERT OR IGNORE INTO posts VALUES (?,?,?,'new',NULL,0,NULL)", (key, channel, "body"))
+        if state == "posting":
+            db.execute("UPDATE posts SET state='posting',attempted=? WHERE key=?", (NOW - 1, key))
+        elif state == "done":
+            db.execute("UPDATE posts SET state='done',message=? WHERE key=?", (str(next(_ids)), key))
+    return key
+
+
+def main_channel_store(tmp_path, *, later=(), shown=(), discord=True, app=False, later_state="done", path=None):
+    """A discussion store holding one discussion of SESSION as the older policy's `publish` left a main-channel
+    surface (6f71f03's channel branch, the same at 041c845): `active`, no thread, its surface `channel`, its opening
+    one receipted post in the main channel, `surface:<discussion>:0`. With `discord`, a reply that John made there
+    in Discord, answered ANSWERED under `conv:req-2`, its outcome posted in the main channel (`outcome`); with
+    `app`, a reply from the inbox answered the same, for which a main-channel surface posts nothing and
+    `turn_answers` keeps the time. `later` and `shown` are rows `(digest, request, context, created)` of
+    `surface_messages` and `shown_messages`, each posted in the main channel, a later message's receipt left
+    `later_state`."""
+    path = tmp_path / "direct-threads.sqlite3" if path is None else path
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(LINE_STORE + SINCE)
+        identity = '{"session": "%s", "tool": "claude", "remote": "local"}' % SESSION
+        db.execute("INSERT INTO discussions VALUES (?,?,?,?,?,NULL,?,NULL)",
+                   (DISCUSSION, "local/ingest-worker-3", identity, OPENING, "active", NOW - 3600))
+        db.execute("INSERT INTO surfaces VALUES (?,?,?)", (DISCUSSION, "channel", "conv:req-0"))
+        db.execute("INSERT INTO request_owners VALUES (?,?)", (DISCUSSION, "conv:req-1"))
+        for event in ([REPLIED] if discord else []) + ([app_event(0)] if app else []):
+            db.execute("INSERT INTO turns (event, discussion, body, prompt, state, baseline, send, created, result, "
+                       "wait, wait_at, sent_at, hold) VALUES (?,?,?,?,?,?,?,?,?,NULL,NULL,?,NULL)",
+                       (event, DISCUSSION, "Append speed most.", "prompt", "done", "{}", "{}", NOW - 600, ANSWERED,
+                        NOW - 598))
+            db.execute("INSERT INTO turn_requests VALUES (?,?)", (event, "conv:req-2"))
+            db.execute("INSERT INTO turn_bindings VALUES (?,?,?)", (event, "conv:req-1", OPENING))
+        if app:
+            db.execute("INSERT INTO turn_answers VALUES (?,?)", (app_event(0), NOW - 590))
+        for table, rows in (("surface_messages", later), ("shown_messages", shown)):
+            for digest, request, context, created in rows:
+                db.execute(f"INSERT INTO {table} VALUES (?,?,?,?,?)", (DISCUSSION, digest, request, context, created))
+    post(path, f"surface:{DISCUSSION}:0", PARENT)
+    if discord:
+        post(path, f"outcome:{REPLIED}:0", PARENT)
+    for digest, *_ in later:
+        post(path, f"later:{DISCUSSION}:{digest}:0", PARENT, later_state)
+    for digest, *_ in shown:
+        post(path, f"shown:{DISCUSSION}:{digest}:0", PARENT)
+    return path
+
+
+def flip(store):
+    """`publish`'s first write for a main-channel surface under the setting, one transaction: the surface becomes a
+    thread's, where each turn was written is kept, and the discussion is `new` until its thread exists."""
+    with closing(sqlite3.connect(store)) as db, db:
+        changed = db.execute("UPDATE surfaces SET kind='thread' WHERE discussion=? AND kind='channel'",
+                             (DISCUSSION,)).rowcount
+        if changed:
+            db.execute("INSERT OR IGNORE INTO reply_locations SELECT event,? FROM turns WHERE discussion=?",
+                       (PARENT, DISCUSSION))
+            db.execute("UPDATE discussions SET state='new' WHERE id=? AND thread IS NULL", (DISCUSSION,))
+
+
+def claim(store):
+    """`publish` claims the thread's creation, before it asks Discord for the thread."""
+    with closing(sqlite3.connect(store)) as db, db:
+        db.execute("UPDATE discussions SET state='opening' WHERE id=? AND state='new'", (DISCUSSION,))
+
+
+def thread_made(store):
+    """Discord made the thread: `publish` keeps its id."""
+    with closing(sqlite3.connect(store)) as db, db:
+        db.execute("UPDATE discussions SET thread=?,state='opening' WHERE id=?", (THREAD, DISCUSSION))
+
+
+def opening_posted(store):
+    """`publish` posts the opening in the thread, under the thread's own key, and the discussion is `active`."""
+    post(store, f"opening:{DISCUSSION}:0", THREAD)
+    with closing(sqlite3.connect(store)) as db, db:
+        db.execute("UPDATE discussions SET state='active' WHERE id=?", (DISCUSSION,))
+
+
+def later_posted(store, state="done"):
+    """`post_later_messages`: each later message posted in the discussion's thread, under the key it always had,
+    which `post` gives its destination where the main channel holds a receipt of it. The keys."""
+    with closing(sqlite3.connect(store)) as db:
+        digests = [digest for digest, in db.execute(
+            "SELECT digest FROM surface_messages WHERE discussion=? ORDER BY created,digest", (DISCUSSION,))]
+    return [post(store, f"later:{DISCUSSION}:{digest}:0", THREAD, state) for digest in digests]
+
+
+def moved(store):
+    """The whole move but for the later messages: the flip, the claim, the thread and its opening."""
+    flip(store), claim(store), thread_made(store), opening_posted(store)
+    return store
+
+
+def shown_after_hold(store, digest, request, context, created, state="done"):
+    """`show_current`: the session's current message after a hold, its row and its post in the discussion's
+    thread, or in the main channel while it has none."""
+    with closing(sqlite3.connect(store)) as db, db:
+        db.execute("INSERT OR IGNORE INTO shown_messages VALUES (?,?,?,?,?)",
+                   (DISCUSSION, digest, request, context, created))
+        thread, = db.execute("SELECT thread FROM discussions WHERE id=?", (DISCUSSION,)).fetchone()
+    return post(store, f"shown:{DISCUSSION}:{digest}:0", thread or PARENT, state)
+
+
+def rows_of(store):
+    (discussion,), _ = read_discussions(store)
+    return [(row.kind, row.posted) for row in discussion.rows]
+
+
+def shaped(store, **kw):
+    discussions, turns = read_discussions(store)
+    return shape_discussion_chat(SESSION, discussions, turns, session=None, positron_hosts=(), tz=TZ, now=NOW,
+                                 handover=True, **kw)
+
+
+def keys_of(store):
+    return [key for key, _ in shaped(store)[1]]
+
+
+# Question 1: the receipts of a moved output (C8.3, "Only once Discord holds it").
+
+@pytest.mark.parametrize("old,new,posted", [
+    ("done", "done", True),
+    ("posting", "done", True),     # the main channel's receipt was never confirmed: it is kept, and counts no more
+    ("done", "posting", False),    # Discord does not hold the thread's post yet
+    ("done", None, False),         # moved, and not posted again yet
+])
+def test_a_later_message_is_posted_by_the_receipts_of_the_thread_once_its_discussion_has_one(tmp_path, old, new,
+                                                                                            posted):
+    store = moved(main_channel_store(tmp_path, later=[(D16, "conv:req-2", LATER, NOW - 300)], later_state=old))
+    if new is not None:
+        assert later_posted(store, new) == [f"later:{DISCUSSION}:{D16}:0:destination:{THREAD}"]
+    (discussion,), _ = read_discussions(store)
+    assert discussion.rows == (Row("later", DISCUSSION, D16, "conv:req-2", LATER, NOW - 300, posted),)
+
+
+def test_a_row_counts_by_the_main_channels_receipts_until_its_discussion_has_a_thread(tmp_path):
+    store = main_channel_store(tmp_path, later=[(D16, "conv:req-2", LATER, NOW - 300)],
+                               shown=[(E16, "conv:req-7", SHOWN_TEXT, NOW - 30)])
+    assert rows_of(store) == [("later", True), ("shown", True)]
+    flip(store), claim(store)
+    assert rows_of(store) == [("later", True), ("shown", True)]    # no thread yet: the main channel is where it stands
+    thread_made(store)
+    assert rows_of(store) == [("later", False), ("shown", False)]  # nothing of it is posted in the thread yet
+    opening_posted(store), later_posted(store)
+    # the later message is posted again; a message shown before the move never is, and counts no more
+    assert rows_of(store) == [("later", True), ("shown", False)]
+
+
+def test_a_part_posted_again_counts_with_the_other_parts_of_the_thread_alone(tmp_path):
+    store = moved(main_channel_store(tmp_path, later=[(D16, "conv:req-2", LATER, NOW - 300)]))
+    post(store, f"later:{DISCUSSION}:{D16}:1", PARENT)             # the post had two parts in the main channel
+    first, = later_posted(store)
+    assert rows_of(store) == [("later", True)] and first.endswith(f":0:destination:{THREAD}")
+    post(store, f"later:{DISCUSSION}:{D16}:1", THREAD, "posting")  # its second part, on its way to the thread
+    assert rows_of(store) == [("later", False)]
+
+
+def test_a_moved_message_is_one_message_under_the_name_that_the_director_keeps_for_it(tmp_path):
+    # The pin of question 1: the receipt's key changes with the move and the row's name does not, so the chat holds
+    # the message once, and what is handed over for it is the director's own name, with no part and no destination.
+    store = moved(main_channel_store(tmp_path, later=[(D16, "conv:req-2", LATER, NOW - 300)]))
+    later_posted(store)
+    keys = keys_of(store)
+    assert keys == [f"disc:{DISCUSSION}", f"turn:{REPLIED}", f"reply:{REPLIED}", f"later:{DISCUSSION}:{D16}"]
+    names = [name_of(key) for key in keys if not key.startswith("turn:")]
+    assert names == [f"opening:{DISCUSSION}", f"answer:{REPLIED}", f"later:{DISCUSSION}:{D16}"]
+    assert all(SHOWN.fullmatch(name) for name in names)

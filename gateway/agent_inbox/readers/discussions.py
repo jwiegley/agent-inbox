@@ -4,6 +4,10 @@ that cannot be read raises `routerstore.RouterUnavailable`. R2 adds four columns
 store that lacks one reads it as None. A discussion's later messages and the messages shown after its holds, the rows
 of `surface_messages` and `shown_messages`, are read with the receipts of their Discord posts (C8.3, "Later messages
 and messages shown after a hold"); a store that lacks one of those tables, as one made before AR1, holds no row of it.
+A receipt counts for a discussion only in the channel where the discussion now stands, its thread once it has one:
+the director moves a discussion out of the main channel and posts its output again in the thread, under receipts
+whose key ends `:destination:<channel>`, and counts a question by its post there alone (C8.3, "A discussion moved
+to a thread"; the conductor's 6f71f03).
 A turn's, a discussion's or a row's text is kept as the director wrote it; whoever serves it sanitizes it first (§12.2
 item 2)."""
 import re
@@ -21,9 +25,13 @@ _DISCUSSIONS = ("SELECT d.id, d.location, d.identity, d.context, d.state, d.thre
                 "FROM discussions d LEFT JOIN request_owners o ON o.discussion = d.id ORDER BY d.created, d.id")
 # C8.3's two tables of rows, each with the kind its rows are and its receipts' keys begin with.
 _ROW_TABLES = (("later", "surface_messages"), ("shown", "shown_messages"))
-# The receipts of the rows' Discord posts, keyed `<kind>:<discussion>:<digest>:<n>`, one for each part of a post:
-# these rows and these columns of `posts`, and nothing else of the table (C8.3). GLOB compares case as it stands.
-_RECEIPTS = "SELECT key, state, message FROM posts WHERE key GLOB 'later:*' OR key GLOB 'shown:*'"
+# The receipts that are read of `posts`, one for each part of a post, these rows and these columns and nothing else of
+# the table (C8.3): those of a row's Discord post, keyed `<kind>:<discussion>:<digest>:<n>`, by which the row is
+# posted. GLOB compares case as it stands.
+_RECEIPTS = "SELECT key, channel, state, message FROM posts WHERE key GLOB 'later:*' OR key GLOB 'shown:*'"
+# What the director adds to the key of a post that it makes again in another channel, with that channel after it
+# (`direct_threads.post` at 6f71f03): the receipt of the first channel keeps the key as it was.
+_DESTINATION = ":destination:"
 _MESSAGE_ID = re.compile(r"[0-9]+")  # a Discord message id
 
 
@@ -36,7 +44,9 @@ class Row:
     request: str  # the native request the message stands under
     context: str  # the message's words
     created: float  # Unix seconds: when the director made the row
-    posted: bool  # Discord holds every part of its post: it has a receipt, and each is `done` with a message id
+    # Discord holds every part of its post where its discussion now stands, its thread once it has one: it has a
+    # receipt there, and each one there is `done` with a message id
+    posted: bool
 
 
 @dataclass(frozen=True)
@@ -88,26 +98,44 @@ def _turn(record: tuple) -> Turn:
                 None if wait_at is None else float(wait_at), None if sent_at is None else float(sent_at), hold, request)
 
 
-def _rows(db: sqlite3.Connection) -> dict[str, tuple[Row, ...]]:
-    """Each discussion's rows of C8.3's two tables, oldest first by `(created, kind, digest)`, each with whether
-    Discord holds its post: it has a receipt, and every receipt of it, the rows of `posts` whose key is the row's
-    `<kind>:<discussion>:<digest>` and a last `:<n>`, is `done` with a message id of digits alone. A store that lacks
-    one of the two tables holds no row of it, and one that lacks `posts` no receipt."""
-    present = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    receipts: dict[str, list[bool]] = {}
+def _receipts(db: sqlite3.Connection, present: set[str]) -> dict[str, list[tuple[object, bool]]]:
+    """The receipts of `_RECEIPTS`, by the post each is of: for each part, the channel it was posted to and whether
+    Discord holds it, `done` with a message id of digits alone. A post's name is its receipt's key without the last
+    `:<n>`, the part's number, and without the `:destination:<channel>` after it, which the director gives the key
+    of a post that it makes again in another channel (C8.3), so that the receipts of both channels stand under the
+    one name, each with its own channel. A store that lacks `posts` holds no receipt."""
+    found: dict[str, list[tuple[object, bool]]] = {}
     if "posts" in present:
-        for key, state, message in db.execute(_RECEIPTS):
+        for key, channel, state, message in db.execute(_RECEIPTS):
             held = state == "done" and isinstance(message, str) and _MESSAGE_ID.fullmatch(message) is not None
-            receipts.setdefault(key.rpartition(":")[0], []).append(held)
+            found.setdefault(key.partition(_DESTINATION)[0].rpartition(":")[0], []).append((channel, held))
+    return found
+
+
+def _here(parts: list[tuple[object, bool]], thread: str | None) -> list[tuple[object, bool]]:
+    """Those of a post's receipts `parts` that are of the channel where its discussion now stands (C8.3): the ones
+    posted to its `thread`, where it has one; every one where it has none, since such a discussion has posted
+    nowhere but the main channel, whose id the gateway does not read."""
+    return parts if thread is None else [part for part in parts if part[0] == thread]
+
+
+def _rows(db: sqlite3.Connection, present: set[str], receipts: dict[str, list[tuple[object, bool]]],
+          threads: dict[str, str | None]) -> dict[str, tuple[Row, ...]]:
+    """Each discussion's rows of C8.3's two tables, oldest first by `(created, kind, digest)`, each with whether
+    Discord holds its post where its discussion now stands: it has a receipt there, and every receipt of it there,
+    the rows of `posts` under the row's name `<kind>:<discussion>:<digest>` (`_receipts`) in that channel (`_here`),
+    is `done` with a message id of digits alone. `threads` gives each discussion's thread. A store that lacks one of
+    the two tables holds no row of it, and one that lacks `posts` no receipt."""
     found: dict[str, list[Row]] = {}
     for kind, table in _ROW_TABLES:
         if table not in present:
             continue
         for discussion, digest, request, context, created in db.execute(
                 f"SELECT discussion, digest, request, context, created FROM {table}"):
-            parts = receipts.get(f"{kind}:{discussion}:{digest}", [])
+            parts = _here(receipts.get(f"{kind}:{discussion}:{digest}", []), threads.get(discussion))
             found.setdefault(discussion, []).append(
-                Row(kind, discussion, digest, request, context, float(created), bool(parts) and all(parts)))
+                Row(kind, discussion, digest, request, context, float(created),
+                    bool(parts) and all(held for _, held in parts)))
     return {discussion: tuple(sorted(rows, key=lambda row: (row.created, row.kind, row.digest)))
             for discussion, rows in found.items()}
 
@@ -116,8 +144,11 @@ def read_discussions(path: Path) -> tuple[list[Discussion], list[Turn]]:
     """Every discussion, with its rows, and every turn of the store at `path`, each once and oldest first, read in one
     transaction so that all of it agrees."""
     def read(db: sqlite3.Connection) -> tuple[list[Discussion], list[Turn]]:
-        rows = _rows(db)
-        discussions = [_discussion(record, rows.get(record[0], ())) for record in db.execute(_DISCUSSIONS)]
+        present = {name for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        records = db.execute(_DISCUSSIONS).fetchall()
+        threads = {record[0]: record[5] for record in records}
+        rows = _rows(db, present, _receipts(db, present), threads)
+        discussions = [_discussion(record, rows.get(record[0], ())) for record in records]
         return discussions, [_turn(record) for record in db.execute(_turns(db) + " ORDER BY t.created, t.event")]
     return read_ro(path, read)
 
