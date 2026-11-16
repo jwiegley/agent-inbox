@@ -53,7 +53,7 @@ from agent_inbox.readers.stewards import Decision, QuestionRow, StewardFiles, pa
 from agent_inbox.receipts import holds_answer, line_receipt, record_receipt, with_receipt, writer_of
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import pending_calls
-from agent_inbox.shape.chats import BINDABLE
+from agent_inbox.shape.chats import binds
 from agent_inbox.shape.risk import norm_label
 from agent_inbox.sources import Snapshot
 from agent_inbox.store import (IN_FLIGHT_STATES, due_returns, get_item, items_by_ids, open_items, put_item,
@@ -115,14 +115,14 @@ class Withdrawal:
 
     def _read_reach(self, snap: Snapshot) -> None:
         """What a closed item's Chat can reach this tick (C1.2), read once from its snapshot: the sessions its catalog
-        lists, and those with a discussion in `opening` or `active`, the states in which a chat is bound
-        (`shape.chats.BINDABLE`), as the chat's own shaper and the calls read it; a discussion still `new` binds
-        nothing, and its session's Chat goes by the direct route. A discussion store that could not be read binds
-        none."""
+        lists, and those with a discussion that binds its chat (`shape.chats.binds`), as the chat's own shaper and
+        the calls read it: one in `opening` or `active`, or one that is `new` while the director moves it to a
+        thread; any other discussion still `new` binds nothing, and its session's Chat goes by the direct route. A
+        discussion store that could not be read binds none."""
         self._listed = frozenset(snap.sessions)
         discussions = () if snap.discussions is None else snap.discussions[0]
         self._bound_sessions = frozenset(discussion.identity.get("session") for discussion in discussions
-                                         if discussion.state in BINDABLE)
+                                         if binds(discussion))
 
     def _bound(self, session_id: object) -> bool:
         """Whether this tick's discussions bind the chat of `session_id`; false for no session."""

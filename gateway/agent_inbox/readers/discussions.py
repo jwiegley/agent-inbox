@@ -29,7 +29,7 @@ _ROW_TABLES = (("later", "surface_messages"), ("shown", "shown_messages"))
 # the table (C8.3): those of a row's Discord post, keyed `<kind>:<discussion>:<digest>:<n>`, by which the row is
 # posted; and, for their channel alone, those of a discussion's opening, `opening:<discussion>:<n>` in a thread and
 # `surface:<discussion>:<n>` in the main channel, and of a turn's outcome, `outcome:<event>:<n>`
-# (`Discussion.elsewhere`). GLOB compares case as it stands.
+# (`Discussion.elsewhere`, `Discussion.moving`). GLOB compares case as it stands.
 _RECEIPTS = ("SELECT key, channel, state, message FROM posts WHERE key GLOB 'later:*' OR key GLOB 'shown:*' "
              "OR key GLOB 'opening:*' OR key GLOB 'surface:*' OR key GLOB 'outcome:*'")
 # What the director adds to the key of a post that it makes again in another channel, with that channel after it
@@ -67,6 +67,9 @@ class Discussion:
     # stand in another channel than its thread, where the director counts them no more (C8.3, "A discussion moved to
     # a thread"); none while it has no thread
     elsewhere: frozenset[str] = frozenset()
+    # It is `new` and its opening has a receipt of the main channel's, `surface:<id>:<n>`: a main-channel discussion
+    # that the director is moving to a thread, `new` only until the thread's creation is claimed (C8.3)
+    moving: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,10 +96,12 @@ def _turns(db: sqlite3.Connection) -> str:
             "FROM turns t LEFT JOIN turn_requests r ON r.event = t.event")
 
 
-def _discussion(record: tuple, rows: tuple[Row, ...], elsewhere: frozenset[str]) -> Discussion:
+def _discussion(record: tuple, rows: tuple[Row, ...], elsewhere: frozenset[str], published: bool) -> Discussion:
+    """The discussion of `record`, a row of `_DISCUSSIONS`; `published` says that its opening has a receipt of the
+    main channel's, by which one that is `new` is one being moved (`Discussion.moving`)."""
     discussion_id, location, identity, context, state, thread, created, request = record
     return Discussion(discussion_id, location, json_object(identity), context, state, thread, float(created), request,
-                      rows, elsewhere)
+                      rows, elsewhere, state == "new" and published)
 
 
 def _turn(record: tuple) -> Turn:
@@ -188,7 +193,8 @@ def read_discussions(path: Path) -> tuple[list[Discussion], list[Turn]]:
         for turn in turns:
             events.setdefault(turn.discussion, []).append(turn.event)
         return [_discussion(record, rows.get(record[0], ()),
-                            _elsewhere(record[0], record[5], events.get(record[0], []), receipts, written))
+                            _elsewhere(record[0], record[5], events.get(record[0], []), receipts, written),
+                            bool(receipts.get(f"surface:{record[0]}")))
                 for record in records], turns
     return read_ro(path, read)
 
