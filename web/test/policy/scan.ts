@@ -1,0 +1,220 @@
+// The source scans of the policy tests: pure functions over a file's text or
+// bytes, so that each is itself tested on planted text (sources.test.ts,
+// copy.test.ts). A file is named by its path from web/, with "/". A scan is
+// the quick sign of a broken rule, never the proof: the proofs are the built
+// bundle's own test, the compile of core/ without the DOM library, and the
+// headers the gateway sends.
+
+export interface Finding { file: string; line: number; rule: string }
+
+// A rule and what it looks for; the expression is global, to find every place.
+interface Rule { readonly rule: string; readonly pattern: RegExp }
+
+// The rule of a token: the token itself wherever it begins a word, a comment
+// included, so that `eval(` is found and a function named `retrieval(` is not.
+function token(text: string): Rule {
+  return { rule: text, pattern: new RegExp("(?<![\\w$])" + text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g") };
+}
+
+function lineAt(text: string, index: number): number {
+  let line = 1;
+  for (let i = text.indexOf("\n"); i !== -1 && i < index; i = text.indexOf("\n", i + 1)) line += 1;
+  return line;
+}
+
+// One finding for each place a rule's expression matches, in the order of the lines.
+function findAll(file: string, text: string, rules: readonly Rule[]): Finding[] {
+  const findings: Finding[] = [];
+  for (const { rule, pattern } of rules)
+    for (const match of text.matchAll(pattern)) findings.push({ file, line: lineAt(text, match.index), rule });
+  return findings.sort((a, b) => a.line - b.line);
+}
+
+// P1: no HTML and no code from a string. A timer is a sink only when its first
+// argument is a string, so each timer has three tokens, one for each quote.
+const QUOTES = ['"', "'", "`"];
+const SINKS: readonly Rule[] = [
+  ...["innerHTML", "outerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML", "document.write", "DOMParser",
+    "createContextualFragment", "srcdoc", "eval(", "new Function"].map(token),
+  ...["setTimeout(", "setInterval("].flatMap((timer) => QUOTES.map((quote) => token(timer + quote))),
+  token("import("),                                                     // E28: no part of the build loads later
+  ...["localStorage", "sessionStorage", "document.cookie"].map(token),  // 7.3: nothing is stored but in IndexedDB
+  // Node's types are in the program for the tests' sake; nothing under src may lean on them.
+  { rule: "node", pattern: /\b(?:from|import)\s*\(?\s*["']node:/g },
+  { rule: "node", pattern: /(?<![\w$])process\./g },
+  { rule: "node", pattern: /(?<![\w$])Buffer(?![\w$])/g },
+];
+const STYLE: Rule = token("style=");                                    // 6.1: classes only
+
+export function scanSinks(file: string, text: string): Finding[] {
+  return findAll(file, text, file.endsWith(".tsx") ? [...SINKS, STYLE] : SINKS);
+}
+
+// The words after which a "/" begins a regular expression and does not divide.
+const BEFORE_A_REGEX = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do",
+  "else", "yield", "await"]);
+
+// The text with every comment, and the inside of every string, template and
+// regular expression, made spaces. Line breaks and the quotes stay where they
+// were, so an index or a line of the result is the text's own, and the code
+// inside a template's ${...} is kept as code. This reads TypeScript without
+// JSX, which is what core/ holds.
+function codeOf(text: string): string {
+  const out = text.split("");
+  const blank = (from: number, to: number): void => {
+    for (let i = from; i < to && i < out.length; i += 1) if (out[i] !== "\n") out[i] = " ";
+  };
+  const end = text.length;
+  // One number for each template the scan is inside: the braces open in its current ${...}.
+  const templates: number[] = [];
+  // Whether the code just before stands where a value is expected, so that a "/" begins a regular expression.
+  let valueExpected = true;
+
+  // Blanks a template's text from `from` to its closing quote or its next ${, and returns the index after that.
+  const templateText = (from: number): number => {
+    let i = from;
+    while (i < end) {
+      if (text[i] === "\\") i += 2;
+      else if (text[i] === "`") {
+        blank(from, i);
+        templates.pop();
+        valueExpected = false;
+        return i + 1;
+      } else if (text[i] === "$" && text[i + 1] === "{") {
+        blank(from, i);
+        valueExpected = true;
+        return i + 2;
+      } else i += 1;
+    }
+    blank(from, end);
+    return end;
+  };
+
+  let i = 0;
+  while (i < end) {
+    const c = text[i] ?? "";
+    const next = text[i + 1];
+    if (c === "/" && next === "/") {
+      const stop = text.indexOf("\n", i);
+      blank(i, stop === -1 ? end : stop);
+      i = stop === -1 ? end : stop;
+    } else if (c === "/" && next === "*") {
+      const stop = text.indexOf("*/", i + 2);
+      blank(i, stop === -1 ? end : stop + 2);
+      i = stop === -1 ? end : stop + 2;
+    } else if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < end && text[j] !== c && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
+      blank(i + 1, j);
+      i = j + 1;
+      valueExpected = false;
+    } else if (c === "`") {
+      templates.push(0);
+      i = templateText(i + 1);
+    } else if (c === "/" && valueExpected) {
+      // A regular expression ends at the first "/" outside a class, on its own line.
+      let j = i + 1;
+      let inClass = false;
+      while (j < end && text[j] !== "\n" && (inClass || text[j] !== "/")) {
+        if (text[j] === "\\") j += 1;
+        else if (text[j] === "[") inClass = true;
+        else if (text[j] === "]") inClass = false;
+        j += 1;
+      }
+      if (j < end && text[j] === "/") {
+        blank(i + 1, j);
+        i = j + 1;
+      } else i += 1;                                                    // no end on the line: it divided after all
+      valueExpected = false;
+    } else if (/[\w$]/.test(c)) {
+      let j = i + 1;
+      while (j < end && /[\w$]/.test(text[j] ?? "")) j += 1;
+      valueExpected = BEFORE_A_REGEX.has(text.slice(i, j));
+      i = j;
+    } else {
+      const depth = templates.length - 1;
+      if (c === "{" && depth >= 0) templates[depth] = (templates[depth] ?? 0) + 1;
+      if (c === "}" && depth >= 0) {
+        if (templates[depth] === 0) {
+          i = templateText(i + 1);
+          continue;
+        }
+        templates[depth] = (templates[depth] ?? 0) - 1;
+      }
+      if (!/\s/.test(c)) valueExpected = c !== ")" && c !== "]";
+      i += 1;
+    }
+  }
+  return out.join("");
+}
+
+// A module specifier is the string after `from`, after a bare `import`, or in `import(`.
+const SPECIFIER = /(?<![.\w$])(?:from\s*|import\s*\(?\s*)(["'])/g;
+const DOM_NAME = /(?<![\w$])(?:document|window)(?![\w$])/g;
+
+// 7.1: a file under src/core imports only core's own files and names nothing
+// of the DOM. The proof is the compile under tsconfig.core.json.
+export function scanCore(file: string, text: string): Finding[] {
+  if (!file.startsWith("src/core/")) return [];
+  const code = codeOf(text);
+  const findings: Finding[] = [];
+  for (const match of code.matchAll(SPECIFIER)) {
+    const from = match.index + match[0].length;
+    const specifier = text.slice(from, text.indexOf(match[1] ?? "", from));
+    if (!specifier.startsWith("./") && !specifier.startsWith("../")) findings.push({ file, line: lineAt(text, match.index), rule: "bare-import" });
+  }
+  for (const match of code.matchAll(DOM_NAME)) findings.push({ file, line: lineAt(text, match.index), rule: "dom" });
+  return findings.sort((a, b) => a.line - b.line);
+}
+
+// P3: an href is assigned in one file, where the link rule is.
+const HREF: readonly Rule[] = [{ rule: "href", pattern: /(?:\.\s*href|\[\s*["'`]href["'`]\s*\])\s*=(?!=)/g }];
+
+export function scanHref(file: string, text: string): Finding[] {
+  return file === "src/core/markdown/links.ts" ? [] : findAll(file, text, HREF);
+}
+
+// 7.6 item 5: the served digest is read in one file, to be compared with the
+// page's own and never sent back. A member access is a read; the key of an
+// object literal, or its name given to a decoder, is not.
+const DIGEST_READ: readonly Rule[] = [
+  { rule: "digest-read", pattern: /\.\s*display_digest(?![\w$])|\[\s*["'`]display_digest["'`]\s*\]/g },
+];
+
+export function scanDigestRead(file: string, text: string): Finding[] {
+  return file === "src/core/digest.ts" ? [] : findAll(file, text, DIGEST_READ);
+}
+
+// One finding for each line that holds a byte outside 0x20 to 0x7E other than LF.
+export function scanAscii(file: string, bytes: Uint8Array): Finding[] {
+  const findings: Finding[] = [];
+  let line = 1;
+  for (const byte of bytes) {
+    if (byte === 0x0a) line += 1;
+    else if ((byte < 0x20 || byte > 0x7e) && findings.at(-1)?.line !== line) findings.push({ file, line, rule: "ascii" });
+  }
+  return findings;
+}
+
+// The words and the three characters app/scripts/check-copy.sh forbids, found
+// as its grep finds them: anywhere in a line, whatever the case.
+const CHEER = ["ai summary", "great job", "awesome", "oops", "all caught up", "inbox zero", "\u2728", "\u{1F389}", "\u{1F916}"];
+// Text with a letter directly before a closing tag.
+const JSX_TEXT = />[^<>{}]*[A-Za-z][^<>{}]*<\//;
+// A string literal, bare or in braces, as the value of an attribute that is read out or shown.
+const SHOWN_ATTRIBUTE = /(?<![\w$-])(?:aria-label|title|placeholder|alt)\s*=\s*\{?\s*["'`]/;
+
+// At most one finding of each rule for a line. `cheer` holds in every file;
+// `literal` holds in a .tsx file under src/ui, where every line John reads is
+// a member of core/lines.ts, and a line that says `copy-ok:` and why is let be.
+export function scanCopy(file: string, text: string): Finding[] {
+  const ui = file.startsWith("src/ui/") && file.endsWith(".tsx");
+  const findings: Finding[] = [];
+  text.split("\n").forEach((content, index) => {
+    const lower = content.toLowerCase();
+    if (CHEER.some((word) => lower.includes(word))) findings.push({ file, line: index + 1, rule: "cheer" });
+    if (ui && !content.includes("copy-ok:") && (JSX_TEXT.test(content) || SHOWN_ATTRIBUTE.test(content)))
+      findings.push({ file, line: index + 1, rule: "literal" });
+  });
+  return findings;
+}
