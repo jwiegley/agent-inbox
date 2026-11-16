@@ -420,7 +420,7 @@ def test_a_pass_under_the_setting_pages_what_it_paged_before_though_discord_took
                                              "reconciliation"}],
            "deferred_notifications": [{"where": "local/ares-pipeline", "kind": kind,
                                        "reason": "attention-only channel: diagnostic retained locally"}
-                                      for kind in ("question", "stall", "error")]}
+                                      for kind in ("stall", "error")]}
     pages = parse_pass(raw, TZ).pages
     assert [(page.kind, page.where, page.detail) for page in pages] == [
         ("question", "local/ares-pipeline", "Shall I rebase onto main?"),
