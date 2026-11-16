@@ -595,8 +595,9 @@ RECORD_FAILURES = {  # how the record fails, with the store open beside the comm
     # amended for work/mac: version 6 adds roster_guard
     # amended for phase 2C: version 7 adds the notifier's tables
     # amended for phase 2D: version 8 adds steward_lines, and version 9 declarations
+    # amended for the web plan: version 10 adds pair_codes.name
     "version": (lambda store, monkeypatch: meta_set(store, "schema_version", "0"),
-                "the store has schema version 0; this gateway reads version 9"),
+                "the store has schema version 0; this gateway reads version 10"),
 }
 
 
