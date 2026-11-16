@@ -19,6 +19,7 @@ from agent_inbox.readers.run import RunResult, TextResult, run_json, run_text
 from agent_inbox.routercopy import CopyGuard
 
 if TYPE_CHECKING:  # the engine and the holds take a context, so their modules are imported only for the annotations
+    from agent_inbox.api.static import Bundle
     from agent_inbox.engine import Engine
     from agent_inbox.fleet import FleetCollector
     from agent_inbox.health import Health
@@ -83,6 +84,9 @@ class Context:
     # CC-77), which the proxies before it never send: logged once, as `proxy.no_forwarded_address`, when it turns,
     # and it stays so until the next start.
     unforwarded: bool = False
+    # The web client's bundle, which the static routes serve (C0.7, CC-78): None in `addresses` mode, which serves
+    # none; in `loopback` mode `api.app.build_app` gives a context without one the bundle under `web_root`.
+    bundle: Bundle | None = None
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event

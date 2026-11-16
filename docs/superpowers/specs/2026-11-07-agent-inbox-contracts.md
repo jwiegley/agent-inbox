@@ -130,6 +130,33 @@ The limits before authentication (C3.1), the rate and the bodies in flight, are 
 
 What this does not stop: a process on hera. It connects to the loopback listener as hera's nginx does and writes the header as it likes, so it is whatever client it names. The limits by address and H2 stop the other machines of the LAN, not hera's own processes.
 
+**Static routes** (CC-78). In `loopback` mode the gateway serves the web client's built bundle, the directory that `web_root` names, by thirteen routes, each explicit (the design of 2026-11-16, 5.6 rows 3 and 4, and 12.2):
+
+| Path | File of the bundle | `Content-Type` | `Cache-Control` |
+|---|---|---|---|
+| `/` | `index.html` | `text/html; charset=utf-8` | `no-cache` |
+| `/stream` | `index.html` | `text/html; charset=utf-8` | `no-cache` |
+| `/item/{tag}` | `index.html` | `text/html; charset=utf-8` | `no-cache` |
+| `/history` | `index.html` | `text/html; charset=utf-8` | `no-cache` |
+| `/fleet` | `index.html` | `text/html; charset=utf-8` | `no-cache` |
+| `/health` | `index.html` | `text/html; charset=utf-8` | `no-cache` |
+| `/settings` | `index.html` | `text/html; charset=utf-8` | `no-cache` |
+| `/pair` | `index.html` | `text/html; charset=utf-8` | `no-cache` |
+| `/assets/{file}` | `assets/<file>` | by the file's extension, below | `public, max-age=31536000, immutable` |
+| `/sw.js` | `sw.js` | `text/javascript; charset=utf-8` | `no-cache` |
+| `/manifest.webmanifest` | `manifest.webmanifest` | `application/manifest+json` | `no-cache` |
+| `/build.json` | `build.json` | `application/json` | `no-cache` |
+| `/icons/{file}` | `icons/<file>` | by the file's extension, below | `no-cache` |
+
+- **The names.** `{tag}` is 16 lowercase hex characters, a tag's form (C7.1), and `{file}` is a file's name, `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`. Both are the routes' own patterns, so a path out of them, `/item/0123456789ABCDEF` or `/assets/sub/app.js`, is none of the thirteen. A query is not read: `/pair?x=1` is `/pair`.
+- **The types** are fixed by extension: `.html` is `text/html; charset=utf-8`, `.js` `text/javascript; charset=utf-8`, `.css` `text/css; charset=utf-8`, `.json` `application/json`, `.webmanifest` `application/manifest+json` and `.png` `image/png`. A file of any other extension is not served.
+- **Unsigned, to GET alone, and only in `loopback` mode.** A GET that one of the thirteen takes passes with no signature (C3.1): the page must load before its key can sign anything. It is told by the canonical path of the route that took the request, as `/v1/ha/*` is, and never by how the path is spelt. No route takes HEAD or any other method. In `addresses` mode none of the thirteen is registered and no bundle is read. The caps before authentication (C3.1) count a static request by its client's address as they count any other.
+- **No catch-all.** No directory is served as one, and no route takes a path that the table does not list. Every other path, `/index.html`, `/assets/` and a path that only resembles one of these among them, and every other method on one of the thirteen, is a call of C3.1: unsigned it is 401 `signature_missing`. A route's file that the bundle does not serve is 404 `not_found`, in C0.6's body.
+- **What a bundle serves.** `index.html`, `sw.js`, `manifest.webmanifest` and `build.json` at its root, and each entry directly under `assets/` and `icons/` whose name is a file's name whole, as above, and ends in one of the six extensions. A file is read only where its path, resolved, lies under the bundle's resolved root and is a regular file. Anything else is not served and is no error: a link that leaves the root, a directory, a subdirectory's file, a name out of form (a dotfile), a type not listed (a source map).
+- **`build.json`** is a JSON object, in UTF-8, `{"bundle": <text>, "files": [<path>]}`: `bundle` is the bundle's id, 64 lowercase hex characters, and `files` is a list of texts, each a path as a browser asks for it, beginning with `/`, that names a file the bundle serves, as `/assets/<name>`, `/icons/<name>` or `/manifest.webmanifest`. It is served as it stands.
+- **Production** reads the bundle once, whole, into memory, when the app is built, before anything of a stop is recovered and before a listener is bound, and serves from memory: a file written afterwards is not served until the next start. The start is refused where the bundle is not whole: `web_root` is no directory; one of the four root files is not served; `build.json` is out of its form; or a path of its `files`, its leading `/` dropped, names no file the bundle serves. The fault names the file or `build.json`'s key, and never anything a file holds.
+- **Development** reads nothing at its start and looks each file up as it is asked, by the same rule, so that a build that is watched shows at the next reload; a file that is not there is 404 `not_found`. It reads `build.json`'s `bundle` again whenever the file's size or modification time has changed, and has none while the file is out of its form.
+
 ## 1. The item (§4)
 
 ### 1.1 Fields (§4.2; CC-8)
@@ -687,7 +714,7 @@ data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
 
 ### 3.1 Common rules
 
-- **Signing.** Every request from the app is signed (C4), reads and the stream included. `/v1/ha/*` carry Home Assistant's secret instead (C7.3).
+- **Signing.** Every request from the app is signed (C4), reads and the stream included. `/v1/ha/*` carry Home Assistant's secret instead (C7.3). In `loopback` mode a GET of one of the static routes of C0.7 (CC-78) carries nothing and passes unsigned, as the page must load before its key can sign: like `/v1/ha/*` it is told by the canonical path of the route that takes the request, so a path that no static route takes is a signed call however it is spelt.
 - **Order of checks.** The gateway applies §12.7's order and stops at the first failure.
 - **Caps** before authentication (§12.7 check 0): headers 8 KiB; bodies 64 KiB from the app, 8 KiB from Home Assistant, 4 KiB for pairing; requests per source address rate-limited, 300 a minute with bursts of 60, and at most 4 of one address with a body still being read, one more getting 429 `rate_limited` with `retry_after_s` 1. In `loopback` mode the source address is the client's address of C0.7 (CC-77), for the rate and for the bodies in flight alike, and the numbers are the same. A head not whole within 10 s of its connection's opening or of the last response on it, and a body not whole within 10 s of its head, close the connection with no answer, as 10 s idle between requests does.
 - **Holds** (CC-17). Every held write (C3.3, C3.4) carries `hold_ms`, an integer from 0 to 10,000 (the 0-to-5 s setting, doubled while VoiceOver runs), and answers **202** with:
@@ -758,6 +785,7 @@ data: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}
 | `GET /v1/stewards/{name}` (CC-55) | sig | | 200 |
 | `POST /v1/ha/answer` | HA secret | no | 202, C7.3 |
 | `POST /v1/ha/report` | HA secret | no | 200, C7.4 |
+| `GET` the static routes of C0.7 (CC-78), in `loopback` mode | none | | 200 |
 
 ### 3.2 Reads
 
@@ -3098,3 +3126,4 @@ Each of these settles a shape the design left to the builder (§18). Each sectio
 - **CC-75.** A reply under a message that the director does not hold goes by the direct route (John's decision of 2026-11-15, which takes the place of the ruling that held it): in a chat whose route is `discussion`, while the copy carries `handover`, a message, a Send again or a notification's reply whose capture is of the kind `not_directors`, the message named being an agent message of the chat that came by none of the director's rows and the chat's newest agent message at acceptance, and for a notification's reply its ask the item's, is typed at the session's prompt under the direct route's own checks, with `binding` `null` and nothing submitted to R2; the kinds `not_newest`, `none`, `unknown` and `unnamed`, each handed over as `other` and held by the director as before; the route settled before its checks and kept on the write's row, a replay judged by that row; one writer at a time, the direct route typing nothing into a session that a discussion binds while a turn of its discussions is `received`, `submitting` or `waiting` or a discussion message of the gateway's own is on its way, the message then `held_unsent` with Send again; withdrawal's rule 5 knowing the request of every send of the gateway's own; and `handover.held` counting the director's holds alone.
 - **CC-76.** The listener mode and its four keys: `listen`, `addresses` by default or `loopback`, one plain HTTP listener on 127.0.0.1 with no TLS identity, `lan` and `wg` then neither required nor read; and `origin`, `web_root` and `forwarders`, each in its form, which stand only with `listen = "loopback"`, required there in production and defaulted in development.
 - **CC-77.** The client's address in `loopback` mode: read from the end of `X-Forwarded-For`, which Vulcan's nginx sets and hera's appends to, and from a loopback peer alone; the entry before the last where the last is an address of `forwarders` and one stands before it, else the last; each read as an address, IPv4 or IPv6, the client's the chosen one's canonical text, and the peer's own where one is no address or the request has no header; the limits before authentication and H2 by it, 300 a minute, bursts of 60 and four bodies in flight as before; a production request with no header logged once as `proxy.no_forwarded_address` and shown by health's `proxy` until the next start; and nothing of it a bar to a process on hera.
+- **CC-78.** The static routes of `loopback` mode: thirteen, each explicit, the client's eight pages, which serve `index.html`, `/sw.js`, `/manifest.webmanifest`, `/build.json`, and one name's depth under `/assets/` and `/icons/`, each with its type by its extension, `Cache-Control` `public, max-age=31536000, immutable` for a file of `assets/` and `no-cache` for every other; served unsigned to GET alone, told by the route's canonical path, and none in `addresses` mode; no catch-all, every other path a call that is 401 `signature_missing` unsigned; a bundle serving its four root files and the named files of its two directories, each a regular file under its resolved root; `build.json`'s form, `bundle` and `files`; production's bundle read once and whole, its start refused without a whole one, and development's looked up at each request.

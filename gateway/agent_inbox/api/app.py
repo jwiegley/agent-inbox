@@ -20,7 +20,10 @@ Every request passes three middlewares, outermost first, and the first refusal e
   of its device, the key's type for the call (CC-26), the body's digest, the signature, and last the nonce, so that
   only a verified request takes a place in the nonce cache. A call of `/v1/ha/*` that the caps let through carries
   no signature and passes unsigned: Home Assistant holds no key of the app's, and its calls are authenticated by
-  their handler, by the secret's hash and the source address (`api.ha`, H1 and H2).
+  their handler, by the secret's hash and the source address (`api.ha`, H1 and H2). A GET that one of the static
+  routes took passes unsigned too (`_static_call`; C0.7, CC-78): the thirteen that serve the web client's bundle in
+  `loopback` mode (`api.static`), each by its route's canonical path, so that a browser can load the page that holds
+  its key before it can sign anything. The caps count such a request by its client's address as they do any other.
 
 A handler then finds the key id that signed (`KEYID`), its device as C6.5 shows it (`DEVICE`, None for a pairing's
 `pair:` key) and the three signature headers whole (`SIG_HEADERS`), and parses the body with `json_body`. Requests
@@ -45,6 +48,7 @@ from typing import TypeVar
 from aiohttp import web
 
 from agent_inbox import pairing
+from agent_inbox.api import static
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.config import LOOPBACK, Config
 from agent_inbox.context import Context
@@ -99,7 +103,13 @@ _dumps = partial(json.dumps, ensure_ascii=False, allow_nan=False)
 
 def build_app(ctx: Context) -> web.Application:
     """The gateway's app over `ctx`: the three middlewares and every group of calls (C3). A context that has no
-    fleet collector is given one, since the fleet's calls serve its snapshot (C3.7); one that has keeps its own."""
+    fleet collector is given one, since the fleet's calls serve its snapshot (C3.7); one that has keeps its own.
+
+    In `loopback` mode (C0.7, CC-78) the app serves the web client's bundle too, by the thirteen static routes
+    (`api.static.routes`): a context that has no bundle is given the one under gateway.toml's `web_root`
+    (`api.static.load_bundle`), which in production is read here, once and whole, and stops the start with a
+    `static.BundleError` where it is not whole; one that has a bundle keeps its own. In `addresses` mode no static
+    route is registered and no bundle is read."""
     # Each group of calls imports this module's helpers, so it comes in here.
     from agent_inbox.api import builds, chats, ha, reads, roster, router, writes
     from agent_inbox.api import fleet as fleet_api
@@ -117,6 +127,10 @@ def build_app(ctx: Context) -> web.Application:
     app.add_routes(writes.routes(ctx))
     app.add_routes(chats.routes(ctx))
     app.add_routes(ha.routes(ctx))
+    if ctx.cfg.listen == "loopback":
+        if ctx.bundle is None:
+            ctx.bundle = static.load_bundle(ctx.cfg)
+        app.add_routes(static.routes(ctx, ctx.bundle))
     return app
 
 
@@ -421,6 +435,8 @@ def _authenticate(ctx: Context):
     async def authenticate(request: web.Request, handler: Handler) -> web.StreamResponse:
         if _ha_call(request):  # Home Assistant's, which the caps let through: its handler authenticates it (H1, H2)
             return await handler(request)
+        if _static_call(request):  # a file of the web client's bundle, which no key of the app's can yet sign for
+            return await handler(request)
         sig = parse_sig_headers(request.headers)  # unchanged, so that a repeated header reaches its check
         now = ctx.clock.now()
         check_created(sig.created, now)
@@ -450,6 +466,15 @@ def _ha_call(request: web.Request) -> bool:
     (`_call_of`): the canonical path of the route that takes it, so that no path, however it is spelt, passes
     unsigned to a route of the app's; or its own path when no route takes it, which ends `not_found`."""
     return _call_of(request)[1].startswith("/v1/ha/")
+
+
+def _static_call(request: web.Request) -> bool:
+    """Whether the request is to one of the static routes (C0.7, CC-78): a GET that a route took, whose resource's
+    canonical path is one of `static.CANONICAL`. It is told by the route and not by the path, so no spelling of a
+    path passes unsigned to a route of the app's; and a path that only spells a static route's name where none is
+    registered, as in `addresses` mode, has no route and stays a signed call."""
+    resource = request.match_info.route.resource
+    return request.method == "GET" and resource is not None and resource.canonical in static.CANONICAL
 
 
 def _beside_caps(ctx: Context, request: web.Request) -> dict | None:

@@ -800,6 +800,36 @@ def test_serve_in_the_loopback_mode_makes_no_tls_directory_and_binds_127_0_0_1_a
     assert len(sites) == 1 and sites[0][0] == "127.0.0.1", sites
 
 
+from agent_inbox.api import static
+from tests.helpers import as_loopback, web_bundle
+
+def test_a_production_start_without_a_whole_bundle_fails_before_anything_is_recovered(tmp_path, monkeypatch):
+    # C0.7, CC-78: production's bundle is read when the app is built, the first thing a start does
+    ctx = as_loopback(serving_ctx(tmp_path, monkeypatch), port=0)
+    (ctx.cfg.web_root / "index.html").unlink()
+    with pytest.raises(static.BundleError):
+        run(server.serve_context(ctx, None))
+    assert logged(tmp_path, "server.recovered") == []
+    assert ctx.runners == [] and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL     # nothing bound, nothing left
+    # Beyond the brief, the positive beside that negative: with the bundle whole again the same start recovers, in
+    # the same log, and serves the page.
+    web_bundle(ctx.cfg.web_root)
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, None))
+        try:
+            await until(lambda: ctx.runners, timeout=20.0)
+            (_, port), = ctx.runners[0].addresses
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"http://127.0.0.1:{port}/pair") as r:
+                    assert (r.status, r.headers["Content-Type"]) == (200, "text/html; charset=utf-8")
+        finally:
+            if signal.getsignal(signal.SIGTERM) not in (signal.SIG_DFL, None):  # still serving: stop it
+                os.kill(os.getpid(), signal.SIGTERM)
+            await serving
+    run(go())
+    assert len(logged(tmp_path, "server.recovered")) == 1
+
+
 def test_build_context_in_the_loopback_mode_has_no_pin_and_makes_no_tls_identity(tmp_path):
     (tmp_path / "gateway.toml").write_text(f'listen = "loopback"\nconductor_dir = "{tmp_path / "conductor"}"\n')
     cfg = load_config("dev", state_dir=tmp_path)
