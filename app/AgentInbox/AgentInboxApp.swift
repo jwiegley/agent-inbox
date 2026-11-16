@@ -380,12 +380,15 @@ private struct NarrowWhenAsked: ViewModifier {
 
 /// On the Mac, a stream window narrower than the three columns need (`SplitColumns`) is drawn at a compact width, so that the
 /// columns collapse into the phone's stack with the stream in front, as an iPad's narrow window does (§11): Catalyst keeps a
-/// regular width class at every width. The iPhone and the iPad keep the system's width class.
+/// regular width class at every width. The reader hands its whole size on, since it would otherwise place a screen that
+/// does not fill it, as the pairing screen, at its top left. The iPhone and the iPad keep the system's width class.
 private struct StackWhenNarrowOnTheMac: ViewModifier {
     func body(content: Content) -> some View {
         #if targetEnvironment(macCatalyst)
         GeometryReader { window in
-            content.environment(\.horizontalSizeClass, SplitColumns.fit(width: window.size.width) ? .regular : .compact)
+            content
+                .environment(\.horizontalSizeClass, SplitColumns.fit(width: window.size.width) ? .regular : .compact)
+                .frame(width: window.size.width, height: window.size.height)
         }
         #else
         content

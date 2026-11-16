@@ -12,7 +12,7 @@ import UIKit
 /// the scanner, asked for first when John has not yet been asked, rather than an empty sheet (ruling on Task 31's scanner,
 /// Task 35b). While the device keeps a pairing, as during a rekey, the stream's title leads back to the stream. Every line
 /// is `PairingFlow`'s or hera's, shown as it stands. The Mac's build, which has no camera's scanner, shows
-/// `Paste the pairing link from agent-inbox pair on hera.` over the system's Paste in place of Scan; pasted text goes to
+/// `Paste the pairing link from agent-inbox pair on hera.` over a Paste button in place of Scan; pasted text goes to
 /// `PairingFlow.pasted(_:)`, as does Edit > Paste or ⌘V (`PasteTarget`), and a link opened on the Mac reaches `InboxApp.open`
 /// as on the iPhone (C6.1).
 struct PairingView: View {
@@ -56,10 +56,14 @@ struct PairingView: View {
                     .font(.body)
                     .foregroundStyle(Theme.secondary)
                     .multilineTextAlignment(.center)
-                // The system's paste control, drawn `Lines.paste`, which reads the pasteboard without asking.
-                PasteButton(payloadType: String.self) { strings in
-                    Task { @MainActor in await flow.pasted(strings.first ?? "") }
+                // The app's own button: the system's paste control (`PasteButton`) draws nothing in the Catalyst build
+                // and takes no click (seen on hera under macOS 27.2), which left the screen with its hint alone.
+                Button {
+                    Task { await flow.pasted(PasteTarget.pasteboardText()) }
+                } label: {
+                    Text(verbatim: Lines.paste)
                 }
+                .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 // Edit > Paste and ⌘V paste too, as the button does.
                 .background(PasteTarget { text in Task { await flow.pasted(text) } })
@@ -167,7 +171,7 @@ struct PairingView: View {
 #if targetEnvironment(macCatalyst)
 /// Takes Edit > Paste and ⌘V on the Mac's pairing screen, which has no text field to take them: a responder that becomes the
 /// first one as it joins the window and hands the pasteboard's text, or a link copied as a URL alone, to `pasted`. The paste
-/// is John's own act, so its read of the pasteboard raises no prompt.
+/// is John's own act, as a click on the screen's Paste button is, which reads the same.
 private struct PasteTarget: UIViewRepresentable {
     let pasted: @MainActor (String) -> Void
 
@@ -179,6 +183,13 @@ private struct PasteTarget: UIViewRepresentable {
 
     func updateUIView(_ view: TargetView, context: Context) {
         view.pasted = pasted
+    }
+
+    /// The pasteboard's text, or a link copied as a URL alone; empty when it holds neither.
+    @MainActor
+    static func pasteboardText() -> String {
+        let board = UIPasteboard.general
+        return board.string ?? board.url?.absoluteString ?? ""
     }
 
     final class TargetView: UIView {
@@ -198,8 +209,7 @@ private struct PasteTarget: UIViewRepresentable {
         }
 
         override func paste(_ sender: Any?) {
-            let board = UIPasteboard.general
-            pasted?(board.string ?? board.url?.absoluteString ?? "")
+            pasted?(PasteTarget.pasteboardText())
         }
     }
 }
