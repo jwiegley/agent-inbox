@@ -1,0 +1,25 @@
+{
+  "name": "agent-inbox-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && tsc --noEmit -p tsconfig.core.json && vite build && node scripts/stamp.mjs",
+    "watch": "vite build --watch",
+    "test": "vitest run",
+    "e2e": "sh scripts/e2e.sh"
+  },
+  "dependencies": {
+    "@preact/signals": "1.3.4",
+    "preact": "10.29.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.1",
+    "@preact/preset-vite": "2.10.2",
+    "@types/node": "22.19.17",
+    "fake-indexeddb": "6.2.6",
+    "typescript": "5.9.3",
+    "vite": "7.3.7",
+    "vitest": "4.1.12"
+  }
+}

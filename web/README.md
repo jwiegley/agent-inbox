@@ -1,0 +1,84 @@
+# The agent inbox, web client
+
+## What this is
+
+The web client of the design (`docs/superpowers/specs/2026-11-16-agent-inbox-web-app-design.md`):
+TypeScript and Preact, built by Vite into `dist/`. The gateway serves the built
+files itself, under the real origin and the real headers. Nothing else serves
+them: there is no development server and no preview server.
+
+## Set up
+
+```sh
+cd web && npm install --ignore-scripts
+```
+
+Once. It installs what `package-lock.json` names, and nothing else installs
+anything: no other `npm install`, no `npm update`, no `npx` of a package that
+is not installed. `.npmrc` holds `ignore-scripts=true`, so no package's install
+script ever runs.
+
+The lockfile is committed and is what makes the install work. npm 10.9.9
+cannot resolve the pinned set from `package.json` alone (it stops with `Cannot
+read properties of null (reading 'edgesOut')`), so the lockfile was resolved
+once with npm 11.19.0 (`npm install --ignore-scripts --package-lock-only`) and
+is in the form npm 10.9.9 left it in after its own install over it.
+
+## Build
+
+```sh
+npm run build     # type checks, vite build, then the stamp
+npm run watch     # vite build --watch, stamped after each rebuild
+```
+
+`npm run build` checks the types of the whole project, then of `src/core`
+alone against the library without the DOM, builds, and ends with the line
+`stamped <64 hex>`. That value is the bundle id: the SHA-256 over the sorted
+lines of each emitted file's path and hash. `scripts/stamp.mjs` writes it into
+`dist/build.json` and in place of the token `__INBOX_BUNDLE_ID__` in
+`dist/index.html`. The gateway serves `web/dist`; in development it looks each
+file up as it is asked, so a rebuild shows at the next reload.
+
+## Unit tests
+
+```sh
+npm test                      # the whole suite, in Node
+npm test -- <path>            # one file
+```
+
+## End-to-end tests
+
+Task 22 fills this section.
+
+## Spikes
+
+| Spike | Must show | Result | Date |
+|---|---|---|---|
+| S1 | In Playwright's WebKit and Chromium on `http://127.0.0.1:<port>`: a non-extractable P-256 key is made, stored in IndexedDB, survives a reload and a relaunch of a persistent context, and signs vector S1's base so that `verify_raw` accepts it; Web Locks and `BroadcastChannel` work between two pages. Also: nixpkgs' browsers run on hera | | |
+| S2 | The stream read by a signed `fetch`: frames arrive one by one within a second; an abort ends it; a body idle for 45 s is seen. Then the same through the staging name | | |
+| S4 | The policy of 6.1 with the pinned Preact's production bundle: the page mounts in both engines with no violation; an `innerHTML` assignment throws in Chromium; the worker registers through the `inbox` policy | | |
+
+### S2 on staging
+
+## Rules
+
+These bind every later change. The plan's Global Constraints
+(`docs/superpowers/plans/2026-11-16-web-client-foundation.md`) hold them whole.
+
+- **The dependency list is fixed.** Run-time: `preact` and `@preact/signals`.
+  Development: `typescript`, `vite`, `@preact/preset-vite`, `vitest`,
+  `@playwright/test`, `fake-indexeddb` and `@types/node`. Every version is
+  pinned exactly. Never `--force` and never `--legacy-peer-deps`.
+- **No HTML from strings, anywhere**: none of `innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `dangerouslySetInnerHTML`, `document.write`,
+  `DOMParser`, `createContextualFragment`, `srcdoc`, `eval`, `new Function`, a
+  string given to `setTimeout` or `setInterval`. No dynamic `import()`. No
+  `style` attribute and no `style` prop: classes only.
+- **`src/core` has no DOM.** No file under it imports a bare module specifier
+  or names `document` or `window`; it compiles under `tsconfig.core.json`. No
+  file under `src` imports a `node:` module or uses `process` or `Buffer`.
+- **ASCII only**: bytes 0x20 to 0x7E and LF in every file, no TAB and no CR. A
+  character outside ASCII is written as an escape. The fixture files copied
+  byte for byte under `test/fixtures/` are the one exception.
+- **Every line John reads** is a member of `src/core/lines.ts`. No task
+  invents a line, and lines the gateway composed are shown as they stand.

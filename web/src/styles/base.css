@@ -1,0 +1,16 @@
+/* The base: system fonts, sizes in rem, both colour schemes. Nothing is fetched. */
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  font-size: 100%;
+  line-height: 1.5;
+}
+
+body {
+  margin: 0;
+  font-size: 1rem;
+}
+
+main {
+  padding: 1rem;
+}
