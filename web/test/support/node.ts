@@ -24,6 +24,11 @@ export function readBytes(path: string): Uint8Array {
   return new Uint8Array(readFileSync(at(path)));
 }
 
+// The text of a wire sample, test/fixtures/wire/<name>.json.
+export function fixture(name: string): string {
+  return readText("test/fixtures/wire/" + name + ".json");
+}
+
 // Writes the file, making the directories above it.
 export function writeText(path: string, text: string): void {
   mkdirSync(dirname(at(path)), { recursive: true });
