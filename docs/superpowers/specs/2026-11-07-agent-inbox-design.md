@@ -1001,6 +1001,7 @@ With a keyboard, a poll is J to look and a digit to answer, while the hold runs 
 - **Sandboxed**, with only the network client entitlement, so that its store sits in its own container, which its Debug and Release builds share, each with its own store directory and keychain service.
 - **The Dock badge** counts as the app's badge does on the iPhone (§9.8), and asks the system's notification permission for it after pairing, as the iPhone does; the Mac is still never notified.
 - **No shake.** Undo is the strip's button, Z or ⌘Z.
+- **The menu bar** holds the key map's Go and Item menus and no Format, since nothing in the app formats text. The app has no help and puts no entry under Help; macOS keeps a Help menu of its own there, with its search field alone, and that is accepted (the coordinator's ruling of 2026-11-16, after the Mac's UI test pass found no public way to take it away).
 
 The Mac is never notified (§9.2). Its builds run and are tested on hera against the development gateway. Its install by hera's refresh, under §14.4's rule that only approved commits are installed, is the last of its work, and its contract is written with it.
 
