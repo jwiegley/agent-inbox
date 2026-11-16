@@ -232,4 +232,66 @@ import Testing
         #expect(scroll.measured(from: back, to: measure(6, content: 900, visible: 580, offset: 320), johnScrolls: false) == nil)
         #expect(scroll.standsAtEnd)
     }
+
+    // MARK: John's scroll at rest
+
+    /// A chat opened at its first unread message, as `dialog-basic`'s on the Mac: 408 pt of messages, 281 of which show.
+    private func openedAtAnUnreadMessage() -> (ChatScroll, ChatScroll.Measure) {
+        var scroll = ChatScroll()
+        #expect(scroll.opened(firstUnread: "m-1007") == .message("m-1007"))
+        let opened = measure(4, content: 408, visible: 281, offset: 16)
+        #expect(scroll.measured(from: measure(4, content: 408, visible: 281, offset: 0), to: opened, johnScrolls: false) == nil)
+        #expect(!scroll.standsAtEnd)
+        return (scroll, opened)
+    }
+
+    /// A finger's scroll lets go of the screen's last move by itself: at its rest nothing is owed, at the end or short of it.
+    @Test func aFingersScrollAtRestOwesNoMove() {
+        var (scroll, opened) = openedAtAnUnreadMessage()
+        _ = scroll.measured(from: opened, to: measure(4, content: 408, visible: 281, offset: 100), johnScrolls: true)
+        #expect(scroll.johnStopped(byTouch: true, whollyInSight: ["m-1008", "m-1009"]) == nil)
+        _ = scroll.measured(
+            from: measure(4, content: 408, visible: 281, offset: 100), to: measure(4, content: 408, visible: 281, offset: 127),
+            johnScrolls: true)
+        #expect(scroll.standsAtEnd)
+        #expect(scroll.johnStopped(byTouch: true, whollyInSight: ["m-1008", "m-1009"]) == nil)
+    }
+
+    /// The Mac's wheel leaves the opening's move standing, which the next change in the list would put back (the click on
+    /// Send again that sent nothing, on hera): a list the wheel took to its end is held there.
+    @Test func aWheelsScrollToTheEndIsHeldAtTheEnd() {
+        var (scroll, opened) = openedAtAnUnreadMessage()
+        #expect(scroll.measured(from: opened, to: measure(4, content: 408, visible: 281, offset: 127), johnScrolls: true) == nil)
+        #expect(scroll.standsAtEnd)
+        #expect(scroll.johnStopped(byTouch: false, whollyInSight: ["m-1008", "m-1009"]) == .end)
+        #expect(scroll.standsAtEnd)
+    }
+
+    /// Short of its end, the list is held by the first message that shows whole, which moves nothing: John reads on where he
+    /// left it, and the list still does not stand at its end.
+    @Test func aWheelsScrollShortOfTheEndIsHeldByAMessageInSight() {
+        var (scroll, opened) = openedAtAnUnreadMessage()
+        #expect(scroll.measured(from: opened, to: measure(4, content: 408, visible: 281, offset: 100), johnScrolls: true) == nil)
+        #expect(!scroll.standsAtEnd)
+        #expect(scroll.johnStopped(byTouch: false, whollyInSight: ["m-1008", "m-1009"]) == .inSight("m-1008"))
+        #expect(!scroll.standsAtEnd)
+        // A message that joins after it leaves the list where he reads, as after a finger's scroll.
+        #expect(scroll.measured(
+            from: measure(4, content: 408, visible: 281, offset: 100), to: measure(5, content: 500, visible: 281, offset: 100),
+            johnScrolls: false) == nil)
+    }
+
+    /// With no message whole in sight, one taller than what shows, there is none to hold the list by.
+    @Test func aWheelsScrollWithNoMessageWholeInSightOwesNoMove() {
+        var (scroll, opened) = openedAtAnUnreadMessage()
+        _ = scroll.measured(from: opened, to: measure(4, content: 408, visible: 281, offset: 60), johnScrolls: true)
+        #expect(scroll.johnStopped(byTouch: false, whollyInSight: []) == nil)
+    }
+
+    /// A list the wheel read back from its end is held where John reads, not at the end it stood at before.
+    @Test func aWheelsScrollBackFromTheEndIsNotHeldAtTheEnd() {
+        var (scroll, stood) = atEnd()
+        _ = scroll.measured(from: stood, to: measure(6, content: 900, visible: 500, offset: 120), johnScrolls: true)
+        #expect(scroll.johnStopped(byTouch: false, whollyInSight: ["m-3", "m-4"]) == .inSight("m-3"))
+    }
 }

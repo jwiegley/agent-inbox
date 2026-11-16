@@ -422,15 +422,6 @@ final class DialogUITests: XCTestCase {
         }
         XCTAssertLessThan(sendAgain.frame.maxY, question.frame.minY)
         sendAgain.press()
-        if onTheMac {
-            // A defect of the Mac's build (README, "The UI test pass"): the click sends nothing, and the list goes back to
-            // where the chat opened, the button under the panel again. With the composer focused first, which takes the
-            // list to its end, the same click sends. An expected failure until it is mended, which then fails the test.
-            XCTExpectFailure("On the Mac a click on Send again, brought over the pinned question by the wheel, sends nothing") {
-                XCTAssertTrue(app.staticTexts["Message to ares-pipeline"].waitForExistence(timeout: 10))
-            }
-            return
-        }
         XCTAssertTrue(app.staticTexts["Message to ares-pipeline"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.buttons["Undo"].exists)
     }

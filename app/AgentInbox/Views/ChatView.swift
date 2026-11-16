@@ -145,7 +145,17 @@ struct ChatView: View {
             .onChange(of: writing) { _, writes in
                 if writes { toEnd() }
             }
-            .onScrollPhaseChange { _, phase in list.johnScrolls = Self.isJohns(phase) }
+            .onScrollPhaseChange { _, phase in
+                let scrolled = list.johnScrolls
+                list.johnScrolls = Self.isJohns(phase)
+                // A finger went down on the list: a wheel's scroll, the Mac's, begins with none.
+                if phase == .tracking { list.byTouch = true }
+                guard scrolled, !list.johnScrolls else { return }
+                // John's scroll at rest: the list is held where he left it (`ChatScroll.johnStopped`).
+                let whole = model?.entries.map(\.id).filter(list.whollyInSight.contains) ?? []
+                move(list.scroll.johnStopped(byTouch: list.byTouch, whollyInSight: whole), proxy)
+                list.byTouch = false
+            }
             .onScrollGeometryChange(for: ChatScroll.Measure.self) { geometry in
                 Self.measure(geometry, listed: listed)
             } action: { old, new in
@@ -262,6 +272,12 @@ struct ChatView: View {
                         toEnd()
                         Task { await model.resend(entry.id) }
                     })
+                    // Which messages show whole, by one of which a list John left by the wheel is held. Whole is
+                    // within the list's own frame, so that a message under the pinned bottom counts (hera, macOS 27.2).
+                    .onScrollVisibilityChange(threshold: 1) { whole in
+                        if whole { list.whollyInSight.insert(entry.id) } else { list.whollyInSight.remove(entry.id) }
+                    }
+                    .onDisappear { list.whollyInSight.remove(entry.id) }
             }
             if let live = model.liveLine {
                 Text(verbatim: live)
@@ -464,12 +480,14 @@ struct ChatView: View {
     }
 
     /// Makes the move `ChatScroll` answered with, none for `nil`: to a message, its top at the top of what shows, as the
-    /// first agent message John has not seen when the chat opens (§7.2, UX-9); or to the list's end, its lower margin at
-    /// the lower edge of what shows, over the pinned bottom.
+    /// first agent message John has not seen when the chat opens (§7.2, UX-9); to the list's end, its lower margin at
+    /// the lower edge of what shows, over the pinned bottom; or to keep a message in sight, which scrolls nothing while
+    /// it shows whole and takes the stead of the move before it.
     private func move(_ move: ChatScroll.Move?, _ proxy: ScrollViewProxy) {
         switch move {
         case .message(let id): proxy.scrollTo(id, anchor: .top)
         case .end: proxy.scrollTo(Self.end, anchor: .bottom)
+        case .inSight(let id): proxy.scrollTo(id)
         case nil: break
         }
     }
@@ -715,6 +733,10 @@ private final class ChatListStanding {
     var scroll = ChatScroll()
     /// Whether John's finger moves the list, or it coasts from it.
     var johnScrolls = false
+    /// Whether a finger went down on the list in John's scroll now under way: a wheel's or a key's scroll has none.
+    var byTouch = false
+    /// The messages that show whole.
+    var whollyInSight: Set<String> = []
 }
 
 extension EnvironmentValues {

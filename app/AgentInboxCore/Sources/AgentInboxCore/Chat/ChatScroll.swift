@@ -61,6 +61,9 @@ public struct ChatScroll: Equatable, Sendable {
         case message(String)
         /// To the list's end, the end of what it draws at the lower edge of what shows.
         case end
+        /// To keep the message of this `message_id` in sight, by the least scroll that shows it whole: none while it
+        /// shows whole, as it does when the move is made (`johnStopped(byTouch:whollyInSight:)`).
+        case inSight(String)
     }
 
     /// Whether the list stands at its end, by John's last act or the last measure, so that it is kept there. A move to the
@@ -81,6 +84,22 @@ public struct ChatScroll: Equatable, Sendable {
     public mutating func johnActed() -> Move {
         standsAtEnd = true
         return .end
+    }
+
+    /// John's own scroll came to rest: `byTouch` when a finger moved the list, and `whollyInSight` the messages that
+    /// then show whole, top first. Answers the move that holds the list where he left it, `nil` where none is owed.
+    ///
+    /// The screen's last move, to a message or to the end, stands as the list's place, which the system puts back when
+    /// what the list draws changes, until John scrolls. A finger's scroll lets go of it, and nothing is owed. A scroll
+    /// the system does not take for his does not, as the wheel of a Mac's pointer: the next change in the list, the
+    /// press of a button in it among them, took the list back to the earlier move's place, and the press reached nothing
+    /// (a chat opened at an unread message and read on by the wheel, then Send again: seen on hera under macOS 27.2).
+    /// So the place he left it at takes the earlier move's stead: the end, where the list stands there, else a message
+    /// that shows whole, kept in sight, which moves nothing now and little after.
+    public func johnStopped(byTouch: Bool, whollyInSight: [String]) -> Move? {
+        guard !byTouch else { return nil }
+        if standsAtEnd { return .end }
+        return whollyInSight.first.map(Move.inSight)
     }
 
     /// The list's measure changed from `old` to `new`; `johnScrolls` while his finger moves the list or it still coasts
