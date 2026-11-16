@@ -43,6 +43,8 @@ struct ReplySheet: View {
     /// Whether hera asked whether the No, then chat's text goes as a command (C11.1 `confirm_command`).
     @State private var askingCommand = false
     @FocusState private var typing: Bool
+    /// Names this sheet's Send to the menu bar's command, so that it is one value while the sheet is up.
+    @State private var sendToken = UUID()
 
     var body: some View {
         // The item as it stands: the one the sheet opened on, or hera's copy read again after `item_changed`.
@@ -119,6 +121,8 @@ struct ReplySheet: View {
                 Text(verbatim: Lines.cancel)
             }
         }
+        // ⌘Return is the menu bar's Send, which sends by the sheet's while it is up with text to send (`SheetSend`).
+        .focusedSceneValue(\.sheetSend, text.isEmpty || sending ? nil : SheetSend(token: sendToken) { Task { await send(asCommand: false) } })
         // At full height from the start, since the keyboard rises with it.
         .presentationDetents([.large])
         .onChange(of: text) { _, typed in flow.keepTyping(typed, for: item, form: form) }

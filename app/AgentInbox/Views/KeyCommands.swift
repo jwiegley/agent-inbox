@@ -111,6 +111,27 @@ extension FocusedValues {
     @Entry var streamKeys: KeyResponder?
     /// The window's own commands, those of the scene in front.
     @Entry var windowKeys: WindowKeys?
+    /// The Send of the text sheet presented over the window, while one is and has text to send (`SheetSend`).
+    @Entry var sheetSend: SheetSend?
+}
+
+/// A text sheet's Send, which ⌘Return is while the sheet is presented (§11). The menu bar's Send holds ⌘Return, and a key
+/// the menu bar holds reaches no button of a sheet: on the Mac the sheet's own shortcut never fired, and ⌘Return sent
+/// nothing from it (seen on hera under macOS 27.2). So the sheet hands its Send to the menu bar's command, which sends by
+/// it while the sheet is up.
+struct SheetSend: Equatable {
+    private let token: UUID
+    let send: @MainActor () -> Void
+
+    @MainActor
+    init(token: UUID, _ send: @escaping @MainActor () -> Void) {
+        self.token = token
+        self.send = send
+    }
+
+    static func == (a: SheetSend, b: SheetSend) -> Bool {
+        a.token == b.token
+    }
 }
 
 extension EnvironmentValues {
@@ -797,6 +818,7 @@ struct KeyCommands: Commands {
     @FocusedValue(\.itemKeys) private var item
     @FocusedValue(\.streamKeys) private var stream
     @FocusedValue(\.windowKeys) private var window
+    @FocusedValue(\.sheetSend) private var sheetSend
 
     var body: some Commands {
         CommandMenu(Text(verbatim: Lines.goMenu)) {
@@ -852,9 +874,12 @@ struct KeyCommands: Commands {
         -> some View
     {
         let screen = item ?? stream, window = window, bare = key != nil && modifiers.isSubset(of: .shift)
+        // While a text sheet is up with text to send, Send is the sheet's (`SheetSend`).
+        let sheetSend = action == .send ? sheetSend : nil
         return Button {
             // A command is a key press, whether or not the screen takes it: presence (CC-16).
             KeyActivity.noted()
+            if let sheetSend, KeyCommands.presenting { return sheetSend.send() }
             guard action == .escape || !KeyCommands.presenting, !(bare && Typing.watch.isTyping()) else { return }
             (screen?.command(action) ?? window?.command(action, screen))?()
         } label: {
@@ -864,7 +889,7 @@ struct KeyCommands: Commands {
         // A bare key held down acts once: a held digit must not answer each item the pass brings (ruling on Task 39's
         // repeats).
         .buttonRepeatBehavior(bare ? .disabled : .automatic)
-        .disabled(!(screen?.enables(action) ?? false) && !(window?.enables(action) ?? false))
+        .disabled(sheetSend == nil && !(screen?.enables(action) ?? false) && !(window?.enables(action) ?? false))
     }
 
     /// Whether a sheet, a dialog or a menu is presented over the key window of the scene in front, as `KeyCatcher` asks of
