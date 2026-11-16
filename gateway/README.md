@@ -16,7 +16,7 @@ Nothing else is installed, and the package is not installed either: pytest's `py
 
 | What | Run |
 |---|---|
-| Everything but the fixture fleet | `.venv/bin/python -m pytest -W error -q -m 'not hera'` |
+| Everything not marked `hera`. With tmux on the `PATH` that still brings the fixture fleet up, on a tmux server of the test's own, in twenty-seven tests of `tests/test_devfleet.py`, seventeen held to tmux by `needs_tmux` and ten by the `fleet_up` fixture; with tmux off the `PATH` they skip | `.venv/bin/python -m pytest -W error -q -m 'not hera'` |
 | The fixture fleet's tests | `env -u TMUX .venv/bin/python -m pytest -W error -q -m hera` |
 | Every dialog path, the dashboard and the last phase's paths, end to end on the fixture fleet, on the director's commit `<id>` | `AGENT_INBOX_DIALOG_COMMIT=<id> env -u TMUX .venv/bin/python -m pytest -W error -m hera tests/test_e2e_dialog.py tests/test_e2e_fleet.py tests/test_e2e_2d.py` |
 | Every file that holds a hera-marked test, on the director's commit `<id>`: the handover's proof, run twice (below) | `AGENT_INBOX_DIALOG_COMMIT=<id> env -u TMUX .venv/bin/python -m pytest -W error -m hera tests/test_e2e_handover.py tests/test_e2e_dialog.py tests/test_director_line.py tests/test_devfleet.py tests/test_e2e.py tests/test_e2e_2d.py tests/test_e2e_fleet.py -q` |
@@ -27,7 +27,7 @@ The handover of what the chat showed (the contracts' C8.4 and C8.9) has the hera
 
 ## The command-line tool
 
-`bin/agent-inbox` runs `python -m agent_inbox` in the venv, from any directory:
+`bin/agent-inbox` runs `python -P -m agent_inbox` in the venv, from any directory:
 
 ```sh
 bin/agent-inbox [--env {prod,dev}] [--state-dir PATH] COMMAND ...
@@ -119,7 +119,7 @@ The gateway keeps no secret, so it cannot check the answer: it trusts the exit s
 
 ## Setting up hera
 
-What John does once, at hera itself, in this order (the design's §16.0 and §18). Each step is his alone: no plan and no session takes one for him, and the agent is loaded with `launchctl` by him alone.
+On hera the service is to come from nix-config, by John's decision of 2026-11-16, as `docs/packaging-nix.md` at the repository's root sets out, and the manual steps below describe what that package must do. What John does once, at hera itself, in this order (the design's §16.0 and §18). Each step is his alone: no plan and no session takes one for him, and the agent is loaded with `launchctl` by him alone.
 
 1. **`gateway.toml`**, in the state directory, with hera's two addresses, the one on the home network and its WireGuard one, the only two that the listeners bind, and the factor of John's decision 18:
 
@@ -361,7 +361,7 @@ Discord goes on as before throughout. R1 and R2 change Discord's own paths too, 
 
 The handover is the one that differs: there, the gateway going on with the copy he approved is the unsafe state. `turn_shown` outlives the revert, so nothing reads as drift and nothing pauses; the approved copy would go on handing turns over with what the chat showed, and the reverted worker would type them by the 20 s rule, under the discussion's newest question whatever they name. So the gateway is stopped first, by the three steps above so that it stays stopped, and is started again only once its copy is approved at the reverted commit, whose marker reads false. The whole order, with the SQL that holds the replies already handed over and not yet bound, is the director's: `docs/DIRECT-THREADS.md` in the conductor repository, "Rolling back the handover".
 
-**The store's step to version 7 is one-way.** The first command of this build that opens a store of version 6, `serve` among them, adds the notifier's four tables to it, `ha_nonces`, `notifications`, `ha_queue` and `ha_arrivals`, whether or not `gateway.toml` holds the notifier's keys, and keeps every row it had. Nothing takes it back: a gateway of an earlier build refuses the store, `the store has schema version 7; this gateway reads version 6`, and removing the `ha_` keys does not change its version. So rolling back is stopping this gateway, as above, and never running an earlier build on its state directory. Whoever means to return to an earlier build copies `inbox.sqlite3` aside before this build first opens it, with the gateway stopped, and with `inbox.sqlite3-wal` and `inbox.sqlite3-shm` where they stand beside it; what the gateway then does is not in that copy.
+**The store's steps to version 9 are one-way.** The first command of this build that opens a store of an earlier version, `serve` among them and `report` and `noise` aside, which only read it, brings it to version 9, one step after another in one transaction: the step to version 7 adds the notifier's four tables to it, `ha_nonces`, `notifications`, `ha_queue` and `ha_arrivals`, whether or not `gateway.toml` holds the notifier's keys, the step to version 8 adds `steward_lines`, and the step to version 9 adds `declarations`, and each keeps every row the store had. Nothing takes it back: a gateway of an earlier build refuses the store, a build that reads version 6 with `the store has schema version 9; this gateway reads version 6`, and removing the `ha_` keys does not change its version. So rolling back is stopping this gateway, as above, and never running an earlier build on its state directory. Whoever means to return to an earlier build copies `inbox.sqlite3` aside before this build first opens it, with the gateway stopped, and with `inbox.sqlite3-wal` and `inbox.sqlite3-shm` where they stand beside it; what the gateway then does is not in that copy.
 
 ## Serving
 
