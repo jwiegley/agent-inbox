@@ -89,8 +89,8 @@ pytest is configured with `pythonpath = ["."]` and `filterwarnings = ["error"]` 
 What must not run in a build sandbox, and how the suite already keeps it out:
 
 - **Tests marked `hera`** (14 marks, in `test_devfleet.py`, `test_director_line.py`, `test_e2e.py`, `test_e2e_2d.py`, `test_e2e_dialog.py`, `test_e2e_fleet.py`, `test_e2e_handover.py`). They need tmux, the conductor's virtualenv on hera and `AGENT_INBOX_DIALOG_COMMIT`; two run the installed agent-deck, one of them reading hera's own listing (`README:15`, `README:24`). `-m 'not hera'` leaves them out.
-- **Seventeen tests gated by `needs_tmux` and not marked `hera`** (`gateway/tests/test_devfleet.py:91`, for example `:583-584`). With `tmux` on `PATH` they use it: the fixture fleet comes up on a tmux server of the test's own, under its temporary directory. They skip when `tmux` is absent, so keep `tmux` out of the check's `PATH`.
-- **Tests that run the repository's wrappers** skip when `gateway/.venv/bin/python` is absent (`gateway/tests/test_foundation.py:387`, `gateway/tests/test_devfleet.py:94`). In a sandbox it is absent.
+- **Twenty-seven tests of `gateway/tests/test_devfleet.py` that are not marked `hera`**: seventeen gated by `needs_tmux` (`:91`, for example `:583-584`) and ten that take the `fleet_up` fixture (`:996-1004`, for example `:1117`). With `tmux` on `PATH` each brings the fixture fleet up on a tmux server of the test's own, under its temporary directory. They skip when `tmux` is absent, so keep `tmux` out of the check's `PATH`.
+- **Tests that run the repository's wrappers.** Most skip when `gateway/.venv/bin/python` is absent, as it is in a sandbox (`gateway/tests/test_foundation.py:387`, `gateway/tests/test_devfleet.py:94`). Three in `gateway/tests/test_fake_mail.py` do not skip: in a tree without it they fail, on purpose, "as a `git archive` copy" (`:51-61`, `:63-66`, `:150-151`, `:169-170`). A check either gives the tree a `gateway/.venv/bin/python` that is its own interpreter ("make the venv, or link it"), which also lets the other wrapper tests run, or deselects those three.
 - **One helper reads the production store** at `~/.local/share/agent-inbox`, read-only, and skips when there is none (`gateway/tests/helpers.py:681-702`). Give the check a `HOME` that is not John's.
 
 Tests that need `swiftc` or `qrencode` skip without them (`gateway/tests/test_factor.py:411`, `gateway/tests/test_pairing.py:794`). `gateway/tests/test_server.py:814-824` and `tools/tests/test_launch_agent.py:17-31` pin the two plists in the repository key for key, so the nix unit is a second rendering of those values and the repository's files stay as they are.
@@ -223,7 +223,7 @@ The README is explicit that these are his alone, at hera itself: "no plan and no
 | `agent-inbox disable` and `enable` | the kill switch is the terminal's alone | `README:232`, `README:354` |
 | the first start | he watches hera's screen for a keychain, firewall or Local Network prompt, answers it, and restarts until a start asks nothing | `README:200` |
 
-The README also says the agent "is loaded with `launchctl` by him alone" (`README:122`). Under nix-config the activation loads it instead, which is what John's decision of 2026-11-16 changes. To keep the first start his, the simplest shape is a unit that is off until he enables it and switches himself, at hera's screen, after steps 1 to 3 of the README's setup (`gateway.toml`, the tag key, the factor: `README:124-150`). This is a recommendation, not something the repository says (Open questions, 9).
+The README also says the agent "is loaded with `launchctl` by him alone" (`README:122`), and since f380706 it opens that section by saying that on hera the service is to come from nix-config, as this brief sets out. Under nix-config the activation loads it instead, which is what John's decision of 2026-11-16 changes. To keep the first start his, the simplest shape is a unit that is off until he enables it and switches himself, at hera's screen, after steps 1 to 3 of the README's setup (`gateway.toml`, the tag key, the factor: `README:124-150`). This is a recommendation, not something the repository says (Open questions, 9).
 
 ## 5. inbox-declare
 
@@ -279,9 +279,25 @@ The package has no version to compare: `gateway/pyproject.toml:3` says `0.1.0`, 
 
 ## 7. Source and the flake input
 
-Found in the repository at 13bd448: no `flake.nix`, no `default.nix`, no `shell.nix`, no lock file of any kind for Python, no `requirements.txt`, no `setup.py`, no `Makefile`, no tags, and no git remote configured in the checkout this was read from. The tip of main carries a good signature. The URL on John's git hosts is his to give (Open questions, 8).
+The repository is on GitHub: `https://github.com/jwiegley/agent-inbox`, which John reaches over SSH as `git@github.com:jwiegley/agent-inbox.git`. It is public and, as this is written on 2026-11-16, empty: nothing is pushed, and the first push waits for John's word. That is John's statement, relayed by the coordinator; the checkout this was read from has no remote configured. The tip of main carries a good signature, and there are no tags, so the input pins a commit.
 
-So the input is a plain source tree (`flake = false`), pinned by commit. A derivation has to do all of this itself:
+The tree at 13bd448 holds no `flake.nix`, no `default.nix`, no `shell.nix`, no lock file of any kind for Python, no `requirements.txt`, no `setup.py` and no `Makefile`. So the input is a plain source tree:
+
+```nix
+inputs.agent-inbox = {
+  url = "github:jwiegley/agent-inbox";
+  flake = false;
+};
+```
+
+with the commit held in `flake.lock`, or written into the URL as `github:jwiegley/agent-inbox/<40 hex>`. Which commit comes first is open (Open questions, 8). What this kind of input means here:
+
+- A public repository needs no credential on any host that fetches it. Were it made private, the `github:` fetch would need a token in nix's `access-tokens` on each such host, or the input would become `git+ssh://git@github.com/jwiegley/agent-inbox.git`, which needs John's SSH key at every fetch.
+- The fetch is a tarball of the tree, with no `.git` in it. `gateway.commit` stays null (section 1.4), though the input's `rev` is there for a derivation to use (Open questions, 7).
+- The fetch checks no signature. That the pinned commit is one of John's signed commits on main is checked in a clone before its id is written into the lock.
+- `inbox-declare` goes to hosts where the gateway does not (section 5), so every host that builds it fetches the same input.
+
+A derivation has to do all of this itself:
 
 1. Take `gateway/agent_inbox/` and `gateway/launcher.py`, kept side by side (section 1.4). Do not build a wheel: nothing declares how.
 2. Provide a Python 3.14 or later with aiohttp and cryptography.
@@ -329,7 +345,7 @@ No step here touches a live session, the keychain, a device, the conductor or th
 5. With the package's interpreter: `import zoneinfo; zoneinfo.ZoneInfo("America/Los_Angeles")` succeeds, and `sqlite3.connect(":memory:").execute("select json_valid('{}')")` succeeds.
 6. The rendered plist, read as a file and not loaded, has the label, the keys and the values of section 2.1, the user's profile on `PATH`, and no `--env` or `--state-dir`.
 7. Nothing in the result contains a secret, an address, a device id or a team id: search the plist and the closure's own files.
-8. If a check runs tests: `-m 'not hera'`, no `tmux` on `PATH`, a temporary `HOME`, loopback allowed (section 1.5).
+8. If a check runs tests: `-m 'not hera'`, no `tmux` on `PATH`, a temporary `HOME`, loopback allowed, and the three tests of `test_fake_mail.py` provided for (section 1.5).
 9. The unit is off by default, or John has said otherwise.
 10. Do not run: `serve`; any other subcommand against the default state directory (section 6); `launchctl` in any form; `security`.
 
@@ -344,7 +360,7 @@ After John's own switch, the read-only signs of a good start are the first three
 5. Which hosts and accounts get `inbox-declare` beyond hera, given that only hera's spool is read (`tools/README.md:231`)? And does each harness's sandbox allow writes to `~/.local/state/agent-inbox/` (`docs/superpowers/plans/2026-11-13-inbox-declare.md:1213`)?
 6. Is the refresh LaunchAgent (section 9) to be packaged too, or left as John installed it?
 7. Should the package carry its source commit, so that Health can name it? As written, `gateway.commit` can only come from git in the code's own directory (`ai/health.py:96-106`) and will be null from the store.
-8. What is the repository's URL on John's git hosts, and which commit is pinned first? No remote is configured in the checkout this was read from.
+8. Which commit is pinned first? It is to be the first main that John pushes to GitHub, named in the mail to the nix session. Nothing is pushed yet.
 9. How is the first start kept John's own once activation loads the agent? `README:122` has him load it with `launchctl` himself; section 4 recommends a unit that is off until he enables it.
 10. If John chooses the "https, verified" transport for the webhook, which certificate authorities does the packaged interpreter load under launchd? The code calls `ssl.create_default_context()` with no file (`ai/notify/webhook.py:86-96`), and the README leaves the check to him (`README:292`). The pinned transport does not depend on it.
 11. What programs does the director's router copy run by name, beyond `agent-deck` (`gateway/launcher.py:248`)? That code is in the conductor repository. The only statement here is the `PATH` of the repository's plist.
@@ -352,13 +368,15 @@ After John's own switch, the read-only signs of a good start are the first three
 13. Does the checkout stay at `app_repo`'s default path on hera? The gateway and the refresh script both read it (`ai/config.py:285`, `tools/README.md:157`).
 14. Not verified: that the `not hera` suite passes in a nix sandbox, or under the versions of aiohttp and cryptography that nixpkgs gives.
 
-## Where the README and the code disagree
+## Where the README and the code disagreed
 
-1. **Schema version.** `README:364` describes this build's one-way step as version 6 to 7 and quotes the refusal as `this gateway reads version 6`. The code reads version 9 and has steps to 8 and to 9 as well (`ai/store.py:25`, `:293-296`). The rule the README states holds for every step; the numbers are two versions behind.
-2. **Which tests need tmux.** `README:15` and `README:19` say the tests marked `hera` are the ones that need tmux, and call `-m 'not hera'` "everything but the fixture fleet"; `gateway/pyproject.toml:17` says the same of the marker. Seventeen tests in `gateway/tests/test_devfleet.py` are gated by `needs_tmux` alone, carry no `hera` mark, and bring the fixture fleet up on a tmux server of the test's own whenever `tmux` is on `PATH` (`:91`, `:583-584`).
-3. **The wrapper's command.** `README:30` says `bin/agent-inbox` runs `python -m agent_inbox`; it runs `python -P -m agent_inbox` (`gateway/bin/agent-inbox:4`). Minor, but `-P` is required of a replacement wrapper.
+Three places, found at 13bd448 and corrected on this branch in commit f380706, each within its own line of `gateway/README.md`, so that the line references above still hold:
 
-Two more that are not README against code:
+1. **Schema version.** `README:364` described this build's one-way step as version 6 to 7 and quoted the refusal as `this gateway reads version 6` of a version 7 store. The code reads version 9 and has steps to 8 and to 9 as well (`ai/store.py:25`, `:293-296`). The paragraph now names all three steps and quotes the refusal with the store at version 9.
+2. **Which tests need tmux.** `README:19` called `-m 'not hera'` "everything but the fixture fleet". Twenty-seven tests in `gateway/tests/test_devfleet.py` carry no `hera` mark and bring the fixture fleet up on a tmux server of the test's own whenever `tmux` is on `PATH`: seventeen by `needs_tmux` (`:91`, `:583-584`) and ten through the `fleet_up` fixture (`:996-1004`). The row now says so, and that they skip with tmux off the `PATH`. `gateway/pyproject.toml:17` describes the `hera` marker alone, is true of it, and is unchanged.
+3. **The wrapper's command.** `README:30` said `bin/agent-inbox` runs `python -m agent_inbox`; it runs `python -P -m agent_inbox` (`gateway/bin/agent-inbox:4`). Corrected.
+
+Two more that are not README against code, and stand:
 
 - The contracts' example shows `gateway.commit` as 40 hex (`docs/superpowers/specs/2026-11-07-agent-inbox-contracts.md:2470`); the code and the app both allow null (section 1.4).
-- `README:122` has John load the agent with `launchctl` himself; his decision of 2026-11-16 has nix-config's activation do it (section 4).
+- `README:122` has John load the agent with `launchctl` himself; his decision of 2026-11-16 has nix-config's activation do it (section 4). The manual steps are left as they are, and the section now opens with a sentence that points here.
