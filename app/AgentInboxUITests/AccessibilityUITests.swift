@@ -157,6 +157,7 @@ final class AccessibilityUITests: XCTestCase {
     /// fill there the accent reads lowest (README, "Increase Contrast and Reduce Transparency"). Dark mode's accent waits for
     /// John's word (README, "The dark-mode accent").
     func testTheAccentKeepsItsContrastInLightMode() throws {
+        try skipWhereTheScreenReadsNoContrast()
         try keepTheAppearance()
         XCUIDevice.shared.appearance = .light
         var measured = accentContrasts()
@@ -210,6 +211,7 @@ final class AccessibilityUITests: XCTestCase {
     /// and records nothing: the app did not take it, as a launch in the iOS 26.4.1 Simulator was seen not to.
     func testTheMacsColoursKeepTheirContrastInBothAppearances() throws {
         try XCTSkipUnless(onTheMac, "the Mac only: the iPhone's and the iPad's are measured in the Simulator (README)")
+        try skipWhereTheScreenReadsNoContrast()
         try keepTheAppearance()
         for appearance in [XCUIDevice.Appearance.light, .dark] {
             XCUIDevice.shared.appearance = appearance
@@ -321,6 +323,19 @@ final class AccessibilityUITests: XCTestCase {
         measured.filter { $0.contrast.ratio < 4.5 }.map { "\($0.name): \($0.contrast)" }
     }
 
+    /// Skips a test that reads contrast on a Mac whose screen draws under two pixels a point (`Contrast.pixelsAPoint(of:)`),
+    /// before it changes the Mac's appearance: the readings there are no contrast, and holding them to 4.5:1 would say
+    /// nothing of the app. The Simulators draw two and three.
+    private func skipWhereTheScreenReadsNoContrast() throws {
+        guard onTheMac else { return }
+        app.launchInFront()
+        let select = app.buttons["select"]
+        XCTAssertTrue(select.waitForExistence(timeout: 60))
+        let pixels = Contrast.pixelsAPoint(of: select)
+        try XCTSkipIf(pixels < 1.5, "the Mac's screen draws \(String(format: "%.1f", pixels)) pixels a point: a stroke's middle does not reach its words' "
+            + "colour there, so no contrast is read (README, \"The UI test pass\")")
+    }
+
     /// Puts the device's appearance back as it was when the test began, once the test ends, for the tests that set it. On the
     /// Mac, whose appearance is the system's own, a start that reads `.unspecified` skips the test rather than leave the Mac
     /// in dark mode; a Mac set to Auto comes back fixed at the appearance it read, which the README's pass puts back by hand.
@@ -409,6 +424,16 @@ struct Contrast: CustomStringConvertible {
         self.text = text
         self.ground = ground
         ratio = text.contrast(with: ground)
+    }
+
+    /// The pixels the screen draws a point of `element` with, each way, from its screenshot. Under two, a stroke of small
+    /// text has no pixel wholly its own, so that its middle does not reach the words' colour and the reading is of the
+    /// blend at its edge: on hera's screen, of one pixel a point, the accent's words on white read 1.01:1.
+    @MainActor
+    static func pixelsAPoint(of element: XCUIElement) -> CGFloat {
+        let points = element.frame.width
+        guard points > 0, let image = element.screenshot().image.cgImage else { return 0 }
+        return CGFloat(image.width) / points
     }
 
     /// `image`, the screenshot of an element `points` wide, read.

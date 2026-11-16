@@ -71,12 +71,19 @@ final class FleetDetailUITests: XCTestCase {
     /// meanwhile, the pass going on from where it was.
     func testTheDetailLiesOverItsItem() {
         openAresDetail()
-        if app.showsColumns { XCTAssertTrue(app.row("qna:2b3b5c56de32").isSelected) }
+        if app.showsColumns { XCTAssertTrue(becomesSelected(app.row("qna:2b3b5c56de32"))) }
         app.navigationBars.buttons["BackButton"].firstMatch.press()
         XCTAssertTrue(app.staticTexts["item-question"].waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["session-word"].waitForNonExistence(timeout: 60))
         XCTAssertEqual(app.staticTexts["item-question"].label, "Write the migration for file (2) only, or both?")
-        if app.showsColumns { XCTAssertTrue(app.row("qna:2b3b5c56de32").isSelected) }
+        if app.showsColumns { XCTAssertTrue(becomesSelected(app.row("qna:2b3b5c56de32"))) }
+    }
+
+    /// Whether `row` reads selected within 60 s: at once on an iPad; on the Mac its row read unselected for a moment as
+    /// the detail opened over its item and as Back left it, and selected within two seconds (seen on hera).
+    private func becomesSelected(_ row: XCUIElement) -> Bool {
+        let selected = expectation(for: NSPredicate(format: "isSelected == YES"), evaluatedWith: row)
+        return XCTWaiter.wait(for: [selected], timeout: 60) == .completed
     }
 
     /// §11: on the detail P opens the pane and C the chat, as its buttons do, in the iPad's detail column too, where the

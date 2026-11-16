@@ -46,7 +46,10 @@ final class FleetIPadUITests: XCTestCase {
         XCTAssertTrue(element(Self.andoria).waitForExistence(timeout: 60) && app.staticTexts["item-question"].exists)
         element(Self.andoria).press()
         XCTAssertTrue(app.staticTexts["session-word"].waitForExistence(timeout: 60))
-        XCTAssertTrue(element(Self.andoria).isSelected && element("fleet-header").exists)
+        // The Fleet stays beside the detail: its header on an iPad, whose screen shows the Fleet from its top with its
+        // hosts in sight; in the Mac's shorter window the list has scrolled to its hosts, whose heading then shows it.
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation(for: NSPredicate(format: "isSelected == YES"), evaluatedWith: element(Self.andoria))], timeout: 60), .completed)
+        XCTAssertTrue(element("fleet-header").exists || (onTheMac && element("fleet-section-host-hera").exists))
         sidebar("inbox").press()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60) && app.staticTexts["session-word"].exists)
     }
@@ -254,11 +257,17 @@ final class FleetIPadUITests: XCTestCase {
     /// and neither opens the selected session's chat nor opens a row again.
     func testTheSearchFieldKeepsTheLettersTheKeysUse() {
         sidebar("needsYou").press()
+        XCTAssertTrue(element("fleet-header").waitForExistence(timeout: 60))
+        // The session's row is under the fold of the Mac's window, which is shorter than an iPad's screen: a list draws
+        // its rows as they come on screen.
+        for _ in 0..<6 where !element(Self.andoria).exists { app.swipeTheList(up: true) }
         XCTAssertTrue(element(Self.andoria).waitForExistence(timeout: 60))
         element(Self.andoria).press()
         XCTAssertTrue(app.staticTexts["session-title"].waitForExistence(timeout: 60))
         let field = app.searchFields.firstMatch
-        if !field.exists { element("fleet-header").swipeTheList(up: false) }
+        // The header may have left the list as it scrolled: the list is then scrolled by the application's own swipe.
+        let list: XCUIElement = element("fleet-header").exists ? element("fleet-header") : app
+        if !field.exists { list.swipeTheList(up: false) }
         XCTAssertTrue(field.waitForExistence(timeout: 60)); field.press(); field.typeText("clio")
         XCTAssertTrue(element(Self.andoria).waitForNonExistence(timeout: 60))
         XCTAssertTrue(element("fleet-session-1a2b3c4d-1794000600").exists)

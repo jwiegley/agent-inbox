@@ -46,7 +46,8 @@ final class FleetUITests: XCTestCase {
     private func reachAndTap(_ e: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         reach(e)
         var drags = 0
-        let foot = app.surface.frame.maxY
+        // The Mac's own window measures a fifth of a point less than UIKit's within it, whose foot the last row reaches.
+        let foot = app.surface.frame.maxY + (onTheMac ? 1 : 0)
         while e.exists, e.frame.maxY > foot, drags < 8 { dragUpAQuarter(); drags += 1 }
         let whole = e.exists && e.frame.maxY <= foot
         XCTAssertTrue(whole, "the row is not whole in sight", file: file, line: line)

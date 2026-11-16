@@ -96,18 +96,27 @@ final class DialogUITests: XCTestCase {
     /// iOS 26.4.1 Simulator XCTest's Return reaches no app, a text field's included (`KeyMapUITests`), nor do its Escape,
     /// Enter and Tab, with ⌘ held or not, by the app's `typeKey` or the field's: the sheet's ⌘Return and Esc, its Send's
     /// `.keyboardShortcut(.return, modifiers: .command)` and its Cancel's `.cancelAction`, are stood in for by a tap on Send
-    /// and on Cancel, the buttons they press.
+    /// and on Cancel, the buttons they press. On the Mac XCTest's keys arrive, and the two keys themselves are typed:
+    /// ⌘Return is the menu bar's Send there, which sends by the sheet's (`SheetSend`).
     func testRAndCommandReturnReplyFromTheKeyboard() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad only")
         replyFromTheKeyboard()
-        app.buttons["reply-send"].press()
+        if onTheMac {
+            app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: .command)
+        } else {
+            app.buttons["reply-send"].press()
+        }
         XCTAssertTrue(app.staticTexts["Replied · ares-pipeline"].waitForExistence(timeout: 60))
 
         app.terminate()
         app.launchInFront()
         XCTAssertTrue(app.row("qna:2b3b5c56de32").waitForExistence(timeout: 60))
         replyFromTheKeyboard()
-        app.buttons["Cancel"].press()
+        if onTheMac {
+            app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        } else {
+            app.buttons["Cancel"].press()
+        }
         XCTAssertTrue(app.field("reply-field").waitForNonExistence(timeout: 60))
         XCTAssertFalse(app.buttons["Undo"].exists)
     }
