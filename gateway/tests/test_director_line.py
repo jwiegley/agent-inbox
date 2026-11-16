@@ -8,6 +8,7 @@ import ast
 import json
 import logging
 import os
+import re
 import sqlite3
 import subprocess
 from contextlib import closing
@@ -17,7 +18,7 @@ import pytest
 
 from agent_inbox.clock import ts
 from agent_inbox.engine import Engine
-from agent_inbox.executors.discussion import stored_message
+from agent_inbox.executors.discussion import SHOWN, stored_message
 from agent_inbox.executors.router import OUTCOMES, send_router_answer, send_router_op
 from agent_inbox.readers.discussions import read_discussions
 from agent_inbox.sanitize import sanitize
@@ -27,6 +28,7 @@ from agent_inbox.vocab import DELIVERY, RECEIPTS
 from tests import test_session_chats as chats
 from tests.fakes import FakeSources
 from tests.helpers import DIALOG_COMMIT_ENV, discussion_store_of, make_ctx, run
+from tests.test_handover import SHOWN_BAD, SHOWN_GOOD
 from tests.test_router_executor import ANSWER, ITEM, T0, answered, events, op_ctx, r1, recording, write
 
 # director/discord_qna.py at 10abc17: what `answer_app` refuses `box_open` with, after `Q:<id>: `.
@@ -445,6 +447,31 @@ def test_only_a_constant_expression_of_the_source_is_evaluated_and_nothing_of_it
     assert not marker.exists()
 
 
+def _compiled(source, name):
+    """The pattern of the module-level `name = re.compile(<a string constant>)` of `source`, adjacent literals read
+    as the one text they make; None where `source` has no such line, or one with anything more, a flag among it.
+    Nothing of the source is run, as for `_constants`."""
+    for node in ast.parse(source).body:
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == name and isinstance(node.value, ast.Call)):
+            continue
+        call = node.value
+        if (isinstance(call.func, ast.Attribute) and call.func.attr == "compile" and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == "re" and len(call.args) == 1 and not call.keywords
+                and isinstance(call.args[0], ast.Constant) and isinstance(call.args[0].value, str)):
+            return call.args[0].value
+    return None
+
+
+def test_a_compiled_pattern_of_the_source_is_read_as_its_text_and_nothing_of_it_is_run(tmp_path):
+    marker = tmp_path / "ran"
+    source = "\n".join((
+        "import re", "A = re.compile(r'^(?:one:[0-9]+'", "               r'|two)$')", "B = re.compile('x', re.I)",
+        f"C = re.compile(open({str(marker)!r}, 'w').name)", "D = compile('x')", "E = 'x'", "def f(): return 3"))
+    assert [_compiled(source, name) for name in "ABCDEF"] == ["^(?:one:[0-9]+|two)$", None, None, None, None, None]
+    assert not marker.exists()
+
+
 @pytest.mark.hera
 def test_the_words_copied_here_are_the_dialog_commits_own():
     commit = os.environ.get(DIALOG_COMMIT_ENV)
@@ -463,3 +490,27 @@ def test_the_words_copied_here_are_the_dialog_commits_own():
             assert f"raise ValueError('{TOO_EARLY}')" in source
         else:
             assert 'return refused("box_open", row, f"Q:{row[\'id\']}: " + BOX_OPEN)' in source
+
+
+@pytest.mark.hera
+def test_the_handovers_names_are_the_dialog_commits_own():
+    commit = os.environ.get(DIALOG_COMMIT_ENV)
+    if not commit or not (CONDUCTOR / ".git").exists():
+        pytest.skip(f"needs hera's conductor and {DIALOG_COMMIT_ENV}")
+    source = subprocess.run(["git", "-C", str(CONDUCTOR), "show", f"{commit}:director/direct_threads.py"], check=True,
+                            capture_output=True, text=True, timeout=30).stdout
+    if "APP_HANDOVER" not in source:
+        pytest.skip("the commit carries no handover (C8.9)")
+    constants = _constants(source)
+    assert constants.get("APP_HANDOVER") is True and "turn_shown" in source
+    for name in ("INBOX_AFTER_HOLD_SHOWN", "SUPERSEDED", "NOT_THIS_DISCUSSION"):   # their words are the director's
+        assert isinstance(constants.get(name), str) and constants[name].strip(), name
+    assert constants.get("INBOX_AFTER_HOLD") == INBOX_AFTER_HOLD                   # word for word as at 10abc17 (C8.3)
+    # M4, M8 and M11 of phase 2E's whole-branch review: the director's pattern of `shown` and the gateway's are one,
+    # in their text, the director's anchored, and on every name of one table. A pattern narrowed at the director's
+    # review would refuse as `bad_request` a name that the gateway still hands over, and fail here first.
+    theirs = _compiled(source, "APP_SHOWN")
+    assert theirs == f"^(?:{SHOWN.pattern})$"
+    director = re.compile(theirs)
+    for name in SHOWN_GOOD + SHOWN_BAD:
+        assert (director.fullmatch(name) is not None) is (SHOWN.fullmatch(name) is not None) is (name in SHOWN_GOOD), name

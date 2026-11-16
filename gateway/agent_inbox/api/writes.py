@@ -43,7 +43,10 @@ hold falls due its applier marks the item read
 (`store.return_at`, `store.set_return_at`), and for Not a question writes the noise report the director reads
 (`agent-inbox noise`); a batch's applier does so for each of its notices, and no notice's resolving drops its hold. An
 unread from the history leaves its item marked read while held, so that an undo leaves it there, and its applier
-brings it back. Each keeps `marks.returned`, as the holds do, so that an item comes back after Mark read once. A Reply
+brings it back; but an `ask:` item on which no declaration stands, its session asking the question no more (C8.12), is
+not brought back: its unread is `item_changed` at the call, and one held when the declaration ends leaves the item
+marked read when the hold falls due (C3.3). Each keeps `marks.returned`, as the holds do, so that an item comes back
+after Mark read once. A Reply
 (`POST /v1/items/{item_id}/reply`) is `api.dialog`'s, which this module's handler hands it to, and so is the held
 Chat, Chat on an item (`POST /v1/items/{item_id}/chat`) whose body names a `message_id` (`dialog.accept_held_chat`).
 Chat on an item via `conductor` or `discussion` types nothing, so it is no hold (C3.3, CC-46): it
@@ -777,10 +780,12 @@ def _markable(db: sqlite3.Connection, item: dict | None, read: bool, now: float)
     which leaves the stream only by Done for now, `use_done`; an item held or being sent, whose hold or send is its
     pending answer, `already_answered` with the winner, as an answer to it would be (the coordinator's ruling on Task
     29); for an unread, an item no longer marked read, which has changed since the history showed it, `item_changed`,
-    `Item changed: look again.` (M52 of the whole-branch review); and for a Mark read, an item neither in the unread
-    stream nor marked read already, which has left it on an answer or on its own evidence, `already_answered` too. An
-    item marked read already may be marked again, so that Not a question can be told of it after a Mark read, which
-    cancels the return that Mark read set."""
+    `Item changed: look again.` (M52 of the whole-branch review), and then an `ask:` item on which no declaration
+    stands (`declared.standing`), its session having moved on, ended or asked again, which stays marked read,
+    `item_changed` too (C3.3, C8.12); and for a Mark read, an item neither in the unread stream nor marked read
+    already, which has left it on an answer or on its own evidence, `already_answered` too. An item marked read
+    already may be marked again, so that Not a question can be told of it after a Mark read, which cancels the return
+    that Mark read set."""
     if item is None:
         raise GatewayError("not_found")
     if item["id"].startswith("chat:"):
@@ -789,6 +794,8 @@ def _markable(db: sqlite3.Connection, item: dict | None, read: bool, now: float)
         raise _already_answered(db, item, None, None, now)
     if not read:
         if item["state"] != "marked_read":
+            raise GatewayError("item_changed")
+        if item["id"].startswith("ask:") and standing(db, item["id"]) is None:
             raise GatewayError("item_changed")
     elif item["stream"] is None and item["state"] != "marked_read":
         raise _already_answered(db, item, None, None, now)
@@ -886,12 +893,16 @@ async def _apply_unread(ctx: Context, hold: dict) -> None:
     """`HOLD_APPLIERS["unread"]`: the item, still marked read, back in its run of the stream once its hold falls due
     (C1.4), in one transaction and with nothing awaited. It keeps `marks.returned`, so that an item that has come back
     once after Mark read comes back no more (the coordinator's ruling on Task 24), and the return the store holds for
-    it, which stands for a Mark read after (Task 25c). An item no longer marked read is left as it is."""
+    it, which stands for a Mark read after (Task 25c). An item no longer marked read is left as it is, and so is an
+    `ask:` item on which no declaration stands any more (`declared.standing`), its declaration having ended while
+    the unread was held: it stays marked read (C3.3, C8.12)."""
     db, now = ctx.db, ctx.clock.now()
     with txn(db):
         item = get_item(db, hold["target"])
         if item is None or item["state"] != "marked_read":
             log_event("unread.not_marked_read", target=hold["target"])
+        elif item["id"].startswith("ask:") and standing(db, item["id"]) is None:
+            log_event("unread.declaration_ended", target=hold["target"])
         else:
             put_item(db, reopen(item, returned=item["marks"]["returned"]), now, ctx.tag_key)
 

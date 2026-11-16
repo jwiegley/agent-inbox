@@ -479,7 +479,8 @@ def test_send_again_of_a_discussions_message_is_a_new_turn_of_that_discussion_an
         "in_hold", DISC, ORIGINAL_TEXT, False)                    # held as a first send is, for the same discussion
     row = ctx.db.execute("SELECT op, target, payload FROM answers WHERE answer_id = ?", (RESEND,)).fetchone()
     assert (row["op"], row["target"], json.loads(row["payload"])) == (
-        "resend", chat_id, {"route": "discussion", "resend_of": ORIGINAL, "hold_ms": 3000})
+        "resend", chat_id, {"route": "discussion", "resend_of": ORIGINAL, "hold_ms": 3000, "shown": "other",
+                            "shown_kind": "none"})          # no key and no agent message in the chat (C3.4, CC-74)
     assert submits(ctx) == [] and message(ctx, ORIGINAL)["delivery"]["resend"] is False
     calls(ctx, d, tick=NOW + 4)                                   # the hold falls due: one submit, a turn of its own
     assert submits(ctx) == [{"discussion_id": DISC, "body": ORIGINAL_TEXT, "event_id": f"app:{d}:{RESEND}"}]

@@ -87,10 +87,10 @@ from agent_inbox import copycaps, stewardlines
 from agent_inbox.clock import parse_ts
 from agent_inbox.context import Context
 from agent_inbox.declared import Declared, asked_since, standing
-from agent_inbox.executors.conductor import (REPLY_KEY, conductor_name_of, empty, following, made_chat, match_replies,
-                                             sent_again, session_of_conductor)
+from agent_inbox.executors.conductor import (REPLY_KEY, _turn_of, _with_reply, conductor_name_of, empty, following,
+                                             made_chat, match_replies, sent_again, session_of_conductor)
 from agent_inbox.executors.declared import settle_cut_off as settle_declared_cut_off
-from agent_inbox.executors.discussion import settle_left
+from agent_inbox.executors.discussion import note_held, settle_left
 from agent_inbox.executors.router import EXPIRED
 from agent_inbox.executors.steward import answer_in_call, sent_answer, settle, settle_cut_off
 from agent_inbox.ids import STEWARD
@@ -104,8 +104,8 @@ from agent_inbox.readers.stewards import QLine, QuestionRow, StewardFiles, parse
 from agent_inbox.receipts import record_receipt
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.shape.cards import JoinResult, classify, join_claude, shape_card
-from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick_replies, shape_discussion_chat,
-                                     shape_session_chat)
+from agent_inbox.shape.chats import (RETENTION_S, around_ask, prose_parts, quick_replies, row_messages,
+                                     shape_discussion_chat, shape_session_chat)
 from agent_inbox.shape.declared import overlay
 from agent_inbox.shape.pages import (form_of, missed_menus, page_form, prose_message, recorded_session,
                                      shape_missed_menu, shape_page, steward_of)
@@ -141,6 +141,8 @@ _IN_FLIGHT = ("held", "sending", "awaiting_confirmation")  # an answer on its wa
 # The statuses of a row under the policy's reply that the history takes no approval from (C8.1): `expired`, no Enter
 # sent, and `submitting`, the router still at its walk, which may yet end `expired`
 _UNAPPROVED = (EXPIRED, "submitting")
+# The source keys of a chat's messages that the director's rows make, a later message's and a shown message's (C8.3)
+_ROW_KEYS = ("later:", "shown:")
 
 # What a shaper decides of an item, every field that its source says; the stored item keeps the rest (`merge`).
 _SHAPED = ("kind", "source", "positron", "asker", "ask", "context", "context_format", "options", "escapes", "blocking",
@@ -1004,8 +1006,13 @@ class Engine(Withdrawal, Declared):
     async def _register_chats(self, snap: Snapshot) -> None:
         """One chat for each session with a discussion in `new`, `opening` or `active`, from all of its discussions. A
         discussion counts while its newest turn, or its creation, is within 30 days: the director never moves one out
-        of `active`, and the store prunes what is older (the coordinator's ruling on Task 14)."""
+        of `active`, and the store prunes what is older (the coordinator's ruling on Task 14). While the approved
+        copy carries the marker `handover` (C8.9), it counts by the newest of its rows that make a message too
+        (`_row_within`), so that a later message under a surface older than that, with no turn since, still has a
+        chat to join (C8.3, "The message")."""
         discussions, turns = snap.discussions
+        handover = copycaps.of(self.ctx.db).handover
+        cutoff = snap.now - RETENTION_S
         newest: dict[str, float] = {}
         by_discussion: dict[str, list[Turn]] = {}
         for turn in turns:
@@ -1014,8 +1021,9 @@ class Engine(Withdrawal, Declared):
         sessions: dict[str, list[Discussion]] = {}
         for discussion in discussions:
             session_id = discussion.identity.get("session")
-            if (isinstance(session_id, str)
-                    and max(discussion.created, newest.get(discussion.id, 0.0)) >= snap.now - RETENTION_S):
+            if isinstance(session_id, str) and (
+                    max(discussion.created, newest.get(discussion.id, 0.0)) >= cutoff
+                    or handover and _row_within(discussion, by_discussion.get(discussion.id, []), snap.now, cutoff)):
                 sessions.setdefault(session_id, []).append(discussion)
         for gone in self._chats.keys() - sessions.keys():
             del self._chats[gone]
@@ -1039,22 +1047,46 @@ class Engine(Withdrawal, Declared):
         clock while a turn of John's is `received`, whose delivery line counts its age (C11.4) or says that its session
         stopped (§7.6). A turn held before its send offers Send again by its row alone, so a message of John's that
         a Send again names, accepted and neither undone nor dropped (`executors.conductor.sent_again`), is stored
-        offering none, however often it is shaped (C3.4). A chat that takes an agent's message the store did not hold
-        is noted for withdrawal's rule 5 (`_new_agent_messages`)."""
+        offering none, however often it is shaped (C3.4). A message of John's that the director holds before its
+        send, `held_unsent`, is noted for the log where its turn was handed over with what the chat showed, once for
+        a message however often it is shaped (`executors.discussion.note_held`; C8.4). The chat is shaped with the
+        approved copy's marker `handover` (C8.9), which shows the discussions' later messages and the messages shown
+        after a hold (C8.3), and again when the marker is gained or lost; a row gained and a receipt that moved stand
+        on the discussions themselves, and a message that the store took under the marker stays when it is lost.
+        The shaper's newest agent message is the newest of the discussions' own, and while the copy carries the marker
+        the chat is stored reading from the newest that it holds of any source, a prose question's or a reply of the
+        direct route among them (`_reading_newest`); without the marker it is stored as shaped, as before the handover,
+        since a reply is then typed under the discussion's newest question whatever the chat ends with (C8.3, "Without
+        the marker"). The shaper's turn is the agent's while a turn of John's in a discussion is unfinished, and the
+        chat is stored as the agent's turn too while a send of the direct route's to it waits for its reply
+        (`executors.conductor._turn_of`), as that send's own settle left it: a reply of John's that goes by the direct
+        route in a chat that a discussion binds is no turn of the shaper's (C3.4). A chat that takes an agent's message
+        the store did not hold is noted for withdrawal's rule 5 (`_new_agent_messages`), but for a row's message, under
+        a source key `later:` or `shown:`, only where one of them is, once the shaping's messages are stored, the chat's
+        newest agent message of any source as the store holds it (`store.newest_message`): a row that joins the chat
+        before a message it already holds, as one made long before the copy carried the marker may, or one older than a
+        prose question's page that John has since read, takes the place its time gives it and brings nothing back (C8.3,
+        "When the chat is shaped again")."""
         session = snap.sessions.get(session_id)
         unproven = not self.ctx.cfg.remote_delivery_proven
         absent = self._absent_from(session_id, snap)
+        handover = copycaps.of(self.ctx.db).handover
         read = (discussions, turns, None if session is None else dataclasses.replace(
-            session, last_activity_at=None, viewer_activity=()), unproven, absent)
+            session, last_activity_at=None, viewer_activity=()), unproven, absent, handover)
         if self._chats.get(session_id) == read and not any(turn.state == "received" for turn in turns):
             return
         head = head_seq(self.ctx.db)  # a message first stored from here on is new
         item, messages = await asyncio.to_thread(
             shape_discussion_chat, session_id, discussions, turns, session=session,
             positron_hosts=self.ctx.cfg.positron_hosts, tz=self.ctx.cfg.tz, now=snap.now, remote_unproven=unproven,
-            absent_from=absent)
+            absent_from=absent, handover=handover)
         stored = get_item(self.ctx.db, item["id"])
+        if handover:  # C8.3: without the marker a chat reads from its discussions' own newest, as before the handover
+            item = _reading_newest(self.ctx.db, item, messages)
+        if _turn_of(self.ctx.db, item["id"]) == "agent":  # a send of the direct route's waits for its reply (C3.4)
+            item = {**item, "chat": {**item["chat"], "turn": "agent"}}
         written = self._store(merge(stored, item), stored, snap.now)
+        rows = set()  # the rows' messages that the store did not hold
         for source_key, message in messages:
             try:
                 if (message["delivery"] or {}).get("resend") and sent_again(self.ctx.db, item["id"],
@@ -1064,8 +1096,15 @@ class Engine(Withdrawal, Declared):
             except Exception as error:  # one message the store refuses is not the chat's others
                 log_event("message.failed", item=written["id"], error=type(error).__name__.lower())
                 continue
+            if kept["from"] == "john" and (kept["delivery"] or {}).get("state") == "held_unsent":
+                note_held(self.ctx.db, written["id"], kept)  # logged once, by the write's own row (C8.4)
             if kept["from"] == "agent" and kept["rev"] == 1 and kept["seq"] > head:
-                self._new_agent_messages.add(written["id"])
+                if source_key.startswith(_ROW_KEYS):
+                    rows.add(source_key)
+                else:
+                    self._new_agent_messages.add(written["id"])
+        if rows and (newest := newest_message(self.ctx.db, written["id"], "agent")) is not None and newest[0] in rows:
+            self._new_agent_messages.add(written["id"])
         self._chats[session_id] = read
 
     def _absent_from(self, session_id: str, snap: Snapshot) -> frozenset[str]:
@@ -1137,6 +1176,48 @@ class Engine(Withdrawal, Declared):
         if stored is not None:  # a new wait, with its escapes as shaped
             merged = {**reopen(merged), "since": item["since"], "escapes": copy.deepcopy(item["escapes"])}
         self._store(merged, stored, snap.now)
+
+
+def _reading_newest(db: sqlite3.Connection, chat: dict, messages: list[tuple[str, dict]]) -> dict:
+    """`chat`, a discussion's chat as its shaper made it with `messages`, reading from the chat's newest agent
+    message of any source, as it is stored while the approved copy carries the marker `handover` and only then
+    (C8.3, "When the chat is shaped again" and "Without the marker"; C1.1, C1.2). The shaper reads the discussion store
+    alone, so its newest is the newest of the openings, the replies and the rows' messages; the chat may also hold a
+    prose question's message, a reply of the direct route, or a message that the shaper no longer makes, a reply
+    past its 30 days among them. Where the newest agent message that the store holds (`store.newest_message`) is
+    none of `messages` and stands after each of them, the chat is returned as a copy with its `since`, its ask, its
+    chips, its risk and `chat.last_agent_at` that message's, as its executor read them when it stored it
+    (`executors.conductor._with_reply`), so that shaping the chat again writes an older question's over none of
+    them; everything else stays the shaper's, the route, the binding and the turn among it. Else `chat` as it is.
+    The place is the store's own, `at` and then `seq`: of two at one time the stored message stands after a shaped
+    one that the store holds already, which it took earlier, and before one that it has yet to take."""
+    found = newest_message(db, chat["id"], "agent")
+    if found is None:
+        return chat
+    source_key, message = found
+    shaped = [key for key, made in messages if made["from"] == "agent"]
+    last = chat["chat"]["last_agent_at"]
+    if source_key in shaped or message["at"] < last:
+        return chat
+    if message["at"] == last:
+        newest = [key for key, made in messages if made["from"] == "agent" and made["at"] == last][-1]
+        if not holds_message(db, newest):
+            return chat
+    return _with_reply(chat, message, chat["chat"]["turn"], bring_back=False)
+
+
+def _row_within(discussion: Discussion, turns: list[Turn], now: float, cutoff: float) -> bool:
+    """Whether the newest of `discussion`'s rows that make a message of its chat (`shape.chats.row_messages`, over
+    `turns`, the discussion's own) was made at `cutoff` or since: the term that a discussion counts toward its
+    session's chat by while the approved copy carries the marker `handover` (C8.3, "The message"). A discussion
+    whose rows cannot be read so counts by none of them, logged as `shape.failed` under its session's chat, and the
+    tick goes on, as for any unit whose shaping raises."""
+    try:
+        made = row_messages(discussion, turns, now)
+    except Exception as error:  # a row the reader passed with a value outside its form
+        log_event("shape.failed", item=f"chat:{discussion.identity.get('session')}", error=type(error).__name__.lower())
+        return False
+    return bool(made) and made[-1].created >= cutoff
 
 
 def _folded(db: sqlite3.Connection, page: Page, session_id: str) -> bool:

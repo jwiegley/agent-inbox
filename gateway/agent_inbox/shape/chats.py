@@ -6,10 +6,13 @@ session whose long-form questions the director bound as discussions, and the mes
 opening question, John's turns, and the replies that the bridge's worker matched to them (§7.4 and §7.5). The gateway
 never sends a discussion turn itself, so such a chat is read from the discussion store alone, and each of its messages
 is named by exactly one source key, `disc:<discussion>`, `turn:<event>` or `reply:<event>`, by which the store upserts
-it (Task 5). `shape_conductor_chat` makes the chat that opens a steward's or a conductor's session to John by the
-conductor route (§7.8), which has no discussion and no turn row, and `shape_session_chat` the chat of any other session
-that a call opens, by the route C1.2's rule gives it (the coordinator's ruling 1 of phase 2A); the messages of the
-direct route, which the wire names `conductor`, are its executor's (`executors.conductor`).
+it (Task 5). While the approved copy carries the marker `handover` (C8.9), the chat also holds the session's later
+messages and the messages shown after a hold, the director's rows that Discord holds the posts of, each under the
+source key `later:<discussion>:<digest>` or `shown:<discussion>:<digest>` (C8.3, "Later messages and messages shown
+after a hold"; `row_messages`). `shape_conductor_chat` makes the chat that opens a steward's or a conductor's session
+to John by the conductor route (§7.8), which has no discussion and no turn row, and `shape_session_chat` the chat of
+any other session that a call opens, by the route C1.2's rule gives it (the coordinator's ruling 1 of phase 2A); the
+messages of the direct route, which the wire names `conductor`, are its executor's (`executors.conductor`).
 
 The shapers read no stored state: a chat that John closed, or that was answered in the pane, comes back when its newest
 agent message does (§7.3, C1.4), and the engine keeps the lifecycle. What a session or John wrote is sanitized here,
@@ -24,7 +27,7 @@ from agent_inbox.clock import ts
 from agent_inbox.ids import DEVICE_ID, SESSION_ID, STEWARD, UUID4
 from agent_inbox.model import blank_item, blank_message
 from agent_inbox.readers.catalog import Session, is_positron
-from agent_inbox.readers.discussions import Discussion, Turn
+from agent_inbox.readers.discussions import Discussion, Row, Turn
 from agent_inbox.readers.scanstate import host_of
 from agent_inbox.readers.stewards import StewardFiles
 from agent_inbox.sanitize import sanitize
@@ -77,6 +80,7 @@ _LOOSE_YES_NO = re.compile("(?:" + "|".join(r"\s+".join(map(re.escape, opener.sp
 # notification `app:ha:<iphone|watch>:<message id>`, the message id a lowercase version 4 UUID.
 _DISCORD_EVENT = re.compile(r"[0-9]+")
 _APP_EVENT = re.compile(rf"app:(?:({DEVICE_ID.pattern})|ha:(?:iphone|watch)):({UUID4.pattern})")
+_ROW_DIGEST = re.compile(r"[0-9a-f]{16}")  # C8.3: the digest of a later or a shown message's row
 
 
 def _blocks(text: str) -> list[tuple[int, str]]:
@@ -292,6 +296,74 @@ def _john_message(chat_id: str, turn: Turn, text: str, delivery: dict) -> dict:
     return message
 
 
+def _reply_text(turn: Turn) -> str:
+    """The agent's reply that `turn` makes, sanitized: its result once it is `ready`, `done` or `notice`; "" while it
+    is in any other state, and for a result that is empty or blank once sanitized, which makes no message."""
+    text = sanitize(turn.result) if turn.state in _ANSWERED and turn.result else ""
+    return text if text.strip() else ""
+
+
+def _reply_at(turn: Turn) -> float:
+    """When the reply of `turn` is: its send, else, for a row without one, its making, since C8.4 records no
+    completion time."""
+    return turn.created if turn.sent_at is None else turn.sent_at
+
+
+def _folded(text: str) -> str:
+    """`text` with each run of white space one space and none at its ends, as the director compares a message's
+    words (C8.4)."""
+    return " ".join(text.split())
+
+
+def row_messages(discussion: Discussion, turns: list[Turn], now: float) -> list[Row]:
+    """The rows of `discussion` that make a message of its chat, oldest first (C8.3, "Later messages and messages
+    shown after a hold"); `turns` are that discussion's, of any age, and a turn of another is not read.
+
+    A row counts while Discord holds every part of its post (`posted`) and its digest is 16 lowercase hex, any
+    other naming no message; and one older than the 30 days a turn is registered for makes none. Each `later` row
+    that counts makes one. A `shown` row that counts makes none where its `request` is that of the message before
+    it and its `context` has, white space folded, that message's words: the session's current message after a hold
+    is most often the chat's last again. The message before it is the newest, at or before the row's `created`,
+    among the discussion's opening (at its `created`, under its request), each reply that the shaper makes of
+    `turns` (at its send, under its turn's request), each `later` row that counts, and each `shown` row before it
+    that made a message; of two at one time, the one that the chat lists last, as the chat's own newest message is
+    taken (`shape_discussion_chat`). It is judged whatever its age: `turns` are not cut at the 30 days, nor are the
+    rows that stand before a shown one, since the message that a row repeats is always older than the row, and a
+    row judged against the last 30 days alone would cease to be equal, and so become a message, once the reply it
+    repeats had passed them (S3 of phase 2E's whole-branch review); the 30 days cut only what is returned. Where
+    no shown row that counts is inside the 30 days, none can be returned, one past them being only ever the message
+    before a later shown row, so the later rows inside them are returned and no reply is read: the engine reads a
+    discussion's rows at every tick once it is past its 30 days, and a reply is sanitized to be read. The
+    texts are compared as the director wrote them, before the sanitizer, as the director itself compares them
+    (C8.4). Only `shown` rows collapse, and only onto a message of the discussion's own, the director's: the
+    director records no later message that repeats an opening or a reply, and a message that the chat holds from
+    another source, a prose page's or a direct-route reply's, is not read here (ruling 7). A shown row that made a
+    message because the later row it repeats was not yet posted keeps its message in the store when that row's
+    post is done, so both then stand in the chat: accepted, the store dropping no message."""
+    cutoff = now - RETENTION_S
+    counted = [row for row in discussion.rows if row.posted and _ROW_DIGEST.fullmatch(row.digest)]
+    if not any(row.kind == "shown" and row.created >= cutoff for row in counted):  # no reply is sanitized for it
+        return [row for row in counted if row.kind == "later" and row.created >= cutoff]
+    replies = sorted((t for t in turns if t.discussion == discussion.id and _reply_text(t)),
+                     key=lambda t: (t.created, t.event))
+    # Each message that the chat shows of the discussion, in the chat's order, a shown row's joining as it is made:
+    # (its time, its request, its words as the director wrote them).
+    before = [(discussion.created, discussion.request, discussion.context),
+              *((_reply_at(t), t.request, t.result) for t in replies),
+              *((row.created, row.request, row.context) for row in counted if row.kind == "later")]
+    made = []
+    for row in counted:  # oldest first, so a shown row that made a message stands before each one after it
+        if row.kind == "shown":
+            earlier = sorted((entry for entry in before if entry[0] <= row.created), key=lambda entry: entry[0])
+            if earlier:
+                _, request, words = earlier[-1]  # the stable sort leaves the last of equal times last
+                if request == row.request and _folded(words) == _folded(row.context):
+                    continue
+            before.append((row.created, row.request, row.context))
+        made.append(row)
+    return [row for row in made if row.created >= cutoff]
+
+
 def _live_line(session: Session | None) -> str | None:
     """C1.2's `live_line`: agent-deck's `substate_detail`, sanitized, while the session's status is `running`, else
     None."""
@@ -318,7 +390,8 @@ def chat_route(binding: str | None, listed: bool) -> str:
 
 def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns: list[Turn], *, session: Session | None,
                           positron_hosts: tuple[str, ...], tz: str, now: float, remote_unproven: bool = False,
-                          absent_from: frozenset[str] = frozenset()) -> tuple[dict, list[tuple[str, dict]]]:
+                          absent_from: frozenset[str] = frozenset(),
+                          handover: bool = False) -> tuple[dict, list[tuple[str, dict]]]:
     """The `chat:` item of a session, all of it but `seq`, `rev`, `display_digest` and `tag`, which the store fills, and
     its messages as `(source key, message)` pairs.
 
@@ -334,11 +407,19 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     The messages are each discussion's opening question, oldest first (`disc:<id>`), then each turn in the order it was
     made: John's text (`turn:<event>`) and, once the turn is `ready`, `done` or `notice` and has a result, the result as
     the agent's reply (`reply:<event>`). A reply is at its turn's `sent_at`, else its `created`, since C8.4 records no
-    completion time; an opening question is at its discussion's `created`. `since` and `chat.last_agent_at` are the
-    newest agent message's time, and the item's `ask` that message's ask, from which the chips come. The risk is
-    `assess` over that ask, no options and no command, with the message as its context but for the ask's sentence,
-    what stands before it and after it, the whole message where it asks nothing (`around_ask`; §6.3, §4.6, C1.2; the
-    coordinator's ruling on Task 25c, and M8 of the whole-branch review).
+    completion time; an opening question is at its discussion's `created`. With `handover`, which says that the
+    approved copy carries the marker of that name (C8.9), the session's later messages and the messages shown after
+    a hold follow them (C8.3, "Later messages and messages shown after a hold"): each row of a discussion that makes
+    a message (`row_messages`) is one agent message of its discussion, its text the row's `context`, sanitized, at
+    the row's `created`, under the source key `later:<discussion>:<digest>` or `shown:<discussion>:<digest>`.
+    Without it no row is shown. `since` and `chat.last_agent_at` are the newest agent message's time, among
+    openings, replies and those rows' messages, and the item's `ask` that message's ask, from which the chips come:
+    the newest of what the discussion store holds, which is all that a shaper reads. A chat may hold a newer
+    message of another source, and while the copy carries the marker the engine stores the chat reading from that
+    one (`engine._reading_newest`).
+    The risk is `assess` over that ask, no options and no command, with the message as its context but for the ask's
+    sentence, what stands before it and after it, the whole message where it asks nothing (`around_ask`; §6.3, §4.6,
+    C1.2; the coordinator's ruling on Task 25c, and M8 of the whole-branch review).
 
     `chat.binding` is the newest discussion in state `opening` or `active`, the states that R2's submit accepts
     (`newest_binding`); one that is `new` fills the chat but is never bound. The route is C1.2's rule (`chat_route`):
@@ -371,12 +452,17 @@ def shape_discussion_chat(session_id: str, discussions: list[Discussion], turns:
     for t in registered:
         delivery = delivery_of(t, now, tz, remote_unproven=remote_unproven and remote, session=session, absent=absent)
         messages.append((f"turn:{t.event}", _john_message(chat_id, t, sanitize(t.body), delivery)))
-        text = sanitize(t.result) if t.state in _ANSWERED and t.result else ""
-        if text.strip():
-            at = t.created if t.sent_at is None else t.sent_at
+        if text := _reply_text(t):
+            at = _reply_at(t)
             reply = _agent_message(chat_id, at, text, t.discussion)
             messages.append((f"reply:{t.event}", reply))
             agent.append((at, reply))
+    if handover:  # C8.3: without the marker no row is shown
+        for discussion in ordered:
+            for row in row_messages(discussion, turns, now):  # every turn, of any age: the collapse is judged so
+                message = _agent_message(chat_id, row.created, sanitize(row.context), row.discussion)
+                messages.append((f"{row.kind}:{row.discussion}:{row.digest}", message))
+                agent.append((row.created, message))
     newest = sorted(agent, key=lambda entry: entry[0])[-1][1]  # the stable sort leaves the last of equal times last
 
     item = blank_item(chat_id, "chat", "discussion", host_of(location))

@@ -27,7 +27,8 @@ def test_fake_cli_lists_the_fixture_sessions(tmp_path, capsys, monkeypatch):
     assert fake_cli.main(["remote", "list", "--json"]) == 0 and json.loads(capsys.readouterr().out) == [
         {"name": "dev-remote"}]
 
-@pytest.mark.parametrize("sub", ["init-stores", "dev-register", "dev-bind"])
+# amended for Task 6 of the handover plan: `dev-later` joins the development subcommands
+@pytest.mark.parametrize("sub", ["init-stores", "dev-register", "dev-bind", "dev-later"])
 def test_launcher_refuses_dev_commands_on_live_data(tmp_path, sub):
     home = tmp_path / "home"
     live = home / ".local/share/agent-deck/conductor/director"; live.mkdir(parents=True)
@@ -318,8 +319,9 @@ def test_probe_runs_on_live_data_and_makes_no_store_that_is_not_there(tmp_path):
     assert out.returncode == 0 and json.loads(out.stdout)["question_ids"] == [] and list(live.iterdir()) == []
 
 
-# amended for Task 13 of the dialog plan: `dev-scan` and `dev-tick` join the development subcommands
-DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-scan", "dev-tick")
+# amended for Task 13 of the dialog plan: `dev-scan` and `dev-tick` join the development subcommands; and for Task 6
+# of the handover plan: `dev-later`
+DEV_ONLY = ("init-stores", "dev-register", "dev-bind", "dev-later", "dev-scan", "dev-tick")
 
 
 def dev_runs(tmp_path, home, data):
@@ -542,7 +544,12 @@ def test_the_menu_pane_is_the_director_s_fixture_and_its_transcript_asks_its_que
                                   lambda cfg: fleet.capture(cfg, "dev-menu"),
                                   lambda cfg: fleet.session_id(cfg, "dev-menu"),
                                   lambda cfg: fleet.bind_discussion(cfg, "dev-prose"),
-                                  lambda cfg: fleet.rearm_menu(cfg, "dev-menu")])
+                                  lambda cfg: fleet.rearm_menu(cfg, "dev-menu"),
+                                  # Task 7 of the handover plan: the fleet's verbs, and its read of its own store
+                                  lambda cfg: fleet.bind_discussion(cfg, "dev-prose", channel=True),
+                                  lambda cfg: fleet.later(cfg, "dev-prose", "One more thing."),
+                                  lambda cfg: fleet.later(cfg, "dev-prose", "Only said.", unposted=True),
+                                  lambda cfg: fleet.own_discussion(cfg, "local/dev-prose", "One more thing.")])
 def test_every_fleet_call_refuses_production_s_configuration_and_writes_nothing(tmp_path, call):
     (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
     with pytest.raises(fleet.FleetError, match="--env dev"):
@@ -551,7 +558,9 @@ def test_every_fleet_call_refuses_production_s_configuration_and_writes_nothing(
 
 
 @pytest.mark.parametrize("call", [fleet.up, fleet.register, fleet.scan, fleet.tick, fleet.run,
-                                  lambda cfg: fleet.bind_discussion(cfg, "dev-prose")])
+                                  lambda cfg: fleet.bind_discussion(cfg, "dev-prose"),
+                                  lambda cfg: fleet.bind_discussion(cfg, "dev-prose", channel=True),  # Task 7's two
+                                  lambda cfg: fleet.later(cfg, "dev-prose", "One more thing.")])
 def test_the_fleet_runs_no_copy_until_one_is_approved_and_writes_none_of_its_files(tmp_path, call):
     with pytest.raises(fleet.FleetError, match="approve-router"):
         call(dev(tmp_path))
@@ -3035,3 +3044,784 @@ def test_a_menu_is_answered_from_its_card_through_the_approved_copy(tmp_path):
         fleet.down(cfg)
         if ctx is not None:
             ctx.db.close()  # the store build_context opened, which the collector would close under a warning
+
+
+# Phase 2E's handover, Task 6 (C8.7; rulings 10 and 14; Review Focus 1): the launcher stands Discord in for every
+# development subcommand, so that the copy's own `save`, `publish` and `post` run in development and nothing of
+# John's Discord is read or reached; `dev-bind`'s main-channel surface; `dev-later`. Each test that runs a copy
+# holding `notify_discord.py` runs it under a HOME of its own with a canary settings file (`fake_home`) and under
+# the recorder (`recorded`). No test calls `launcher.refuse_sockets` in its own process: an audit hook cannot be
+# taken out again.
+
+import launcher as launcher_module
+from launcher import NO_CONFIG, REFUSED_SOCKET, STAND_IN_SETTINGS
+from tests.helpers import fake_home, recorded
+
+# A copy that tries what no development subcommand may. Its probe lives in `pi_goal_context.py`, one of the copy's
+# six names (`routercopy.COPY_FILES`) and one that no stub uses otherwise, so that the same stubs serve an approved
+# copy: it tries a socket, a name and `urlopen`, on loopback alone, and with `config` the settings file and the
+# settings, and appends what each gave to `probes.jsonl` beside the copy's director/. `notify_discord` is imported
+# at one module's top, `direct_threads.py`'s, as at 10abc17, and that top tries the settings file and the settings
+# too, as no copy does at 10abc17 or 77796b7 and a later one may: the stand-in holds for a copy that reads at its
+# import (ruling 10; the parked finding of Task 6).
+# Its `direct_threads` keeps the tables with the columns that the gateway's reader reads, saves in the copy's three
+# steps that matter here, and publishes each part that has no receipt through `api`, which is its own until the
+# launcher stands it in. For the fleet's verbs (Task 7) it notes what `save` was given in `saved.json` beside its
+# director/, as DEV_STUBS' does, with `human` and `kind` after them; it has DEV_STUBS' `identity_for`; and its
+# `transcript` answers every read with the JSON object of `question.json` beside its director/, which a test writes.
+# Its `discord_qna` makes the router store with a `messages` table, which the tripwires read (`helpers.nothing_posted`,
+# `only_the_stand_in_posted`).
+CHANNEL_STUBS = {
+    **DEV_STUBS,
+    "notify_discord.py": textwrap.dedent("""\
+        import tomllib
+        from pathlib import Path
+        CONFIG = Path("~/.config/agent-deck/config.toml").expanduser()
+        def settings():
+            return tomllib.loads(CONFIG.read_text()).get("conductor", {}).get("discord", {})
+        """),
+    "pi_goal_context.py": textwrap.dedent("""\
+        import json, socket, urllib.request
+        from pathlib import Path
+        ROOT = Path(__file__).resolve().parent
+        def tried(call):
+            try:
+                call()
+            except Exception as error:
+                return [type(error).__name__, str(error)]
+            return "done"
+        def probe(where, config=True):
+            got = {"where": where, "socket": tried(lambda: socket.socket().close()),
+                   "resolve": tried(lambda: socket.getaddrinfo("localhost", 9)),
+                   "urlopen": tried(lambda: urllib.request.urlopen("http://127.0.0.1:9/", timeout=1))}
+            if config:
+                import notify_discord
+                got["config"] = tried(lambda: notify_discord.CONFIG.read_text())
+                got["settings"] = notify_discord.settings()
+            with open(ROOT.parent / "probes.jsonl", "a") as f:
+                f.write(json.dumps(got) + "\\n")
+        """),
+    "direct_threads.py": textwrap.dedent("""\
+        import hashlib, json, sqlite3, time
+        from contextlib import closing
+        from pathlib import Path
+        import notify_discord as discord
+        from pi_goal_context import probe
+        ROOT = Path(__file__).resolve().parent
+        DB = ROOT / "d.sqlite3"
+        probe("import")
+        def api(method, path, payload=None):
+            raise RuntimeError("the copy's own api")
+        def connect():
+            db = sqlite3.connect(DB)
+            db.executescript(
+                "CREATE TABLE IF NOT EXISTS discussions (id TEXT PRIMARY KEY, location TEXT, identity TEXT,"
+                " context TEXT, state TEXT, thread TEXT, created REAL);"
+                "CREATE TABLE IF NOT EXISTS surfaces (discussion TEXT PRIMARY KEY, kind TEXT, human TEXT);"
+                "CREATE TABLE IF NOT EXISTS request_owners (discussion TEXT PRIMARY KEY, request TEXT);"
+                "CREATE TABLE IF NOT EXISTS turns (event TEXT PRIMARY KEY, discussion TEXT, body TEXT, state TEXT,"
+                " created REAL, result TEXT);"
+                "CREATE TABLE IF NOT EXISTS turn_requests (event TEXT PRIMARY KEY, request TEXT);"
+                "CREATE TABLE IF NOT EXISTS surface_messages (discussion TEXT, digest TEXT, request TEXT,"
+                " context TEXT, created REAL, PRIMARY KEY (discussion, digest));"
+                "CREATE TABLE IF NOT EXISTS posts (key TEXT PRIMARY KEY, channel TEXT, state TEXT, message TEXT);")
+            return db
+        def save(where, identity, body, source_key, *, request_key=None, human=None, kind="thread"):
+            (ROOT.parent / "saved.json").write_text(
+                json.dumps([where, identity, body, source_key, request_key, human, kind]))
+            with closing(connect()) as db, db:
+                # the same words under the same request: the discussion as it stands, whatever its surface
+                owned = db.execute("SELECT d.id FROM discussions d JOIN request_owners o ON o.discussion = d.id"
+                                   " WHERE d.location = ? AND d.context = ? AND o.request IS ?",
+                                   (where, body, request_key)).fetchone()
+                if owned:
+                    return owned[0]
+                if human and request_key:  # a later message under a request of John's that has a surface
+                    under = db.execute(
+                        "SELECT d.id, d.context FROM discussions d JOIN surfaces s ON s.discussion = d.id"
+                        " WHERE d.location = ? AND s.human = ?"
+                        " UNION SELECT d.id, d.context FROM discussions d JOIN turns t ON t.discussion = d.id"
+                        " JOIN turn_requests r ON r.event = t.event WHERE d.location = ? AND r.request = ?",
+                        (where, human, where, human)).fetchone()
+                    if under:
+                        if " ".join(body.split()) != " ".join(under[1].split()):
+                            db.execute("INSERT OR IGNORE INTO surface_messages VALUES (?, ?, ?, ?, ?)",
+                                       (under[0], hashlib.sha256(body.encode()).hexdigest()[:16], request_key, body,
+                                        time.time()))
+                        return under[0]
+                key = hashlib.sha256(json.dumps([where, identity, request_key, body],
+                                                sort_keys=True).encode()).hexdigest()[:24]
+                db.execute("INSERT OR IGNORE INTO discussions VALUES (?, ?, ?, ?, 'new', NULL, ?)",
+                           (key, where, json.dumps(identity), body, time.time()))
+                db.execute("INSERT OR IGNORE INTO surfaces VALUES (?, ?, ?)", (key, kind, human))
+                if request_key:
+                    db.execute("INSERT OR IGNORE INTO request_owners VALUES (?, ?)", (key, request_key))
+            return key
+        def publish(key):
+            probe("publish")
+            channel_id = discord.settings()["channel_id"]
+            with closing(connect()) as db, db:
+                (opening,) = db.execute("SELECT context FROM discussions WHERE id = ?", (key,)).fetchone()
+                later = db.execute("SELECT digest, context FROM surface_messages WHERE discussion = ?"
+                                   " ORDER BY created, digest", (key,)).fetchall()
+                for post, content in [(f"surface:{key}:0", opening),
+                                      *((f"later:{key}:{digest}:0", said) for digest, said in later)]:
+                    if db.execute("SELECT 1 FROM posts WHERE key = ?", (post,)).fetchone():
+                        continue  # a receipt stands: nothing is posted again
+                    sent = api("POST", f"/channels/{channel_id}/messages", {"content": content})
+                    db.execute("INSERT INTO posts VALUES (?, ?, 'done', ?)", (post, channel_id, sent["id"]))
+                db.execute("UPDATE discussions SET state = 'active' WHERE id = ?", (key,))
+        def tick():
+            probe("tick")
+            channel_id = discord.settings()["channel_id"]
+            (ROOT.parent / "tick.json").write_text(json.dumps([
+                api("GET", "/users/@me"), api("GET", f"/channels/{channel_id}/messages?limit=100")]))
+        def identity_for(where, session):
+            return {"session": session["id"], "target": session["tmux_session"], "remote": where.split("/")[0]}
+        def transcript(identity, request):
+            return json.loads((ROOT.parent / "question.json").read_text())
+        """),
+    "discord_qna.py": DEV_STUBS["discord_qna.py"].replace(
+        "def register(where, session, text, question, db=None, notes=None):\n",
+        "from pi_goal_context import probe\n"
+        "def register(where, session, text, question, db=None, notes=None):\n    probe(\"register\")\n").replace(
+        "    return db\n",
+        "    db.execute(\"CREATE TABLE IF NOT EXISTS messages (message TEXT PRIMARY KEY, question TEXT)\")\n"
+        "    return db\n"),
+}
+assert 'probe("register")' in CHANNEL_STUBS["discord_qna.py"] and "EXISTS messages" in CHANNEL_STUBS["discord_qna.py"]
+
+IDENTITY = {"session": PROSE_ID, "tool": "claude", "runtime": {}}
+BIND = {"where": "local/dev-prose", "identity": IDENTITY, "context": panes.PROSE, "request": "t:r"}
+CHANNEL = {**BIND, "surface": "channel", "human": "t:r"}
+LATER = {"where": "local/dev-prose", "identity": IDENTITY, "context": "One more thing.", "request": "t:r", "human": "t:r"}
+ASKED = {"where": "local/dev-prose", "session": {"id": PROSE_ID}, "text": "no menu", "question": "q"}
+PAYLOADS = {"init-stores": None, "dev-bind": CHANNEL, "dev-later": LATER, "dev-tick": None, "dev-register": ASKED,
+            "dev-scan": {"questions": [{**ASKED, "kind": "question"}], "sessions": {}}}
+
+
+def probes(code):
+    return [json.loads(line) for line in (code.parent / "probes.jsonl").read_text().splitlines()]
+
+
+def discussion_rows(data, sql):
+    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db:
+        return db.execute(sql).fetchall()
+
+
+@pytest.mark.parametrize("sub", DEV_ONLY)
+def test_under_a_development_subcommand_no_socket_is_opened_and_the_settings_file_is_never_opened(tmp_path, sub):
+    home, canary = fake_home(tmp_path)                                       # Review Focus 1; rulings 10 and 14
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    if sub == "dev-later":                                                   # it needs a main-channel discussion to stand
+        assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
+    out, events = recorded(sys.executable, code, data, sub, PAYLOADS[sub], home)
+    assert out.returncode == 0, out.stderr
+    tried = probes(code)
+    assert tried[-1]["where"] != "import" or sub == "init-stores"            # the subcommand's own function tried too
+    assert tried[0]["where"] == "import"                                    # the copy's own top tried first
+    for got in tried:
+        assert got["socket"] == got["resolve"] == got["urlopen"] == ["OSError", REFUSED_SOCKET], got
+        assert got["config"][0] == "FileNotFoundError" and got["settings"] == STAND_IN_SETTINGS, got
+    names = [event for event, _ in events]
+    assert "socket.__new__" in names and "socket.connect" not in names and "socket.bind" not in names
+    assert str(canary) not in [path for event, path in events if event == "open"]
+    assert not (data / NO_CONFIG).exists()
+
+
+def test_where_nothing_is_stood_in_the_recorder_sees_the_socket_and_the_settings_file(tmp_path):
+    # The control: `capabilities` runs everywhere and is not stood in (C8.7), so the copy's import opens its socket,
+    # and a read of the settings, here the canary's under the test's HOME, is an `open` that the recorder writes.
+    home, canary = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, {**CHANNEL_STUBS, "direct_threads.py": CHANNEL_STUBS["direct_threads.py"]
+                                          + "probe('everywhere')\n"})
+    out, events = recorded(sys.executable, code, data, "capabilities", None, home)
+    assert out.returncode == 0, out.stderr
+    got = probes(code)[-1]
+    assert got["socket"] == "done" and got["config"] == "done" and got["settings"]["bot_token"] == "canary"
+    assert str(canary) in [path for event, path in events if event == "open"]
+
+
+def test_each_module_of_the_copy_that_reads_the_settings_at_its_top_reads_the_stand_ins(tmp_path):
+    # The parked finding of Task 6 (ruling 10, fail closed): the settings are stood in before `monitor_sessions`,
+    # the first of the three that the launcher imports, `discord_qna` and `direct_threads`, so that a copy whose
+    # modules read John's settings as they are imported reads the stand-in's in each, and his file is never opened.
+    home, canary = fake_home(tmp_path)
+    reads = "import notify_discord\nfrom pi_goal_context import probe\nprobe({!r})\n"
+    code, data = code_and_data(tmp_path, {
+        **CHANNEL_STUBS, "monitor_sessions.py": CHANNEL_STUBS["monitor_sessions.py"] + reads.format("monitor_sessions"),
+        "discord_qna.py": CHANNEL_STUBS["discord_qna.py"] + reads.format("discord_qna")})
+    out, events = recorded(sys.executable, code, data, "init-stores", None, home)
+    assert out.returncode == 0, out.stderr
+    tried = probes(code)
+    assert [got["where"] for got in tried] == ["monitor_sessions", "discord_qna", "import"]
+    for got in tried:
+        assert got["config"][0] == "FileNotFoundError" and str(data / NO_CONFIG) in got["config"][1], got
+        assert got["settings"] == STAND_IN_SETTINGS, got
+    assert str(canary) not in [path for event, path in events if event == "open"]
+
+
+def test_a_copy_that_imports_notify_discord_only_inside_a_function_is_stood_in_all_the_same(tmp_path):
+    # At 10abc17 direct_threads.py imports notify_discord at its top, and discord_qna.py only inside functions. A copy
+    # whose direct_threads did the same would have no notify_discord imported when the launcher stands Discord in: the
+    # launcher imports the copy's own itself, so that the first import inside a function finds it stood in (ruling 10).
+    home, canary = fake_home(tmp_path)
+    top = "import notify_discord as discord\n"
+    late = CHANNEL_STUBS["direct_threads.py"].replace(top, "", 1).replace(
+        "def publish(key):\n", "def publish(key):\n    " + top, 1).replace(
+        'probe("import")\n', 'probe("import", config=False)\n', 1)        # nor does its import's probe import it
+    assert late.count(top) == 1 and "notify_discord" not in late.split("def publish(key):")[0]
+    assert 'probe("import", config=False)' in late
+    code, data = code_and_data(tmp_path, {**CHANNEL_STUBS, "direct_threads.py": late})
+    out, events = recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)
+    assert out.returncode == 0, out.stderr
+    assert str(canary) not in [path for event, path in events if event == "open"]
+    (published,) = [got for got in probes(code) if got["where"] == "publish"]
+    assert published["config"][0] == "FileNotFoundError" and published["settings"] == STAND_IN_SETTINGS
+    assert discussion_rows(data, "SELECT channel, state FROM posts") == [("100", "done")]    # posted to the stand-in
+
+
+def test_the_stood_in_api_answers_three_calls_and_refuses_every_other():
+    first = launcher_module.stand_in_api("POST", "/channels/100/messages", {"content": "x"})
+    second = launcher_module.stand_in_api("POST", "/channels/100/messages", {"content": "y"})
+    assert set(first) == {"id"} and first["id"].isdigit() and int(second["id"]) > int(first["id"])
+    assert abs(((int(first["id"]) >> 22) + 1420070400000) / 1000 - time.time()) < 60       # on Discord's clock
+    assert launcher_module.stand_in_api("GET", "/users/@me") == {"id": "400"}
+    assert launcher_module.stand_in_api("GET", "/channels/100/messages?limit=100") == []
+    for method, path in (("POST", "/channels/100/threads"), ("PUT", "/channels/1/thread-members/200"),
+                         ("GET", "/channels/100"), ("DELETE", "/channels/100/messages/1")):
+        with pytest.raises(ValueError):
+            launcher_module.stand_in_api(method, path, {})
+
+
+def test_dev_bind_with_a_main_channel_surface_publishes_its_opening_to_the_stand_in(tmp_path):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    out, _ = recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)
+    key = json.loads(out.stdout)["discussion_id"]
+    ((state, created),) = discussion_rows(data, "SELECT state, created FROM discussions")
+    assert state == "active" and time.time() - created < 60                 # as `save` made it: not put 60 s back
+    assert discussion_rows(data, "SELECT kind, human FROM surfaces") == [("channel", "t:r")]
+    ((post, channel, posted, message),) = discussion_rows(data, "SELECT key, channel, state, message FROM posts")
+    assert (post, channel, posted) == (f"surface:{key}:0", "100", "done") and message.isdigit()
+
+
+@pytest.mark.parametrize("bad", [{**BIND, "surface": "forum"}, {**BIND, "surface": "channel"},
+                                 {**BIND, "surface": "channel", "human": ""}])
+def test_dev_bind_refuses_a_surface_it_does_not_know_and_a_channel_without_its_human_request(tmp_path, bad):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    out, _ = recorded(sys.executable, code, data, "dev-bind", bad, home)
+    assert (out.returncode, out.stdout) == (1, "") and not (data / "direct-threads.sqlite3").exists()
+
+
+def test_dev_later_saves_and_publishes_a_later_message_and_never_opens_a_discussion(tmp_path):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    key = json.loads(recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].stdout)["discussion_id"]
+    digest = hashlib.sha256(b"One more thing.").hexdigest()[:16]
+    out, _ = recorded(sys.executable, code, data, "dev-later", LATER, home)
+    assert json.loads(out.stdout) == {"discussion_id": key, "digest": digest}
+    posts = dict(discussion_rows(data, "SELECT key, message FROM posts"))
+    assert set(posts) == {f"surface:{key}:0", f"later:{key}:{digest}:0"}
+    assert int(posts[f"later:{key}:{digest}:0"]) > int(posts[f"surface:{key}:0"])
+    again, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "context": panes.PROSE}, home)
+    assert json.loads(again.stdout) == {"discussion_id": key, "digest": None}          # the opening's own words
+    before = discussion_rows(data, "SELECT COUNT(*) FROM discussions")
+    for refused in ({**LATER, "human": "t:other"}, {**LATER, "where": "local/dev-menu"}):
+        out, _ = recorded(sys.executable, code, data, "dev-later", refused, home)
+        assert (out.returncode, out.stdout) == (1, "")
+    assert discussion_rows(data, "SELECT COUNT(*) FROM discussions") == before
+    assert len(discussion_rows(data, "SELECT 1 FROM surface_messages")) == 1
+
+
+def test_dev_later_ends_before_any_publish_where_save_names_a_discussion_that_is_no_main_channels(tmp_path):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    words = "A thread's own opening."
+    thread = json.loads(recorded(sys.executable, code, data, "dev-bind", {**BIND, "context": words}, home)[0].stdout)
+    assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
+    posts = discussion_rows(data, "SELECT COUNT(*) FROM posts")
+    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "context": words}, home)
+    assert (out.returncode, out.stdout) == (1, "") and thread["discussion_id"]
+    assert discussion_rows(data, "SELECT COUNT(*) FROM posts") == posts
+
+
+def test_dev_bind_with_channel_ends_before_any_publish_where_the_sessions_discussion_is_a_threads(tmp_path):
+    # A session bound without the flag keeps that discussion: the copy's `save` names it again for the same words and
+    # request, and its `publish` of a thread's discussion that is `active` with no thread raises `Thread creation
+    # outcome uncertain` (direct_threads.py:368-370 and 540-544 at 10abc17). The launcher says why, in its own words.
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    thread = json.loads(recorded(sys.executable, code, data, "dev-bind", BIND, home)[0].stdout)["discussion_id"]
+    out, _ = recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)
+    assert (out.returncode, out.stdout) == (1, "")
+    assert "dev-bind: the session's discussion is a thread's; reset the fleet to bind it a main-channel surface" in out.stderr
+    assert discussion_rows(data, "SELECT id, state FROM discussions") == [(thread, "active")]
+    assert discussion_rows(data, "SELECT kind FROM surfaces") == [("thread",)]
+    assert discussion_rows(data, "SELECT COUNT(*) FROM posts") == [(0,)]
+    assert "publish" not in [got["where"] for got in probes(code)]          # the copy's publish was never called
+
+
+@pytest.mark.parametrize("lacking", ["request", "human"])
+@pytest.mark.parametrize("value", ["", None])
+def test_dev_later_ends_before_the_copy_is_called_where_its_request_or_its_human_is_no_name(tmp_path, lacking, value):
+    # The copy's `save` looks for a surface under a human request only where it is given both names, and opens a
+    # discussion otherwise (direct_threads.py:375 and 387 at 10abc17): `dev-later` never opens one (C8.7).
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
+    before = discussion_rows(data, "SELECT id, state FROM discussions")
+    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, lacking: value}, home)
+    assert (out.returncode, out.stdout) == (1, "") and "dev-later: " in out.stderr
+    assert discussion_rows(data, "SELECT id, state FROM discussions") == before
+    assert discussion_rows(data, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
+
+
+# `dev-later`'s first check, the launcher's own read of the store (the second parked finding of Task 6): a
+# main-channel discussion of the same location and identity stands under `human`, as its surface's request or as
+# the request of one of its turns. Each of its three conditions decides a case here.
+
+def under_a_turn(data, discussion, request):
+    """A turn of `discussion` and its request, written as the worker leaves a sent one."""
+    with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db, db:
+        db.execute("INSERT INTO turns VALUES ('1435990000000000001', ?, 'Yes.', 'done', ?, 'Done.')",
+                   (discussion, time.time()))
+        db.execute("INSERT INTO turn_requests VALUES ('1435990000000000001', ?)", (request,))
+
+
+def test_dev_later_takes_the_request_of_a_turn_of_a_main_channel_discussion_as_human(tmp_path):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    key = json.loads(recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].stdout)["discussion_id"]
+    under_a_turn(data, key, "t:turn")
+    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "request": "t:next", "human": "t:turn"}, home)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == {"discussion_id": key, "digest": LATER_DIGEST}
+    assert discussion_rows(data, "SELECT discussion, request FROM surface_messages") == [(key, "t:next")]
+    assert f"later:{key}:{LATER_DIGEST}:0" in dict(discussion_rows(data, "SELECT key, state FROM posts"))
+
+
+def test_dev_later_refuses_another_identity_than_the_discussions_with_nothing_written(tmp_path):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    assert recorded(sys.executable, code, data, "dev-bind", CHANNEL, home)[0].returncode == 0
+    before = discussion_rows(data, "SELECT id, state FROM discussions")
+    other = {**IDENTITY, "session": "de0e00ff-1794100000"}                  # the same location, another session
+    out, _ = recorded(sys.executable, code, data, "dev-later", {**LATER, "identity": other}, home)
+    assert (out.returncode, out.stdout) == (1, "")
+    assert "dev-later: no main-channel discussion stands under that request" in out.stderr
+    assert discussion_rows(data, "SELECT id, state FROM discussions") == before
+    assert discussion_rows(data, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
+    assert [got["where"] for got in probes(code)].count("publish") == 1    # dev-bind's: the copy was not called again
+
+
+@pytest.mark.parametrize("under", ["surface", "turn"])
+def test_dev_later_refuses_a_threads_discussion_alone_under_human_with_nothing_written(tmp_path, under):
+    home, _ = fake_home(tmp_path)
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    thread = json.loads(recorded(sys.executable, code, data, "dev-bind", BIND, home)[0].stdout)["discussion_id"]
+    if under == "surface":                                                  # its own surface stands under the request
+        with closing(sqlite3.connect(data / "direct-threads.sqlite3")) as db, db:
+            assert db.execute("UPDATE surfaces SET human = 't:r' WHERE discussion = ? AND kind = 'thread'",
+                              (thread,)).rowcount == 1
+    else:                                                                   # or one of its turns does
+        under_a_turn(data, thread, "t:r")
+    out, _ = recorded(sys.executable, code, data, "dev-later", LATER, home)
+    assert (out.returncode, out.stdout) == (1, "")
+    assert "dev-later: no main-channel discussion stands under that request" in out.stderr
+    assert discussion_rows(data, "SELECT id FROM discussions") == [(thread,)]
+    assert discussion_rows(data, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
+    assert discussion_rows(data, "SELECT COUNT(*) FROM posts") == [(0,)]
+
+
+def test_dev_later_makes_no_store_where_there_is_none(tmp_path):
+    home, _ = fake_home(tmp_path)                                            # C8.7: it ends with nothing written
+    code, data = code_and_data(tmp_path, CHANNEL_STUBS)
+    out, _ = recorded(sys.executable, code, data, "dev-later", LATER, home)
+    assert (out.returncode, out.stdout) == (1, "")
+    assert "dev-later: no main-channel discussion stands under that request" in out.stderr
+    assert not (data / "direct-threads.sqlite3").exists()
+
+
+# Phase 2E's handover, Task 7 (C4.6's "The development fleet's discussions"; C8.7's `dev-scan`): the fleet's verbs.
+# `dev-fleet bind --channel` binds a main-channel discussion, whose opening the copy's `publish` posts to the
+# stand-in; `dev-fleet later` has a fixture session say a further completed response and runs `dev-later` under the
+# requests that the copy's own `question` read names, or with `--unposted` runs nothing; and the fleet's pass names
+# a question that is a discussion's own message by that discussion. Each test that runs the fleet runs it on
+# CHANNEL_STUBS, which holds `notify_discord.py`, under a HOME of its own with the canary (`fake_home`).
+
+from contextlib import contextmanager
+from tests.helpers import only_the_stand_in_posted
+from tests.test_director_line import LINE_STORE
+
+LATER_DIGEST = hashlib.sha256(b"One more thing.").hexdigest()[:16]
+NOTHING_POSTED_FOR_IT = {"discussion_id": None, "digest": None}
+OTHER_DISCUSSION = "0f1e2d3c4b5a69788796a5b4"
+T7 = 1794090000.0  # when `write_fleet_discussion` opens its discussion
+
+
+@contextmanager
+def channel_fleet(tmp_path, monkeypatch):
+    """The fixture fleet up on CHANNEL_STUBS, its state directory `tmp_path/state`, with HOME at `fake_home`'s, and
+    down again after the block. `main` reads its own configuration, whose conductor is then the one under that HOME:
+    the interpreter it names there is a link to this one, so that a `dev-fleet` command runs the launcher as the
+    fleet's own calls do."""
+    home, _ = fake_home(tmp_path)
+    monkeypatch.setenv("HOME", str(home))
+    python = home / ".local/share/agent-deck/conductor/venv/bin/python3"
+    python.parent.mkdir(parents=True)
+    python.symlink_to(sys.executable)
+    (tmp_path / "state").mkdir()
+    cfg = approve_stub_copy(dev(tmp_path / "state"), CHANNEL_STUBS)
+    short_tmux_dir(cfg)
+    try:
+        fleet.up(cfg)
+        yield cfg
+    finally:
+        fleet.down(cfg)
+
+
+def stub_file(cfg, name):
+    """A file that CHANNEL_STUBS keeps beside its director/: `saved.json`, `question.json`."""
+    return cfg.router_copy_dir / STUB_COMMIT / name
+
+
+def prose_request(cfg):
+    """The human request of dev-prose's transcript, named as the transcript reader names one."""
+    first = transcript_records(cfg, "dev-prose")[0]
+    return f"{first['sessionId']}:{first['uuid']}"
+
+
+def reads_as(cfg, read):
+    """`read` as what the stub copy's `question` read answers from then on."""
+    stub_file(cfg, "question.json").write_text(json.dumps(read))
+
+
+def completed(cfg, body, observed=None):
+    """A completed read of dev-prose whose two requests are its transcript's human request, or whose response
+    stands under the request `observed`, below that one."""
+    request = prose_request(cfg)
+    return {"outcome": "completed", "body": body, "state": {"observed_request_id": observed or request,
+                                                            "human_request_id": request}}
+
+
+def fleet_rows(cfg, sql):
+    return discussion_rows(data_dir(cfg), sql)
+
+
+def says_once_more(cfg, held, text):
+    """Whether dev-prose has said `text` as a further completed response since its transcript held `held`: one
+    record more, the assistant's turn that ends, its one block the text, under the record before it, and no prompt;
+    and the text its live response."""
+    *earlier, last = transcript_records(cfg, "dev-prose")
+    return (earlier == held and (last["type"], last["parentUuid"]) == ("assistant", held[-1]["uuid"])
+            and last["message"]["content"] == [{"type": "text", "text": text}]
+            and last["message"]["stop_reason"] == "end_turn" and last["sessionId"] == held[-1]["sessionId"]
+            and talkback.read_live(cfg.state_dir, PROSE_ID)["response"] == text)
+
+
+@needs_tmux
+@needs_venv
+def test_bind_with_channel_gives_dev_bind_the_surface_and_the_transcripts_request_as_human(tmp_path, monkeypatch):
+    with channel_fleet(tmp_path, monkeypatch) as cfg:
+        key = fleet.bind_discussion(cfg, "dev-prose", channel=True)
+        request = prose_request(cfg)
+        identity = {"session": PROSE_ID, "target": listed(cfg.state_dir, "dev-prose")["tmux_session"],
+                    "remote": "local"}
+        assert json.loads(stub_file(cfg, "saved.json").read_text()) == [
+            "local/dev-prose", identity, panes.PROSE, None, request, request, "channel"]
+        only_the_stand_in_posted(cfg)
+        assert fleet_rows(cfg, "SELECT key FROM posts") == [(f"surface:{key}:0",)]     # the opening, and one row
+        assert fleet_rows(cfg, "SELECT discussion, kind, human FROM surfaces") == [(key, "channel", request)]
+        # with no flag, as before: a thread's, and nothing is posted
+        fleet.bind_discussion(cfg, "dev-prose")
+        assert json.loads(stub_file(cfg, "saved.json").read_text()) == [
+            "local/dev-prose", identity, panes.PROSE, None, request, None, "thread"]
+        assert fleet_rows(cfg, "SELECT COUNT(*) FROM posts") == [(1,)]
+
+
+@needs_tmux
+@needs_venv
+def test_later_says_the_text_then_reads_the_session_and_runs_dev_later(tmp_path, monkeypatch):
+    with channel_fleet(tmp_path, monkeypatch) as cfg:
+        key = fleet.bind_discussion(cfg, "dev-prose", channel=True)
+        request, observed = prose_request(cfg), "t:a-tool-step-under-the-request"
+        reads_as(cfg, completed(cfg, "One more thing."))
+        held, outputs = transcript_records(cfg, "dev-prose"), fleet_doc(cfg)["outputs"]
+        assert fleet.later(cfg, "dev-prose", "One more thing.") == {"discussion_id": key, "digest": LATER_DIGEST}
+        assert says_once_more(cfg, held, "One more thing.")
+        assert [record["type"] for record in transcript_records(cfg, "dev-prose")].count("user") == 1  # no prompt
+        assert fleet_doc(cfg)["outputs"] == outputs
+        # `dev-later` was given the text and the read's two requests, with the launcher's identity of the session
+        where, identity, *given = json.loads(stub_file(cfg, "saved.json").read_text())
+        assert (where, identity["session"], given) == ("local/dev-prose", PROSE_ID,
+                                                       ["One more thing.", None, request, request, "thread"])
+        assert fleet_rows(cfg, "SELECT discussion, digest, request, context FROM surface_messages") == [
+            (key, LATER_DIGEST, request, "One more thing.")]
+        # each of the read's requests in its own place: the response's as `request`, John's above it as `human`
+        reads_as(cfg, completed(cfg, "And another.", observed))
+        again = hashlib.sha256(b"And another.").hexdigest()[:16]
+        assert fleet.later(cfg, "dev-prose", "And another.") == {"discussion_id": key, "digest": again}
+        assert json.loads(stub_file(cfg, "saved.json").read_text())[2:] == [
+            "And another.", None, observed, request, "thread"]
+        assert fleet_rows(cfg, f"SELECT request FROM surface_messages WHERE digest = '{again}'") == [(observed,)]
+        only_the_stand_in_posted(cfg)
+        assert {post for post, in fleet_rows(cfg, "SELECT key FROM posts")} == {
+            f"surface:{key}:0", f"later:{key}:{LATER_DIGEST}:0", f"later:{key}:{again}:0"}
+
+
+@needs_tmux
+@needs_venv
+def test_later_unposted_says_the_text_and_runs_nothing(tmp_path, monkeypatch):
+    with channel_fleet(tmp_path, monkeypatch) as cfg:
+        fleet.bind_discussion(cfg, "dev-prose", channel=True)
+        stub_file(cfg, "question.json").unlink(missing_ok=True)      # a read would fail: none is made
+        held, outputs = transcript_records(cfg, "dev-prose"), fleet_doc(cfg)["outputs"]
+        saved = stub_file(cfg, "saved.json").read_bytes()
+        posts = fleet_rows(cfg, "SELECT * FROM posts")
+        assert fleet.later(cfg, "dev-prose", "Only said.", unposted=True) == NOTHING_POSTED_FOR_IT
+        assert says_once_more(cfg, held, "Only said.") and fleet_doc(cfg)["outputs"] == outputs
+        assert fleet_rows(cfg, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
+        assert fleet_rows(cfg, "SELECT * FROM posts") == posts and len(posts) == 1
+        assert stub_file(cfg, "saved.json").read_bytes() == saved and not stub_file(cfg, "question.json").exists()
+
+
+@needs_tmux
+@needs_venv
+@pytest.mark.parametrize("channel,read,why", [
+    (False, {}, "no main-channel discussion"),                                 # a bind without `--channel`
+    (True, {"outcome": "pending"}, "read no completed response"),
+    (True, {"state": {"human_request_id": None}}, "names no request")])
+def test_later_is_refused_where_the_session_has_no_main_channel_discussion_or_its_read_names_no_request(
+        tmp_path, monkeypatch, channel, read, why):
+    with channel_fleet(tmp_path, monkeypatch) as cfg:
+        fleet.bind_discussion(cfg, "dev-prose", channel=channel)
+        whole = completed(cfg, "One more thing.")
+        reads_as(cfg, {**whole, **read, "state": {**whole["state"], **read.get("state", {})}})
+        held, posts = transcript_records(cfg, "dev-prose"), fleet_rows(cfg, "SELECT * FROM posts")
+        with pytest.raises(fleet.FleetError, match=why) as refused:
+            fleet.later(cfg, "dev-prose", "One more thing.")
+        assert "dev-prose said it, and nothing was posted" in str(refused.value)
+        assert "One more thing." not in str(refused.value)                  # the session's words are not said again
+        assert fleet_rows(cfg, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
+        assert fleet_rows(cfg, "SELECT * FROM posts") == posts
+        assert says_once_more(cfg, held, "One more thing.")                 # the session has said it all the same
+
+
+@needs_tmux
+@needs_venv
+def test_later_refuses_before_the_session_says_anything(tmp_path, monkeypatch):
+    with channel_fleet(tmp_path, monkeypatch) as cfg:
+        fleet.bind_discussion(cfg, "dev-prose", channel=True)
+        reads_as(cfg, completed(cfg, "One more thing."))
+        said_nothing = lambda: (transcript_records(cfg, "dev-prose"), talkback.read_live(cfg.state_dir, PROSE_ID))
+        kept = said_nothing()
+        for unposted in (False, True):
+            for title, text, why in (("dev-idle", "One more thing.", "no fixture session dev-idle"),
+                                     ("dev-prose", "", "takes the text"), ("dev-prose", " \n", "takes the text")):
+                with pytest.raises(fleet.FleetError, match=why):
+                    fleet.later(cfg, title, text, unposted=unposted)
+        assert said_nothing() == kept
+        kill_session(cfg, "dev-prose")                                       # a fleet that is not up
+        for unposted in (False, True):
+            with pytest.raises(fleet.FleetError, match="dev-fleet up"):
+                fleet.later(cfg, "dev-prose", "One more thing.", unposted=unposted)
+        assert said_nothing() == kept and fleet_rows(cfg, "SELECT COUNT(*) FROM surface_messages") == [(0,)]
+
+
+@needs_tmux
+@needs_venv
+def test_the_dev_fleet_later_and_bind_commands(tmp_path, monkeypatch, capsys):
+    with channel_fleet(tmp_path, monkeypatch) as cfg:
+        argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), "dev-fleet"]
+        capsys.readouterr()
+        assert main([*argv, "bind", "dev-prose", "--channel"]) == 0
+        key = capsys.readouterr().out.removesuffix("\n")
+        assert fleet_rows(cfg, "SELECT discussion, kind FROM surfaces") == [(key, "channel")]
+        reads_as(cfg, completed(cfg, "One more thing."))
+        assert main([*argv, "later", "dev-prose", "One", "more", "thing."]) == 0
+        out = capsys.readouterr().out
+        assert out.count("\n") == 1 and json.loads(out) == {"discussion_id": key, "digest": LATER_DIGEST}
+        stub_file(cfg, "question.json").unlink()
+        for words in (["--unposted", "dev-prose", "Only", "said."], ["dev-prose", "--unposted", "Only", "said."]):
+            held = transcript_records(cfg, "dev-prose")
+            assert main([*argv, "later", *words]) == 0
+            assert capsys.readouterr().out == '{"discussion_id": null, "digest": null}\n'
+            assert says_once_more(cfg, held, "Only said.")                  # the flag is no word of the text
+        assert fleet_rows(cfg, "SELECT COUNT(*) FROM surface_messages") == [(1,)]
+        assert main([*argv, "later", "dev-prose"]) == 1 and "takes the text" in capsys.readouterr().err
+        only_the_stand_in_posted(cfg)
+
+
+@pytest.mark.parametrize("words", [["bind", "dev-prose", "--channel"], ["later", "dev-prose", "One", "more", "thing."],
+                                   ["later", "--unposted", "dev-prose", "Only", "said."],
+                                   ["later", "dev-prose", "--unposted", "Only", "said."]])
+def test_the_dev_fleet_later_and_bind_commands_are_refused_by_production(tmp_path, capsys, words):
+    (tmp_path / "gateway.toml").write_text(f'lan = "127.0.0.1"\nwg = "127.0.0.2"\nconductor_dir = "{tmp_path / "c"}"\n')
+    assert main(["--env", "prod", "--state-dir", str(tmp_path), "dev-fleet", *words]) == 1
+    out = capsys.readouterr()
+    assert (out.out, out.err) == ("", "the fixture fleet is the development gateway's: run it with --env dev\n")
+    assert [path.name for path in tmp_path.iterdir()] == ["gateway.toml"]
+
+
+def prose_page(cfg):
+    """The page of the pass that the fleet's state holds for dev-prose, and the locations the pass read a question
+    at."""
+    result = parse_view(json.loads((data_dir(cfg) / "state.json").read_text()), 0, cfg.tz).pass_result
+    (page,) = [page for page in result.pages if page.where == "local/dev-prose"]
+    return page, result.question_locations
+
+
+@needs_tmux
+@needs_venv
+def test_a_question_that_is_a_discussions_own_message_is_paged_with_its_discussion(tmp_path, monkeypatch):
+    with channel_fleet(tmp_path, monkeypatch) as cfg:
+        asked = {entry["where"]: entry for entry, _ in fleet._scan(cfg)}     # before any bind
+        assert "local/dev-prose" in asked and not any("discussion_id" in entry for entry in asked.values())
+        page, _ = prose_page(cfg)
+        assert (page.kind, page.discussion_id, page.question_id) == ("question", None, None)
+        key = fleet.bind_discussion(cfg, "dev-prose")                        # its opening is the session's response
+        asked = {entry["where"]: entry for entry, _ in fleet._scan(cfg)}
+        assert asked["local/dev-prose"]["discussion_id"] == key
+        assert [where for where, entry in asked.items() if "discussion_id" in entry] == ["local/dev-prose"]
+        page, question_locations = prose_page(cfg)
+        assert (page.kind, page.discussion_id, page.question_id) == ("question", key, None)
+        assert "local/dev-prose" in question_locations
+
+
+def write_fleet_discussion(cfg):
+    """The fleet's own discussion store, made with the tables that the director's line makes (`LINE_STORE`), in the
+    fleet's director directory, which is made: the discussion DISCUSSION_ID at `local/dev-prose`, `active`, its
+    context dev-prose's response; one turn of it in `done` whose result is `Append speed it is.`; and one row of
+    `surface_messages` of it whose context is `One more thing.`."""
+    data_dir(cfg).mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(data_dir(cfg) / "direct-threads.sqlite3")) as db, db:
+        db.executescript(LINE_STORE)
+        db.execute("INSERT INTO discussions VALUES (?,?,?,?,?,NULL,?,NULL)",
+                   (DISCUSSION_ID, "local/dev-prose", json.dumps({"session": PROSE_ID}), panes.PROSE, "active", T7))
+        db.execute(A_TURN, ("1444000000000000001", DISCUSSION_ID, "done", T7 + 10, "Append speed it is."))
+        db.execute("INSERT INTO surface_messages VALUES (?,?,?,?,?)",
+                   (DISCUSSION_ID, LATER_DIGEST, "t:r", "One more thing.", T7 + 20))
+
+
+A_TURN = ("INSERT INTO turns (event, discussion, body, state, created, result) "
+          "VALUES (?, ?, 'Append speed most.', ?, ?, ?)")
+
+
+@pytest.mark.parametrize("response,found", [
+    (panes.PROSE, True),                                   # the opening's own words
+    ("Append speed it is.", True),                         # a `done` turn's result
+    ("One more thing.", True),                             # a later row's words
+    ("Append speed  it is.\n", True),                      # the same words, their white space otherwise: folded
+    ("Append speed it is", False),                         # not the same words
+])
+def test_own_discussion_names_the_discussion_whose_message_the_response_is(tmp_path, response, found):
+    cfg = dev(tmp_path)
+    write_fleet_discussion(cfg)       # one discussion DISCUSSION_ID at local/dev-prose, with that turn and that row
+    assert fleet.own_discussion(cfg, "local/dev-prose", response) == (DISCUSSION_ID if found else None)
+    assert fleet.own_discussion(cfg, "local/dev-menu", response) is None
+
+
+def test_own_discussion_reads_a_turns_result_in_ready_done_and_notice_alone_a_shown_row_and_names_the_newest(tmp_path):
+    cfg = dev(tmp_path)
+    write_fleet_discussion(cfg)
+    states = ("received", "submitting", "waiting", "ready", "notice", "held")  # C8.3's seven, with the `done` above
+    with closing(sqlite3.connect(data_dir(cfg) / "direct-threads.sqlite3")) as db, db:
+        for n, state in enumerate(states):
+            db.execute(A_TURN, (f"144400000000000001{n}", DISCUSSION_ID, state, T7 + 11 + n, f"Said in {state}."))
+    assert {state for state in states if fleet.own_discussion(cfg, "local/dev-prose", f"Said in {state}.")} == {
+        "ready", "notice"}                                 # a hold's result is its reason, and no message
+    with closing(sqlite3.connect(data_dir(cfg) / "direct-threads.sqlite3")) as db, db:
+        db.execute("INSERT INTO shown_messages VALUES (?,?,?,?,?)",
+                   (DISCUSSION_ID, "0123456789abcdef", "t:r", "Shown after a hold.", T7 + 30))
+        # a later discussion of the same session that opens with the first one's later message: the newest is named
+        db.execute("INSERT INTO discussions VALUES (?,?,?,?,?,NULL,?,NULL)",
+                   (OTHER_DISCUSSION, "local/dev-prose", json.dumps({"session": PROSE_ID}), "One  more\nthing.",
+                    "active", T7 + 60))
+    assert fleet.own_discussion(cfg, "local/dev-prose", "Shown after a hold.") == DISCUSSION_ID
+    assert fleet.own_discussion(cfg, "local/dev-prose", "One more thing.") == OTHER_DISCUSSION
+    assert fleet.own_discussion(cfg, "local/dev-prose", panes.PROSE) == DISCUSSION_ID
+
+
+def test_own_discussion_is_none_while_the_store_is_not_there(tmp_path):
+    assert fleet.own_discussion(dev(tmp_path), "local/dev-prose", panes.PROSE) is None
+    assert not (tmp_path / "fleet").exists()               # read read-only: nothing is made
+    # and while it cannot be read, as a file that is no store and a store of other tables (DEV_STUBS')
+    cfg = dev(tmp_path)
+    data_dir(cfg).mkdir(parents=True)
+    (data_dir(cfg) / "direct-threads.sqlite3").write_bytes(b"no store at all")
+    assert fleet.own_discussion(cfg, "local/dev-prose", panes.PROSE) is None
+    (data_dir(cfg) / "direct-threads.sqlite3").unlink()
+    with closing(sqlite3.connect(data_dir(cfg) / "direct-threads.sqlite3")) as db, db:
+        db.execute("CREATE TABLE discussions (id TEXT PRIMARY KEY, location TEXT, state TEXT, created REAL)")
+    assert fleet.own_discussion(cfg, "local/dev-prose", panes.PROSE) is None
+
+
+def test_questions_names_a_prose_question_by_its_discussion_and_carries_no_key_otherwise(tmp_path, monkeypatch):
+    # without tmux: the pane as it stands is not this test's, and the fleet's files are written with no server
+    cfg = dev_state(tmp_path)
+    monkeypatch.setattr(fleet, "capture", lambda cfg, title: "")
+    prose = lambda: next(entry for entry in fleet.questions(cfg) if entry["where"] == "local/dev-prose")
+    assert set(prose()) == {"where", "session", "text", "question", "kind"}            # no store: no key
+    write_fleet_discussion(cfg)
+    assert prose()["discussion_id"] == DISCUSSION_ID and prose()["question"] == panes.PROSE.split("\n")[-1]
+    talkback.write_live(tmp_path, PROSE_ID, response="A question of no discussion's?")
+    assert set(prose()) == {"where", "session", "text", "question", "kind"}
+    assert all("discussion_id" not in entry for entry in fleet.questions(cfg) if entry["where"] != "local/dev-prose")
+
+
+def test_dev_scan_writes_a_questions_discussion_on_its_page_and_refuses_one_out_of_form(tmp_path):
+    code, data = code_and_data(tmp_path, DEV_STUBS)
+    entry = {"where": "local/dev-prose", "session": {"id": PROSE_ID}, "text": "no menu", "question": "Which one?",
+             "kind": "question", "discussion_id": DISCUSSION_ID}
+    assert launcher(code, data, "dev-scan", {"questions": [entry], "sessions": {}}).returncode == 0
+    page = json.loads((data / "state.json").read_text())["last_full_monitor_pass"]["questions"]
+    assert page == [{"where": "local/dev-prose", "question": "Which one?", "discussion_id": DISCUSSION_ID}]
+    # beside a registered question's `question_id`, and on no entry that carries none
+    menu = {**entry, "where": "local/dev-menu", "session": {"id": MENU_ID}, "text": MENU}
+    plain = {name: value for name, value in entry.items() if name != "discussion_id"}
+    assert launcher(code, data, "dev-scan", {"questions": [menu, plain], "sessions": {}}).returncode == 0
+    state = (data / "state.json").read_bytes()
+    assert json.loads(state)["last_full_monitor_pass"]["questions"] == [
+        {"where": "local/dev-menu", "question": "Which one?", "question_id": ROUTER_ID, "discussion_id": DISCUSSION_ID},
+        {"where": "local/dev-prose", "question": "Which one?"}]
+    offered = (code.parent / "registered.jsonl").read_bytes()
+    # any other value ends it before any question is registered, the entry before it too, and STATE is as it was
+    for bad in ("not-an-id", DISCUSSION_ID.upper(), DISCUSSION_ID + "0", DISCUSSION_ID + "\n", "", None, 7):
+        out = launcher(code, data, "dev-scan", {"questions": [plain, {**entry, "discussion_id": bad}], "sessions": {}})
+        assert (out.returncode, out.stdout) == (1, "") and "dev-scan: " in out.stderr, bad
+    assert (code.parent / "registered.jsonl").read_bytes() == offered and (data / "state.json").read_bytes() == state
+
+
+@pytest.mark.parametrize("left,says", [
+    (None, None),
+    ("a published question", "published a question"),
+    ("a post in another channel", "not the stand-in's"),
+    ("a post that is not done", "not the stand-in's"),
+    ("a post under no id of digits", "not the stand-in's"),
+    ("a discussion with a thread", "has a thread")])
+def test_the_stand_ins_tripwire_trips_on_whatever_did_not_go_to_the_stand_in(tmp_path, left, says):
+    cfg = dev(tmp_path)
+    write_fleet_discussion(cfg)
+    make_router_db(data_dir(cfg) / "discord-qna.sqlite3", [router_row()])
+    with closing(sqlite3.connect(data_dir(cfg) / "direct-threads.sqlite3")) as db, db:
+        post = "INSERT INTO posts (key, channel, body, state, message) VALUES (?,?,'text',?,?)"
+        db.execute(post, (f"surface:{DISCUSSION_ID}:0", "100", "done", "1444000000000000005"))
+        if left == "a post in another channel":
+            db.execute(post, ("outcome:x", "1444000000000000003", "done", "1444000000000000006"))
+        if left == "a post that is not done":
+            db.execute(post, ("outcome:x", "100", "posting", "1444000000000000006"))
+        if left == "a post under no id of digits":
+            db.execute(post, ("outcome:x", "100", "done", "m-1"))
+        if left == "a discussion with a thread":
+            db.execute("UPDATE discussions SET thread = '1444000000000000001'")
+    if left == "a published question":
+        with closing(sqlite3.connect(data_dir(cfg) / "discord-qna.sqlite3")) as db, db:
+            db.execute("INSERT INTO messages VALUES ('1444000000000000002', ?, '1444000000000000003')",
+                       (router_row()["id"],))
+    if says is None:
+        only_the_stand_in_posted(cfg)
+    else:
+        with pytest.raises(AssertionError, match=says):
+            only_the_stand_in_posted(cfg)

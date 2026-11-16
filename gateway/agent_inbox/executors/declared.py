@@ -194,8 +194,9 @@ def _send_state(db: sqlite3.Connection, send_id: str | None, item_id: str) -> st
 def _outcome(state: str, code: str | None) -> str:
     """What a send that `executors.conductor.send` ended `state` with `code` makes of the answer, by C8.12's table:
     `sent` with no code, typed and submitted; `refused`, the question gone for `changed`, and for any other code
-    nothing typed (`working`, `menu`, `session_changed`, `session_stopped`, `not_sent`, `router_drift`, and a send cut
-    off before its baseline, which has none); and anything else, a queued line and a send cut off after its baseline
+    nothing typed (`working`, `menu`, `session_changed`, `session_stopped`, `not_sent`, `router_drift`,
+    `turn_unsettled` for a send that a writer of the discussion route stood before (C8.6), and a send cut off
+    before its baseline, which has none); and anything else, a queued line and a send cut off after its baseline
     among it, uncertain, since the label may have been typed for a turn that is not the question's."""
     if state == "sent" and code is None:
         return _ANSWERED

@@ -50,6 +50,6 @@ import AgentInboxFixtures
 
     @Test func messageBodyEmitsNulls() {
         let body = MessageBody(messageId: "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", text: "Append speed most, size least. Keep it greppable.", asCommand: false, confirm: nil, holdMs: 3000)
-        #expect(String(decoding: CanonicalJSON.encode(body.json), as: UTF8.self) == #"{"as_command":false,"confirm":null,"hold_ms":3000,"message_id":"4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d","text":"Append speed most, size least. Keep it greppable."}"#)
+        #expect(String(decoding: CanonicalJSON.encode(body.json), as: UTF8.self) == #"{"as_command":false,"confirm":null,"hold_ms":3000,"message_id":"4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d","shown_message_id":null,"text":"Append speed most, size least. Keep it greppable."}"#)
     }
 }

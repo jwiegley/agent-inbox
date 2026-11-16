@@ -345,9 +345,12 @@ def test_a_message_within_20_s_of_the_discussion_s_opening_is_held_by_the_line_a
     # 20 s (its INBOX_SHOWN_AFTER): one handed over sooner is bound to nothing and held as not sent, nothing typed.
     # Here the line itself writes the hold, on a discussion opened now, as the copy's `save` leaves one and as
     # `dev-bind` no longer does (the whole-branch review's G-20s); the gateway reads it `held_unsent`, with Send again.
-    cfg, _ = dialog_config(tmp_path)
+    cfg, caps = dialog_config(tmp_path)
     ctx = None
     try:
+        if caps.handover:
+            pytest.skip("the approved copy carries the handover: a turn handed over with what the chat showed has "
+                        "no 20 s rule (C8.4)")
         with closing(open_store(cfg.store_path)) as db:
             copy = current(db, cfg)
         if "INBOX_SHOWN_AFTER" not in (copy.dir / "director" / "direct_threads.py").read_text():
@@ -405,9 +408,12 @@ def test_a_message_held_as_too_early_and_sent_again_is_a_turn_of_the_same_discus
     # over within 20 s of the opening; sent again once the opening has stood its 20 s, the reply is a new turn of the
     # same discussion, which the copy's worker types under the question it answers, and nothing goes by the direct
     # route. The 20 s are not slept: the opening is dated back, as `dev-bind` dates one (G-20s).
-    cfg, _ = dialog_config(tmp_path)
+    cfg, caps = dialog_config(tmp_path)
     ctx = None
     try:
+        if caps.handover:
+            pytest.skip("the approved copy carries the handover: a turn handed over with what the chat showed has "
+                        "no 20 s rule (C8.4)")
         with closing(open_store(cfg.store_path)) as db:
             copy = current(db, cfg)
         if "INBOX_SHOWN_AFTER" not in (copy.dir / "director" / "direct_threads.py").read_text():
@@ -476,9 +482,12 @@ def test_a_second_message_within_20_s_of_the_reply_it_follows_is_held_and_nothin
     # The line's 20 s again, after an answer: the first message is typed and answered (the discussion was opened a
     # minute back), and one handed over at once after that answer is put to the opening, which the session has moved
     # past: the worker holds it as not sent, and the pane takes no second prompt.
-    cfg, _ = dialog_config(tmp_path)
+    cfg, caps = dialog_config(tmp_path)
     ctx = None
     try:
+        if caps.handover:
+            pytest.skip("the approved copy carries the handover: a turn handed over with what the chat showed has "
+                        "no 20 s rule (C8.4)")
         with closing(open_store(cfg.store_path)) as db:
             copy = current(db, cfg)
         if "INBOX_SHOWN_AFTER" not in (copy.dir / "director" / "direct_threads.py").read_text():

@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -71,6 +72,7 @@ from agent_inbox.sigs import content_digest, signature_base
 from agent_inbox.sources import LiveSources, Snapshot
 from agent_inbox.store import (SCHEMA, get_item, meta_get, meta_set, open_items, open_ro, open_store, put_item,
                                put_message, txn)
+from launcher import STAND_IN_SETTINGS
 from tests.fakes import FIXTURES
 
 
@@ -847,15 +849,36 @@ def copy_imports_outside_it(repo: Path, commit: str) -> list[tuple[str, str]]:
 def nothing_posted(cfg: Config) -> None:
     """Assert that the fixture fleet's director stores hold nothing bound for Discord: no row of the router store's
     `messages`, which the copy writes for each question it publishes there; no row of the discussion store's `posts`,
-    its queue of what it posts; and no discussion with a thread. The development gateway's launcher leaves the copy's
-    Discord configuration where it is, the live bot's, so that the fleet stays off Discord by the approved copy's own
-    rules alone, which this is the tripwire for: a copy that began to post from `dev-scan` or `dev-tick` would leave
-    one of these."""
+    its queue of what it posts; and no discussion with a thread. It holds for a fleet whose discussions are threads'
+    without a thread, as `dev-fleet bind` with no flag leaves one: the copy posts nothing for such a discussion, by
+    its own rules, and a copy that began to post from `dev-scan` or `dev-tick` would leave one of these. It does not
+    hold once a discussion has a main-channel surface (`dev-fleet bind --channel`): that discussion's posts are the
+    stand-in's, which the launcher answers for Discord under every development subcommand (C8.7), and the check
+    for them is `only_the_stand_in_posted`."""
     director = data_dir(cfg)
     with closing(open_ro(director / "discord-qna.sqlite3")) as db:
         assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0, "the copy published a question"
     with closing(open_ro(director / "direct-threads.sqlite3")) as db:
         assert db.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 0, "the copy queued a post"
+        assert db.execute("SELECT COUNT(*) FROM discussions WHERE thread IS NOT NULL").fetchone()[0] == 0, (
+            "a discussion has a thread")
+
+
+def only_the_stand_in_posted(cfg: Config) -> None:
+    """Assert that everything the fixture fleet's director stores hold as posted went to the launcher's stand-in for
+    Discord (C8.7), for a fleet with a main-channel discussion, where `nothing_posted` cannot hold: no row of the
+    router store's `messages`; every row of the discussion store's `posts` in the stand-in's channel, `100`
+    (`launcher.STAND_IN_SETTINGS`), `done`, under a message id of digits, as the stand-in answers a post; and no
+    discussion with a thread, which the stand-in makes none of. A failure names the keys of the posts that are not
+    so, and nothing of their text."""
+    director = data_dir(cfg)
+    with closing(open_ro(director / "discord-qna.sqlite3")) as db:
+        assert db.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0, "the copy published a question"
+    with closing(open_ro(director / "direct-threads.sqlite3")) as db:
+        strays = [row["key"] for row in db.execute("SELECT key, channel, state, message FROM posts")
+                  if not (row["channel"] == STAND_IN_SETTINGS["channel_id"] and row["state"] == "done"
+                          and isinstance(row["message"], str) and re.fullmatch(r"[0-9]+", row["message"]))]
+        assert not strays, f"a post is not the stand-in's, done in its channel under an id of digits: {strays}"
         assert db.execute("SELECT COUNT(*) FROM discussions WHERE thread IS NOT NULL").fetchone()[0] == 0, (
             "a discussion has a thread")
 
@@ -1187,3 +1210,54 @@ def declare(spool: Path, argv: list[str], *, tmux_session: str = "agentdeck_ares
     record = tool.build_record(argv, tmux_session, now)
     tool.write_record(record, spool)
     return record
+
+
+# Phase 2E's handover (C8.7): the launcher stands Discord in for its development subcommands. A test that runs one
+# against a copy that holds `notify_discord.py` runs it under a HOME of its own, whose settings file is a canary, and
+# under a recorder that writes what the launcher's process opened and which sockets it tried.
+
+def fake_home(tmp_path: Path) -> tuple[Path, Path]:
+    """A HOME under `tmp_path` and the canary in it, `(home, canary)`: a Discord settings file where the copy's
+    `notify_discord` looks for John's, `~/.config/agent-deck/config.toml`, so that a stand-in that failed could open
+    the canary alone, and a recorder would name it."""
+    home = tmp_path / "home"
+    canary = home / ".config" / "agent-deck" / "config.toml"
+    canary.parent.mkdir(parents=True)
+    canary.write_text('[conductor.discord]\nchannel_id = "999"\nuser_id = "998"\nbot_token = "canary"\n')
+    return home, canary
+
+
+# A program for `python -I -B -c`: `<log> <script> <the script's arguments>`. It appends to `<log>` one JSON line,
+# `[event, str(args[0]) if args else None]`, for each `open` audit event and each event of the `socket` module, then
+# runs `<script>` as `__main__` with its arguments. Its hook is added first, so it sees an event before a hook of the
+# script's own refuses it. The hook keeps the log and `json.dumps` as its own defaults, and writes nothing once the
+# log is closed, so that it raises nothing while the interpreter ends.
+RECORDER = textwrap.dedent("""\
+    import json, runpy, sys
+    log = open(sys.argv[1], "a", buffering=1)
+    def record(event, args, log=log, dumps=json.dumps):
+        if (event == "open" or event.startswith("socket.")) and not log.closed:
+            log.write(dumps([event, str(args[0]) if args else None]) + "\\n")
+    sys.addaudithook(record)
+    sys.argv = sys.argv[2:]
+    runpy.run_path(sys.argv[0], run_name="__main__")
+    """)
+
+
+def recorded(python: Path | str, code: Path, data: Path, sub: str, payload: dict | None, home: Path,
+             env: dict | None = None) -> tuple[subprocess.CompletedProcess, list[list]]:
+    """The launcher's `sub` run by `python` under RECORDER, from the copy at `code` on `data`, with `payload` as JSON
+    on its stdin (an empty stdin when None) and HOME at `home`, over `env`, else over this process's environment: the
+    finished process, and the events the recorder wrote, each `[event, first argument as a text or None]`. It adds
+    nothing but HOME: a caller that runs a real copy gives, as `env`, the development gateway's whole launch
+    environment, `development_env(cfg)` and the development PATH as `launch.call_launcher` makes it, so that the
+    copy's `agent-deck` is the fleet's stand-in; a stub copy that calls no `agent-deck` takes the test's own. The
+    log is kept in a directory of its own beside `home`, gone when this returns."""
+    with tempfile.TemporaryDirectory(dir=home.parent) as scratch:
+        log = Path(scratch) / "events.jsonl"
+        out = subprocess.run([str(python), "-I", "-B", "-c", RECORDER, str(log), str(LAUNCHER), "--code", str(code),
+                              "--data", str(data), sub], input="" if payload is None else json.dumps(payload),
+                             capture_output=True, text=True, timeout=60,
+                             env={**(os.environ if env is None else env), "HOME": str(home)})
+        events = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return out, events

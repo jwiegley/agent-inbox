@@ -18,6 +18,7 @@ from agent_inbox.api import chats, ha, writes
 from agent_inbox.api.app import build_app
 from agent_inbox.audit import CALLING, append_audit, audit_body
 from agent_inbox.clock import parse_ts, ts
+from agent_inbox.copycaps import Capabilities
 from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, discussion, router, steward
 from agent_inbox.executors.conductor import follow_catalog, match_replies, send, send_message
@@ -26,13 +27,13 @@ from agent_inbox.executors.discussion import (CUT_OFF_BOUND_S, app_event, event_
 from agent_inbox.executors.router import send_router_answer, settle_cut_off
 from agent_inbox.executors.steward import answer_in_call, send_steward_answer, sent_answer
 from agent_inbox.lifecycle import close, stream_of
-from agent_inbox.model import option
+from agent_inbox.model import blank_message, option
 from agent_inbox.notify import nonces
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.readers.routerstore import RouterRow
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.receipts import HA_DEVICE, as_write
-from agent_inbox.store import events_after, get_item, get_messages, head_seq, put_item, txn
+from agent_inbox.store import events_after, get_item, get_messages, head_seq, put_item, put_message, txn
 from agent_inbox.vocab import ANSWER_IN_PANE, GatewayError
 from agent_inbox.withdrawal import _credited, steward_outcome
 from tests.fakes import FakeSources
@@ -372,6 +373,23 @@ def test_a_reply_by_the_discussion_route_is_submitted_as_app_ha_under_the_pseudo
     assert answers_row(ctx, mid)["state"] == "saved"
     assert [(r["device_id"], r["message_id"], r["status"]) for r in records(ctx, "discussion-call")] == [
         ("ha", mid, "calling"), ("ha", mid, "saved")]
+
+
+def test_a_reply_whose_row_keeps_a_capture_is_submitted_with_it_while_the_copy_carries_the_marker(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
+    chat, message = reply(ctx, "discussion", binding=DISC)
+    mid = message["message_id"]
+    with txn(ctx.db):                                                        # as the intake's acceptance captured it
+        ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.shown', ?, '$.shown_kind', 'own_discussion') "
+                       "WHERE answer_id = ?", (f"opening:{DISC}", mid))
+    event, calls = f"app:ha:iphone:{mid}", []
+    ctx.run = fake_runner({"discussion-submit": {"status": "saved", "reason": None, "state": "received",
+                                                 "event_id": event, "discussion_id": DISC}}, calls)
+    run(submit_turn(ctx, chat, message))
+    assert json.loads(calls[0][1]) == {"discussion_id": DISC, "body": "do the second one", "event_id": event,
+                                       "shown": f"opening:{DISC}"}
+    assert answers_row(ctx, mid)["payload"]["handed_over"] is True          # `answers_row` gives the payload decoded
 
 
 def test_a_reply_left_sending_on_the_discussion_route_is_settled_by_the_tick_from_its_own_records(tmp_path):
@@ -1311,6 +1329,98 @@ def submitting(ctx):
 
     ctx.run = r2
     return submitted
+
+
+ASK = "Which of the two shall I take?"  # the ask of `blocking_chat`'s item, which the card's notification showed
+PAGE = "prose:" + "a" * 64  # a prose question's page, as a declared question's response is: none of the director's
+
+
+def chat_says(ctx, chat, key, binding, ask):
+    """An agent's message of `chat` stored under `key` a minute before the tap, asking `ask`."""
+    at = ctx.clock.now() - 60
+    stored = blank_message(chat["id"], None, "agent", ts(at))
+    stored.update(text="words", binding=binding, ask=ask)
+    with txn(ctx.db):
+        put_message(ctx.db, stored, at, key, False)
+
+
+@pytest.mark.parametrize("key,binding,ask,shown,kind", [
+    (f"disc:{DISC}", DISC, ASK, f"opening:{DISC}", "own_discussion"),
+    (PAGE, None, ASK, "other", "not_directors"),                             # the page that the notification showed
+    (PAGE, None, "Shall I also rebuild the index?", "other", "not_newest"),  # a page whose ask the item does not carry
+])
+def test_a_reply_from_a_notification_captures_the_gateways_own_newest_agent_message(tmp_path, key, binding, ask, shown,
+                                                                                    kind):
+    # Ruling 3 (C7.3): a notification names no message, so the acceptance captures the chat's own newest agent message.
+    # Of a message that the director does not hold it keeps the direct route's kind only where the item's ask, to
+    # which the nonce is bound, is that message's (S7 of phase 2E's whole-branch review).
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
+    submitted = submitting(ctx)
+    chat_says(ctx, chat, key, binding, ask)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"], ctx=ctx)
+    answer_id = run(go())
+    got = answers_row(ctx, answer_id)["payload"]
+    assert (got["route"], got["shown"], got["shown_kind"]) == ("discussion", shown, kind)
+    assert "handed_over" not in got                                          # the copy here carries no marker: kept, unsent
+    assert submitted == [{"discussion_id": DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}"}]
+
+
+def test_a_reply_from_a_notification_under_a_message_the_director_does_not_hold_goes_by_the_direct_route(tmp_path):
+    # John's decision of 2026-11-15 (C7.3, C3.4): judged at its own acceptance as the app's message is. The chat's
+    # newest agent message is a page that the director does not hold, and its ask is the one that the notification
+    # showed: John's words are typed at the session's prompt, under the pseudo device, and nothing is submitted.
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
+    chat_says(ctx, chat, PAGE, None, ASK)
+    calls = []
+    ctx.run = answering(calls, identity={**IDENTITY, "session": ARES})
+    ctx.sources = FakeSources(now=ctx.clock.now(), discussions=([], []))    # the director's store: no turn unsettled
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"], ctx=ctx)
+    answer_id = run(go())
+    got = answers_row(ctx, answer_id)["payload"]
+    assert (got["route"], got["shown"], got["shown_kind"]) == ("conductor", "other", "not_directors")
+    message = stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))
+    assert (message["via"], message["binding"], message["text"]) == ("ha", None, REPLY)
+    assert sends(calls) == [REPLY] and delivered(ctx, answer_id) == ("sent", "Sent; no reply matched yet")
+    assert records(ctx, "discussion-call") == []
+    (sent,) = ctx.db.execute("SELECT device_id, message_id, op, state FROM conductor_sends").fetchall()
+    assert tuple(sent) == ("ha", answer_id, "message", "sent")
+
+
+@pytest.mark.parametrize("key,binding,ask,shown,kind", [
+    (PAGE, None, "Shall I also rebuild the index?", "other", "not_newest"),  # not what the notification showed
+    (f"later:{DISC}:0123", DISC, ASK, "other", "unnamed"),                   # a director's key out of form
+    (None, None, None, "other", "none"),                                     # a chat that holds no agent message
+    (PAGE, None, None, "other", "not_newest"),                               # neither it nor the item asks anything
+])
+def test_a_reply_from_a_notification_that_is_no_positive_match_is_handed_over_as_other(tmp_path, key, binding, ask,
+                                                                                       shown, kind):
+    # ... and everything else that is `other` keeps the built path: submitted with `other`, for the director to hold.
+    ctx, posts, chat, buttons = chat_card(tmp_path, route="discussion", binding=DISC)
+    set_capabilities(ctx, Capabilities(r1=True, r2=True, handover=True))
+    submitted = submitting(ctx)
+    if key is not None:
+        chat_says(ctx, chat, key, binding, ask)
+    if key is not None and ask is None:
+        # R5 of the fix wave's return: two asks that are both null are no match, since nothing then says that the
+        # notification showed that message. The composer gives a chat that asks nothing no Reply button (C7.2), so
+        # the case is reached here by taking the item's ask from under its card, whose digest is left standing.
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE items SET data = json_set(data, '$.ask', json('null')) WHERE id = ?", (chat["id"],))
+        assert get_item(ctx.db, chat["id"])["ask"] is None
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            return await replied(c, buttons["reply"], ctx=ctx)
+    answer_id = run(go())
+    got = answers_row(ctx, answer_id)["payload"]
+    assert (got["route"], got["shown"], got["shown_kind"], got["handed_over"]) == ("discussion", shown, kind, True)
+    assert submitted == [{"discussion_id": DISC, "body": REPLY, "event_id": f"app:ha:iphone:{answer_id}",
+                          "shown": "other"}]
+    assert stored_message(ctx.db, turn_key(f"app:ha:iphone:{answer_id}"))["binding"] == DISC
 
 
 def not_sent(tmp_path, session, text, refusal, fault=None, line="Not sent"):

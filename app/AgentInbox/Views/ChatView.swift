@@ -34,6 +34,13 @@ import os
 /// unopened dot (§5.2, UX-9). A chat the store holds no snapshot of, which hera does not give, shows why, hera's refusal or
 /// the offline line, and is tried again as the screen appears and as the app comes back to the front.
 ///
+/// The list runs under the pinned bottom and ends above it. Where it stands, and what brings its end into sight, is
+/// `ChatScroll`'s to say: the list goes to its end when the composer takes the focus and when John sends a message, takes
+/// a chip or taps Send again, and a list that stands at its end is kept there as a message joins, a delivery line
+/// changes, the keyboard comes or goes and the pinned panels grow or collapse, so that its newest message stays in sight
+/// over the pinned bottom; a list John has scrolled back to read is left where he reads. The screen measures the list,
+/// tells `ChatScroll` and makes the moves it answers with.
+///
 /// When the app leaves the front, idles or the Mac's screen locks, a Positron chat's text goes from its model, and the pinned
 /// Positron questions' text from memory, which `OpenQuestionsView` holds (C1.6, §13.13). The model loads again once the
 /// window shows Positron text again, and the questions are fetched again. The screen keeps of a Positron chat only its
@@ -72,6 +79,11 @@ struct ChatView: View {
     @State private var unfolded: Set<String> = []
     /// Counts the screen's openings, after each of which it scrolls to where reading resumes.
     @State private var openings = 0
+    /// Counts John's acts that take the list to its end (`toEnd()`): the composer taking the focus, a message sent, a
+    /// chip taken, Send again.
+    @State private var acts = 0
+    /// Where the list stands (`ChatScroll`), noted as the list is measured and moved, never drawn from.
+    @State private var list = ChatListStanding()
     /// Counts the app's returns to the front while the screen is shown, each of which loads the chat again, in a task tied to
     /// the screen's life (M34).
     @State private var returns = 0
@@ -106,9 +118,13 @@ struct ChatView: View {
 
     /// The id of the end of the entries, where a chat whose messages John has all seen opens.
     private static let end = "end"
+    /// The margin around the entries, in points; the end is the lower one.
+    private static let margin: CGFloat = 16
 
     var body: some View {
-        ScrollViewReader { proxy in
+        // How many entries the list holds as this drawing lays it out, which its measure carries (`ChatScroll.Measure`).
+        let listed = model?.entries.count ?? 0
+        return ScrollViewReader { proxy in
             ScrollView {
                 if let model {
                     entries(model)
@@ -121,7 +137,20 @@ struct ChatView: View {
             }
             // The composer's Return starts a new line, so a drag down the messages is what puts the keyboard away.
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: openings) { scrollToReading(proxy) }
+            // The list runs under the pinned bottom and ends above it, and nothing but a move keeps its end in sight as
+            // the keyboard, the pinned panels and the messages change what shows: `ChatScroll` says which moves, from the
+            // opening, John's acts and each measure of the list.
+            .onChange(of: openings) { move(list.scroll.opened(firstUnread: model?.firstUnreadID), proxy) }
+            .onChange(of: acts) { move(list.scroll.johnActed(), proxy) }
+            .onChange(of: writing) { _, writes in
+                if writes { toEnd() }
+            }
+            .onScrollPhaseChange { _, phase in list.johnScrolls = Self.isJohns(phase) }
+            .onScrollGeometryChange(for: ChatScroll.Measure.self) { geometry in
+                Self.measure(geometry, listed: listed)
+            } action: { old, new in
+                move(list.scroll.measured(from: old, to: new, johnScrolls: list.johnScrolls), proxy)
+            }
         }
         .safeAreaBar(edge: .top) {
             StripView(app: app, undone: returnAfterUndo)
@@ -220,14 +249,19 @@ struct ChatView: View {
 
     // MARK: What the screen draws
 
-    /// The entries, the live line while the agent works, and the end, which a chat John has seen whole opens at.
+    /// The entries, the live line while the agent works, and the end, which a chat John has seen whole opens at and a list
+    /// that stands at its end is kept at. The end is the list's own lower margin, so that a move to it shows the list to
+    /// the last point it draws.
     private func entries(_ model: ChatModel) -> some View {
         LazyVStack(alignment: .leading, spacing: 20) {
             ForEach(model.entries) { entry in
                 ChatMessageView(
                     entry: entry, sessionName: model.title, timeZone: app.timeZone, unfolded: unfolded.contains(entry.id),
                     undoable: undoable(entry), showMore: { unfolded.insert(entry.id) }, undo: undo,
-                    sendAgain: { Task { await model.resend(entry.id) } })
+                    sendAgain: {
+                        toEnd()
+                        Task { await model.resend(entry.id) }
+                    })
             }
             if let live = model.liveLine {
                 Text(verbatim: live)
@@ -235,11 +269,11 @@ struct ChatView: View {
                     .foregroundStyle(Theme.secondary)
             }
             Color.clear
-                .frame(height: 0)
+                .frame(height: Self.margin)
                 .accessibilityHidden(true)
                 .id(Self.end)
         }
-        .padding()
+        .padding([.horizontal, .top], Self.margin)
     }
 
     /// The pinned bottom: each open question of the session on a panel of its own (§7.1, §7.8; `OpenQuestionsView`), then
@@ -273,6 +307,7 @@ struct ChatView: View {
                 chips(model)
                 // The field writes John's own edits, each a key press (`ChatModel.typed(_:)`, CC-16).
                 ComposerView(draft: Binding(get: { model.draft }, set: { model.typed($0) }), composing: $composing) {
+                    toEnd()
                     Task { await model.send() }
                 }
                 composerLine(model.line)
@@ -297,6 +332,7 @@ struct ChatView: View {
             HStack(spacing: 8) {
                 ForEach(Array(model.quickReplies.enumerated()), id: \.offset) { _, word in
                     Button {
+                        toEnd()
                         Task { await model.sendQuickReply(word) }
                     } label: {
                         Text(verbatim: word)
@@ -427,12 +463,38 @@ struct ChatView: View {
         app.chatClosed(chatId)
     }
 
-    /// Scrolls to where reading resumes (§7.2, UX-9): the first agent message John has not seen, at the top, else the end.
-    private func scrollToReading(_ proxy: ScrollViewProxy) {
-        if let first = model?.firstUnreadID {
-            proxy.scrollTo(first, anchor: .top)
-        } else {
-            proxy.scrollTo(Self.end, anchor: .bottom)
+    /// Makes the move `ChatScroll` answered with, none for `nil`: to a message, its top at the top of what shows, as the
+    /// first agent message John has not seen when the chat opens (§7.2, UX-9); or to the list's end, its lower margin at
+    /// the lower edge of what shows, over the pinned bottom.
+    private func move(_ move: ChatScroll.Move?, _ proxy: ScrollViewProxy) {
+        switch move {
+        case .message(let id): proxy.scrollTo(id, anchor: .top)
+        case .end: proxy.scrollTo(Self.end, anchor: .bottom)
+        case nil: break
+        }
+    }
+
+    /// John's act takes the list to its end (`ChatScroll.johnActed()`): the composer taking the focus, Send, a chip, Send
+    /// again.
+    private func toEnd() {
+        acts += 1
+    }
+
+    /// The list's measure (`ChatScroll.Measure`), from the scroll view's: what shows is its container, which is what its
+    /// insets leave, the bars' over it and the pinned bottom's and the keyboard's under it, and the offset counts from the
+    /// top of what the list draws, where the scroll view's own counts from under its upper inset.
+    private static func measure(_ geometry: ScrollGeometry, listed: Int) -> ChatScroll.Measure {
+        ChatScroll.Measure(
+            listed: listed, contentHeight: geometry.contentSize.height, visibleHeight: geometry.containerSize.height,
+            offset: geometry.contentOffset.y + geometry.contentInsets.top)
+    }
+
+    /// Whether a scroll in `phase` is John's: his finger on the list or moving it, or the list coasting from it.
+    private static func isJohns(_ phase: ScrollPhase) -> Bool {
+        switch phase {
+        case .tracking, .interacting, .decelerating: true
+        case .idle, .animating: false
+        @unknown default: false
         }
     }
 
@@ -576,10 +638,14 @@ struct ChatView: View {
         switch action {
         case .send:
             guard model.bottom == .send else { return nil }
-            return { Task { await model.send() } }
+            return {
+                toEnd()
+                Task { await model.send() }
+            }
         case .sendAndNext:
             guard model.bottom == .send else { return nil }
             return {
+                toEnd()
                 Task {
                     await model.send()
                     if model.bottom == .next { goOn() }
@@ -641,6 +707,14 @@ struct ChatView: View {
         case .control(_, let effect): Lines.confirmControl(effect)
         }
     }
+}
+
+/// Where a chat's screen notes how its list stands, read and written as the list is measured and moved, never drawn from.
+@MainActor
+private final class ChatListStanding {
+    var scroll = ChatScroll()
+    /// Whether John's finger moves the list, or it coasts from it.
+    var johnScrolls = false
 }
 
 extension EnvironmentValues {

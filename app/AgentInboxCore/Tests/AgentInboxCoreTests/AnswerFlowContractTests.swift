@@ -1836,7 +1836,7 @@ import AgentInboxFixtures
         let sent = try #require(posts(t).first)
         #expect(posts(t).count == 1 && sent.path == "/v1/chats/\(chat)/messages")
         #expect(String(decoding: sent.body, as: UTF8.self)
-            == #"{"as_command":false,"confirm":null,"hold_ms":6000,"message_id":"\#(id)","text":"Keep it greppable."}"#)
+            == #"{"as_command":false,"confirm":null,"hold_ms":6000,"message_id":"\#(id)","shown_message_id":null,"text":"Keep it greppable."}"#)
         #expect(try outbox.all().isEmpty && f.queued.isEmpty && f.sending.isEmpty)
         // The strip names the message's hold (ruling on Task 34's Undo, Task 35b).
         #expect(f.strip == Strip(text: "Message to ingest-worker-3 · Undo", undoable: true, tone: .neutral, target: chat,
@@ -1845,6 +1845,19 @@ import AgentInboxFixtures
         #expect(deletes(t) == ["/v1/holds/\(hold)"] && f.strip == nil)
         #expect(putBacks.calls == [PutBack(chatId: chat, text: "Keep it greppable.", line: nil)])
         #expect(await f.sendFromReview(id) == .refused(line: "Nothing to send.") && posts(t).count == 1)
+    }
+
+    /// A due message carries what its entry kept from the tap (C3.4): the `shown_message_id` it was enqueued with.
+    @Test func aDueMessageCarriesTheMessageNamedAtItsTap() async throws {
+        let hold = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", id = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10"
+        let t = ScriptedTransport()
+        t.on("POST", "/v1/chats/\(chat)/messages", status: 202, json: accepted(hold, op: "message", target: chat))
+        let (f, outbox, _) = try make(t)
+        try outbox.enqueueMessage(chat: item(chat), messageId: id, text: "Keep it greppable.", givenAt: WireTime(date: clock.now),
+                                  holdMs: 6000, shownMessageId: "m-999")
+        await f.flush()
+        #expect(String(decoding: try #require(posts(t).first).body, as: UTF8.self)
+            == #"{"as_command":false,"confirm":null,"hold_ms":6000,"message_id":"\#(id)","shown_message_id":"m-999","text":"Keep it greppable."}"#)
     }
 
     /// A message hera refuses for itself (400, 404, 409, 413, 422) leaves the outbox, and its text goes back to its chat with

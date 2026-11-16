@@ -53,7 +53,25 @@ carried the message.
 A reply from a notification (C7.3, C7.7) is John's message with `via` `ha` and no device. The store keeps its write
 under the pseudo device (`receipts.writer_of`), which is where its row of `answers`, its `discussion-call` records and
 its place in `_SUBMITTING` stand, and its turn's event is `app:ha:<via>:<answer_id>` (`ha_event`, `event_of`), the
-via the one that its row of `answers` keeps."""
+via the one that its row of `answers` keeps.
+
+The handover of what the chat showed (C3.4, C8.4, CC-74). The acceptance of a message in a chat that a discussion
+binds settles, in its own transaction and never after, the director's name for the message that John's chat showed
+(`capture`, `name_of`) and keeps it with its kind in the payload of the write's row of `answers`, as `shown` and
+`shown_kind`. The submit reads it from that row (`handover_of`) and sends it as C8.4's fourth key only while the
+approved copy carries the marker `handover` (C8.9), as the copy's record reads when the submit is made, since a copy
+without it refuses a fourth key as `bad_request`; the row is then marked `handed_over` in the transaction of the
+`calling` record, before the launcher is called. A handed-over turn that the director holds before its send is logged
+once, `handover.held`, by its ids and its kind alone (`note_held`), the row marked `held_logged`.
+
+The kind also says which route carries the write (C1.2, C3.4, CC-75; John's decision of 2026-11-15). A message that
+John wrote under a message the director does not hold, a prose question's page, a reply of the direct route or a
+declared question's response, while that message is the chat's newest agent message, could be bound to no question
+of the discussion: its kind is `not_directors`, and while the copy carries the handover it never comes here
+(`routed_direct`): the direct route types it at the session's prompt (`executors.conductor`), with no binding and
+nothing submitted. Every other write that names no question of the director's, a null, an id of no agent message of
+the chat, a message that is the chat's newest no longer and a director's key out of form, is submitted with `other`
+and held by the director, under a kind of its own, so that the log counts each."""
 import asyncio
 import copy
 import functools
@@ -62,7 +80,7 @@ import re
 import sqlite3
 from dataclasses import dataclass
 
-from agent_inbox import routercopy
+from agent_inbox import copycaps, ids, routercopy
 from agent_inbox.audit import CALLING, append_audit, audit_body, last_call
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
@@ -73,7 +91,7 @@ from agent_inbox.readers.discussions import find_turn
 from agent_inbox.readers.routerstore import RouterUnavailable
 from agent_inbox.readers.run import RunResult
 from agent_inbox.receipts import HA_DEVICE, new_receipt, record_receipt, writer_of, writer_sql
-from agent_inbox.store import get_item, put_item, put_message, txn
+from agent_inbox.store import get_item, newest_message, put_item, put_message, txn
 from agent_inbox.vocab import DELIVERY, RECEIPTS, REFUSALS, GatewayError
 
 R2_TIMEOUT_S = 25.0  # C8.4: R2's timeout; a submit inserts its row and types nothing
@@ -90,6 +108,20 @@ COPY_LACKS_R2 = 4
 _LACKS_R2 = "copy_lacks_r2"  # the gateway's reason for such a call, in its `discussion-call` record and its log
 _STATUSES = ("saved", "duplicate", "refused")  # R2's (C8.4)
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,39}")  # a reason as R2 names one: a code, never text
+# C8.4's one pattern of `shown`, matched against the whole text (`fullmatch`): the director's own name for the message
+# that John's chat showed, a discussion's opening, the session's answer to the turn of an event, Discord's or the
+# inbox's, a later message, a message shown after a hold, or `other`.
+SHOWN = re.compile(r"opening:[0-9a-f]{24}"
+                   rf"|answer:(?:[0-9]+|app:(?:[0-9a-f]{{12}}|ha:(?:iphone|watch)):{ids.UUID4.pattern})"
+                   r"|(?:later|shown):[0-9a-f]{24}:[0-9a-f]{16}|other")
+SHOWN_MESSAGE_ID = re.compile(r"m-[1-9][0-9]{0,18}")  # C3.4's `shown_message_id`: `m-` and a seq (C2.2)
+_OTHER = "other"  # the name of a message that the director does not hold, and of none (C3.4, C8.4)
+# The kind of a capture whose message is none of the director's and is the chat's newest agent message at acceptance:
+# the one that the direct route carries in a chat that a discussion binds (C3.4; John's decision of 2026-11-15)
+NOT_DIRECTORS = "not_directors"
+# The source key's head of a reply to a send of the direct route's, `<it><send_id>` (`executors.conductor.REPLY_KEY`,
+# which is this): the direct route's own, and none of the director's rows, whatever its `reply:` says (`directors`)
+SEND_REPLY_KEY = "reply:send:"
 _SAVED_LINE = DELIVERY[("saved", None)]  # "Saved"
 # The lines that John's message takes on its way, defined here once for the routes and the chat calls (the coordinator's
 # ruling on Task 33, in 35c): C11.2's plain "Not sent", which the app reads "Not sent · Send", and C11.4's "Sending".
@@ -183,9 +215,113 @@ def record_delivery(db: sqlite3.Connection, device_id: str, message_id: str, giv
     record_receipt(db, device_id, message_id, new_receipt(given["state"], code, given["line"], now))
 
 
-def submit_payload(discussion_id: str, body: str, event_id: str) -> dict:
-    """C8.4's stdin: the discussion the turn goes to, John's text as the gateway sanitized it, and the turn's event."""
-    return {"discussion_id": discussion_id, "body": body, "event_id": event_id}
+def name_of(source_key: str) -> str:
+    """The director's name (C8.4's `shown`) for the chat message stored under `source_key`, by the row it was read
+    from (C3.4, C8.3): `opening:<discussion>` for a discussion's opening, `disc:<discussion>`; `answer:<event>` for
+    the session's reply to the turn of that event, `reply:<event>`; a `later:` or `shown:` key as it stands; and
+    `other` for any other key, and for a name that C8.4's pattern does not match, so that nothing is kept that R2
+    would refuse as `bad_request`."""
+    kind, _, rest = source_key.partition(":")
+    name = {"disc": f"opening:{rest}", "reply": f"answer:{rest}", "later": source_key, "shown": source_key}.get(kind)
+    return name if name is not None and SHOWN.fullmatch(name) else _OTHER
+
+
+def directors(source_key: str) -> bool:
+    """Whether the chat message stored under `source_key` is of one of the director's row kinds (C3.4, C8.3): a
+    discussion's opening, `disc:`, a later message, `later:`, a message shown after a hold, `shown:`, or a turn's
+    reply, `reply:<event>`. A reply to a send of the gateway's own, `reply:send:<send_id>`
+    (`executors.conductor.REPLY_KEY`), is the direct route's and none of them, and so is every other key: a prose
+    question's page, a declared question's response, the line of a held Chat."""
+    return source_key.startswith(("disc:", "later:", "shown:")) or (
+        source_key.startswith("reply:") and not source_key.startswith(SEND_REPLY_KEY))
+
+
+def capture(db: sqlite3.Connection, chat_id: str, discussion: str, named: bool,
+            message_id: str | None) -> dict[str, str]:
+    """What the chat `chat_id` showed when John sent a turn of `discussion`, read from `messages` alone and kept by
+    the transaction that accepts the write, never after (C3.4): `{"shown", "shown_kind"}`, the director's name for
+    the message named (`name_of`) and the kind of the capture, by which the acceptance routes the write (J6;
+    `routed_direct`) and the gateway's log counts the director's holds (C8.4). With `named`, the body gave
+    `shown_message_id`, and the message is this chat's agent message whose id is `message_id`. Without, a body with
+    no such key or a notification's reply (C7.3), it is the chat's newest agent message as the chat lists its
+    messages, by `at`, then `seq`.
+
+    A message of one of the director's row kinds (`directors`) is named, and its kind is `another_discussion` where
+    its `binding` is not `discussion`, its name handed over as it is, for the director to hold (C8.4), else
+    `own_discussion`; one whose name C8.4's pattern refuses is `other`, `unnamed`. A message of any other source is
+    `other` to the director, who does not hold it, and its kind is `not_directors` where it is the chat's newest
+    agent message now, the one case that goes by the direct route (John's decision of 2026-11-15), and `not_newest`
+    where the chat has taken an agent message since. Where no message is found the name is `other` too: `none` for
+    a null and for a chat that holds no agent message, and `unknown` for an id of no agent message of this chat."""
+    newest = newest_message(db, chat_id, "agent")
+    if not named:
+        found = newest
+    elif message_id is None:
+        found = None
+    else:
+        row = db.execute("SELECT source_key, data FROM messages WHERE chat_id = ? AND message_id = ? "
+                         "AND json_extract(data, '$.from') = 'agent'", (chat_id, message_id)).fetchone()
+        found = None if row is None else (row["source_key"], json.loads(row["data"]))
+    if found is None:
+        return {"shown": _OTHER, "shown_kind": "unknown" if named and message_id is not None else "none"}
+    if not directors(found[0]):
+        stands = newest is not None and newest[1]["message_id"] == found[1]["message_id"]
+        return {"shown": _OTHER, "shown_kind": NOT_DIRECTORS if stands else "not_newest"}
+    shown = name_of(found[0])
+    if shown == _OTHER:
+        return {"shown": _OTHER, "shown_kind": "unnamed"}
+    return {"shown": shown, "shown_kind": "own_discussion" if found[1]["binding"] == discussion
+            else "another_discussion"}
+
+
+def routed_direct(db: sqlite3.Connection, captured: dict[str, str]) -> bool:
+    """Whether a write whose capture is `captured` goes by the direct route though a discussion binds its chat
+    (C1.2, C3.4; John's decision of 2026-11-15): its kind is `not_directors`, the message that John wrote under
+    being one that the director does not hold and the chat's newest agent message at acceptance, and the approved
+    copy carries the handover (C8.9). Without the marker nothing is routed by a capture: the turn goes to its
+    discussion with three keys, by the 20 s rule, as before."""
+    return captured["shown_kind"] == NOT_DIRECTORS and copycaps.of(db).handover
+
+
+def handover_of(db: sqlite3.Connection, message: dict) -> str | None:
+    """The `shown` that the row of `answers` of the write of John's `message` keeps in its payload, as its acceptance
+    captured it (`capture`); None for a row that is gone or keeps none, a direct route's or one accepted before the
+    capture was."""
+    row = db.execute("SELECT CASE WHEN json_valid(payload) THEN json_extract(payload, '$.shown') END AS shown "
+                     "FROM answers WHERE device_id = ? AND answer_id = ?",
+                     (writer_of(message), message["message_id"])).fetchone()
+    return row["shown"] if row is not None and isinstance(row["shown"], str) else None
+
+
+def note_held(db: sqlite3.Connection, chat_id: str, message: dict) -> bool:
+    """For John's `message` in the chat `chat_id`, whose turn the director holds before its send (`held_unsent`): the
+    line `handover.held`, logged once for a message, and whether it was (C8.4). One conditional update of the row of
+    `answers` of the message's write, a message's or a Send again's, marks it `held_logged` where a submit marked it
+    `handed_over` and no line was logged for it yet; where that changed the row, the line is logged, with the chat,
+    the message, the turn's discussion, the message's `binding`, and the kind that the row keeps from its capture,
+    ids and a kind alone. So it is once across reshapes and restarts, and a row that no submit handed over, as one
+    whose turn went to a copy without the marker, is logged nothing."""
+    with txn(db):
+        marked = db.execute(
+            "UPDATE answers SET payload = json_set(payload, '$.held_logged', json('true')) "
+            "WHERE device_id = ? AND answer_id = ? AND op IN ('message', 'resend') "
+            "AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.handed_over') END = 1 "
+            "AND CASE WHEN json_valid(payload) THEN json_extract(payload, '$.held_logged') END IS NOT 1 "
+            "RETURNING json_extract(payload, '$.shown_kind') AS kind",
+            (writer_of(message), message["message_id"])).fetchone()
+    if marked is None:
+        return False
+    log_event("handover.held", chat=chat_id, message=message["message_id"], discussion=message["binding"],
+              kind=marked["kind"])
+    return True
+
+
+def submit_payload(discussion_id: str, body: str, event_id: str, shown: str | None = None) -> dict:
+    """C8.4's stdin: the discussion the turn goes to, John's text as the gateway sanitized it, and the turn's event;
+    and `shown`, what the chat showed as the acceptance captured it, the fourth key, only where it is not None: a
+    copy without the handover takes three keys alone (C8.9)."""
+    payload = {"discussion_id": discussion_id, "body": body, "event_id": event_id}
+    return payload if shown is None else {**payload, "shown": shown}
 
 
 async def submit_turn(ctx: Context, chat: dict, message: dict) -> dict:
@@ -199,12 +335,11 @@ async def submit_turn(ctx: Context, chat: dict, message: dict) -> dict:
     returned. While it runs, the message is this process's (`_SUBMITTING`), which the engine's settle of the messages
     left `sending` passes over (`settle_left`)."""
     event = event_of(ctx.db, message)
-    payload = submit_payload(message["binding"], message["text"], event)
     carried = (writer_of(message), message["message_id"])
     _SUBMITTING.add(carried)
     try:
         async with ctx.locks.lock(chat["chat"]["session_id"]):
-            outcome = await _carry(ctx, chat, message, payload)
+            outcome = await _carry(ctx, chat, message, event)
             if outcome is None:
                 return message["delivery"]
             return _write(ctx, chat["id"], message, outcome, ctx.clock.now())
@@ -212,19 +347,25 @@ async def submit_turn(ctx: Context, chat: dict, message: dict) -> dict:
         _SUBMITTING.discard(carried)
 
 
-async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Outcome | None:
-    """The message to R2 and what came of it, None when that cannot be told (`_by_row`): one call, and its two
-    `discussion-call` records, `calling` before it (`_calling`) and its outcome's after it; none at all when the write
-    is not allowed through the copy (`_refused`), and none, Not sent, when its `calling` record cannot be written, so
-    that no call of R2 goes unrecorded (the coordinator's ruling on Task 40c)."""
+async def _carry(ctx: Context, chat: dict, message: dict, event: str) -> _Outcome | None:
+    """The message, the turn of `event`, to R2 and what came of it, None when that cannot be told (`_by_row`): one
+    call, and its two `discussion-call` records, `calling` before it (`_calling`) and its outcome's after it; none at
+    all when the write is not allowed through the copy (`_refused`), and none, Not sent, when its `calling` record
+    cannot be written, so that no call of R2 goes unrecorded (the coordinator's ruling on Task 40c). What the write's
+    row keeps of what the chat showed (`handover_of`) goes to R2 as C8.4's fourth key only while the copy carries the
+    handover (C8.9), read here, under the session's lock, once the copy is checked, as its record reads when the
+    submit is made; the row is then marked as handed over with the `calling` record, and a submit whose mark cannot
+    be written is not made either."""
     try:
         copy_dir = writable_copy(ctx, ctx.clock.now(), path="discussion")
     except GatewayError as refusal:
         return _refused(refusal)
-    if not _calling(ctx, chat["id"], message, ctx.clock.now()):
+    shown = handover_of(ctx.db, message) if copycaps.of(ctx.db).handover else None
+    if not _calling(ctx, chat["id"], message, ctx.clock.now(), handed_over=shown is not None):
         return _REFUSED
+    payload = submit_payload(message["binding"], message["text"], event, shown)
     result = await call_launcher(ctx.cfg, copy_dir, "discussion-submit", payload, R2_TIMEOUT_S, run=ctx.run)
-    status, reason = _reply(result, payload["event_id"])
+    status, reason = _reply(result, event)
     _record_call(ctx, chat["id"], message, status, reason, ctx.clock.now())
     if status in ("saved", "duplicate"):
         return _SAVED
@@ -234,7 +375,7 @@ async def _carry(ctx: Context, chat: dict, message: dict, payload: dict) -> _Out
     if reason == _LACKS_R2:  # a copy approved before R2 landed: nothing submitted, so no row is read for it
         log_event("discussion.copy_lacks_r2", chat=chat["id"], message=message["message_id"])
         return _REFUSED
-    return await _by_row(ctx, chat["id"], message["message_id"], payload["event_id"])
+    return await _by_row(ctx, chat["id"], message["message_id"], event)
 
 
 def _record_call(ctx: Context, chat_id: str, message: dict, status: str, reason: str | None, now: float) -> None:
@@ -247,15 +388,21 @@ def _record_call(ctx: Context, chat_id: str, message: dict, status: str, reason:
                                     discussion_id=message["binding"], status=status, reason=reason), now)
 
 
-def _calling(ctx: Context, chat_id: str, message: dict, now: float) -> bool:
+def _calling(ctx: Context, chat_id: str, message: dict, now: float, *, handed_over: bool = False) -> bool:
     """The `calling` record of a submit of John's `message` about to begin at `now`, for the chat `chat_id`, in a
     transaction of its own (§12.9): the ids, the discussion, the status `calling` (`audit.CALLING`) and no reason,
-    never text; and whether it was written. One that cannot be written is logged as `discussion.calling_unrecorded`
-    by its error's class."""
+    never text; and whether it was written. With `handed_over`, the submit sending C8.4's fourth key, the same
+    transaction marks the write's row of `answers` as handed over, `handed_over` true in its payload (C3.4), so that
+    the mark and the record are written together or not at all. One that cannot be written is logged as
+    `discussion.calling_unrecorded` by its error's class."""
     try:
-        append_audit(ctx.db, audit_body("discussion-call", now, device_id=writer_of(message),
-                                        message_id=message["message_id"], target=chat_id,
-                                        discussion_id=message["binding"], status=CALLING, reason=None), now)
+        with txn(ctx.db):
+            append_audit(ctx.db, audit_body("discussion-call", now, device_id=writer_of(message),
+                                            message_id=message["message_id"], target=chat_id,
+                                            discussion_id=message["binding"], status=CALLING, reason=None), now)
+            if handed_over:
+                ctx.db.execute("UPDATE answers SET payload = json_set(payload, '$.handed_over', json('true')) "
+                               "WHERE device_id = ? AND answer_id = ?", (writer_of(message), message["message_id"]))
     except Exception as error:  # a store locked past its busy timeout, or full: the submit is not made
         log_event("discussion.calling_unrecorded", chat=chat_id, message=message["message_id"],
                   error=type(error).__name__.lower())

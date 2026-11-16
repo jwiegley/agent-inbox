@@ -21,6 +21,12 @@ public enum Ids {
         IdPattern.itemId.matches(string)
     }
 
+    /// An agent message's id (C2.2): `m-` and a seq, `m-[1-9][0-9]{0,18}`, the one form `shown_message_id` takes besides
+    /// `null` (C3.4).
+    public static func isAgentMessageId(_ string: String) -> Bool {
+        IdPattern.agentMessageId.matches(string)
+    }
+
     /// A notification tag: 16 lowercase hex digits.
     public static func isTag(_ string: String) -> Bool {
         IdPattern.tag.matches(string)
@@ -79,6 +85,7 @@ private struct IdPattern {
     private static let questionPattern = "[a-z0-9][a-z0-9-]{0,40}-[1-9][0-9]{0,5}"
 
     static let uuid = IdPattern(uuidPattern)
+    static let agentMessageId = IdPattern("m-[1-9][0-9]{0,18}")
     static let tag = IdPattern("[0-9a-f]{16}")
     static let commit = IdPattern("[0-9a-f]{40}")
     static let itemId = IdPattern([
