@@ -31,6 +31,11 @@ keep these under `web.RequestKey`s, since aiohttp warns of a plain string key. A
 `request_sig(request)` to the call that records the write, so that its audit record keeps the request's signature
 (design §12.9), and records a refusal of its own through `_refusal_recorded`, which every group of calls shares. A
 handler of `/v1/ha/*` finds none of the three keys, only the body (`BODY`).
+
+In `loopback` mode every response then takes the page's headers as it is prepared (`_headers`; C0.7, CC-78): the five
+security headers, `Strict-Transport-Security` under an `https` origin, the cache rules, and no `Server` header. They
+are set by a hook of `on_response_prepare` and by no middleware, since the stream prepares its own response before
+any middleware sees it. In `addresses` mode no header is added.
 """
 import asyncio
 import collections
@@ -97,6 +102,21 @@ SIG_HEADERS = web.RequestKey("sig_headers", dict)  # the three headers whole, fo
 _SIG_HEADERS = (("content_digest", "Content-Digest"), ("signature_input", "Signature-Input"),
                 ("signature", "Signature"))
 
+# The headers of the web mode (C0.7, CC-78; the web app's design, 6.1): the page's policy, which every response of
+# `loopback` mode carries, and what a browser is told to hold the origin to TLS by.
+CSP = "; ".join((
+    "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "connect-src 'self'",
+    "manifest-src 'self'", "worker-src 'self'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
+    "require-trusted-types-for 'script'", "trusted-types inbox"))
+SECURITY_HEADERS: dict[str, str] = {
+    "Content-Security-Policy": CSP,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+}
+HSTS = "max-age=31536000"
+
 # C0.2 and C0.3: non-ASCII characters written as they are, and no NaN or Infinity.
 _dumps = partial(json.dumps, ensure_ascii=False, allow_nan=False)
 
@@ -108,8 +128,9 @@ def build_app(ctx: Context) -> web.Application:
     In `loopback` mode (C0.7, CC-78) the app serves the web client's bundle too, by the thirteen static routes
     (`api.static.routes`): a context that has no bundle is given the one under gateway.toml's `web_root`
     (`api.static.load_bundle`), which in production is read here, once and whole, and stops the start with a
-    `static.BundleError` where it is not whole; one that has a bundle keeps its own. In `addresses` mode no static
-    route is registered and no bundle is read."""
+    `static.BundleError` where it is not whole; one that has a bundle keeps its own. Every response then takes the
+    page's headers as it is prepared (`_headers`). In `addresses` mode no static route is registered, no bundle is
+    read and no header is added."""
     # Each group of calls imports this module's helpers, so it comes in here.
     from agent_inbox.api import builds, chats, ha, reads, roster, router, writes
     from agent_inbox.api import fleet as fleet_api
@@ -131,6 +152,7 @@ def build_app(ctx: Context) -> web.Application:
         if ctx.bundle is None:
             ctx.bundle = static.load_bundle(ctx.cfg)
         app.add_routes(static.routes(ctx, ctx.bundle))
+        app.on_response_prepare.append(_headers(ctx))
     return app
 
 
@@ -475,6 +497,36 @@ def _static_call(request: web.Request) -> bool:
     registered, as in `addresses` mode, has no route and stays a signed call."""
     resource = request.match_info.route.resource
     return request.method == "GET" and resource is not None and resource.canonical in static.CANONICAL
+
+
+def _headers(ctx: Context) -> Callable[[web.Request, web.StreamResponse], Awaitable[None]]:
+    """The hook that sets the web mode's headers on a response as it is prepared (C0.7, CC-78; the web app's design,
+    6.1's P4 and P6), which `build_app` appends to `on_response_prepare` in `loopback` mode alone.
+
+    It is a hook of `on_response_prepare` and not a middleware: the stream's handler prepares its response itself
+    (`api.reads`), before any middleware sees it, so a middleware could set nothing on the stream. aiohttp runs the
+    hook for every response that the app prepares, a refusal's and the stream's included. The one residue: a request
+    that aiohttp's own parser refuses, as one that is not HTTP at all, never reaches the app, and aiohttp's protocol
+    code answers it with a bare 400, with none of these headers and with aiohttp's own `Server`; behind nginx a
+    request that is not HTTP does not arrive."""
+    async def headers(request: web.Request, response: web.StreamResponse) -> None:
+        """For every response: each of SECURITY_HEADERS, set over whatever was there; `Strict-Transport-Security`
+        HSTS where gateway.toml's `origin` is an `https` one and the request carried `X-Forwarded-For`, so came
+        through the proxies that end TLS, and not otherwise; `Cache-Control` as its handler set it for a static
+        route's 200, and `no-store` for every other response; `X-Accel-Buffering: no` on a response of
+        `text/event-stream`, so that no proxy holds a frame back; and no `Server` header, so that the page's origin
+        names no version: aiohttp sets its own as it prepares the headers, before this hook runs, and it is taken
+        out here."""
+        for name, value in SECURITY_HEADERS.items():
+            response.headers[name] = value
+        if (ctx.cfg.origin or "").startswith("https://") and FORWARDED in request.headers:
+            response.headers["Strict-Transport-Security"] = HSTS
+        if not (_static_call(request) and response.status == 200):
+            response.headers["Cache-Control"] = "no-store"
+        if response.content_type == "text/event-stream":
+            response.headers["X-Accel-Buffering"] = "no"
+        response.headers.popall("Server", None)
+    return headers
 
 
 def _beside_caps(ctx: Context, request: web.Request) -> dict | None:
