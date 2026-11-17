@@ -2,7 +2,8 @@
    the reset, the type, the focus ring and the classes every screen shares.
    Every colour, size of type and radius here is a token of tokens.css, which
    main.tsx imports first; lengths are rem, but the 1px of a border and of
-   what is hidden, and the focus ring's 2px; nothing is fetched.
+   what is hidden, the focus ring's 2px and the 3px of a quote's bar; nothing
+   is fetched.
    test/policy/look.test.ts scans this sheet, and test/policy/sheets.test.ts
    pins what each class must hold. */
 
@@ -347,12 +348,6 @@ time {
 /* The last scroller of a screen with no pinned part under it. */
 .scroll--last {
   padding-bottom: var(--inset-b);
-}
-
-/* A screen with no pane, as a pairing screen is, stands in a scroller that is
-   the root's own child: the whole of the grid, at every width. */
-.app > .scroll {
-  grid-area: 1 / 1 / -1 / -1;
 }
 
 /* A bar: Back where the screen was pushed, the heading or the title, then
@@ -725,84 +720,216 @@ time {
   overscroll-behavior: contain;
 }
 
-/* What follows is the foundation's, kept until the tasks of the look replace
-   it (the components and the pairing screens), with each of its literals now
-   a token. */
-
-h2 {
-  font-size: var(--fs-5);
-}
-
-/* Tap targets: 2.75rem at the least, for the buttons and the field. */
-button,
-input {
-  min-height: 2.75rem;
-  min-width: 2.75rem;
-  padding: var(--s-4) var(--s-5);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-2);
-}
-
-/* A field's type is 1rem at every width, which keeps iOS from zooming on focus. */
-input {
+/* A field (4.5): where text is typed. A well, where a button is raised: the
+   page's own fill inside a boundary. Its type is 1rem at every width, which
+   keeps iOS from zooming on focus, and its focus is the page's ring alone. */
+.field {
+  display: block;
   width: 100%;
+  min-height: 2.75rem;
+  padding: var(--s-4) var(--s-5);
   font-size: var(--fs-4);
+  line-height: 1.45;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  background-color: var(--bg);
+  color: var(--text-strong);
 }
 
-button.primary {
-  background: var(--accent);
-  color: var(--on-accent);
+/* Disabled: the field's own look at half strength. */
+.field:disabled {
+  opacity: 0.5;
 }
 
-/* A button of the look keeps its own look when it is disabled (.btn:disabled). */
-button:not(.btn):disabled {
-  background: var(--bg);
+/* A field's label stands over it; and a value that is only read has one over it too. */
+.field-label {
+  display: block;
+  margin-bottom: var(--s-2);
+  font-size: var(--fs-2);
   color: var(--text-muted);
 }
 
-/* The pairing screens: a full page under 700, a centred card from there. */
-.pair {
-  padding: var(--s-6);
+/* The status line under a field, or under a disabled button: the cap, what
+   the server said, the reason. */
+.field-status {
+  margin-top: var(--s-2);
+  font-size: var(--fs-2);
+  color: var(--text-muted);
 }
 
+/* Invalid, or over its cap: the line says so in its words, and in the danger's colour. */
+.field-status[data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* A row of the quick replies' editor (8): a field, and after it its icon
+   buttons. The field takes what the buttons leave. */
+.edit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.edit-row > .field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* A segmented control (4.7): a choice of two to four that is always in view.
+   A group of buttons joined under one edge, with a divider before each but
+   the first. The pressed one has the soft fill and the ring of any pressed
+   button and, alone of them, the heavier weight; the others are lighter than
+   a button is. Each is still 2.75rem tall. */
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  overflow: hidden;
+}
+
+.seg > .btn {
+  border: 0;
+  border-radius: 0;
+  border-inline-start: 1px solid var(--line-strong);
+  font-weight: 400;
+}
+
+.seg > .btn:first-child {
+  border-inline-start: 0;
+}
+
+.seg > .btn[aria-pressed="true"] {
+  font-weight: 600;
+}
+
+/* A setting (2.2): its name, in the label style, over its control. */
+.setting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-5) var(--s-6);
+}
+
+/* A menu (4.7): the panel an icon button opens, raised over the page; its
+   items are row buttons, one under another. Where it stands is its opener's
+   to say. Nothing of an item shows outside its corners. */
+.menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 13.75rem;
+  overflow: hidden;
+  background-color: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  box-shadow: var(--shadow-pop);
+  z-index: var(--z-menu);
+}
+
+/* An item that destroys something says so in its words, and in the danger's colour. */
+.menu [data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* A card (4.3): a thing that stands alone, and never holds a card. Its parts
+   stand one under another, with a space between each and the next. */
+.card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background-color: var(--raised);
+  padding: var(--s-5) var(--s-6);
+}
+
+.card > * + * {
+  margin-top: var(--s-4);
+}
+
+/* An id or a fingerprint in a card breaks where it must. */
+.card .mono {
+  overflow-wrap: anywhere;
+}
+
+/* A card that is a pane's own content keeps off the pane's edges. */
+.scroll > .card {
+  margin: var(--s-5) var(--s-6);
+}
+
+/* A quote (4.4): text that is pinned, quoted or attributed. A bar at its
+   start and no frame; its label, where it has one, is an element of the
+   label style inside it. The bar's colour is the tone's: what waits on John,
+   a risk or an error, a settled line. The words say which. */
+.quote {
+  border-inline-start: 3px solid var(--line-strong);
+  padding: var(--s-3) var(--s-5);
+  overflow-wrap: anywhere;
+}
+
+.quote[data-tone="attention"] {
+  border-inline-start-color: var(--attention);
+}
+
+.quote[data-tone="danger"] {
+  border-inline-start-color: var(--danger);
+}
+
+.quote[data-tone="ok"] {
+  border-inline-start-color: var(--ok);
+}
+
+/* A quote that sits on a bar. */
+.quote--raised {
+  background-color: var(--raised);
+  border-radius: var(--r-1);
+}
+
+/* The pairing screen (the design, 5.2): the root's own child, with no pane
+   and no navigation. It takes the whole of the root's grid at every width
+   and is its own scroller; with no bar over it and no navigation under it,
+   it adds the top inset and the bottom one itself. The freshness line is at
+   its top, and under that the pairing card. */
+.pair {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Under 700 the card is the page: it has no frame and no fill of its own,
+   and keeps clear of the screen's sides. */
+.pair > .card {
+  border-color: transparent;
+  border-radius: 0;
+  background-color: transparent;
+  padding-inline: max(var(--s-6), env(safe-area-inset-left)) max(var(--s-6), env(safe-area-inset-right));
+}
+
+/* From 700 it is a card again, at the page's centre. */
 @media (min-width: 700px) {
-  .pair {
+  .pair > .card {
     max-width: 28rem;
     margin: 4rem auto;
-    padding: var(--s-8);
-    border: 1px solid var(--line);
+    border-color: var(--line);
     border-radius: var(--r-3);
+    background-color: var(--raised);
+    padding-inline: var(--s-6);
   }
 }
 
-/* This device keeps the space around it that the foundation's pane gave it. */
-.this-device {
-  padding: var(--s-6);
-}
-
-/* The space under a line of the card, and under this device's heading, which every paragraph and heading had. */
-.pair p,
-.this-device h2 {
-  margin-bottom: var(--s-4);
-}
-
-.pair-form label {
-  display: block;
-  margin-bottom: var(--s-4);
-}
-
-.pair .code {
+/* The comparison code, in the line that says where to confirm it. */
+.pair-code {
   font-size: var(--fs-5);
+  font-weight: 600;
+  color: var(--text-strong);
   font-variant-numeric: tabular-nums;
 }
 
-.choices {
+/* The two answers to the question of replacing a pairing, side by side. */
+.pair-choices {
   display: flex;
-  gap: var(--s-5);
-}
-
-.failed {
-  margin: var(--s-4) 0 0;
+  flex-wrap: wrap;
+  gap: var(--s-4);
 }
 
 /* A failed pairing's line on a paired page: a pinned part of the list, and
@@ -814,24 +941,6 @@ button:not(.btn):disabled {
   margin: 0;
   padding-block: var(--s-2);
   padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
-}
-
-/* This device: a label and its value to a row; an id or a fingerprint breaks where it must. */
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-4);
-  padding: var(--s-2) 0;
-}
-
-.row .label {
-  min-width: 4rem;
-}
-
-.row .value {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
 }
 
 /* For a reader who asked for less motion (2.4): nothing is animated. A rule

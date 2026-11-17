@@ -10,17 +10,24 @@
 // one. The roots' entries are not here: they are the one navigation's (Nav.tsx), which
 // the app draws beside the frame, so the sidebar holds only what a root puts
 // there, which is nothing yet. The scrollers are empty but for Settings'
-// device block: the screens are the later plans'.
+// own: the theme's setting, and under it this device. The screens are the
+// later plans'.
 import type { ComponentChildren, VNode } from "preact";
 import type { InboxApp } from "../core/app/inboxApp";
 import type { Layout } from "../core/app/layout";
 import { NAV, rootOf } from "../core/app/nav";
 import type { Route } from "../core/app/routes";
+import type { ThemeController } from "../core/app/theme";
+import type { Theme } from "../core/store/settings";
+import { signalOf } from "./cells";
 import { RootHeading } from "./look/RootHeading";
+import { ThemeSetting } from "./settings/ThemeSetting";
 import { ThisDevice } from "./settings/ThisDevice";
 
 export interface FrameProps {
   app: InboxApp;
+  // The theme on the page, whose choice Settings shows and changes.
+  theme: ThemeController;
   layout: Layout;
   route: Route;
   // The freshness line, which the app draws and the frame places. It keeps a clock, and nothing else here does.
@@ -48,13 +55,25 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, layout, route, freshness, failed }: FrameProps): VNode {
+export function Frame({ app, theme, layout, route, freshness, failed }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation shows. The pairing route is no root's, and has none.
   const root = rootOf(route.name);
   const label = NAV.find((entry) => entry.root === root)?.label;
   const heading = label === undefined ? null : <RootHeading name={label} />;
-  // What the detail holds for now: this device, on Settings.
-  const detail = route.name === "settings" ? <ThisDevice app={app} /> : null;
+  // A choice of theme. The controller puts it on the page at once and then
+  // keeps it; where the settings cannot be read or written it rejects, and
+  // the rejection is dropped: the page stays as chosen, and the next load
+  // reads the store.
+  const choose = (choice: Theme): void => {
+    theme.choose(choice).catch(() => undefined);
+  };
+  // What the detail holds for now, on Settings: the theme's setting, and under it this device.
+  const detail = route.name === "settings" ? (
+    <>
+      <ThemeSetting theme={signalOf(theme.theme).value} onChoose={choose} />
+      <ThisDevice app={app} />
+    </>
+  ) : null;
   // What is pinned under the bar of the list, and of the one pane under 700.
   const pinned = (
     <>

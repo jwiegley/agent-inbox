@@ -47,6 +47,31 @@ function isTheRoot(selector: string): boolean {
   return /^(?::root|html)(?![\w-])[^\s>+~]*$/.test(selector);
 }
 
+// A selector that names the class `field` itself, and not a class that begins with its name (`.field-label`).
+function namesTheField(selector: string): boolean {
+  return /\.field(?![\w-])/.test(selector);
+}
+
+// A selector that names one of the three elements that take text, as an element and not as a part of another name.
+function namesATextControl(selector: string): boolean {
+  return /(?<![\w.#:-])(?:textarea|input|select)(?![\w-])/.test(selector);
+}
+
+// The rules that would set a field in type smaller than 1rem (2.3, 4.5),
+// each as its selector, its media and its declaration: a rule of the class
+// `field` whose size of type is not `var(--fs-4)`, and a rule of an element
+// that takes text whose size is under it. At 1rem iOS does not zoom on focus.
+function smallFields(css: string): string[] {
+  const faults: string[] = [];
+  for (const rule of rules(css)) {
+    const size = rule.decls["font-size"];
+    if (size === undefined) continue;
+    const held = namesTheField(rule.selector) ? size === "var(--fs-4)" : namesATextControl(rule.selector) ? /^var\(--fs-[456]\)$/.test(size) : true;
+    if (!held) faults.push(rule.selector + (rule.media === null ? "" : " " + rule.media) + " { font-size: " + size + " }");
+  }
+  return faults;
+}
+
 describe("the readers of this file, on planted text", () => {
   it("anAnimationOrALongTransitionUnderReducedMotionIsAFault", () => {
     const block = (body: string): string => ".a { transition: transform var(--t-2) var(--ease); }\n@media " + REDUCED + " {\n" + body + "\n}\n";
@@ -68,6 +93,28 @@ describe("the readers of this file, on planted text", () => {
     // Outside the block the same declarations are the sheet's own business.
     expect(motionFaults(".a { animation: spin 1s infinite; transition-duration: var(--t-2); }")).toEqual([]);
     expect(motionFaults("@media (min-width: 700px) { .a { animation: spin 1s infinite; } }")).toEqual([]);
+  });
+
+  it("aFieldInSmallerTypeIsAFaultAtAnyWidth", () => {
+    for (const ok of [".field { font-size: var(--fs-4); }", ".field { color: var(--text); }", ".field-label { font-size: var(--fs-2); }", ".field-status { font-size: var(--fs-2); }",
+      "@media (min-width: 700px) { .field { font-size: var(--fs-4); } }", "input { font-size: var(--fs-4); }", "textarea { font-size: var(--fs-5); }", "input { font: inherit; }",
+      ".input-like { font-size: var(--fs-1); }", "#select { font-size: var(--fs-1); }", ".btn { font-size: var(--fs-3); }"])
+      expect(smallFields(ok), ok).toEqual([]);
+    for (const [bad, fault] of [
+      [".field { font-size: var(--fs-3); }", ".field { font-size: var(--fs-3) }"],
+      [".field { font-size: var(--fs-5); }", ".field { font-size: var(--fs-5) }"],
+      [".field { font-size: inherit; }", ".field { font-size: inherit }"],
+      [".edit-row > .field { font-size: var(--fs-2); }", ".edit-row > .field { font-size: var(--fs-2) }"],
+      ["textarea.field { font-size: var(--fs-3); }", "textarea.field { font-size: var(--fs-3) }"],
+      ["@media (min-width: 700px) { .field { font-size: var(--fs-3); } }", ".field (min-width: 700px) { font-size: var(--fs-3) }"],
+      ["@media (min-width: 1100px) { .pair .field:disabled { font-size: var(--fs-1); } }", ".pair .field:disabled (min-width: 1100px) { font-size: var(--fs-1) }"],
+      ["input { font-size: var(--fs-3); }", "input { font-size: var(--fs-3) }"],
+      ["textarea { font-size: var(--fs-2); }", "textarea { font-size: var(--fs-2) }"],
+      ["select { font-size: inherit; }", "select { font-size: inherit }"],
+      ['.pair input[type="text"] { font-size: var(--fs-1); }', '.pair input[type="text"] { font-size: var(--fs-1) }'],
+      ["@media (min-width: 700px) { button, input { font-size: var(--fs-3); } }", "input (min-width: 700px) { font-size: var(--fs-3) }"],
+    ] as const)
+      expect(smallFields(bad), bad).toEqual([fault]);
   });
 
   it("theRootIsNamedByItsTwoSelectorsAndWhatTheyCarry", () => {
@@ -321,6 +368,76 @@ describe("base.css", () => {
       expect(at(toned, null), toned).toBeGreaterThan(lastLying);
   });
 
+  // Fields (4.5), the segmented control and menus (4.7), cards (4.3) and
+  // quotes (4.4); a row of the quick replies' editor; and the pairing screen
+  // with its code. A field is a well where a button is raised, with its label
+  // over it and its status under it; a segmented control is buttons joined
+  // under one edge, the pressed one in the heavier weight besides its fill and
+  // its ring; a menu is a raised panel of rows; a card is a thing that stands
+  // alone; a quote is a bar at its start, in the colour of its tone.
+  it("fieldsSegmentsMenusCardsAndQuotes", () => {
+    expectDecls(base, ".field", {
+      "width": "100%", "min-height": "2.75rem", "padding": "var(--s-4) var(--s-5)", "font-size": "var(--fs-4)", "line-height": "1.45",
+      "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "background-color": "var(--bg)", "color": "var(--text-strong)",
+    });
+    expectDecls(base, ".field:disabled", { "opacity": "0.5" });
+    expectDecls(base, ".field-label", { "display": "block", "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    expectDecls(base, ".field-status", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    expectDecls(base, '.field-status[data-tone="danger"]', { "color": "var(--danger)" });
+    expectDecls(base, ".seg", { "display": "inline-flex", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "overflow": "hidden" });
+    expectDecls(base, ".seg > .btn", { "border": "0", "border-radius": "0", "border-inline-start": "1px solid var(--line-strong)", "font-weight": "400" });
+    expectDecls(base, ".seg > .btn:first-child", { "border-inline-start": "0" });
+    expectDecls(base, '.seg > .btn[aria-pressed="true"]', { "font-weight": "600" });
+    expectDecls(base, ".menu", {
+      "min-width": "13.75rem", "background-color": "var(--raised)", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-2)",
+      "box-shadow": "var(--shadow-pop)", "z-index": "var(--z-menu)",
+    });
+    expectDecls(base, '.menu [data-tone="danger"]', { "color": "var(--danger)" });
+    expectDecls(base, ".card", { "border": "1px solid var(--line)", "border-radius": "var(--r-3)", "background-color": "var(--raised)", "padding": "var(--s-5) var(--s-6)" });
+    expectDecls(base, ".quote", { "border-inline-start": "3px solid var(--line-strong)", "padding": "var(--s-3) var(--s-5)" });
+    for (const tone of ["attention", "danger", "ok"]) expectDecls(base, '.quote[data-tone="' + tone + '"]', { "border-inline-start-color": "var(--" + tone + ")" });
+    expectDecls(base, ".quote--raised", { "background-color": "var(--raised)", "border-radius": "var(--r-1)" });
+    expectDecls(base, ".edit-row", { "display": "flex", "align-items": "center", "gap": "var(--s-3)" });
+    expectDecls(base, ".pair", {
+      "grid-column": "1 / -1", "grid-row": "1 / -1", "overflow-y": "auto", "overscroll-behavior": "contain", "padding-bottom": "env(safe-area-inset-bottom)",
+    });
+    expectDecls(base, ".pair-code", { "font-size": "var(--fs-5)", "font-weight": "600", "color": "var(--text-strong)", "font-variant-numeric": "tabular-nums" });
+
+    const all = rules(base);
+    const at = (selector: string): number => all.findIndex((rule) => rule.selector === selector && rule.media === null);
+    // A field's focus is the focus ring alone: no rule of the field's turns on focus, and none sets or takes away an outline.
+    const fields = all.filter((rule) => namesTheField(rule.selector));
+    expect(fields.map((rule) => rule.selector)).toEqual(expect.arrayContaining([".field", ".field:disabled"]));
+    for (const rule of fields) {
+      expect(rule.selector).not.toMatch(/:focus/);
+      for (const property of Object.keys(rule.decls)) expect(property.startsWith("outline"), rule.selector + " { " + property + " }").toBe(false);
+    }
+    // A disabled field is its own look at half strength, as a disabled button is.
+    expect(all.filter((rule) => namesTheField(rule.selector) && rule.selector.includes(":disabled")).map((rule) => [rule.selector, rule.decls])).toEqual([[".field:disabled", { "opacity": "0.5" }]]);
+    // The first button of a joined group has no divider before it: its rule stands after the one that draws the dividers, whose weight it outdoes besides.
+    expect(at(".seg > .btn:first-child")).toBeGreaterThan(at(".seg > .btn"));
+    // The pressed one is told by its weight besides its fill and its ring; the rule stands after the one that makes the others lighter.
+    expect(at('.seg > .btn[aria-pressed="true"]')).toBeGreaterThan(at(".seg > .btn"));
+    // A tone's bar stands after the quote's own, which has the same weight less the attribute.
+    for (const tone of ["attention", "danger", "ok"]) expect(at('.quote[data-tone="' + tone + '"]'), tone).toBeGreaterThan(at(".quote"));
+    // The foundation's rules are gone with its markup: of a heading, a button
+    // and an input the sheet holds the reset alone, and none of the
+    // foundation's classes is left.
+    expect(all.filter((rule) => ["h2", "button", "input"].includes(rule.selector)).map((rule) => [rule.selector, rule.decls])).toEqual([
+      ["h2", { "margin": "0" }], ["button", { "font": "inherit" }], ["input", { "font": "inherit" }]]);
+    expect(all.map((rule) => rule.selector).filter((selector) => /^(?:button|input)[.:[]|\.(?:this-device|choices|pair-form|code|value)(?![\w-])|^\.row(?: \.label)?$/.test(selector))).toEqual([]);
+  });
+
+  // A field is 1rem at every width (2.3): the class says so itself, no rule
+  // of it says less in any media block, and no rule of an element that takes
+  // text sets it in smaller type. Under 1rem iOS zooms the page on focus.
+  it("aFieldIsSixteenPixelsAtEveryWidth", () => {
+    expect(decl(base, ".field", "font-size")).toBe("var(--fs-4)");
+    expect(smallFields(base)).toEqual([]);
+    // The reset gives a control the type of what holds it, by `font` alone; the size is the class's.
+    for (const control of ["input", "textarea", "select"]) expect(rules(base).filter((rule) => rule.selector === control).map((rule) => rule.decls), control).toEqual([{ "font": "inherit" }]);
+  });
+
   // A disabled or busy button is still what a tap lands on (4.1: "disabled: 50%
   // opacity", and nothing more). It takes the tap and does nothing with it, as
   // a disabled button does by itself; were it no target, the tap would fall to
@@ -351,12 +468,13 @@ describe("base.css", () => {
   // The root's grid has a place for the navigation and for each pane, and
   // for nothing else: a child with no place would be put in a row of its own
   // under the navigation, at the foot of the fixed root, where no inset
-  // reaches. The one other child with a place is a pairing screen's scroller,
-  // which takes the whole grid. So a failed pairing's line on a paired page is
-  // a pinned part of a pane, which keeps its height over the pane's scroller.
+  // reaches. The one other child with a place is the pairing screen, which
+  // takes the whole grid and is its own scroller. So a failed pairing's line
+  // on a paired page is a pinned part of a pane, which keeps its height over
+  // the pane's scroller.
   it("noChildOfTheRootIsLeftToARowOfItsOwn", () => {
-    expect(rules(base).map((rule) => rule.selector).filter((selector) => selector.startsWith(".app > "))).toEqual([".app > .scroll"]);
-    expectDecls(base, ".app > .scroll", { "grid-area": "1 / 1 / -1 / -1" });
+    expect(rules(base).map((rule) => rule.selector).filter((selector) => selector.startsWith(".app > "))).toEqual([]);
+    expectDecls(base, ".pair", { "grid-column": "1 / -1", "grid-row": "1 / -1" });
     expectDecls(base, ".col > .failed", {
       "flex": "none", "margin": "0", "padding-block": "var(--s-2)",
       "padding-inline": "max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right))",
@@ -365,8 +483,12 @@ describe("base.css", () => {
 
   it("theBottomInsetIsAddedOnce", () => {
     const users = rules(base).filter((r) => Object.values(r.decls).some((v) => v.includes("env(safe-area-inset-bottom)"))).map((r) => r.selector + (r.media ? " " + r.media : ""));
-    for (const user of users) expect([".nav", ".app (min-width: 700px)", ".sheet"], user).toContain(user);
-    expect(users).toEqual(expect.arrayContaining([".nav", ".app (min-width: 700px)"]));
+    // The pairing screen has no navigation under it, so it adds the inset itself.
+    for (const user of users) expect([".nav", ".app (min-width: 700px)", ".sheet", ".pair"], user).toContain(user);
+    expect(users).toEqual(expect.arrayContaining([".nav", ".app (min-width: 700px)", ".pair"]));
+    // It is the root's own scroller, and stands in none that would add the inset again.
+    expect(decl(base, ".pair", "padding-bottom")).toBe("env(safe-area-inset-bottom)");
+    expect(readText("src/ui/App.tsx")).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
   });
 
   it("neitherTheDocumentNorTheBodyScrollsAndEachPaneHasOneScroller", () => {

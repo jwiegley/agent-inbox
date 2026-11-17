@@ -17,6 +17,7 @@ import { ICON_NAMES } from "../../src/ui/icons";
 import { Badge } from "../../src/ui/look/Badge";
 import { Button } from "../../src/ui/look/Button";
 import { RootHeading } from "../../src/ui/look/RootHeading";
+import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
 
 // The mark of the gallery's page, on its main element. The production bundle is searched for it.
 export const GALLERY_MARK = "inbox-look-gallery";
@@ -26,7 +27,8 @@ export const GALLERY_MARK = "inbox-look-gallery";
 export interface GalleryState { id: string; component: string; page?: true; render: () => ComponentChildren }
 
 // Every component that must have a state; each component's task adds its names.
-export const COMPONENTS: readonly string[] = ["icon", "nav", "badge", "root-heading", "frame", "freshness", "cover", "button", "tag", "chip"];
+export const COMPONENTS: readonly string[] = ["icon", "nav", "badge", "root-heading", "frame", "freshness", "cover", "button", "tag", "chip",
+  "field", "seg", "menu", "card", "quote"];
 
 // The fixture text of a pane that scrolls: sixty lines.
 const FIXTURE_LINE = "Rename the columns only.";
@@ -168,6 +170,58 @@ function chips(labels: readonly string[], disabled: boolean): VNode {
   );
 }
 
+// A field under its label, which is tied to it by the field's id: an input of
+// one line, or a textarea of `rows`. `status` is the line under an invalid
+// field, which the field names; it gives a limit and the measured value.
+function field(id: string, label: string, options: { value?: string; disabled?: true; rows?: number; status?: string } = {}): VNode {
+  const statusId = id + "-status";
+  const invalid = options.status === undefined ? undefined : "true";
+  const describedBy = options.status === undefined ? undefined : statusId;
+  return (
+    <div>
+      <label class="field-label" for={id}>{label}</label>
+      {options.rows === undefined
+        ? <input class="field" id={id} type="text" value={options.value} disabled={options.disabled} aria-invalid={invalid} aria-describedby={describedBy} />
+        : <textarea class="field" id={id} rows={options.rows} value={options.value} disabled={options.disabled} />}
+      {options.status !== undefined && <p class="field-status" role="status" data-tone="danger" id={statusId}>{options.status}</p>}
+    </div>
+  );
+}
+
+// A reply of John's own, and what is said of one that is over its cap: the limit, and the length measured.
+const FIXTURE_REPLY = "Go ahead, and show me the diff before you commit.";
+const OVER_THE_CAP = "4,112 characters: the limit is 4,000.";
+
+// A row of the quick replies' editor: the reply in its field, then the buttons that move it and remove it.
+function editRow(): VNode {
+  return (
+    <div class="edit-row">
+      <input class="field" type="text" value={FIXTURE_REPLY} aria-label={L.quickReplies} />
+      <Button variants={["icon", "quiet"]} icon="up" name={L.moveUp} />
+      <Button variants={["icon", "quiet"]} icon="down" name={L.moveDown} />
+      <Button variants={["icon", "quiet"]} icon="close" name={L.remove} />
+    </div>
+  );
+}
+
+// A choice in the gallery changes nothing: a state is drawn as it is named.
+function keep(): void {
+  // Nothing to do.
+}
+
+// A choice of two that is always in view, the first pressed.
+const TWO_WAYS: readonly string[] = ["Waiting", "Answered"];
+
+// The rows of an open menu; the last destroys something.
+const MENU_ROWS: readonly string[] = ["Reply", "Open the chat", "Copy the command", "Mark as read", "Dismiss"];
+
+// A quote's text, and the label over it where it has one.
+const FIXTURE_QUOTE = "Should the columns of the quarterly summary be renamed before the export runs?";
+const QUOTE_LABEL = "Question";
+
+// The three tones of a quote's bar, each with its words.
+const QUOTE_TONES = [["attention", "Waiting for your answer."], ["danger", "This command deletes the build directory."], ["ok", "Answered: rename the columns only."]] as const;
+
 export const STATES: readonly GalleryState[] = [
   { id: "icon-all", component: "icon", render: allIcons },
 
@@ -229,4 +283,61 @@ export const STATES: readonly GalleryState[] = [
 
   { id: "chip-row", component: "chip", render: () => chips(CHIPS, false) },
   { id: "chip-disabled", component: "chip", render: () => chips(CHIPS.slice(0, 3), true) },
+
+  { id: "field-rest", component: "field", render: () => field("gallery-field-rest", "Reply") },
+  { id: "field-invalid", component: "field", render: () => field("gallery-field-invalid", "Reply", { value: FIXTURE_REPLY, status: OVER_THE_CAP }) },
+  { id: "field-disabled", component: "field", render: () => field("gallery-field-disabled", "Reply", { value: FIXTURE_REPLY, disabled: true }) },
+  { id: "field-textarea", component: "field", render: () => field("gallery-field-textarea", "Message", { value: FIXTURE_REPLY, rows: 3 }) },
+  { id: "field-in-edit-row", component: "field", render: editRow },
+
+  { id: "seg-three", component: "seg", render: () => <ThemeSetting theme="dark" onChoose={keep} /> },
+  {
+    id: "seg-two", component: "seg", render: () => (
+      <div class="seg" role="group" aria-label="Show">
+        {TWO_WAYS.map((way, index) => (
+          <Button key={way} pressed={index === 0}>{way}</Button>
+        ))}
+      </div>
+    ),
+  },
+
+  {
+    id: "menu-open", component: "menu", render: () => (
+      <div class="menu">
+        {MENU_ROWS.map((row, index) => (
+          <Button key={row} variants={["row"]} data={index === MENU_ROWS.length - 1 ? { tone: "danger" } : undefined}>{row}</Button>
+        ))}
+      </div>
+    ),
+  },
+
+  {
+    id: "card-plain", component: "card", render: () => (
+      <section class="card">
+        <h2 class="label">Sessions</h2>
+        <p>{FIXTURE_LINE}</p>
+        <p>{FIXTURE_QUOTE}</p>
+      </section>
+    ),
+  },
+
+  { id: "quote-plain", component: "quote", render: () => <p class="quote">{FIXTURE_QUOTE}</p> },
+  {
+    id: "quote-labelled", component: "quote", render: () => (
+      <div class="quote">
+        <p class="label">{QUOTE_LABEL}</p>
+        <p>{FIXTURE_QUOTE}</p>
+      </div>
+    ),
+  },
+  {
+    id: "quote-tones", component: "quote", render: () => (
+      <div class="gallery-set">
+        {QUOTE_TONES.map(([tone, words]) => (
+          <p key={tone} class="quote" data-tone={tone}>{words}</p>
+        ))}
+      </div>
+    ),
+  },
+  { id: "quote-raised", component: "quote", render: () => <p class="quote quote--raised">{FIXTURE_QUOTE}</p> },
 ];

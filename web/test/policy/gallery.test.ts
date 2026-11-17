@@ -110,6 +110,95 @@ describe("the gallery's states", () => {
     }
   });
 
+  // The states of the fields (4.5), the segmented controls and the menu
+  // (4.7), the card (4.3) and the quotes (4.4), each by its id, in the order
+  // they are drawn.
+  it("theFieldsSegmentsMenusCardsAndQuotesHaveTheirStates", () => {
+    for (const component of ["field", "seg", "menu", "card", "quote"]) expect(COMPONENTS, component).toContain(component);
+    const ids = (component: string): string[] => STATES.filter((s) => s.component === component).map((s) => s.id);
+    expect(ids("field")).toEqual(["field-rest", "field-invalid", "field-disabled", "field-textarea", "field-in-edit-row"]);
+    expect(ids("seg")).toEqual(["seg-three", "seg-two"]);
+    expect(ids("menu")).toEqual(["menu-open"]);
+    expect(ids("card")).toEqual(["card-plain"]);
+    expect(ids("quote")).toEqual(["quote-plain", "quote-labelled", "quote-tones", "quote-raised"]);
+  });
+
+  // What a state's name says of it is what it draws.
+  it("theStatesOfFieldsSegmentsMenusCardsAndQuotesHoldWhatTheirNamesSay", () => {
+    const fields = (id: string): El[] => all(drawn(id), (el) => hasClass(el, "field"));
+    const buttons = (id: string): El[] => all(drawn(id), (el) => el.tag === "button");
+    // Every field is one element that takes text, and its label is tied to it by `for`.
+    for (const id of ["field-rest", "field-invalid", "field-disabled", "field-textarea"]) {
+      const tree = drawn(id);
+      const [field, ...others] = all(tree, (el) => hasClass(el, "field"));
+      expect([others.length, typeof field?.props.id], id).toEqual([0, "string"]);
+      const labels = all(tree, (el) => hasClass(el, "field-label"));
+      expect(labels.map((label) => [label.tag, label.props.for, textOf(label).length > 0]), id).toEqual([["label", field?.props.id, true]]);
+      // The label stands over its field.
+      const [holder] = all(tree, (el) => el.children.includes(field!));
+      expect(holder?.children.indexOf(field!), id).toBe(holder!.children.indexOf(labels[0]!) + 1);
+    }
+    expect(fields("field-rest").map((field) => [field.tag, field.props.class, field.props.type, field.props.disabled])).toEqual([["input", "field", "text", undefined]]);
+    expect(fields("field-disabled").map((field) => [field.tag, field.props.disabled])).toEqual([["input", true]]);
+    expect(fields("field-textarea").map((field) => [field.tag, field.props.class, field.props.rows])).toEqual([["textarea", "field", 3]]);
+
+    // The invalid field says so, and names its status line: under it, in the
+    // danger tone, with the limit and the measured value.
+    const invalid = drawn("field-invalid");
+    const [over] = all(invalid, (el) => hasClass(el, "field"));
+    const [status] = all(invalid, (el) => hasClass(el, "field-status"));
+    expect([over?.props["aria-invalid"], over?.props["aria-describedby"]]).toEqual(["true", status?.props.id]);
+    expect([status?.tag, status?.props.role, status?.props["data-tone"], typeof status?.props.id]).toEqual(["p", "status", "danger", "string"]);
+    expect(textOf(status ?? []).match(/\d[\d,]*/g)).toEqual(["4,112", "4,000"]);
+    const [statusHolder] = all(invalid, (el) => el.children.includes(over!));
+    expect(statusHolder?.children.indexOf(status!)).toBe(statusHolder!.children.indexOf(over!) + 1);
+    // No other state of a field has a status line or says it is invalid.
+    for (const id of ["field-rest", "field-disabled", "field-textarea", "field-in-edit-row"]) {
+      expect(all(drawn(id), (el) => hasClass(el, "field-status")), id).toEqual([]);
+      expect(fields(id).map((field) => field.props["aria-invalid"]), id).toEqual([undefined]);
+    }
+
+    // A row of the quick replies' editor: a field, which has a name of its own, and its three icon buttons, each with a name.
+    const [row] = drawn("field-in-edit-row") as [El];
+    expect([row.props.class, (row.children as El[]).map((child) => [child.tag, child.props.class])]).toEqual(["edit-row", [
+      ["input", "field"], ["button", "btn btn--icon btn--quiet"], ["button", "btn btn--icon btn--quiet"], ["button", "btn btn--icon btn--quiet"]]]);
+    expect((row.children as El[]).map((child) => child.props["aria-label"])).toEqual(["Quick replies", "Move up", "Move down", "Remove"]);
+
+    // The theme's own control, Dark pressed; and a choice of two. Each is a
+    // group with a name, of buttons of the look that say which way they stand, and of nothing else.
+    for (const [id, pressed] of [["seg-three", ["false", "false", "true"]], ["seg-two", ["true", "false"]]] as const) {
+      const groups = all(drawn(id), (el) => hasClass(el, "seg"));
+      expect(groups.map((group) => [group.props.role, typeof (group.props["aria-labelledby"] ?? group.props["aria-label"])]), id).toEqual([["group", "string"]]);
+      expect(groups[0]?.children.map((child) => typeof child === "string" ? child : child.tag), id).toEqual(pressed.map(() => "button"));
+      expect(buttons(id).map((button) => [button.props.class, button.props.type, button.props["aria-pressed"]]), id).toEqual(pressed.map((way) => ["btn", "button", way]));
+      for (const button of buttons(id)) expect(textOf(button).length, id).toBeGreaterThan(0);
+    }
+    expect(buttons("seg-three").map((button) => [button.props["data-testid"], textOf(button)])).toEqual([["theme-system", "System"], ["theme-light", "Light"], ["theme-dark", "Dark"]]);
+    expect(all(drawn("seg-three"), (el) => el.props["data-testid"] === "theme-setting")).toHaveLength(1);
+
+    // An open menu: five rows, each a row button of the look, the last in the danger tone.
+    const [menu] = drawn("menu-open") as [El];
+    expect([menu.props.class, (menu.children as El[]).map((child) => child.tag)]).toEqual(["menu", ["button", "button", "button", "button", "button"]]);
+    expect(buttons("menu-open").map((item) => [item.props.class, item.props.type, item.props["data-tone"], textOf(item).length > 0])).toEqual([
+      ...Array.from({ length: 4 }, () => ["btn btn--row", "button", undefined, true]), ["btn btn--row", "button", "danger", true]]);
+
+    // A card that stands alone, and holds no card.
+    expect(all(drawn("card-plain"), (el) => hasClass(el, "card")).map((card) => textOf(card).length > 0)).toEqual([true]);
+    expect((drawn("card-plain")[0] as El).props.class).toBe("card");
+
+    // The quotes: one plain; one whose label is an element of the label style
+    // inside it, before its text; the three tones; and one raised.
+    const quotes = (id: string): El[] => all(drawn(id), (el) => hasClass(el, "quote"));
+    expect(quotes("quote-plain").map((quote) => [quote.props.class, Object.keys(quote.props), textOf(quote).length > 0])).toEqual([["quote", ["class"], true]]);
+    const [labelled] = quotes("quote-labelled");
+    expect([quotes("quote-labelled").length, (labelled?.children as El[]).map((child) => child.props.class)]).toEqual([1, ["label", undefined]]);
+    for (const part of labelled?.children ?? []) expect(textOf(part).length).toBeGreaterThan(0);
+    expect(quotes("quote-tones").map((quote) => [quote.props.class, quote.props["data-tone"], textOf(quote).length > 0])).toEqual([
+      ["quote", "attention", true], ["quote", "danger", true], ["quote", "ok", true]]);
+    expect(quotes("quote-raised").map((quote) => [quote.props.class, quote.props["data-tone"]])).toEqual([["quote quote--raised", undefined]]);
+    for (const id of ["quote-plain", "quote-tones", "quote-raised"]) expect(all(drawn(id), (el) => hasClass(el, "label")), id).toEqual([]);
+  });
+
   // The gallery's own sheet lays its page out and nothing more: the scans of
   // the app's sheets find nothing in it, and it sets no colour, no size of
   // type and no radius at all, by a token or otherwise.

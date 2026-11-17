@@ -26,7 +26,7 @@ import { watchViewport } from "./viewport";
 
 export interface AppProps {
   app: InboxApp;
-  // The theme on the page, started before the mount. Nothing here reads it yet: the settings' own screen will.
+  // The theme on the page, started before the mount. The frame's Settings pane shows its choice and changes it.
   theme: ThemeController;
   // The page's clock, in milliseconds since 1970.
   now: () => number;
@@ -39,7 +39,7 @@ function routeOf(pathname: string): Route {
   return parseRoute(pathname) ?? { name: "stream" };
 }
 
-export function App({ app, now, timeZone }: AppProps) {
+export function App({ app, theme, now, timeZone }: AppProps) {
   const route = useSignal<Route>(routeOf(location.pathname));
   const layout = useSignal<Layout>(layoutFor(window.innerWidth));
   useEffect(() => {
@@ -121,7 +121,8 @@ export function App({ app, now, timeZone }: AppProps) {
   // is 0 until the device alarms are built and hand their own.
   const framed = !pairing && phase === "paired";
   // The freshness line stands once the page has started: under the list's
-  // bar on a paired page, where the frame places it, and over a pairing screen.
+  // bar on a paired page, where the frame places it, and at the top of a
+  // pairing screen, which places it there.
   const freshness = phase !== "starting" && <FreshnessLine app={app} now={now} timeZone={timeZone} />;
   // A pairing that failed on a paired page leaves the page as it was, with
   // the failure's line pinned in the list, where the frame places it: the
@@ -130,14 +131,9 @@ export function App({ app, now, timeZone }: AppProps) {
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} layout={layout.value} route={route.value} freshness={freshness} failed={failed} />}
-      {/* A pairing screen has no pane: it stands in a scroller of its own, which is the whole of the root. */}
-      {pairing && (
-        <div class="scroll scroll--last">
-          {freshness}
-          <PairScreen app={app} />
-        </div>
-      )}
+      {framed && <Frame app={app} theme={theme} layout={layout.value} route={route.value} freshness={freshness} failed={failed} />}
+      {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
+      {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}
       <div class="cover" data-testid="cover" aria-hidden="true">
         <Icon name="mark" size="nav" />

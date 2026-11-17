@@ -1,21 +1,28 @@
 // The frame's own parts (the look-and-feel addendum, 3.2, 4.10, 4.15 and 11):
 // the root heading, each pane as a bar over its one scroller, the freshness
 // line with its dot, and the cover; and the button (4.1), which every later
-// screen's controls are. Each is a function of its props that
-// calls no hook, read through `expand`; the app's root keeps the page's
-// listeners, so what it draws is read from its text. How they are laid out
-// is the sheet's, and test/policy/sheets.test.ts's.
+// screen's controls are; the theme's setting (2.2, 4.7); and the pairing
+// screens and this device, drawn with the classes of the look (4.3 to 4.5).
+// Each is a function of its props that calls no hook, read through `expand`;
+// the app's root and the pairing screens keep listeners and refs, so what
+// they draw is read from their text. How they are laid out is the sheet's,
+// and test/policy/sheets.test.ts's.
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
 import type { InboxApp } from "../../src/core/app/inboxApp";
 import type { Layout } from "../../src/core/app/layout";
 import type { Route } from "../../src/core/app/routes";
+import type { ThemeController } from "../../src/core/app/theme";
 import { Cell } from "../../src/core/observe";
+import type { Theme } from "../../src/core/store/settings";
 import { Frame } from "../../src/ui/Frame";
 import { Freshness } from "../../src/ui/FreshnessLine";
 import { Button } from "../../src/ui/look/Button";
 import { RootHeading } from "../../src/ui/look/RootHeading";
 import { PairFailed } from "../../src/ui/pair/PairScreen";
+import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
+import { ThisDevice } from "../../src/ui/settings/ThisDevice";
+import { settle } from "../support/clock";
 import { readText } from "../support/node";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El } from "../support/vnode";
@@ -29,14 +36,27 @@ const app = {
   persistent: new Cell<boolean | null>(null),
 } as unknown as InboxApp;
 
+// The theme's controller as the frame uses it: the cell of the choice, and
+// `choose`, which here keeps what was chosen in `chosen` and ends as `kept` does.
+function themeOf(theme: Theme, chosen: Theme[] = [], kept: () => Promise<void> = () => Promise.resolve()): ThemeController {
+  const choose = (choice: Theme): Promise<void> => {
+    chosen.push(choice);
+    return kept();
+  };
+  return { theme: new Cell<Theme>(theme), choose } as unknown as ThemeController;
+}
+
+// The theme of a frame whose test does not turn on it.
+const theme = themeOf("system");
+
 function frame(layout: Layout, route: Route): El[] {
-  return expand(Frame({ app, layout, route, freshness: line })) as El[];
+  return expand(Frame({ app, theme, layout, route, freshness: line })) as El[];
 }
 
 // The line of a pairing that failed on a paired page, as the app hands it to the frame.
 const FAILED = "Pairing failed: codes differ";
 function failedFrame(layout: Layout, route: Route): El[] {
-  return expand(Frame({ app, layout, route, freshness: line, failed: h(PairFailed, { line: FAILED }) })) as El[];
+  return expand(Frame({ app, theme, layout, route, freshness: line, failed: h(PairFailed, { line: FAILED }) })) as El[];
 }
 
 // A pane's children as their classes, with the freshness line by its test id.
@@ -153,7 +173,7 @@ describe("the frame (3.2)", () => {
   // line is a pinned part of the list pane, and of the one pane under 700:
   // inside a column, over its scroller, and so over the navigation at the foot.
   it("aFailedPairingsLineIsPinnedInTheListPaneOverItsScroller", () => {
-    const WITH = ["bar", "freshness", "failed", "scroll scroll--last"], WITHOUT = ["bar", "scroll scroll--last"];
+    const WITH = ["bar", "freshness", "quote failed", "scroll scroll--last"], WITHOUT = ["bar", "scroll scroll--last"];
     expect(failedFrame("three", { name: "fleet" }).map(parts)).toEqual([WITHOUT, WITH, WITHOUT]);
     expect(failedFrame("two", { name: "fleet" }).map(parts)).toEqual([WITH, WITHOUT]);
     // In one column the one pane has it, whichever pane the route's is.
@@ -165,9 +185,9 @@ describe("the frame (3.2)", () => {
         const drawn = failedFrame(layout, route);
         // Every child of the root that the frame draws is a pane: the line is none of them.
         expect(drawn.map((pane) => String(pane.props.class).split(" ")[0]), layout).toEqual(drawn.map(() => "col"));
-        // The line is drawn once, as the pairing screens draw it, and a reader hears it.
+        // The line is drawn once, as the pairing screens draw it: a quote in the danger tone, which a reader hears.
         const alert = byTestId(drawn, "pair-failed");
-        expect([alert.tag, alert.props.class, alert.props.role, textOf(alert)], layout).toEqual(["p", "failed", "alert", FAILED]);
+        expect([alert.tag, alert.props.class, alert.props["data-tone"], alert.props.role, textOf(alert)], layout).toEqual(["p", "quote failed", "danger", "alert", FAILED]);
         // Its pane is the list, or the one pane there is; and it is the pane's own child, not a thing that scrolls away.
         const pane = layout === "one" ? drawn[0]! : byTestId(drawn, "list");
         expect(pane.children.indexOf(alert), layout + " " + route.name).toBe(2);
@@ -177,7 +197,7 @@ describe("the frame (3.2)", () => {
 
     // With no failure the app hands the frame nothing, and no pane gains a part.
     for (const nothing of [false, null, undefined]) {
-      const drawn = expand(Frame({ app, layout: "three", route: { name: "fleet" }, freshness: line, failed: nothing })) as El[];
+      const drawn = expand(Frame({ app, theme, layout: "three", route: { name: "fleet" }, freshness: line, failed: nothing })) as El[];
       expect(drawn.map(parts), String(nothing)).toEqual([WITHOUT, ["bar", "freshness", "scroll scroll--last"], WITHOUT]);
     }
   });
@@ -209,6 +229,146 @@ describe("the frame (3.2)", () => {
       // Off Settings every scroller is empty: the screens are the later plans'.
       for (const empty of all(frame(layout, { name: "fleet" }), (el) => el.props.class === "scroll scroll--last")) expect(empty.children, layout).toEqual([]);
     }
+  });
+
+  // On Settings the detail holds the theme's setting and, under it, this
+  // device (2.2). The setting shows the controller's choice; a choice goes to
+  // the controller, and one the store could not keep is dropped: the page
+  // stays as chosen, and the next load reads the store.
+  it("settingsHoldsTheThemesSettingOverThisDevice", async () => {
+    for (const layout of ["one", "two", "three"] as const) {
+      const chosen: Theme[] = [];
+      const drawn = expand(Frame({ app, theme: themeOf("dark", chosen), layout, route: { name: "settings" }, freshness: line })) as El[];
+      const [scroller] = all([byTestId(drawn, "detail")], (el) => el.props.class === "scroll scroll--last");
+      expect((scroller!.children as El[]).map((child) => child.props["data-testid"]), layout).toEqual(["theme-setting", "this-device"]);
+      const pressed = (id: string): unknown => byTestId(drawn, id).props["aria-pressed"];
+      expect([pressed("theme-system"), pressed("theme-light"), pressed("theme-dark")], layout).toEqual(["false", "false", "true"]);
+      (byTestId(drawn, "theme-system").props.onClick as (event: unknown) => void)({});
+      expect(chosen, layout).toEqual(["system"]);
+    }
+    // Off Settings no pane holds the setting.
+    expect(all(frame("three", { name: "fleet" }), (el) => el.props["data-testid"] === "theme-setting")).toEqual([]);
+
+    // A choice the store could not keep rejects in the controller, and nothing
+    // of it is left unhandled: Vitest fails a run that leaves a rejection so.
+    const chosen: Theme[] = [];
+    const failing = themeOf("system", chosen, () => Promise.reject(new Error("the settings could not be written")));
+    const drawn = expand(Frame({ app, theme: failing, layout: "two", route: { name: "settings" }, freshness: line })) as El[];
+    expect((byTestId(drawn, "theme-light").props.onClick as (event: unknown) => void)({})).toBeUndefined();
+    await settle();
+    expect(chosen).toEqual(["light"]);
+    expect(readText("src/ui/Frame.tsx")).toMatch(/theme\.choose\(choice\)\.catch\(/);
+  });
+});
+
+describe("the theme's setting (2.2, 4.7)", () => {
+  it("theThemeIsAGroupOfThreePressedButtons", () => {
+    const picked: string[] = [];
+    const tree = expand(ThemeSetting({ theme: "dark", onChoose: (t) => picked.push(t) }));
+    const group = all(tree, (e) => e.props.role === "group")[0]!;
+    expect([group.props.class, group.props["aria-labelledby"], textOf(all(tree, (e) => e.props.id === "theme-label"))]).toEqual(["seg", "theme-label", "Theme"]);
+    const buttons = all([group], (e) => e.tag === "button");
+    expect(buttons.map((b) => [b.props["data-testid"], textOf(b), b.props["aria-pressed"]])).toEqual([["theme-system", "System", "false"], ["theme-light", "Light", "false"], ["theme-dark", "Dark", "true"]]);
+    (buttons[1]!.props.onClick as (e: unknown) => void)({});
+    expect(picked).toEqual(["light"]);
+  });
+
+  // The setting is a section of its name, in the label style, over the group;
+  // each choice is a button of the look and nothing else; and it calls no hook.
+  it("theSettingIsItsNameOverTheGroupAndKeepsNothing", () => {
+    const [section] = expand(ThemeSetting({ theme: "system", onChoose: () => undefined })) as [El];
+    expect([section.tag, section.props.class, section.props["data-testid"]]).toEqual(["section", "setting", "theme-setting"]);
+    expect((section.children as El[]).map((child) => [child.tag, child.props.class, child.props.id])).toEqual([["h2", "label", "theme-label"], ["div", "seg", undefined]]);
+    const buttons = all([section], (el) => el.tag === "button");
+    expect(buttons.map((button) => [button.props.class, button.props.type, button.props["aria-pressed"]])).toEqual([
+      ["btn", "button", "true"], ["btn", "button", "false"], ["btn", "button", "false"]]);
+    // The group holds the three buttons and nothing between them, so that the sheet joins them.
+    expect((section.children[1] as El).children).toEqual(buttons);
+    // Each choice gives its own word to the caller.
+    const picked: string[] = [];
+    for (const button of all(expand(ThemeSetting({ theme: "light", onChoose: (choice) => picked.push(choice) })), (el) => el.tag === "button"))
+      (button.props.onClick as (event: unknown) => void)({});
+    expect(picked).toEqual(["system", "light", "dark"]);
+    expect(readText("src/ui/settings/ThemeSetting.tsx")).not.toMatch(/useState|useEffect|useRef|useSignal|style=/);
+  });
+});
+
+describe("this device (4.3, 4.5)", () => {
+  // A card that stands alone: its heading in the label style, and each row a
+  // label over its value in the mono face. The storage's line is whole in
+  // itself, and is there once the browser has said which holds.
+  it("thisDeviceIsACardOfLabelsOverValues", () => {
+    const of = (persistent: boolean | null): El[] => expand(ThisDevice({
+      app: { device: new Cell({ deviceId: "d-1", fingerprint: "ab".repeat(32), bundle: "b-1" }), persistent: new Cell<boolean | null>(persistent) } as unknown as InboxApp,
+    })) as El[];
+    const [card] = of(null) as [El];
+    expect([card.tag, card.props.class, card.props["data-testid"]]).toEqual(["section", "card", "this-device"]);
+    const [heading, ...rows] = card.children as El[];
+    expect([heading!.tag, heading!.props.class, textOf(heading!)]).toEqual(["h2", "label", "This device"]);
+    expect(rows.map((row) => (row.children as El[]).map((part) => [part.props.class, part.props["data-testid"], textOf(part)]))).toEqual([
+      [["field-label", undefined, "Id"], ["mono", "device-id", "d-1"]],
+      [["field-label", undefined, "sig"], ["mono", "device-fingerprint", "ab".repeat(32)]],
+      [["field-label", undefined, "Build"], ["mono", "device-bundle", "b-1"]],
+    ]);
+    // The text is what it was before the card: the heading, then each label and its value.
+    expect(textOf(card)).toBe("This deviceIdd-1sig" + "ab".repeat(32) + "Buildb-1");
+    for (const [persistent, words] of [[true, "Storage: persistent"], [false, "Storage: the browser may clear it, and this browser would then be paired again"]] as const) {
+      const storage = byTestId(of(persistent), "device-storage");
+      expect([textOf(storage), storage.children.length], words).toEqual([words, 1]);
+      // Between the key's fingerprint and the build, as before.
+      expect((of(persistent)[0]!.children as El[]).map((part) => part.props["data-testid"] ?? (part.children[1] as El | undefined)?.props["data-testid"] ?? part.tag))
+        .toEqual(["h2", "device-id", "device-fingerprint", "device-storage", "device-bundle"]);
+    }
+    // No card in a card, and none of the foundation's classes.
+    expect(all(of(true), (el) => /(?:^| )(?:card|rows?|value|this-device)(?: |$)/.test(String(el.props.class))).map((el) => el.props.class)).toEqual(["card"]);
+    // Without a pairing there is no device to show.
+    expect(expand(ThisDevice({ app: { device: new Cell(null), persistent: new Cell<boolean | null>(null) } as unknown as InboxApp }))).toEqual([]);
+  });
+});
+
+describe("the pairing screens (4.3 to 4.5)", () => {
+  const screen = readText("src/ui/pair/PairScreen.tsx");
+  const unpaired = readText("src/ui/pair/Unpaired.tsx");
+
+  // A failure's line is a quote in the danger tone, which a reader hears at once.
+  it("aFailedPairingsLineIsAQuoteInTheDangerTone", () => {
+    const [failed] = expand(PairFailed({ line: FAILED })) as [El];
+    expect([failed.tag, failed.props, textOf(failed)]).toEqual(["p", { "class": "quote failed", "data-tone": "danger", "role": "alert", "data-testid": "pair-failed" }, FAILED]);
+  });
+
+  // The screen is the root's own scroller: the freshness line at its top, and
+  // under it the one card, which is the page's main part.
+  it("theScreenIsThePairWithTheFreshnessLineOverItsCard", () => {
+    expect(screen).toMatch(/\n    <div class="pair">\n      \{freshness\}\n      <main class="card">\n        <StepView [^\n]*\/>\n      <\/main>\n    <\/div>\n/);
+    expect(screen.match(/class="(?:pair|card)"/g)).toEqual(['class="pair"', 'class="card"']);
+  });
+
+  // The acts are buttons of the look: the recommended one, the one that wipes
+  // the stores (E4), and a plain one that cancels. The one that posts is busy
+  // while the pairing is posted (12.2, rule 7), and takes the focus when it shows.
+  it("theActsAreButtonsOfTheLook", () => {
+    expect(screen).toContain('<PairButton testId="pair-button" variant="primary" line={L.pairThisBrowser} posting={posting} onPress={pair} />');
+    expect(screen).toContain('<PairButton testId="pair-replace" variant="danger" line={L.replace} posting={posting} onPress={pair} />');
+    expect(screen).toMatch(/<Button testid="pair-cancel" onClick=\{\(\) => void app\.pairing\.cancel\(\)\}>\s*\{L\.cancel\}\s*<\/Button>/);
+    expect(screen).toContain("Button({ variants: [variant], testid: testId, busy: posting, onClick: onPress, children: line })");
+    expect(screen).toContain("button.current?.focus();");
+    // No button but the look's, and no class of the foundation's.
+    expect(screen + unpaired).not.toMatch(/<button\b|class="(?:primary|code|choices|failed|pair-form)"/);
+  });
+
+  // The wait: the comparison code in its own class, and hera's line as a quote in the attention tone.
+  it("theCodeAndHerasLineAreDrawnAsTheirClasses", () => {
+    expect(screen).toContain('<p class="pair-code" data-testid="pair-code">{L.confirmOnHera(step.code)}</p>');
+    expect(screen).toContain('{step.line !== null && <p class="quote" data-tone="attention" data-testid="pair-line">{step.line}</p>}');
+    expect(screen).toContain('<p data-testid="pair-question">{L.replacePairing}</p>');
+  });
+
+  // The unpaired line is a paragraph; the paste field is a field of the look,
+  // under its hint, which is its label and is tied to it by `for`.
+  it("thePasteFieldIsAFieldUnderItsHint", () => {
+    expect(unpaired).toContain('<p data-testid="unpaired">{L.notPaired}</p>');
+    expect(unpaired).toMatch(/<label class="field-label" for=\{FIELD_ID\}>\s*\{L\.pasteHint\}\s*<\/label>\s*<input\s+ref=\{field\}\s+class="field"\s+id=\{FIELD_ID\}\s+data-testid="pair-paste"\s+type="text"/);
+    expect(unpaired.match(/<input\b/g)).toHaveLength(1);
   });
 });
 
@@ -266,9 +426,27 @@ describe("the app's root (3.2, 4.15)", () => {
     expect(drawn).toContain("failed={failed}");
   });
 
-  // The freshness line is the frame's on a paired page, and stands over the pairing screens otherwise: once, wherever it is.
-  it("theFreshnessLineIsHandedToTheFrame", () => {
-    expect(shell).toContain("freshness={freshness}");
+  // The freshness line is the frame's on a paired page, and the pairing
+  // screen's otherwise, which places it at its top: once, wherever it is.
+  it("theFreshnessLineIsHandedToTheFrameAndToThePairingScreen", () => {
+    expect(shell).toContain("<Frame app={app} theme={theme} layout={layout.value} route={route.value} freshness={freshness} failed={failed} />");
+    expect(shell).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
+    expect(shell.match(/freshness=\{freshness\}/g)).toHaveLength(2);
     expect(shell.match(/<FreshnessLine /g)).toHaveLength(1);
+  });
+
+  // The pairing screen is the root's own child and its own scroller (.pair):
+  // the root wraps it in no scroller of its own, which would add the bottom
+  // inset a second time from 700 and none under it.
+  it("thePairingScreenIsTheRootsOwnChild", () => {
+    const drawn = shell.slice(shell.indexOf('<div class="app" '));
+    expect(drawn).not.toContain('class="scroll');
+    expect(drawn).toMatch(/\n      \{pairing && <PairScreen app=\{app\} freshness=\{freshness\} \/>\}\n/);
+  });
+
+  // The theme's controller goes to the frame, whose Settings pane holds its setting.
+  it("theThemeIsHandedToTheFrame", () => {
+    expect(shell).toContain("export function App({ app, theme, now, timeZone }: AppProps) {");
+    expect(shell.match(/theme=\{theme\}/g)).toHaveLength(1);
   });
 });

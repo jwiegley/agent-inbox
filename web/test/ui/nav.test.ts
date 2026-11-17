@@ -4,6 +4,7 @@
 // How it is laid out at each width is the sheet's, and test/policy/sheets.test.ts's.
 import { describe, expect, it } from "vitest";
 import type { InboxApp } from "../../src/core/app/inboxApp";
+import type { ThemeController } from "../../src/core/app/theme";
 import { Frame } from "../../src/ui/Frame";
 import { Nav } from "../../src/ui/Nav";
 import { readText } from "../support/node";
@@ -61,19 +62,20 @@ describe("the navigation", () => {
   // The coordinator's ruling 1: the frame draws no entry any more, in any
   // layout, and the app draws the one navigation before everything else.
   it("theFrameDrawsNoEntryAndTheAppDrawsTheNavFirst", () => {
-    // The frame reads nothing of the app but on Settings, whose device block is not drawn here.
+    // The frame reads nothing of the app, and nothing of the theme, but on Settings, which is not drawn here.
     const app = {} as unknown as InboxApp;
+    const theme = {} as unknown as ThemeController;
     // The freshness line is the app's to hand over, and none is handed here.
     for (const layout of ["one", "two", "three"] as const) {
-      const frame = expand(Frame({ app, layout, route: { name: "fleet" }, freshness: null }));
+      const frame = expand(Frame({ app, theme, layout, route: { name: "fleet" }, freshness: null }));
       expect(all(frame, (e) => e.tag === "a" || e.tag === "nav"), layout).toEqual([]);
       expect(all(frame, (e) => String(e.props["data-testid"]).startsWith("nav-")), layout).toEqual([]);
     }
     // A pane is its bar and its scroller (test/ui/look.test.ts): the sidebar's
     // hold nothing, and the list's nothing but the root's heading in its bar.
-    const three = expand(Frame({ app, layout: "three", route: { name: "fleet" }, freshness: null }));
+    const three = expand(Frame({ app, theme, layout: "three", route: { name: "fleet" }, freshness: null }));
     expect((byTestId(three, "sidebar").children as El[]).map((part) => [part.props.class, part.children])).toEqual([["bar", []], ["scroll scroll--last", []]]);
-    const list = byTestId(expand(Frame({ app, layout: "two", route: { name: "fleet" }, freshness: null })), "list");
+    const list = byTestId(expand(Frame({ app, theme, layout: "two", route: { name: "fleet" }, freshness: null })), "list");
     expect((list.children as El[]).map((part) => [part.props.class, textOf(part)])).toEqual([["bar", "Fleet"], ["scroll scroll--last", ""]]);
     expect((list.children[1] as El).children).toEqual([]);
     expect(readText("src/ui/Frame.tsx")).not.toContain("nav-");
