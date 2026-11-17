@@ -412,6 +412,30 @@ describe("the start (7.3, 7.4)", () => {
     expect([lapsed.phase.get(), lapsed.pairing.step.get(), asked(), await keys.pending()]).toEqual(["unpaired", { name: "failed", line: "Pairing lapsed: run agent-inbox pair again." }, [POLL_SYNC], null]);
   });
 
+  // KR4 of the residual round: the tab is opened again after the 600 s and its first request finds no
+  // network. That is no answer of hera's: the key is kept, and hera is asked on while the page is shown.
+  it("aTabReopenedAfterTheLapseWithNoNetworkKeepsItsKeyAndAsksWhileItIsShown", async () => {
+    await keys.stage(await testKey(), GONE);
+    await keys.accepted({ point: GENERATOR_B64URL, flow: GONE }, DEVICE, T0 - 660_000, "734394");
+    f.on("GET", "/v1/sync", { fail: true });
+    const app = makeApp();
+    const steps: string[] = [];
+    app.pairing.step.subscribe((step) => { steps.push(step.name); });
+    await app.start(true);
+    await clock.advance(POLL_MS);
+    expect([app.phase.get(), steps, asked(), (await keys.pending())?.deviceId]).toEqual(["unpaired", [], [POLL_SYNC, POLL_SYNC], DEVICE]);
+    // Hidden, the page asks no more, however long.
+    app.setVisible(false);
+    await clock.advance(30 * POLL_MS);
+    expect([asked().length, clock.pending, (await keys.pending())?.deviceId]).toEqual([2, 0, DEVICE]);
+    // Shown again with hera in reach, it asks at once: hera had taken the device, and the page is paired.
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    app.setVisible(true);
+    await settle();
+    expect([steps, app.phase.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual([["paired"], "paired", DEVICE, { name: "live" }]);
+    expect([asked().slice(2), (await keys.active())?.deviceId, await keys.pending()]).toEqual([[POLL_SYNC, FIRST_SYNC, "/v1/stream?after=1001"], DEVICE, null]);
+  });
+
   // What stands where InboxAppContractTests.aStoreThatCannotOpenIsMovedAsideAndTheAppOpens stood: the page opens all the same.
   it("aStoreOrAKeyThatCannotBeReadOpensUnpaired", async () => {
     await pairedAs(DEVICE, await testKey());

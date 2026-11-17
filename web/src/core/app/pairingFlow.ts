@@ -17,8 +17,9 @@
 //    meanwhile the page asks `GET /v1/sync` every 2 s, signed by the pending
 //    key under the device's id, which hera answers 403 `device_pending`.
 //    600 s after the POST hera drops a device that is still pending, and
-//    only such a one: so at the lapse the page asks once more before it
-//    drops the key, and a device hera took while the page slept is committed.
+//    only such a one: so at the lapse the page asks before it drops the key,
+//    and a device hera took while the page slept is committed. Only an
+//    answer of hera's drops the key then; while none comes, the page asks on.
 // 5. An answer hera gives only to a device it has taken, a 200 or a 410
 //    `resync`, is the proof. Then, and only then, the pending key becomes the
 //    active one, in one transaction with the wipe a new pairing brings
@@ -105,6 +106,10 @@ export interface PairingDeps {
   now: () => number;
   // Resolves once `ms` have passed; rejects, and leaves nothing behind, when `signal` aborts first.
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  // Whether the page is shown now. Past a pairing's lapse a wait that hera
+  // has not answered asks on only while it is, and wake() tells the flow to
+  // look again.
+  shown: () => boolean;
   // Asks the browser for persistent storage (5.4). It is called within the tap; what it answers is read elsewhere.
   persist: () => Promise<boolean>;
   // hera has taken the device, and the stores are about to change: whatever
@@ -122,17 +127,18 @@ export interface PairingDeps {
 }
 
 // The functions of PairingDeps, each to be called with no receiver.
-type Functions = Required<Pick<PairingDeps, "clientFor" | "now" | "sleep" | "persist" | "beforeCommit" | "onPaired" | "onUncommitted" | "generateKey">>;
+type Functions = Required<Pick<PairingDeps, "clientFor" | "now" | "sleep" | "shown" | "persist" | "beforeCommit" | "onPaired" | "onUncommitted" | "generateKey">>;
 
 // The page's own functions refuse to run as members of another object, the
 // one that holds them here included. So each function is taken out of `deps`
 // once and called by its own name, as client.ts does.
 function detached(deps: PairingDeps): Functions {
-  const { clientFor, now, sleep, persist, beforeCommit, onPaired, onUncommitted, generateKey: makeKey = generateKey } = deps;
+  const { clientFor, now, sleep, shown, persist, beforeCommit, onPaired, onUncommitted, generateKey: makeKey = generateKey } = deps;
   return {
     clientFor: (identity) => clientFor(identity),
     now: () => now(),
     sleep: (ms, signal) => sleep(ms, signal),
+    shown: () => shown(),
     persist: () => persist(),
     beforeCommit: () => beforeCommit(),
     onPaired: (deviceId) => onPaired(deviceId),
@@ -393,11 +399,11 @@ export class PairingFlow {
   // At each open of the page: takes up a wait that a reload interrupted, and
   // holds its pending record, and the lock, from then on. A pending key that
   // hera named less than 600 s ago resumes its wait, in `confirm` with the
-  // code it kept. For one named longer ago hera is asked once, the code not
+  // code it kept. For one named longer ago hera is asked, the code not
   // shown again: a device hera took meanwhile is committed, and any other
-  // answer drops the key, with the lapse's line. That last look goes on after
-  // this has resolved. A key hera never named is dropped, and the step stays
-  // as it was.
+  // answer of hera's drops the key, with the lapse's line (#wait). That last
+  // look goes on after this has resolved. A key hera never named is dropped,
+  // and the step stays as it was.
   //
   // A pending key whose lock another tab or window holds is that tab's
   // pairing, on its way: this open touches nothing. That tab may be closed
@@ -489,7 +495,9 @@ export class PairingFlow {
     if (before !== null) await this.#leave(before);
   }
 
-  // Asks at once, as when the page comes back to the front: the wait between two polls ends now.
+  // Asks at once, as when the page comes back to the front: the wait between
+  // two polls ends now. Past the lapse a page that is hidden only looks at
+  // whether it is shown, and asks if it is.
   wake(): void {
     this.#turn?.wake?.();
   }
@@ -623,19 +631,26 @@ export class PairingFlow {
   // 600 s are looked at between two polls: one on its way at that moment is
   // heard out first, and hera's proof in it still counts.
   //
-  // The lapse asks hera once. The page's 600 s may have passed while it was
+  // The lapse asks hera. The page's 600 s may have passed while it was
   // suspended or discarded, its timers standing still, and hera may have
-  // taken the device meanwhile; hera drops only a device still pending. So
-  // the poll made at or after the 600 s is the last: hera's proof in it
-  // commits the key, and every other answer, or none, drops it with the
-  // lapse's line.
+  // taken the device meanwhile; hera drops only a device still pending. So a
+  // poll made at or after the 600 s drops the key only on an answer of
+  // hera's: its proof commits the key; a device still pending, one hera no
+  // longer knows or has revoked, and any other refusal of hera's drop it,
+  // with the lapse's line. No answer is silence then as before: the fetch
+  // failed, the call timed out, or what answered was not hera. A phone that
+  // wakes long after the tap often has no network for its first request. So
+  // the key is kept and the poll is made again, every POLL_MS for as long as
+  // the page is shown, and the first answer of hera's is decisive. A page
+  // that is hidden asks no more, and sets no timer, until wake() finds it
+  // shown again.
   async #wait(turn: Turn, identity: Identity, deviceId: string, postedAt: number): Promise<void> {
     // Nothing of the log is wanted, only whether hera answers the device.
     const poll = sync({ after: 0, limit: 1, auditAfter: 0, build: this.#bundle });
     // When hera drops the pending device, by the page's clock.
     const lapsesAt = postedAt + PENDING_MS;
     while (this.#turn === turn) {
-      const last = this.#fn.now() >= lapsesAt;
+      const lapsed = this.#fn.now() >= lapsesAt;
       let answer: Poll;
       try {
         await this.#fn.clientFor(identity).call(poll, turn.stop.signal);
@@ -644,7 +659,7 @@ export class PairingFlow {
         answer = pollOf(error);
       }
       if (this.#turn !== turn) return;
-      if (answer.is !== "taken" && last) {
+      if (lapsed && answer.is !== "taken" && answer.is !== "silent") {
         await this.#fail(turn, pairingLapsed);
         return;
       }
@@ -667,8 +682,14 @@ export class PairingFlow {
         case "silent":
           break;
       }
-      // Never past the moment the pairing lapses.
-      await this.#nap(turn, Math.min(POLL_MS, lapsesAt - this.#fn.now()), turn.stop.signal);
+      if (lapsed) {
+        // Past the lapse, and nothing known: asked again while the page is shown, and not while it is hidden.
+        if (this.#fn.shown()) await this.#nap(turn, POLL_MS, turn.stop.signal);
+        while (this.#turn === turn && !this.#fn.shown()) await this.#nap(turn, null, turn.stop.signal);
+      } else {
+        // Never past the moment the pairing lapses.
+        await this.#nap(turn, Math.min(POLL_MS, lapsesAt - this.#fn.now()), turn.stop.signal);
+      }
     }
   }
 
@@ -726,15 +747,18 @@ export class PairingFlow {
     }
   }
 
-  // Waits `ms`, or until wake(), or until `until` aborts, whichever is first.
-  async #nap(turn: Turn, ms: number, until: AbortSignal | null): Promise<void> {
+  // Waits `ms`, or until wake(), or until `until` aborts, whichever is
+  // first. With no `ms` it waits for wake() or for `until` alone, and asks
+  // the clock for nothing.
+  async #nap(turn: Turn, ms: number | null, until: AbortSignal | null): Promise<void> {
     if (until?.aborted === true) return;
     const napping = new AbortController();
     const end = (): void => napping.abort();
     until?.addEventListener("abort", end, { once: true });
     turn.wake = end;
     try {
-      await this.#fn.sleep(Math.max(0, ms), napping.signal);
+      if (ms === null) await new Promise<void>((woken) => napping.signal.addEventListener("abort", () => woken(), { once: true }));
+      else await this.#fn.sleep(Math.max(0, ms), napping.signal);
     } catch {
       // Cut short, by wake() or by the turn's end: whoever waited looks again.
     } finally {

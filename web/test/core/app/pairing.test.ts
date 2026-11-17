@@ -89,6 +89,8 @@ let log: string[];
 let sleeps: number[];
 // How long the page was suspended, in milliseconds: its clock went on, and its timers did not.
 let slept: number;
+// Whether the page is shown, as the app tells a flow that asks.
+let shown: boolean;
 
 // A bench of its own for a test, or for a second part of one: nothing of the last is kept.
 async function setUp(): Promise<void> {
@@ -103,6 +105,7 @@ async function setUp(): Promise<void> {
   log = [];
   sleeps = [];
   slept = 0;
+  shown = true;
   flow = makeFlow();
 }
 
@@ -118,6 +121,7 @@ function makeFlow(over: Partial<PairingDeps> = {}): PairingFlow {
     locks: locks.port(),
     clientFor,
     now: () => clock.now() + slept,
+    shown: () => shown,
     sleep: (ms, signal) => {
       sleeps.push(ms);
       return clock.sleep(ms, signal);
@@ -458,15 +462,14 @@ describe("the pairing flow (5.2, 5.4)", () => {
     await clock.advance(POLL_MS);
     expect([flow.step.get(), (await keys.active())?.deviceId, paired]).toEqual([{ name: "paired" }, DEVICE, [DEVICE]]);
 
-    // Anything else at the last look drops the key with the lapse's line, and hera is asked that once:
-    // a device still pending, a device hera no longer knows, another refusal, and no answer at all.
+    // Any other answer of hera's at the last look drops the key with the lapse's line, and hera is asked
+    // that once: a device still pending, a device hera no longer knows, and another refusal. No answer is
+    // none of these (pastTheLapseOnlyAnAnswerOfHerasDropsTheKey).
     const others: Answer[] = [
       PENDING,
       { status: 401, json: refusal("unknown_key", "Request refused: unknown key.") },
       { status: 403, json: refusal("device_revoked", "This device was revoked.") },
       { status: 500, json: refusal("internal", "Gateway error: nothing sent.") },
-      { status: 502, text: "<html>502 Bad Gateway</html>" },
-      { fail: true },
     ];
     for (const answer of others) {
       await setUp();
@@ -479,6 +482,108 @@ describe("the pairing flow (5.2, 5.4)", () => {
       await clock.advance(10 * POLL_MS);
       expect([polls().length, clock.pending, flow.step.get(), locks.held("pairing")], JSON.stringify(answer)).toEqual([2, 0, LAPSED, FREE]);
     }
+  });
+
+  // KR4 of the residual round (K5 refined): a phone that wakes eleven minutes after the tap often has no
+  // network for its first request, and hera may have taken the device. Silence drops no key.
+  it("pastTheLapseOnlyAnAnswerOfHerasDropsTheKey", async () => {
+    // No answer at all; an answer of something between the page and hera; a 200 that is no page of hera's.
+    const silences: Answer[] = [{ fail: true }, { status: 502, text: "<html>502 Bad Gateway</html>" }, { status: 200, text: "<html>Sign in to this network</html>" }, { status: 200 }];
+    // What hera may answer first after them, and what it then comes to: its proof commits, anything else lapses.
+    const PAIRED = [{ name: "paired" }, null, DEVICE, [DEVICE]];
+    const DROPPED = [LAPSED, null, null, []];
+    const decisive: [Answer, unknown[]][] = [
+      [TAKEN, PAIRED],
+      [{ status: 410, json: { error: { code: "resync", reason: "Too far behind: reloading.", args: { oldest: 900, head: 3000 }, retry_after_s: null } } }, PAIRED],
+      [PENDING, DROPPED],
+      [{ status: 401, json: refusal("unknown_key", "Request refused: unknown key.") }, DROPPED],
+      [{ status: 403, json: refusal("device_revoked", "This device was revoked.") }, DROPPED],
+      [{ status: 500, json: refusal("internal", "Gateway error: nothing sent.") }, DROPPED],
+    ];
+    for (const [answer, end] of decisive) {
+      await setUp();
+      await toConfirm();
+      slept = PENDING_MS;
+      let asked = 1;
+      for (const silence of silences) {
+        f.on("GET", "/v1/sync", silence);
+        // Asked again at the poll's interval, and not before.
+        await clock.advance(POLL_MS - 1);
+        expect(polls().length, JSON.stringify(silence)).toBe(asked);
+        await clock.advance(1);
+        asked += 1;
+        // Nothing is known, so nothing changed: the key is the pending one still, and the lock this flow's.
+        expect([polls().length, flow.step.get(), (await keys.pending())?.deviceId, await keys.active(), locks.held("pairing")], JSON.stringify(silence)).toEqual([asked, WAITING, DEVICE, null, HELD]);
+      }
+      // A poll that hangs is given up after the call's own time, and is no answer either.
+      f.on("GET", "/v1/sync", { hang: true });
+      await clock.advance(POLL_MS);
+      asked += 1;
+      await clock.advance(CALL_TIMEOUT_MS + POLL_MS - 1);
+      expect([polls().length, (await keys.pending())?.deviceId], JSON.stringify(answer)).toEqual([asked, DEVICE]);
+      // The first answer of hera's is decisive, and nothing is asked after it.
+      f.on("GET", "/v1/sync", answer);
+      await clock.advance(1);
+      asked += 1;
+      expect([flow.step.get(), await keys.pending(), (await keys.active())?.deviceId ?? null, paired], JSON.stringify(answer)).toEqual(end);
+      f.on("GET", "/v1/sync", TAKEN);
+      await clock.advance(10 * POLL_MS);
+      expect([polls().length, clock.pending, locks.held("pairing")], JSON.stringify(answer)).toEqual([asked, 0, FREE]);
+    }
+
+    // Only for as long as the page is shown: hidden, it asks no more, and sets no timer, until it is shown again.
+    await setUp();
+    await toConfirm();
+    slept = PENDING_MS;
+    f.on("GET", "/v1/sync", { fail: true });
+    await clock.advance(POLL_MS);
+    expect(polls().length).toBe(2);
+    shown = false;
+    flow.wake();
+    await settle();
+    const hidden = polls().length;
+    await clock.advance(60 * POLL_MS);
+    // The browser's `online` event wakes the flow, and the page is hidden still.
+    flow.wake();
+    await clock.advance(60 * POLL_MS);
+    expect([polls().length, clock.pending, (await keys.pending())?.deviceId, locks.held("pairing")]).toEqual([hidden, 0, DEVICE, HELD]);
+    // Shown again, it asks at once, and hera's answer decides.
+    f.on("GET", "/v1/sync", TAKEN);
+    shown = true;
+    flow.wake();
+    await settle();
+    expect([polls().length, flow.step.get(), (await keys.active())?.deviceId, paired, locks.held("pairing")]).toEqual([hidden + 1, { name: "paired" }, DEVICE, [DEVICE], FREE]);
+    // Cancel ends such a wait as any other, hidden or shown.
+    await setUp();
+    await toConfirm();
+    slept = PENDING_MS;
+    shown = false;
+    f.on("GET", "/v1/sync", { fail: true });
+    await clock.advance(POLL_MS);
+    await flow.cancel();
+    f.on("GET", "/v1/sync", TAKEN);
+    shown = true;
+    flow.wake();
+    await clock.advance(10 * POLL_MS);
+    expect([flow.step.get(), await keys.pending(), await keys.active(), polls().length, clock.pending, locks.held("pairing")]).toEqual([{ name: "idle" }, null, null, 2, 0, FREE]);
+
+    // The re-reviewer's probe: a tab opened again 660 s after the POST, whose first request finds no network.
+    // The code is not shown again, the key is kept, and the first answer decides.
+    await setUp();
+    const first = leavingPage();
+    await toConfirm(first.flow);
+    await clock.advance(PENDING_MS + 60_000);
+    first.gone();
+    f.on("GET", "/v1/sync", { fail: true });
+    const reopened = makeFlow();
+    const steps: string[] = [];
+    reopened.step.subscribe((step) => { steps.push(step.name); });
+    await reopened.resume();
+    await clock.advance(POLL_MS);
+    expect([steps, (await keys.pending())?.deviceId, polls().length, locks.held("pairing")]).toEqual([[], DEVICE, 3, HELD]);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([steps, (await keys.active())?.deviceId, await keys.pending(), paired, polls().length, locks.held("pairing")]).toEqual([["paired"], DEVICE, null, [DEVICE], 4, FREE]);
   });
 
   // PairingFlowContractTests.aPollNoListenerAnswersIsAskedAgainUntilTenMinutesAfterThePost, its second half:

@@ -225,6 +225,7 @@ export class InboxApp {
       clientFor: (identity) => this.#clientFor(identity),
       now: this.#fn.now,
       sleep: this.#fn.sleep,
+      shown: () => this.#visible,
       persist: () => this.#persist(),
       // After any change on its way, and done before the flow opens the commit's transaction.
       beforeCommit: () => this.#oneAtATime(async () => {
