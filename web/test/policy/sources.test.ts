@@ -225,10 +225,15 @@ describe("the project's own sources", () => {
     expect(readText("src/main.tsx")).toContain("codeFromLocation(location.pathname, ");
   });
 
+  // Playwright's report of a run, test-results/ and playwright-report/, is a
+  // tool's output as dist/ is, and no file of the project's: a test that
+  // failed leaves the page as it stood there, with whatever the page showed.
+  // (Proved by a planted test-results/planted/error-context.md holding U+00B7.)
   it("every file this project writes is ASCII", () => {
-    const ours = listFiles(webRoot).filter((f) =>
-      !f.startsWith("node_modules/") && !f.startsWith("dist/") && !f.startsWith("test/fixtures/") && f !== "package-lock.json");
+    const notOurs = ["node_modules/", "dist/", "test-results/", "playwright-report/", "test/fixtures/"];
+    const ours = listFiles(webRoot).filter((f) => !notOurs.some((directory) => f.startsWith(directory)) && f !== "package-lock.json");
     expect(ours).toContain("package.json");
+    expect(ours).toContain("e2e/smoke.spec.ts");
     expect(ours.flatMap((f) => scanAscii(f, readBytes(f)))).toEqual([]);
   });
 
