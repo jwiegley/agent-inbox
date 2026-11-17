@@ -573,3 +573,27 @@ def test_an_item_out_of_the_stream_that_has_not_closed_is_not_withdrawn(tmp_path
     ctx.notifier.push.withdraw(CTX_NOW)
     assert ctx.notifier.push.queued() == [] and cards(ctx) == {(mac, item["tag"]): ("sent", 1)}
     assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] is None
+
+
+def test_a_subscription_of_a_device_that_is_not_active_is_never_sent_to(tmp_path):
+    """S3 of the whole-branch review: a row of `push_subscriptions`, however it came to stand for a device that is
+    not active, is no push device's: it is no holder, the pump posts nothing to it, no decision queues for it,
+    health does not count it and `push-down` does not wait on it."""
+    ctx, _, (mac, pad) = push_ctx(tmp_path, browsers=2)
+    sender, item = ctx.notifier.push, poll(ctx)
+    send(ctx, mac, item["tag"], level="active"); send(ctx, pad, item["tag"], level="active")
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE devices SET state = 'revoked' WHERE device_id = ?", (pad,))    # its rows left standing
+    assert push.subscription(ctx.db, pad)["state"] == "ok" and push.holders(ctx.db) == sender.devices() == [mac]
+    assert run(sender.pump(CTX_NOW)) == 1 and [device for device, _ in pushes(ctx)] == [mac]
+    assert [row["device_id"] for row in sender.queued()] == [pad]                           # never tried, never failed
+    assert sender.health() == {"state": "ok", "devices": 1}
+    with txn(ctx.db):                                       # the one active device in its outage: every device is
+        ctx.db.execute("UPDATE push_subscriptions SET outage_open = 1, failed_at = ?, state = 'failing' "
+                       "WHERE device_id = ?", (CTX_NOW - 300, mac))
+    sender.check_down(CTX_NOW)
+    assert Notices(ctx).open_checks() == {"push-down"} and sender.health() == {"state": "down", "devices": 1}
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE devices SET state = 'revoked' WHERE device_id = ?", (mac,))
+    assert sender.devices() == [] and not sender.on() and not ctx.notifier.push_on()
+    assert sender.health() == {"state": "off", "devices": 0}

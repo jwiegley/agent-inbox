@@ -166,22 +166,40 @@ def subscription(db: sqlite3.Connection, device_id: str) -> sqlite3.Row | None:
 
 def subscribe(db: sqlite3.Connection, device_id: str, endpoint: Endpoint, p256dh: bytes, auth: bytes, now: float, *,
               request_sig: dict | None = None) -> bool:
-    """Make the device's subscription, or replace it, and say whether anything changed. A call that names the
-    endpoint and the two keys that the row holds, while the row's `state` is not `expired`, changes nothing, records
-    nothing and is False: a page puts its subscription again at each open. Any other is one transaction: the
-    device's rows of `push_queue` and `push_cards` are deleted, being the earlier subscription's; where a row stood, a
-    `push-unsubscribe` record with the `why` `replaced` names that row's host and hash; the row is written new, with
-    `created_at` `now`, `last_ok_at` null, `state` `ok` and no outage; and a `push-subscribe` record names the new
-    one's. Each record is also a log line, `push.unsubscribed` or `push.subscribed`, with the record's own fields and
-    no other. The caller has held `endpoint` to its form and its host to the list, and the keys to theirs."""
-    held = subscription(db, device_id)
-    if (held is not None and held["state"] != "expired" and held["endpoint"] == endpoint.url
-            and bytes(held["p256dh"]) == p256dh and bytes(held["auth"]) == auth):
-        return False
-    was = None if held is None else {"device_id": device_id, "host": _host_of(held["endpoint"]),
-                                     "endpoint_sha256": _sha256_of(held["endpoint"]), "why": "replaced"}
+    """Make the device's subscription, or replace it, and say whether anything changed, all of it in one
+    transaction, which holds the store's write lock from its first read (`store.txn`).
+
+    A subscription is an active device's and no other's (S3 of the whole-branch review; the design of 2026-11-16,
+    10.2 and 6.3). The device's state is read first, in that transaction and not as the request's authentication
+    found it, since a revocation at the terminal, on a connection of its own, may have committed since: a device
+    that the roster does not hold is `unknown_key`, one that is pending `device_pending` and one that is revoked
+    `device_revoked`, each the refusal that its request would have met (`api.app`), with nothing written, recorded
+    or logged.
+
+    Then a call that names the endpoint and the two keys that the row holds, while the row's `state` is not
+    `expired`, changes nothing, records nothing and is False: a page puts its subscription again at each open. Any
+    other: the device's rows of `push_queue` and `push_cards` are deleted, being the earlier subscription's; where a
+    row stood, a `push-unsubscribe` record with the `why` `replaced` names that row's host and hash; the row is
+    written new, with `created_at` `now`, `last_ok_at` null, `state` `ok` and no outage; and a `push-subscribe`
+    record names the new one's. Each record is also a log line, `push.unsubscribed` or `push.subscribed`, with the
+    record's own fields and no other, written once the transaction has ended. The caller has held `endpoint` to its
+    form and its host to the list, and the keys to theirs."""
     new = {"device_id": device_id, "host": endpoint.host, "endpoint_sha256": endpoint.sha256}
     with txn(db):
+        # read here and not through `pairing`, which imports this module inside its own functions
+        device = db.execute("SELECT state, awaiting FROM devices WHERE device_id = ?", (device_id,)).fetchone()
+        if device is None:
+            raise GatewayError("unknown_key")
+        if device["state"] == "pending":
+            raise GatewayError("device_pending", awaiting=json.loads(device["awaiting"]))
+        if device["state"] != "active":
+            raise GatewayError("device_revoked")
+        held = subscription(db, device_id)
+        if (held is not None and held["state"] != "expired" and held["endpoint"] == endpoint.url
+                and bytes(held["p256dh"]) == p256dh and bytes(held["auth"]) == auth):
+            return False
+        was = None if held is None else {"device_id": device_id, "host": _host_of(held["endpoint"]),
+                                         "endpoint_sha256": _sha256_of(held["endpoint"]), "why": "replaced"}
         db.execute("DELETE FROM push_queue WHERE device_id = ?", (device_id,))
         db.execute("DELETE FROM push_cards WHERE device_id = ?", (device_id,))
         if was is not None:
@@ -250,11 +268,20 @@ def state_json(db: sqlite3.Connection, device_id: str) -> dict | None:
             "last_ok_at": None if held["last_ok_at"] is None else ts(held["last_ok_at"]), "state": held["state"]}
 
 
+# The devices that are sent to: those whose subscription has not expired and whose roster state is `active`
+# (`holders`). A fragment of SQL that follows `FROM push_subscriptions`.
+_HELD_BY_ACTIVE = ("JOIN devices ON devices.device_id = push_subscriptions.device_id "
+                   "WHERE push_subscriptions.state != 'expired' AND devices.state = 'active'")
+
+
 def holders(db: sqlite3.Connection) -> list[str]:
-    """The devices that hold a subscription whose `state` is not `expired`, the oldest subscription first, and by
-    the device's id where two were made at one time."""
-    rows = db.execute("SELECT device_id FROM push_subscriptions WHERE state != 'expired' "
-                      "ORDER BY created_at, device_id")
+    """The push devices: the active devices of the roster that hold a subscription whose `state` is not `expired`,
+    the oldest subscription first, and by the device's id where two were made at one time. A row that stands for a
+    device which is not active, however it came to (S3 of the whole-branch review), is no holder's: nothing is
+    queued for it by a decision or posted to it, health does not count it, and `push-down` does not wait on it
+    (`PushSender._down_since`), since no one can use a revoked device (the design of 2026-11-16, 6.3)."""
+    rows = db.execute(f"SELECT push_subscriptions.device_id FROM push_subscriptions {_HELD_BY_ACTIVE} "
+                      "ORDER BY push_subscriptions.created_at, push_subscriptions.device_id")
     return [row["device_id"] for row in rows]
 
 
@@ -295,11 +322,13 @@ class PushSender:
         self.post = pushcall.send if post is None else post
 
     def devices(self) -> list[str]:
-        """The devices that hold a subscription which has not expired, the oldest subscription first (`holders`)."""
+        """The push devices: the active devices that hold a subscription which has not expired, the oldest
+        subscription first (`holders`)."""
         return holders(self.ctx.db)
 
     def on(self) -> bool:
-        """Whether the push carrier is on: whether any device holds a subscription that has not expired."""
+        """Whether the push carrier is on: whether any active device holds a subscription that has not expired
+        (`devices`)."""
         return bool(self.devices())
 
     # The queues (C7.5's `push_queue`).
@@ -635,7 +664,7 @@ class PushSender:
 
     def check_down(self, now: float) -> None:
         """Bring the `push-down` notice up to its condition at `now` (C7.10): open, its `{time}` the latest
-        `failed_at` among them, while at least one device holds a subscription and every one that does is in its
+        `failed_at` among them, while there is at least one push device (`devices`) and every one is in its
         outage (`_down_since`); and cleared, `Running again`, otherwise, as by the first message that a push
         service accepts. Called at every step, it writes nothing while nothing changes, and it reads the store
         alone."""
@@ -646,18 +675,19 @@ class PushSender:
             notices.open(_DOWN, now, time=ts(since))
 
     def health(self) -> dict:
-        """C10.1's `notifier.push`: `{"state", "devices"}`, `devices` the number of devices that hold a subscription
-        which has not expired, and `state` `off` with none, `down` while `push-down`'s condition holds
-        (`_down_since`), and `ok` otherwise. It reads the store alone, and says nothing of any device."""
+        """C10.1's `notifier.push`: `{"state", "devices"}`, `devices` the number of push devices, the active devices
+        that hold a subscription which has not expired (`devices`), and `state` `off` with none, `down` while
+        `push-down`'s condition holds (`_down_since`), and `ok` otherwise. It reads the store alone, and says
+        nothing of any device."""
         devices, since = len(self.devices()), self._down_since()
         return {"state": "off" if not devices else "ok" if since is None else "down", "devices": devices}
 
     def _down_since(self) -> float | None:
-        """`push-down`'s time: the latest `failed_at` among the devices that hold a subscription which has not
-        expired, while there is at least one and the outage of every one of them is open; None otherwise. An open
-        outage has its `failed_at`: `_watch` alone opens one."""
-        rows = self.ctx.db.execute("SELECT outage_open, failed_at FROM push_subscriptions "
-                                   "WHERE state != 'expired'").fetchall()
+        """`push-down`'s time: the latest `failed_at` among the push devices, the active devices that hold a
+        subscription which has not expired (`holders`), while there is at least one and the outage of every one of
+        them is open; None otherwise. An open outage has its `failed_at`: `_watch` alone opens one."""
+        rows = self.ctx.db.execute("SELECT push_subscriptions.outage_open, push_subscriptions.failed_at "
+                                   f"FROM push_subscriptions {_HELD_BY_ACTIVE}").fetchall()
         if not rows or not all(row["outage_open"] for row in rows):
             return None
         return max(row["failed_at"] for row in rows)

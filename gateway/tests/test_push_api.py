@@ -8,6 +8,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from agent_inbox.api import push as api_push
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
 from agent_inbox.logrule import Sha256, log_event, safe_value
@@ -15,8 +16,8 @@ from agent_inbox.notify import push
 from agent_inbox.notify.pushcall import usable
 from agent_inbox.notify.webpush import b64u
 from agent_inbox.pairing import revoke_device, roster
-from agent_inbox.store import meta_get, txn
-from agent_inbox.vocab import NOTIFICATION
+from agent_inbox.store import meta_get, open_store, txn
+from agent_inbox.vocab import NOTIFICATION, GatewayError
 from tests.helpers import (CTX_NOW, a_vapid, as_loopback, client_for, enrol_web, ha_step, make_ctx, push_ctx, pushes,
                            run, signed)
 
@@ -338,3 +339,55 @@ def test_the_tests_refusals_in_their_order_and_none_spends_the_minute(tmp_path):
             assert (await call(c, mac, "POST", "/v1/push/test", {})).status == 202         # the refusals spent nothing
     run(go())
     assert [row["what"] for row in ctx.notifier.push.queued()] == ["test"]
+
+
+def test_a_revocation_between_a_puts_authentication_and_its_write_leaves_no_subscription(tmp_path, monkeypatch, caplog):
+    """S3 of the whole-branch review: the terminal's `agent-inbox revoke`, in a process and on a connection of its
+    own, commits after the middleware read the device as active and before the write. The write looks again, in its
+    own transaction, and a device that is not active is refused with nothing written, recorded or logged."""
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = rig(tmp_path)
+    other = enrol_web(ctx, 4, "Mac Chrome")
+    subscribed(ctx, d, MOZILLA)                              # one it holds already: the revocation removes it
+    host_rule = api_push.check_host
+    def revoked_meanwhile(endpoint, env):
+        terminal = open_store(ctx.cfg.store_path, ctx.cfg.env)
+        try:
+            revoke_device(terminal, d, "terminal", ctx.clock.now())
+        finally:
+            terminal.close()
+        return host_rule(endpoint, env)
+    monkeypatch.setattr(api_push, "check_host", revoked_meanwhile)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refused(await call(c, d, "PUT", "/v1/push/subscription", sub())) == (403, "device_revoked")
+            assert await refused(await call(c, d, "GET", "/v1/push")) == (403, "device_revoked")
+    run(go())
+    assert {device["device_id"]: device["state"] for device in roster(ctx.db)} == {d: "revoked", other: "active"}
+    assert rows_of(ctx, d) == (0, 0, 0) and push.holders(ctx.db) == []
+    assert [(record["op"], record.get("why")) for record in records(ctx)] == [
+        ("push-subscribe", None), ("push-unsubscribe", "revoked")]         # no second making, and no `replaced`
+    events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    assert [event for event in events if event.startswith("push.")] == ["push.subscribed", "push.unsubscribed"]
+
+
+def test_a_subscription_is_made_only_for_a_device_that_is_active(tmp_path):
+    ctx, d = rig(tmp_path)
+    apple = usable(APPLE, "prod")
+    with pytest.raises(GatewayError) as unknown:
+        push.subscribe(ctx.db, "ffffffffffff", apple, POINT, AUTH, CTX_NOW)                 # no device of the roster
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE devices SET state = 'pending', awaiting = '[\"terminal\"]' WHERE device_id = ?", (d,))
+    with pytest.raises(GatewayError) as pending:
+        push.subscribe(ctx.db, d, apple, POINT, AUTH, CTX_NOW)
+    assert (unknown.value.code, pending.value.code) == ("unknown_key", "device_pending")
+    assert pending.value.args_ == {"awaiting": ["terminal"]}                                # as the middleware says it
+    assert rows_of(ctx, d) == (0, 0, 0) and records(ctx) == []
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE devices SET state = 'active', awaiting = '[]' WHERE device_id = ?", (d,))
+    assert push.subscribe(ctx.db, d, apple, POINT, AUTH, CTX_NOW) is True
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE devices SET state = 'revoked' WHERE device_id = ?", (d,))    # the row left standing
+    with pytest.raises(GatewayError) as revoked:
+        push.subscribe(ctx.db, d, apple, POINT, AUTH, CTX_NOW + 1)                          # the same one put again
+    assert revoked.value.code == "device_revoked" and len(records(ctx)) == 1
