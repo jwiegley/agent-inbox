@@ -164,7 +164,7 @@ async function pairedAs(deviceId: string, key: NewKey): Promise<void> {
 
 // The cache as a sync that reached head at `syncedAt` left it: the sample c17-poll, the cursor 1001 and KEPT.
 async function plantCache(syncedAt: number): Promise<void> {
-  await cache.applyPage({ items: [decodeItem(parseJson(fixture("c17-poll")))], next: 1001, counts: KEPT, health: null, roster: [], syncedAt }, 0);
+  await cache.applyPage({ items: [decodeItem(parseJson(fixture("c17-poll")))], next: 1001, counts: KEPT, health: null, roster: [], syncedAt }, await cache.stand());
 }
 
 async function plant(store: string, key: string, value: unknown): Promise<void> {
@@ -632,7 +632,9 @@ describe("revocation (5.3)", () => {
     f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: PENDING }));
     const one = makeApp();
     const two = await secondWindow();
+    // Window one's stream is the first to open, and window two's the second.
     await one.start(true);
+    await settle();
     await two.start(true);
     await settle();
     await toConfirm(one);

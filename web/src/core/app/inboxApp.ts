@@ -40,7 +40,7 @@ import type { Connection, FaultKind, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
 import type { LockPort } from "../ports";
 import { Cache } from "../store/cache";
-import type { CacheSnapshot, PageWrite } from "../store/cache";
+import type { CacheSnapshot, Found, PageWrite, Stand } from "../store/cache";
 import { wipeRevoked } from "../store/db";
 import type { Device } from "../wire/device";
 import type { Health } from "../wire/health";
@@ -128,20 +128,20 @@ class PairingCache extends Cache {
     this.#ended = true;
   }
 
-  override applyPage(page: PageWrite, expectCursor: number): Promise<boolean> {
-    return this.#ended ? this.#refused() : super.applyPage(page, expectCursor);
+  override stand(): Promise<Stand> {
+    return this.#ended ? this.#refused() : super.stand();
   }
 
-  override applyEvent(seq: number, change: { item?: Item; device?: Device }): Promise<boolean> {
-    return this.#ended ? this.#refused() : super.applyEvent(seq, change);
+  override applyPage(page: PageWrite, at: Stand): Promise<Found> {
+    return this.#ended ? this.#refused() : super.applyPage(page, at);
   }
 
-  override advance(seq: number): Promise<void> {
-    return this.#ended ? this.#refused() : super.advance(seq);
+  override applyEvent(seq: number, change: { item?: Item; device?: Device }, at: Stand): Promise<Found> {
+    return this.#ended ? this.#refused() : super.applyEvent(seq, change, at);
   }
 
-  override replaceAll(open: Item[], head: number, syncedAt: number): Promise<void> {
-    return this.#ended ? this.#refused() : super.replaceAll(open, head, syncedAt);
+  override replaceAll(open: Item[], head: number, syncedAt: number, at: Stand): Promise<Stand | null> {
+    return this.#ended ? this.#refused() : super.replaceAll(open, head, syncedAt, at);
   }
 
   #refused(): Promise<never> {

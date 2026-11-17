@@ -8,6 +8,21 @@
 // taken, and no later sync brings an event again, so an item and the cursor
 // that stands for it are kept together or not at all (7.4).
 //
+// The store is every tab's and window's of the browser (7.8), each with a
+// sync engine of its own, so a write is conditional on where its writer
+// stands (Stand): the cache's epoch as the writer read it, and the seq of the
+// last event the writer has taken. The epoch is a random id that says which
+// cache this is. It is new each time the cache is replaced whole (a resync),
+// and gone each time the store is emptied (a pairing's commit, a
+// revocation's wipe, the seven days, a record that cannot be read), after
+// which the next writer to take a stand gives the cache a new one. A write
+// reads the epoch and the cursor in its own transaction and is made only
+// where the epoch is the writer's and the cursor is not behind the writer:
+// it moves the cursor forward, never back, and never writes into a cache
+// that is another one than the writer read. What it found is handed back
+// (Found), so that the writer can tell an event the cache had already from a
+// cache that was replaced under it.
+//
 // A record is read back through the wire's own decoders. One that no call here
 // wrote fails the read with a DecodeError and is never passed over, since an
 // item dropped under a cursor that stands would be missing for good.
@@ -16,6 +31,7 @@ import { decodeDevice } from "../wire/device";
 import type { Device } from "../wire/device";
 import { decodeHealth } from "../wire/health";
 import type { Health } from "../wire/health";
+import { newUuid } from "../wire/ids";
 import { decodeItem, withheldForm } from "../wire/item";
 import type { Item } from "../wire/item";
 import type { JsonValue } from "../wire/json";
@@ -26,8 +42,9 @@ import { committed, requested } from "./db";
 // 7.3: an entry that no sync has confirmed for 7 days is deleted at the next open.
 export const CACHE_MAX_AGE_MS = 7 * 86_400_000;
 
-// The store, and its keys: five of the last sync, and one for each snapshot, `item:` and the item's id.
+// The store, and its keys: the epoch, five of the last sync, and one for each snapshot, `item:` and the item's id.
 const STORE = "cache";
+const EPOCH = "epoch";
 const CURSOR = "cursor";
 const COUNTS = "counts";
 const HEALTH = "health";
@@ -46,6 +63,31 @@ export interface CacheSnapshot {
   roster: Device[] | null;
   // When a sync last reached hera's head, by the page's clock, in milliseconds; null when none has.
   syncedAt: number | null;
+}
+
+// Where a writer of the cache stands.
+export interface Stand {
+  // The cache's epoch as the writer read it.
+  epoch: string;
+  // The seq of the last event the writer has taken; 0 when it has taken none.
+  cursor: number;
+}
+
+// What a write found when it read the cache, in its own transaction, before it wrote or did not.
+export interface Found {
+  // Whether the write was made.
+  written: boolean;
+  // The cache's epoch as the write found it; "" where the store held none.
+  epoch: string;
+  // The cache's cursor as the write found it.
+  cursor: number;
+}
+
+// Whether what a write found is another cache than the one the writer stands
+// in, or the same one with its cursor behind the writer: it was replaced or
+// emptied under the writer, who must take its stand again.
+export function movedUnder(at: Stand, found: Found): boolean {
+  return found.epoch !== at.epoch || found.cursor < at.cursor;
 }
 
 // One page of a sync, as the cache takes it.
@@ -88,6 +130,13 @@ function jsonOf(value: unknown): JsonValue {
 function cursorOf(kept: unknown): number {
   if (kept === undefined) return 0;
   if (typeof kept !== "number" || !Number.isSafeInteger(kept) || kept < 0) throw new DecodeError("dataCorrupted", CURSOR);
+  return kept;
+}
+
+// The epoch, "" when the store holds none. One that is no text, or is empty, is a record no call here wrote.
+function epochOf(kept: unknown): string {
+  if (kept === undefined) return "";
+  if (typeof kept !== "string" || kept === "") throw new DecodeError("dataCorrupted", EPOCH);
   return kept;
 }
 
@@ -160,36 +209,56 @@ export class Cache {
     return cursorOf(kept);
   }
 
-  // Takes one page of a sync that was asked for from `expectCursor`. When the
-  // cursor is no longer there, another writer has moved it (7.8), and the page
-  // writes nothing and resolves false. Else each item is kept or deleted in
-  // the page's order, the counts, the roster and the cursor become the
-  // page's, the health becomes the page's when it brought one, and the time
-  // of the sync is kept when the page reached head. Resolves true.
-  applyPage(page: PageWrite, expectCursor: number): Promise<boolean> {
-    return this.#change((store) => [store.get(CURSOR)], (store, [cursor]) => {
-      if (cursorOf(cursor) !== expectCursor) return false;
+  // Where a writer that begins now stands: the cache's epoch and its cursor,
+  // from one transaction. A store that holds no epoch, a new one or one that
+  // was emptied, is given a new epoch here, so that no two caches ever have
+  // the same one.
+  stand(): Promise<Stand> {
+    return this.#change((store) => [store.get(EPOCH), store.get(CURSOR)], (store, [kept, cursor]) => {
+      const at = { epoch: epochOf(kept), cursor: cursorOf(cursor) };
+      if (at.epoch === "") {
+        at.epoch = newUuid();
+        store.put(at.epoch, EPOCH);
+      }
+      return at;
+    });
+  }
+
+  // Takes one page of a sync that was asked for from `at`. It is written only
+  // where the cache is the writer's and its cursor is still where the page
+  // was asked from: each item is kept or deleted in the page's order, the
+  // counts, the roster and the cursor become the page's, the health becomes
+  // the page's when it brought one, and the time of the sync is kept when
+  // the page reached head. Where another writer has moved the cursor
+  // meanwhile (7.8), nothing is written, and what was found says how far.
+  applyPage(page: PageWrite, at: Stand): Promise<Found> {
+    return this.#change((store) => [store.get(EPOCH), store.get(CURSOR)], (store, [epoch, cursor]) => {
+      const found = { written: false, epoch: epochOf(epoch), cursor: cursorOf(cursor) };
+      if (found.epoch !== at.epoch || found.cursor !== at.cursor || page.next < found.cursor) return found;
       for (const item of page.items) keep(store, item);
       store.put(page.counts, COUNTS);
       store.put(page.roster, ROSTER);
       if (page.health !== null) store.put(page.health, HEALTH);
       if (page.syncedAt !== null) store.put(page.syncedAt, SYNCED_AT);
       store.put(page.next, CURSOR);
-      return true;
+      return { ...found, written: true };
     });
   }
 
-  // Takes the event `seq` of the stream. When the cursor is at `seq` or past
-  // it, the cache has the event already: nothing is written, and it resolves
-  // false. Else the event's item is kept or deleted, or its device takes the
-  // place of the roster's entry of the same device id, or joins the roster,
-  // and the cursor becomes `seq`. Resolves true.
-  applyEvent(seq: number, change: { item?: Item; device?: Device }): Promise<boolean> {
+  // Takes the event `seq` of the stream for a writer that stands at `at`. It
+  // is written only where the cache is the writer's, its cursor is not behind
+  // the writer, and the cursor is below `seq`: the event's item is kept or
+  // deleted, or its device takes the place of the roster's entry of the same
+  // device id, or joins the roster, and the cursor becomes `seq`. Where the
+  // cursor is at `seq` or past it, the cache has the event already, from
+  // another writer, and nothing is written.
+  applyEvent(seq: number, change: { item?: Item; device?: Device }, at: Stand): Promise<Found> {
     const { item, device } = change;
     const ask = (store: IDBObjectStore): IDBRequest[] =>
-      device === undefined ? [store.get(CURSOR)] : [store.get(CURSOR), store.get(ROSTER)];
-    return this.#change(ask, (store, [cursor, kept]) => {
-      if (seq <= cursorOf(cursor)) return false;
+      device === undefined ? [store.get(EPOCH), store.get(CURSOR)] : [store.get(EPOCH), store.get(CURSOR), store.get(ROSTER)];
+    return this.#change(ask, (store, [epoch, cursor, kept]) => {
+      const found = { written: false, epoch: epochOf(epoch), cursor: cursorOf(cursor) };
+      if (movedUnder(at, found) || seq <= found.cursor) return found;
       if (item !== undefined) keep(store, item);
       if (device !== undefined) {
         const roster = rosterOf(kept) ?? [];
@@ -199,36 +268,45 @@ export class Cache {
         store.put(roster, ROSTER);
       }
       store.put(seq, CURSOR);
-      return true;
+      return { ...found, written: true };
     });
   }
 
-  // The cursor becomes `seq` when that is above it: an event that changes nothing the cache keeps.
-  async advance(seq: number): Promise<void> {
-    await this.#change((store) => [store.get(CURSOR)], (store, [cursor]) => {
-      if (seq > cursorOf(cursor)) store.put(seq, CURSOR);
-    });
+  // The cursor becomes `seq` on the same conditions: an event that changes nothing the cache keeps.
+  advance(seq: number, at: Stand): Promise<Found> {
+    return this.applyEvent(seq, {}, at);
   }
 
-  // After a 410: every snapshot is deleted and the open items hera listed take
-  // their place, those of them that are in the unread stream; the cursor
-  // becomes `head`, and the time of the sync `syncedAt`. The counts, the
-  // health and the roster are left for the sync that follows.
-  async replaceAll(open: Item[], head: number, syncedAt: number): Promise<void> {
-    await this.#change((store) => [store.getAllKeys()], (store, [keys]) => {
+  // After a 410: the cache is replaced whole, for a writer that stands at
+  // `at`. Every snapshot is deleted and the open items hera listed take their
+  // place, those of them that are in the unread stream; the cursor becomes
+  // `head`, wherever it stood, and the time of the sync `syncedAt`; and the
+  // cache has a new epoch, by which every other writer learns that it was
+  // replaced. The counts, the health and the roster are left for the sync
+  // that follows. Resolves with the writer's new stand.
+  //
+  // It is made only where the cache is still the one the writer read. Where
+  // another writer has replaced it or the store was emptied meanwhile,
+  // nothing is written, and it resolves null.
+  replaceAll(open: Item[], head: number, syncedAt: number, at: Stand): Promise<Stand | null> {
+    return this.#change((store) => [store.get(EPOCH), store.getAllKeys()], (store, [epoch, keys]) => {
+      if (epochOf(epoch) !== at.epoch) return null;
       if (Array.isArray(keys)) for (const key of keys) if (isItemKey(key)) store.delete(key);
       for (const item of open) keep(store, item);
+      const now = { epoch: newUuid(), cursor: head };
+      store.put(now.epoch, EPOCH);
       store.put(head, CURSOR);
       store.put(syncedAt, SYNCED_AT);
+      return now;
     });
   }
 
   // The 7 days of 7.3, at each open. A sync that reaches head confirms the
   // whole cache. When none has, or the last one is more than CACHE_MAX_AGE_MS
   // before `now`, every key of the store is deleted, so that the cursor reads
-  // 0 and the next sync builds the cache again, and it resolves true. Else it
-  // resolves false, and nothing is changed. A time that cannot be read
-  // confirms nothing, and counts as none.
+  // 0, no epoch is left and the next sync builds the cache again, and it
+  // resolves true. Else it resolves false, and nothing is changed. A time
+  // that cannot be read confirms nothing, and counts as none.
   pruneStale(now: number): Promise<boolean> {
     return this.#change((store) => [store.get(SYNCED_AT)], (store, [syncedAt]) => {
       if (isMoment(syncedAt) && now - syncedAt <= CACHE_MAX_AGE_MS) return false;

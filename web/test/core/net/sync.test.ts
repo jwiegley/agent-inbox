@@ -21,8 +21,8 @@ import type { Identity } from "../../../src/core/net/client";
 import { SyncEngine, faultReport } from "../../../src/core/net/sync";
 import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync";
 import { Cache } from "../../../src/core/store/cache";
-import type { PageWrite } from "../../../src/core/store/cache";
-import { openDb, wipeAll } from "../../../src/core/store/db";
+import type { Found, PageWrite, Stand } from "../../../src/core/store/cache";
+import { openDb, requested, wipeAll } from "../../../src/core/store/db";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
 import type { Device } from "../../../src/core/wire/device";
@@ -32,6 +32,7 @@ import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
+import { decodeCounts } from "../../../src/core/wire/sync";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { fixture } from "../../support/node";
@@ -73,6 +74,8 @@ const COUNTS_FRAME = 'event: counts\ndata: {"unread": 0, "blocking": 0, "rest": 
 
 let f: ScriptedFetch;
 let clock: TestClock;
+// The browser's storage: every connection to it is one tab's or window's.
+let factory: IDBFactory;
 let db: IDBDatabase;
 let cache: Cache;
 let identity: Identity;
@@ -95,7 +98,8 @@ let faults: [FaultKind, string][];
 async function setUp(): Promise<void> {
   f = new ScriptedFetch();
   clock = new TestClock();
-  db = await openDb(new IDBFactory());
+  factory = new IDBFactory();
+  db = await openDb(factory);
   cache = new Cache(db);
   identity = { deviceId: OWN, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
   client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
@@ -208,6 +212,18 @@ async function goLive(head: number = 1001, events: unknown[] = [itemEvent(1001, 
   expect(engine.state.get()).toEqual({ name: "live" });
 }
 
+// A write of another tab or window, or of an earlier open: an event stored by a writer that stands where the cache does.
+async function stored(seq: number, change: { item?: Item; device?: Device }, by: Cache = cache): Promise<void> {
+  await by.applyEvent(seq, change, await by.stand());
+}
+
+// Every record of the store `cache`, by its key.
+async function records(): Promise<[string, unknown][]> {
+  const store = db.transaction("cache").objectStore("cache");
+  const [keys, values] = await Promise.all([requested(store.getAllKeys()), requested(store.getAll())]);
+  return keys.map((key, index) => [String(key), values[index] as unknown]);
+}
+
 // The ids of the snapshots the cache holds.
 async function cachedIds(): Promise<string[]> {
   return (await cache.read()).items.map((kept) => kept.id);
@@ -305,9 +321,9 @@ describe("the machine (7.4)", () => {
   it("a page written as the page is hidden is still reported, and is no news of hera", async () => {
     // The page's write is on its way when the page goes hidden: it lands, and the cursor with it.
     class HidingCache extends Cache {
-      override applyPage(write: PageWrite, expectCursor: number): Promise<boolean> {
+      override applyPage(write: PageWrite, at: Stand): Promise<Found> {
         engine.setVisible(false);
-        return super.applyPage(write, expectCursor);
+        return super.applyPage(write, at);
       }
     }
     cache = new HidingCache(db);
@@ -487,7 +503,10 @@ describe("a page (C2.4)", () => {
     expect([changes, (await cache.read()).counts]).toEqual([[], null]);
   });
 
-  it("aPageOvertakenOnItsWayIsReadAgainFromTheNewCursor", async () => {
+  // SyncEngineContractTests.aPageOvertakenOnItsWayIsReadAgainFromTheNewCursor, changed by 7.8: the Swift's cursor is
+  // one process's own, so a cursor that moved meant this engine had the events. Here it means another tab stored
+  // them, so the page is not written over the newer snapshot, and is still reported, from the engine's own place.
+  it("aPageOvertakenOnItsWayIsReportedFromTheEnginesOwnPlace", async () => {
     const newer = sample("c17-poll");
     const older = { ...newer, state: "marked_read" };
     const badge = (n: number): JsonObject => ({ ...COUNTS, badge: n });
@@ -495,33 +514,38 @@ describe("a page (C2.4)", () => {
     f.on("GET", "/v1/sync", async () => {
       if (!first) return page({ next: 30, head: 30, counts: badge(2) });
       first = false;
-      // While the first page is on its way, a frame of the stream, or another
-      // tab, stores the poll at seq 30 and moves the cursor there.
-      await cache.applyEvent(30, { item: decodeItem(newer) });
+      // While the first page is on its way, another tab's stream stores the poll at seq 30 and moves the cursor there.
+      await stored(30, { item: decodeItem(newer) });
       return page({ events: [event(20, "item", older)], next: 20, head: 30, counts: badge(1) });
     });
     engine.setVisible(true);
     await settle();
     expect(engine.state.get()).toEqual({ name: "live" });
-    expect(syncsAfter()).toEqual(["after=0", "after=30"]);
+    // The next page is asked from the engine's own place, not from the cursor the other tab moved, and so is the stream.
+    expect(asked().map((request) => request.split("&")[0])).toEqual(["/v1/sync?after=0", "/v1/sync?after=20", "/v1/stream?after=30"]);
+    // Neither page was written: the cache was past each, and keeps the newer snapshot and its own cursor.
     const kept = await cache.read();
-    expect([kept.items.map((entry) => entry.state), kept.cursor, kept.counts?.badge]).toEqual([["open"], 30, 2]);
-    expect(changes).toHaveLength(1);
+    expect([kept.items.map((entry) => entry.state), kept.cursor, kept.counts]).toEqual([["open"], 30, null]);
+    // Both were reported: the poll by its id, for the screen to read the cache's snapshot of it.
+    expect(changes).toEqual([pageChange({ items: [POLL], counts: decodeCounts(badge(1)) }), pageChange({ counts: decodeCounts(badge(2)), serverTime: "2026-11-07T22:20:05.311Z" })]);
   });
 
-  it("a page overtaken on its way is not the sync's end, though it reached head", async () => {
+  it("a page overtaken on its way that reached head is this engine's sync all the same", async () => {
     let first = true;
     f.on("GET", "/v1/sync", async () => {
       if (!first) return page({ next: 30, head: 30 });
       first = false;
-      // hera's head was 20 when it read the page; the cursor is at 30 before the page is back.
-      await cache.applyEvent(30, { item: item("c17-poll") });
+      // hera's head was 20 when it read the page; another tab has the cursor at 30 before the page is back.
+      await stored(30, { item: item("c17-poll") });
       return page({ events: [itemEvent(20, "prose-yesno")], next: 20, head: 20 });
     });
     engine.setVisible(true);
     await settle();
-    expect(asked().map((request) => request.split("&")[0])).toEqual(["/v1/sync?after=0", "/v1/sync?after=30", "/v1/stream?after=30"]);
-    expect([await cachedIds(), await cache.cursor(), changes.length]).toEqual([[POLL], 30, 1]);
+    // The engine has what hera held at its head, and its stream brings the rest from its own place.
+    expect(asked().map((request) => request.split("&")[0])).toEqual(["/v1/sync?after=0", "/v1/stream?after=20"]);
+    expect([await cachedIds(), await cache.cursor()]).toEqual([[POLL], 30]);
+    expect(changes).toEqual([pageChange({ items: [YESNO], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(engine.connection.get().lastSyncedMs).toBe(T0);
   });
 
   it("aDigestThatDiffersIsReportedWhileTheCheckIsOn", async () => {
@@ -600,7 +624,7 @@ describe("the resync (C2.5; 7.3)", () => {
   it("a410FromTheSyncOrTheStreamResyncsWithoutReadingAnyHistory", async () => {
     const open: Answer = { status: 200, json: { items: [sample("c17-poll"), sample("answered"), { id: 7 }], head: 2000 } };
     // What the cache held before: an item hera no longer lists, at a cursor too far behind.
-    await cache.applyEvent(12, { item: item("prose-yesno") });
+    await stored(12, { item: item("prose-yesno") });
     f.on("GET", "/v1/sync", inTurn(RESYNC, page({ next: 2000, head: 2000 })));
     f.on("GET", "/v1/items", open);
     engine.setVisible(true);
@@ -664,7 +688,7 @@ describe("the resync (C2.5; 7.3)", () => {
   });
 
   it("a resync that hera refuses, or that brings no answer, backs off with nothing replaced", async () => {
-    await cache.applyEvent(12, { item: item("prose-yesno") });
+    await stored(12, { item: item("prose-yesno") });
     f.on("GET", "/v1/sync", RESYNC);
     f.on("GET", "/v1/items", inTurn({ fail: true }, NOT_FOUND));
     engine.setVisible(true);
@@ -729,8 +753,8 @@ describe("the stream's messages (C2.4)", () => {
     // A cache whose next write of an event is refused, once.
     class FailingCache extends Cache {
       failNext = false;
-      override applyEvent(seq: number, write: { item?: Item; device?: Device }): Promise<boolean> {
-        if (!this.failNext) return super.applyEvent(seq, write);
+      override applyEvent(seq: number, write: { item?: Item; device?: Device }, at: Stand): Promise<Found> {
+        if (!this.failNext) return super.applyEvent(seq, write, at);
         this.failNext = false;
         return Promise.reject(new Error("the store refused the write"));
       }
@@ -838,6 +862,262 @@ describe("the stream's messages (C2.4)", () => {
   });
 });
 
+// The closing wave's S3 (the whole-branch review, engine 2 and 4): the cache
+// is every tab's of the browser, so an engine reports by its own place, and
+// a write is conditional on where its writer stands.
+describe("two tabs on one database (7.8)", () => {
+  // A tab or window of the browser: a connection of its own to the same
+  // database, and over it a cache, a client, a stream and an engine of its
+  // own, as the same device.
+  interface Tab {
+    f: ScriptedFetch;
+    cache: Cache;
+    engine: SyncEngine;
+    changes: SyncChange[];
+    // The body of the stream this tab last opened.
+    stream: () => StreamScript;
+    // The cursor each of its syncs was asked from.
+    syncsAfter: () => string[];
+  }
+  let tabs: Tab[];
+
+  async function tab(): Promise<Tab> {
+    const own = new ScriptedFetch();
+    const kept = new Cache(await openDb(factory));
+    const reported: SyncChange[] = [];
+    let body = new StreamScript();
+    own.on("GET", "/v1/stream", () => {
+      body = new StreamScript();
+      return { status: 200, stream: body };
+    });
+    const made = new SyncEngine({
+      client: new GatewayClient({ fetch: own.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout }),
+      cache: kept, build: BUILD, lastSyncedMs: null,
+      now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+      onChange: (reportedChange) => { reported.push(reportedChange); },
+      onRevoked: async () => {},
+      onFault: (kind, error) => { faults.push([kind, faultReport(kind, error)]); },
+    });
+    const one: Tab = {
+      f: own, cache: kept, engine: made, changes: reported, stream: () => body,
+      syncsAfter: () => own.requests.filter((r) => r.path === "/v1/sync").map((r) => r.query.split("&")[0] ?? ""),
+    };
+    tabs.push(one);
+    return one;
+  }
+
+  beforeEach(() => {
+    tabs = [];
+  });
+  afterEach(() => {
+    for (const one of tabs) one.engine.stop();
+  });
+
+  // Two tabs, in the order asked for: `first` is the one whose writes land first.
+  async function two(order: "a first" | "b first"): Promise<[Tab, Tab]> {
+    const a = await tab(), b = await tab();
+    return order === "a first" ? [a, b] : [b, a];
+  }
+
+  const ROSTER_DEVICE = device("bbbbbbbbbbbb", "iPad");
+  // What hera sends on every stream: an item, a message, a device of the roster, and a second item.
+  const FRAMES = [sseOf(itemEvent(1001, "c17-poll")), sseOf(event(1002, "message", MESSAGE)), sseOf(event(1003, "roster", ROSTER_DEVICE)), sseOf(itemEvent(1004, "prose-yesno"))];
+  const FRAME_CHANGES = [change({ items: [POLL] }), change({ messages: [decodeChatMessage(MESSAGE)] }), change({ roster: [decodeDevice(ROSTER_DEVICE)] }), change({ items: [YESNO] })];
+
+  for (const order of ["a first", "b first"] as const) {
+    it("eachEventOfTheStreamIsReportedInBothTabsWhicheverWroteIt, " + order, async () => {
+      const [first, second] = await two(order);
+      for (const one of [first, second]) {
+        one.f.on("GET", "/v1/sync", page({ next: 1000, head: 1000 }));
+        one.engine.setVisible(true);
+      }
+      await settle();
+      expect([first.engine.state.get().name, second.engine.state.get().name]).toEqual(["live", "live"]);
+      // hera writes each frame to both streams: the first tab's has settled before the second's arrives.
+      for (const text of FRAMES) first.stream().push(text);
+      await settle();
+      for (const text of FRAMES) second.stream().push(text);
+      await settle();
+      // The first wrote every event; the second wrote none, and reported each all the same.
+      expect(first.changes.slice(1)).toEqual(FRAME_CHANGES);
+      expect(second.changes.slice(1)).toEqual(FRAME_CHANGES);
+      const kept = await cache.read();
+      expect([kept.cursor, kept.items.map((entry) => entry.id), kept.roster?.map((entry) => entry.device_id)]).toEqual([1004, [POLL, YESNO], ["bbbbbbbbbbbb"]]);
+      expect(faults).toEqual([]);
+    });
+
+    it("eachEventIsReportedInBothTabsWhenTheFramesArriveTogether, " + order, async () => {
+      const [first, second] = await two(order);
+      for (const one of [first, second]) {
+        one.f.on("GET", "/v1/sync", page({ next: 1000, head: 1000 }));
+        one.engine.setVisible(true);
+      }
+      await settle();
+      // Frame by frame to both, with nothing settled between: whichever transaction is first writes.
+      for (const text of FRAMES) {
+        first.stream().push(text);
+        second.stream().push(text);
+      }
+      await settle();
+      expect(first.changes.slice(1)).toEqual(FRAME_CHANGES);
+      expect(second.changes.slice(1)).toEqual(FRAME_CHANGES);
+      expect([await cache.cursor(), await cachedIds()]).toEqual([1004, [POLL, YESNO]]);
+    });
+
+    it("aPageOvertakenByTheOtherTabIsReportedAndNotWrittenAgain, " + order, async () => {
+      const [first, second] = await two(order);
+      const events = [itemEvent(1001, "c17-poll"), event(1002, "message", MESSAGE), itemEvent(1003, "prose-yesno")];
+      const whole = page({ events, next: 1003, head: 1003 });
+      // Both ask from 0. The second's page is held on its way until the first's has landed.
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      first.f.on("GET", "/v1/sync", whole);
+      second.f.on("GET", "/v1/sync", async () => {
+        await held;
+        return whole;
+      });
+      second.engine.setVisible(true);
+      await settle();
+      first.engine.setVisible(true);
+      await settle();
+      expect([first.engine.state.get().name, await cache.cursor()]).toEqual(["live", 1003]);
+      const written = await records();
+      release();
+      await settle();
+      // The second tab reports the page it asked for, items and message, asks for no page again, and wrote nothing.
+      const reported = pageChange({ items: [POLL, YESNO], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z" });
+      expect(first.changes).toEqual([reported]);
+      expect(second.changes).toEqual([reported]);
+      expect([second.syncsAfter(), second.engine.state.get().name]).toEqual([["after=0"], "live"]);
+      expect(second.f.requests.at(-1)?.query).toBe("after=1003");
+      expect(await records()).toEqual(written);
+    });
+
+    it("aPageTheOtherTabHasPartOfIsWrittenFromWhereTheCacheStands, " + order, async () => {
+      const [first, second] = await two(order);
+      // The first tab takes 1001 alone, and its stream stays silent; the second's page, asked from 0, brings 1001 to 1003.
+      first.f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll", { ask: "the newer snapshot" })], next: 1001, head: 1001 }));
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      second.f.on("GET", "/v1/sync", async () => {
+        await held;
+        return page({ events: [itemEvent(1001, "c17-poll", { ask: "the older snapshot" }), event(1002, "message", MESSAGE), itemEvent(1003, "prose-yesno")], next: 1003, head: 1003 });
+      });
+      second.engine.setVisible(true);
+      await settle();
+      first.engine.setVisible(true);
+      await settle();
+      expect(await cache.cursor()).toBe(1001);
+      release();
+      await settle();
+      // What the cache had is left as the first tab wrote it, and what it lacked is written; the second reports its whole page.
+      const kept = await cache.read();
+      expect([kept.cursor, kept.items.map((entry) => entry.id + " " + String(entry.ask))]).toEqual([1003, [POLL + " the newer snapshot", YESNO + " " + String(item("prose-yesno").ask)]]);
+      expect(second.changes).toEqual([pageChange({ items: [POLL, YESNO], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z" })]);
+      expect(second.syncsAfter()).toEqual(["after=0"]);
+    });
+
+    it("aResyncInOneTabIsAReloadInTheOther, " + order, async () => {
+      // What the cache held before: an item hera no longer lists, at a cursor too far behind.
+      await stored(12, { item: item("prose-yesno") });
+      const [first, second] = await two(order);
+      const open: Answer = { status: 200, json: { items: [sample("c17-poll")], head: 2000 } };
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      for (const one of [first, second]) one.f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=12&") ? RESYNC : page({ next: 2001, head: 2001, events: sent.query.startsWith("after=2000&") ? [itemEvent(2001, "c17-poll", { stream: null, state: "answered" })] : [] })));
+      first.f.on("GET", "/v1/items", open);
+      second.f.on("GET", "/v1/items", async () => {
+        await held;
+        return open;
+      });
+      // Both meet the 410. The second's open items are held on their way; the first replaces the cache, syncs on, and
+      // takes event 2001, by which the poll leaves the stream.
+      second.engine.setVisible(true);
+      await settle();
+      first.engine.setVisible(true);
+      await settle();
+      expect([first.engine.state.get().name, await cache.cursor(), await cachedIds()]).toEqual(["live", 2001, []]);
+      expect(first.changes.map((reported) => [reported.items, reported.resynced])).toEqual([[[POLL], true], [[POLL], false]]);
+      // The second's open items arrive late, read at head 2000 with the poll still open. Its replacement is not made:
+      // the cache is another epoch's. It reloads from the cache, and goes on from the stored cursor.
+      release();
+      await settle();
+      expect([await cache.cursor(), await cachedIds()]).toEqual([2001, []]);
+      expect(second.changes[0]).toEqual(change({ items: [], counts: decodeCounts(COUNTS), roster: [], resynced: true }));
+      expect(second.syncsAfter()).toEqual(["after=12", "after=2001"]);
+      expect(second.engine.state.get().name).toBe("live");
+      expect(faults).toEqual([]);
+    });
+  }
+
+  it("aTabShownAgainSyncsFromItsOwnPlaceAndReportsWhatItMissed", async () => {
+    const a = await tab(), b = await tab();
+    for (const one of [a, b]) {
+      one.f.on("GET", "/v1/sync", page({ next: 1000, head: 1000 }));
+      one.engine.setVisible(true);
+    }
+    await settle();
+    // B is hidden; A's stream brings an item and a message, which the cache keeps no trace of.
+    b.engine.setVisible(false);
+    a.stream().push(sseOf(itemEvent(1001, "c17-poll")));
+    a.stream().push(sseOf(event(1002, "message", MESSAGE)));
+    await settle();
+    expect(await cache.cursor()).toBe(1002);
+    // Shown again, B asks from its own place, where a cursor shared with A would have told it nothing.
+    b.f.on("GET", "/v1/sync", (sent) => page({ events: sent.query.startsWith("after=1000&") ? [itemEvent(1001, "c17-poll"), event(1002, "message", MESSAGE)] : [], next: 1002, head: 1002 }));
+    b.engine.setVisible(true);
+    await settle();
+    expect(b.syncsAfter()).toEqual(["after=0", "after=1000"]);
+    expect(b.changes.at(-1)).toEqual(pageChange({ items: [POLL], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z" }));
+    expect(b.f.requests.at(-1)?.query).toBe("after=1002");
+  });
+
+  it("aCacheEmptiedUnderALiveStreamIsNeverJumped", async () => {
+    const a = await tab();
+    a.f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));
+    a.engine.setVisible(true);
+    await settle();
+    expect([a.engine.state.get().name, await cachedIds()]).toEqual(["live", [POLL]]);
+    // Another window empties the stores, as a revocation it read or a later pairing's commit does; the cursor reads 0.
+    await wipeAll(db);
+    a.f.on("GET", "/v1/sync", (sent) => page({ events: sent.query.startsWith("after=0&") ? [itemEvent(1001, "c17-poll"), itemEvent(1002, "prose-yesno")] : [], next: 1002, head: 1002 }));
+    // The next event of A's stream would have set the cursor to 1002 over a cache without the poll, for good.
+    a.stream().push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    // Nothing was written into the emptied cache by the old place: A took its place again, said so, and read on from 0.
+    expect(a.changes.slice(1, 3)).toEqual([
+      change({ resynced: true }),
+      pageChange({ items: [POLL, YESNO], serverTime: "2026-11-07T22:20:05.311Z" }),
+    ]);
+    expect(a.syncsAfter()).toEqual(["after=0", "after=0"]);
+    expect([await cache.cursor(), await cachedIds(), a.engine.state.get().name]).toEqual([1002, [POLL, YESNO], "live"]);
+    expect(faults).toEqual([]);
+  });
+
+  it("aCacheReplacedAgainAndAgainWaitsADelayBeforeItsSecondReload", async () => {
+    const a = await tab();
+    // A cache that is emptied each time a page is written: every round ends in a cache that moved.
+    class Emptied extends Cache {
+      override async applyPage(write: PageWrite, at: Stand): Promise<Found> {
+        await wipeAll(db);
+        return super.applyPage(write, at);
+      }
+    }
+    const made = new SyncEngine({
+      client: new GatewayClient({ fetch: a.f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout }),
+      cache: new Emptied(db), build: BUILD, lastSyncedMs: null,
+      now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+      onChange: () => {}, onRevoked: async () => {},
+    });
+    a.f.on("GET", "/v1/sync", page({ next: 5, head: 5 }));
+    made.setVisible(true);
+    await settle();
+    // One reload without a delay, and then the delay: two syncs, and no more until it has passed.
+    expect([a.syncsAfter().length, made.state.get()]).toEqual([2, { name: "backoff", untilMs: T0 + 1_000 }]);
+    made.stop();
+  });
+});
+
 // The closing wave's S6 (the whole-branch review, engine 7).
 describe("the stream's opening (7.4)", () => {
   it("liveIsEnteredOnlyOnA200OfTheEventStreamType", async () => {
@@ -876,7 +1156,7 @@ describe("refusals and failures (7.4)", () => {
         order.push(reported.revoked ? "revoked" : "changed");
       },
     };
-    await cache.applyEvent(5, { item: item("c17-poll") });
+    await stored(5, { item: item("c17-poll") });
     makeEngine({ ...deps, lastSyncedMs: 1_794_000_000_000 });
     f.on("GET", "/v1/sync", REVOKED);
     engine.setVisible(true);
@@ -1048,7 +1328,7 @@ describe("refusals and failures (7.4)", () => {
 
   it("a cache that cannot be read backs off, and nothing is sent from a cursor that is not known", async () => {
     class UnreadableCache extends Cache {
-      override cursor(): Promise<number> {
+      override stand(): Promise<Stand> {
         return Promise.reject(new Error("the store could not be read"));
       }
     }
@@ -1067,8 +1347,8 @@ describe("faults (7.4)", () => {
   // A cache whose writes of a page are refused while `broken`.
   class BrokenCache extends Cache {
     broken = true;
-    override applyPage(write: PageWrite, expectCursor: number): Promise<boolean> {
-      return this.broken ? Promise.reject(new DOMException("The transaction was aborted.", "AbortError")) : super.applyPage(write, expectCursor);
+    override applyPage(write: PageWrite, at: Stand): Promise<Found> {
+      return this.broken ? Promise.reject(new DOMException("The transaction was aborted.", "AbortError")) : super.applyPage(write, at);
     }
   }
 
@@ -1196,8 +1476,8 @@ describe("faults (7.4)", () => {
   it("aFrameWhoseWriteFailsSetsTheStoreFault", async () => {
     class FailingCache extends Cache {
       failNext = false;
-      override applyEvent(seq: number, write: { item?: Item; device?: Device }): Promise<boolean> {
-        if (!this.failNext) return super.applyEvent(seq, write);
+      override applyEvent(seq: number, write: { item?: Item; device?: Device }, at: Stand): Promise<Found> {
+        if (!this.failNext) return super.applyEvent(seq, write, at);
         this.failNext = false;
         return Promise.reject(new DOMException("The quota has been exceeded.", "QuotaExceededError"));
       }

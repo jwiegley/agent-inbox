@@ -43,6 +43,25 @@
 // sync's or the stream's, is a refusal like any other, so that a hera that
 // answers every cursor with 410 is asked again after a delay and not at once.
 //
+// The cache is every tab's and window's of the browser, each with an engine
+// and a stream of its own (7.8). So an engine reports by its own place, which
+// it keeps in memory: the cache's epoch as it read it, and the seq of the
+// last event it has itself taken and reported. It asks each page and opens
+// its stream from that seq, never from the cursor another tab moved. A write
+// is conditional in its own transaction (store/cache.ts):
+//
+// - Where the cache is not yet past the event, the event is written and the
+//   cursor moves forward.
+// - Where another tab has stored it already, nothing is written, and the
+//   event is applied in this tab and reported all the same: its item by its
+//   id, for the screen to read the cache's snapshot, which is the same or a
+//   newer one; a message and a hold from the event itself.
+// - Where the cache is another epoch's than the engine's, or its cursor is
+//   behind the engine, another tab replaced the cache whole, by its resync,
+//   or the store was emptied. The engine writes nothing: it takes its place
+//   from the cache again, reports everything the cache holds as a resync's
+//   change, and goes on from the stored cursor, once without a delay.
+//
 // The gateway decides every state and every number (C1.1, C2.6): the engine
 // stores what hera sends, as cache.ts keeps it, and reports each thing it
 // applied as one SyncChange. It verifies no audit record, keeps no journal,
@@ -50,7 +69,8 @@
 // roster to the change for the modules that do.
 import { servedDigestDiffers } from "../digest";
 import { Cell } from "../observe";
-import type { Cache } from "../store/cache";
+import { movedUnder } from "../store/cache";
+import type { Cache, PageWrite, Stand } from "../store/cache";
 import { DecodeError } from "../wire/decode";
 import type { Device } from "../wire/device";
 import { KNOWN, isKnown } from "../wire/enums";
@@ -200,8 +220,13 @@ function faultOf(error: unknown): FaultKind | null {
   return "internal";
 }
 
-// What follows a failure: the cache is replaced and the round goes on, the delay is waited, or the loop ends.
-type Step = "resync" | "backoff" | "over";
+// The cache is no longer the one the engine stands in: another tab replaced it, or the store was emptied (7.8).
+class CacheMoved extends Error {}
+
+// What follows a failure: the cache is replaced and the round goes on, the
+// engine takes its place from the cache again and the round goes on, the
+// delay is waited, or the loop ends.
+type Step = "resync" | "reload" | "backoff" | "over";
 
 // A change that carries `part` and nothing else.
 function changeOf(part: Partial<SyncChange>): SyncChange {
@@ -213,12 +238,15 @@ function idsOf(items: readonly Item[]): string[] {
   return [...new Set(items.map((item) => item.id))];
 }
 
+// An item of a page, with the seq of the event that brought it.
+interface Brought { seq: number; item: Item }
+
 // What a page's events hold, in the page's order. A `roster` event is passed
 // over, the page's `roster` being the whole roster, and so is an event of a
 // type this build does not list. An event whose envelope or data could not be
 // read is counted.
-function readEvents(events: readonly (WireEvent | null)[]): { items: Item[]; messages: ChatMessage[]; holds: Hold[]; unreadable: number } {
-  const items: Item[] = [];
+function readEvents(events: readonly (WireEvent | null)[]): { items: Brought[]; messages: ChatMessage[]; holds: Hold[]; unreadable: number } {
+  const items: Brought[] = [];
   const messages: ChatMessage[] = [];
   const holds: Hold[] = [];
   let unreadable = 0;
@@ -229,7 +257,7 @@ function readEvents(events: readonly (WireEvent | null)[]): { items: Item[]; mes
     }
     const payload = event.payload;
     switch (payload.type) {
-      case "item": items.push(payload.item); break;
+      case "item": items.push({ seq: event.seq, item: payload.item }); break;
       case "message": messages.push(payload.message); break;
       case "hold": holds.push(payload.hold); break;
       case "undecodable": unreadable += 1; break;
@@ -290,6 +318,12 @@ export class SyncEngine {
   // ended, so that there is one loop at a time, whatever a loop that was
   // aborted still has in hand.
   #loop: Promise<void> = Promise.resolve();
+  // The engine's own place in the cache: the epoch it read, and the seq of
+  // the last event it has taken and reported. Null until its first round
+  // takes one.
+  #at: Stand | null = null;
+  // True from a write that found the cache replaced or emptied until the engine has taken its place again.
+  #moved = false;
 
   constructor(deps: SyncDeps) {
     const { client, cache, build, lastSyncedMs, now, setTimeout, clearTimeout } = deps;
@@ -355,52 +389,86 @@ export class SyncEngine {
   // other.
   async #run(signal: AbortSignal): Promise<void> {
     const delays = new ReconnectPolicy();
-    // Whether the round has replaced the cache already, and begins there.
-    let resynced = false;
+    // Whether the next round begins with a resync, and how many resyncs and
+    // reloads there have been since the last delay: one of each at most.
+    let resyncFirst = false;
+    let resyncs = 0;
+    let reloads = 0;
     while (!signal.aborted && !this.#over()) {
       // How long the round's stream was open; null when none opened.
       let lived: number | null = null;
       let step: Step = "backoff";
       try {
         try {
-          lived = await this.#round(signal, resynced);
+          lived = await this.#round(signal, resyncFirst);
         } catch (error) {
-          step = await this.#failed(error, signal, !resynced);
+          step = await this.#failed(error, signal, resyncs === 0);
         }
       } catch (error) {
         this.#fault("internal", error);
       }
+      resyncFirst = false;
       if (step === "over") return;
       if (step === "resync") {
-        resynced = true;
+        resyncs += 1;
+        resyncFirst = true;
         continue;
       }
-      resynced = false;
+      // A second reload before a delay waits the delay first, and is made by the round after it.
+      if (step === "reload" && reloads === 0) {
+        reloads += 1;
+        continue;
+      }
+      resyncs = 0;
+      reloads = 0;
       if (signal.aborted) return;
       await this.#delay(delays.delayMs(lived), signal);
     }
   }
 
-  // One round: the resync when the round is owed one, the sync, and the
-  // stream from the cursor until it ends, by the loop's own abort or
-  // otherwise. Resolves with how long the stream was open. Throws whatever
-  // failed before a stream opened, which is the signal's reason when the loop
-  // was aborted before one did. A stream that ended because a frame of it
-  // could not be applied leaves its fault set, unless the loop was aborted
+  // One round: the reload when the cache was replaced under the engine, the
+  // resync when the round is owed one, the sync, and the stream from the
+  // engine's own place until it ends, by the loop's own abort or otherwise.
+  // Resolves with how long the stream was open. Throws whatever failed before
+  // a stream opened, which is the signal's reason when the loop was aborted
+  // before one did, and what ended the stream when that was a cache replaced
+  // under it. A stream that ended because a frame of it could not be applied
+  // for any other reason leaves its fault set, unless the loop was aborted
   // meanwhile.
   async #round(signal: AbortSignal, resyncFirst: boolean): Promise<number> {
+    if (this.#moved) await this.#reload();
     if (resyncFirst) await this.#resync(signal);
     this.#enter({ name: "syncing" });
     await this.#catchUp(signal);
     this.#enter({ name: "connecting" });
-    const after = await this.#kept(this.#cache.cursor());
+    const after = (await this.#place()).cursor;
     const end = await followStream(this.#streamDeps, after, () => this.#enter({ name: "live" }), (output) => this.#output(output, signal), signal);
     if (!end.opened) throw end.error;
     if (end.reason === "handler" && !signal.aborted) {
+      if (end.error instanceof CacheMoved) throw end.error;
       const kind = faultOf(end.error);
       if (kind !== null) this.#fault(kind, causeOf(end.error));
     }
     return end.livedMs;
+  }
+
+  // The engine's place in the cache: the one it keeps, or, at its first
+  // round, the cache's epoch and cursor as they stand.
+  async #place(): Promise<Stand> {
+    this.#at ??= await this.#kept(this.#cache.stand());
+    return this.#at;
+  }
+
+  // The cache was replaced or emptied under the engine (7.8): it takes its
+  // place from the cache again, and reports everything the cache holds as a
+  // resync's change, since a screen may show what the cache holds no more.
+  // What could not be read before is the replaced cache's count, and is 0.
+  async #reload(): Promise<void> {
+    this.#at = await this.#kept(this.#cache.stand());
+    const kept = await this.#kept(this.#cache.read());
+    this.#moved = false;
+    if (!this.#stopped) this.unreadable.set(0);
+    this.#report({ items: kept.items.map((item) => item.id), counts: kept.counts, health: kept.health, roster: kept.roster, resynced: true });
   }
 
   // What follows the failure `error`, with what it shows set: the clock mark
@@ -409,6 +477,10 @@ export class SyncEngine {
   // aborted is no news of hera, and no fault.
   async #failed(error: unknown, signal: AbortSignal, mayResync: boolean): Promise<Step> {
     if (signal.aborted) return "over";
+    if (error instanceof CacheMoved) {
+      this.#moved = true;
+      return "reload";
+    }
     if (error instanceof GatewayError && error.kind === "refused" && error.refusal !== null) {
       const { code, reason } = error.refusal.error;
       if (error.status === 410 && code === "resync" && mayResync) return "resync";
@@ -465,36 +537,31 @@ export class SyncEngine {
     }
   }
 
-  // Catches up: page after page of `GET /v1/sync` from the cache's cursor,
-  // until one reaches hera's head.
+  // Catches up: page after page of `GET /v1/sync` from the engine's own
+  // place, until one reaches hera's head. A page whose `next` neither reached
+  // `head` nor moved past the place is not written, and ends the sync.
   //
-  // A page's write is `applyPage` from the cursor it was asked from. When the
-  // cursor is no longer there, a frame of another tab's stream or its sync
-  // moved it while the page was on its way (7.8): the page may be older than
-  // what is kept, so nothing of it is written or reported, and it is asked
-  // again from the new cursor. A page whose `next` neither reached `head` nor
-  // moved past the cursor is not written either, and ends the sync.
-  //
-  // After the write: the events that could not be read are counted, the
+  // A page is written by #keep, as far as the cache has not taken it already,
+  // and is reported whole either way: the engine's place becomes the page's
+  // `next`. After that the events that could not be read are counted, the
   // change is reported, and the served digests are checked while that check
-  // is on. A write that landed is reported even when the page went hidden
+  // is on. A page that was taken is reported even when the page went hidden
   // meanwhile, since no later sync brings its events again.
   async #catchUp(signal: AbortSignal): Promise<void> {
     for (;;) {
-      const after = await this.#kept(this.#cache.cursor());
+      const at = await this.#place();
       const auditAfter = await this.#fn.auditAfter();
-      const page = await this.#client.call(sync({ after, auditAfter, build: this.#build }), signal);
+      const page = await this.#client.call(sync({ after: at.cursor, auditAfter, build: this.#build }), signal);
       const atHead = page.next === page.head;
-      if (!atHead && page.next <= after) throw new SyncStalled();
-      const { items, messages, holds, unreadable } = readEvents(page.events);
+      if (!atHead && page.next <= at.cursor) throw new SyncStalled();
+      const { items: brought, messages, holds, unreadable } = readEvents(page.events);
+      const items = brought.map((entry) => entry.item);
       const now = this.#fn.now();
-      const written = await this.#kept(this.#cache.applyPage({ items, next: page.next, counts: page.counts, health: page.health, roster: page.roster, syncedAt: atHead ? now : null }, after));
-      if (written) {
-        this.#count(unreadable);
-        this.#report({ items: idsOf(items), messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit, serverTime: atHead ? page.server_time : null });
-      }
+      await this.#keep(brought, { next: page.next, counts: page.counts, health: page.health, roster: page.roster, syncedAt: atHead ? now : null }, at);
+      this.#at = { epoch: at.epoch, cursor: Math.max(at.cursor, page.next) };
+      this.#count(unreadable);
+      this.#report({ items: idsOf(items), messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit, serverTime: atHead ? page.server_time : null });
       signal.throwIfAborted();
-      if (!written) continue;
       if (atHead) this.#connect({ lastHeardMs: now, lastSyncedMs: now, refusalLine: null, clockOff: false, fault: null });
       await this.#checkDigests(items, signal);
       signal.throwIfAborted();
@@ -502,15 +569,40 @@ export class SyncEngine {
     }
   }
 
+  // Writes a page that was asked for from `at`, as far as the cache has not
+  // taken it already. Where the cursor is still at `at`, the whole page is
+  // written. Where another tab's stream or sync has moved it meanwhile (7.8):
+  // past the page's `next`, nothing is written, the cache holding everything
+  // the page brought, from snapshots that are the same or newer; short of
+  // it, the events above the cursor are written from there, with what the
+  // page carries beside them. Throws CacheMoved where the cache was replaced
+  // or emptied under the engine.
+  async #keep(brought: readonly Brought[], page: Omit<PageWrite, "items">, at: Stand): Promise<void> {
+    let from = at.cursor;
+    for (;;) {
+      const items = brought.filter((entry) => entry.seq > from).map((entry) => entry.item);
+      const found = await this.#kept(this.#cache.applyPage({ ...page, items }, { epoch: at.epoch, cursor: from }));
+      if (movedUnder({ epoch: at.epoch, cursor: from }, found)) throw new CacheMoved();
+      if (found.written || found.cursor >= page.next) return;
+      from = found.cursor;
+    }
+  }
+
   // After a 410 (C2.5; the design, 7.3): the open items hera lists replace
-  // the cache's snapshots, and the cursor becomes the `head` they were read
-  // with, so nothing falls between. No history is read, since the page keeps
-  // none. The items that could not be read become the unreadable count.
+  // the cache's snapshots, under a new epoch, and the cursor becomes the
+  // `head` they were read with, so nothing falls between. No history is read,
+  // since the page keeps none. The items that could not be read become the
+  // unreadable count. Where another tab replaced the cache while the open
+  // items were on their way, this engine's replacement is not made, and it
+  // throws CacheMoved: it reloads from the other's.
   async #resync(signal: AbortSignal): Promise<void> {
     this.#enter({ name: "resyncing" });
+    const at = await this.#place();
     const open = await this.#client.call(openItems(), signal);
     const items = open.items.filter((item): item is Item => item !== null);
-    await this.#kept(this.#cache.replaceAll(items, open.head, this.#fn.now()));
+    const now = await this.#kept(this.#cache.replaceAll(items, open.head, this.#fn.now(), at));
+    if (now === null) throw new CacheMoved();
+    this.#at = now;
     if (!this.#stopped) this.unreadable.set(open.items.length - items.length);
     this.#report({ items: idsOf(items), resynced: true });
     signal.throwIfAborted();
@@ -565,50 +657,65 @@ export class SyncEngine {
     this.#report({});
   }
 
-  // One event of the stream. One whose seq the cursor has passed was applied
-  // already, by a sync or by another tab, from a snapshot that may be newer:
-  // it is left alone, and nothing is reported. Else an item and a device are
-  // written with the cursor in one transaction (cache.ts), and every other
-  // event moves the cursor alone; then the change, and for an item the check
-  // of its served digest. After a `roster` event the change carries the
-  // whole roster, as the cache now holds it.
+  // One event of the stream. One whose seq is not above the engine's own
+  // place was taken by this engine already, from its sync, and reported
+  // then: it is left alone, and nothing is reported. Else it is taken
+  // (#take): an item and a device are written with the cursor in one
+  // transaction (cache.ts) unless another tab has stored the event already,
+  // and every other event moves the cursor alone; then the change, which is
+  // reported whichever tab wrote, and for an item the check of its served
+  // digest. After a `roster` event the change carries the whole roster, as
+  // the cache now holds it.
   async #event(event: WireEvent, signal: AbortSignal): Promise<void> {
     const { seq, payload } = event;
-    if (seq <= (await this.#kept(this.#cache.cursor()))) return;
+    if (seq <= (await this.#place()).cursor) return;
     switch (payload.type) {
       case "item":
-        if (!(await this.#kept(this.#cache.applyEvent(seq, { item: payload.item })))) return;
+        await this.#take(seq, { item: payload.item });
         this.#report({ items: [payload.item.id] });
         await this.#checkDigests([payload.item], signal);
         return;
       case "roster":
-        if (!(await this.#kept(this.#cache.applyEvent(seq, { device: payload.device })))) return;
+        await this.#take(seq, { device: payload.device });
         this.#report({ roster: (await this.#kept(this.#cache.read())).roster });
         return;
       case "message":
-        await this.#kept(this.#cache.advance(seq));
+        await this.#take(seq, {});
         this.#report({ messages: [payload.message] });
         return;
       case "hold":
-        await this.#kept(this.#cache.advance(seq));
+        await this.#take(seq, {});
         this.#report({ holds: [payload.hold] });
         return;
       case "unknown":
-        await this.#kept(this.#cache.advance(seq));
+        await this.#take(seq, {});
         this.#report({});
         return;
       case "undecodable":
-        await this.#kept(this.#cache.advance(seq));
+        await this.#take(seq, {});
         this.#count(1);
         this.#report({});
         return;
     }
   }
 
-  // Moves the cursor to the seq that `id` spells, a frame's `id:`, when it spells one; the cache moves it forward only.
+  // Takes the event `seq` of the stream, which is above the engine's place:
+  // what it changes is written with the cursor, unless the cache is at `seq`
+  // or past it already, by another tab's write (7.8). Either way the engine's
+  // place becomes `seq`. Throws CacheMoved where the cache was replaced or
+  // emptied under the engine, with nothing written.
+  async #take(seq: number, change: { item?: Item; device?: Device }): Promise<void> {
+    const at = await this.#place();
+    const found = await this.#kept(this.#cache.applyEvent(seq, change, at));
+    if (movedUnder(at, found)) throw new CacheMoved();
+    this.#at = { epoch: at.epoch, cursor: seq };
+  }
+
+  // Moves the engine's place, and the cursor with it, to the seq that `id`
+  // spells, a frame's `id:`, when it spells one above the place.
   async #advanceTo(id: string | null): Promise<void> {
     const seq = seqOf(id);
-    if (seq !== null) await this.#kept(this.#cache.advance(seq));
+    if (seq !== null && seq > (await this.#place()).cursor) await this.#take(seq, {});
   }
 
   // C5.1's check, while it is on (7.6 item 5): each item's served digest

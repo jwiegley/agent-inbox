@@ -7,8 +7,8 @@
 // takes a database of its own from a new IDBFactory of fake-indexeddb.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CACHE_MAX_AGE_MS, Cache, cachedForm } from "../../../src/core/store/cache";
-import type { PageWrite } from "../../../src/core/store/cache";
+import { CACHE_MAX_AGE_MS, Cache, cachedForm, movedUnder } from "../../../src/core/store/cache";
+import type { PageWrite, Stand } from "../../../src/core/store/cache";
 import { STORES, committed, openDb, requested, wipeAll } from "../../../src/core/store/db";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
@@ -118,6 +118,31 @@ beforeEach(async () => {
   cache = new Cache(db);
 });
 
+// Where a writer that begins now stands in `of`, with `cursor` in place of the cache's own when one is given.
+async function at(cursor?: number, of: Cache = cache): Promise<Stand> {
+  const stand = await of.stand();
+  return cursor === undefined ? stand : { ...stand, cursor };
+}
+
+// The writes as a lone writer makes them, who stands where the cache does: a
+// page that was asked for from `expectCursor`, an event, a cursor moved, a
+// replacement. Each resolves with whether it was written.
+async function applyPage(write: PageWrite, expectCursor: number): Promise<boolean> {
+  return (await cache.applyPage(write, await at(expectCursor))).written;
+}
+
+async function applyEvent(seq: number, change: { item?: Item; device?: Device }): Promise<boolean> {
+  return (await cache.applyEvent(seq, change, await at())).written;
+}
+
+async function advance(seq: number): Promise<boolean> {
+  return (await cache.advance(seq, await at())).written;
+}
+
+async function replaceAll(open: Item[], head: number, syncedAt: number): Promise<boolean> {
+  return (await cache.replaceAll(open, head, syncedAt, await at())) !== null;
+}
+
 describe("what the cache keeps of an item (7.3, C1.6)", () => {
   it("the cache keeps a snapshot, never a context, and never a Positron item's words", async () => {
     const poll = item("c17-poll", { context: "ALL THE CONTEXT", context_format: "markdown" });
@@ -143,21 +168,21 @@ describe("what the cache keeps of an item (7.3, C1.6)", () => {
   it("everyWriteKeepsAPositronItemWithheld", async () => {
     const withheld = (written: Item): Item => ({ ...withheldForm(written), context: null, context_format: null });
     const applied = poll("a", { positron: true });
-    await cache.applyPage(page([applied], 1), 0);
+    await applyPage(page([applied], 1), 0);
     expect(await cache.itemByTag("a".repeat(16))).toEqual(withheld(applied));
 
     const open = poll("c", { positron: true });
-    await cache.replaceAll([open], 3, T0);
+    await replaceAll([open], 3, T0);
     expect(await cache.itemByTag("c".repeat(16))).toEqual(withheld(open));
     expect(await cache.itemByTag("a".repeat(16)), "replaceAll clears what applyPage wrote").toBeNull();
 
-    await cache.applyEvent(4, { item: poll("d", { context: "personal context" }) });
+    await applyEvent(4, { item: poll("d", { context: "personal context" }) });
     expect((await cache.itemByTag("d".repeat(16)))?.ask).toBe("Write the migration for file (2) only, or both?");
     const turned = poll("d", { positron: true });
-    await cache.applyEvent(5, { item: turned });
+    await applyEvent(5, { item: turned });
     expect(await cache.itemByTag("d".repeat(16))).toEqual(withheld(turned));
 
-    await cache.applyPage(page([applied], 6), 5);
+    await applyPage(page([applied], 6), 5);
     const again = await cache.itemByTag("a".repeat(16));
     expect(again).toEqual(withheld(applied));
     expect([again?.withheld, again?.ask, again?.options, again?.asker.title, again?.default, again?.native.location])
@@ -176,11 +201,11 @@ describe("what the cache keeps of an item (7.3, C1.6)", () => {
     };
     for (const words of POSITRON_WORDS) expect(JSON.stringify(positronWithText)).toContain(words);
 
-    expect(await cache.applyPage(page([positronWithText, withContext], 1043), 0)).toBe(true);
+    expect(await applyPage(page([positronWithText, withContext], 1043), 0)).toBe(true);
     await clean("applyPage");
-    expect(await cache.applyEvent(1044, { item: { ...positronWithText, rev: 2 } })).toBe(true);
+    expect(await applyEvent(1044, { item: { ...positronWithText, rev: 2 } })).toBe(true);
     await clean("applyEvent");
-    await cache.replaceAll([positronWithText, withContext], 1050, T0);
+    await replaceAll([positronWithText, withContext], 1050, T0);
     await clean("replaceAll");
     expect((await cache.read()).items.map((kept) => [kept.id, kept.withheld, kept.context])).toEqual([
       ["qna:2b3b5c56de32", false, null], ["qna:7d0e4b1c9a2f", true, null],
@@ -190,46 +215,48 @@ describe("what the cache keeps of an item (7.3, C1.6)", () => {
 
 describe("a write is one transaction (7.4)", () => {
   it("anEventAndItsCursorAreOneTransaction", async () => {
-    await cache.applyPage(page([item("c17-poll")], 1043), 0);
+    await applyPage(page([item("c17-poll")], 1043), 0);
     const unstorable = { ...item("prose-yesno"), notified: (() => 1) as unknown as JsonValue };   // a value IndexedDB cannot clone
-    await expect(cache.applyEvent(1044, { item: unstorable })).rejects.toThrow();
+    await expect(applyEvent(1044, { item: unstorable })).rejects.toThrow();
     expect(await cache.cursor()).toBe(1043);                                      // the cursor did not move without its item
     expect((await cache.read()).items.map((i) => i.id)).toEqual(["qna:2b3b5c56de32"]);
-    expect(await cache.applyEvent(1044, { item: item("prose-yesno") })).toBe(true);
+    expect(await applyEvent(1044, { item: item("prose-yesno") })).toBe(true);
     expect(await cache.cursor()).toBe(1044);
   });
 
   // InboxStoreContractTests.aPageIsOneTransaction: a page that fails part way writes nothing.
   it("aPageIsOneTransaction", async () => {
     const unstorable = { ...item("prose-yesno"), notified: (() => 1) as unknown as JsonValue };
-    await expect(cache.applyPage(page([item("c17-poll"), unstorable], 1044), 0)).rejects.toThrow();
+    await expect(applyPage(page([item("c17-poll"), unstorable], 1044), 0)).rejects.toThrow();
     expect(await cache.read()).toEqual({ cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null });
   });
 
   it("a page that fails leaves what an earlier page wrote, and a replacement that fails leaves it too", async () => {
     const first = page([poll("a")], 5, { health: HEALTH, roster: [device("7c1e2b9a40d3", "iPhone")], syncedAt: T0 });
-    await cache.applyPage(first, 0);
+    await applyPage(first, 0);
     const before = await cache.read();
     const other: Counts = { unread: 9, blocking: 9, rest: 0, badge: 9, check: 0, unreachable: {} };
-    await expect(cache.applyPage(page([poll("b"), uncloneable()], 9, { counts: other, syncedAt: T0 + 1 }), 5)).rejects.toThrow();
+    await expect(applyPage(page([poll("b"), uncloneable()], 9, { counts: other, syncedAt: T0 + 1 }), 5)).rejects.toThrow();
     expect(await cache.read()).toEqual(before);
-    await expect(cache.replaceAll([poll("b"), uncloneable()], 50, T0 + 1)).rejects.toThrow();
+    await expect(replaceAll([poll("b"), uncloneable()], 50, T0 + 1)).rejects.toThrow();
     expect(await cache.read()).toEqual(before);
     expect(before.items.map((kept) => kept.id)).toEqual(["qna:aaaaaaaaaaaa"]);
   });
 
   it("a write that fails rejects with the error that failed it", async () => {
-    await expect(cache.applyEvent(1, { item: uncloneable() })).rejects.toMatchObject({ name: "DataCloneError" });
+    await expect(applyEvent(1, { item: uncloneable() })).rejects.toMatchObject({ name: "DataCloneError" });
   });
 
   it("each write opens one transaction, over the store cache alone", async () => {
     const opened = vi.spyOn(db, "transaction");
-    await cache.applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), 0);
-    await cache.applyEvent(1044, { item: item("prose-yesno"), device: device("7c1e2b9a40d3", "iPhone") });
-    await cache.advance(1045);
-    await cache.replaceAll([item("c17-poll")], 1050, T0);
+    // The stand is one too: it reads the epoch and the cursor, and gives a store without an epoch its own.
+    const stand = await cache.stand();
+    expect((await cache.applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), stand)).written).toBe(true);
+    expect((await cache.applyEvent(1044, { item: item("prose-yesno"), device: device("7c1e2b9a40d3", "iPhone") }, { ...stand, cursor: 1043 })).written).toBe(true);
+    expect((await cache.advance(1045, { ...stand, cursor: 1044 })).written).toBe(true);
+    expect(await cache.replaceAll([item("c17-poll")], 1050, T0, stand)).not.toBeNull();
     await cache.pruneStale(T0 + CACHE_MAX_AGE_MS + 1);
-    expect(opened.mock.calls).toEqual(Array.from({ length: 5 }, () => ["cache", "readwrite"]));
+    expect(opened.mock.calls).toEqual(Array.from({ length: 6 }, () => ["cache", "readwrite"]));
     opened.mockRestore();
   });
 });
@@ -238,7 +265,7 @@ describe("pages and events against the cursor", () => {
   // InboxStoreTests.appliesAPage.
   it("appliesAPage", async () => {
     const counts: Counts = { unread: 2, blocking: 2, rest: 0, badge: 1, check: 0, unreachable: {} };
-    expect(await cache.applyPage(page([item("c17-poll"), item("c17-positron")], 1043, { counts }), 0)).toBe(true);
+    expect(await applyPage(page([item("c17-poll"), item("c17-positron")], 1043, { counts }), 0)).toBe(true);
     const kept = await cache.read();
     expect([kept.items.length, kept.cursor, await cache.cursor()]).toEqual([2, 1043, 1043]);
     expect(kept.counts).toEqual(counts);
@@ -246,34 +273,34 @@ describe("pages and events against the cursor", () => {
   });
 
   it("a page overtaken on its way writes nothing", async () => {
-    await cache.applyPage(page([item("c17-poll")], 1043), 0);
-    expect(await cache.applyPage(page([item("prose-yesno")], 1050), 0)).toBe(false);     // the cursor is 1043 now, not the 0 the page was asked from
+    await applyPage(page([item("c17-poll")], 1043), 0);
+    expect(await applyPage(page([item("prose-yesno")], 1050), 0)).toBe(false);     // the cursor is 1043 now, not the 0 the page was asked from
     expect([await cache.cursor(), (await cache.read()).items.length]).toEqual([1043, 1]);
   });
 
   it("a page overtaken leaves the counts, the health, the roster and the time of the last sync", async () => {
-    await cache.applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), 0);
+    await applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), 0);
     const before = await cache.read();
     const late = page([], 1050, {
       counts: { unread: 0, blocking: 0, rest: 0, badge: 0, check: 0, unreachable: {} }, health: decodeHealth({}),
       roster: [device("111111111111", "iPad")], syncedAt: T0 + 5,
     });
-    expect(await cache.applyPage(late, 0)).toBe(false);
+    expect(await applyPage(late, 0)).toBe(false);
     expect(await cache.read()).toEqual(before);
   });
 
   it("an event the cursor has passed is left alone", async () => {
-    await cache.applyPage(page([item("c17-poll")], 1043), 0);
-    expect(await cache.applyEvent(1043, { item: item("c17-poll", { ask: "older" }) })).toBe(false);
+    await applyPage(page([item("c17-poll")], 1043), 0);
+    expect(await applyEvent(1043, { item: item("c17-poll", { ask: "older" }) })).toBe(false);
     expect((await cache.read()).items[0]!.ask).toBe(item("c17-poll").ask);
-    expect(await cache.applyEvent(1042, { device: device("111111111111", "iPad") })).toBe(false);
+    expect(await applyEvent(1042, { device: device("111111111111", "iPad") })).toBe(false);
     expect((await cache.read()).roster).toEqual([]);
     expect(await cache.cursor()).toBe(1043);
   });
 
   it("an item that leaves the stream leaves the cache", async () => {
-    await cache.applyPage(page([item("c17-poll")], 1043), 0);
-    await cache.applyEvent(1044, { item: item("c17-poll", { stream: null, state: "answered" }) });
+    await applyPage(page([item("c17-poll")], 1043), 0);
+    await applyEvent(1044, { item: item("c17-poll", { stream: null, state: "answered" }) });
     expect((await cache.read()).items).toEqual([]);
     expect(await cache.cursor()).toBe(1044);
   });
@@ -281,45 +308,45 @@ describe("pages and events against the cursor", () => {
   it("a page takes its items in the order served: the later snapshot of an item stands, and one that left is gone", async () => {
     const first = poll("a"), changed = poll("a", { rev: 2, ask: "Both, then?" });
     const left = poll("b", { stream: null, state: "answered" });
-    await cache.applyPage(page([first, poll("b"), changed, left], 7), 0);
+    await applyPage(page([first, poll("b"), changed, left], 7), 0);
     expect((await cache.read()).items).toEqual([cachedForm(changed)]);
   });
 
   it("aRosterEventReplacesItsDeviceOrJoins", async () => {
     const phone = device("7c1e2b9a40d3", "iPhone"), pad = device("111111111111", "iPad", { platform: "ipados" });
-    await cache.applyPage(page([], 10, { roster: [phone, pad] }), 0);
+    await applyPage(page([], 10, { roster: [phone, pad] }), 0);
     const revoked = device("7c1e2b9a40d3", "iPhone", { state: "revoked", revoked_at: "2026-11-07T22:20:05.000Z" });
-    expect(await cache.applyEvent(11, { device: revoked })).toBe(true);
+    expect(await applyEvent(11, { device: revoked })).toBe(true);
     expect((await cache.read()).roster).toEqual([revoked, pad]);                  // in its own place, the other untouched
     const browser = device("222222222222", "Firefox", {
       platform: "web", key_storage: "webcrypto", roster_guard: "none", roster_key_sha256: null,
     });
-    expect(await cache.applyEvent(12, { device: browser })).toBe(true);
+    expect(await applyEvent(12, { device: browser })).toBe(true);
     expect((await cache.read()).roster).toEqual([revoked, pad, browser]);
     expect(await cache.cursor()).toBe(12);
   });
 
   it("a roster event before any roster is kept begins one", async () => {
     const phone = device("7c1e2b9a40d3", "iPhone");
-    expect(await cache.applyEvent(1, { device: phone })).toBe(true);
+    expect(await applyEvent(1, { device: phone })).toBe(true);
     expect((await cache.read()).roster).toEqual([phone]);
   });
 
   it("an event that carries neither an item nor a device moves the cursor alone", async () => {
-    await cache.applyPage(page([item("c17-poll")], 1043), 0);
+    await applyPage(page([item("c17-poll")], 1043), 0);
     const before = await cache.read();
-    expect(await cache.applyEvent(1044, {})).toBe(true);
+    expect(await applyEvent(1044, {})).toBe(true);
     expect(await cache.read()).toEqual({ ...before, cursor: 1044 });
   });
 
   it("advanceNeverMovesTheCursorBack", async () => {
-    await cache.advance(7);
+    await advance(7);
     expect(await cache.cursor()).toBe(7);
-    await cache.advance(5);
+    await advance(5);
     expect(await cache.cursor()).toBe(7);
-    await cache.advance(7);
+    await advance(7);
     expect(await cache.cursor()).toBe(7);
-    await cache.advance(8);
+    await advance(8);
     expect(await cache.cursor()).toBe(8);
     expect(await cache.read()).toEqual({ ...EMPTY, cursor: 8 });
   });
@@ -332,29 +359,32 @@ describe("what a page carries and what it leaves (7.3)", () => {
   it("aPageKeepsWhatItDoesNotCarry", async () => {
     const phone = device("7c1e2b9a40d3", "iPhone");
     const counts: Counts = { unread: 3, blocking: 1, rest: 2, badge: 1, check: 0, unreachable: { Clio: 2 } };
-    await cache.applyPage(page([], 20, { roster: [phone], counts, health: HEALTH, syncedAt: T0 }), 0);
-    expect(await cache.applyPage(page([], 7, { roster: [phone], counts }), 20)).toBe(true);
+    await applyPage(page([], 20, { roster: [phone], counts, health: HEALTH, syncedAt: T0 }), 0);
+    expect(await applyPage(page([], 27, { roster: [phone], counts }), 20)).toBe(true);
     const kept = await cache.read();
-    expect([kept.cursor, kept.syncedAt]).toEqual([7, T0]);                        // the cursor is always the page's next
+    expect([kept.cursor, kept.syncedAt]).toEqual([27, T0]);                       // the cursor is the page's next
     expect([kept.roster, kept.counts, kept.health]).toEqual([[phone], counts, HEALTH]);
-    await cache.applyPage(page([], 8, { roster: [], counts }), 7);
+    await applyPage(page([], 28, { roster: [], counts }), 27);
     expect((await cache.read()).roster).toEqual([]);
+    // Where the Swift's store takes a page whose next is below its cursor, this one never moves the cursor back (7.8).
+    expect(await applyPage(page([], 7, { roster: [phone], counts }), 28)).toBe(false);
+    expect([(await cache.read()).cursor, (await cache.read()).roster]).toEqual([28, []]);
   });
 
   it("healthIsKeptWhenAPageBringsNone", async () => {
-    await cache.applyPage(page([], 1, { health: HEALTH }), 0);
-    await cache.applyPage(page([], 2), 1);
+    await applyPage(page([], 1, { health: HEALTH }), 0);
+    await applyPage(page([], 2), 1);
     expect((await cache.read()).health).toEqual(HEALTH);
     const later = decodeHealth({ at: "2026-11-07T22:21:05.000Z" });
-    await cache.applyPage(page([], 3, { health: later }), 2);
+    await applyPage(page([], 3, { health: later }), 2);
     expect((await cache.read()).health).toEqual(later);
   });
 
   it("the counts and the roster are the last page's", async () => {
     const phone = device("7c1e2b9a40d3", "iPhone");
-    await cache.applyPage(page([], 1, { roster: [phone] }), 0);
+    await applyPage(page([], 1, { roster: [phone] }), 0);
     const other: Counts = { unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11 } };
-    await cache.applyPage(page([], 2, { counts: other, roster: [] }), 1);
+    await applyPage(page([], 2, { counts: other, roster: [] }), 1);
     const kept = await cache.read();
     expect([kept.counts, kept.roster]).toEqual([other, []]);
   });
@@ -365,18 +395,18 @@ describe("what a page carries and what it leaves (7.3)", () => {
     expect(await cache.read()).toEqual(EMPTY);
     expect(await cache.cursor()).toBe(0);
     const phone = device("7c1e2b9a40d3", "iPhone");
-    await cache.applyPage(page([], 41, { roster: [phone], health: HEALTH, syncedAt: T0 }), 0);
+    await applyPage(page([], 41, { roster: [phone], health: HEALTH, syncedAt: T0 }), 0);
     const kept = await records(db);
-    expect([...kept.keys()].sort()).toEqual(["counts", "cursor", "health", "roster", "synced_at"]);
+    expect([...kept.keys()].sort()).toEqual(["counts", "cursor", "epoch", "health", "roster", "synced_at"]);
     expect([kept.get("cursor"), kept.get("counts"), kept.get("health"), kept.get("roster"), kept.get("synced_at")])
       .toEqual([41, COUNTS, HEALTH, [phone], T0]);
     expect(await cache.read()).toEqual({ cursor: 41, items: [], counts: COUNTS, health: HEALTH, roster: [phone], syncedAt: T0 });
   });
 
   it("an item is kept under item: and its id", async () => {
-    await cache.applyPage(page([item("c17-poll"), item("c17-positron")], 1043), 0);
+    await applyPage(page([item("c17-poll"), item("c17-positron")], 1043), 0);
     const kept = await records(db);
-    expect([...kept.keys()].sort()).toEqual(["counts", "cursor", "item:qna:2b3b5c56de32", "item:qna:7d0e4b1c9a2f", "roster"]);
+    expect([...kept.keys()].sort()).toEqual(["counts", "cursor", "epoch", "item:qna:2b3b5c56de32", "item:qna:7d0e4b1c9a2f", "roster"]);
     expect(kept.get("item:qna:2b3b5c56de32")).toEqual(cachedForm(item("c17-poll")));
   });
 });
@@ -384,10 +414,10 @@ describe("what a page carries and what it leaves (7.3)", () => {
 describe("a resync, a search by tag, and the seven days", () => {
   it("replaceAllKeepsOnlyTheOpenItemsOfTheStream", async () => {
     const phone = device("7c1e2b9a40d3", "iPhone");
-    await cache.applyPage(page([poll("a"), poll("b")], 20, { roster: [phone], health: HEALTH, syncedAt: T0 }), 0);
+    await applyPage(page([poll("a"), poll("b")], 20, { roster: [phone], health: HEALTH, syncedAt: T0 }), 0);
     // An open item hera lists and no run of the stream holds is not kept.
     const outside = poll("d", { stream: null });
-    await cache.replaceAll([poll("b", { rev: 2 }), poll("c"), outside], 12, T0 + 60_000);
+    await replaceAll([poll("b", { rev: 2 }), poll("c"), outside], 12, T0 + 60_000);
     const kept = await cache.read();
     expect(kept.items).toEqual([cachedForm(poll("b", { rev: 2 })), cachedForm(poll("c"))]);
     expect([kept.cursor, kept.syncedAt]).toEqual([12, T0 + 60_000]);              // the cursor is the head, though it was past it
@@ -395,7 +425,7 @@ describe("a resync, a search by tag, and the seven days", () => {
   });
 
   it("itemByTagFindsACachedItemAndNoOther", async () => {
-    await cache.applyPage(page([item("c17-poll"), item("c17-positron"), item("answered")], 1043), 0);
+    await applyPage(page([item("c17-poll"), item("c17-positron"), item("answered")], 1043), 0);
     expect(await cache.itemByTag("2805c8d5d9dfcc11")).toEqual(cachedForm(item("c17-poll")));
     expect((await cache.itemByTag("6a1d9e3f0b7c2e45"))?.id).toBe("qna:7d0e4b1c9a2f");
     expect(await cache.itemByTag("67c00ae649a44b04")).toBeNull();                 // the answered sample's tag: it is in no run
@@ -405,7 +435,7 @@ describe("a resync, a search by tag, and the seven days", () => {
   });
 
   it("seven days without a sync empty the cache and its cursor", async () => {
-    await cache.applyPage({ ...page([item("c17-poll")], 1043), syncedAt: T0 }, 0);
+    await applyPage({ ...page([item("c17-poll")], 1043), syncedAt: T0 }, 0);
     expect(await cache.pruneStale(T0 + CACHE_MAX_AGE_MS)).toBe(false);
     expect(await cache.pruneStale(T0 + CACHE_MAX_AGE_MS + 1)).toBe(true);
     expect(await cache.read()).toEqual({ cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null });
@@ -413,7 +443,7 @@ describe("a resync, a search by tag, and the seven days", () => {
 
   it("the seven days are 604,800,000 ms, and a cache within them is left whole", async () => {
     expect(CACHE_MAX_AGE_MS).toBe(604_800_000);
-    await cache.applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), 0);
+    await applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), 0);
     const before = await cache.read();
     expect(await cache.pruneStale(T0)).toBe(false);
     expect(await cache.pruneStale(T0 - 1000)).toBe(false);                        // a clock set back prunes nothing
@@ -422,7 +452,7 @@ describe("a resync, a search by tag, and the seven days", () => {
 
   it("a cache no sync has confirmed is emptied at the next open", async () => {
     // A first page that did not reach head: no time of a sync is kept.
-    await cache.applyPage(page([item("c17-poll")], 1043), 0);
+    await applyPage(page([item("c17-poll")], 1043), 0);
     expect((await cache.read()).syncedAt).toBeNull();
     expect(await cache.pruneStale(T0)).toBe(true);
     expect(await cache.read()).toEqual(EMPTY);
@@ -431,7 +461,7 @@ describe("a resync, a search by tag, and the seven days", () => {
 
   it("a time of the last sync that cannot be read confirms nothing", async () => {
     for (const kept of ["then", Number.NaN, Number.POSITIVE_INFINITY, T0 + 0.5, null]) {
-      await cache.applyPage(page([item("c17-poll")], 1043, { syncedAt: T0 }), 0);
+      await applyPage(page([item("c17-poll")], 1043, { syncedAt: T0 }), 0);
       await plant(db, "synced_at", kept);
       expect(await cache.pruneStale(T0), String(kept)).toBe(true);
       expect(await cache.read(), String(kept)).toEqual(EMPTY);
@@ -440,7 +470,7 @@ describe("a resync, a search by tag, and the seven days", () => {
 
   // InboxStoreTests.wipeLeavesNothing, for the cache's part; the wipe itself is db.test.ts's.
   it("wipeLeavesNothing", async () => {
-    await cache.applyPage(page([item("c17-poll")], 7, { syncedAt: T0 }), 0);
+    await applyPage(page([item("c17-poll")], 7, { syncedAt: T0 }), 0);
     await wipeAll(db);
     expect(await cache.read()).toEqual(EMPTY);
     expect(await cache.cursor()).toBe(0);
@@ -456,7 +486,7 @@ describe("what the cache gives back", () => {
     served.options = (served.options ?? []).map((option, index) => (index === 0 ? { ...option, label: "\uFEFFA\u0301" } : option));
     const phone = device("7c1e2b9a40d3", "iPhone");
     const counts: Counts = { unread: 3, blocking: 1, rest: 2, badge: 1, check: 0, unreachable: { "Cli\u00F3": 2 } };
-    await cache.applyPage(page([served, item("c17-steward"), item("prose-chat")], 1043, { counts, health: HEALTH, roster: [phone], syncedAt: T0 }), 0);
+    await applyPage(page([served, item("c17-steward"), item("prose-chat")], 1043, { counts, health: HEALTH, roster: [phone], syncedAt: T0 }), 0);
 
     const back = await cache.itemByTag(served.tag);
     expect(units(back?.ask)).toEqual(units(" cafe\u0301\u200B / \"x\"\t"));
@@ -478,7 +508,7 @@ describe("what the cache gives back", () => {
   it("the cache outlives the connection that wrote it", async () => {
     const factory = new IDBFactory();
     const first = await openDb(factory);
-    await new Cache(first).applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), 0);
+    await new Cache(first).applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), await at(0, new Cache(first)));
     const written = await new Cache(first).read();
     first.close();
     expect(await new Cache(await openDb(factory)).read()).toEqual(written);
@@ -486,7 +516,7 @@ describe("what the cache gives back", () => {
   });
 
   it("a record no call of the cache wrote fails the read, and is never passed over", async () => {
-    await cache.applyPage(page([item("c17-poll")], 1043), 0);
+    await applyPage(page([item("c17-poll")], 1043), 0);
     const kept = (await records(db)).get("item:qna:2b3b5c56de32") as JsonObject;
     await plant(db, "item:qna:2b3b5c56de32", { ...kept, since: "yesterday" });
     await expect(cache.read()).rejects.toBeInstanceOf(DecodeError);
@@ -512,10 +542,90 @@ describe("what the cache gives back", () => {
 
   it("a write over a cursor that cannot be read is refused, and writes nothing", async () => {
     await plant(db, "cursor", "1043");
-    await expect(cache.applyPage(page([item("c17-poll")], 1044), 1043)).rejects.toBeInstanceOf(DecodeError);
-    await expect(cache.applyEvent(1044, { item: item("c17-poll") })).rejects.toBeInstanceOf(DecodeError);
-    await expect(cache.advance(1044)).rejects.toBeInstanceOf(DecodeError);
+    await expect(applyPage(page([item("c17-poll")], 1044), 1043)).rejects.toBeInstanceOf(DecodeError);
+    await expect(applyEvent(1044, { item: item("c17-poll") })).rejects.toBeInstanceOf(DecodeError);
+    await expect(advance(1044)).rejects.toBeInstanceOf(DecodeError);
     await expect(cache.cursor()).rejects.toBeInstanceOf(DecodeError);
     expect([...(await records(db)).entries()]).toEqual([["cursor", "1043"]]);
+  });
+});
+
+// The closing wave's S3 (the whole-branch review, engine 2 and 4): the store
+// is every tab's, so a write is conditional on where its writer stands.
+describe("writers and where they stand (7.8)", () => {
+  it("aStandGivesAStoreWithoutAnEpochItsOwnAndKeepsTheOneItHas", async () => {
+    expect((await records(db)).has("epoch")).toBe(false);
+    const first = await cache.stand();
+    expect(first.cursor).toBe(0);
+    expect(first.epoch).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect((await records(db)).get("epoch")).toBe(first.epoch);
+    // Every writer that begins reads the same epoch, another tab's connection too, and the cursor as it stands.
+    await applyEvent(7, { item: poll("a") });
+    const other = new Cache(db);
+    expect(await other.stand()).toEqual({ epoch: first.epoch, cursor: 7 });
+    // The epoch is no part of what the cache gives its reader.
+    expect(Object.keys(await cache.read())).toEqual(["cursor", "items", "counts", "health", "roster", "syncedAt"]);
+    // An epoch that is no text is a record no call here wrote.
+    await plant(db, "epoch", 7);
+    await expect(cache.stand()).rejects.toMatchObject({ message: "dataCorrupted at epoch" });
+  });
+
+  it("aWriteTellsAnEventTheCacheHasFromACacheReplacedUnderItsWriter", async () => {
+    const a = await cache.stand();
+    // Another writer, which stands in the same cache, takes event 5.
+    expect(await cache.applyEvent(5, { item: poll("a") }, a)).toEqual({ written: true, epoch: a.epoch, cursor: 0 });
+    // The first has the event too, from its own stream: the cache is at 5 already, nothing is written, and nothing moved under it.
+    const had = await cache.applyEvent(5, { item: poll("a", { ask: "older" }) }, a);
+    expect(had).toEqual({ written: false, epoch: a.epoch, cursor: 5 });
+    expect(movedUnder(a, had)).toBe(false);
+    expect((await cache.read()).items[0]?.ask).toBe(poll("a").ask);
+    // An event above the cursor is written by a writer that stands behind it: the cursor only moves forward.
+    expect((await cache.applyEvent(6, { item: poll("b") }, a)).written).toBe(true);
+    expect((await cache.advance(4, a)).written).toBe(false);
+    expect(await cache.cursor()).toBe(6);
+  });
+
+  it("aWriteIsNeverMadeIntoACacheThatIsNotTheWriters", async () => {
+    const writer = await cache.stand();
+    await cache.applyPage(page([poll("a")], 10), writer);
+    const at10 = { ...writer, cursor: 10 };
+    // Another tab replaces the cache whole: a new epoch, and here a cursor that is behind the writer's.
+    const replaced = await cache.replaceAll([poll("c")], 3, T0, await cache.stand());
+    expect(replaced?.cursor).toBe(3);
+    expect(replaced?.epoch).not.toBe(writer.epoch);
+    const before = await records(db);
+    for (const found of [
+      await cache.applyEvent(11, { item: poll("b") }, at10),
+      await cache.advance(12, at10),
+      await cache.applyPage(page([poll("b")], 20), at10),
+      await cache.applyPage(page([poll("b")], 20), { ...writer, cursor: 3 }),
+    ]) {
+      expect(found).toEqual({ written: false, epoch: replaced?.epoch, cursor: 3 });
+      expect(movedUnder(at10, found)).toBe(true);
+    }
+    expect(await cache.replaceAll([poll("b")], 50, T0, at10)).toBeNull();
+    expect(await records(db)).toEqual(before);
+
+    // The store is emptied, as by a later pairing's commit: it holds no epoch, and no writer of an earlier cache writes into it.
+    await wipeAll(db);
+    const emptied = await cache.applyEvent(4, { item: poll("b") }, replaced!);
+    expect(emptied).toEqual({ written: false, epoch: "", cursor: 0 });
+    expect(movedUnder(replaced!, emptied)).toBe(true);
+    expect(await cache.replaceAll([poll("b")], 50, T0, replaced!)).toBeNull();
+    expect(await cache.read()).toEqual(EMPTY);
+    // The next writer to take a stand gives it a new epoch, which is none of the earlier ones.
+    const next = await cache.stand();
+    expect([writer.epoch, replaced?.epoch]).not.toContain(next.epoch);
+  });
+
+  it("aCursorBehindItsWriterIsACacheThatMoved", async () => {
+    // The same epoch, and a cursor below the writer's own: only a writer that kept no rule could have made it, and nothing is written over it.
+    const writer = await cache.stand();
+    await cache.applyPage(page([poll("a")], 10), writer);
+    await plant(db, "cursor", 4);
+    const found = await cache.applyEvent(11, { item: poll("b") }, { ...writer, cursor: 10 });
+    expect(found).toEqual({ written: false, epoch: writer.epoch, cursor: 4 });
+    expect(movedUnder({ ...writer, cursor: 10 }, found)).toBe(true);
+    expect(await cache.cursor()).toBe(4);
   });
 });
