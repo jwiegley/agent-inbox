@@ -20,18 +20,23 @@ let owed: string[] = [];   // what stamp said this build still owes a production
 const built: string[] = [];   // every directory a build was made into, removed at the end
 
 // Builds the real project as `npm run build` does, into a directory of its
-// own, with NODE_ENV as given (undefined: not set at all), and gives the
-// directory and how the build ended. Vitest itself sets NODE_ENV to "test".
-function build(nodeEnv: string | undefined, ...more: string[]): { dir: string; status: number; stderr: string } {
+// own, with each variable of the environment as given (undefined: not set at
+// all), and gives the directory and how the build ended.
+function buildUnder(env: Record<string, string | undefined>, ...more: string[]): { dir: string; status: number; stderr: string } {
   const dir = tempDir("inbox-bundle-");
   built.push(dir);
-  vi.stubEnv("NODE_ENV", nodeEnv);
+  for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
   try {
     const done = run(nodePath, ["node_modules/vite/bin/vite.js", "build", "--outDir", dir, "--emptyOutDir", "--logLevel", "error", ...more], { cwd: webRoot });
     return { dir, status: done.status, stderr: done.stderr };
   } finally {
     vi.unstubAllEnvs();
   }
+}
+
+// The build with NODE_ENV as given. Vitest itself sets NODE_ENV to "test".
+function build(nodeEnv: string | undefined, ...more: string[]): { dir: string; status: number; stderr: string } {
+  return buildUnder({ NODE_ENV: nodeEnv }, ...more);
 }
 
 beforeAll(() => {
@@ -118,5 +123,23 @@ describe("the built bundle (P1, 6.1)", () => {
     expect(other.status).not.toBe(0);
     expect(other.stderr).toContain("the build has one mode, production");
     expect(listFiles(other.dir)).toEqual([]);
+  }, 120000);
+
+  // PR2 of the residual round: the configuration's own NODE_ENV is not the
+  // last word. Where the caller's NODE_ENV is unset, as it is for a plain
+  // `npm run build`, Vite sets it to development after the configuration has
+  // run if VITE_USER_NODE_ENV says so, and fills that variable itself from a
+  // NODE_ENV line of an env file. So the build looks again once Vite has
+  // resolved it, and refuses what would not be production's, with nothing built.
+  it("aBuildThatWouldNotBeProductionsIsRefused", () => {
+    const id = JSON.parse(readText(out + "/build.json")).bundle;
+    const turned = buildUnder({ NODE_ENV: undefined, VITE_USER_NODE_ENV: "development" });
+    expect(turned.status).not.toBe(0);
+    expect(turned.stderr).toContain("the build has one mode, production");
+    expect(listFiles(turned.dir)).toEqual([]);
+    // Where the caller's NODE_ENV is set, Vite leaves that variable unread, and the build is the one build.
+    const kept = buildUnder({ NODE_ENV: "test", VITE_USER_NODE_ENV: "development" });
+    expect(kept.status, kept.stderr).toBe(0);
+    expect(stamp(kept.dir).bundle).toBe(id);
   }, 120000);
 });

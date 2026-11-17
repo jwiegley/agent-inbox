@@ -8,12 +8,18 @@ import { stamp } from "./scripts/stamp.mjs";
 
 // Stamps the output after each rebuild of `npm run watch`. `npm run build`
 // stamps once, by its own script, so a build that is not watching is left alone.
+//
+// It is also where the build looks at what Vite resolved (see the pin below):
+// a build that is not production's, by Vite's own word or by NODE_ENV as it
+// stands after resolution, is refused before anything is built.
 function inboxStamp(): Plugin {
   let outDir = "dist";
   return {
     name: "inbox-stamp",
     apply: "build",
     configResolved(config) {
+      if (config.command === "build" && !(config.isProduction && process.env.NODE_ENV === "production"))
+        throw new Error("the build has one mode, production: NODE_ENV came to " + String(process.env.NODE_ENV));
       outDir = resolve(config.root, config.build.outDir);
     },
     closeBundle(error) {
@@ -27,7 +33,11 @@ function inboxStamp(): Plugin {
 // caller's NODE_ENV holds. Under any other value Vite and the Preact preset
 // build another bundle, with preact/debug in it, than the one the policy
 // tests scan. So a build sets NODE_ENV itself, before Vite and the plugins
-// read it, and refuses any mode but production's. The tests are no build:
+// read it, and refuses any mode but production's. That is not the last word:
+// where the caller's NODE_ENV was unset, Vite sets it to development after
+// this function has run if VITE_USER_NODE_ENV says so, a variable it also
+// fills from a NODE_ENV line of an env file. So the plugin above refuses a
+// build that Vite did not resolve as production's. The tests are no build:
 // Vitest reads this file as a server would, and its NODE_ENV stays its own.
 export default defineConfig(({ command, mode }) => {
   if (command === "build") {

@@ -48,7 +48,10 @@ file up as it is asked, so a rebuild shows at the next reload.
 
 The build is one build: it sets `NODE_ENV` to `production` itself and refuses
 any mode but production's, so the bundle and its id are the same whatever the
-caller's environment holds.
+caller's environment holds. It looks again once Vite has resolved it: where
+`VITE_USER_NODE_ENV`, or a `NODE_ENV` line of an env file, would turn it into
+a development build, it ends with `the build has one mode, production` and
+builds nothing.
 
 The stamp refuses what the gateway's production start refuses (`load_bundle`
 in `gateway/agent_inbox/api/static.py`) and lists what the gateway serves: a
