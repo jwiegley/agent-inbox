@@ -582,10 +582,15 @@ button:disabled {
   margin: var(--s-4) 0 0;
 }
 
-/* A failed pairing's line on a paired page: a row of its own under the page, across every column. */
-.app > .failed {
-  grid-column: 1 / -1;
-  padding: 0 var(--s-6);
+/* A failed pairing's line on a paired page: a pinned part of the list, and
+   of the one pane under 700, under the freshness line and in its measure. It
+   keeps its height over the pane's scroller, and so stands over the
+   navigation at the foot: the root's grid has no place for it. */
+.col > .failed {
+  flex: none;
+  margin: 0;
+  padding-block: var(--s-2);
+  padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
 }
 
 /* This device: a label and its value to a row; an id or a fingerprint breaks where it must. */

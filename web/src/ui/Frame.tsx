@@ -5,8 +5,9 @@
 // A pane is a bar, then its pinned parts, then the one child that scrolls,
 // which holds what the pane shows: so a pane scrolls by itself, and the page
 // never does. The list's bar, and the one pane's under 700, holds the
-// heading of the route's root, and the freshness line stands under it. The
-// roots' entries are not here: they are the one navigation's (Nav.tsx), which
+// heading of the route's root, and the freshness line stands under it; under
+// that, the line of a pairing that failed on this paired page, while there is
+// one. The roots' entries are not here: they are the one navigation's (Nav.tsx), which
 // the app draws beside the frame, so the sidebar holds only what a root puts
 // there, which is nothing yet. The scrollers are empty but for Settings'
 // device block: the screens are the later plans'.
@@ -24,6 +25,11 @@ export interface FrameProps {
   route: Route;
   // The freshness line, which the app draws and the frame places. It keeps a clock, and nothing else here does.
   freshness: ComponentChildren;
+  // The line of a pairing that failed on this paired page, which the app
+  // draws and the frame places; nothing while there is none. It is pinned in
+  // the list, and in the one pane under 700, over the scroller: the root's
+  // grid has no place for it, and would put it under the navigation at the foot.
+  failed?: ComponentChildren;
 }
 
 // The routes whose screen stands in the detail (section 8's table); every other route's stands in the list.
@@ -42,17 +48,24 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, layout, route, freshness }: FrameProps): VNode {
+export function Frame({ app, layout, route, freshness, failed }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation shows. The pairing route is no root's, and has none.
   const root = rootOf(route.name);
   const label = NAV.find((entry) => entry.root === root)?.label;
   const heading = label === undefined ? null : <RootHeading name={label} />;
   // What the detail holds for now: this device, on Settings.
   const detail = route.name === "settings" ? <ThisDevice app={app} /> : null;
+  // What is pinned under the bar of the list, and of the one pane under 700.
+  const pinned = (
+    <>
+      {freshness}
+      {failed}
+    </>
+  );
   if (layout === "one") {
     const inDetail = IN_DETAIL.includes(route.name);
     return (
-      <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={freshness}>
+      <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={pinned}>
         {inDetail ? detail : null}
       </Pane>
     );
@@ -60,7 +73,7 @@ export function Frame({ app, layout, route, freshness }: FrameProps): VNode {
   return (
     <>
       {layout === "three" && <Pane which="side" testid="sidebar" />}
-      <Pane which="list" testid="list" head={heading} pinned={freshness} />
+      <Pane which="list" testid="list" head={heading} pinned={pinned} />
       <Pane which="detail" testid="detail">
         {detail}
       </Pane>

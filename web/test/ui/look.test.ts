@@ -13,6 +13,7 @@ import { Cell } from "../../src/core/observe";
 import { Frame } from "../../src/ui/Frame";
 import { Freshness } from "../../src/ui/FreshnessLine";
 import { RootHeading } from "../../src/ui/look/RootHeading";
+import { PairFailed } from "../../src/ui/pair/PairScreen";
 import { readText } from "../support/node";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El } from "../support/vnode";
@@ -28,6 +29,12 @@ const app = {
 
 function frame(layout: Layout, route: Route): El[] {
   return expand(Frame({ app, layout, route, freshness: line })) as El[];
+}
+
+// The line of a pairing that failed on a paired page, as the app hands it to the frame.
+const FAILED = "Pairing failed: codes differ";
+function failedFrame(layout: Layout, route: Route): El[] {
+  return expand(Frame({ app, layout, route, freshness: line, failed: h(PairFailed, { line: FAILED }) })) as El[];
 }
 
 // A pane's children as their classes, with the freshness line by its test id.
@@ -82,6 +89,42 @@ describe("the frame (3.2)", () => {
     }
     // No pane has the class of the pane as a log (4.14).
     expect(all([...three, ...two], (el) => String(el.props.class).split(" ").includes("pane"))).toEqual([]);
+  });
+
+  // A pairing that failed on a paired page says so in a line John must read.
+  // The root is a grid whose every place is taken, by the navigation and the
+  // panes: a line that were the root's own child would be put in a row of its
+  // own under the navigation, in the home indicator's zone on a phone. So the
+  // line is a pinned part of the list pane, and of the one pane under 700:
+  // inside a column, over its scroller, and so over the navigation at the foot.
+  it("aFailedPairingsLineIsPinnedInTheListPaneOverItsScroller", () => {
+    const WITH = ["bar", "freshness", "failed", "scroll scroll--last"], WITHOUT = ["bar", "scroll scroll--last"];
+    expect(failedFrame("three", { name: "fleet" }).map(parts)).toEqual([WITHOUT, WITH, WITHOUT]);
+    expect(failedFrame("two", { name: "fleet" }).map(parts)).toEqual([WITH, WITHOUT]);
+    // In one column the one pane has it, whichever pane the route's is.
+    for (const route of [{ name: "fleet" }, { name: "stream" }, { name: "health" }, { name: "settings" }, { name: "item", tag: "t-1" }] as const)
+      expect(failedFrame("one", route).map(parts), route.name).toEqual([WITH]);
+
+    for (const layout of ["one", "two", "three"] as const) {
+      for (const route of [{ name: "fleet" }, { name: "settings" }] as const) {
+        const drawn = failedFrame(layout, route);
+        // Every child of the root that the frame draws is a pane: the line is none of them.
+        expect(drawn.map((pane) => String(pane.props.class).split(" ")[0]), layout).toEqual(drawn.map(() => "col"));
+        // The line is drawn once, as the pairing screens draw it, and a reader hears it.
+        const alert = byTestId(drawn, "pair-failed");
+        expect([alert.tag, alert.props.class, alert.props.role, textOf(alert)], layout).toEqual(["p", "failed", "alert", FAILED]);
+        // Its pane is the list, or the one pane there is; and it is the pane's own child, not a thing that scrolls away.
+        const pane = layout === "one" ? drawn[0]! : byTestId(drawn, "list");
+        expect(pane.children.indexOf(alert), layout + " " + route.name).toBe(2);
+        expect(all(all(drawn, (el) => String(el.props.class).split(" ").includes("scroll")), (el) => el === alert), layout).toEqual([]);
+      }
+    }
+
+    // With no failure the app hands the frame nothing, and no pane gains a part.
+    for (const nothing of [false, null, undefined]) {
+      const drawn = expand(Frame({ app, layout: "three", route: { name: "fleet" }, freshness: line, failed: nothing })) as El[];
+      expect(drawn.map(parts), String(nothing)).toEqual([WITHOUT, ["bar", "freshness", "scroll scroll--last"], WITHOUT]);
+    }
   });
 
   it("theListsBarHoldsTheRootsHeadingAndTheOthersAreEmpty", () => {
@@ -154,6 +197,18 @@ describe("the app's root (3.2, 4.15)", () => {
     expect(shell).toMatch(/covered\.value = document\.visibilityState === "hidden";/);
     expect(shell).toContain('document.addEventListener("visibilitychange", ');
     expect(shell).toContain('document.removeEventListener("visibilitychange", ');
+  });
+
+  // A failed pairing's line on a paired page is the frame's to place, inside a
+  // pane: the root draws no such line among its own children, where the grid
+  // would put it under the navigation.
+  it("theFailedPairingsLineIsHandedToTheFrame", () => {
+    expect(shell).toContain("failed={failed}");
+    expect(shell.match(/<PairFailed /g)).toHaveLength(1);
+    const drawn = shell.slice(shell.indexOf('<div class="app" '));
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn).not.toContain("<PairFailed");
+    expect(drawn).toContain("failed={failed}");
   });
 
   // The freshness line is the frame's on a paired page, and stands over the pairing screens otherwise: once, wherever it is.

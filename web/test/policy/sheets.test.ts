@@ -246,6 +246,21 @@ describe("base.css", () => {
     expect(rules(base).filter((rule) => /layout|\.frame(?![\w-])/.test(rule.selector)).map((rule) => rule.selector)).toEqual([]);
   });
 
+  // The root's grid has a place for the navigation and for each pane, and
+  // for nothing else: a child with no place would be put in a row of its own
+  // under the navigation, at the foot of the fixed root, where no inset
+  // reaches. The one other child with a place is a pairing screen's scroller,
+  // which takes the whole grid. So a failed pairing's line on a paired page is
+  // a pinned part of a pane, which keeps its height over the pane's scroller.
+  it("noChildOfTheRootIsLeftToARowOfItsOwn", () => {
+    expect(rules(base).map((rule) => rule.selector).filter((selector) => selector.startsWith(".app > "))).toEqual([".app > .scroll"]);
+    expectDecls(base, ".app > .scroll", { "grid-area": "1 / 1 / -1 / -1" });
+    expectDecls(base, ".col > .failed", {
+      "flex": "none", "margin": "0", "padding-block": "var(--s-2)",
+      "padding-inline": "max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right))",
+    });
+  });
+
   it("theBottomInsetIsAddedOnce", () => {
     const users = rules(base).filter((r) => Object.values(r.decls).some((v) => v.includes("env(safe-area-inset-bottom)"))).map((r) => r.selector + (r.media ? " " + r.media : ""));
     for (const user of users) expect([".nav", ".app (min-width: 700px)", ".sheet"], user).toContain(user);

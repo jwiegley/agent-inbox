@@ -123,12 +123,14 @@ export function App({ app, now, timeZone }: AppProps) {
   // The freshness line stands once the page has started: under the list's
   // bar on a paired page, where the frame places it, and over a pairing screen.
   const freshness = phase !== "starting" && <FreshnessLine app={app} now={now} timeZone={timeZone} />;
+  // A pairing that failed on a paired page leaves the page as it was, with
+  // the failure's line pinned in the list, where the frame places it: the
+  // root's grid has no place for a line of its own.
+  const failed = framed && step.name === "failed" && <PairFailed line={step.line} />;
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} layout={layout.value} route={route.value} freshness={freshness} />}
-      {/* A pairing that failed on a paired page leaves the page as it was, with the failure's line under it. */}
-      {framed && step.name === "failed" && <PairFailed line={step.line} />}
+      {framed && <Frame app={app} layout={layout.value} route={route.value} freshness={freshness} failed={failed} />}
       {/* A pairing screen has no pane: it stands in a scroller of its own, which is the whole of the root. */}
       {pairing && (
         <div class="scroll scroll--last">
