@@ -375,13 +375,19 @@ const CHEER = ["ai summary", "great job", "awesome", "oops", "all caught up", "i
 const SHOWN_ATTRIBUTES = new Set(["aria-label", "title", "placeholder", "alt", "label"]);
 const LETTER = /\p{L}/u;
 
+// Whether an expression only wraps another: parentheses, `as`, `satisfies`, `!`.
+function isWrapper(node: ts.Node): node is ts.ParenthesizedExpression | ts.AsExpression | ts.SatisfiesExpression | ts.NonNullExpression {
+  return ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node);
+}
+
 // The string and template literals an expression may come to as it stands:
 // the expression itself, either arm of a conditional, either side of `&&`,
-// `||`, `??` and `+`, through any parentheses. A string that is compared, or
-// given to a function, is not one of them: it is not what is shown.
+// `||`, `??` and `+`, through any parentheses, and a literal that a member is
+// read from or a method called on (`"Paste".trim()`). A string that is
+// compared, or given to a function, is not one of them: it is not what is shown.
 function literalsOf(node: ts.Expression): ts.Expression[] {
   if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) return [node];
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node))
+  if (isWrapper(node) || ts.isCallExpression(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
     return literalsOf(node.expression);
   if (ts.isConditionalExpression(node)) return [...literalsOf(node.whenTrue), ...literalsOf(node.whenFalse)];
   if (ts.isBinaryExpression(node)) {
@@ -393,25 +399,87 @@ function literalsOf(node: ts.Expression): ts.Expression[] {
   return [];
 }
 
+// The operators that compare, and those that assign.
+const COMPARISONS = new Set([ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.LessThanToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanEqualsToken]);
+const ASSIGNMENTS = new Set([ts.SyntaxKind.EqualsToken, ts.SyntaxKind.PlusEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken,
+  ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken]);
+
+// Every string and template literal anywhere in an expression, a function's
+// argument and a member of an array or an object among them, but one that is
+// itself the operand of a comparison, through any parentheses: that one is
+// asked about and not shown. A literal of a type is no literal of the code.
+function literalsIn(node: ts.Node): ts.Node[] {
+  const found: ts.Node[] = [];
+  const visit = (inner: ts.Node, compared: boolean): void => {
+    if (ts.isTypeNode(inner)) return;
+    if ((ts.isStringLiteralLike(inner) || ts.isTemplateExpression(inner)) && !compared) found.push(inner);
+    if (isWrapper(inner)) visit(inner.expression, compared);
+    else if (ts.isBinaryExpression(inner) && COMPARISONS.has(inner.operatorToken.kind)) {
+      visit(inner.left, true);
+      visit(inner.right, true);
+    } else inner.forEachChild((child) => visit(child, false));
+  };
+  visit(node, false);
+  return found;
+}
+
+// The name of a member as it is written, `x.title` or `x["title"]`; null for any other expression.
+function memberName(node: ts.Expression): string | null {
+  if (isWrapper(node)) return memberName(node.expression);
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) return node.argumentExpression.text;
+  return null;
+}
+
+// The literals a written-out object gives, when it is spread onto a tag, to a
+// shown attribute (as that attribute's value would be read) or to `children`
+// (as a child in braces would be). An object that is not written out there is
+// not read: onto an element it is the spread rule's finding (scanCode).
+function literalsOfASpread(spread: ts.Expression): ts.Node[] {
+  if (isWrapper(spread)) return literalsOfASpread(spread.expression);
+  if (!ts.isObjectLiteralExpression(spread)) return [];
+  return spread.properties.flatMap((member) => {
+    if (ts.isSpreadAssignment(member)) return literalsOfASpread(member.expression);
+    if (!ts.isPropertyAssignment(member) || !(ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name))) return [];
+    if (member.name.text === "children") return literalsOf(member.initializer);
+    return SHOWN_ATTRIBUTES.has(member.name.text) ? literalsIn(member.initializer) : [];
+  });
+}
+
 // The places where a .tsx file shows words of its own, each as an index into
 // the text: a text run among an element's children that holds a letter, at
-// that letter; a string literal in braces as a child; and a string literal as
-// the value of a shown attribute, bare or in braces. A literal behind a
-// condition is found as one that stands alone is (literalsOf).
+// that letter; a string literal in braces as a child, also behind a condition
+// (literalsOf); for a shown attribute, a bare string as its value and every
+// literal anywhere in a value in braces but the operand of a comparison
+// (literalsIn); a literal assigned to a member that is named as a shown
+// attribute is (`el.title = "..."`); and a literal that a written-out object
+// spread onto a tag gives a shown attribute or `children`.
+//
+// Not seen: the DOM's own name for a shown attribute where it differs from the
+// attribute's (`ariaLabel`), a variable of such a name, `children` written as
+// an attribute, and a literal in an array or given to a function as a child.
 function shownLiterals(file: string, text: string): number[] {
   const source = parse(file, text);
   const places: number[] = [];
+  const add = (literals: readonly ts.Node[]): void => {
+    for (const literal of literals) places.push(literal.getStart(source));
+  };
   const visit = (node: ts.Node): void => {
     if (ts.isJsxText(node)) {
       const letter = node.text.search(LETTER);
       if (letter !== -1) places.push(node.getFullStart() + letter);
     } else if (ts.isJsxExpression(node) && node.expression !== undefined && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
-      for (const literal of literalsOf(node.expression)) places.push(literal.getStart(source));
+      add(literalsOf(node.expression));
     } else if (ts.isJsxAttribute(node) && SHOWN_ATTRIBUTES.has(node.name.getText(source)) && node.initializer !== undefined) {
       const value = node.initializer;
-      if (ts.isStringLiteral(value)) places.push(value.getStart(source));
-      else if (ts.isJsxExpression(value) && value.expression !== undefined)
-        for (const literal of literalsOf(value.expression)) places.push(literal.getStart(source));
+      if (ts.isStringLiteral(value)) add([value]);
+      else if (ts.isJsxExpression(value) && value.expression !== undefined) add(literalsIn(value.expression));
+    } else if (ts.isJsxSpreadAttribute(node)) {
+      add(literalsOfASpread(node.expression));
+    } else if (ts.isBinaryExpression(node) && ASSIGNMENTS.has(node.operatorToken.kind) && SHOWN_ATTRIBUTES.has(memberName(node.left) ?? "")) {
+      add(literalsOf(node.right));
     }
     node.forEachChild(visit);
   };

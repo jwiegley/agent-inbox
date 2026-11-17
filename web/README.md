@@ -170,5 +170,8 @@ These bind every later change. The plan's Global Constraints
 - **Every line John reads** is a member of `src/core/lines.ts`. No task
   invents a line, and lines the gateway composed are shown as they stand. In
   `src/ui` no text with a letter stands among an element's children, and no
-  string literal is a child in braces or the value of `aria-label`, `title`,
-  `placeholder`, `alt` or `label`, behind a condition or not.
+  string literal is a child in braces, behind a condition or not. No literal
+  stands anywhere in the value of `aria-label`, `title`, `placeholder`, `alt`
+  or `label` but as the operand of a comparison, none is assigned to a member
+  of one of those names, and none is given to one of them, or to `children`,
+  by an object spread onto a tag.

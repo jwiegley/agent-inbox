@@ -87,6 +87,66 @@ describe("the copy rule (section 11)", () => {
       expect(scanCopy(ui, line), line).toEqual([]);
   });
 
+  // PR3 of the residual round: what the base's pattern over a line found and
+  // the parsed rule had lost, and the way round the shown attributes that the
+  // spread rule's allowance for a written-out object had opened.
+  it("aLiteralAnywhereInAShownAttributesValueIsFoundButTheOperandOfAComparison", () => {
+    const ui = "src/ui/x.tsx";
+    const found = [{ file: ui, line: 2, rule: "literal" }];
+    for (const name of ["aria-label", "title", "placeholder", "alt", "label"]) {
+      for (const value of ['{"Paste".trim()}', '{L.confirmOnHera("000 353")}', '{pick("Close", L.open)}', '{["Close", L.open][n]}', '{{ line: "Close" }.line}',
+        "{`Close ${n}`.trim()}", '{lines["close"]}', '{ok ? shown("Close") : L.open}', '{(() => "Close")()}', '{n > 1 ? L.many : String("One")}',
+        '{shown(kind === "icon" ? "Icon" : L.none)}', "{pick(`Close`)}", "{L.count(`${n} of ${m}`)}", '{kind === pick("icon") ? L.icon : L.none}'])
+        for (const tag of ["input", "Field"])
+          expect(scanCopy(ui, "ok();\n<" + tag + " " + name + "=" + value + " />\n"), tag + " " + name + "=" + value).toEqual(found);
+      for (const value of ['{kind === "icon" ? L.icon : L.none}', '{kind !== "icon" && L.icon}', '{"icon" == kind ? L.icon : L.none}', "{kind != 'icon' ? L.icon : L.none}",
+        '{(kind) === ("icon") ? L.icon : L.none}', '{shown(kind === "icon")}', '{kind < "m" ? L.early : L.late}', '{kind >= "m" ? L.late : L.early}',
+        '{kind <= "m" || kind > "x" ? L.early : L.late}', '{typeof line === "string" ? line : L.none}', "{kind === `icon` ? L.icon : L.none}",
+        '{pick<"icon" | "row">(kind)}', '{L.count(n as 1 | 2)}'])
+        expect(scanCopy(ui, "<input " + name + "=" + value + " />"), name + "=" + value).toEqual([]);
+    }
+    expect(scanCopy(ui, 'ok();\n<input\n  placeholder={pick(\n    "Paste",\n  )}\n/>\n')).toEqual([{ file: ui, line: 4, rule: "literal" }]);
+    expect(scanCopy(ui, '<input placeholder={"Paste".trim()} /> // copy-ok: a test id, never shown')).toEqual([]);
+    // Another attribute's value is not shown: a literal given to a function there is let be.
+    expect(scanCopy(ui, '<input data-testid={pick("field")} class={classes("row", wide && "wide")} />')).toEqual([]);
+  });
+
+  it("aLiteralAssignedToAMemberNamedAsAShownAttributeIsFound", () => {
+    const ui = "src/ui/x.tsx";
+    const found = [{ file: ui, line: 2, rule: "literal" }];
+    for (const line of ['node.title = "Hera";', 'el.alt = "Icon";', "el.placeholder = 'Paste';", "field.label = `Name`;", 'el["aria-label"] = "Close";',
+      "el['title'] = \"Hera\";", 'el.title = ok ? "Hera" : L.none;', 'el.title = ok ? L.hera : "None";', 'el.alt = known && "Icon";', 'el.alt = line ?? "Icon";',
+      'el.title = "Paired as " + name;', "el.title = `Paired as ${name}`;", 'el.title = ("Hera");', 'el!.title = "Hera" as string;', 'this.title = "Hera";',
+      'a.b.title = "Hera";', 'el . title="Hera";', 'el.title += "Hera";', 'el.title ??= "Hera";', 'el.title ||= "Hera";', 'el.title = "Hera".trim();',
+      'el.title = "";'])
+      expect(scanCopy(ui, "ok();\n" + line + "\n"), line).toEqual(found);
+    expect(scanCopy(ui, 'ok();\nel.title =\n  ok\n    ? L.hera\n    : "None";\n')).toEqual([{ file: ui, line: 5, rule: "literal" }]);
+    // The rule goes by the member's name, whatever it is a member of, as the base's pattern did.
+    expect(scanCopy(ui, 'ok();\nel.dataset.title = "row";\n')).toEqual(found);
+    for (const line of ["el.title = L.hera;", "el.alt = line;", 'if (el.title === "Hera") ok();', 'const shown = el.title == "Hera";', "el.title = ok ? L.hera : L.none;",
+      'el.id = "field";', 'el.className = "row";', 'el.title = L.confirmOnHera("000 353");', 'el.subtitle = "Hera";',
+      'const label = "Name", title = { alt: "Icon" };', 'el.title = kind === "icon" ? L.icon : L.none;', 'el.title = "Hera"; // copy-ok: a test id, never shown'])
+      expect(scanCopy(ui, line), line).toEqual([]);
+    // The rule is the one of src/ui's .tsx files, as the rest of `literal` is.
+    expect(scanCopy("src/core/x.ts", 'copy.title = "Hera";')).toEqual([]);
+  });
+
+  it("aShownAttributeOrChildrenGivenALiteralThroughAWrittenOutSpreadIsFound", () => {
+    const ui = "src/ui/x.tsx";
+    const found = [{ file: ui, line: 2, rule: "literal" }];
+    for (const line of ['<p {...{ title: "Hera" }} />', '<input {...{ placeholder: "Paste", "aria-label": "Close" }} />', '<input {...{ "aria-label": "Close" }} />',
+      "<img {...{ 'alt': `Icon` }} />", '<Field {...{ label: "Name" }} />', '<Field {...{ label: ok ? "Name" : L.name }} />', '<p {...({ title: "Hera" })} />',
+      '<p {...{ title: "Hera".trim() }} />', '<p {...{ class: L.row, title: shown("Hera") }} />', '<p {...{ children: "Not paired." }} />',
+      "<p {...{ children: `Paired as ${name}` }} />", '<p {...{ children: ok && "Paired" }} />', '<Row {...{ children: ok ? L.paired : "Not yet" }} />',
+      '<p {...{ "children": "Not paired." }} />', '<Field {...{ ...{ label: "Name" } }} />'])
+      expect(scanCopy(ui, "ok();\n" + line + "\n"), line).toEqual(found);
+    expect(scanCopy(ui, 'ok();\n<input\n  {...{\n    type: "text",\n    placeholder: "Paste",\n  }}\n/>\n')).toEqual([{ file: ui, line: 5, rule: "literal" }]);
+    for (const line of ['<p {...{ class: "row", id: FIELD_ID }} />', "<p {...{ title: L.hera, children: L.notPaired }} />", '<p {...{ title: kind === "icon" ? L.icon : L.none }} />',
+      '<p {...{ "data-title": "row", subtitle: "row" }} />', "<p {...{ title }} />", "<Row {...props} />", 'const next = { ...now, kind: "row" };',
+      '<p {...{ children: L.confirmOnHera("000 353") }} />', '<p {...{ title: "Hera" }} /> // copy-ok: a test id, never shown'])
+      expect(scanCopy(ui, line), line).toEqual([]);
+  });
+
   it("theSourcesFollowTheCopyRule", () => {
     const sources = listFiles("src").map((f) => "src/" + f);
     expect(sources).toContain("src/main.tsx");
