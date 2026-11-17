@@ -317,17 +317,30 @@ export class Cache {
   // After a 410: the cache is replaced whole, for a writer that stands at
   // `at`. Every snapshot is deleted and the open items hera listed take their
   // place, those of them that are in the unread stream; the cursor becomes
-  // `head`, wherever it stood, and the time of the sync `syncedAt`; and the
-  // cache has a new epoch, by which every other writer learns that it was
-  // replaced. The counts, the health and the roster are left for the sync
-  // that follows. Resolves with the writer's new stand.
+  // `head`, and the time of the sync `syncedAt`; and the cache has a new
+  // epoch, by which every other writer learns that it was replaced. The
+  // counts, the health and the roster are left for the sync that follows.
+  // Resolves with the writer's new stand.
   //
   // It is made only where the cache is still the one the writer read. Where
   // another writer has replaced it or the store was emptied meanwhile,
   // nothing is written, and it resolves null.
+  //
+  // Nor is it made, and it resolves null in the same way, where the cursor
+  // stands above both the writer's own place and `head`: another writer of
+  // this cache, a tab whose stream is open, has stored events past the head
+  // the open items were read at while they were on their way, and the
+  // replacement would take the cursor back over them, and put back as open
+  // an item hera has withdrawn since (7.8). The writer then takes its place
+  // from the cache as it stands. A `head` below the cursor is by itself no
+  // reason: where hera's own log has gone back, the cursor is still at the
+  // writer's place, hera answers it 410, and this replacement at the lower
+  // head is the only way out.
   replaceAll(open: Item[], head: number, syncedAt: number, at: Stand): Promise<Stand | null> {
-    return this.#change((store) => [store.get(EPOCH), store.getAllKeys()], (store, [epoch, keys]) => {
+    return this.#change((store) => [store.get(EPOCH), store.get(CURSOR), store.getAllKeys()], (store, [epoch, cursor, keys]) => {
       if (epochOf(epoch) !== at.epoch) return null;
+      const stored = cursorOf(cursor);
+      if (stored > at.cursor && stored > head) return null;
       if (Array.isArray(keys)) for (const key of keys) if (isItemKey(key)) store.delete(key);
       for (const item of open) keep(store, item);
       const now = { epoch: newUuid(), cursor: head };

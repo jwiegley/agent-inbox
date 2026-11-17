@@ -699,6 +699,19 @@ describe("the resync (C2.5; 7.3)", () => {
     expect(states.slice(3)).toEqual(["syncing", "resyncing", "backoff"]);
     expect(engine.connection.get().refusalLine).toBe("Item not found.");
   });
+
+  // SR1 of the residual round, the case beside the probe: hera's own log has gone back, as after a restore.
+  // The stored cursor is where this engine stands, above hera's head, and the gateway answers it 410; the
+  // replacement at the lower head is the only way out, and the cursor goes back with it.
+  it("aResyncWhereHerasOwnLogWentBackTakesTheCursorToHerasHead", async () => {
+    await stored(5000, { item: item("prose-yesno") });
+    f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=5000&") ? RESYNC : page({ next: 100, head: 100 })));
+    f.on("GET", "/v1/items", { status: 200, json: { items: [sample("c17-poll")], head: 100 } });
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, await cache.cursor(), await cachedIds(), syncsAfter()]).toEqual(["live", 100, [POLL], ["after=5000", "after=100"]]);
+    expect([changes[0], faults]).toEqual([change({ items: [POLL], resynced: true }), []]);
+  });
 });
 
 describe("the stream's messages (C2.4)", () => {
@@ -1046,6 +1059,63 @@ describe("two tabs on one database (7.8)", () => {
       expect(second.changes[0]).toEqual(change({ items: [], counts: decodeCounts(COUNTS), roster: [], resynced: true }));
       expect(second.syncsAfter()).toEqual(["after=12", "after=2001"]);
       expect(second.engine.state.get().name).toBe("live");
+      expect(faults).toEqual([]);
+    });
+  }
+
+  // SR1 of the residual round (S3, the cursor never moves back), the re-reviewer's probe: one tab's open
+  // items are on their way, read at head 1002 with the poll open, when the other tab's stream brings 1003,
+  // by which the poll is answered and leaves the stream.
+  for (const order of ["the stream's event first", "the replacement first"] as const) {
+    it("aResyncNeverTakesTheCursorBackFromAnotherTabsStream, " + order, async () => {
+      await stored(12, {});
+      const a = await tab(), b = await tab();
+      const answered = itemEvent(1003, "c17-poll", { stream: null, state: "answered" });
+      // A meets the 410 at cursor 12, and its open items are held on their way. Its next sync finds no network,
+      // so that what the cache holds is what its resync left there.
+      let release = (): void => {};
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      a.f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=12&") ? RESYNC : { fail: true }));
+      a.f.on("GET", "/v1/items", async () => {
+        await held;
+        return { status: 200, json: { items: [sample("c17-poll")], head: 1002 } };
+      });
+      a.engine.setVisible(true);
+      await settle();
+      expect(a.engine.state.get().name).toBe("resyncing");
+      // B syncs to 1002 with the poll open, and is live.
+      b.f.on("GET", "/v1/sync", (sent) => (sent.query.startsWith("after=12&")
+        ? page({ events: [itemEvent(1001, "c17-poll")], next: 1002, head: 1002 })
+        : page({ events: sent.query.startsWith("after=1002&") ? [answered] : [], next: 1003, head: 1003 })));
+      b.engine.setVisible(true);
+      await settle();
+      expect([b.engine.state.get().name, await cache.cursor(), await cachedIds()]).toEqual(["live", 1002, [POLL]]);
+
+      if (order === "the stream's event first") {
+        b.stream().push(sseOf(answered));
+        await settle();
+        expect([await cache.cursor(), await cachedIds()]).toEqual([1003, []]);
+        // A's open items land. The cache is past their head, by another writer: the replacement is not made.
+        // A reloads from the cache, says so, and goes on from the stored cursor.
+        release();
+        await settle();
+        expect([await cache.cursor(), await cachedIds()]).toEqual([1003, []]);
+        expect(a.changes).toEqual([change({ items: [], counts: decodeCounts(COUNTS), roster: [], resynced: true })]);
+        expect([a.syncsAfter(), a.engine.state.get().name]).toEqual([["after=12", "after=1003"], "backoff"]);
+        expect([b.engine.state.get().name, b.changes.at(-1), b.syncsAfter()]).toEqual(["live", change({ items: [POLL] }), ["after=12"]]);
+      } else {
+        // A's open items land first: the cursor is at their head, nothing is taken back, and the cache is replaced.
+        release();
+        await settle();
+        expect([await cache.cursor(), await cachedIds(), a.changes]).toEqual([1002, [POLL], [change({ items: [POLL], resynced: true })]]);
+        // B's stream then brings 1003 into a cache that is another epoch's: B writes nothing by its old
+        // place, reloads, and reads 1003 again from the stored cursor.
+        b.stream().push(sseOf(answered));
+        await settle();
+        expect([await cache.cursor(), await cachedIds()]).toEqual([1003, []]);
+        expect([b.engine.state.get().name, b.syncsAfter()]).toEqual(["live", ["after=12", "after=1002"]]);
+        expect(b.changes.slice(-2).map((reported) => [reported.items, reported.resynced])).toEqual([[[POLL], true], [[POLL], false]]);
+      }
       expect(faults).toEqual([]);
     });
   }

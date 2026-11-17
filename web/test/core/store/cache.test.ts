@@ -649,6 +649,34 @@ describe("writers and where they stand (7.8)", () => {
     expect([writer.epoch, replaced?.epoch]).not.toContain(next.epoch);
   });
 
+  // SR1 of the residual round (S3, the cursor never moves back): a resync's replacement was conditional on
+  // the epoch alone, and took the cursor to its head wherever another writer had brought it meanwhile.
+  it("aReplacementNeverTakesTheCursorBackFromAnotherWriter", async () => {
+    // A writer that stands at 12 asks hera for the open items. While they are on their way another writer of
+    // the same cache, a tab whose stream is open, brings the cursor to 1003: past the head they were read at.
+    const writer = await cache.stand();
+    await cache.applyPage(page([poll("a")], 12), writer);
+    const at12 = { ...writer, cursor: 12 };
+    await cache.applyPage(page([poll("b")], 1003), at12);
+    const before = await records(db);
+    // The replacement at head 1002 would put back what the cache is past: it is not made, and resolves as for a cache that moved.
+    expect(await cache.replaceAll([poll("a"), poll("c")], 1002, T0, at12)).toBeNull();
+    expect(await records(db)).toEqual(before);
+    // A head at the stored cursor, or past it, takes nothing back: the replacement is made, under a new epoch.
+    const made = await cache.replaceAll([poll("c")], 1003, T0, at12);
+    expect([made?.cursor, made?.epoch === writer.epoch, (await cache.read()).items.map((kept) => kept.id), await cache.cursor()]).toEqual([1003, false, [poll("c").id], 1003]);
+
+    // Where hera's own log has gone back, the stored cursor is still where the writer stands, above hera's
+    // head, and hera answers it 410: the replacement at the lower head is the way out, and is made.
+    const stood = await cache.stand();
+    const back = await cache.replaceAll([poll("a")], 100, T0 + 1, stood);
+    expect([back?.cursor, back?.epoch === stood.epoch, await cache.cursor(), (await cache.read()).items.map((kept) => kept.id)]).toEqual([100, false, 100, [poll("a").id]]);
+    // And so where the cursor is behind its writer, which a replacement repairs.
+    const ahead = { ...(await cache.stand()), cursor: 500 };
+    expect((await cache.replaceAll([], 50, T0 + 2, ahead))?.cursor).toBe(50);
+    expect(await cache.cursor()).toBe(50);
+  });
+
   it("aCursorBehindItsWriterIsACacheThatMoved", async () => {
     // The same epoch, and a cursor below the writer's own: only a writer that kept no rule could have made it, and nothing is written over it.
     const writer = await cache.stand();

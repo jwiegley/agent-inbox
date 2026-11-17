@@ -654,8 +654,10 @@ export class SyncEngine {
   // `head` they were read with, so nothing falls between. No history is read,
   // since the page keeps none. The items that could not be read become the
   // unreadable count. Where another tab replaced the cache while the open
-  // items were on their way, this engine's replacement is not made, and it
-  // throws CacheMoved: it reloads from the other's.
+  // items were on their way, or its stream brought the cursor past the head
+  // they were read at, this engine's replacement is not made, and it throws
+  // CacheMoved: it reloads from the cache as the other left it, and goes on
+  // from the stored cursor.
   async #resync(signal: AbortSignal): Promise<void> {
     this.#enter({ name: "resyncing" });
     const at = await this.#place();
