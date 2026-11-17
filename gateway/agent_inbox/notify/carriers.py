@@ -184,18 +184,30 @@ class Dispatcher:
             else:
                 self.push.enqueue(device, tag, "item", now, level=level, decision=decision, counts=counts)
 
-    def again(self, item: dict, now: float, *, level: str) -> None:
-        """A re-page of `item` (10.3, item 3), queued at `level` for each carrier whose own card it is to follow:
-        for Home Assistant, while it is on, where the tag's `notifications` row exists and its `result` is neither
-        `summarized` nor `pushed`, a row that Home Assistant reads as it reads none; and for each push device whose
-        own row of the tag reads `sent` or `replaced` (`PushSender.carded`), and for no other: a device that only
-        joined its summary, or that subscribed after the card went, gets no re-page."""
+    def follows(self, item: dict) -> tuple[bool, list[str]]:
+        """The carriers that a re-page of `item` would follow (10.3, item 3), each by its own card: whether Home
+        Assistant would, which is while it is on and the tag's `notifications` row exists with a `result` that is
+        neither `summarized` nor `pushed`, a row that Home Assistant reads as it reads none; and the push devices
+        whose own row of the tag reads `sent` or `replaced` (`PushSender.carded`), the oldest subscription first. A
+        device that only joined its summary, or that subscribed after the card went, is none of them. The policy
+        asks this before a re-page takes its place, so that no place is spent where no carrier would carry it (M12
+        of the whole-branch review; `policy.repage`), and `again` queues for exactly these."""
+        ha = False
         if self._ha_on():
             stands = notification(self.ctx.db, item["tag"])
-            if stands is not None and stands["result"] not in _NO_HA_CARD:
-                self.ha.enqueue(item["tag"], "item", now, level=level)
-        self._card_for([device for device in self._devices() if self.push.carded(device, item["tag"])], item, now,
-                       level)
+            ha = stands is not None and stands["result"] not in _NO_HA_CARD
+        return ha, [device for device in self._devices() if self.push.carded(device, item["tag"])]
+
+    def again(self, item: dict, now: float, *, level: str) -> None:
+        """A re-page of `item` (10.3, item 3), queued at `level` for each carrier whose own card it is to follow
+        (`follows`): for Home Assistant, while it is on, where the tag's `notifications` row exists and its `result`
+        is neither `summarized` nor `pushed`; and for each push device whose own row of the tag reads `sent` or
+        `replaced`, and for no other: a device that only joined its summary, or that subscribed after the card
+        went, gets no re-page."""
+        ha, devices = self.follows(item)
+        if ha:
+            self.ha.enqueue(item["tag"], "item", now, level=level)
+        self._card_for(devices, item, now, level)
 
     def join(self, item: dict, now: float) -> None:
         """`item` joins the summary by the decision (10.3, item 2), the mode's, a full window's or an outage's that

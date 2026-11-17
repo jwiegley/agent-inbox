@@ -665,3 +665,47 @@ def test_a_join_leaves_a_device_whose_own_card_stands_as_it_is(tmp_path):
                            (get_item(ctx.db, "qna:aaaaaaaaaaaa")["tag"],))
             ctx.notifier.sender.join(get_item(ctx.db, "qna:aaaaaaaaaaaa"), ctx.clock.now())
         assert int(meta_get(ctx.db, "notify_decision")) == taken
+
+
+def test_a_repage_takes_its_place_only_where_a_carrier_would_carry_it(tmp_path):
+    """M12, with push alone: the one device that had the card has subscribed anew, so its card is gone and the
+    item's `notified` reads `pushed`. The re-page has no carrier to follow and takes no place of the window."""
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    stands, gone = poll(ctx), poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)
+    assert {notification(ctx.db, item["tag"])["result"] for item in (stands, gone)} == {"pushed"}
+    with txn(ctx.db):                                       # as a subscription put anew leaves the device: no card
+        ctx.db.execute("DELETE FROM push_cards WHERE device_id = ? AND tag = ?", (mac, gone["tag"]))
+    assert ctx.notifier.sender.follows(stands) == (False, [mac])
+    assert ctx.notifier.sender.follows(gone) == (False, [])
+    ha_step(ctx, 14400)
+    sent, windows = len(pushes(ctx)), meta_get(ctx.db, "ha_windows")
+    mark_still_open(ctx, gone["id"]); ha_step(ctx)
+    assert meta_get(ctx.db, "ha_windows") == windows and ctx.notifier.push.queued() == [] and len(pushes(ctx)) == sent
+    marks = dict(ctx.db.execute("SELECT item_id, still_open FROM ha_arrivals").fetchall())
+    assert marks == {stands["id"]: 0, gone["id"]: 1}        # the mark's turn is dealt with, once, all the same
+    mark_still_open(ctx, stands["id"]); ha_step(ctx)        # beside it, the card that stands: a place, and the push
+    assert kinds(ctx)[sent:] == [(mac, "item", stands["tag"], "active")]
+    assert [window["taken"] for window in json.loads(meta_get(ctx.db, "ha_windows")).values()] == [1]
+
+
+def test_a_summary_owed_is_a_decision_of_its_own_which_counts_only_while_home_assistant_is_not_on(tmp_path):
+    """M11: the summary that `health_only` held back stands for joins that were counted nowhere. With push alone it
+    counts toward the day once, whatever the devices, as Home Assistant's owed summary counts as its one body."""
+    for n, ha in enumerate((False, True)):
+        ctx, _, (mac, pad) = push_ctx(tmp_path / str(n), ha=ha, browsers=2)
+        sender = ctx.notifier.push
+        day_count(ctx, 450)
+        ha_burst(ctx, 1); ha_due(ctx)                       # no summary before it: each device's goes at once
+        ha_burst(ctx, 2, start=0x100); ha_due(ctx)          # within the hour: owed, not queued
+        assert set(json.loads(meta_get(ctx.db, "push_summary_owed"))) == {mac, pad} and sender.queued() == []
+        decisions = int(meta_get(ctx.db, "notify_decision"))
+        day_count(ctx, 450)
+        ctx.clock.t += 3600
+        sender.queue_owed(ctx.clock.now())
+        assert {(row["device_id"], row["what"], row["decision"], row["counts"]) for row in sender.queued()} == {
+            (mac, "summary", decisions + 1, int(not ha)), (pad, "summary", decisions + 1, int(not ha))}
+        assert run(sender.pump(ctx.clock.now())) == 2
+        assert ctx.notifier.sender.sent_today(ctx.clock.now()) == 450 + (0 if ha else 1)
+        sender.queue_owed(ctx.clock.now() + 3600)           # none owed: nothing taken
+        assert int(meta_get(ctx.db, "notify_decision")) == decisions + 1

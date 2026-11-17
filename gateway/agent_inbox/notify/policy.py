@@ -531,9 +531,12 @@ def repage(ctx: Context, sender: Dispatcher, now: float, *, after: int = 0) -> N
     any carrier (`_carded`), that notification is queued again under its tag for each carrier whose own card it
     follows (`Dispatcher.again`), at the level of the place it takes at `now` (`_place`), with no debounce and no
     hold for presence; its body, and its new nonces, are made when it is posted. With no place left, in the mode
-    `health_only` and during an outage that concerns the item, nothing is queued and the card stands. Items whose
-    marks turned together take places in the order of their `since`, ties by id, as arrivals do. Nothing is written
-    while no mark has turned.
+    `health_only` and during an outage that concerns the item, nothing is queued and the card stands. And a
+    re-page takes its place only where a carrier would carry it: the dispatcher is asked first which carriers it
+    would follow (`Dispatcher.follows`), and where there is none, as where the one device that had the card has
+    subscribed anew and the row reads `pushed`, no place is taken and no window opened (M12 of the whole-branch
+    review). Items whose marks turned together take places in the order of their `since`, ties by id, as arrivals
+    do. Nothing is written while no mark has turned.
 
     `after` is the seq up to which a step before this one has judged the items (`newest`), 0 for none: a mark turns
     only by a change to its item, so only the items changed since are compared, and the JSON of every item the
@@ -552,6 +555,8 @@ def repage(ctx: Context, sender: Dispatcher, now: float, *, after: int = 0) -> N
             marked = bool(item["marks"]["still_open"])
             db.execute("UPDATE ha_arrivals SET still_open = ? WHERE item_id = ?", (int(marked), item["id"]))
             if not marked or item["stream"] is None or not _carded(db, item["tag"]):
+                continue
+            if not any(sender.follows(item)):  # Home Assistant's yes or no, and the devices: no carrier, no place
                 continue
             level = _place(ctx, item, now, mode)
             if level is not None:

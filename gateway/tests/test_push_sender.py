@@ -20,6 +20,7 @@ from agent_inbox.model import summary_tag, tag_of
 from agent_inbox.notify import compose, push
 from agent_inbox.notify.compose import encode
 from agent_inbox.notify.pushcall import Answer
+from agent_inbox.pairing import revoke_device
 from agent_inbox.store import get_item, meta_get, notification, put_item, set_notified, txn
 from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS
 from tests.helpers import CTX_NOW, contract_blocks, poll, push_ctx, pushes, run
@@ -610,8 +611,8 @@ def test_a_replacement_leaves_a_queued_replacement_of_its_tag_and_device_as_it_i
     fakepush.answer_with(ctx.cfg, 503)
     leave(ctx, item["id"]); sender.withdraw(CTX_NOW); run(sender.pump(CTX_NOW))            # the line, not accepted
     first = [dict(row) for row in sender.queued()]
-    assert [(row["device_id"], row["what"], row["attempts"]) for row in first] == [(mac, "replacement", 1),
-                                                                                   (pad, "replacement", 1)]
+    assert {(row["device_id"], row["what"], row["attempts"]) for row in first} == {(mac, "replacement", 1),
+                                                                                   (pad, "replacement", 1)}
     with txn(ctx.db):                                       # back in the unread stream, as after an Undo
         put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "open", "stream": "blocking", "reason": None},
                  CTX_NOW, ctx.tag_key)
@@ -621,3 +622,64 @@ def test_a_replacement_leaves_a_queued_replacement_of_its_tag_and_device_as_it_i
     send(ctx, mac, item["tag"], level="passive", now=CTX_NOW + 2)                           # a card behind the line
     send(ctx, mac, item["tag"], "replacement", now=CTX_NOW + 3, line={"code": "withdrawn", "args": {}})
     assert [dict(row) for row in sender.queued()] == first  # the card removed, and no second line
+
+
+def test_a_devices_round_ends_once_the_pump_has_spent_a_calls_bound_of_the_clock(tmp_path):
+    """M22: a push service that accepts, slowly. Each device has its turn in every step, and a device's round ends
+    once the pump has spent 10 s of the clock in it; what is left is due, and goes at the next."""
+    ctx, _, (mac, pad) = push_ctx(tmp_path, browsers=2)
+    sender = ctx.notifier.push
+    items = [poll(ctx, item_id=f"qna:{n:012x}") for n in range(1, 9)]
+    for item in items:
+        send(ctx, mac, item["tag"], level="active")
+    send(ctx, pad, items[0]["tag"], level="active")
+    to_fake = sender.post
+
+    async def slowly(endpoint, body, headers):
+        ctx.clock.t += 9.5                                  # an answer just inside the call's 10 s, and a 201
+        return await to_fake(endpoint, body, headers)
+
+    sender.post = slowly
+    assert push.pushcall.SEND_TIMEOUT_S == 10.0
+    assert run(sender.pump(CTX_NOW)) == 3 and ctx.clock.now() == CTX_NOW + 28.5
+    assert [device for device, _ in pushes(ctx)] == [mac, mac, pad]                         # two, and the iPad's turn
+    left = sender.queued(mac)
+    assert [row["tag"] for row in left] == [item["tag"] for item in items[2:]]
+    assert {(row["attempts"], row["next_at"], row["first_failed_at"]) for row in left} == {(0, CTX_NOW, None)}
+    assert push.subscription(ctx.db, mac)["outage_open"] == 0
+    before = ctx.clock.now()
+    assert run(sender.pump(before)) == 2 and ctx.clock.now() == before + 19.0               # the next step's two
+    assert len(sender.queued(mac)) == 4
+
+
+@pytest.mark.parametrize("ends", ["removed", "replaced", "revoked"])
+def test_an_acceptance_that_arrives_after_its_subscription_ended_writes_no_card(tmp_path, ends):
+    """M9: the subscription that was called is removed, replaced or revoked while its push service answers. The
+    acceptance looks again in its own transaction, and writes nothing for a subscription that stands no more."""
+    ctx, _, (mac, pad) = push_ctx(tmp_path, browsers=2)
+    sender, item = ctx.notifier.push, poll(ctx)
+    send(ctx, mac, item["tag"], level="active", decision=1, counts=True)
+    to_fake = sender.post
+
+    async def post(endpoint, body, headers):
+        answer = await to_fake(endpoint, body, headers)
+        if ends == "removed":                               # DELETE /v1/push/subscription lands in mid-post
+            push.unsubscribe(ctx.db, mac, "device", ctx.clock.now())
+        elif ends == "replaced":                            # or a PUT of another subscription
+            made = fakepush.new_subscription(ctx.cfg)
+            push.subscribe(ctx.db, mac, push.pushcall.usable(made["endpoint"], "dev"),
+                           push.webpush.unb64u(made["p256dh"]), push.webpush.unb64u(made["auth"]), ctx.clock.now())
+        else:
+            revoke_device(ctx.db, mac, "terminal", ctx.clock.now())
+        return answer
+
+    sender.post = post
+    assert run(sender.pump(CTX_NOW)) == 1 and len(fakepush.calls(ctx.cfg)) == 1             # the service took it
+    assert cards(ctx) == {} and sender.queued() == [] and notification(ctx.db, item["tag"]) is None
+    assert get_item(ctx.db, item["id"])["notified"] is None and meta_get(ctx.db, "ha_day") is None
+    held = push.subscription(ctx.db, mac)
+    assert (held is None) == (ends != "replaced") and (held is None or held["last_ok_at"] is None)
+    send(ctx, pad, item["tag"], level="active", decision=2, counts=True)                    # one that stands is written
+    sender.post = to_fake
+    assert run(sender.pump(CTX_NOW)) == 1 and cards(ctx) == {(pad, item["tag"]): ("sent", 1)}
+    assert notification(ctx.db, item["tag"])["result"] == "pushed" and ctx.notifier.sender.sent_today(CTX_NOW) == 1

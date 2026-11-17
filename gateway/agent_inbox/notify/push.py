@@ -449,17 +449,24 @@ class PushSender:
         last accepted one have ended at `now` is owed none any longer, and its summary is queued if an item that
         joined it meanwhile is still in the unread stream (C7.8), as Home Assistant's is
         (`policy.queue_owed_summary`). A device that has no row under the summary's tag any more, its subscription
-        having been replaced or removed with its cards, is owed none either, and has no such item. Nothing is
-        written while none is owed or no device's time has come."""
+        having been replaced or removed with its cards, is owed none either, and has no such item. What one step
+        queues so shares one decision number (`next_decision`), taken only where a device is queued for, and its
+        first acceptance counts toward the day only while Home Assistant is not on, as a close's does (`withdraw`):
+        with push alone the joins that the summary stands for were counted nowhere, and Home Assistant's own owed
+        summary counts as the body it is (M11 of the whole-branch review). Nothing is written while none is owed or
+        no device's time has come."""
         owed = self._owed()
         ended = [device_id for device_id in owed
                  if (age := self._summary_age(device_id, now)) is None or age >= policy.HEALTH_ONLY_GAP_S]
         if not ended:
             return
         with txn(self.ctx.db):
-            for device_id in ended:
-                if any(row["joined_at"] >= owed[device_id] for row in self._joined(device_id)):
-                    self.enqueue(device_id, summary_tag(self.ctx.tag_key), "summary", now)
+            due = [device_id for device_id in ended
+                   if any(row["joined_at"] >= owed[device_id] for row in self._joined(device_id))]
+            decision, counted = next_decision(self.ctx.db) if due else 0, not self.ctx.notifier.ha_on()
+            for device_id in due:
+                self.enqueue(device_id, summary_tag(self.ctx.tag_key), "summary", now, decision=decision,
+                             counts=counted)
             self._keep_owed({device: since for device, since in owed.items() if device not in ended})
 
     def _owed(self) -> dict[str, float]:
@@ -650,6 +657,13 @@ class PushSender:
         messages go in order, and the next device's round follows, one device's failure being none of another's.
         Whatever a device's round did, an attempt due or not, its outage is then looked at (`_watch`).
 
+        A device's round also ends, after an acceptance, once the pump has spent `pushcall.SEND_TIMEOUT_S` of the
+        clock in this step, one call's own bound (M22 of the whole-branch review): the rows behind it stay due as
+        they are and go at the next step. So a push service that accepts, slowly, holds a step for no more than a
+        call a device beyond that bound, as one that does not answer is bound by the waits, and the policy's
+        decisions and Home Assistant's queue wait no longer on it. The bound is asked only after a device's own
+        attempt, so that every device has its turn in every step, whatever the devices before it took.
+
         What an attempt came to is stamped with the clock's time when it ended, not the step's (`_moment`): a call
         may take its 10 s and several go in one round, so that C7.9's waits run from the moment the attempt before
         ended, as Home Assistant's do."""
@@ -662,6 +676,8 @@ class PushSender:
                 if not taken:
                     break
                 accepted += 1
+                if self._moment(now) - now >= pushcall.SEND_TIMEOUT_S:
+                    break
             self._watch(device_id, self._moment(now))
         return accepted
 
@@ -783,7 +799,7 @@ class PushSender:
     async def _turn(self, row: sqlite3.Row, now: float) -> bool | None:
         """The turn of `row`, the head of its device's queue, in a pump at `now`, and what it came to: None where
         the row was no longer wanted and was dropped unposted (`payload`), so that the next row's turn follows;
-        True where the push service accepted its message, which is then written (`_accepted`); and False for
+        True where the push service accepted its message, which is then written (`_taken`); and False for
         everything that ends the device's round (C7.10, "Answers"):
 
         - the stored endpoint is one that the gateway may not call any more (`pushcall.usable`, asked at every
@@ -810,7 +826,7 @@ class PushSender:
             payload = self.payload(row, now)
             answer = None if payload is None else await self._attempt(row, held, endpoint, payload, now)
             if answer is not None and answer.accepted:
-                self._accepted(row, self._moment(now), payload["level"])
+                self._taken(row, held, self._moment(now), payload["level"])
                 return True
         except Exception as error:
             self._refused(row, endpoint.host, self._moment(now), _ERROR, error)
@@ -878,9 +894,27 @@ class PushSender:
                     endpoint_sha256=_sha256_of(held["endpoint"]), why="expired")
         return True
 
+    def _taken(self, row: sqlite3.Row, held: sqlite3.Row, now: float, level: str | None) -> None:
+        """The push service took `row`'s message at `now`, by a call to the subscription `held`, the device's as it
+        stood before the call. In one transaction, the acceptance's own: where the device still holds that
+        subscription, its row naming the address that was called and not `expired`, the test that `_ended` makes,
+        the acceptance is written (`_accepted`); and where it does not, the subscription having been removed,
+        replaced or revoked while the call was away, nothing is written but the row's leaving the queue, which the
+        removal has emptied already (M9 of the whole-branch review): no card's row, no `pushed`, no count toward
+        the day and no `last_ok_at`, since what a removal deletes in its one transaction is not written back after
+        it for a subscription that stands no more (the design of 2026-11-16, 10.3)."""
+        db = self.ctx.db
+        with txn(db):
+            if db.execute("SELECT 1 FROM push_subscriptions WHERE device_id = ? AND endpoint = ? "
+                          "AND state != 'expired'", (held["device_id"], held["endpoint"])).fetchone() is None:
+                db.execute("DELETE FROM push_queue WHERE id = ?", (row["id"],))
+                return
+            self._accepted(row, now, level)
+
     def _accepted(self, row: sqlite3.Row, now: float, level: str | None = None) -> None:
         """The device's push service took `row`'s message at `now`, shown at `level`, which a summary's row does not
-        hold, its level being judged at the attempt. In one transaction:
+        hold, its level being judged at the attempt, and the device still holds the subscription that was called
+        (`_taken`, whose transaction this joins). In one transaction:
 
         - the row leaves the queue;
         - the device's row of `push_cards` under the tag says what stands on it. A card, an `item` row's message:
