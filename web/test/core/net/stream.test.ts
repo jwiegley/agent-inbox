@@ -352,15 +352,73 @@ describe("the opening", () => {
     expect(clock.pending).toBe(0);
   });
 
-  it("an error of the identity is thrown as it stands, with no timer left", async () => {
+  it("an error of the identity is a failure to open, never a rejection, with no timer left", async () => {
+    // The client throws the identity's error as it stands, with nothing sent: the stream reports no answer.
     const broken = new Error("the key could not be read");
     const unread = new GatewayClient({
       fetch: f.fetch, origin: ORIGIN, identity: async () => { throw broken; }, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     });
-    await expect(follow({ client: unread })).rejects.toBe(broken);
+    const ended = await follow({ client: unread });
+    expect(ended).toMatchObject({ opened: false, error: { kind: "transport", status: null, refusal: null } });
+    expect(!ended.opened && ended.error instanceof GatewayError).toBe(true);
     expect(f.requests).toHaveLength(0);
     expect(opened).toBe(0);
     expect(clock.pending).toBe(0);
+    expect(controller.signal.aborted).toBe(false);
+  });
+
+  it("whatever the opening throws resolves as a failure to open", async () => {
+    // Thrown before any promise was returned, and no Error at all.
+    const thrown: StreamDeps["client"] = { open: () => { throw "no database"; } };
+    const first = await follow({ client: thrown });
+    expect(first).toMatchObject({ opened: false, error: { kind: "transport" } });
+    expect(!first.opened && first.error instanceof GatewayError).toBe(true);
+    expect(clock.pending).toBe(0);
+
+    // A rejection with nothing in it.
+    const empty: StreamDeps["client"] = { open: () => Promise.reject(undefined) };
+    const second = await follow({ client: empty });
+    expect(second).toMatchObject({ opened: false, error: { kind: "transport" } });
+    expect(!second.opened && second.error instanceof GatewayError).toBe(true);
+    expect(clock.pending).toBe(0);
+
+    expect(opened).toBe(0);
+    expect(outputs).toEqual([]);
+  });
+
+  it("an error of the identity after the caller's abort is the caller's abort", async () => {
+    // The identity is being read when the caller aborts, and the read then fails.
+    let fail: (error: Error) => void = () => {};
+    const reading = new GatewayClient({
+      fetch: f.fetch, origin: ORIGIN, identity: () => new Promise<Identity | null>((_, reject) => { fail = reject; }),
+      now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    });
+    const end = follow({ client: reading });
+    await settle();
+    controller.abort();
+    fail(new Error("the key could not be read"));
+    const ended = await end;
+    expect(ended).toMatchObject({ opened: false, error: { kind: "aborted" } });
+    expect(!ended.opened && ended.error instanceof GatewayError).toBe(true);
+    expect(f.requests).toHaveLength(0);
+    expect(opened).toBe(0);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("an error of the identity after the forty-five seconds is no answer in time", async () => {
+    let fail: (error: Error) => void = () => {};
+    const reading = new GatewayClient({
+      fetch: f.fetch, origin: ORIGIN, identity: () => new Promise<Identity | null>((_, reject) => { fail = reject; }),
+      now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    });
+    const end = follow({ client: reading });
+    await clock.advance(45_000);
+    fail(new Error("the key could not be read"));
+    expect(await end).toMatchObject({ opened: false, error: { kind: "transport" } });
+    expect(f.requests).toHaveLength(0);
+    expect(opened).toBe(0);
+    expect(clock.pending).toBe(0);
+    expect(controller.signal.aborted).toBe(false);
   });
 
   it("the stream is asked from the cursor, signed", async () => {

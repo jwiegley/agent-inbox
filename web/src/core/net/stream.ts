@@ -21,7 +21,8 @@ export const STREAM_IDLE_MS = 45_000;
 // How a followed stream ended.
 // - opened false: no stream opened, and `error` says why, as the client does:
 //   `refused` with hera's refusal, `transport` for no answer, `aborted` for
-//   the caller's signal, and the client's other kinds as they stand.
+//   the caller's signal, and the client's other kinds as they stand. An error
+//   the client did not make (the identity's, the key's) is `transport` here.
 // - opened true: the stream opened and has ended, `livedMs` after its opening.
 //   - ended: the body ended, as when hera closes the stream.
 //   - failed: a read failed, as when the connection is lost.
@@ -50,19 +51,22 @@ type Cause = "aborted" | "idle";
 // `opened: false` with the client's error. A request that has brought no
 // answer STREAM_IDLE_MS after it was made is aborted and reported as a
 // `transport` error. An error that is not the client's own (the identity's or
-// the key's, which the client throws as it stands, with nothing sent) rejects
-// as it stands.
+// the key's, which the client throws as it stands, with nothing sent) is a
+// failure to open too: it resolves `opened: false` with a `transport` error,
+// or an `aborted` one when the caller's signal had aborted, and the error
+// itself is not carried. So the promise never rejects, whatever the opening
+// throws.
 //
 // Once open: `onOpen` is called, and the body is read chunk by chunk. Every
 // chunk, whatever it holds, starts the STREAM_IDLE_MS again, which first run
 // from the opening. Each output of the parser is handed to `onOutput` and
-// awaited before the next, in the stream's order. From here the promise
-// always resolves, with the reason of StreamEnd. Before `idle`, `aborted` and
-// `handler` resolve the request has been aborted, and none of them hands over
-// another output, not even one already read. The end waits for the output in
-// hand: when the promise resolves, nothing of this stream is still running.
-// The STREAM_IDLE_MS do not wait for it, so an `onOutput` that holds the
-// reading that long ends the stream as `idle` once it settles.
+// awaited before the next, in the stream's order. The promise resolves with
+// the reason of StreamEnd. Before `idle`, `aborted` and `handler` resolve the
+// request has been aborted, and none of them hands over another output, not
+// even one already read. The end waits for the output in hand: when the
+// promise resolves, nothing of this stream is still running. The
+// STREAM_IDLE_MS do not wait for it, so an `onOutput` that holds the reading
+// that long ends the stream as `idle` once it settles.
 //
 // The request has its own controller, which `signal` aborts: aborting the
 // request ends the body, so the read in hand rejects (Fetch, "abort a
@@ -113,9 +117,10 @@ export async function followStream(
     try {
       body = await client.open(stream(after), request.signal);
     } catch (error) {
-      if (!(error instanceof GatewayError)) throw error;
+      // An error that is not the client's own is read as the client reads a failure of fetch: the caller's abort, or no answer.
+      const failure = error instanceof GatewayError ? error : new GatewayError(gaveUp() === "aborted" ? "aborted" : "transport");
       // The client reports any abort of the request as `aborted`; the one the 45 s made is no answer in time.
-      return { opened: false, error: error.kind === "aborted" && gaveUp() === "idle" ? new GatewayError("transport") : error };
+      return { opened: false, error: failure.kind === "aborted" && gaveUp() === "idle" ? new GatewayError("transport") : failure };
     }
     // An answer that came as the request was given up opens nothing: its body ended with the request.
     const late = gaveUp();
