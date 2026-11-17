@@ -134,7 +134,7 @@ Checks 1 and 2 need the packaged gateway running on hera; until then each prints
 
 1. `curl -s -D - -o /dev/null https://inbox.vulcan.lan/pair` from a machine that trusts the root shows status 200, the gateway's `Content-Security-Policy` header and `Strict-Transport-Security: max-age=31536000`. It is a GET that prints the response's headers: a HEAD, as `curl -I` sends, is answered 401. Beside nginx's usual `Server` and `Date`, any header that Vulcan's nginx adds to every vhost is to be reported back, by its name.
 2. `curl -s https://inbox.vulcan.lan/v1/sync` prints a JSON refusal whose `code` is `signature_missing`.
-3. From a machine that is not Home Assistant's, `curl -s -o /dev/null -w '%{http_code}' -X POST https://inbox.vulcan.lan/v1/ha/answer` prints 403, whether the gateway runs or not.
+3. From a machine that is not Home Assistant's, `curl -s -o /dev/null -w '%{http_code}' -X POST https://inbox.vulcan.lan/v1/ha/answer` prints 403, whether the gateway runs or not. Where `<HA_addr>` is an address of Vulcan's own, the check is not run on Vulcan: from there the call passes the `allow` line and reaches the gateway.
 
 That Home Assistant's own calls pass is not probed by hand: a call without the right secret counts toward the breaker. It is seen at John's first real use, by a tap on a real notification's button.
 
