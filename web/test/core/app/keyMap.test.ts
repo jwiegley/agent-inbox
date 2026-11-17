@@ -1,0 +1,436 @@
+// The keys of the stream and the item (section 8; S11's key map for these
+// screens): what a press does where it is pressed, the option a digit, Y or N
+// picks on the answer bar, and the answer a key armed while the screen still
+// offers it (S6.7). Groups of tests, each named for where its tests come from.
+//
+// The first is the plan's own cases. Each of the others is a Swift file's
+// tests translated, each under its Swift name: a key is named as
+// KeyboardEvent.key gives it (`Enter`, ` `, `Escape`, `ArrowUp`), where the
+// Swift names it `return`, `space`, `escape`, `upArrow`; the Swift's context
+// of a focused list or item, with a text field active or not, is the screen,
+// `fieldFocused` and `sheetOpen` here; an item the Swift takes from a manifest
+// by id is the item of that id as the sample of that name serves it, each
+// event read by decodeEvent as a sync serves it, with no context; a moment is
+// a number of milliseconds where the Swift has a Date; and a Swift test
+// changes an item in place where here the item is copied with the change.
+// The last group is this client's own.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7" and the star "\u2605".
+import { describe, expect, it } from "vitest";
+import { armedKey, keyAction, optionFor } from "../../../src/core/app/keyMap";
+import type { KeyAction, KeyContext, KeyPress } from "../../../src/core/app/keyMap";
+import { optionButtons } from "../../../src/core/item/answerBar";
+import type { AnswerBar } from "../../../src/core/item/answerBar";
+import { shownScreen } from "../../../src/core/item/itemScreen";
+import type { ShownScreen } from "../../../src/core/item/itemScreen";
+import { NO_MARKS } from "../../../src/core/stream/local";
+import type { LocalState } from "../../../src/core/stream/local";
+import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
+import { decodeEvent } from "../../../src/core/wire/events";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item, ItemOption } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { T0 } from "../../support/keys";
+import { fixture } from "../../support/node";
+import { itemEvent } from "../../support/pages";
+
+// T0 is 2026-11-07T22:20:05Z, the clock the samples are read at.
+const LA = "America/Los_Angeles";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The items of the sample `name` (stream-basic, dialog-basic, declared-basic)
+// as a sync serves them, in the order of its events: each event's sample with
+// the event's seq as its own and no context (Fixtures.manifestItems).
+function manifest(name: string): Item[] {
+  return (parseJson(fixture(name)) as { events: { seq: number; item: string }[] }).events.map((entry) => {
+    const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
+    if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
+    return event.payload.item;
+  });
+}
+
+const STREAM = manifest("stream-basic"), DIALOG = manifest("dialog-basic"), DECLARED = manifest("declared-basic");
+
+// The item `id` of `items`, with the keys of `overrides` in place of its own.
+function from(items: Item[], id: string, overrides: Partial<Item> = {}): Item {
+  const found = items.find((one) => one.id === id);
+  if (found === undefined) throw new Error("the sample has no item " + id);
+  return { ...structuredClone(found), ...overrides };
+}
+
+const POLL = "qna:2b3b5c56de32", YESNO = "qna:4a5b6c7d8e9f", PERMISSION = "qna:9f3c0d1e2a4b";
+const POSITRON = "qna:7d0e4b1c9a2f", READY = "stq:ingest-steward:ingest-2", NOT_READY = "stq:nix-steward:nix-4";
+const NOTICE = "page:0123456789abcdef0123456789abcdef";
+const PERMISSION_R8 = "qna:4e7a1c9b0d2f";
+const DECLARED_POLL = "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", DECLARED_ROUTINE = "ask:7a1c5e9d-2b4f-4c6a-8d0e-1f3a5b7c9d2e";
+
+// The item `id` of stream-basic.
+function sample(id: string, overrides: Partial<Item> = {}): Item {
+  return from(STREAM, id, overrides);
+}
+
+// `withheld` with the text set of the sample `name` (positron-text), as a fetch of the one item brings it (Item.withText).
+function withText(withheld: Item, name: string): Item {
+  const text = JSON.parse(fixture(name)) as { title: string; ask: string; context: string | null; options: ItemOption[] };
+  return { ...withheld, asker: { ...withheld.asker, title: text.title }, ask: text.ask, context: text.context, options: text.options, withheld: false };
+}
+
+// `n` enabled options keyed `1` to `n` and labelled `Option {n}`, with `change` made to each.
+function numbered(n: number, change: (option: ItemOption, number: number) => Partial<ItemOption> = () => ({})): ItemOption[] {
+  return Array.from({ length: n }, (_, place) => {
+    const option: ItemOption = { key: String(place + 1), label: "Option " + (place + 1), description: null, recommended: false, enabled: true,
+      disabled_reason: null };
+    return { ...option, ...change(option, place + 1) };
+  });
+}
+
+// The device's own marks: NO_MARKS with these ids sending or queued.
+function local(marks: { sending?: string[]; queued?: string[] }): LocalState {
+  return { ...NO_MARKS, sending: new Set(marks.sending ?? []), queued: new Set(marks.queued ?? []) };
+}
+
+// `of`'s screen as John sees it at the samples' clock, in Los Angeles, while it shows `version`.
+function shown(of: Item, version: Item | null = null, marks: LocalState = NO_MARKS): ShownScreen {
+  return shownScreen({ item: of, version, nowMs: T0, timeZone: LA, size: "standard", local: marks, offline: false });
+}
+
+type OptionsBar = Extract<AnswerBar, { type: "options" }>;
+
+// The bar when it is an options bar; it throws on any other, naming it.
+function options(bar: AnswerBar): OptionsBar {
+  if (bar.type !== "options") throw new Error(bar.type);
+  return bar;
+}
+
+// The key of the option `action` picks on the screen of `of`, laid out as the item screen lays it out.
+function picked(action: KeyAction, of: Item, marks: LocalState = NO_MARKS): string | null {
+  return optionFor(action, shown(of, null, marks))?.key ?? null;
+}
+
+const choose = (index: number): KeyAction => ({ type: "choose", index });
+const YES: KeyAction = { type: "yes" }, NO: KeyAction = { type: "no" };
+
+const press = (key: string, more: Partial<KeyPress> = {}): KeyPress => ({ key, meta: false, ctrl: false, alt: false, shift: false, repeat: false, ...more });
+const stream: KeyContext = { screen: "stream", fieldFocused: false, sheetOpen: false, armed: false }, onItem: KeyContext = { ...stream, screen: "item" };
+
+describe("the plan's own cases", () => {
+  it("table", () => {
+    expect(["j", "ArrowDown", "k", "ArrowUp", "Enter", "o", "3", "y", "n", "e", "z", "Escape"].map((k) => keyAction(press(k), stream)?.type))
+      .toEqual(["next", "next", "previous", "previous", "open", "open", "choose", "yes", "no", "markReadOrDone", "undo", "escape"]);
+    expect(keyAction(press("3"), stream)).toEqual({ type: "choose", index: 2 });
+    expect(["r", "c", "p", " ", "o", "Enter"].map((k) => keyAction(press(k), onItem)?.type)).toEqual(["reply", "chat", "pane", "pageDown", undefined, undefined]);
+    expect(keyAction(press(" ", { shift: true }), onItem)).toEqual({ type: "pageUp" });
+    expect(keyAction(press("Enter"), { ...onItem, armed: true })).toEqual({ type: "confirm" });
+    expect(keyAction(press("J"), stream)).toEqual({ type: "next" });                                  // Caps Lock
+    for (const k of ["/", "?", "g", "0", "a", "Tab"]) expect(keyAction(press(k), onItem), k).toBeNull();
+  });
+
+  it("aBareKeyActsOnlyWithNoFieldNoSheetNoModifierAndNoRepeat", () => {
+    for (const k of ["1", "y", "j", "e", "z", "Enter", " "]) {
+      expect(keyAction(press(k, { repeat: true }), onItem), k).toBeNull();
+      expect(keyAction(press(k), { ...onItem, fieldFocused: true }), k).toBeNull();
+      expect(keyAction(press(k), { ...onItem, sheetOpen: true }), k).toBeNull();
+      for (const mod of ["meta", "ctrl", "alt"] as const) expect(keyAction(press(k, { [mod]: true }), onItem), k + mod).toBeNull();
+    }
+    expect(keyAction(press("Escape"), { ...onItem, sheetOpen: true })).toEqual({ type: "escape" });
+    expect(keyAction(press("Enter", { meta: true }), { ...onItem, sheetOpen: true, fieldFocused: true })).toEqual({ type: "send" });
+    expect(keyAction(press("Enter", { ctrl: true }), { ...onItem, fieldFocused: true })).toEqual({ type: "send" });
+    expect(keyAction(press("Enter", { meta: true, repeat: true }), { ...onItem, sheetOpen: true })).toBeNull();
+    expect(keyAction(press("Escape", { repeat: true }), onItem)).toBeNull();
+  });
+
+  it("aKeyArmsARiskyAnswerAndOnlyReturnSendsIt", () => {
+    const screen = shownScreen({ item: item("permission-r8"), version: item("permission-r8"), nowMs: T0, timeZone: "UTC", size: "standard", local: NO_MARKS, offline: false });
+    expect(screen.bar.type === "options" && screen.bar.armed).toBe(true);
+    expect(optionFor({ type: "yes" }, screen)?.key).toBe("1");
+    expect(optionFor({ type: "no" }, screen)?.key).toBe("3");
+    expect(optionFor({ type: "choose", index: 1 }, screen)?.key).toBe("3");                           // by place in the producer's order, wherever the bar puts it
+    expect(armedKey({ itemId: "qna:4e7a1c9b0d2f", key: "1" }, screen)).toBe("1");
+    expect(keyAction(press("Enter"), { ...onItem, armed: armedKey({ itemId: "qna:4e7a1c9b0d2f", key: "1" }, screen) !== null })).toEqual({ type: "confirm" });
+  });
+
+  it("anArmedAnswerLapsesWhenTheScreenChanges", () => {
+    const r8 = item("permission-r8"), armed = { itemId: r8.id, key: "1" };
+    const on = (it: Item, version: Item | null, local = NO_MARKS) => shownScreen({ item: it, version, nowMs: T0, timeZone: "UTC", size: "standard", local, offline: false });
+    expect(armedKey(armed, on(item("c17-poll"), null))).toBeNull();                                   // another item
+    expect(armedKey(armed, on({ ...r8, display_digest: "1".repeat(64) }, r8))).toBeNull();            // changed on screen
+    expect(armedKey(armed, on({ ...r8, stream: null, state: "resolved_elsewhere" }, r8))).toBeNull(); // resolved while read
+    expect(armedKey(armed, on(r8, r8, { ...NO_MARKS, sending: new Set([r8.id]) }))).toBeNull();       // an answer on its way
+    expect(armedKey(armed, null)).toBeNull();
+    expect(armedKey({ itemId: "qna:2b3b5c56de32", key: "1" }, on(item("c17-poll"), null))).toBeNull(); // a routine bar arms nothing
+  });
+});
+
+describe("KeyMapTests.swift", () => {
+  const typing: KeyContext = { ...onItem, fieldFocused: true }, armedOnItem: KeyContext = { ...onItem, armed: true };
+
+  // The rows of the Swift's table that are this task's. Two read otherwise
+  // here, by the design (section 8): Cmd-Z is left to the text field and to
+  // the browser, wherever it is pressed, so that Z alone undoes; and
+  // Ctrl-Return sends as Cmd-Return does. The rows that are not this task's,
+  // each a key that does nothing yet: Cmd-Shift-Return (send, then the next
+  // item), Cmd-K (the palette), Cmd-1 (the sidebar's entries), Opt-Cmd-I (the
+  // inspector), `?` (the key map's sheet) and `/` (search).
+  it("table", () => {
+    expect([keyAction(press("j"), stream), keyAction(press("ArrowUp"), onItem)]).toEqual([{ type: "next" }, { type: "previous" }]);
+    expect([keyAction(press("Enter"), stream), keyAction(press("Enter"), armedOnItem)]).toEqual([{ type: "open" }, { type: "confirm" }]);
+    expect([keyAction(press("3"), onItem), keyAction(press("y"), onItem)]).toEqual([{ type: "choose", index: 2 }, { type: "yes" }]);
+    expect([keyAction(press("e"), onItem), keyAction(press(" ", { shift: true }), onItem)]).toEqual([{ type: "markReadOrDone" }, { type: "pageUp" }]);
+    expect([keyAction(press("j"), typing), keyAction(press("z", { meta: true }), typing)]).toEqual([null, null]);
+    expect(keyAction(press("z", { meta: true }), onItem), "Cmd-Z is the browser's outside a field too").toBeNull();
+    expect(keyAction(press("Enter", { meta: true }), typing)).toEqual({ type: "send" });
+    expect(keyAction(press("Escape"), typing)).toEqual({ type: "escape" });
+    const later: [string, Partial<KeyPress>, KeyContext][] = [["Enter", { meta: true, shift: true }, typing], ["k", { meta: true }, typing],
+      ["i", { meta: true, alt: true }, stream], ["1", { meta: true }, onItem], ["?", { shift: true }, stream], ["/", {}, stream]];
+    for (const [key, held, context] of later) expect(keyAction(press(key, held), context), key).toBeNull();
+  });
+
+  // A digit picks the option at its place in the producer's order: a router's
+  // number, a steward's letter, and one past the four the bar shows, which the
+  // sheet of every option shows; never a disabled option, nor a place with
+  // none.
+  it("digitsPickByPlace", () => {
+    const poll = sample(POLL), steward = sample(READY);
+    expect([picked(choose(0), poll), picked(choose(2), poll)]).toEqual(["1", "3"]);
+    expect(picked(choose(3), poll)).toBeNull();
+    expect([picked(choose(0), steward), picked(choose(1), steward)]).toEqual(["A", "B"]);
+    const many = sample(POLL, { options: numbered(6, (_, number) => ({ enabled: number !== 2 })) });
+    expect([picked(choose(5), many), picked(choose(1), many)]).toEqual(["6", null]);
+    const positron = withText(sample(POSITRON), "positron-text");
+    expect(picked(choose(1), positron)).toBe("2");
+  });
+
+  // Y and N pick a yes/no's affirming and refusing options wherever the bar
+  // puts them, a risky yes/no's No first among them; a poll has neither.
+  it("yesAndNoPickByMeaning", () => {
+    const risky = sample(YESNO), poll = sample(POLL);
+    expect([picked(YES, risky), picked(NO, risky)]).toEqual(["1", "2"]);
+    const review = { ...risky, options: [{ ...numbered(1)[0], key: "1", label: "Submit answers" }, { ...numbered(1)[0], key: "2", label: "Cancel" }] as ItemOption[] };
+    expect([picked(YES, review), picked(NO, review)]).toEqual(["1", "2"]);
+    expect([picked(YES, poll), picked(NO, poll)]).toEqual([null, null]);
+  });
+
+  // A protected poll of six options (S6.4, S6.7): its bar is armed and shows
+  // four of them, the sheet of every option all six. A digit arms an option
+  // only the sheet lists as it arms one the bar shows, and the panel then
+  // shows the armed option among the bar's, in its place in the producer's
+  // order, so that the option Return answers is on the panel; with nothing
+  // armed, or an option the bar shows armed, the panel shows the bar's four.
+  it("anArmedOptionOnlyTheSheetListsShowsOnThePanel", () => {
+    const protectedPoll = { ...withText(sample(POSITRON), "positron-text"), options: numbered(6, (_, number) => ({ recommended: number === 6 })) };
+    const bar = options(shown(protectedPoll).bar);
+    expect([bar.armed, bar.buttons.map((b) => b.key), bar.moreSheet?.map((b) => b.key)]).toEqual([true, ["1", "2", "3", "6"], ["1", "2", "3", "4", "5", "6"]]);
+    expect([picked(choose(4), protectedPoll), picked(choose(3), protectedPoll)]).toEqual(["5", "4"]);
+    expect(optionButtons(bar, "5").map((b) => b.key)).toEqual(["1", "2", "3", "5", "6"]);
+    expect(optionButtons(bar, "4").map((b) => b.key)).toEqual(["1", "2", "3", "4", "6"]);
+    expect([optionButtons(bar, "2"), optionButtons(bar, null)]).toEqual([bar.buttons, bar.buttons]);
+    expect(optionButtons(bar, "5").find((b) => b.key === "5"), "the sheet's button, as the bar draws it").toEqual(bar.moreSheet?.[4]);
+    const unstarred = { ...protectedPoll, options: numbered(6) };
+    expect(optionButtons(shown(unstarred).bar, "6").map((b) => b.key)).toEqual(["1", "2", "3", "4", "6"]);
+    expect(optionButtons({ type: "notice", chat: null }, "1")).toEqual([]);
+  });
+
+  // An answer armed on a risky item lapses once the screen John sees no longer
+  // offers that option to be armed: another item, the item resolved or changed
+  // on screen, an answer on its way or queued, the option disabled or gone, or
+  // a bar that arms nothing. While it stands, its key is the one Return
+  // answers.
+  it("anArmedAnswerLapsesWhenTheScreenNoLongerOffersIt", () => {
+    const risky = sample(YESNO), poll = sample(POLL);
+    const key = (armed: { itemId: string; key: string } | null, of: Item, version: Item | null = null, marks: LocalState = NO_MARKS): string | null =>
+      armedKey(armed, shown(of, version, marks));
+    const armed = { itemId: risky.id, key: "1" };
+    expect(key(armed, risky)).toBe("1");
+    expect([armedKey(armed, null), key(null, risky)]).toEqual([null, null]);
+    expect(key(armed, sample(PERMISSION)), "another item").toBeNull();
+    expect(key(armed, { ...risky, stream: null }), "the item resolved").toBeNull();
+    expect(key(armed, { ...risky, display_digest: "0".repeat(64) }, risky), "the item changed on screen").toBeNull();
+    expect(key(armed, risky, null, local({ sending: [risky.id] })), "an answer on its way").toBeNull();
+    expect(key(armed, risky, null, local({ queued: [risky.id] })), "an answer queued").toBeNull();
+    const disabled = { ...risky, options: (risky.options ?? []).map((one) => ({ ...one, enabled: one.key !== "1", disabled_reason: one.key === "1" ? "Not now" : null })) };
+    expect([key(armed, disabled), key({ itemId: risky.id, key: "2" }, disabled)], "the option disabled").toEqual([null, "2"]);
+    expect(key({ itemId: risky.id, key: "7" }, risky), "an option it does not have").toBeNull();
+    expect(key({ itemId: poll.id, key: "1" }, poll), "a routine bar arms nothing").toBeNull();
+  });
+
+  // Nowhere the bar offers no answers does a key pick one: a withheld Positron
+  // item, an answer on its way or queued, a steward that is not ready, a
+  // dialog that needs the pane, a value this build does not know, a notice;
+  // nor does any key but a digit, Y and N.
+  it("noAnswersNoPick", () => {
+    const poll = sample(POLL), withheld = sample(POSITRON), notReady = sample(NOT_READY), dialog = sample(PERMISSION), notice = sample(NOTICE);
+    expect(picked(choose(0), withheld)).toBeNull();
+    expect(picked(choose(0), poll, local({ sending: [poll.id] }))).toBeNull();
+    expect(picked(choose(0), poll, local({ queued: [poll.id] }))).toBeNull();
+    expect(picked(choose(0), notReady)).toBeNull();
+    expect([picked(YES, dialog), picked(NO, dialog)]).toEqual([null, null]);
+    expect(picked(choose(0), notice)).toBeNull();
+    expect(picked(choose(0), { ...poll, kind: "survey" })).toBeNull();
+    expect([picked({ type: "next" }, poll), picked({ type: "confirm" }, poll)]).toEqual([null, null]);
+  });
+});
+
+describe("PermissionDialogContractTests.swift", () => {
+  // The Swift's two lines on the flow, a swipe's answer refused and an answer
+  // refused offline, are the answer flow's, and are owed under this name
+  // where it is built.
+  it("yArmsTheYesAndOnlyTheScreenAnswers", () => {
+    const dialog = from(DIALOG, PERMISSION_R8), screen = shown(dialog);
+    expect(optionFor(YES, screen)?.key).toBe("1");
+    expect(optionFor(NO, screen)?.key).toBe("3");
+    // Once Y has armed the Yes, Return confirms it.
+    expect(armedKey({ itemId: PERMISSION_R8, key: "1" }, screen)).toBe("1");
+    expect(keyAction(press("Enter"), { ...onItem, armed: true })).toEqual({ type: "confirm" });
+    const row = rowActions(dialog, NO_MARKS, true, false);
+    expect([row.leading, row.leadingFullSwipe]).toEqual([[{ type: "open" }], false]);
+  });
+});
+
+describe("DeclaredPollContractTests.swift", () => {
+  // The Swift's four lines on `KeyMap.option`; the rest of the test is the
+  // item screen's, in its own file under this name.
+  it("itIsDrawnAsAnyPollWithLetters", () => {
+    const screen = shown(from(DECLARED, DECLARED_POLL));
+    expect([optionFor(choose(0), screen)?.key, optionFor(choose(1), screen)?.key]).toEqual(["A", "B"]);
+    expect([optionFor(choose(2), screen), optionFor(YES, screen)]).toEqual([null, null]);
+  });
+
+  // The Swift's lines on the row; its lines on the flow, a swipe's answer and
+  // an offline one refused and the screen's tap held, are the answer flow's,
+  // and are owed under this name where it is built. The Swift test has no
+  // line on a key: the last lines here are this client's own, on the keys of
+  // the row and of the screen.
+  it("aProtectedDeclaredPollIsAnsweredOnlyOnItsScreen", () => {
+    const poll = from(DECLARED, DECLARED_POLL), routine = from(DECLARED, DECLARED_ROUTINE);
+    const actions = rowActions(poll, NO_MARKS, true, false);
+    expect([actions.leading, actions.leadingFullSwipe, actions.trailing]).toEqual([[{ type: "open" }], false, [{ type: "read" }, { type: "chat" }]]);
+    const routineRow = rowActions(routine, NO_MARKS, true, false);
+    expect(routineRow.leading[0]).toEqual({ type: "answer", key: "B", title: "B \u00B7 Parquet \u2605", label: "Parquet", recommended: true });
+    expect(routineRow.leadingFullSwipe).toBe(true);
+
+    // No key answers it from its row, where a routine one's digit does.
+    expect([rowKeyAnswer(poll, NO_MARKS, false, { type: "choose", index: 0 }), rowKeyAnswer(routine, NO_MARKS, false, { type: "choose", index: 0 })])
+      .toEqual([null, "A"]);
+    // On its screen a digit picks an option of an armed bar, which Return alone answers.
+    const screen = shown(poll);
+    expect(options(screen.bar).armed).toBe(true);
+    expect(optionFor(choose(0), screen)?.key).toBe("A");
+    expect(armedKey({ itemId: poll.id, key: "A" }, screen)).toBe("A");
+    expect([keyAction(press("1"), onItem), keyAction(press("Enter"), onItem)]).toEqual([{ type: "choose", index: 0 }, null]);
+    expect(keyAction(press("Enter"), { ...onItem, armed: true })).toEqual({ type: "confirm" });
+  });
+});
+
+describe("the key map, on what no Swift test holds", () => {
+  it("the stream has no Reply, Chat, Pane or paging, and an item no Open", () => {
+    for (const k of ["r", "c", "p", " "]) expect(keyAction(press(k), stream), k).toBeNull();
+    expect(keyAction(press(" ", { shift: true }), stream)).toBeNull();
+    expect(keyAction(press("o"), onItem)).toBeNull();
+    // Return opens the selected row whatever is armed: only an item's screen arms an answer.
+    expect(keyAction(press("Enter"), { ...stream, armed: true })).toEqual({ type: "open" });
+  });
+
+  it("every digit from 1 to 9 chooses by its place, and no other character does", () => {
+    for (const context of [stream, onItem])
+      expect(["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((k) => keyAction(press(k), context))).toEqual(
+        [0, 1, 2, 3, 4, 5, 6, 7, 8].map((index) => ({ type: "choose", index })));
+    // A digit of another script, a key's name that begins with a digit or a letter, and no key at all.
+    for (const k of ["0", "10", "\u0663", "\uFF11", "F1", "End", "Enter ", "", "jj", "Dead", "Process", "Unidentified"]) {
+      expect(keyAction(press(k), onItem), k).toBeNull();
+      expect(keyAction(press(k), stream), k).toBeNull();
+    }
+  });
+
+  it("a letter is read whatever its case while Shift is up, and Shift goes with Space and Escape alone", () => {
+    const letters = ["j", "k", "y", "n", "r", "c", "p", "e", "z"];
+    expect(letters.map((k) => keyAction(press(k.toUpperCase()), onItem))).toEqual(letters.map((k) => keyAction(press(k), onItem)));
+    expect(keyAction(press("O"), stream)).toEqual({ type: "open" });
+    for (const k of [...letters, ...letters.map((l) => l.toUpperCase()), "o", "O", "1", "!", "Enter", "ArrowDown", "ArrowUp"]) {
+      expect(keyAction(press(k, { shift: true }), onItem), k).toBeNull();
+      expect(keyAction(press(k, { shift: true }), stream), k).toBeNull();
+    }
+    expect(keyAction(press("Enter", { shift: true }), { ...onItem, armed: true }), "Shift-Return confirms nothing").toBeNull();
+    // Escape is Escape with Shift held or not, as the native key map has it.
+    for (const context of [stream, onItem]) expect(keyAction(press("Escape", { shift: true }), context)).toEqual({ type: "escape" });
+  });
+
+  it("with no sheet and no field, a modifier leaves every key to the browser, Space and Escape among them", () => {
+    for (const mod of ["meta", "ctrl", "alt"] as const) {
+      for (const k of ["Escape", " ", "ArrowDown", "o", "r", "3"]) {
+        expect(keyAction(press(k, { [mod]: true }), onItem), k + mod).toBeNull();
+        expect(keyAction(press(k, { [mod]: true }), stream), k + mod).toBeNull();
+      }
+      expect(keyAction(press(" ", { shift: true, [mod]: true }), onItem), mod).toBeNull();
+      expect(keyAction(press("Enter", { [mod]: true }), { ...onItem, armed: true }), "an armed answer is not confirmed with " + mod).toBeNull();
+    }
+  });
+
+  it("under a sheet or in a field only Escape and Cmd-Return or Ctrl-Return act", () => {
+    const sheet: KeyContext = { ...onItem, sheetOpen: true }, field: KeyContext = { ...stream, fieldFocused: true };
+    for (const context of [sheet, field, { ...sheet, fieldFocused: true }, { ...sheet, armed: true }]) {
+      // Escape closes the sheet or leaves the field whatever is held with it, as the native key map has it.
+      for (const held of [{}, { shift: true }, { meta: true }, { ctrl: true }, { alt: true }] as Partial<KeyPress>[])
+        expect(keyAction(press("Escape", held), context), JSON.stringify(held)).toEqual({ type: "escape" });
+      expect(keyAction(press("Enter", { meta: true }), context)).toEqual({ type: "send" });
+      expect(keyAction(press("Enter", { ctrl: true }), context)).toEqual({ type: "send" });
+      // Return with any other modifier beside, or with none, sends nothing: Cmd-Shift-Return is a chat's, in W3.
+      const others: Partial<KeyPress>[] = [{}, { shift: true }, { alt: true }, { meta: true, ctrl: true }, { meta: true, shift: true }, { ctrl: true, shift: true },
+        { meta: true, alt: true }, { ctrl: true, alt: true }];
+      for (const held of others) expect(keyAction(press("Enter", held), context), JSON.stringify(held)).toBeNull();
+      for (const k of ["j", "k", "o", "3", "y", "n", "r", "c", "p", "e", "z", " ", "ArrowDown", "ArrowUp", "Tab", "a"]) {
+        expect(keyAction(press(k), context), k).toBeNull();
+        expect(keyAction(press(k, { meta: true }), context), k).toBeNull();
+      }
+      expect(keyAction(press("Escape", { repeat: true }), context)).toBeNull();
+      expect(keyAction(press("Enter", { ctrl: true, repeat: true }), context)).toBeNull();
+    }
+    // With no sheet and no field, Cmd-Return and Ctrl-Return are the browser's.
+    for (const context of [stream, onItem, { ...onItem, armed: true }]) {
+      expect(keyAction(press("Enter", { meta: true }), context)).toBeNull();
+      expect(keyAction(press("Enter", { ctrl: true }), context)).toBeNull();
+    }
+  });
+
+  it("a key picks only an enabled option of the bar's own item, by the version shown", () => {
+    const risky = sample(YESNO);
+    // A yes/no whose refusing option is disabled has a Yes and no No.
+    const noDisabled = { ...risky, options: (risky.options ?? []).map((one) => ({ ...one, enabled: one.key !== "2" })) };
+    expect([picked(YES, noDisabled), picked(NO, noDisabled)]).toEqual(["1", null]);
+    // Two refusing options, or none, and Y and N pick nothing.
+    const both = { ...risky, options: (risky.options ?? []).map((one) => ({ ...one, label: "No" })) };
+    const neither = { ...risky, options: (risky.options ?? []).map((one) => ({ ...one, label: "Go on" })) };
+    expect([picked(YES, both), picked(NO, both), picked(YES, neither), picked(NO, neither)]).toEqual([null, null, null, null]);
+    // An index below zero or past the end, and one that is no whole number.
+    for (const index of [-1, 2, 99, 0.5, Number.NaN]) expect(picked(choose(index), risky), String(index)).toBeNull();
+    // Changed on screen, the bar offers no answers, and no key picks one of the version John read.
+    const changed = shown({ ...risky, display_digest: "0".repeat(64) }, risky);
+    expect([changed.bar.type, optionFor(YES, changed), optionFor(choose(0), changed)]).toEqual(["changed", null, null]);
+    // A poll of two options, one of which refuses, is still no yes/no.
+    const twoWay = sample(POLL, { options: [{ ...numbered(1)[0], key: "1", label: "Go on" }, { ...numbered(1)[0], key: "2", label: "No" }] as ItemOption[] });
+    expect([twoWay.kind, picked(YES, twoWay), picked(NO, twoWay), picked(choose(1), twoWay)]).toEqual(["poll", null, null, "2"]);
+    // The button picked is the bar's own, as the panel draws it.
+    const screen = shown(risky);
+    expect(optionFor(YES, screen)).toBe(options(screen.bar).buttons.find((b) => b.key === "1"));
+  });
+
+  it("an answer stays armed only on its own item, for an option the bar or its sheet still offers", () => {
+    // Another item whose bar is armed too and has an option of the same key.
+    const risky = sample(YESNO), dialog = from(DIALOG, PERMISSION_R8);
+    expect([options(shown(risky).bar).armed, options(shown(dialog).bar).armed]).toEqual([true, true]);
+    expect(armedKey({ itemId: risky.id, key: "1" }, shown(dialog))).toBeNull();
+    expect(armedKey({ itemId: dialog.id, key: "1" }, shown(dialog))).toBe("1");
+    // An option only the sheet of every option lists is armed as one of the bar's four is.
+    const six = { ...withText(sample(POSITRON), "positron-text"), options: numbered(6, (_, number) => ({ recommended: number === 6, enabled: number !== 4 })) };
+    const bar = options(shown(six).bar);
+    expect([bar.armed, bar.buttons.map((b) => b.key)]).toEqual([true, ["1", "2", "3", "6"]]);
+    expect(armedKey({ itemId: six.id, key: "5" }, shown(six))).toBe("5");
+    expect(armedKey({ itemId: six.id, key: "4" }, shown(six)), "disabled on the sheet").toBeNull();
+    // What is armed is the option's key as it stands, never one like it.
+    for (const key of ["", " 1", "1 ", "01", "a"]) expect(armedKey({ itemId: risky.id, key }, shown(risky)), key).toBeNull();
+  });
+});
