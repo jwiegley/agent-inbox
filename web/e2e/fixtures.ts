@@ -1,7 +1,10 @@
 // The fixtures of every end-to-end spec: the browser's profiles, which are
 // persistent contexts on directories of the run's own; the pairing of one with
 // no one at the terminal; and the guard, which fails a test whose page broke a
-// rule of the policy, asked another origin for anything, or threw.
+// rule of the policy, asked another origin for anything, or threw. And what
+// more than one spec needs beside them: the one clock that paces the loads of
+// a run against the gateway's limit by address, the waits, and the trial of a
+// markup sink with the report that the guard keeps of it.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
@@ -22,7 +25,39 @@ let current: Guard | null = null;
 const NAMED: readonly string[] = ["Content Security Policy", "Trusted Type", "C5.1:"];
 const BINDING = "inboxViolation";
 
-// Every page of `context`, now and later, reports to the guard.
+// A report of the page's own `securitypolicyviolation` event as watch() keeps
+// it in the guard: the directive and what was blocked. And the report of a
+// guarded sink that was given a string.
+const REPORT = /^[a-z-]+ \S*$/;
+export const SINK_REFUSED = "require-trusted-types-for trusted-types-sink";
+
+// The gateway gives one address 300 requests a minute, with bursts of 60
+// (gateway/README.md, "Limits"), and answers 429 beyond them; a page that was
+// loaded then is hera's refusal as text. Every test of a run comes from one
+// address. A load of the page is six requests at the most: the page, its
+// script, its style sheet, the sync, the stream and the worker's script. So a
+// load that is one of many in a row waits until 1,500 ms have passed since
+// the load before it, in which the address earns 7.5 requests, more than the
+// load spends.
+//
+// The clock is one for the worker, and the run has one worker
+// (playwright.config.ts): a worker loads this module once, whichever specs it
+// runs. `paced` moves it, and so does watch(), at every load of a page in a
+// context of these fixtures, paced or not: a paced load therefore keeps its
+// distance from the pairing of the worker's profile and from the last load of
+// the spec before it, as from the load before it in its own spec.
+const BETWEEN_LOADS_MS = 1_500;
+let lastLoadAt = 0;
+
+// Before a load of `page` (`goto` or `reload`) that is one of many in a row:
+// waits until BETWEEN_LOADS_MS have passed since the last load of the worker.
+export async function paced(page: Page): Promise<void> {
+  const wait = lastLoadAt + BETWEEN_LOADS_MS - Date.now();
+  if (wait > 0) await page.waitForTimeout(wait);
+  lastLoadAt = Date.now();
+}
+
+// Every page of `context`, now and later, reports to the guard, and each load of one moves the clock of `paced`.
 async function watch(context: BrowserContext, origin: string): Promise<void> {
   await context.exposeBinding(BINDING, (_source, directive: string, blocked: string) => {
     current?.violations.push(directive + " " + blocked);
@@ -38,6 +73,7 @@ async function watch(context: BrowserContext, origin: string): Promise<void> {
     if (NAMED.some((name) => text.includes(name))) current?.violations.push(text);
   });
   context.on("request", (request) => {
+    if (request.isNavigationRequest()) lastLoadAt = Date.now();
     if (!URL.canParse(request.url()) || new URL(request.url()).origin !== origin) current?.foreign.push(request.url());
   });
   context.on("weberror", (thrown) => {
@@ -76,9 +112,12 @@ async function open(browser: BrowserType, use: { viewport?: ViewportSize | null;
 // The line of `pair-code` (C11.7): its first words, then the six digits as `239 620`.
 const CONFIRM = /^Confirm on hera: (\d{3} \d{3})$/;
 
-// How long a page has to go live once the terminal has confirmed: the pending
-// key asks hera every 2 s, and the first sync and the stream follow its commit.
-const LIVE_WAIT_MS = 30_000;
+// How long a page has to go live, whether it was loaded paired or the
+// terminal has just confirmed it: the pending key asks hera every 2 s, and the
+// first sync and the stream follow its commit. And how long a page's service
+// worker has to become active.
+export const LIVE_WAIT_MS = 30_000;
+export const WORKER_WAIT_MS = 30_000;
 
 // The six digits that the page shows while hera waits, as `239 620`: the text of `pair-code` after its first words.
 export async function pairCode(page: Page): Promise<string> {
@@ -107,6 +146,29 @@ export async function pairIn(context: BrowserContext, name: string): Promise<{ p
   } catch (error) {
     pairing.kill();
     throw error;
+  }
+}
+
+// The reports of the page's violation events that `guard` holds must be
+// exactly `reports`, in their order; they arrive a moment after the page's
+// code has run, so they are awaited. Everything the guard holds of violations
+// is then taken out of it, and the console's lines among it are given back:
+// an engine may write a line of its own for a refusal, beside the event.
+export async function takeViolations(guard: Guard, reports: readonly string[]): Promise<string[]> {
+  await expect.poll(() => guard.violations.filter((line) => REPORT.test(line)), "the reports of the page's violations").toEqual(reports);
+  return guard.violations.splice(0).filter((line) => !REPORT.test(line));
+}
+
+// In the page, given to page.evaluate: markup, as a string, assigned to an
+// element that was made here and is never attached. The name of what was
+// thrown, or `assigned`. It is what no source of the client may do.
+export function assignMarkup(): string {
+  const made = document.createElement("div");
+  try {
+    made.innerHTML = "<b>bold</b>";
+    return "assigned";
+  } catch (thrown) {
+    return thrown instanceof Error ? thrown.name : String(thrown);
   }
 }
 

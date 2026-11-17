@@ -7,13 +7,9 @@
 // and a count, and no more (P9, as far as the shell goes). What a test runs
 // in the page is a plain function given to page.evaluate, and nothing of src/.
 import type { Page, Request } from "@playwright/test";
-import { expect, test } from "./fixtures";
+import { assignMarkup, expect, LIVE_WAIT_MS, paced, SINK_REFUSED, takeViolations, test, WORKER_WAIT_MS } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { readEnv } from "./support/env";
-
-// How long the paired page has to go live, and the worker to become active.
-const LIVE_WAIT_MS = 30_000;
-const WORKER_WAIT_MS = 30_000;
 
 // The routes of the shell, each path with the name that the page gives it (`data-route`).
 const ROUTES: readonly (readonly [string, string])[] = [
@@ -29,33 +25,14 @@ const ENTRIES: readonly (readonly [string, string])[] = [
 const REQUIRE_TRUSTED_TYPES = "require-trusted-types-for 'script'";
 const ONE_POLICY = "trusted-types inbox";
 
-// A report of the page's own `securitypolicyviolation` event as the guard
-// keeps it, the directive and what was blocked; and the one of a guarded sink
-// that was given a string.
-const REPORT = /^[a-z-]+ \S*$/;
-const SINK_REFUSED = "require-trusted-types-for trusted-types-sink";
-
 // The title: the client's own word, and the count of what is unread once hera has sent one above 0.
 const TITLE = /^Inbox( \(\d+\))?$/;
 
 const CLEAN: Guard = { violations: [], foreign: [], errors: [] };
 
-// The gateway gives one address 300 requests a minute, with bursts of 60
-// (gateway/README.md, "Limits"), and answers 429 beyond them. A load of the
-// page is six requests at the most: the page, its script, its style sheet, the
-// sync, the stream and the worker's script. These tests load the page route
-// after route, so each load waits until 1,500 ms have passed since the one
-// before it, in which the address earns more than the load spends.
-const BETWEEN_LOADS_MS = 1_500;
-let lastLoadAt = 0;
-
-async function paced(page: Page): Promise<void> {
-  const wait = lastLoadAt + BETWEEN_LOADS_MS - Date.now();
-  if (wait > 0) await page.waitForTimeout(wait);
-  lastLoadAt = Date.now();
-}
-
 // The paired page at `path`, once it shows that route and its line reads live.
+// These tests load the page route after route, so every load of theirs is
+// paced against the gateway's limit by address (`paced`, fixtures.ts).
 async function openLive(page: Page, path: string, route: string): Promise<void> {
   await paced(page);
   await page.goto(path);
@@ -65,18 +42,6 @@ async function openLive(page: Page, path: string, route: string): Promise<void> 
 async function settled(page: Page, route: string): Promise<void> {
   await expect(page.getByTestId("app")).toHaveAttribute("data-route", route);
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
-}
-
-// In the page: markup, as a string, assigned to an element that was made here
-// and is never attached. The name of what was thrown, or `assigned`.
-function assignMarkup(): string {
-  const made = document.createElement("div");
-  try {
-    made.innerHTML = "<b>bold</b>";
-    return "assigned";
-  } catch (thrown) {
-    return thrown instanceof Error ? thrown.name : String(thrown);
-  }
 }
 
 interface Kept { local: number; session: number; cookie: string; databases: (string | undefined)[]; caches: { name: string; entries: number }[] }
@@ -150,8 +115,7 @@ test("anInnerHtmlAssignmentIsRefusedWhereTheEngineHasTrustedTypes", async ({ pag
     expect(assigned, "what the assignment threw").toBe("TypeError");
     // The one report of the page's violation event, which comes a moment after the assignment; an
     // engine may write a line of its own to the console beside it, which names the same directive.
-    await expect.poll(() => guard.violations.filter((line) => REPORT.test(line)), "the reports of the page's violations").toEqual([SINK_REFUSED]);
-    for (const line of guard.violations.splice(0)) if (!REPORT.test(line)) expect(line).toContain(REQUIRE_TRUSTED_TYPES);
+    for (const line of await takeViolations(guard, [SINK_REFUSED])) expect(line).toContain(REQUIRE_TRUSTED_TYPES);
   } else {
     // An engine without Trusted Types refuses nothing here: P1 and `script-src 'self'` are what holds there.
     expect(hasTT).toBe(false);

@@ -209,8 +209,18 @@ address, which the gateway gives 300 requests a minute with bursts of 60
 (`gateway/README.md`, "Limits"); a request beyond them is answered 429, and a
 page that was loaded then is hera's refusal as text and no page of the client.
 A load of the page is six requests at the most. A spec that loads the page
-many times in a row leaves 1,500 ms between two loads, as `paced` does in
-`e2e/policy.spec.ts` and `e2e/spikes/s4-policy.spec.ts`.
+many times in a row calls `paced(page)` of `e2e/fixtures.ts` before each load,
+a `goto` or a `reload`, as `e2e/policy.spec.ts` and
+`e2e/spikes/s4-policy.spec.ts` do: it waits until 1,500 ms have passed since
+the last load. That clock is one for the run's one worker and lives in the
+fixtures alone, so no spec keeps an interval or a clock of its own. Every load
+of a page in a profile of the fixtures moves it, paced or not, in whichever
+spec, the pairing of the worker's profile among them. A load that is not paced
+waits for nothing, and a context that a spec launches itself is not seen. The
+fixtures also hold what more than one spec needs of the policy's trials: the
+waits (`LIVE_WAIT_MS`, `WORKER_WAIT_MS`), the markup sink given a string
+(`assignMarkup`), and the guard's reports awaited and taken out
+(`takeViolations`, `SINK_REFUSED`).
 
 ## Spikes
 

@@ -8,19 +8,12 @@
 // nothing of src/: each such function does what no source of the client may.
 // A failure here is the spike's finding: README.md, "Spikes".
 import type { BrowserContext, Page } from "@playwright/test";
-import { expect, test } from "../fixtures";
+import { assignMarkup, expect, LIVE_WAIT_MS, paced, SINK_REFUSED, takeViolations, test, WORKER_WAIT_MS } from "../fixtures";
 import type { Guard } from "../fixtures";
 import { readEnv } from "../support/env";
 
-// How long the paired page has to go live, and the worker to become active.
-const LIVE_WAIT_MS = 30_000;
-const WORKER_WAIT_MS = 30_000;
-
-// A report of the page's own `securitypolicyviolation` event as the guard
-// keeps it: the directive and what was blocked. A guarded sink given a
-// string, a policy the header does not allow, and code from a string.
-const REPORT = /^[a-z-]+ \S*$/;
-const SINK_REFUSED = "require-trusted-types-for trusted-types-sink";
+// The report, as the guard keeps it, of a policy that the header does not
+// allow; SINK_REFUSED, of fixtures.ts, is that of a guarded sink given a string.
 const POLICY_REFUSED = "trusted-types trusted-types-policy";
 
 // The mark on `window` that an injected script would set.
@@ -42,22 +35,9 @@ function noteEngine(context: BrowserContext): void {
   note("engine", browser === null ? "unknown" : browser.browserType().name() + " " + browser.version());
 }
 
-// The gateway gives one address 300 requests a minute, with bursts of 60
-// (gateway/README.md, "Limits"), and answers 429 beyond them. A load of the
-// page is six requests at the most: the page, its script, its style sheet, the
-// sync, the stream and the worker's script. These tests follow one another
-// closely, so each load waits until 1,500 ms have passed since the one
-// before it, in which the address earns more than the load spends.
-const BETWEEN_LOADS_MS = 1_500;
-let lastLoadAt = 0;
-
-async function paced(page: Page): Promise<void> {
-  const wait = lastLoadAt + BETWEEN_LOADS_MS - Date.now();
-  if (wait > 0) await page.waitForTimeout(wait);
-  lastLoadAt = Date.now();
-}
-
-// The paired page at `/stream`, once its line reads live.
+// The paired page at `/stream`, once its line reads live. These tests follow
+// one another closely, so every load of theirs is paced against the
+// gateway's limit by address (`paced`, fixtures.ts).
 async function openLive(page: Page): Promise<void> {
   await paced(page);
   await page.goto("/stream");
@@ -71,16 +51,6 @@ async function hasTrustedTypes(page: Page): Promise<boolean> {
   return hasTT;
 }
 
-// The reports of the page's violation events that the guard holds must be
-// exactly `reports`, in their order; they arrive a moment after the page's
-// code has run, so they are awaited. Everything the guard holds of violations
-// is then taken out of it, and the console's lines among it are given back:
-// an engine may write a line of its own for a refusal, beside the event.
-async function takeViolations(guard: Guard, reports: readonly string[]): Promise<string[]> {
-  await expect.poll(() => guard.violations.filter((line) => REPORT.test(line)), "the reports of the page's violations").toEqual(reports);
-  return guard.violations.splice(0).filter((line) => !REPORT.test(line));
-}
-
 // What the guard must hold once the page has tried to run code from a string,
 // taken out of it. Where the engine has Trusted Types the string was refused
 // as a guarded sink's, with the one report, before `script-src 'self'` was
@@ -92,18 +62,6 @@ async function takeCodeRefusal(guard: Guard, hasTT: boolean): Promise<void> {
   }
   await expect.poll(() => guard.violations.filter((line) => line.startsWith("script-src")).length, "the reports of script-src").toBeGreaterThan(0);
   guard.violations.length = 0;
-}
-
-// In the page: markup, as a string, assigned to an element that was made here
-// and is never attached. The name of what was thrown, or `assigned`.
-function assignMarkup(): string {
-  const made = document.createElement("div");
-  try {
-    made.innerHTML = "<b>bold</b>";
-    return "assigned";
-  } catch (thrown) {
-    return thrown instanceof Error ? thrown.name : String(thrown);
-  }
 }
 
 // In the page, in a task of the page's own: `eval` of a string. The name of
