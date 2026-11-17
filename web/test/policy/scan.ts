@@ -378,10 +378,80 @@ export function scanHref(file: string, text: string): Finding[] {
   return file === "src/core/markdown/links.ts" ? [] : findAll(file, text, HREF);
 }
 
+// P3, and W2's Review Focus 5: scanHref lets `<a href={path}>` be, so a
+// component could give an anchor an address an agent wrote. In a .tsx file an
+// attribute named `href`, on an element or on a component, with a namespace
+// before it or none, is a finding (rule `jsx-href`) unless its whole value is
+// one call of `routePath`, written in the attribute itself: a path of the
+// page's own routes. An address from a text is set by links.ts alone, through
+// a ref. The finding is on the attribute's line.
+// Not seen: an href given by a spread onto a component or by `h("a", { href })`
+// (onto an element a spread is scanCode's finding), another function under
+// the name `routePath`, and what the call is given.
+const ROUTE_PATH = "routePath";
+
+function isRoutePathCall(value: ts.JsxAttributeValue | undefined): boolean {
+  if (value === undefined || !ts.isJsxExpression(value) || value.expression === undefined) return false;
+  const call = value.expression;
+  return ts.isCallExpression(call) && ts.isIdentifier(call.expression) && call.expression.text === ROUTE_PATH;
+}
+
+export function scanJsxHref(file: string, text: string): Finding[] {
+  if (!file.endsWith(".tsx")) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxAttribute(node)) {
+      const name = ts.isIdentifier(node.name) ? node.name.text : node.name.name.text;
+      if (name === "href" && !isRoutePathCall(node.initializer)) findings.push({ file, line: lineAt(text, node.getStart(source)), rule: "jsx-href" });
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return findings;
+}
+
+// W2's Review Focus 1: an answer is given the item that was shown, a
+// `Shown<Item>`, and digests that object; one module makes such an item, and a
+// stored item is none. So in every other .ts or .tsx file a cast whose type
+// names `Shown`, alone or within another type (`x as Shown<Item>`, however it
+// is spaced, `<Shown<Item>>x`, `x as Shown<Item>[]`), is a finding (rule
+// `shown-cast`), on the line that names the type. The type where nothing is
+// cast to it, a parameter's or a variable's, is none.
+// Not seen: the type under another name (an alias, an import renamed, a
+// type's `import()`), and a value that reaches the type without a cast (from
+// `any`, or through a function that is typed to return it).
+const SHOWN_FILE = "src/core/item/copies.ts";
+const SHOWN_TYPE = "Shown";
+
+// The first place a type names `Shown`, in the type itself or in a part of it; undefined when it names it nowhere.
+function shownIn(type: ts.Node): ts.Node | undefined {
+  if (ts.isTypeReferenceNode(type)) {
+    const name = ts.isIdentifier(type.typeName) ? type.typeName : type.typeName.right;
+    if (name.text === SHOWN_TYPE) return name;
+  }
+  return type.forEachChild(shownIn);
+}
+
+export function scanShownCast(file: string, text: string): Finding[] {
+  if (file === SHOWN_FILE || !(file.endsWith(".ts") || file.endsWith(".tsx"))) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) {
+      const named = shownIn(node.type);
+      if (named !== undefined) findings.push({ file, line: lineAt(text, named.getStart(source)), rule: "shown-cast" });
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return findings;
+}
+
 // P9: nothing a session or John wrote reaches the title, a URL or
 // history.state. The title is assigned in one module, where it is pageTitle's
 // value; an entry of the history is written in the routes' module alone, whose
-// two functions give it a route's path and a state that cleanHistoryState made.
+// functions give it a route's path and a state that cleanHistoryState made.
 // `title` is the document's alone, a session's title being a member of many
 // objects; pushState and replaceState are found as members of anything, so
 // that an alias of the history is found and a function of the name is not.

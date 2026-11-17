@@ -20,7 +20,7 @@ import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import type { Identity } from "../../../src/core/net/client";
 import { SyncEngine, faultReport } from "../../../src/core/net/sync";
 import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync";
-import { Cache } from "../../../src/core/store/cache";
+import { Cache, cachedForm } from "../../../src/core/store/cache";
 import type { Found, PageWrite, Stand } from "../../../src/core/store/cache";
 import { openDb, requested, wipeAll } from "../../../src/core/store/db";
 import { connectionSegment } from "../../../src/core/stream/freshness";
@@ -151,6 +151,18 @@ function item(name: string, overrides: JsonObject = {}): Item {
   return decodeItem({ ...sample(name), ...overrides });
 }
 
+// The snapshot that itemEvent(seq, name, overrides) carries, as the engine reads it.
+function shot(seq: number, name: string, overrides: JsonObject = {}): Item {
+  return item(name, { seq, ...overrides });
+}
+
+// The sample as the cache keeps it, which is what a reload reads back.
+function keptForm(name: string): Item {
+  const form = cachedForm(item(name));
+  if (form === null) throw new Error("the wire sample " + name + " is in no run of the stream");
+  return form;
+}
+
 // A page of C2.4 as hera's answer.
 function page(p: Parameters<typeof syncPage>[0]): Answer {
   return { status: 200, json: syncPage(p) };
@@ -179,7 +191,7 @@ function syncsAfter(): string[] {
 
 // A change that carries nothing but `over`.
 function change(over: Partial<SyncChange> = {}): SyncChange {
-  return { items: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null, resynced: false, revoked: false, ...over };
+  return { items: [], snapshots: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null, resynced: false, revoked: false, ...over };
 }
 
 // What a page of syncPage reports when it brings nothing but `over`.
@@ -333,7 +345,7 @@ describe("the machine (7.4)", () => {
     engine.setVisible(true);
     await settle();
     expect(await cache.cursor()).toBe(1001);
-    expect(changes).toEqual([pageChange({ items: [POLL], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(changes).toEqual([pageChange({ items: [POLL], snapshots: [shot(1001, "c17-poll")], serverTime: "2026-11-07T22:20:05.311Z" })]);
     expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null });
     expect([states, asked().length, clock.pending]).toEqual([["syncing", "hidden"], 1, 0]);
   });
@@ -414,7 +426,7 @@ describe("a page (C2.4)", () => {
     expect(engine.state.get()).toEqual({ name: "live" });
     // A page that reaches head carries its server_time in its change.
     expect(changes).toEqual([change({
-      items: [POLL], messages: [decodeChatMessage(MESSAGE)], holds: [decodeHold(HOLD)], counts, health: decodeHealth({}),
+      items: [POLL], snapshots: [item("c17-poll")], messages: [decodeChatMessage(MESSAGE)], holds: [decodeHold(HOLD)], counts, health: decodeHealth({}),
       roster: [decodeDevice(device(OWN, "iPhone"))], audit: AUDIT, serverTime: "2026-11-07T22:20:05.000Z",
     })]);
     // The page's roster is the whole roster; its roster event is not read. A
@@ -430,6 +442,8 @@ describe("a page (C2.4)", () => {
     engine.setVisible(true);
     await settle();
     expect(changes[0]?.items).toEqual([POLL]);
+    // Its snapshots are both, in the order they came.
+    expect(changes[0]?.snapshots).toEqual([shot(1, "c17-poll", { state: "marked_read" }), shot(2, "c17-poll")]);
     expect((await cache.read()).items.map((kept) => kept.state)).toEqual(["open"]);
   });
 
@@ -447,7 +461,7 @@ describe("a page (C2.4)", () => {
     engine.setVisible(true);
     await settle();
     expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
-    expect(changes).toEqual([pageChange({ items: [POLL] })]);
+    expect(changes).toEqual([pageChange({ items: [POLL], snapshots: [shot(1, "c17-poll")] })]);
     const kept = await cache.read();
     expect([kept.cursor, kept.items.length, kept.syncedAt]).toEqual([1, 1, null]);
     expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null });
@@ -527,8 +541,11 @@ describe("a page (C2.4)", () => {
     // Neither page was written: the cache was past each, and keeps the newer snapshot and its own cursor.
     const kept = await cache.read();
     expect([kept.items.map((entry) => entry.state), kept.cursor, kept.counts]).toEqual([["open"], 30, null]);
-    // Both were reported: the poll by its id, for the screen to read the cache's snapshot of it.
-    expect(changes).toEqual([pageChange({ items: [POLL], counts: decodeCounts(badge(1)) }), pageChange({ counts: decodeCounts(badge(2)), serverTime: "2026-11-07T22:20:05.311Z" })]);
+    // Both were reported: the poll by its id, with the snapshot the page brought, which is older than the one the cache keeps.
+    expect(changes).toEqual([
+      pageChange({ items: [POLL], snapshots: [decodeItem(older)], counts: decodeCounts(badge(1)) }),
+      pageChange({ counts: decodeCounts(badge(2)), serverTime: "2026-11-07T22:20:05.311Z" }),
+    ]);
   });
 
   it("a page overtaken on its way that reached head is this engine's sync all the same", async () => {
@@ -545,7 +562,7 @@ describe("a page (C2.4)", () => {
     // The engine has what hera held at its head, and its stream brings the rest from its own place.
     expect(asked().map((request) => request.split("&")[0])).toEqual(["/v1/sync?after=0", "/v1/stream?after=20"]);
     expect([await cachedIds(), await cache.cursor()]).toEqual([[POLL], 30]);
-    expect(changes).toEqual([pageChange({ items: [YESNO], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(changes).toEqual([pageChange({ items: [YESNO], snapshots: [shot(20, "prose-yesno")], serverTime: "2026-11-07T22:20:05.311Z" })]);
     expect(engine.connection.get().lastSyncedMs).toBe(T0);
   });
 
@@ -597,7 +614,9 @@ describe("a page with a stray value (C0.2, C2.4)", () => {
     expect([await cache.cursor(), await cachedIds()]).toEqual([1004, [POLL]]);
     // The item that could not be read is counted, and is the only loss.
     expect(engine.unreadable.get()).toBe(1);
-    expect(changes).toEqual([pageChange({ items: [POLL, YESNO, ANSWERED], health: decodeHealth({}), serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(changes).toEqual([pageChange({
+      items: [POLL, YESNO, ANSWERED], snapshots: [shot(1001, "c17-poll"), shot(1004, "answered")], health: decodeHealth({}), serverTime: "2026-11-07T22:20:05.311Z",
+    })]);
   });
 
   it("aStrayNumberInAnOpenItemStopsNoResync", async () => {
@@ -637,7 +656,10 @@ describe("the resync (C2.5; 7.3)", () => {
     ]);
     expect(await cachedIds()).toEqual([POLL]);                                         // the answered item is in no run of the stream
     expect(engine.unreadable.get()).toBe(1);
-    expect(changes).toEqual([change({ items: [POLL, ANSWERED], resynced: true }), pageChange({ serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(changes).toEqual([
+      change({ items: [POLL, ANSWERED], snapshots: [item("c17-poll"), item("answered")], resynced: true }),
+      pageChange({ serverTime: "2026-11-07T22:20:05.311Z" }),
+    ]);
     expect(f.requests.some((r) => r.path === "/v1/history")).toBe(false);
 
     // The same with the 410 from the stream, before it starts.
@@ -659,7 +681,7 @@ describe("the resync (C2.5; 7.3)", () => {
       "/v1/sync?after=2000&limit=500&audit_after=0&build=" + BUILD, "/v1/stream?after=2000",
     ]);
     expect([await cachedIds(), engine.unreadable.get()]).toEqual([[POLL], 1]);
-    expect(changes[1]).toEqual(change({ items: [POLL, ANSWERED], resynced: true }));
+    expect(changes[1]).toEqual(change({ items: [POLL, ANSWERED], snapshots: [item("c17-poll"), item("answered")], resynced: true }));
     expect(f.requests.some((r) => r.path === "/v1/history")).toBe(false);
     expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null });
   });
@@ -711,7 +733,7 @@ describe("the resync (C2.5; 7.3)", () => {
     engine.setVisible(true);
     await settle();
     expect([engine.state.get().name, await cache.cursor(), await cachedIds(), syncsAfter()]).toEqual(["live", 100, [POLL], ["after=5000", "after=100"]]);
-    expect([changes[0], faults]).toEqual([change({ items: [POLL], resynced: true }), []]);
+    expect([changes[0], faults]).toEqual([change({ items: [POLL], snapshots: [item("c17-poll")], resynced: true }), []]);
   });
 });
 
@@ -742,7 +764,7 @@ describe("the stream's messages (C2.4)", () => {
     await settle();
     const own = decodeDevice(device(OWN, "iPhone"));
     expect(changes.slice(1)).toEqual([
-      change({ items: [POLL] }), change({ counts: { unread: 1, blocking: 1, rest: 0, badge: 5, check: 0, unreachable: {} } }),
+      change({ items: [POLL], snapshots: [item("c17-poll")] }), change({ counts: { unread: 1, blocking: 1, rest: 0, badge: 5, check: 0, unreachable: {} } }),
       change({ messages: [decodeChatMessage(MESSAGE)] }), change({ holds: [decodeHold(HOLD)] }),
       change({ roster: [own, decodeDevice(mallory)] }),
       change(), change(), change({ health: decodeHealth({}) }), change(), change(),
@@ -791,7 +813,7 @@ describe("the stream's messages (C2.4)", () => {
     // hera replays what follows the cursor, and nothing was lost.
     s.push(sseOf(itemEvent(1002, "prose-yesno")));
     await settle();
-    expect([await cache.cursor(), await cachedIds(), changes.at(-1)]).toEqual([1002, [POLL, YESNO], change({ items: [YESNO] })]);
+    expect([await cache.cursor(), await cachedIds(), changes.at(-1)]).toEqual([1002, [POLL, YESNO], change({ items: [YESNO], snapshots: [shot(1002, "prose-yesno")] })]);
   });
 
   it("countsAndHealthFramesAreReportedAndNeverStored", async () => {
@@ -936,7 +958,10 @@ describe("two tabs on one database (7.8)", () => {
   const ROSTER_DEVICE = device("bbbbbbbbbbbb", "iPad");
   // What hera sends on every stream: an item, a message, a device of the roster, and a second item.
   const FRAMES = [sseOf(itemEvent(1001, "c17-poll")), sseOf(event(1002, "message", MESSAGE)), sseOf(event(1003, "roster", ROSTER_DEVICE)), sseOf(itemEvent(1004, "prose-yesno"))];
-  const FRAME_CHANGES = [change({ items: [POLL] }), change({ messages: [decodeChatMessage(MESSAGE)] }), change({ roster: [decodeDevice(ROSTER_DEVICE)] }), change({ items: [YESNO] })];
+  const FRAME_CHANGES = [
+    change({ items: [POLL], snapshots: [shot(1001, "c17-poll")] }), change({ messages: [decodeChatMessage(MESSAGE)] }),
+    change({ roster: [decodeDevice(ROSTER_DEVICE)] }), change({ items: [YESNO], snapshots: [shot(1004, "prose-yesno")] }),
+  ];
 
   for (const order of ["a first", "b first"] as const) {
     it("eachEventOfTheStreamIsReportedInBothTabsWhicheverWroteIt, " + order, async () => {
@@ -999,7 +1024,9 @@ describe("two tabs on one database (7.8)", () => {
       release();
       await settle();
       // The second tab reports the page it asked for, items and message, asks for no page again, and wrote nothing.
-      const reported = pageChange({ items: [POLL, YESNO], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z" });
+      const reported = pageChange({
+        items: [POLL, YESNO], snapshots: [shot(1001, "c17-poll"), shot(1003, "prose-yesno")], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z",
+      });
       expect(first.changes).toEqual([reported]);
       expect(second.changes).toEqual([reported]);
       expect([second.syncsAfter(), second.engine.state.get().name]).toEqual([["after=0"], "live"]);
@@ -1027,7 +1054,11 @@ describe("two tabs on one database (7.8)", () => {
       // What the cache had is left as the first tab wrote it, and what it lacked is written; the second reports its whole page.
       const kept = await cache.read();
       expect([kept.cursor, kept.items.map((entry) => entry.id + " " + String(entry.ask))]).toEqual([1003, [POLL + " the newer snapshot", YESNO + " " + String(item("prose-yesno").ask)]]);
-      expect(second.changes).toEqual([pageChange({ items: [POLL, YESNO], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z" })]);
+      // Its snapshots are the page's own: the poll's is the older one, which the cache does not keep.
+      expect(second.changes).toEqual([pageChange({
+        items: [POLL, YESNO], snapshots: [shot(1001, "c17-poll", { ask: "the older snapshot" }), shot(1003, "prose-yesno")],
+        messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z",
+      })]);
       expect(second.syncsAfter()).toEqual(["after=0"]);
     });
 
@@ -1103,12 +1134,12 @@ describe("two tabs on one database (7.8)", () => {
         expect([await cache.cursor(), await cachedIds()]).toEqual([1003, []]);
         expect(a.changes).toEqual([change({ items: [], counts: decodeCounts(COUNTS), roster: [], resynced: true })]);
         expect([a.syncsAfter(), a.engine.state.get().name]).toEqual([["after=12", "after=1003"], "backoff"]);
-        expect([b.engine.state.get().name, b.changes.at(-1), b.syncsAfter()]).toEqual(["live", change({ items: [POLL] }), ["after=12"]]);
+        expect([b.engine.state.get().name, b.changes.at(-1), b.syncsAfter()]).toEqual(["live", change({ items: [POLL], snapshots: [shot(1003, "c17-poll", { stream: null, state: "answered" })] }), ["after=12"]]);
       } else {
         // A's open items land first: the cursor is at their head, nothing is taken back, and the cache is replaced.
         release();
         await settle();
-        expect([await cache.cursor(), await cachedIds(), a.changes]).toEqual([1002, [POLL], [change({ items: [POLL], resynced: true })]]);
+        expect([await cache.cursor(), await cachedIds(), a.changes]).toEqual([1002, [POLL], [change({ items: [POLL], snapshots: [item("c17-poll")], resynced: true })]]);
         // B's stream then brings 1003 into a cache that is another epoch's: B writes nothing by its old
         // place, reloads, and reads 1003 again from the stored cursor.
         b.stream().push(sseOf(answered));
@@ -1139,7 +1170,9 @@ describe("two tabs on one database (7.8)", () => {
     b.engine.setVisible(true);
     await settle();
     expect(b.syncsAfter()).toEqual(["after=0", "after=1000"]);
-    expect(b.changes.at(-1)).toEqual(pageChange({ items: [POLL], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z" }));
+    expect(b.changes.at(-1)).toEqual(pageChange({
+      items: [POLL], snapshots: [shot(1001, "c17-poll")], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z",
+    }));
     expect(b.f.requests.at(-1)?.query).toBe("after=1002");
   });
 
@@ -1156,7 +1189,9 @@ describe("two tabs on one database (7.8)", () => {
     await settle();
     // It asks from where its page read, not from the cursor as it stands, and so reports what the page never saw.
     expect(syncsAfter()).toEqual(["after=1001"]);
-    expect(changes).toEqual([pageChange({ items: [YESNO], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(changes).toEqual([pageChange({
+      items: [YESNO], snapshots: [shot(1002, "prose-yesno")], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z",
+    })]);
     expect([engine.state.get().name, await cache.cursor()]).toEqual(["live", 1003]);
     // Where the cache was replaced whole between the page's read and the first round, the first write finds it so.
     await setUp();
@@ -1168,7 +1203,7 @@ describe("two tabs on one database (7.8)", () => {
     engine.setVisible(true);
     await settle();
     expect(syncsAfter()).toEqual(["after=1001", "after=2000"]);
-    expect(changes[0]).toEqual(change({ items: [YESNO], resynced: true }));
+    expect(changes[0]).toEqual(change({ items: [YESNO], snapshots: [keptForm("prose-yesno")], resynced: true }));
     expect([engine.state.get().name, await cachedIds()]).toEqual(["live", [YESNO]]);
   });
 
@@ -1187,7 +1222,7 @@ describe("two tabs on one database (7.8)", () => {
     // Nothing was written into the emptied cache by the old place: A took its place again, said so, and read on from 0.
     expect(a.changes.slice(1, 3)).toEqual([
       change({ resynced: true }),
-      pageChange({ items: [POLL, YESNO], serverTime: "2026-11-07T22:20:05.311Z" }),
+      pageChange({ items: [POLL, YESNO], snapshots: [shot(1001, "c17-poll"), shot(1002, "prose-yesno")], serverTime: "2026-11-07T22:20:05.311Z" }),
     ]);
     expect(a.syncsAfter()).toEqual(["after=0", "after=0"]);
     expect([await cache.cursor(), await cachedIds(), a.engine.state.get().name]).toEqual([1002, [POLL, YESNO], "live"]);
@@ -1808,7 +1843,7 @@ describe("an update that cannot be read (C0.2)", () => {
     // The cursor is past it, it is counted, and the kept poll is no longer shown as one that can be answered.
     expect([await cache.cursor(), engine.unreadable.get()]).toEqual([1002, 1]);
     expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
-    // The change names the poll, for the screen to read it again.
+    // The change names the poll, for the screen to read it again, and carries no snapshot of it.
     expect(changes.at(-1)).toEqual(change({ items: [POLL] }));
     // A snapshot that can be read takes its place.
     s.push(sseOf(itemEvent(1003, "c17-poll")));
@@ -1882,8 +1917,8 @@ describe("an update that cannot be read (C0.2)", () => {
     expect([await cache.cursor(), engine.unreadable.get()]).toEqual([14, 2]);
     expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
     expect((await cache.read()).items[1]?.ask).toBe("Read again?");
-    // The change names both, each once, in the order they came.
-    expect(changes).toEqual([pageChange({ items: [POLL, YESNO], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    // The change names both, each once, in the order they came, and carries the one snapshot that could be read.
+    expect(changes).toEqual([pageChange({ items: [POLL, YESNO], snapshots: [shot(14, "prose-yesno", { ask: "Read again?" })], serverTime: "2026-11-07T22:20:05.311Z" })]);
     // A readable snapshot and then an event whose seq cannot be read either, in one page: the page's own
     // snapshot is kept, and marked; and an event of another type, or one that names no item, marks nothing.
     f.on("GET", "/v1/sync", page({
@@ -1899,7 +1934,7 @@ describe("an update that cannot be read (C0.2)", () => {
     await clock.advance(1_000);
     expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([18, 5, [[POLL, true], [YESNO, true]]]);
     expect((await cache.read()).items[1]?.ask).toBe("And again?");
-    expect(changes.at(-1)).toEqual(pageChange({ items: [YESNO], serverTime: "2026-11-07T22:20:05.311Z" }));
+    expect(changes.at(-1)).toEqual(pageChange({ items: [YESNO], snapshots: [shot(15, "prose-yesno", { ask: "And again?" })], serverTime: "2026-11-07T22:20:05.311Z" }));
     // A later update that can be read clears the mark, in a page as on the stream.
     f.on("GET", "/v1/sync", page({ events: [itemEvent(19, "c17-poll"), itemEvent(20, "prose-yesno")], next: 20, head: 20 }));
     s.end();
@@ -1919,8 +1954,8 @@ describe("an update that cannot be read (C0.2)", () => {
     expect([await cache.cursor(), engine.unreadable.get()]).toEqual([14, 2]);
     expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
     expect((await cache.read()).items[1]?.ask).toBe("Read again?");
-    // The change names both, each once, in the order they came.
-    expect(changes).toEqual([pageChange({ items: [POLL, YESNO], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    // The change names both, each once, in the order they came, and carries the one snapshot that could be read.
+    expect(changes).toEqual([pageChange({ items: [POLL, YESNO], snapshots: [shot(14, "prose-yesno", { ask: "Read again?" })], serverTime: "2026-11-07T22:20:05.311Z" })]);
     // A readable snapshot and then one that cannot be read, in one page: the page's own snapshot is kept, and marked.
     f.on("GET", "/v1/sync", page({ events: [itemEvent(15, "prose-yesno", { ask: "And again?" }), itemEvent(16, "prose-yesno", { ask: 7 })], next: 16, head: 16 }));
     s.end();
@@ -1970,7 +2005,10 @@ describe("what the review left open in the engine (7.3, 7.4)", () => {
       // The cache was emptied, which the engine says as a resync's change, and built again from 0 with no delay and no fault.
       expect(states, key).toEqual(["syncing", "connecting", "live"]);
       expect(syncsAfter(), key).toEqual(["after=0"]);
-      expect(changes, key).toEqual([change({ resynced: true }), pageChange({ items: [POLL, YESNO], serverTime: "2026-11-07T22:20:05.311Z" })]);
+      expect(changes, key).toEqual([
+        change({ resynced: true }),
+        pageChange({ items: [POLL, YESNO], snapshots: [shot(1001, "c17-poll"), shot(1002, "prose-yesno")], serverTime: "2026-11-07T22:20:05.311Z" }),
+      ]);
       expect([await cache.cursor(), await cachedIds(), faults], key).toEqual([1002, [POLL, YESNO], []]);
       // The key is never the cache's to empty.
       const kept: unknown = await requested(db.transaction("key").objectStore("key").get("active"));
@@ -2032,6 +2070,99 @@ describe("what the review left open in the engine (7.3, 7.4)", () => {
     engine.stop();
     expect(await cache.pruneStale(T0 + 86_400_000)).toBe(false);
     expect([await cache.cursor(), await cachedIds()]).toEqual([500, [POLL]]);
+  });
+});
+
+// What W2 needs of a change (its plan's row N1): the cache drops an item that
+// has left the stream, so the row that reads a departed item's reason (S5.7),
+// the bar that reads who answered (S6.8) and the strip's outcome need the
+// snapshot itself, as hera served it.
+describe("the snapshots of a change (S5.7, S6.8)", () => {
+  const IN_PANE = { stream: null, state: "resolved_elsewhere", reason: { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:21:00.000Z" } };
+
+  it("aChangeCarriesTheSnapshotsItWrote", async () => {
+    // A page: every snapshot it brought, in its order, the one of an item that is in no run of the stream among them.
+    await goLive(1002, [itemEvent(1001, "c17-poll"), itemEvent(1002, "answered")]);
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.items).toEqual(["qna:2b3b5c56de32", "qna:e1e2e3e4e5e6"]);
+    expect(changes[0]?.snapshots.map((snapshot) => snapshot.id)).toEqual(["qna:2b3b5c56de32", "qna:e1e2e3e4e5e6"]);
+    expect(changes[0]?.snapshots[1]?.reason?.text).toBe("Answered 2 \u00B7 9 s");
+    // As served: the context the cache never keeps is the snapshot's still.
+    expect(changes[0]?.snapshots).toEqual([shot(1001, "c17-poll"), shot(1002, "answered")]);
+    expect([changes[0]?.snapshots[0]?.context === null, (await cache.item(POLL))?.context]).toEqual([false, null]);
+    expect(await cachedIds()).toEqual([POLL]);
+
+    // Live: the poll leaves the stream, and its last snapshot is the change's though the cache has dropped the item.
+    s.push(sseOf(itemEvent(1003, "c17-poll", IN_PANE)));
+    await settle();
+    expect(changes.at(-1)).toEqual(change({ items: [POLL], snapshots: [shot(1003, "c17-poll", IN_PANE)] }));
+    expect(changes.at(-1)?.snapshots[0]?.reason).toEqual({ code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:21:00.000Z" });
+    expect(await cache.item("qna:2b3b5c56de32")).toBeNull();
+
+    // A counts frame wrote no item.
+    s.push(COUNTS_FRAME);
+    await settle();
+    expect(changes.at(-1)?.snapshots).toEqual([]);
+    expect(changes.at(-1)).toEqual(change({ counts: { unread: 0, blocking: 0, rest: 0, badge: 0, check: 0, unreachable: {} } }));
+
+    // A resync: the open items that could be read, in hera's order.
+    f.on("GET", "/v1/sync", inTurn(RESYNC, page({ next: 3000, head: 3000 })));
+    f.on("GET", "/v1/items", { status: 200, json: { items: [sample("c17-steward"), { id: 7 }, sample("prose-yesno")], head: 3000 } });
+    s.end();
+    await clock.advance(1_000);
+    expect(engine.state.get()).toEqual({ name: "live" });
+    const resynced = changes.filter((reported) => reported.resynced);
+    expect(resynced).toEqual([change({ items: ["stq:nix-steward:nix-4", YESNO], snapshots: [item("c17-steward"), item("prose-yesno")], resynced: true })]);
+  });
+
+  // The pre-flight's ruling on N1: a change names an item whose snapshot could
+  // not be read (C0.2), and so its items are more than its snapshots' ids.
+  it("anUpdateThatCannotBeReadIsNamedAndBringsNoSnapshot", async () => {
+    // In a page: the poll's snapshot can be read, the yes/no's cannot, and the answered item's envelope cannot.
+    const events = [
+      itemEvent(1001, "c17-poll"), itemEvent(1002, "prose-yesno", { ask: 7 }),
+      { ...(itemEvent(1003, "answered") as object), at: "yesterday" },
+    ];
+    await goLive(1003, events);
+    expect(changes).toEqual([pageChange({ items: [POLL, YESNO, ANSWERED], snapshots: [shot(1001, "c17-poll")], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    // On the stream: the poll's next snapshot cannot be read, and then one can.
+    s.push(sseOf(itemEvent(1004, "c17-poll", { ask: 7 })));
+    await settle();
+    expect(changes.at(-1)).toEqual(change({ items: [POLL] }));
+    expect((await cache.item(POLL))?.superseded).toBe(true);
+    s.push(sseOf(itemEvent(1005, "c17-poll", { rev: 3 })));
+    await settle();
+    expect(changes.at(-1)).toEqual(change({ items: [POLL], snapshots: [shot(1005, "c17-poll", { rev: 3 })] }));
+    expect((await cache.item(POLL))?.superseded).toBe(false);
+  });
+
+  // The ruling's third source of a resync's change: the cache was replaced or
+  // emptied under the engine, which reports what the cache holds now, in the
+  // form the cache keeps.
+  it("aReloadsChangeCarriesWhatTheCacheKeeps", async () => {
+    await stored(1001, { item: item("c17-poll") });
+    const before = await cache.stand();
+    // Another tab's resync replaces the cache: the poll with its context, the Positron item, and the yes/no, whose update could then not be read.
+    const now = await cache.replaceAll([item("c17-poll", { rev: 2 }), item("c17-positron"), item("prose-yesno")], 2000, T0, before);
+    if (now === null) throw new Error("the replacement was not made");
+    await cache.applyEvent(2001, { superseded: YESNO }, now);
+    makeEngine({ at: before });
+    f.on("GET", "/v1/sync", (sent) => page({ next: sent.query.startsWith("after=1001&") ? 1500 : 2001, head: 2001 }));
+    engine.setVisible(true);
+    await settle();
+    expect(syncsAfter()).toEqual(["after=1001", "after=2001"]);
+    const kept = (await cache.read()).items;
+    expect(kept.map((entry) => [entry.id, entry.context, entry.superseded])).toEqual([[POLL, null, false], [YESNO, null, true], ["qna:7d0e4b1c9a2f", null, false]]);
+    expect(changes[0]).toEqual(change({ items: [POLL, YESNO, "qna:7d0e4b1c9a2f"], snapshots: kept, resynced: true }));
+    expect(changes[0]?.snapshots[0]).toEqual({ ...keptForm("c17-poll"), rev: 2 });
+    // A cache that was emptied under the engine holds nothing to carry.
+    await setUp();
+    await goLive();
+    await wipeAll(db);
+    f.on("GET", "/v1/sync", page({ next: 1001, head: 1001 }));
+    s.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect(changes[1]).toEqual(change({ resynced: true }));
   });
 });
 

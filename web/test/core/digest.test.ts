@@ -8,7 +8,7 @@
 // under test.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../src/core/canonical";
-import { digestDocument, digestOf, digestOfItem, servedDigestDiffers } from "../../src/core/digest";
+import { digestDocument, digestOf, digestOfItem, sameServedDigest, servedDigestDiffers } from "../../src/core/digest";
 import { toHex, utf8 } from "../../src/core/wire/hex";
 import { decodeItem } from "../../src/core/wire/item";
 import type { ChatInfo, Item } from "../../src/core/wire/item";
@@ -392,6 +392,20 @@ describe("the digest and what the gateway served", () => {
   it("a digest that differs is seen", async () => {
     const item = decodeItem(parseJson(fixture("c17-poll")));
     expect(await servedDigestDiffers({ ...item, ask: item.ask + " " })).toBe(true);
+  });
+
+  // What W2 needs of the digest (its plan's row N3): CC-12's "Changed" is two
+  // served digests that differ, which a withheld snapshot has too though it
+  // has no document.
+  it("sameServedDigest compares what hera served and hands back no value", () => {
+    const a = item("c17-poll");
+    expect(sameServedDigest(a, { ...a, rev: a.rev + 1, marks: { ...a.marks, still_open: true } })).toBe(true);
+    expect(sameServedDigest(a, { ...a, display_digest: "0".repeat(64) })).toBe(false);
+    expect(sameServedDigest(item("c17-poll"), item("c17-steward"))).toBe(false);
+    // A withheld item is compared like any other, by what was served with it.
+    const withheld = item("c17-positron");
+    expect(digestDocument(withheld)).toBeNull();
+    expect([sameServedDigest(withheld, { ...withheld, rev: withheld.rev + 1 }), sameServedDigest(withheld, { ...withheld, display_digest: "0".repeat(64) })]).toEqual([true, false]);
   });
 
   it("the document takes its strings as they came, never normalized", async () => {

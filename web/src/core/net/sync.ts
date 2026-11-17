@@ -58,8 +58,8 @@
 //   cursor moves forward.
 // - Where another tab has stored it already, nothing is written, and the
 //   event is applied in this tab and reported all the same: its item by its
-//   id, for the screen to read the cache's snapshot, which is the same or a
-//   newer one; a message and a hold from the event itself.
+//   id and with the snapshot this tab was brought, where the cache's own is
+//   the same or a newer one; a message and a hold from the event itself.
 // - Where the cache is another epoch's than the engine's, or its cursor is
 //   behind the engine, another tab replaced the cache whole, by its resync,
 //   or the store was emptied. The engine writes nothing: it takes its place
@@ -154,6 +154,22 @@ export interface SyncChange {
   // So is one whose snapshot could not be read: what the cache keeps of it
   // is marked as needing the pane (wire/item.ts).
   items: string[];
+  // The snapshots the change brought that could be read, every one, in the
+  // order they came, whether this tab wrote them or another tab had (7.8):
+  //
+  // - of a page or of an event of the stream, each as hera served it: with
+  //   its context, which the cache never keeps, and also where the item has
+  //   left the unread stream, so that the cache has dropped it;
+  // - of a resync, the open items as hera served them;
+  // - of a reload, after the cache was replaced or emptied under the
+  //   engine, what the cache holds, in the form the cache keeps.
+  //
+  // So an id of `items` with no snapshot here is an update that could not be
+  // read, and an item with two snapshots in a page has both, the later last.
+  // A snapshot may be older than the one the cache keeps, where another tab
+  // stored a later event first: an item's own `seq` says which is the later.
+  // [] for a change that brought no item.
+  snapshots: Item[];
   // The chat messages (C2.2) and the holds (C2.3) read, in their order. The cache keeps neither (7.3).
   messages: ChatMessage[];
   holds: Hold[];
@@ -263,7 +279,8 @@ type Step = "resync" | "reload" | "backoff" | "over";
 
 // A change that carries `part` and nothing else.
 function changeOf(part: Partial<SyncChange>): SyncChange {
-  return { items: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null, resynced: false, revoked: false, ...part };
+  return { items: [], snapshots: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null, resynced: false, revoked: false,
+    ...part };
 }
 
 // The ids of the items, each once, in the order they first came.
@@ -561,7 +578,7 @@ export class SyncEngine {
     const kept = await this.#kept(this.#cache.read());
     this.#moved = false;
     if (!this.#stopped) this.unreadable.set(0);
-    this.#report({ items: kept.items.map((item) => item.id), counts: kept.counts, health: kept.health, roster: kept.roster, resynced: true });
+    this.#report({ items: kept.items.map((item) => item.id), snapshots: kept.items, counts: kept.counts, health: kept.health, roster: kept.roster, resynced: true });
   }
 
   // What follows the failure `error`, with what it shows set: the clock mark
@@ -671,7 +688,10 @@ export class SyncEngine {
       await this.#keep(brought, { next: page.next, counts: page.counts, health: page.health, roster: page.roster, syncedAt: atHead ? now : null, at: now }, at);
       this.#at = { epoch: at.epoch, cursor: Math.max(at.cursor, page.next) };
       this.#count(unreadable);
-      this.#report({ items: idsOf(brought), messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit, serverTime: atHead ? page.server_time : null });
+      this.#report({
+        items: idsOf(brought), snapshots: items, messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit,
+        serverTime: atHead ? page.server_time : null,
+      });
       signal.throwIfAborted();
       if (atHead) {
         // A fault of the sync's own half is over; one of the stream's half stands until a stream opens (#opened).
@@ -721,7 +741,7 @@ export class SyncEngine {
     if (now === null) throw new CacheMoved();
     this.#at = now;
     if (!this.#stopped) this.unreadable.set(open.items.length - items.length);
-    this.#report({ items: idsOf(items), resynced: true });
+    this.#report({ items: idsOf(items), snapshots: items, resynced: true });
     signal.throwIfAborted();
     await this.#checkDigests(items, signal);
     signal.throwIfAborted();
@@ -799,7 +819,7 @@ export class SyncEngine {
     switch (payload.type) {
       case "item":
         await this.#take(seq, { item: payload.item });
-        this.#report({ items: [payload.item.id] });
+        this.#report({ items: [payload.item.id], snapshots: [payload.item] });
         await this.#checkDigests([payload.item], signal);
         return;
       case "roster":

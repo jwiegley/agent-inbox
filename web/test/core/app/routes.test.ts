@@ -1,13 +1,14 @@
 // Routes, what history.state may keep, the title and the layout by width (the
 // design, section 8: E16, D17, P9). A path names a root or an opaque tag and
-// nothing else; history.state keeps the four identifiers of C0.5 and a
-// screen's own number, each checked before it is kept, and never a word; the
+// nothing else; history.state keeps the four identifiers of C0.5, the
+// client's own word for a screen and a screen's own number, each checked
+// before it is kept, and never a word of a session's or John's; the
 // title is the client's own words and a count; and a window's width gives one
 // of three layouts. The words planted in the second test are what a session or
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
-import { cleanHistoryState, pageTitle, parseRoute, pushRoute, replaceWithPath, routePath } from "../../../src/core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, replaceWithPath, routePath } from "../../../src/core/app/routes";
 import type { HistoryPort } from "../../../src/core/app/routes";
 
 // A history that records what is written to it, each call as [how, state, unused, url].
@@ -64,9 +65,24 @@ describe("what history.state keeps", () => {
     const inherited: unknown = Object.create({ item_id: "qna:2b3b5c56de32", scroll: 120 });
     expect(cleanHistoryState(inherited)).toStrictEqual({ v: 1 });
   });
+
+  // What W2 needs of the state (its plan's row N4): which screen an identifier is for.
+  it("the state's view is one of the client's two words", () => {
+    const pane = { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" };
+    expect(cleanHistoryState(pane)).toEqual(pane);
+    expect(cleanHistoryState({ v: 1, view: "session" })).toEqual({ v: 1, view: "session" });
+    for (const view of ["Pane", "chat", "ares pipeline", 7, null]) expect(cleanHistoryState({ v: 1, view })).toEqual({ v: 1 });
+  });
+
+  it("a view that is dropped is absent, and one that is inherited is none", () => {
+    expect(cleanHistoryState({ view: "pane " })).toStrictEqual({ v: 1 });
+    expect(cleanHistoryState({ view: ["pane"] })).toStrictEqual({ v: 1 });
+    expect(cleanHistoryState(Object.create({ view: "pane" }) as unknown)).toStrictEqual({ v: 1 });
+    expect(cleanHistoryState({ view: "session", scroll: 0, ask: "Shall I?" })).toStrictEqual({ v: 1, view: "session", scroll: 0 });
+  });
 });
 
-// The only two callers of pushState and replaceState under src (the policy
+// The only three callers of pushState and replaceState under src (the policy
 // tests' scanTitleAndHistory): the page's shell hands in the browser's history.
 describe("what the page writes to the browser's history", () => {
   it("aNewEntryIsARoutesPathAndAStateThatHoldsNothing (P9)", () => {
@@ -74,6 +90,26 @@ describe("what the page writes to the browser's history", () => {
     pushRoute(history, { name: "fleet" });
     pushRoute(history, { name: "item", tag: "4eb450bb3e22b520" });
     expect(calls).toStrictEqual([["push", { v: 1 }, "", "/fleet"], ["push", { v: 1 }, "", "/item/4eb450bb3e22b520"]]);
+  });
+
+  // The pre-flight's ruling on N4: a screen pushed over another is an entry
+  // too, and its state goes through the same cleaning as one read back.
+  it("aScreenPushedIsARoutesPathAndAStateThatWasCleaned (P9)", () => {
+    const { history, calls } = recordedHistory({ v: 1, item_id: "qna:4a5b6c7d8e9f", scroll: 120 });
+    const route = { name: "item", tag: "4eb450bb3e22b520" } as const;
+    pushScreen(history, route, { v: 1, item_id: "qna:2b3b5c56de32" });
+    pushScreen(history, route, { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" });
+    // Whatever else is handed in is dropped: a word, a view of another name, an identifier out of form.
+    pushScreen(history, { name: "fleet" }, { v: 7, item_id: "Shall I pin nixpkgs?", session_id: "48d63b54-1793914207", view: "chat", ask: "Shall I?", title: "ares-pipeline" });
+    pushScreen(history, { name: "stream" }, "Shall I?");
+    pushScreen(history, { name: "stream" }, null);
+    expect(calls).toStrictEqual([
+      ["push", { v: 1, item_id: "qna:2b3b5c56de32" }, "", "/item/4eb450bb3e22b520"],
+      ["push", { v: 1, item_id: "qna:2b3b5c56de32", session_id: "48d63b54-1793914207", view: "pane" }, "", "/item/4eb450bb3e22b520"],
+      ["push", { v: 1, session_id: "48d63b54-1793914207" }, "", "/fleet"],
+      ["push", { v: 1 }, "", "/stream"],
+      ["push", { v: 1 }, "", "/stream"],
+    ]);
   });
 
   it("theEntryInPlaceKeepsItsPathAndOnlyWhatAStateMayKeep (P9)", () => {

@@ -62,12 +62,27 @@ export async function digestOfItem(item: Item): Promise<string | null> {
   return covered === null ? null : digestOf(covered);
 }
 
+// The digest the gateway served with the item. This is the only read of it
+// under src (7.6 item 5), and it stays in this file: the two functions below
+// compare it and hand back a boolean, never the value. An answer carries the
+// digest computed here, never the served one, which sent back would be
+// accepted and would have bound nothing.
+function servedDigest(item: Item): string {
+  return item.display_digest;
+}
+
 // Whether the page's own digest of the item differs from the one the gateway
 // served with it; false for an item that has no document. This is C5.1's check
-// for a development build, and the only read of the served digest under src
-// (7.6 item 5): an answer carries the digest computed here, never the served
-// one, which sent back would be accepted and would have bound nothing.
+// for a development build.
 export async function servedDigestDiffers(item: Item): Promise<boolean> {
   const computed = await digestOfItem(item);
-  return computed !== null && computed !== item.display_digest;
+  return computed !== null && computed !== servedDigest(item);
+}
+
+// Whether the gateway served the two snapshots with the same digest: what an
+// answer would touch is then the same in both, as the gateway reads them. A
+// snapshot that differs from the one on screen is CC-12's "Changed". A
+// withheld snapshot has no document to compute and is compared all the same.
+export function sameServedDigest(a: Item, b: Item): boolean {
+  return servedDigest(a) === servedDigest(b);
 }

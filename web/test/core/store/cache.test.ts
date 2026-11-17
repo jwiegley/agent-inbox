@@ -434,6 +434,22 @@ describe("a resync, a search by tag, and the seven days", () => {
     expect(await cache.itemByTag("")).toBeNull();
   });
 
+  // What W2 needs of the cache (its plan's row N2): one item by its id, in one read of its own record.
+  it("aCachedItemIsReadByItsId", async () => {
+    await applyPage(page([item("c17-poll"), item("answered")], 1042), 0);
+    const kept = await cache.item("qna:2b3b5c56de32");
+    expect(kept).toEqual(cachedForm(item("c17-poll")));
+    expect([item("c17-poll").context === null, kept?.context]).toEqual([false, null]);
+    expect(await cache.item("qna:000000000000")).toBeNull();
+    expect(await cache.item("qna:e1e2e3e4e5e6")).toBeNull();                      // the answered sample: it is in no run
+    expect(await cache.item("2805c8d5d9dfcc11")).toBeNull();                      // a tag is no id
+    // The cache's own mark comes with it, and a record that cannot be read fails the read as it fails every other.
+    await applyEvent(1043, { superseded: "qna:2b3b5c56de32" });
+    expect((await cache.item("qna:2b3b5c56de32"))?.superseded).toBe(true);
+    await plant(db, "item:qna:2b3b5c56de32", { id: 7 });
+    await expect(cache.item("qna:2b3b5c56de32")).rejects.toBeInstanceOf(DecodeError);
+  });
+
   it("seven days without a sync empty the cache and its cursor", async () => {
     await applyPage({ ...page([item("c17-poll")], 1043), syncedAt: T0 }, 0);
     expect(await cache.pruneStale(T0 + CACHE_MAX_AGE_MS)).toBe(false);

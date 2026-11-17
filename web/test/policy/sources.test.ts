@@ -5,7 +5,8 @@
 // on the project here, with the rest.
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
-import { scanAscii, scanCore, scanDigestRead, scanHref, scanKind, scanOutsideImport, scanSinks, scanStyleWrite, scanTitleAndHistory, scanWorker } from "./scan";
+import { scanAscii, scanCore, scanDigestRead, scanHref, scanJsxHref, scanKind, scanOutsideImport, scanShownCast, scanSinks, scanStyleWrite, scanTitleAndHistory,
+  scanWorker } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -217,6 +218,59 @@ describe("the scans, on planted text", () => {
     expect(scanWorker("src/main.tsx", 'import { openDb } from "./core/store/db";\nindexedDB.open("inbox");\nfetch("/v1/sync");\n')).toEqual([]);
   });
 
+  // What W2 needs of the scans (its plan's row N5; its Review Focus 1 and 5).
+  // An answer takes the item that was shown, which one module makes: a cast to
+  // that type anywhere else would let a stored item through.
+  it("onlyCopiesMakesAShownItem", () => {
+    expect(scanShownCast("src/core/item/answerFlow.ts", "flow.answer(item as Shown<Item>, key)")).toEqual([expect.objectContaining({ rule: "shown-cast" })]);
+    expect(scanShownCast("src/ui/item/Panel.tsx", "const s = stored as  Shown <Item>;")).toHaveLength(1);
+    expect(scanShownCast("src/core/item/copies.ts", "return frozen as Shown<Item>;")).toEqual([]);
+    expect(scanShownCast("src/core/item/answerFlow.ts", "answer(shown: Shown<Item>, key: string): Promise<FlowResult>")).toEqual([]);
+  });
+
+  it("aCastToAShownItemIsFoundHoweverItIsWritten", () => {
+    const flow = "src/core/item/answerFlow.ts";
+    for (const line of ["flow.answer(item as unknown as Shown<Item>, key);", "const s = stored  as  Shown < Item >;", "const s = <Shown<Item>>stored;",
+      "const all = stored as Shown<Item>[];", "const all = stored as readonly Shown<Item>[];", "const by = kept as Map<string, Shown<Item>>;",
+      "const s = stored as copies.Shown<Item>;", "const s = stored as Shown;", "const s = (stored as Shown<Item>)!;"])
+      expect(scanShownCast(flow, "ok();\n" + line + "\n"), line).toEqual([{ file: flow, line: 2, rule: "shown-cast" }]);
+    // The finding is on the line that names the type.
+    expect(scanShownCast(flow, "ok();\nconst s = stored as\n  Shown<Item>;\n")).toEqual([{ file: flow, line: 3, rule: "shown-cast" }]);
+    expect(scanShownCast("src/ui/item/Panel.tsx", "ok();\nconst row = <Row item={stored as Shown<Item>} />;\n")).toEqual([{ file: "src/ui/item/Panel.tsx", line: 2, rule: "shown-cast" }]);
+    // The type where nothing is cast to it, a cast to another type, a word, a comment and a string.
+    for (const line of ["function digest(shown: Shown<Item>): Promise<string> { return digestOfItem(shown); }", "const copy: Shown<Item> = copies.show(item);",
+      "const kept = raw as Item;", "const s = stored as ShownItem;", "const s = stored as Unshown<Item>;", "const shown = stored satisfies Shown<Item>;",
+      "// never `stored as Shown<Item>`: only copies.ts makes one", 'const hint = "item as Shown<Item>";', "import type { Shown } from \"./copies\";"])
+      expect(scanShownCast(flow, line), line).toEqual([]);
+    expect(scanShownCast("src/styles/item.css", ".as Shown<Item> { margin: 0; }")).toEqual([]);
+  });
+
+  // An address is set in one place (core/markdown/links.ts, scanHref); what a
+  // component writes as an attribute is a route of the page's own.
+  it("anHrefInTheUiIsARouteOrGoesThroughLinks", () => {
+    expect(scanJsxHref("src/ui/markdown/Markdown.tsx", "<a href={span.dest}>")).toEqual([expect.objectContaining({ rule: "jsx-href" })]);
+    expect(scanJsxHref("src/ui/a.tsx", '<a href="https://example.com">')).toHaveLength(1);
+    expect(scanJsxHref("src/ui/a.tsx", "<a href={target.href}>")).toHaveLength(1);
+    expect(scanJsxHref("src/ui/a.tsx", "<a href={path}>")).toHaveLength(1);
+    expect(scanJsxHref("src/ui/App.tsx", '<a href={routePath({ name: "settings" })}>')).toEqual([]);
+    expect(scanJsxHref("src/ui/markdown/Markdown.tsx", "<a ref={(el) => el && setLinkTarget(el, target)}>")).toEqual([]);
+    expect(scanJsxHref("src/core/x.ts", "const href = 1;")).toEqual([]);
+  });
+
+  it("anHrefAttributeIsFoundHoweverItIsWritten", () => {
+    const ui = "src/ui/a.tsx";
+    for (const line of ["<a href = {path}>{L.open}</a>", "<a href={ path } />", "<a href />", "<a href={`/item/${tag}`} />", '<a href={"/stream"} />',
+      "<a href={ok ? routePath(route) : path} />", "<a href={(routePath(route))} />", "<a href={routes.routePath(route)} />", "<a href={routePath} />",
+      "<a href={routePath(route) + query} />", "<Link href={path} />", "<svg:a xlink:href={path} />", "<a class={L.row} data-testid={id} href={path} />"])
+      expect(scanJsxHref(ui, "ok();\n" + line + "\n"), line).toEqual([{ file: ui, line: 2, rule: "jsx-href" }]);
+    // The attribute on a line of its own is found on that line.
+    expect(scanJsxHref(ui, "<a\n  class={L.row}\n  href={path}\n/>")).toEqual([{ file: ui, line: 3, rule: "jsx-href" }]);
+    expect(scanJsxHref(ui, "<a\n  href={routePath({ name: entry.root })}\n  onClick={go}\n/>")).toEqual([]);
+    for (const line of ["<a href={routePath(route)} />", "<a href={ routePath ( route ) } />", "<a hreflang={lang} data-href={path} />", "const href = path;",
+      "const props = { href: path };", "if (a.href === path) ok();"])
+      expect(scanJsxHref(ui, line), line).toEqual([]);
+  });
+
   it("a byte outside printable ASCII and LF is found", () => {
     const bytes = (s: string) => new TextEncoder().encode(s);
     for (const bad of ["a\tb", "a\r\n", "caf\u00e9", "a\u200bb", "x\u00a0y"]) expect(scanAscii("f", bytes(bad)), JSON.stringify(bad)).toHaveLength(1);
@@ -243,7 +297,8 @@ describe("the project's own sources", () => {
     for (const file of sources) {
       const text = readText(file);
       findings.push(...scanKind(file), ...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
-        ...scanTitleAndHistory(file, text), ...scanWorker(file, text), ...scanStyleWrite(file, text), ...scanOutsideImport(file, text));
+        ...scanTitleAndHistory(file, text), ...scanWorker(file, text), ...scanStyleWrite(file, text), ...scanOutsideImport(file, text),
+        ...scanShownCast(file, text), ...scanJsxHref(file, text));
     }
     expect(findings).toEqual([]);
   });

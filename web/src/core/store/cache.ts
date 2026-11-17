@@ -387,6 +387,14 @@ export class Cache {
     return rosterOf(kept);
   }
 
+  // The cached item of that id, in the form the cache keeps and with the
+  // cache's own mark, from one read of its own record; null when the cache
+  // holds none, as for an item that is in no run of the unread stream.
+  async item(id: string): Promise<Item | null> {
+    const kept: unknown = await requested(this.#db.transaction(STORE).objectStore(STORE).get(ITEM + id));
+    return kept === undefined ? null : itemOf(kept);
+  }
+
   // The cached item of that notification tag (C7.1), or null when the cache holds none.
   async itemByTag(tag: string): Promise<Item | null> {
     for (const [key, value] of await this.#records()) {

@@ -1,13 +1,15 @@
 // Routes, and what a browser may keep (the design, section 8: E16, D17; P9).
 // A browser's history is synced and logged, so a path names only a root or an
 // opaque tag, the title is the client's own words and a count, and
-// history.state holds the four identifiers of C0.5 and a screen's own number,
-// never a word that a session or John wrote. Nothing here names the browser:
+// history.state holds the four identifiers of C0.5, the client's own word for
+// which screen they are for and a screen's own number, never a word that a
+// session or John wrote. Nothing here names the browser:
 // the shell hands in the path and the state it read and writes the title
 // these functions return, and an entry of the history is written here,
 // through the history the shell hands in.
 import { documentTitle, positronItem } from "../lines";
 import { isChannel, isItemId, isSessionId, isStewardName, isTag } from "../wire/ids";
+import type { JsonValue } from "../wire/json";
 
 // A screen the path can name: a root, or an item by its notification tag (a
 // chat is an item and opens by its tag).
@@ -39,9 +41,12 @@ export function routePath(route: Route): string {
 }
 
 // What history.state holds for an entry. Its only strings are the four
-// identifiers of D17: an item's id, a session's id, a steward's name and a
-// topic's name. `scroll` is a screen's own number, its scroll offset.
-export interface HistoryState { v: 1; item_id?: string; session_id?: string; steward?: string; topic?: string; scroll?: number }
+// identifiers of D17, an item's id, a session's id, a steward's name and a
+// topic's name, and `view`: the client's own word for the screen that is
+// pushed over an item, the session's pane or the session itself, since D17
+// has no word for which screen an identifier is for. `scroll` is a screen's
+// own number, its scroll offset.
+export interface HistoryState { v: 1; item_id?: string; session_id?: string; steward?: string; topic?: string; view?: "pane" | "session"; scroll?: number }
 
 // The value under the object's own `key`, or undefined for no such key: what
 // an object inherits is no part of a state.
@@ -56,10 +61,11 @@ function identifier(raw: object, key: string, test: (text: string) => boolean): 
 }
 
 // `raw` as a state that may be kept, and what a state read back is trusted
-// for: each identifier only when it has its form in C0.5, `scroll` only when
-// it is a safe integer of 0 or more. Every other key is dropped, and so is
-// every value out of form, so that no word reaches history.state by any key.
-// What is no object gives the state that holds nothing.
+// for: each identifier only when it has its form in C0.5, `view` only when it
+// is one of its two words, `scroll` only when it is a safe integer of 0 or
+// more. Every other key is dropped, and so is every value out of form, so
+// that no word reaches history.state by any key. What is no object gives the
+// state that holds nothing.
 export function cleanHistoryState(raw: unknown): HistoryState {
   const state: HistoryState = { v: 1 };
   if (typeof raw !== "object" || raw === null) return state;
@@ -71,13 +77,15 @@ export function cleanHistoryState(raw: unknown): HistoryState {
   if (steward !== undefined) state.steward = steward;
   const topic = identifier(raw, "topic", isChannel);
   if (topic !== undefined) state.topic = topic;
+  const view = own(raw, "view");
+  if (view === "pane" || view === "session") state.view = view;
   const scroll = own(raw, "scroll");
   if (typeof scroll === "number" && Number.isSafeInteger(scroll) && scroll >= 0) state.scroll = scroll;
   return state;
 }
 
 // The part of the browser's history that the page writes through. The shell
-// hands in the browser's own, and the two functions below are the only
+// hands in the browser's own, and the three functions below are the only
 // callers of pushState and replaceState under src (the policy tests' scan),
 // so that no state reaches an entry but through cleanHistoryState, and no URL
 // but a path.
@@ -90,6 +98,13 @@ export interface HistoryPort {
 // A new entry for `route`, at its path, whose state holds nothing yet.
 export function pushRoute(history: HistoryPort, route: Route): void {
   history.pushState(cleanHistoryState(null), "", routePath(route));
+}
+
+// A new entry for a screen at `route`, at its path, whose state is what may
+// be kept of `state`: the identifiers the screen is of and its view, and
+// never a word, whatever was handed in.
+export function pushScreen(history: HistoryPort, route: Route, state: JsonValue): void {
+  history.pushState(cleanHistoryState(state), "", routePath(route));
 }
 
 // The entry in place at `pathname` alone: a query or a fragment, the page's
