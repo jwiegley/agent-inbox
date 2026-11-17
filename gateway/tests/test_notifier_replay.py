@@ -8,7 +8,27 @@ same life, `beyond` reads: the log's lines, every audit record, each item's rev,
 keys (M25 of the notifications' whole-branch review). `fixtures/notifier_replay_beyond.json` is that reading as the
 code at 29542d0 gave it, the commit this branch began from, which has no dispatcher and no table of web push: made
 there once, in a scratch copy of that commit's tree, and never from a later tree's output. `replay_whole` gives both
-readings of one run, and the second test holds the second file as the first holds the first."""
+readings of one run, and the second test holds the second file as the first holds the first.
+
+How the second file was recorded, as the commit that added it says (7973abd), with the recording test that is kept
+beside it, `fixtures/record_notifier_replay_beyond.py`, under a name that pytest does not collect:
+1. `git archive 29542d0` is unpacked into a scratch directory, outside this repository;
+2. this module and `fixtures/notifier_replay.json` are copied into that tree's `gateway/tests` and its `fixtures`,
+   29542d0 having neither, and the recording test into `gateway/tests` as `test_zz_record_beyond.py`;
+3. that one test is run there with pytest, by the gateway's interpreter, with BEYOND_OUT naming the file to write.
+   It sets this module's PUSH to (), since 29542d0 has no table of web push for `seen` to count; runs `replay_whole`
+   twice and requires the two equal; requires the marks, with the three push counts of 0 put back, to equal
+   `notifier_replay.json`, so that the base reproduces the first recorded file; and writes the second reading with
+   `json.dumps(indent=1, sort_keys=True)` and a line end. Run three times, it gave the same file byte for byte.
+
+The second file holds more than the notifier's own: every audit record whole, a pairing's and a revocation's among
+them, the name of every `meta` key and every event. So a deliberate change to a record that is not the notifier's,
+a field more in `pair-begin`'s body, another key of the store's `meta`, another roster event at a pairing, fails the
+second test here and the one that reads the file in tests/test_carriers.py, and 29542d0 cannot give the new value.
+That one change is then applied to `fixtures/notifier_replay_beyond.json` by hand, at each place the record stands,
+and the commit that does it says so and names the change; nothing else of the file is touched, and it is never
+written from a later tree's output. A difference in what the notifier itself logs, audits or writes is no such case:
+it is a change to Home Assistant's own behaviour, which this file is there to refuse."""
 import json
 import logging
 import os
