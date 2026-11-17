@@ -41,6 +41,9 @@ export function App({ app, now, timeZone }: AppProps) {
     };
     window.addEventListener("popstate", moved);
     window.addEventListener("resize", resized);
+    // The width was read when the page was first drawn, which is before this
+    // listens: a resize in between was told to no one, so it is read again.
+    resized();
     return () => {
       window.removeEventListener("popstate", moved);
       window.removeEventListener("resize", resized);

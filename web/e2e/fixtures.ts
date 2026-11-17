@@ -1,12 +1,13 @@
 // The fixtures of every end-to-end spec: the browser's profiles, which are
-// persistent contexts on directories of the run's own, and the guard, which
-// fails a test whose page broke a rule of the policy, asked another origin for
-// anything, or threw.
+// persistent contexts on directories of the run's own; the pairing of one with
+// no one at the terminal; and the guard, which fails a test whose page broke a
+// rule of the policy, asked another origin for anything, or threw.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
-import type { BrowserContext, BrowserType, ViewportSize } from "@playwright/test";
+import type { BrowserContext, BrowserType, Page, ViewportSize } from "@playwright/test";
 import { readEnv } from "./support/env";
+import { startPair, uniqueName } from "./support/gateway";
 
 export interface Profile { context: BrowserContext; deviceId: string }
 export interface Guard { violations: string[]; foreign: string[]; errors: string[] }
@@ -72,12 +73,51 @@ async function open(browser: BrowserType, use: { viewport?: ViewportSize | null;
   }
 }
 
+// The line of `pair-code` (C11.7): its first words, then the six digits as `239 620`.
+const CONFIRM = /^Confirm on hera: (\d{3} \d{3})$/;
+
+// How long a page has to go live once the terminal has confirmed: the pending
+// key asks hera every 2 s, and the first sync and the stream follow its commit.
+const LIVE_WAIT_MS = 30_000;
+
+// The six digits that the page shows while hera waits, as `239 620`: the text of `pair-code` after its first words.
+export async function pairCode(page: Page): Promise<string> {
+  const line = page.getByTestId("pair-code");
+  await expect(line).toHaveText(CONFIRM);
+  return CONFIRM.exec((await line.textContent()) ?? "")?.[1] ?? "";
+}
+
+// Section 11's pairing with no one at the terminal: `pair --name <name>` is
+// started, and its link opened in a new page of `context`; the page's button
+// is pressed, which is Replace where the profile is paired already; the six
+// digits that the page shows and the six of the terminal's question must be
+// the same; the question is answered yes; and the page is awaited until its
+// first sync has gone live. A pairing that fails on its way ends its process.
+export async function pairIn(context: BrowserContext, name: string): Promise<{ page: Page; deviceId: string }> {
+  const pairing = startPair(name);
+  try {
+    const page = await context.newPage();
+    await page.goto(await pairing.link());
+    await page.getByTestId("pair-button").or(page.getByTestId("pair-replace")).click();
+    const code = await pairCode(page);
+    expect(await pairing.shown(), "the terminal's comparison code is the page's").toBe(code);
+    const deviceId = await pairing.confirm();
+    await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+    return { page, deviceId };
+  } catch (error) {
+    pairing.kill();
+    throw error;
+  }
+}
+
 export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profile: Profile }>({
-  // The worker's own profile, which Task 23 pairs once: until then its device id is empty.
+  // The worker's own profile, paired once, before the first test that uses it.
   profile: [async ({ playwright, browserName }, use, worker) => {
     const opened = await open(playwright[browserName], worker.project.use, "profile");
     try {
-      await use({ context: opened.context, deviceId: "" });
+      const paired = await pairIn(opened.context, uniqueName("pw"));
+      await paired.page.close();
+      await use({ context: opened.context, deviceId: paired.deviceId });
     } finally {
       await opened.close();
     }

@@ -1,0 +1,218 @@
+// Pairing with no one at the terminal, and the first sync, in both engines
+// (the design, 5.2 to 5.4 and section 11): `agent-inbox pair` is a child of
+// the test, the browser opens the link it prints, and the test answers the
+// terminal's question once the two comparison codes are the same. The
+// worker's own profile is paired once, by the fixture; a test that pairs,
+// fails to pair or loses its pairing does so in a profile of its own.
+import type { Page } from "@playwright/test";
+import { expect, pairCode, pairIn, test } from "./fixtures";
+import { readEnv } from "./support/env";
+import { revoke, startPair, uniqueName } from "./support/gateway";
+
+// How long a wait has for what follows hera's own work: the answer to a poll
+// that is made every 2 s, or the end of a stream that a revocation closes
+// within 15 s.
+const HERA_WAIT_MS = 30_000;
+
+// The nine stores of the database `inbox` (the design, 7.3), each holding nothing.
+const EMPTY_STORES = { audit: 0, cache: 0, drafts: 0, journal: 0, key: 0, marks: 0, outbox: 0, settings: 0, timing: 0 };
+
+// The device id that Settings shows, once the page is paired and its frame stands.
+async function settingsDeviceId(page: Page): Promise<string> {
+  await page.getByTestId("nav-settings").click();
+  await expect(page).toHaveURL(/\/settings$/);
+  const id = page.getByTestId("device-id");
+  await expect(id).toHaveText(/\S/);
+  return (await id.textContent()) ?? "";
+}
+
+test("aBrowserPairsAndItsFirstSyncGoesLive", async ({ page, profile }) => {
+  await page.goto("/stream");
+  const freshness = page.getByTestId("freshness");
+  await expect(freshness).toHaveAttribute("data-state", "live");
+  await expect(freshness).toHaveText(/^Live \u00B7 synced \d+ s ago$/);
+  await expect(page).toHaveTitle(/^Inbox( \(\d+\))?$/);
+  await page.getByTestId("nav-settings").click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByTestId("device-id")).toHaveText(profile.deviceId);
+  await expect(page.getByTestId("device-fingerprint")).toHaveText(/^[0-9a-f]{64}$/);
+  await expect(page.getByTestId("device-bundle")).toHaveText(readEnv().bundle);
+  await expect(page.getByTestId("device-storage")).toHaveText(/^Storage: (persistent|the browser may clear it, and this browser would then be paired again)$/);
+});
+
+test("theFragmentIsGoneBeforeAnythingIsSent", async ({ fresh }) => {
+  const pairing = startPair(uniqueName("frag")), page = await fresh.newPage(), api: string[] = [];
+  page.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/v1/")) api.push(r.url()); });
+  await page.goto(await pairing.link());
+  await expect(page.getByTestId("pair-button")).toHaveText("Pair this browser");
+  expect(new URL(page.url()).hash).toBe("");
+  expect(new URL(page.url()).pathname).toBe("/pair");
+  expect(api).toEqual([]);                                          // nothing before the tap (5.2 step 3)
+  pairing.kill();
+});
+
+test("aReloadKeepsThePairing", async ({ page, profile }) => {
+  await page.goto("/stream");
+  const freshness = page.getByTestId("freshness");
+  await expect(freshness).toHaveAttribute("data-state", "live");
+  await page.reload();
+  await expect(freshness).toHaveAttribute("data-state", "live");
+  expect(await settingsDeviceId(page)).toBe(profile.deviceId);
+});
+
+test("returnPressesThePairButton", async ({ fresh }) => {
+  const pairing = startPair(uniqueName("return")), page = await fresh.newPage();
+  await page.goto(await pairing.link());
+  await expect(page.getByTestId("pair-button")).toBeFocused();     // the button had the focus, and nothing was clicked
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("pair-code")).toBeVisible();
+  pairing.kill();
+});
+
+test("aReloadWhileHeraWaitsShowsTheSameCode", async ({ fresh }) => {
+  const pairing = startPair(uniqueName("reload")), page = await fresh.newPage();
+  await page.goto(await pairing.link());
+  await page.getByTestId("pair-button").click();
+  const code = await pairCode(page);
+  await page.reload();
+  await expect(page.getByTestId("pair-code")).toHaveText("Confirm on hera: " + code);
+  expect(await pairing.shown()).toBe(code);
+  await pairing.confirm();
+  await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: HERA_WAIT_MS });
+});
+
+test("anUnknownCodeIsRefusedInHerasWords", async ({ fresh }) => {
+  const page = await fresh.newPage();
+  await page.goto("/pair#AAAAAAAAAAAAAAAAAAAAAA");
+  await page.getByTestId("pair-button").click();
+  await expect(page.getByTestId("pair-failed")).toHaveText("Pairing code invalid or expired: run agent-inbox pair again.");
+  await page.reload();
+  await expect(page.getByTestId("app")).toHaveAttribute("data-phase", "unpaired");
+  await expect(page.getByTestId("unpaired")).toBeVisible();
+});
+
+test("pastedTextIsALinkACodeOrNeither", async ({ fresh }) => {
+  const pairing = startPair(uniqueName("paste")), page = await fresh.newPage();
+  await page.goto("/");
+  const field = page.getByTestId("pair-paste");
+  await field.pressSequentially("some words");
+  await field.press("Enter");
+  await expect(page.getByTestId("pair-failed")).toHaveText("Not a pairing link.");
+  await field.fill(await pairing.link());
+  await field.press("Enter");
+  await expect(page.getByTestId("pair-button")).toBeVisible();
+  await page.goto("/pair#nonsense");                                // a fragment that is no code
+  await expect(page.getByTestId("pair-failed")).toHaveText("Not a pairing link.");
+  pairing.kill();
+});
+
+test("codesThatDifferStopThePairing", async ({ fresh }) => {
+  const pairing = startPair(uniqueName("differ")), page = await fresh.newPage();
+  // hera's own answer, with the last digit of its comparison code moved on by one.
+  await page.route("**/v1/pair", async (route) => {
+    const response = await route.fetch();
+    const answer: Record<string, unknown> = await response.json();
+    const heras = answer.comparison_code;
+    if (typeof heras !== "string" || !/^\d{6}$/.test(heras)) throw new Error("hera's answer holds no comparison code");
+    const changed = heras.slice(0, 5) + String((Number(heras.slice(5)) + 1) % 10);
+    await route.fulfill({ response, json: { ...answer, comparison_code: changed } });
+  });
+  await page.goto(await pairing.link());
+  await page.getByTestId("pair-button").click();
+  await expect(page.getByTestId("pair-failed")).toHaveText("Pairing failed: codes differ");
+  await page.reload();
+  await expect(page.getByTestId("unpaired")).toBeVisible();
+  pairing.kill();
+});
+
+test("aSecondLinkAsksBeforeItReplaces", async ({ fresh }) => {
+  const first = await pairIn(fresh, uniqueName("first"));
+  await first.page.close();
+
+  const declined = startPair(uniqueName("declined")), page = await fresh.newPage();
+  await page.goto(await declined.link());
+  await expect(page.getByTestId("pair-question")).toHaveText("Replace this browser's pairing?");
+  await expect(page.getByTestId("pair-replace")).toHaveText("Replace");
+  await expect(page.getByTestId("pair-button")).toHaveCount(0);    // the one button that sends is Replace
+  await page.getByTestId("pair-cancel").click();
+  expect(await settingsDeviceId(page)).toBe(first.deviceId);       // the frame, with the pairing it had
+  declined.kill();
+  await page.close();
+
+  const second = await pairIn(fresh, uniqueName("second"));        // the question again, and Replace
+  expect(second.deviceId).not.toBe(first.deviceId);
+  expect(await settingsDeviceId(second.page)).toBe(second.deviceId);
+  await expect(second.page.getByTestId("freshness")).toHaveAttribute("data-state", "live");
+});
+
+test("revocationAtTheTerminalWipesTheBrowser", async ({ fresh }) => {
+  const { page, deviceId } = await pairIn(fresh, uniqueName("revoked"));
+  revoke(deviceId);
+  await expect(page.getByTestId("unpaired")).toBeVisible({ timeout: HERA_WAIT_MS });
+  const counts = await page.evaluate(async () => {
+    const asked = <T>(request: IDBRequest<T>): Promise<T> => new Promise((found, failed) => {
+      request.addEventListener("success", () => found(request.result));
+      request.addEventListener("error", () => failed(request.error));
+    });
+    const db = await asked(indexedDB.open("inbox"));
+    const counted: Record<string, number> = {};
+    for (const name of Array.from(db.objectStoreNames)) counted[name] = await asked(db.transaction(name).objectStore(name).count());
+    db.close();
+    return counted;
+  });
+  expect(counts).toEqual(EMPTY_STORES);
+});
+
+test("aBrowserWithoutStorageSaysSo", async ({ fresh }) => {
+  await fresh.addInitScript(() => {
+    IDBFactory.prototype.open = () => {
+      throw new DOMException("This browser gives the page no storage.", "SecurityError");
+    };
+  });
+  const page = await fresh.newPage(), api: string[] = [];
+  page.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/v1/")) api.push(r.url()); });
+  await page.goto("/");
+  await expect(page.getByTestId("storage-failed")).toHaveText("Store could not be read.");
+  for (const id of ["app", "freshness", "unpaired", "pair-paste"]) await expect(page.getByTestId(id), id).toHaveCount(0);
+  await expect(page.locator("body")).toHaveText("Store could not be read.");
+  expect(api).toEqual([]);
+});
+
+test("theLayoutFollowsTheWidth", async ({ page }, info) => {
+  await page.goto("/stream");
+  const app = page.getByTestId("app");
+  await expect(app).toHaveAttribute("data-layout", info.project.name.endsWith("phone") ? "one" : "three");
+  await page.setViewportSize({ width: 800, height: 900 });
+  await expect(app).toHaveAttribute("data-layout", "two");
+  await expect(page.getByTestId("list")).toBeVisible();              // the frame stands, without its sidebar
+  await expect(page.getByTestId("sidebar")).toHaveCount(0);
+});
+
+// Beyond the brief's list: the gap that theLayoutFollowsTheWidth found in
+// WebKit, where a viewport set as soon as the layout showed was now and then
+// told to the window before the page listened, and the layout stayed as it
+// was first read. Here the window narrows, and says so, at the moment the
+// page has first drawn itself, which is always before it listens.
+test("aWidthThatChangedBeforeThePageListenedIsFollowed", async ({ page }) => {
+  await page.addInitScript(() => {
+    const drawn = new MutationObserver(() => {
+      if (document.querySelector('[data-testid="app"]') === null) return;
+      drawn.disconnect();
+      Object.defineProperty(window, "innerWidth", { configurable: true, get: () => 800 });
+      window.dispatchEvent(new Event("resize"));
+    });
+    drawn.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto("/stream");
+  await expect(page.getByTestId("app")).toHaveAttribute("data-layout", "two");
+});
+
+test("navigationPushesARouteAndKeepsNoWord", async ({ page }) => {
+  await page.goto("/stream");
+  await page.evaluate(() => { Reflect.set(window, "inboxMark", "kept"); });
+  await page.getByTestId("nav-settings").click();
+  await expect(page).toHaveURL(/\/settings$/);
+  expect(await page.evaluate(() => [Reflect.get(window, "inboxMark"), history.state])).toEqual(["kept", { v: 1 }]);  // no load
+  await page.goBack();
+  await expect(page).toHaveURL(/\/stream$/);
+});
