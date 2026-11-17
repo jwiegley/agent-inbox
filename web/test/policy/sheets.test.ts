@@ -321,6 +321,18 @@ describe("base.css", () => {
       expect(at(toned, null), toned).toBeGreaterThan(lastLying);
   });
 
+  // A disabled or busy button is still what a tap lands on (4.1: "disabled: 50%
+  // opacity", and nothing more). It takes the tap and does nothing with it, as
+  // a disabled button does by itself; were it no target, the tap would fall to
+  // what lies behind it, and a second tap on a row's busy button would open the row.
+  it("aDisabledButtonIsStillWhatATapLandsOn", () => {
+    const all = rules(base);
+    expect(all.filter((rule) => rule.selector === ".btn:disabled").map((rule) => [rule.media, rule.decls])).toEqual([[null, { "opacity": "0.5" }]]);
+    const buttons = all.filter((rule) => rule.selector.includes(".btn"));
+    expect(buttons.map((rule) => rule.selector)).toEqual(expect.arrayContaining([".btn", ".btn:disabled", ".btn:hover"]));
+    for (const rule of buttons) expect(rule.decls["pointer-events"], rule.selector + " { pointer-events }").toBeUndefined();
+  });
+
   // A label wraps and is never cut (4.1): nothing holds a button, or its label, to one line or hides what does not fit.
   it("aLabelIsNeverCut", () => {
     const buttons = rules(base).filter((rule) => rule.selector.includes(".btn"));

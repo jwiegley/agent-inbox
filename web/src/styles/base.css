@@ -597,10 +597,12 @@ time {
 
 /* Disabled, and busy, which is disabled too: the button's own look at half
    strength. The attribute says it, and its reason stands under it where there
-   is one. It answers no pointer, so that it takes no hover's fill. */
+   is one. It is still what a tap lands on, and it does nothing with the tap:
+   were it no target, the tap would fall to what lies behind it, and a second
+   tap on a row's busy button would open the row. So under a pointer that
+   hovers it takes the hover's fill, at half strength as the rest of it. */
 .btn:disabled {
   opacity: 0.5;
-  pointer-events: none;
 }
 
 /* Armed by the keyboard (4.1): the danger's fill under its own text. The
