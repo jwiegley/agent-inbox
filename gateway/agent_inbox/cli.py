@@ -20,7 +20,7 @@ from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, new_vapid_key_text, record_factor_helper_sha256
-from agent_inbox.devfleet import fakeha, fleet
+from agent_inbox.devfleet import fakeha, fakepush, fleet
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
@@ -1146,6 +1146,53 @@ def dev_fleet_tap(args: argparse.Namespace, cfg: Config) -> int:
         print(json.dumps({"status": status, "response": response, "fallback": fallback}))
         return 0 if status in (0, 202) else 1
     return _dev_fleet(tap)
+
+
+@command("dev-fleet push", "serve the fixture fleet's fake push service in the foreground until Ctrl-C, or with one "
+         "of its flags make a subscription of its own, set what it answers, or print what it took",
+         (("--new",), {"action": "store_true",
+                       "help": "print a new subscription of the fake's as one line of JSON, to stub a browser's "
+                               "PushManager.subscribe with, and serve nothing"}),
+         (("--port",), {"type": _whole, "metavar": "N",
+                        "help": "with --new, the port its endpoint names, where 7446 is the default"}),
+         (("--answer",), {"type": _whole, "metavar": "STATUS", "choices": fakepush.ANSWERS,
+                          "help": "what the fake answers from now on, until it is told otherwise: 201, 404, 410 or "
+                                  "429"}),
+         (("--retry-after",), {"type": _count, "metavar": "S",
+                               "help": "with --answer 429, the seconds of its Retry-After header"}),
+         (("--calls",), {"action": "store_true",
+                         "help": "print what the fake took, one line of JSON for each call, oldest first"}))
+def dev_fleet_push(args: argparse.Namespace, cfg: Config) -> int:
+    """The fleet's fake push service (`devfleet.fakepush`; C4.6, CC-92). With none of its three flags it serves the
+    fake on 127.0.0.1:7446, in a terminal of its own until Ctrl-C, and returns 0 then; where the port is taken it
+    says so on stderr and returns 1. With one of them it serves nothing, needs no running fake, and returns 0:
+    - `--new` prints a new subscription of the fake's (`fakepush.new_subscription`) as one line of JSON,
+      `{"endpoint", "p256dh", "auth"}`, its endpoint on `--port` or else on 7446;
+    - `--answer STATUS` sets what the fake answers from now on (`fakepush.answer_with`), with `--retry-after S` the
+      seconds that a 429 carries, and prints nothing;
+    - `--calls` prints the fake's record (`fakepush.calls`), one line of JSON for each call, nothing where none.
+    Two of the three together, `--retry-after` without `--answer` and `--port` without `--new` are each said on
+    stderr, and the return is 1; production's configuration is refused before the flags are looked at."""
+    def push() -> int:
+        fleet._development(cfg)
+        if sum((args.new, args.answer is not None, args.calls)) > 1:
+            raise fleet.FleetError("dev-fleet push takes one of --new, --answer and --calls")
+        if args.retry_after is not None and args.answer is None:
+            raise fleet.FleetError("dev-fleet push: --retry-after goes with --answer")
+        if args.port is not None and not args.new:
+            raise fleet.FleetError("dev-fleet push: --port goes with --new")
+        if args.new:
+            return _print_json(fakepush.new_subscription(cfg, port=fakepush.PORT if args.port is None else args.port))
+        if args.answer is not None:
+            fakepush.answer_with(cfg, args.answer, args.retry_after)
+        elif args.calls:
+            for call in fakepush.calls(cfg):
+                print(json.dumps(call))
+        else:
+            with suppress(KeyboardInterrupt):
+                asyncio.run(fakepush.serve(cfg))
+        return 0
+    return _dev_fleet(push)
 
 
 @command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")
