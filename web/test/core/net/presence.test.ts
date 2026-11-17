@@ -310,6 +310,44 @@ describe("one voice for the tabs of a browser (7.8)", () => {
     expect(sent.length).toBe(5);
   });
 
+  it("theReportsOfATabReachHeraInTheOrderTheyWereMade", async () => {
+    // Each report hera was asked to take, and what ends its call: a call stays on its way until the test answers it.
+    const asked: PresenceBody[] = [];
+    const answers: ((refused: boolean) => void)[] = [];
+    const slow = (): PresenceVoice => new PresenceVoice({
+      locks: locks.port(),
+      channel: channel.port(),
+      now: clock.now,
+      send: (body) => new Promise<void>((taken, lostOnItsWay) => {
+        asked.push(body);
+        answers.push((refused) => { if (refused) lostOnItsWay(new Error("no answer at all")); else taken(); });
+      }),
+    });
+    const a = slow();
+    await a.setVisible(true);
+    a.touched(); await settle();
+    expect(asked).toEqual([{ foreground: true, touched_at: "2026-11-07T22:20:05.000Z" }]);
+    // The tab hides while its touch is on its way: the leaving, made last, waits for it under the lock,
+    // so that it is the last hera hears.
+    const hiding = a.setVisible(false);
+    await settle();
+    expect([asked.length, locks.held("front")]).toEqual([1, { exclusive: 1, shared: 0 }]);
+    // A report that fails holds up none after it.
+    answers[0]?.(true); await settle();
+    expect(asked.slice(1)).toEqual([LEFT]);
+    answers[1]?.(false); await hiding;
+    expect(locks.held("front")).toEqual({ exclusive: 0, shared: 0 });
+    // A report that waits its turn when the voice is stopped is never sent.
+    const b = slow();
+    await b.setVisible(true);
+    b.touched(); await settle();
+    await clock.advance(10_000); b.touched(); await settle();
+    expect(asked.slice(2)).toEqual([{ foreground: true, touched_at: "2026-11-07T22:20:05.000Z" }]);
+    b.stop();
+    answers[2]?.(false); await settle();
+    expect([asked.length, locks.held("front")]).toEqual([3, { exclusive: 0, shared: 0 }]);
+  });
+
   it("aMessageOfAnyOtherShapeIsIgnored", async () => {
     const b = tab("b"), other = channel.port();
     await b.setVisible(true);

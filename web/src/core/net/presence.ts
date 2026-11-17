@@ -92,6 +92,8 @@ export class PresenceVoice {
   #released: Promise<void> = Promise.resolve();
   // The changes of visibility, each after the one before it has ended.
   #changes: Promise<void> = Promise.resolve();
+  // The last report made, on its way or gone.
+  #reported: Promise<void> = Promise.resolve();
   #stopped = false;
 
   constructor(deps: VoiceDeps) {
@@ -180,12 +182,16 @@ export class PresenceVoice {
       .catch(() => {});
   }
 
-  // Sends one report. One that fails is dropped: the next touch the throttle lets through reports again.
-  async #report(body: PresenceBody): Promise<void> {
-    try {
-      await this.#deps.send(body);
-    } catch {
-      // Dropped.
-    }
+  // Sends `body` once every report this tab made before it has gone, one
+  // chain of them, so that they reach hera in the order they were made: the
+  // leaving, made last, is the last hera hears (CC-16). Resolves once it has
+  // gone. A report that fails is dropped and holds up none after it: the
+  // next touch the throttle lets through reports again. One that still waits
+  // its turn when the voice is stopped is not sent.
+  #report(body: PresenceBody): Promise<void> {
+    this.#reported = this.#reported
+      .then(() => (this.#stopped ? undefined : this.#deps.send(body)))
+      .catch(() => {});
+    return this.#reported;
   }
 }
