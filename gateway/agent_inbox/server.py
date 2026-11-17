@@ -5,7 +5,8 @@ its context, the recovery at its start of what a stop left in flight, and its se
 its pin, the switches, the router copy's guard, the catalog, the transcripts, the engine's sources (which the context
 takes too, so that the fleet reads the stewards' files through the engine's reader), the engine, the holds, attached to
 the engine as its listener, the health with its notices, and, where gateway.toml holds its configuration, the notifier
-with the webhook's address, read once (C7.6).
+with the webhook's address, read once (C7.6). In `loopback` mode (C0.1, CC-76) there is no TLS identity and no pin
+(`pin_of`).
 
 `startup` settles, before any hold is applied and before anything is served, what the stop left in flight, each thing
 from its owner's record and never by a new call (§4.7, UX-16), in this order:
@@ -46,7 +47,8 @@ the items and messages that it took out of `sending`, and the devices and rekeys
 and, once the catalog has listed hera's sessions and the conductors (`first_listing`), serves one app, so one set of
 reads with one read budget for each device, on each of hera's two addresses that can be bound, trying one that cannot
 again every LISTEN_RETRY_S, and failing at once, before the recovery, when neither can (`api.app.start_listeners`,
-`api.app.check_bindable`), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches the
+`api.app.check_bindable`), or in `loopback` mode on 127.0.0.1 alone, in plain HTTP, with no TLS identity made or read
+(C0.1, CC-76), and runs the loops: the engine's tick every 5 s, which checks the copy's stores, matches the
 conductor route's replies, settles the steward answers and John's discussion messages left `sending`, the one
 scheduler of each (ruling F-10); the catalog's three cadences; the fleet collector's two reads of agent-mail; the
 holds; the notifier's step, and the answer intake's look at what its tasks left (`api.ha.run`), where there is a
@@ -172,6 +174,13 @@ def tls_identity(cfg: Config, now: float) -> TlsPaths:
     return ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), now)
 
 
+def pin_of(cfg: Config, now: float) -> str | None:
+    """The pin of the gateway's TLS identity (CC-2), the identity made where it is missing (`tls_identity`), in
+    `addresses` mode; None in `loopback` mode (C0.1, CC-76), where the gateway has no TLS identity, and nothing is made
+    or read."""
+    return None if cfg.listen == "loopback" else leaf_pin(tls_identity(cfg, now))
+
+
 def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | None = None) -> Context:
     """The gateway's one context over `cfg` (design §12.2): the state directory made mode 0700; the store; the tag key,
     read once, from the login keychain in production (`config.load_tag_key`); the TLS identity and the pin of its leaf
@@ -187,14 +196,19 @@ def build_context(cfg: Config, clock: Clock | None = None, *, tls: TlsPaths | No
     store is the startup's to end (`_start_notifier`). Nothing is run: the context's
     subprocesses begin with the loops (`serve`). `clock` is the wall clock unless given. `tls` is the TLS identity of a
     caller that has made the state directory and the identity itself, as `serve` does, once each a start (the
-    coordinator's ruling on Task 38, in 40c): neither is made again here."""
+    coordinator's ruling on Task 38, in 40c): neither is made again here.
+
+    In `loopback` mode (C0.1, CC-76) there is no TLS identity: the state directory is made where `tls` is None, no
+    identity is made or read whatever `tls` is, and the context's pin is None."""
     clock = clock or Clock()
+    loopback = cfg.listen == "loopback"
     if tls is None:
         ensure_state_dir(cfg)
-        tls = tls_identity(cfg, clock.now())
+        if not loopback:
+            tls = tls_identity(cfg, clock.now())
     tag_key = load_tag_key(cfg)
     hook = load_webhook(cfg)
-    pin = leaf_pin(tls)
+    pin = None if loopback else leaf_pin(tls)
     db = open_store(cfg.store_path, cfg.env)
     switches = Switches(db, cfg)
     ctx = Context(cfg=cfg, db=db, clock=clock, tag_key=tag_key, pin=pin, switches=switches,
@@ -540,18 +554,19 @@ async def serve(cfg: Config) -> None:
     of the same directory is AlreadyServing and touches nothing, not even the log of the one that serves; the store's
     environment, checked at once, so that a store of the other environment's is refused, WrongEnvironment, before the
     TLS identity or the tag key is made or read (the residual round's ruling on M29's README sentence); its log
-    (`logrule.setup_logging`); the TLS identity, made once; the context (`build_context`); and then `serve_context`
-    with the identity's leaf, until SIGTERM. Once it returns, what is still at work in the event loop, an applier the
+    (`logrule.setup_logging`); the TLS identity, made once, in `addresses` mode alone; the context (`build_context`);
+    and then `serve_context` with the identity's leaf, or in `loopback` mode with none, its listener plain HTTP (C0.1,
+    CC-76), until SIGTERM. Once it returns, what is still at work in the event loop, an applier the
     wind-down cut off among it, is cancelled and waited for, so that nothing touches the store once it is closed."""
     ensure_state_dir(cfg)
     with serve_lock(cfg):
         open_store(cfg.store_path, cfg.env).close()  # the store's environment, `store.WrongEnvironment` when not ours
         setup_logging(cfg.log_path)
         clock = Clock()
-        tls = tls_identity(cfg, clock.now())
+        tls = None if cfg.listen == "loopback" else tls_identity(cfg, clock.now())
         ctx = build_context(cfg, clock, tls=tls)
         try:
-            await serve_context(ctx, server_context(tls))
+            await serve_context(ctx, None if tls is None else server_context(tls))
         finally:
             rest = asyncio.all_tasks() - {asyncio.current_task()}
             for task in rest:
@@ -560,14 +575,15 @@ async def serve(cfg: Config) -> None:
             ctx.db.close()
 
 
-async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext) -> None:
+async def serve_context(ctx: Context, ssl_ctx: ssl.SSLContext | None) -> None:
     """Serve `ctx`, made by `build_context`, until SIGTERM or SIGINT: the app built first, so that every held op has its
     applier (`api.app.build_app`), with its streams' end at shutdown (`end_streams_at_shutdown`); a check that one of
     hera's addresses at least can be bound, before anything is recovered, so that a start that could serve nothing
     fails at once, an OSError, and launchd starts it again at no cost (`api.app.check_bindable`; M25 of the
     whole-branch review); the start's recovery (`startup`); the catalog's first listing of hera's sessions and the
     conductors (`first_listing`); then the app on each of hera's two addresses that can be bound, one app for both
-    (`api.app.start_listeners`), presenting `ssl_ctx`, logged as `server.started` with the recovery's counts; and the
+    (`api.app.start_listeners`), presenting `ssl_ctx`, or in `loopback` mode on 127.0.0.1 alone, in plain HTTP,
+    `ssl_ctx` None (C0.1, CC-76), logged as `server.started` with the recovery's counts; and the
     loops (see the module's docstring), among them the retry, every LISTEN_RETRY_S, of a listener whose address could
     not be bound (`_rebind`; the coordinator's ruling on M25 and M69). A stop is heard from before the startup, and a
     stop heard during it or during the first listing serves nothing. At a stop the listeners close

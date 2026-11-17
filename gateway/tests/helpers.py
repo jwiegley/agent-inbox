@@ -43,7 +43,7 @@ from yarl import URL
 from agent_inbox import copycaps, routercopy
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
-from agent_inbox.config import Config, HaConfig, load_config, parse_webhook
+from agent_inbox.config import LOOPBACK, Config, HaConfig, load_config, loopback_origin, parse_webhook
 from agent_inbox.context import Context
 from agent_inbox.devfleet import fake_cli, fleet
 from agent_inbox.executors.discussion import delivery, turn_key
@@ -605,6 +605,78 @@ def enrol(ctx: Context, sig: int = 1, roster: int = 2, *, commit: str = "dev") -
     if approver is not None:
         approve_device(ctx.db, device, approver, now)
     return device
+
+
+# The web mode (C0.7) as the tests have it: the origin that production's pages come by, Vulcan's address as hera sees
+# it, and the fixture bundle's id and its one script.
+WEB_ORIGIN = "https://inbox.vulcan.lan"
+FORWARDER = "192.168.1.2"
+BUNDLE_ID = "ab" * 32
+ASSET = "app-0a1b2c3d.js"
+
+
+def web_bundle(root: Path) -> Path:
+    """Make the fixture bundle of the web client under `root`, and return `root`: `index.html`, `build.json`, which
+    names BUNDLE_ID and the bundle's three listed files, `sw.js`, `manifest.webmanifest`, `assets/` with the one
+    script ASSET, and `icons/icon-192.png`, a PNG's eight-byte signature and no more. Each directory is made where
+    absent and each file written anew, so a test may change a file and call this again for the bundle as it was."""
+    files = {
+        "index.html": b'<!doctype html><html lang="en" translate="no"><head><meta charset="utf-8"><title>Inbox</title>'
+                      b'<script type="module" src="/assets/app-0a1b2c3d.js"></script></head><body></body></html>\n',
+        "build.json": json.dumps({"bundle": BUNDLE_ID, "files": ["/assets/" + ASSET, "/manifest.webmanifest",
+                                                                 "/icons/icon-192.png"]}).encode(),
+        "sw.js": b"// fixture worker\n",
+        "manifest.webmanifest": json.dumps({"name": "Agent Inbox", "short_name": "Inbox", "id": "/",
+                                            "start_url": "/stream", "scope": "/", "display": "standalone"}).encode(),
+        "assets/" + ASSET: b"export {};\n",
+        "icons/icon-192.png": b"\x89PNG\r\n\x1a\n",
+    }
+    for name, data in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return root
+
+
+def as_loopback(ctx: Context, **over: object) -> Context:
+    """Turn the context `ctx` to the web mode in place, and return it: its configuration with `listen = "loopback"`,
+    `lan` and `wg` 127.0.0.1 and `web_root` the fixture bundle, made under the state directory's `dist`
+    (`web_bundle`); in production `origin` WEB_ORIGIN, the one origin a pairing may name, and `forwarders` FORWARDER
+    alone; in development `origin` the loopback origin of the context's port, the one origin likewise, and no
+    forwarder; then `over` applied to the configuration. The context's pin is None, a loopback gateway having no TLS
+    identity."""
+    cfg = ctx.cfg
+    if cfg.env == "prod":
+        origin, forwarders = WEB_ORIGIN, (FORWARDER,)
+    else:
+        origin, forwarders = loopback_origin(cfg.port), ()
+    cfg = dataclasses.replace(cfg, listen="loopback", lan=LOOPBACK, wg=LOOPBACK,
+                              web_root=web_bundle(cfg.state_dir / "dist"), origin=origin, origins=(origin,),
+                              forwarders=forwarders)
+    ctx.cfg = dataclasses.replace(cfg, **over)
+    ctx.pin = None
+    return ctx
+
+
+def enrol_web(ctx: Context, sig: int = 1, name: str = "Phone Safari") -> str:
+    """A browser paired with the loopback context `ctx` (`as_loopback`) and confirmed at the terminal, both at the
+    context's clock, so that it is active whatever the roster holds (C6.4). Its id. It pairs with the one key whose
+    private scalar is `sig`, by a code issued with `name`, the terminal's name for it, naming the context's `origin`
+    as the page's and reporting no build. The store takes two `roster` events and two audit records."""
+    now = ctx.clock.now()
+    s = b64url(point_of(sig))
+    body = {"code": issue_pair_code(ctx.db, ctx.cfg, None, now, name=name).code, "name": None, "platform": "web",
+            "key_storage": "webcrypto", "roster_guard": "none", "sig_key": s, "roster_key": None,
+            "origin": ctx.cfg.origin, "build": None, "rekey": None}
+    device = begin_pairing(ctx.db, ctx.cfg, body, "pair:" + s, None, now)["device_id"]
+    confirm_pairing(ctx.db, device, now)
+    return device
+
+
+def forwarded(client: str) -> dict[str, str]:
+    """The `X-Forwarded-For` header as hera's nginx hands it on for a request of `client`'s that came through Vulcan:
+    the client's address, as Vulcan set it, and then Vulcan's own, FORWARDER, which hera's nginx appended."""
+    return {"X-Forwarded-For": f"{client}, {FORWARDER}"}
 
 
 async def until(done: Callable[[], object], timeout: float = 5.0, interval: float = 0.01) -> None:

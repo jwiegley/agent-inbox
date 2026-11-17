@@ -13,7 +13,8 @@ from agent_inbox.clock import local_hhmm, local_hhmmss, parse_ts, utc_hhmm
 REPLY_MOST = 2000
 
 # C11.1: each code's status and the first line of its row. The row of `device_pending` has a second line,
-# DEVICE_PENDING_APPROVE, and the row of `already_answered` has six, which are `_WINNER_LINES`.
+# DEVICE_PENDING_APPROVE, the row of `breaker_tripped` a second, BREAKER_TRIPPED_WEB, and the row of
+# `already_answered` has six, which are `_WINNER_LINES`.
 REFUSALS: dict[str, tuple[int, str]] = {
     "malformed": (400, "Malformed request."),
     "ha_action": (400, "Notification answer refused: its action is not the inbox's."),
@@ -97,6 +98,10 @@ REFUSALS: dict[str, tuple[int, str]] = {
 }
 # The second line of `device_pending`, for a device that awaits only an enrolled device's approval (C6.4).
 DEVICE_PENDING_APPROVE = "Approve this device from an enrolled one."
+# The second line of `breaker_tripped`'s row, the web mode's (C0.7): a web device has no roster key, so no device
+# clears the breaker there, and the line names the reset that there is, the terminal's (C3.6, CC-83).
+BREAKER_TRIPPED_WEB = ("Answers paused: too many in a short time. "
+                       "Reset it at hera's terminal: agent-inbox breaker reset.")
 
 # The lines of `not_answerable` and `needs_pane` without their closing period, which is how an item's own fields carry
 # them: the reason of a disabled escape (C1.2's own example) and `marks.needs_pane`. Each is taken from its refusal, so
@@ -421,11 +426,15 @@ def roster_guard_words(guard: str, platform: str) -> str:
 
 def pair_confirm_prompt(shown: str, name: str, platform: str, guard: str, was: str | None = None) -> str:
     """`Confirm on Mac (macos, roster key: login password, was Apple Watch): 239 620 matches? [y/N] `: `was` is the
-    guard a rekey replaces, named only when it differs from `guard`."""
-    key = roster_guard_words(guard, platform)
-    if was is not None and was != guard:
-        key += f", was {roster_guard_words(was, platform)}"
-    return f"Confirm on {' '.join(name.split())} ({platform}, roster key: {key}): {shown[:3]} {shown[3:]} matches? [y/N] "
+    guard a rekey replaces, named only when it differs from `guard`. For the guard `none`, a `web` device's, which
+    has no roster key and no rekey (C6.3): `Confirm on Phone Safari (web, no roster key): 239 620 matches? [y/N] `."""
+    if guard == "none":
+        key = "no roster key"
+    else:
+        key = f"roster key: {roster_guard_words(guard, platform)}"
+        if was is not None and was != guard:
+            key += f", was {roster_guard_words(was, platform)}"
+    return f"Confirm on {' '.join(name.split())} ({platform}, {key}): {shown[:3]} {shown[3:]} matches? [y/N] "
 
 
 def line(template: str, tz: str, **args: object) -> str:
@@ -471,20 +480,24 @@ def already_answered_line(winner: dict, device_names: dict[str, str], tz: str, *
     return line(template, tz, **values)
 
 
-def error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None = None) -> tuple[int, dict]:
+def error_body(err: GatewayError, tz: str, device_names: dict[str, str] | None = None, *,
+               web: bool = False) -> tuple[int, dict]:
     """The status and the body of C0.6 for `err`, with `err.extra` beside `error`. `args` repeats `err.args_`, save a
     Positron item's title and default (`args.positron` true): C1.6 lets a Positron item's words out in four calls
     only, and a refusal is none of them (the coordinator's ruling on Task 3). `reason` is the code's line of REFUSALS
     filled from those same args, a Positron item's `{title}` reading `Positron item`, so that neither word reaches a
     line either (the coordinator's ruling on Task 12). A `device_pending` that awaits only an enrolled device's
     approval (C6.4) takes the line for that, and an `already_answered` with a `winner` takes the winner's own line,
-    naming a device by `device_names`. A code that REFUSALS lacks, or a line with a placeholder that has no value, is
-    a KeyError."""
+    naming a device by `device_names`. With `web`, for a gateway in the web mode (C0.7), a `breaker_tripped` takes
+    its row's second line, BREAKER_TRIPPED_WEB, and every other code its line as ever. A code that REFUSALS lacks,
+    or a line with a placeholder that has no value, is a KeyError."""
     status, template = REFUSALS[err.code]
     args, positron = err.args_, err.args_.get("positron")
     shown = {name: value for name, value in args.items() if not (positron and name in _POSITRON_WORDS)}
     if err.code == "device_pending" and tuple(args.get("awaiting") or ()) == ("device",):
         template = DEVICE_PENDING_APPROVE
+    if err.code == "breaker_tripped" and web:
+        template = BREAKER_TRIPPED_WEB
     winner = err.extra.get("winner")
     if err.code == "already_answered" and winner:
         reason = already_answered_line(winner, device_names or {}, tz, **shown)

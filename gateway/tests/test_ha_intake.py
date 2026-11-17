@@ -3,8 +3,10 @@
 status, its code and its `notified`; what a call leaves in the audit; the `ha-refused` episode and the breaker's
 count of forged calls; and Mark read and Done for now from a card. Each test stands on `ha_ctx`, the app served
 through `client_for` on 127.0.0.1, which is the configuration's `ha_host` and the `lan` listener; time is the
-context's clock."""
+context's clock. The two tests of the `loopback` mode (CC-82) turn their context to it (`as_loopback`): the one
+listener serves the intake, and H2 reads the client's address from the forwarded header's end."""
 import json
+import logging
 import re
 from dataclasses import replace
 
@@ -13,15 +15,17 @@ import pytest
 from agent_inbox import ids
 from agent_inbox.api.app import build_app
 from agent_inbox.api.ha import ACTION, KINDS, SECRET_HEADER, refusal_line
-from agent_inbox.health import Notices
+from agent_inbox.health import Health, Notices
 from agent_inbox.lifecycle import close
 from agent_inbox.clock import ts
 from agent_inbox.limits import AddressLimiter
+from agent_inbox.logrule import log_event
 from agent_inbox.notify import nonces
+from agent_inbox.proxy import FORWARDED
 from agent_inbox.store import get_item, meta_get, put_item, txn
 from agent_inbox.vocab import GatewayError
-from tests.helpers import (CONTRACTS, blocking_chat, client_for, contract_blocks, ha_ctx, ha_due, ha_step, make_ctx,
-                           run)
+from tests.helpers import (CONTRACTS, FORWARDER, as_loopback, blocking_chat, client_for, contract_blocks, forwarded,
+                           ha_ctx, ha_due, ha_step, make_ctx, run)
 
 # C12's test secret, H1's, whose SHA-256 is `helpers.HA_SECRET_SHA256`: never used for anything but tests.
 HA_SECRET = "dGVzdC1zZWNyZXQtbm90LWZvci1hbnktcmVhbC11c2U"
@@ -132,6 +136,163 @@ def test_through_wireguard_a_body_past_its_cap_that_states_no_length_is_404_and_
             assert run(go(path)) == (404, "not_found"), (path, wg)
         ctx.cfg = served
         assert run(go(path)) == (413, "too_large")                          # through the LAN's, the body is read
+
+
+def test_in_the_loopback_mode_h2_reads_the_clients_address_and_no_forged_list_passes(tmp_path):   # Review Focus 2
+    ctx, posts, item, button = intake(tmp_path, host="192.168.1.9")          # Home Assistant's host, as Vulcan sees it
+    as_loopback(ctx, forwarders=(FORWARDER,))
+    def by(chain):
+        return {SECRET_HEADER: HA_SECRET, FORWARDED: chain}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for chain in (f"192.168.1.77, {FORWARDER}",                      # another LAN machine, through Vulcan
+                          f"192.168.1.9, {FORWARDER}, 192.168.1.77"):        # a peer of hera's route, forging the list
+                assert await code_of(tap(c, button, headers=by(chain))) == (403, "ha_source", False)
+            reply = await tap(c, button, headers=by(f"192.168.1.9, {FORWARDER}"))
+            assert reply.status == 202                                       # two strikes are no trip (C7.7)
+    run(go())
+
+
+def test_in_the_loopback_mode_the_intake_is_served_on_the_one_listener_and_404_only_with_no_configuration(tmp_path,
+                                                                                                         caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    async def go(ctx, secret=HA_SECRET):
+        async with client_for(build_app(ctx)) as c:
+            reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers={SECRET_HEADER: secret})
+            return reply.status, (await reply.json())["error"]["code"]
+    ctx, _ = ha_ctx(tmp_path / "ha")                 # development, reached directly: the peer is 127.0.0.1, its ha_host
+    as_loopback(ctx)
+    assert run(go(ctx)) == (400, "malformed")                                # its checks begin
+    assert run(go(ctx, "wrong")) == (401, "ha_secret")
+    refused = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [e["listener"] for e in refused if e["event"] == "ha.refused"] == ["loopback"]
+    assert run(go(as_loopback(make_ctx(tmp_path / "plain")))) == (404, "not_found")
+
+
+def test_in_the_loopback_mode_h2_takes_an_ipv6_address_whole_though_the_limit_counts_by_its_64(tmp_path):
+    # C0.7: the unsigned limit's bucket is an IPv6 client's /64; the address that H2 compares stays the whole one.
+    ctx, posts, item, button = intake(tmp_path, host="2001:db8:1:2::9")
+    as_loopback(ctx, forwarders=(FORWARDER,))
+    def by(client):
+        return {SECRET_HEADER: HA_SECRET, FORWARDED: f"{client}, {FORWARDER}"}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, button, headers=by("2001:db8:1:2::a"))) == (403, "ha_source", False)
+            assert (await tap(c, button, headers=by("2001:DB8:1:2:0:0:0:9"))).status == 202
+    run(go())
+    assert set(ctx.addresses._buckets) == {"2001:db8:1:2::/64"}
+
+
+# A page in a browser on hera (C7.3's order, CC-82; the whole-branch review's finding on the loopback listener). The
+# listener is plain HTTP on 127.0.0.1, so a page open in any browser on hera reaches it with a cross-site simple
+# request, which carries no header a page may not set: no `X-Forwarded-For`, and always the browser's own
+# `Sec-Fetch-Site`. Home Assistant's calls come through the two proxies, so always with the first, and never with the
+# second.
+
+PAGE = {"Origin": "http://evil.example", "Sec-Fetch-Site": "cross-site"}     # what a browser sends with such a POST
+
+
+def untouched(ctx):
+    """What a refused intake call must leave as it was: the breaker, the `ha-refused` episode, the audit's `ha-answer`
+    records, the proxy's state as the context holds it and as health reads it."""
+    return (ctx.switches.breaker()["tripped"], meta_get(ctx.db, "ha_refused"), len(ha_answers(ctx)), ctx.unforwarded,
+            Health(ctx).snapshot(ctx.clock.now())["proxy"])
+
+
+def test_in_production_loopback_mode_a_page_in_a_browser_on_hera_reaches_no_check_of_the_intake(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, _ = ha_ctx(tmp_path, "prod", host="192.168.1.9")
+    as_loopback(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert untouched(ctx) == (False, None, 0, False, "ok")
+            for headers in (PAGE, PAGE, PAGE,                                # the probe: three cross-site POSTs
+                            {}, {SECRET_HEADER: "wrong"}, {SECRET_HEADER: HA_SECRET},    # no forwarded address at all
+                            {**PAGE, **forwarded("192.168.1.77"), SECRET_HEADER: "wrong"},   # a browser, by the proxies
+                            {"Sec-Fetch-Site": "none", **forwarded("192.168.1.9"), SECRET_HEADER: HA_SECRET}):
+                for path in ("/v1/ha/answer", "/v1/ha/report"):
+                    reply = await c.post(path, data=b"\xff not json", headers=headers)
+                    body = await reply.json()
+                    assert (reply.status, body["error"]["code"]) == (404, "not_found"), (path, headers)
+                    assert "notified" not in body
+            assert untouched(ctx) == (False, None, 0, False, "ok")           # no strike, and nothing of the proxy's
+    run(go())
+    log_event("test.listening")                                              # the positive beside the negative
+    events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    assert events == ["test.listening"]                # neither `ha.refused` nor `proxy.no_forwarded_address`
+
+
+@pytest.mark.parametrize("env", ["prod", "dev"])
+def test_a_rebinding_page_reaches_no_check_of_the_intake_though_it_writes_the_forwarded_header(tmp_path, caplog, env):
+    # The fix wave's A4: a page under a plain `http` name that its resolver points at 127.0.0.1 is of one origin
+    # with the listener, so its browser sends no `Sec-Fetch-Site` and lets it write `X-Forwarded-For`: neither mark
+    # above tells it. Its `Host` does, which is the page's name and never the listener's own authority (C0.7).
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, posts, item, button = intake(tmp_path, env=env, host="192.168.1.9")
+    as_loopback(ctx, forwarders=(FORWARDER,))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert untouched(ctx) == (False, None, 0, False, "ok")
+            for secret in ("wrong", "wrong", "wrong", HA_SECRET):            # three would trip it; a right one too
+                headers = {"Host": f"evil.example:{c.port}", SECRET_HEADER: secret, **forwarded("192.168.1.9")}
+                assert await code_of(tap(c, button, headers=headers)) == (404, "not_found", None)
+                reply = await c.post("/v1/ha/report", data=b"{}", headers=headers)
+                assert (reply.status, (await reply.json())["error"]["code"]) == (404, "not_found")
+            assert untouched(ctx) == (False, None, 0, False, "ok") and ctx.addresses._buckets == {}
+            headers = {"Host": f"localhost:{c.port}", SECRET_HEADER: HA_SECRET, **forwarded("192.168.1.9")}
+            assert (await tap(c, button, headers=headers)).status == 202     # the control: the listener's own name
+    run(go())
+    log_event("test.listening")                                              # the positive beside the negative
+    events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    assert "ha.refused" not in events and "proxy.no_forwarded_address" not in events and "test.listening" in events
+
+
+def test_in_production_loopback_mode_a_forwarded_call_from_home_assistants_address_passes_as_before(tmp_path):
+    ctx, posts, item, button = intake(tmp_path, env="prod", host="192.168.1.9")
+    as_loopback(ctx)
+    def by(client, secret=HA_SECRET):
+        return {SECRET_HEADER: secret, **forwarded(client)}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await code_of(tap(c, button, headers=by("192.168.1.9", "wrong"))) == (401, "ha_secret", False)
+            assert await code_of(tap(c, button, headers=by("192.168.1.77"))) == (403, "ha_source", False)
+            assert ctx.switches.breaker()["tripped"] is False                # two strikes, counted as before
+            reply = await tap(c, button, headers=by("192.168.1.9"))
+            assert reply.status == 202
+            assert await code_of(tap(c, button, headers=by("192.168.1.9", "wrong"))) == (401, "ha_secret", False)
+            assert ctx.switches.breaker()["cause"] == "ha-refused"           # and the third trips it (C7.7)
+    run(go())
+    assert ctx.unforwarded is False
+
+
+def test_development_keeps_the_direct_way_in_to_the_intake_but_for_a_call_a_browser_made(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)                        # development, reached directly: the peer is 127.0.0.1, its ha_host
+    as_loopback(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for headers in (PAGE, {**PAGE, SECRET_HEADER: "wrong"}, {"Sec-Fetch-Site": "same-origin"}) * 2:
+                reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers=headers)
+                assert (reply.status, (await reply.json())["error"]["code"]) == (404, "not_found")
+            assert (ctx.switches.breaker()["tripped"], meta_get(ctx.db, "ha_refused")) == (False, None)
+            reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers={SECRET_HEADER: HA_SECRET})
+            assert (reply.status, (await reply.json())["error"]["code"]) == (400, "malformed")   # the fake's way in
+            reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers={SECRET_HEADER: "wrong"})
+            assert (reply.status, (await reply.json())["error"]["code"]) == (401, "ha_secret")
+    run(go())
+
+
+def test_in_the_addresses_mode_the_intake_asks_nothing_of_a_forwarded_address_or_of_sec_fetch_site(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for headers in ({}, PAGE, {**PAGE, FORWARDED: "192.168.1.77"}):  # H1 judges each, as it always did
+                reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers=headers)
+                body = await reply.json()
+                assert (reply.status, body["error"]["code"], body["notified"]) == (401, "ha_secret", False)
+            assert ctx.switches.breaker()["cause"] == "ha-refused"           # three strikes, counted as before
+            reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers={**PAGE, SECRET_HEADER: HA_SECRET})
+            assert (reply.status, (await reply.json())["error"]["code"]) == (400, "malformed")
+    run(go())
 
 
 def test_h1_the_secret(tmp_path):

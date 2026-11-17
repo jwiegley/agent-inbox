@@ -22,10 +22,10 @@ from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.logrule import log_event
 from agent_inbox.model import CLOSED_STATES, display_digest, snapshot, tag_of, withhold_message
 
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "10"
 BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's lock before it is `database is locked`
 
-# Version 9. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
+# Version 10. Later tasks use these names; none adds a table. A used pair code keeps the comparison code its POST was
 # shown, and a rekey's code also the new roster key, which waits there for the terminal (C6.4; the coordinator's
 # ruling on Task 10): the two columns of `pair_codes` that version 2 adds to version 1. The holds still pending are
 # indexed by their due time, which the hold manager polls four times a second, and every hold by its item, which the
@@ -56,7 +56,9 @@ BUSY_TIMEOUT_S = 5.0  # how long a connection to the store waits out another's l
 # drop, the item it made or decorated, when it was judged, and for an accepted one the `record` itself as JSON, null
 # for a dropped one, whose row holds no text; then the columns that the later parts of that module fill for an
 # accepted one, null until then, `response`, `router_id`, `prior`, `winner` and `ended_at`, and `capped`, 0 unless
-# C8.12's cap took the declaration's time-sensitivity.
+# C8.12's cap took the declaration's time-sensitivity. Version 10 adds the name that `agent-inbox pair` gives a web
+# device (C6.2), kept with its pairing code as `pair_codes.name`, last in its table: null for a code issued without
+# one, and in every row of a version 9 store. Version 11 is the push plan's.
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE items (id TEXT PRIMARY KEY, seq INTEGER NOT NULL, rev INTEGER NOT NULL, kind TEXT NOT NULL,
@@ -84,7 +86,7 @@ CREATE TABLE devices (device_id TEXT PRIMARY KEY, name TEXT NOT NULL, platform T
   revoked_at REAL, approved_by TEXT, build TEXT, judged_build TEXT, roster_guard TEXT);
 CREATE TABLE enrolled_keys (key_sha256 TEXT PRIMARY KEY, device_id TEXT NOT NULL);
 CREATE TABLE pair_codes (code_sha256 TEXT PRIMARY KEY, expires_at REAL NOT NULL, rekey TEXT, used_at REAL,
-  device_id TEXT, comparison_code TEXT, roster_key BLOB, roster_guard TEXT);
+  device_id TEXT, comparison_code TEXT, roster_key BLOB, roster_guard TEXT, name TEXT);
 CREATE TABLE seen_nonces (keyid TEXT NOT NULL, nonce TEXT NOT NULL, seen_at REAL NOT NULL,
   PRIMARY KEY (keyid, nonce));
 CREATE TABLE checks (name TEXT PRIMARY KEY, episode INTEGER NOT NULL, open INTEGER NOT NULL,
@@ -146,6 +148,9 @@ _ADDED_IN_7 = tuple(statement.strip() for statement in SCHEMA.split(";")
 _ADDED_IN_8 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE TABLE steward_lines" in statement)
 # What version 9 adds to a version 8 store: the declarations' table, as SCHEMA declares it (`_migrate_from_8`).
 _ADDED_IN_9 = tuple(statement.strip() for statement in SCHEMA.split(";") if "CREATE TABLE declarations" in statement)
+# What version 10 adds to a version 9 store: the name kept with a pairing code, as SCHEMA declares it, last in its
+# table (`_migrate_from_9`).
+_ADDED_IN_10 = (("pair_codes", "name", "TEXT"),)
 # How version 2 told a stale steward STATUS page and a stall page from an error page: by the scanner's `where` for the
 # one and its own line for the other, which a page's notice holds as its ask. They are version 2's, so they are kept
 # here as it wrote them and never imported: a later scanner that words a stall otherwise changes no item stored then.
@@ -243,9 +248,9 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
     takes the schema and `meta.schema_version`; a version 1 store is brought to version 2 (`_migrate_from_1`), a
     version 2 store to version 3 (`_migrate_from_2`), a version 3 store to version 4 (`_migrate_from_3`), a version
     4 store to version 5 (`_migrate_from_4`), a version 5 store to version 6 (`_migrate_from_5`), a version 6 store
-    to version 7 (`_migrate_from_6`), a version 7 store to version 8 (`_migrate_from_7`) and a version 8 store to
-    version 9 (`_migrate_from_8`), one step after another, in the transaction that reads its version; a store of any
-    other version is refused with a RuntimeError.
+    to version 7 (`_migrate_from_6`), a version 7 store to version 8 (`_migrate_from_7`), a version 8 store to
+    version 9 (`_migrate_from_8`) and a version 9 store to version 10 (`_migrate_from_9`), one step after another, in
+    the transaction that reads its version; a store of any other version is refused with a RuntimeError.
 
     `env` is the opener's environment, `prod` or `dev`, which the store keeps as `meta.env` from its making, or from
     the first opener that names one, for a store made by one that named none, as a test's is (M29 of the whole-branch
@@ -294,6 +299,8 @@ def open_store(path: Path, env: str | None = None) -> sqlite3.Connection:
                 _migrate_from_7(db)
             if meta_get(db, "schema_version") == "8":
                 _migrate_from_8(db)
+            if meta_get(db, "schema_version") == "9":
+                _migrate_from_9(db)
         if env is not None and kept is None:
             meta_set(db, "env", env)
     if env is not None and kept not in (None, env):
@@ -401,6 +408,14 @@ def _migrate_from_8(db: sqlite3.Connection) -> None:
     for statement in _ADDED_IN_9:
         db.execute(statement)
     meta_set(db, "schema_version", "9")
+
+
+def _migrate_from_9(db: sqlite3.Connection) -> None:
+    """Bring a version 9 store to version 10, inside the caller's transaction: add each column of `_ADDED_IN_10` that
+    its table lacks (`_add_columns`), then record version 10. A pairing code of version 9 keeps its row, its `name`
+    null, as a code issued without one has it (C6.2)."""
+    _add_columns(db, _ADDED_IN_10)
+    meta_set(db, "schema_version", "10")
 
 
 def _kind_in_version_2(item: dict) -> str | None:
@@ -540,6 +555,13 @@ def put_item(db: sqlite3.Connection, item: dict, now: float, tag_key: bytes) -> 
 def get_item(db: sqlite3.Connection, item_id: str) -> dict | None:
     """The item whole, its context included, or None."""
     row = db.execute("SELECT data FROM items WHERE id = ?", (item_id,)).fetchone()
+    return None if row is None else json.loads(row["data"])
+
+
+def item_by_tag(db: sqlite3.Connection, tag: str) -> dict | None:
+    """The item whole that the store holds under `tag` (C7.1), in any state, or None: a tag is one item's at most,
+    since the column is unique, and the summary's tag is no item's."""
+    row = db.execute("SELECT data FROM items WHERE tag = ?", (tag,)).fetchone()
     return None if row is None else json.loads(row["data"])
 
 

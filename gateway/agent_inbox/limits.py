@@ -1,12 +1,14 @@
 """Rate limits and switches (design §12.7 checks 0 and 3, §13.9, §13.10): the requests per source address, which
-every request passes before authentication; the pace of each device's item, history, pane, on-screen and detail reads,
-and its one capture of a pane in flight; and the switches every write passes: the typed operations per device, the
-global breaker, the kill switch, the write paths paused for router drift (C10.1's `writes.paused`) and the sessions
-whose answers are paused after the router refused them.
+every request passes before authentication; in the web mode the signed requests of each device, which every verified
+request passes whatever address it came by (C3.1, CC-77); the pace of each device's item, history, pane, on-screen and
+detail reads, and its one capture of a pane in flight; and the switches every write passes: the typed operations per
+device, the global breaker, the kill switch, the write paths paused for router drift (C10.1's `writes.paused`) and the
+sessions whose answers are paused after the router refused them.
 
 The breaker and the paused paths are kept in the store's `meta` table, so they hold across a restart, and each trip
-and reset of the breaker is recorded in the audit with the change (§12.9). The kill switch is a file that only the
-terminal sets or clears. The buckets, the captures in flight, the counts that trip the breaker and the sessions' pauses
+and reset of the breaker is recorded in the audit with the change (§12.9); `meta` also counts the breaker's resets, by
+which a gateway follows one made by another process (`Switches`). The kill switch is a file that only the terminal
+sets or clears. The buckets, the captures in flight, the counts that trip the breaker and the sessions' pauses
 are kept in memory, and start again at a restart.
 """
 import json
@@ -24,6 +26,8 @@ from agent_inbox.config import Config
 from agent_inbox.store import meta_get, meta_set, txn
 from agent_inbox.vocab import GatewayError
 
+BUCKETS_MOST = 1024  # the addresses' buckets kept before those that are full again are dropped (`AddressLimiter`)
+DEVICE_PER_MINUTE, DEVICE_BURST = 600, 120  # C3.1: a device's signed requests in `loopback` mode (`DeviceRequests`)
 TYPED_PER_MINUTE, TYPED_BURST = 15, 5  # §13.9: a device's typed operations
 RISKY_PER_MINUTE, RISKY_BURST = 2, 2  # §13.9: a device's risky answers
 # §13.9, C3.2: a device's item reads, its pane reads, its on-screen reads and its detail reads, each (`ReadPacer`)
@@ -40,6 +44,7 @@ TARGET_PAUSE_S = 600  # for this long from the refusal that made them three
 PATHS = ("router", "discussion", "conductor")  # C10.1's write paths, in its order
 PAUSE_CAUSE = "router_drift"  # C10.1's one cause for a paused path
 UNTRIPPED = {"tripped": False, "since": None, "cause": None}
+RESETS_KEY = "breaker_resets"  # in `meta`: how many times the breaker has been reset, a decimal count, absent for 0
 MS_PER_MINUTE = 60_000
 
 
@@ -76,18 +81,48 @@ class TokenBucket:
             return 0.0
         return math.ceil((MS_PER_MINUTE - self._level) / self.per_minute) / 1000
 
+    def full(self, now: float) -> bool:
+        """Whether the bucket holds its whole burst at `now`, spending none."""
+        self.can_take(now)  # earns what is due up to `now`
+        return self._level >= self.burst * MS_PER_MINUTE
+
 
 class AddressLimiter:
     """Requests per source address, counted before authentication (§12.7 check 0, SEC-17): `per_minute` a minute
-    with bursts of `burst`, in a bucket for each address. The listeners are bound to hera's LAN and WireGuard
-    addresses alone (§13.1), so the addresses are the home network's and the peers', and the buckets stay few."""
+    with bursts of `burst`, in a bucket for each address. The address is the peer's in `addresses` mode and the
+    client's, as the proxies forward it, in `loopback` mode (C0.7, CC-77), where it may be any address that reaches
+    the proxies and, from a process on hera, any address at all. So the buckets are kept bounded: when an address
+    that has no bucket arrives while there are BUCKETS_MOST or more, every bucket that is full again is dropped. A
+    full bucket and no bucket limit alike, since a bucket is made full, so no address gains by the drop."""
 
     def __init__(self, per_minute: int = 300, burst: int = 60) -> None:
         self.per_minute, self.burst = per_minute, burst
         self._buckets: dict[str, TokenBucket] = {}
 
     def take(self, address: str, now: float) -> bool:
+        """Spend a request of `address` at `now` if it has one, and say whether it had; before that, the drop of the
+        full buckets where `address` would be one more than BUCKETS_MOST."""
+        if address not in self._buckets and len(self._buckets) >= BUCKETS_MOST:
+            self._buckets = {known: bucket for known, bucket in self._buckets.items() if not bucket.full(now)}
         return _bucket(self._buckets, address, self.per_minute, self.burst).take(now)
+
+
+class DeviceRequests:
+    """The signed requests of each device in `loopback` mode (C3.1, CC-77; the web app's design, 5.6 row 7):
+    DEVICE_PER_MINUTE a minute with bursts of DEVICE_BURST, in a bucket for each device. Behind the proxies an address
+    is what a header says, and a process on hera writes the header as it likes (C0.7); a device's key no header
+    changes, so this is the limit that no header evades. `api.app` counts a request here once it is verified and its
+    nonce taken, so that nothing but the device's own keys spends its requests. The buckets are kept in memory, one
+    for each device that has signed since the start, and start again at a restart; the paced reads stand beside them,
+    each on a budget of its own (`ReadPacer`)."""
+
+    def __init__(self) -> None:
+        self._buckets: dict[str, TokenBucket] = {}
+
+    def take(self, device_id: str, now: float) -> None:
+        """Count one request of the device at `now`, or refuse it as `rate_limited`, its `n` and `retry_after_s` the
+        whole seconds until one would be taken, and spend nothing."""
+        _take_all([_bucket(self._buckets, device_id, DEVICE_PER_MINUTE, DEVICE_BURST)], now)
 
 
 class ReadPacer:
@@ -151,7 +186,16 @@ class ReadPacer:
 
 class Switches:
     """The switches of the write path. `on_trip(cause, now)` is told when the breaker trips, once the trip is
-    written, for the `breaker` notice (C11.8); it may be set after the switches are made."""
+    written, for the `breaker` notice (C11.8); it may be set after the switches are made.
+
+    The counts toward a trip are in memory, each process's own, while a reset may be another process's, the
+    terminal's `agent-inbox breaker reset` (C3.6, CC-83). So every reset bumps the count `meta.breaker_resets`, in
+    the transaction that clears the breaker, and the switches remember the count they last saw: wherever they are
+    about to count toward a trip, and at every read of the breaker, they read it again, and where it has moved they
+    first forget what they hold toward a trip, the typed operations of the minute and the hour and the three kinds
+    of strikes (`_follow_resets`). Nothing of this asks what the breaker was last read as, so a reset is followed
+    whether or not these switches ever read the breaker tripped. The count seen is the store's at the start: a
+    gateway follows no reset made before it started, having counted nothing then."""
 
     def __init__(self, db: sqlite3.Connection, cfg: Config,
                  on_trip: Callable[[str, float], None] | None = None) -> None:
@@ -163,6 +207,7 @@ class Switches:
         self._roster = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._digest = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._ha = _Latest(STRIKES, STRIKES_WITHIN_S)
+        self._resets_seen = _resets(db)  # the count of resets at the latest look (`_follow_resets`)
         # One entry for each session the router has refused an answer to since the gateway started: refusals are
         # rare (a question that changed in the pane), so the tables stay small.
         self._refusals: dict[str, _Latest] = {}
@@ -200,7 +245,9 @@ class Switches:
         its 2 a minute as well; a protected answer counts only in the first limit (§13.9), so it comes with `risky`
         false. Without the tokens it is `device_rate`, and spends neither. A spent operation counts toward the
         breaker, which trips at more than 30 typed operations across devices within 60 s or more than 300 within
-        3,600 s. The operation that trips it is taken all the same: the next write meets the breaker."""
+        3,600 s. The operation that trips it is taken all the same: the next write meets the breaker. A reset
+        made since the switches last looked is followed first (`_follow_resets`)."""
+        self._follow_resets()
         buckets = [_bucket(self._typed, device_id, TYPED_PER_MINUTE, TYPED_BURST)]
         if risky:
             buckets.append(_bucket(self._risky, device_id, RISKY_PER_MINUTE, RISKY_BURST))
@@ -215,25 +262,31 @@ class Switches:
             self._trip("rate-hour", now)
 
     def note_roster_failure(self, now: float) -> None:
-        """Count a request whose `roster` signature failed; the third within 600 s trips the breaker (§13.9)."""
+        """Count a request whose `roster` signature failed; the third within 600 s trips the breaker (§13.9). A
+        reset made since the switches last looked is followed first, as before each count of a strike."""
+        self._follow_resets()
         if self._roster.add(now):
             self._trip("roster", now)
 
     def note_digest_mismatch(self, now: float) -> None:
         """Count an answer refused for its display digest; the third within 600 s trips the breaker (§13.9)."""
+        self._follow_resets()
         if self._digest.add(now):
             self._trip("digest", now)
 
     def note_ha_refusal(self, now: float) -> None:
         """Count a call of `/v1/ha/answer` refused for its secret or its source, `ha_secret` or `ha_source` (C7.7);
         the third within 600 s trips the breaker, with the cause `ha-refused` (§13.9)."""
+        self._follow_resets()
         if self._ha.add(now):
             self._trip("ha-refused", now)
 
     def breaker(self) -> dict:
         """C10.1's `writes.breaker`, as `meta.breaker` keeps it: `tripped`, `since`, the C0.3 time of the trip, and
         `cause`, `rate-minute`, `rate-hour`, `roster`, `digest` or `ha-refused`, the two null while it is not
-        tripped."""
+        tripped. A reset made since the switches last looked is followed first (`_follow_resets`), here as before
+        each count toward a trip."""
+        self._follow_resets()
         value = meta_get(self.db, "breaker")
         return dict(UNTRIPPED) if value is None else json.loads(value)
 
@@ -241,19 +294,21 @@ class Switches:
         """Clear the tripped breaker, as an enrolled device does with its `roster` key (C3.6), and return it as it
         then is. `by` is who cleared it, which its record names: the device's id, or `terminal`; any other is a
         ValueError (the coordinator's ruling on Task 11). The record names its verdict, `accepted`, and keeps
-        `request_sig`, the signature of a device's request (`audit_body`). The counts behind it start again, so the
-        operations that tripped it do not trip it at once again. A breaker that is not tripped is
-        `breaker_not_tripped`. The kill switch is never touched here: no device clears it (§13.10)."""
+        `request_sig`, the signature of a device's request (`audit_body`). The count of resets,
+        `meta.breaker_resets`, goes up by one in the same transaction, so that the reset, its record and its count
+        are committed together or not at all; by that count the counts behind the trip start again, here and in
+        every other process that holds switches on this store (`_follow_resets`), so the operations that tripped it
+        do not trip it at once again. A breaker that is not tripped is `breaker_not_tripped`, and nothing is
+        written, the count included. The kill switch is never touched here: no device clears it (§13.10)."""
         if by != "terminal" and not ids.DEVICE_ID.fullmatch(by):
             raise ValueError(f"a breaker is reset by the terminal or by a device's id, not {by!r}")
         with txn(self.db):
             if not self.breaker()["tripped"]:
                 raise GatewayError("breaker_not_tripped")
             meta_set(self.db, "breaker", _json(UNTRIPPED))
+            meta_set(self.db, RESETS_KEY, str(_resets(self.db) + 1))
             append_audit(self.db, audit_body("breaker", now, request_sig=request_sig, tripped=False, by=by,
                                              verdict="accepted"), now)
-        for latest in (self._minute, self._hour, self._roster, self._digest, self._ha):
-            latest.clear()
         return self.breaker()
 
     def pause_path(self, path: str, cause: str, now: float) -> None:
@@ -309,6 +364,26 @@ class Switches:
         if self.on_trip is not None:
             self.on_trip(cause, now)
 
+    def _follow_resets(self) -> None:
+        """Follow the resets of the breaker made since these switches last looked, by this process or another: where
+        `meta.breaker_resets` is not the count last seen, forget the counts toward a trip, the typed operations of
+        the minute and the hour and the three kinds of strikes, so that what tripped the breaker does not trip it at
+        once again after its reset; and take the count read as the one seen. The count moves only with a reset, in
+        the reset's own transaction, so nothing is forgotten without one. It is compared for inequality: where a
+        reset made inside a caller's transaction was read here and then rolled back with it, the count read next is
+        the older one, and is followed likewise.
+
+        The residue (C3.6): the look and the count that follows it are two steps, so a reset that another process, the
+        terminal's, commits between a strike's look here and that strike's own count is not followed in time. The
+        strike is counted with the strikes held from before the reset, and where it is then the third within 600 s
+        it trips the breaker again, that one strike after the reset. It fails closed: the trip's own read of the
+        breaker follows the reset and forgets the counts, and a second reset clears it."""
+        resets = _resets(self.db)
+        if resets != self._resets_seen:
+            self._resets_seen = resets
+            for latest in (self._minute, self._hour, self._roster, self._digest, self._ha):
+                latest.clear()
+
     def _paused_paths(self) -> dict[str, dict]:
         value = meta_get(self.db, "paused_paths")
         return {} if value is None else json.loads(value)
@@ -363,6 +438,13 @@ def _take_all(buckets: list[TokenBucket], now: float) -> None:
         raise GatewayError("rate_limited", retry_after_s=seconds, n=seconds)
     for bucket in buckets:
         bucket.take(now)
+
+
+def _resets(db: sqlite3.Connection) -> int:
+    """How many times the breaker has been reset, as `meta.breaker_resets` counts it: 0 where the store has no such
+    key, as before its first reset and in a store that an earlier build kept."""
+    value = meta_get(db, RESETS_KEY)
+    return 0 if value is None else int(value)
 
 
 def _check_path(path: str) -> None:

@@ -37,6 +37,7 @@ import asyncio
 import functools
 import json
 import math
+import os
 import sqlite3
 from collections import Counter
 from datetime import date, datetime, time, timedelta
@@ -50,7 +51,7 @@ from agent_inbox.builds import last_refreshes
 from agent_inbox.clock import parse_ts, ts
 from agent_inbox.gitrepo import GitFailed, resolve_commit
 from agent_inbox.holds import restate_held
-from agent_inbox.ids import ITEM_ID
+from agent_inbox.ids import COMMIT, ITEM_ID
 from agent_inbox.lifecycle import close, stream_of
 from agent_inbox.limits import PAUSE_CAUSE
 from agent_inbox.logrule import log_event
@@ -94,12 +95,23 @@ _APPLIED_OPS = ("hold-apply", "router-call")
 _SIGNED_BY = {"screen": "answer", "swipe": "answer", "keyboard": "answer", "text": "reply", "chat": "chat"}
 _NOT_READ = "unreadable"  # C10.1's state of a source that no snapshot has read yet
 _GATEWAY_DIR = Path(__file__).resolve().parents[1]  # the gateway's code, whose commit the snapshot names
+# The environment variable by which an install that is no git checkout, a packaged gateway's, names the commit it was
+# built from (C10.1's `gateway.commit`, CC-81): its unit sets it.
+COMMIT_ENV = "AGENT_INBOX_COMMIT"
 
 
 @functools.cache
 def gateway_commit() -> str | None:
-    """The commit that the gateway's code is checked out at, read once a process (C10.1's `gateway.commit`); None when
-    git cannot tell."""
+    """The gateway's commit, read once a process (C10.1's `gateway.commit`, CC-81), in both modes and both
+    environments: COMMIT_ENV's value where the variable is set and is exactly 40 lowercase hex characters
+    (`ids.COMMIT`, whole), and git is then not asked at all; otherwise the commit that the gateway's code is checked
+    out at, None when git cannot tell. A value that is set and is anything else, the empty text included, is ignored
+    and logged once, as `health.commit_ignored` with no field: the value is never logged."""
+    named = os.environ.get(COMMIT_ENV)
+    if named is not None:
+        if COMMIT.fullmatch(named):
+            return named
+        log_event("health.commit_ignored")
     try:
         return resolve_commit(_GATEWAY_DIR, "HEAD")
     except GitFailed:
@@ -475,12 +487,14 @@ def _builds(db: sqlite3.Connection, env: str) -> list[dict]:
     """C10.1's `builds`: each active device's build as it last reported it (C6.5), and whether its commit is one that a
     `build-approve` record approved, however long ago, since the prune keeps the newest approval of each build an
     active device runs (`store.KEPT_AUDIT_OPS`), or, on the development gateway, a development build (`dev`); and its
-    last refresh as the refresh script's results told it (`builds.last_refreshes`), null before any."""
+    last refresh as the refresh script's results told it (`builds.last_refreshes`), null before any. A device of
+    platform `web` is passed over: its build is its bundle's id, which no approval judges and no refresh installs
+    (C9.4, CC-80), and the roster shows it (C6.5)."""
     approved = {body.get("commit") for body in approvals(db, "build-approve")}
     refreshed = last_refreshes(db)
     builds = []
     for device in roster(db):
-        if device["state"] != "active":
+        if device["state"] != "active" or device["platform"] == "web":
             continue
         build = device["build"] or {}
         commit = build.get("commit")
@@ -489,6 +503,26 @@ def _builds(db: sqlite3.Connection, env: str) -> list[dict]:
                        "approved": commit is not None and (commit in approved or (env == "dev" and commit == "dev")),
                        "last_refresh": refreshed.get(device["device_id"])})
     return builds
+
+
+def _web(ctx: Context) -> dict | None:
+    """C10.1's `web`: None in `addresses` mode, which serves no page; in `loopback` mode (C0.7) the id of the bundle
+    that the gateway serves, as its `build.json` names it (`Bundle.bundle_id`), None where the context has no bundle
+    yet or the bundle no id, and `origin`, gateway.toml's, where the page is reached. A page learns of an update from
+    a `bundle` that is not its own. Production's id is the one read at the start; development's costs one `stat` of
+    `build.json` at each read."""
+    if ctx.cfg.listen != "loopback":
+        return None
+    return {"bundle": None if ctx.bundle is None else ctx.bundle.bundle_id(), "origin": ctx.cfg.origin}
+
+
+def _proxy(ctx: Context) -> str | None:
+    """C10.1's `proxy`: None in `addresses` mode, which reads no forwarded header; in `loopback` mode
+    `no_forwarded_address` once a production request has come without the header that the proxies always send (C0.7,
+    CC-77; `Context.unforwarded`), until the next start, and `ok` otherwise."""
+    if ctx.cfg.listen != "loopback":
+        return None
+    return "no_forwarded_address" if ctx.unforwarded else "ok"
 
 
 # The checks (§8.1).
@@ -555,8 +589,9 @@ class Health:
         `unreadable` before any, the fleet's three as its collector's readers stand (`_fleet_sources`); each host's
         state, the catalog's as it stands, and its rows of the stream; the write switches; the router copy as its
         guard reports it (`CopyGuard.status`); the notifier as it reports itself (`Notifier.health`), off where the
-        context has none; the executors' writes in hand; each active device's build; and the latest reconciliation,
-        null before the first.
+        context has none; the executors' writes in hand; each active device's build; the latest reconciliation,
+        null before the first; and, last, the web mode's two, `web`, the bundle served and its origin (`_web`), and
+        `proxy`, whether every request came with its forwarded address (`_proxy`), both null in `addresses` mode.
         It is read for every sync and every round of each stream, so what it reads of the store is index-backed, the
         builds' approvals by the audit's index on its op, or served from the engine's last tick: the hosts' rows and
         the executors' writes, the messages' scan among them, as the last check read them (`_read_for_snapshot`), and
@@ -584,6 +619,8 @@ class Health:
             "executors": _executors(db) if self._executors is None else dict(self._executors),
             "builds": _builds(db, self.ctx.cfg.env),
             "reconciliation": self._reconciliation,
+            "web": _web(self.ctx),
+            "proxy": _proxy(self.ctx),
         }
 
     def _read_for_snapshot(self, snap: Snapshot, now: float) -> None:

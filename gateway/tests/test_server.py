@@ -753,6 +753,98 @@ def test_the_development_gateway_serves_from_its_own_state_until_sigterm(tmp_pat
     assert not conductor.exists()  # nothing of the gateway's own reached a conductor directory
     assert bound and all(address[1] == 0 for address in bound), bound
 
+
+def test_serve_in_the_loopback_mode_makes_no_tls_directory_and_binds_127_0_0_1_alone(tmp_path, monkeypatch):   # Focus 5
+    # `serve` whole in the web mode (C0.1, CC-76), as the development gateway's test above has it in the addresses
+    # mode: one plain HTTP listener on 127.0.0.1, whatever gateway.toml holds for `lan`, and no TLS identity.
+    conductor = tmp_path / "conductor"
+    (tmp_path / "gateway.toml").write_text(
+        f'listen = "loopback"\nlan = "192.168.1.20"\nconductor_dir = "{conductor}"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    bound, bind = [], socket.socket.bind
+    def tracing(sock, address):
+        bound.append(address)
+        return bind(sock, address)
+    monkeypatch.setattr(socket.socket, "bind", tracing)
+    runners, sites = [], []
+    listen = server.start_listeners
+    async def listening(app, cfg, ssl_ctx):
+        assert ssl_ctx is None
+        runners.append(await listen(app, dataclasses.replace(cfg, port=0), ssl_ctx))
+        return runners[-1]
+    monkeypatch.setattr(server, "start_listeners", listening)
+    async def probe():
+        try:
+            await until(lambda: runners, timeout=10.0)
+            sites.extend(runners[0].addresses)  # read while it serves: a stop closes every site
+            async with aiohttp.ClientSession() as session:
+                for _, port in runners[0].addresses:
+                    async with session.get(f"http://127.0.0.1:{port}/v1/sync") as r:
+                        assert (r.status, (await r.json())["error"]["code"]) == (401, "signature_missing")
+        finally:
+            if signal.getsignal(signal.SIGTERM) not in (signal.SIG_DFL, None):  # still serving: stop it
+                os.kill(os.getpid(), signal.SIGTERM)
+    async def main():
+        probing = asyncio.create_task(probe())
+        # the main task, as under the command: what it leaves at work it cancels; on a free port, its precheck too
+        await server.serve(dataclasses.replace(cfg, port=0))
+        probing.result()
+    run(main())
+    served = [(line["event"], line.get("listener")) for line in logged(tmp_path) if line["event"].startswith("server.")]
+    assert served == [("server.recovered", None), ("server.listening", "loopback"), ("server.started", None),
+                      ("server.stopped", None)]
+    assert sorted(path.name for path in tmp_path.iterdir() if path.name in ("tls", "tag.key", "inbox.sqlite3")) == [
+        "inbox.sqlite3", "tag.key"]
+    assert not conductor.exists()  # nothing of the gateway's own reached a conductor directory
+    assert bound and all(address == ("127.0.0.1", 0) for address in bound), bound
+    assert len(sites) == 1 and sites[0][0] == "127.0.0.1", sites
+
+
+from agent_inbox.api import static
+from tests.helpers import as_loopback, web_bundle
+
+def test_a_production_start_without_a_whole_bundle_fails_before_anything_is_recovered(tmp_path, monkeypatch):
+    # C0.7, CC-78: production's bundle is read when the app is built, the first thing a start does
+    ctx = as_loopback(serving_ctx(tmp_path, monkeypatch), port=0)
+    (ctx.cfg.web_root / "index.html").unlink()
+    with pytest.raises(static.BundleError):
+        run(server.serve_context(ctx, None))
+    assert logged(tmp_path, "server.recovered") == []
+    assert ctx.runners == [] and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL     # nothing bound, nothing left
+    # Beyond the brief, the positive beside that negative: with the bundle whole again the same start recovers, in
+    # the same log, and serves the page.
+    web_bundle(ctx.cfg.web_root)
+    async def go():
+        serving = asyncio.create_task(server.serve_context(ctx, None))
+        try:
+            await until(lambda: ctx.runners, timeout=20.0)
+            (_, port), = ctx.runners[0].addresses
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"http://127.0.0.1:{port}/pair") as r:
+                    assert (r.status, r.headers["Content-Type"]) == (200, "text/html; charset=utf-8")
+        finally:
+            if signal.getsignal(signal.SIGTERM) not in (signal.SIG_DFL, None):  # still serving: stop it
+                os.kill(os.getpid(), signal.SIGTERM)
+            await serving
+    run(go())
+    assert len(logged(tmp_path, "server.recovered")) == 1
+
+
+def test_build_context_in_the_loopback_mode_has_no_pin_and_makes_no_tls_identity(tmp_path):
+    (tmp_path / "gateway.toml").write_text(f'listen = "loopback"\nconductor_dir = "{tmp_path / "conductor"}"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    ctx = server.build_context(cfg)
+    try:
+        assert ctx.pin is None and server.pin_of(cfg, T0) is None and not (tmp_path / "tls").exists()
+    finally:
+        ctx.db.close()
+
+
+def test_the_addresses_modes_pin_is_its_leafs(tmp_path):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    cfg = load_config("dev", state_dir=tmp_path)
+    assert server.pin_of(cfg, T0) == leaf_pin(ensure_tls(cfg.tls_dir, (cfg.lan, cfg.wg), T0))
+
 def test_a_loop_that_fails_ends_the_serving_so_that_launchd_starts_it_again(tmp_path, monkeypatch):
     ctx = serving_ctx(tmp_path, monkeypatch)
     class Broken:

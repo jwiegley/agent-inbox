@@ -80,15 +80,16 @@ from urllib.parse import quote
 import pytest
 from agent_inbox.clock import parse_ts
 from agent_inbox.limits import TokenBucket
-from agent_inbox.model import blank_message, option, snapshot
+from agent_inbox.model import blank_message, option, snapshot, summary_tag
 from agent_inbox.readers.catalog import Catalog
 from agent_inbox.readers.run import run_json
 from agent_inbox.readers.stewards import StewardReader
 from agent_inbox.store import events_after, get_item, head_seq, history_page, put_message
 from tests.fakes import FIXTURES
-from tests.helpers import CTX_NOW, fixture_catalog, fixture_sources, session_item
+from tests.helpers import CTX_NOW, as_loopback, enrol_web, fixture_catalog, fixture_sources, session_item
 
 MALFORMED = {"code": "malformed", "reason": "Malformed request.", "args": {}, "retry_after_s": None}
+UNKNOWN_TAG = {"code": "unknown_tag", "reason": "No item for that notification.", "args": {}, "retry_after_s": None}
 AT = "2026-11-07T22:19:00.000Z"  # when the closed items below left the stream, unless they say otherwise
 PANE = "/v1/sessions/0a1b2c3d-1794000000/pane"  # the fixture fleet's ares-pipeline, on hera
 ANDORIA, CLIO = "1a2b3c4d-1794000001", "2b3c4d5e-1794000002"  # sessions of two remotes, the second unreachable
@@ -204,6 +205,60 @@ def test_item_reads_are_paced_for_each_device_at_30_a_minute_and_a_malformed_one
             ctx.clock.advance(0.001)  # one read more every 2 s
             assert (await get(c, d, "/v1/items/qna:000000000001")).status == 200
             assert (await get(c, d, "/v1/items/qna:000000000001")).status == 429
+    run(go())
+
+
+# The read by tag (C3.2, CC-84; the design of 2026-11-16, 5.6 row 17).
+
+def test_a_tag_finds_its_item_in_any_state_as_a_snapshot_and_never_a_positron_items_words(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    stored = keep(ctx, item(1), closed(2), item(3, positron=True, options=[option("1", "Ship it")]))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for made in stored:
+                body = await (await get(c, d, "/v1/items", "tag=" + made["tag"])).json()
+                assert body == {"item": snapshot(get_item(ctx.db, made["id"]))}, made["id"]
+            assert body["item"]["withheld"] is True and body["item"]["options"] is None      # E27: the snapshot form
+            assert body["item"]["context"] is None and "Ship build 3?" not in json.dumps(body)
+            for tag in ("0" * 16, summary_tag(ctx.tag_key)):                                 # no item's; the summary's
+                assert await refusal(await get(c, d, "/v1/items", "tag=" + tag)) == (404, UNKNOWN_TAG)
+    run(go())
+
+
+@pytest.mark.parametrize("query", [
+    "tag=", "tag=0123456789abcde", "tag=0123456789abcdef0", "tag=0123456789ABCDEF", "tag=qna:000000000001",
+    "tag=0123456789abcdef&tag=0123456789abcdef", "tag=0123456789abcdef&state=open",
+    "tag=0123456789abcdef&ids=qna:000000000001"])
+def test_a_tag_out_of_form_or_beside_state_or_ids_is_malformed(tmp_path, query):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refusal(await get(c, d, "/v1/items", query)) == (400, MALFORMED)
+    run(go())
+
+
+def test_a_read_by_tag_spends_an_item_read_and_a_malformed_one_none(tmp_path):
+    ctx = make_ctx(tmp_path); d = enrol(ctx)
+    (made,) = keep(ctx, item(1))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await refusal(await get(c, d, "/v1/items", "tag=x")))[0] == 400
+            for _ in range(29):
+                assert (await get(c, d, "/v1/items", "tag=" + made["tag"])).status == 200
+            assert (await get(c, d, "/v1/items", "tag=" + "0" * 16)).status == 404           # the 30th: it spent one
+            r = await get(c, d, "/v1/items", "state=open")
+            assert (r.status, (await r.json())["error"]["code"]) == (429, "rate_limited")    # the item reads' budget
+    run(go())
+
+
+def test_the_web_mode_serves_the_read_by_tag_to_a_browser_as_the_addresses_mode_does(tmp_path):
+    ctx = as_loopback(make_ctx(tmp_path)); d = enrol_web(ctx)                                # its one key signs it
+    (made,) = keep(ctx, item(1, positron=True))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await get(c, d, "/v1/items", "tag=" + made["tag"])
+            assert (r.status, await r.json()) == (200, {"item": snapshot(get_item(ctx.db, made["id"]))})
+            assert await refusal(await get(c, d, "/v1/items", "tag=" + "0" * 16)) == (404, UNKNOWN_TAG)
     run(go())
 
 
@@ -867,7 +922,8 @@ def test_the_stores_read_only_opener_makes_no_store_and_writes_nothing(tmp_path)
         # amended for work/mac: version 6 adds roster_guard
         # amended for phase 2C: version 7 adds the notifier's tables
         # amended for phase 2D: version 8 adds steward_lines, and version 9 declarations
-        assert db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()["value"] == "9"
+        # amended for the web plan: version 10 adds pair_codes.name
+        assert db.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()["value"] == "10"
         with pytest.raises(sqlite3.OperationalError, match="readonly"):
             db.execute("DELETE FROM items")
     with pytest.raises(sqlite3.OperationalError):

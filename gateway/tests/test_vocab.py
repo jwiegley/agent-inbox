@@ -8,7 +8,7 @@ import pytest
 from agent_inbox import health
 from agent_inbox.ids import PIPE_CHECKS
 from agent_inbox.vocab import (REFUSALS, RECEIPTS, GatewayError, error_body, line,
-                               already_answered_line, CONTROL_EFFECTS, DEVICE_PENDING_APPROVE,
+                               already_answered_line, BREAKER_TRIPPED_WEB, CONTROL_EFFECTS, DEVICE_PENDING_APPROVE,
                                DELIVERY, NOTICE_ASKS, NOTICE_ASKS_ONE, REASONS, REPLY_MOST, SENDING_LINE,
                                AUTOMATION_LINES, BREAKER_CAUSES, HA_REFUSED_WORDS, KIND_LABELS, NOTIFICATION,
                                REPLACEMENTS)
@@ -110,6 +110,31 @@ def test_device_pending_has_the_two_lines_of_c11_1():
     row = contract_row("11.1", "`device_pending`")
     assert quoted(row[2]) == [REFUSALS["device_pending"][1], DEVICE_PENDING_APPROVE]
 
+def test_breaker_tripped_has_the_two_lines_of_c11_1_and_the_second_is_the_web_modes():
+    # The whole-branch review of the web gateway (the coordinator's ruling): a web device has no roster key, so in
+    # the web mode the line names the reset there is, the terminal's (C3.6, CC-83). The first line is the native
+    # one, kept byte for byte.
+    row = contract_row("11.1", "`breaker_tripped`")
+    assert quoted(row[2]) == [REFUSALS["breaker_tripped"][1], BREAKER_TRIPPED_WEB]
+    assert REFUSALS["breaker_tripped"][1] == (
+        "Answers paused: too many in a short time. Clear it from a paired device's roster.")
+    assert BREAKER_TRIPPED_WEB == (
+        "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset.")
+    native = error_body(GatewayError("breaker_tripped"), TZ)
+    assert native == (503, {"error": {"code": "breaker_tripped", "reason": REFUSALS["breaker_tripped"][1], "args": {},
+                                      "retry_after_s": None}})
+    assert error_body(GatewayError("breaker_tripped"), TZ, web=False) == native
+    web = error_body(GatewayError("breaker_tripped"), TZ, web=True)
+    assert web == (503, {"error": {**native[1]["error"], "reason": BREAKER_TRIPPED_WEB}})
+
+
+@pytest.mark.parametrize("code", [code for code in REFUSALS if code != "breaker_tripped"])
+def test_no_other_refusals_line_is_another_in_the_web_mode(code):
+    status, template = REFUSALS[code]
+    args = {name: SAMPLE[name] for name in placeholders(template)}
+    assert error_body(GatewayError(code, **args), TZ, web=True) == error_body(GatewayError(code, **args), TZ)
+
+
 @pytest.mark.parametrize("by,n", [("pane", 0), ("discord", 1), ("app", 2), ("ha", 3), ("policy", 4),
                                   ("steward-default", 5)])
 def test_already_answered_lines_are_the_six_of_c11_1(by, n):
@@ -198,7 +223,8 @@ def test_notice_asks_are_c11_8_for_every_check():
 
 def test_placeholders_are_the_python_names_the_callers_pass():
     # the tables' own; `already_answered_line` fills the `{device}` of C11.1's winner lines
-    templates = ([text for _, text in REFUSALS.values()] + [DEVICE_PENDING_APPROVE] + list(RECEIPTS.values())
+    templates = ([text for _, text in REFUSALS.values()] + [DEVICE_PENDING_APPROVE, BREAKER_TRIPPED_WEB]
+                 + list(RECEIPTS.values())
                  + [text for texts in REASONS.values() for text in texts] + list(DELIVERY.values())
                  + list(NOTICE_ASKS.values()) + list(CONTROL_EFFECTS.values())
                  + list(REPLACEMENTS.values()) + [text for texts in NOTIFICATION.values() for text in texts])

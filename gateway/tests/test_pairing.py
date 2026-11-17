@@ -737,11 +737,13 @@ def scanning_device(db, cfg, keys=(1, 2), rekey=None, keyid=None, **kw):
     return post
 
 
-def at_hera(tmp_path, monkeypatch, capsys, argv, factor, typed="", device=None, device_at=0, slept=None):
+def at_hera(tmp_path, monkeypatch, capsys, argv, factor, typed="", device=None, device_at=0, slept=None,
+            link="agentinbox://"):
     """Run `agent-inbox ARGV` on the state in `tmp_path`, with `factor` for hera's factor, `typed` (text, or a file to
     read it from) on stdin and a clock that stands at T0 and moves only while the command sleeps, each sleep noted in
-    `slept`. At its first sleep from `T0 + device_at` on, `device(url, now)` scans the link printed so far. Returns
-    the exit status, stdout and stderr."""
+    `slept`. At its first sleep from `T0 + device_at` on, `device(url, now)` scans the link printed so far: the first
+    printed line that begins with `link`, the native link's scheme unless a test of the web mode gives its own.
+    Returns the exit status, stdout and stderr."""
     clock, seen = FakeClock(T0), []
 
     def sleep(seconds):
@@ -749,7 +751,7 @@ def at_hera(tmp_path, monkeypatch, capsys, argv, factor, typed="", device=None, 
             slept.append(seconds)
         if device is not None and not seen and clock.now() >= T0 + device_at:
             seen.append(capsys.readouterr())
-            device(next(line for line in seen[0].out.splitlines() if line.startswith("agentinbox://")), clock.now())
+            device(next(line for line in seen[0].out.splitlines() if line.startswith(link)), clock.now())
         clock.advance(seconds)
 
     # Amended for the coordinator's ruling on Task 10d: `pair` hands factor_for the recorder of a refused helper.

@@ -45,7 +45,7 @@ def test_snapshot_shape(tmp_path):
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
     assert set(snap) == {"at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier", "executors",
-                         "builds", "reconciliation"}
+                         "builds", "reconciliation", "web", "proxy"}
     assert snap["notifier"]["state"] == "off" and snap["writes"]["kill_switch"] is False
 
 def test_report_command(tmp_path, capsys):
@@ -61,6 +61,7 @@ def test_report_command(tmp_path, capsys):
 import dataclasses
 import hashlib
 import logging
+import re
 import sqlite3
 from datetime import datetime
 from types import SimpleNamespace
@@ -68,6 +69,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from agent_inbox.api.app import build_app
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.bus import Bus
 from agent_inbox.clock import ts
@@ -81,7 +83,7 @@ from agent_inbox.readers.scanstate import StateView, parse_pass
 from agent_inbox.routercopy import COPY_KEY, NO_COPY, CopyGuard
 from agent_inbox.store import meta_get, meta_set, prune, put_item, put_message, txn
 from tests.fakes import FIXTURES
-from tests.helpers import ApprovedCopy, enrol, fake_runner
+from tests.helpers import BUNDLE_ID, WEB_ORIGIN, ApprovedCopy, as_loopback, enrol, fake_runner
 
 TZ = "America/Los_Angeles"
 DAY = 86400.0
@@ -479,7 +481,7 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
     ctx = make_ctx(tmp_path)
     snap = Health(ctx).snapshot(T0)
     assert list(snap) == ["at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier",
-                          "executors", "builds", "reconciliation"]
+                          "executors", "builds", "reconciliation", "web", "proxy"]
     assert (snap["at"], snap["gateway"]) == (ts(T0), {"env": "prod", "commit": None, "started_at": ts(T0)})
     assert snap["scanner"] == {"last_pass_at": None, "last_pass_ok": None, "silent_s": None, "hosts_ok": [],
                                "hosts_failed": []}
@@ -498,6 +500,73 @@ def test_the_snapshot_emits_every_key_of_c10_1_with_null_where_nothing_is_known_
                                                                         "handover": False}
     assert snap["executors"] == {"router": 0, "discussion": 0, "conductor": 0}
     assert (snap["builds"], snap["reconciliation"]) == ([], None) and floats(snap) == []
+    assert (snap["web"], snap["proxy"]) == (None, None)                 # the web mode's two keys, in `addresses` mode
+
+
+# The web mode's two keys (C10.1, C0.7), and the gateway's commit from its environment.
+
+def test_the_snapshot_names_the_web_bundle_its_origin_and_the_proxys_state(tmp_path):
+    ctx = as_loopback(make_ctx(tmp_path / "web"))
+    assert Health(ctx).snapshot(T0)["web"] == {"bundle": None, "origin": WEB_ORIGIN}     # before the app is built
+    build_app(ctx)
+    snap = Health(ctx).snapshot(T0)
+    assert list(snap)[-2:] == ["web", "proxy"]
+    assert (snap["web"], snap["proxy"]) == ({"bundle": BUNDLE_ID, "origin": WEB_ORIGIN}, "ok")
+    ctx.unforwarded = True
+    assert Health(ctx).snapshot(T0)["proxy"] == "no_forwarded_address"
+    dev = as_loopback(make_ctx(tmp_path / "dev", "dev"))
+    (dev.cfg.web_root / "build.json").unlink()
+    build_app(dev)
+    assert Health(dev).snapshot(T0)["web"] == {"bundle": None, "origin": "http://127.0.0.1:7444"}
+    native = Health(make_ctx(tmp_path / "native")).snapshot(T0)
+    assert (native["web"], native["proxy"]) == (None, None)
+
+
+def test_the_gateways_commit_is_its_environments_when_that_is_40_hex_and_gits_otherwise(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    def read(value):
+        if value is None:
+            monkeypatch.delenv("AGENT_INBOX_COMMIT", raising=False)
+        else:
+            monkeypatch.setenv("AGENT_INBOX_COMMIT", value)
+        gateway_commit.cache_clear()
+        return gateway_commit()
+    def ignored():
+        events = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+        return [e for e in events if e["event"] == "health.commit_ignored"]
+    try:
+        from_git = read(None)                                     # unset: git's answer, as today (None off a checkout)
+        assert from_git is None or re.fullmatch("[0-9a-f]{40}", from_git)
+        assert read("0123456789abcdef0123456789abcdef01234567") == "0123456789abcdef0123456789abcdef01234567"
+        assert ignored() == []
+        for n, bad in enumerate(("", "dev", "0123456789ABCDEF0123456789ABCDEF01234567", "a" * 39, "a" * 41,
+                                 "a" * 40 + "\n", " " + "a" * 40), 1):
+            assert read(bad) == from_git, repr(bad)               # malformed: ignored, and git's answer stands
+            assert len(ignored()) == n and set(ignored()[-1]) == {"at", "event"}     # once a read, the value never
+        assert gateway_commit() == from_git and len(ignored()) == 7                  # cached: no second line
+    finally:
+        monkeypatch.delenv("AGENT_INBOX_COMMIT", raising=False)
+        gateway_commit.cache_clear()
+
+
+def test_a_commit_set_in_the_environment_asks_git_nothing(monkeypatch):
+    # The whole-branch review's pin: a packaged gateway is no checkout, and a read that asked git first and then
+    # preferred the variable would give every answer of the test above.
+    asked = []
+    def git(repo, rev):
+        asked.append(rev)
+        return "f" * 40
+    monkeypatch.setattr(health_module, "resolve_commit", git)
+    try:
+        monkeypatch.setenv("AGENT_INBOX_COMMIT", "0123456789abcdef0123456789abcdef01234567")
+        gateway_commit.cache_clear()
+        assert (gateway_commit(), asked) == ("0123456789abcdef0123456789abcdef01234567", [])
+        monkeypatch.setenv("AGENT_INBOX_COMMIT", "dev")            # the control: one that is ignored does ask git
+        gateway_commit.cache_clear()
+        assert (gateway_commit(), asked) == ("f" * 40, ["HEAD"])
+    finally:
+        monkeypatch.delenv("AGENT_INBOX_COMMIT", raising=False)
+        gateway_commit.cache_clear()
 
 
 def test_the_snapshot_reads_the_scanner_the_sources_and_the_hosts(tmp_path):
