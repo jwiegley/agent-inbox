@@ -195,10 +195,29 @@ which git ignores and the next run clears.
 | Spike | Must show | Result | Date |
 |---|---|---|---|
 | S1 | In Playwright's WebKit and Chromium on `http://127.0.0.1:<port>`: a non-extractable P-256 key is made, stored in IndexedDB, survives a reload and a relaunch of a persistent context, and signs vector S1's base so that `verify_raw` accepts it; Web Locks and `BroadcastChannel` work between two pages. Also: nixpkgs' browsers run on hera | All of it held, in WebKit 27.2 and in Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine: loopback is a secure context; a P-256 key made with `extractable` false is stored in IndexedDB and read back, still not extractable, after a reload and after a relaunch of the persistent context; hera's `verify_raw` accepts its signature over S1's base after the reload and after the relaunch, and refuses that signature over the base with `PUT` for `POST`; a Web Lock that one page holds is refused to a second page that asks with `ifAvailable`, and given to it once the first lets go; a `BroadcastChannel` message posted in the second page reaches the first within 1 s. The browsers were nixpkgs' (`playwright-driver.browsers` 1.64.1), and they ran on hera. The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s1-key.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and its version | 2026-11-17 |
-| S2 | The stream read by a signed `fetch`: frames arrive one by one within a second; an abort ends it; a body idle for 45 s is seen. Then the same through the staging name | | |
+| S2 | The stream read by a signed `fetch`: frames arrive one by one within a second; an abort ends it; a body idle for 45 s is seen. Then the same through the staging name | On loopback all of it held in both engines, but for one delay, which is hera's and no engine's (below). WebKit 27.2 and Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine a script of the page's own signed `GET /v1/stream?after=<cursor>` with the key of the database `inbox`, and read the body chunk by chunk. **A frame of the serving gateway's own event**: the `roster` frame of a second browser's `POST /v1/pair` was a chunk of its own, read in the millisecond in which the test saw the response to the POST, in each engine, so within the second. **A frame of the terminal's event**: the `roster` frame of the terminal's confirmation was a separate chunk, 14,310 ms after the terminal printed `paired` in WebKit and 14,306 ms in Chromium, so not within the second. `agent-inbox pair` confirms in a process of its own, whose write wakes no stream, and a stream sends such an event at its next wake, the keepalive's 15 s after its last round at most (`gateway/agent_inbox/api/reads.py`); the test gives that frame 16 s, and the 1 s stands for the POST's. Whether an event written at the terminal should reach the streams sooner is the coordinator's and John's to decide. **The keepalive**: two comments in a row, each a chunk of its own, 15,003 ms apart in each engine. **An abort**: the read in hand rejected with `AbortError` 2 ms after the abort in WebKit and in the abort's own millisecond in Chromium, one more read rejected in the same way, and no chunk followed. **The client's 45 s**, against a gateway stopped where it stood (`SIGSTOP`): the freshness line still read Live 25 s after the stop, left Live 45.4 s after the stop in each engine and read Offline, and read Live again within 45 s of the gateway going on (`SIGCONT`). The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s2-stream.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and each measurement. Through the staging name: the rows of "S2 on staging", not yet run | 2026-11-17 |
 | S4 | The policy of 6.1 with the pinned Preact's production bundle: the page mounts in both engines with no violation; an `innerHTML` assignment throws in Chromium; the worker registers through the `inbox` policy | | |
 
 ### S2 on staging
+
+The two nginx hops between a browser and hera are no test's target, so these
+rows are John's, run once `inbox-dev.vulcan.lan` is up (D12): in a browser
+paired with staging, the page open and in front. "The line" is the freshness
+line, named here by its words: Live with its count of seconds, or Offline.
+
+| Row | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| 1 | Watch the line for two minutes | It reads Live with its count of seconds, and the count never passes 16: a keepalive every 15 s arrives unbuffered | | |
+| 2 | The same two minutes | It never reads Offline: no hop cuts the stream | | |
+| 3 | Pair a second browser at the terminal (`agent-inbox pair`), and watch the first's line as the second's `Pair this browser` is pressed | No difference of a second between the two: the first's count goes back to 0 in the second of the press, since a frame is not held back | | |
+| 4 | Run `nginx -s reload` on Vulcan | The line reads Offline, and then Live again, within a minute | | |
+
+Row 3 is timed by the press in the second browser and not by the `y` at the
+terminal. The press is the second browser's `POST /v1/pair`, whose frame the
+gateway sends at once. The frame of the terminal's `y` comes at the stream's
+next wake, 15 s later at most, on loopback as through the hops (S2's row
+above), so a count that does not go back to 0 at the `y` shows nothing about a
+hop.
 
 ## Rules
 
