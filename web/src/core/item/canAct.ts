@@ -27,6 +27,30 @@ export function paneSession(item: Item): string | null {
   return item.asker.session_id;
 }
 
+// The option a digit names among `options`, an item's options in the
+// producer's order; `index` is the digit less one, as the key map gives it
+// (`choose`). This is the one rule for a digit, on the item's screen and on
+// the stream's selected row.
+//
+// An option's key is the router's number, a steward's letter or a declared
+// poll's letter (C1.2), and the gateway serves a router's options under the
+// pane's own numbers with the escape rows left out, so the numbers can have
+// a gap: Pi's goal draft is keyed 1 and 3. Where any option's key is a
+// decimal number's text, a digit therefore names the option whose key is
+// exactly that digit's text, and no option where none carries it; it is
+// never read as a place there, so that the number a button shows is the key
+// that answers it, and the digit means on the keyboard what it means in the
+// pane (S6.2). Only where no key is a number, among letters, is a digit the
+// option's place. Null for an index that is no whole number from 0, and for
+// a digit that names no option; whether the option is enabled is the
+// caller's to judge.
+export function optionAtDigit(options: readonly ItemOption[], index: number): ItemOption | null {
+  if (!Number.isInteger(index) || index < 0) return null;
+  if (!options.some((option) => /^[0-9]+$/.test(option.key))) return options[index] ?? null;
+  const digit = String(index + 1);
+  return options.find((option) => option.key === digit) ?? null;
+}
+
 // Whether `option` refuses: its label begins with the word `no` or `cancel`,
 // in any case. `\b` is the boundary between a word character (an ASCII
 // letter or digit, or `_`) and any other, so `No, then chat` and `Cancel`

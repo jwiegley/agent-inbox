@@ -23,7 +23,7 @@ import { KNOWN } from "../../../src/core/wire/enums";
 import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
 import type { Escape, Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
-import { fixture } from "../../support/node";
+import { fixture, webSample } from "../../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
 function item(name: string, overrides: Partial<Item> = {}): Item {
@@ -492,9 +492,10 @@ describe("the key a digit, Y or N answers on the selected row (section 8)", () =
     expect(keyOf(poll({ state: "refused" }), choose(0)), "refused while still in the stream").toBe("1");
   });
 
-  // The digit is the option's place in the producer's order, whatever the
-  // swipe moved first and however many options the swipe shows.
-  it("aDigitIsTheOptionsPlaceInTheProducersOrder", () => {
+  // The digit is the number the option carries, whatever the swipe moved
+  // first and however many options the swipe shows; among a steward's
+  // letters it is the option's place in the producer's order.
+  it("aDigitIsTheOptionsOwnNumberWhateverTheSwipeShows", () => {
     const six = poll({ options: numbered(6, 5) });
     expect(actions(six).leading[0]).toEqual(answer("5", "5 \u00B7 Option 5 \u2605", "Option 5", true));
     expect([0, 1, 2, 3, 4, 5, 6, -1].map((index) => keyOf(six, choose(index)))).toEqual(["1", "2", "3", "4", "5", "6", null, null]);
@@ -504,6 +505,25 @@ describe("the key a digit, Y or N answers on the selected row (section 8)", () =
     // The setting of the full swipe is about the swipe: a key answers the same with it off.
     expect(rowActions(six, NO_MARKS, false, false).leadingFullSwipe).toBe(false);
     expect(keyOf(six, choose(4))).toBe("5");
+  });
+
+  // The fix wave's ruling R1 (the review's S2). Pi's goal draft is served as
+  // a routine yes/no keyed 1 and 3: the pane's row 2, `Continue chatting`, is
+  // an escape and no option. On the selected row, where no label is on
+  // screen, 2 answers nothing and 3 answers the option the pane numbers 3.
+  it("aDigitAnswersTheOptionThatCarriesItsNumberAndNothingAtAGap", () => {
+    const draft = decodeItem(parseJson(webSample("pi-goal-draft")));
+    expect(actions(draft).leading).toEqual([answer("1", "1", "Confirm \u2014 create this goal now \u2605"), answer("3", "3", "Cancel \u2014 discard this draft")]);
+    expect([0, 1, 2, 3].map((index) => keyOf(draft, choose(index)))).toEqual(["1", null, "3", null]);
+    expect([keyOf(draft, YES), keyOf(draft, NO)]).toEqual(["1", "3"]);
+    // Numbers out of order, and a number among letters: by number, never by place.
+    const swapped = poll({ options: [option("2", "Second"), option("1", "First")] });
+    expect([0, 1, 2].map((index) => keyOf(swapped, choose(index)))).toEqual(["1", "2", null]);
+    const mixed = poll({ options: [option("A", "A letter"), option("3", "Three"), option("02", "Two, padded")] });
+    expect([0, 1, 2, 3].map((index) => keyOf(mixed, choose(index)))).toEqual([null, null, "3", null]);
+    // A disabled option's own number answers nothing, and no other option takes it.
+    const off = poll({ options: [option("1", "One"), option("3", "Three", { enabled: false })] });
+    expect([0, 1, 2].map((index) => keyOf(off, choose(index)))).toEqual(["1", null, null]);
   });
 
   it("aDisabledOptionAnswersNoKeyAndKeepsItsPlace", () => {

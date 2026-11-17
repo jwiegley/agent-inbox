@@ -14,7 +14,7 @@ import { decodeItem } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { T0 } from "../../support/keys";
-import { fixture } from "../../support/node";
+import { fixture, webSample } from "../../support/node";
 
 // A decoded sample, with the keys of `overrides` in place of its own.
 function item(name: string, overrides: Partial<Item> = {}): Item {
@@ -140,6 +140,21 @@ describe("the stream's selection and its keys (section 8)", () => {
     const unknown = { ...p, item: () => null };
     for (const action of [{ type: "choose", index: 0 }, { type: "no" }, { type: "markReadOrDone" }] as const) expect(sel.effect(action, unknown), action.type).toBeNull();
     expect(sel.effect({ type: "next" }, unknown)).toEqual({ type: "select", id: NOTICE });
+  });
+
+  // The fix wave's ruling R1 (the review's S2): on the selected row of Pi's
+  // goal draft, a routine yes/no keyed 1 and 3, the digit 2 answers nothing
+  // (the pane's row 2 is `Continue chatting`, no option of the item) and
+  // opens the item, where its labels are; 3 answers the option numbered 3.
+  it("aDigitOnTheSelectedRowAnswersTheOptionOfThatNumberAndOpensItAtAGap", () => {
+    const draft = decodeItem(parseJson(webSample("pi-goal-draft")));
+    const { model, byId } = modelOf([draft, item("notice-stall")]);
+    const sel = new StreamSelection();
+    const p = { model, openGroups: new Set<string>(), item: (id: string) => byId.get(id) ?? null, local: NO_MARKS, unreachable: () => false };
+    sel.selected.set(draft.id);
+    expect(sel.effect({ type: "choose", index: 0 }, p)).toEqual({ type: "answer", id: draft.id, key: "1" });
+    expect(sel.effect({ type: "choose", index: 1 }, p)).toEqual({ type: "open", id: draft.id });
+    expect(sel.effect({ type: "choose", index: 2 }, p)).toEqual({ type: "answer", id: draft.id, key: "3" });
   });
 
   it("eMarksANoticeOrAQuestionReadAndDoesNothingOnAChat", () => {

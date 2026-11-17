@@ -32,7 +32,7 @@ import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { T0 } from "../../support/keys";
-import { fixture } from "../../support/node";
+import { fixture, webSample } from "../../support/node";
 import { itemEvent } from "../../support/pages";
 
 // T0 is 2026-11-07T22:20:05Z, the clock the samples are read at.
@@ -149,7 +149,8 @@ describe("the plan's own cases", () => {
     expect(screen.bar.type === "options" && screen.bar.armed).toBe(true);
     expect(optionFor({ type: "yes" }, screen)?.key).toBe("1");
     expect(optionFor({ type: "no" }, screen)?.key).toBe("3");
-    expect(optionFor({ type: "choose", index: 1 }, screen)?.key).toBe("3");                           // by place in the producer's order, wherever the bar puts it
+    expect(optionFor({ type: "choose", index: 2 }, screen)?.key).toBe("3");                           // 3 is the option the pane numbers 3, wherever the bar puts it
+    expect(optionFor({ type: "choose", index: 1 }, screen)).toBeNull();                               // the pane's row 2 is no option of the item: 2 picks nothing
     expect(armedKey({ itemId: "qna:4e7a1c9b0d2f", key: "1" }, screen)).toBe("1");
     expect(keyAction(press("Enter"), { ...onItem, armed: armedKey({ itemId: "qna:4e7a1c9b0d2f", key: "1" }, screen) !== null })).toEqual({ type: "confirm" });
   });
@@ -193,7 +194,11 @@ describe("KeyMapTests.swift", () => {
   // A digit picks the option at its place in the producer's order: a router's
   // number, a steward's letter, and one past the four the bar shows, which the
   // sheet of every option shows; never a disabled option, nor a place with
-  // none.
+  // none. The Swift reads every digit as a place. Here a digit is a place only
+  // among letters, and among numbers the number the option carries (the fix
+  // wave's ruling R1): each of these routers numbers its options from 1 with
+  // no gap, so both readings give the Swift's values, and
+  // `aDigitNamesTheOptionThatCarriesItsNumber` holds where they part.
   it("digitsPickByPlace", () => {
     const poll = sample(POLL), steward = sample(READY);
     expect([picked(choose(0), poll), picked(choose(2), poll)]).toEqual(["1", "3"]);
@@ -351,6 +356,37 @@ describe("the key map, on what no Swift test holds", () => {
     expect(keyAction(press("o"), onItem)).toBeNull();
     // Return opens the selected row whatever is armed: only an item's screen arms an answer.
     expect(keyAction(press("Enter"), { ...stream, armed: true })).toEqual({ type: "open" });
+  });
+
+  // The fix wave's ruling R1 (the review's S2). The gateway serves each option
+  // under the pane's own number and leaves the escape rows out, so the numbers
+  // can have a gap: Pi's goal draft is `1. Confirm`, `2. Continue chatting`,
+  // `3. Cancel`, served as a routine yes/no keyed 1 and 3. A digit names the
+  // option that carries its number, so that the number a button shows is the
+  // key that answers it, and 2, which is `Continue chatting` in the pane, is
+  // never read as the second option, Cancel. Only where no option's key is a
+  // number, a steward's letters and a declared poll's, is a digit a place.
+  it("aDigitNamesTheOptionThatCarriesItsNumber", () => {
+    const draft = decodeItem(parseJson(webSample("pi-goal-draft")));
+    const bar = options(shown(draft).bar);
+    expect([draft.kind, draft.source, draft.risk.level, bar.armed, bar.buttons.map((b) => b.key).sort()]).toEqual(["yesno", "goal-draft", "routine", false, ["1", "3"]]);
+    expect([picked(choose(0), draft), picked(choose(1), draft), picked(choose(2), draft)]).toEqual(["1", null, "3"]);
+    // Y and N read the labels, as before.
+    expect([picked(YES, draft), picked(NO, draft)]).toEqual(["1", "3"]);
+    // A permission dialog keyed 1 and 3: 3 arms its No, and 2 arms nothing.
+    const dialog = from(DIALOG, PERMISSION_R8);
+    expect([options(shown(dialog).bar).armed, picked(choose(0), dialog), picked(choose(1), dialog), picked(choose(2), dialog)]).toEqual([true, "1", null, "3"]);
+    // Numbers out of order are read by number, never by place.
+    const swapped = sample(POLL, { options: [{ ...numbered(1)[0], key: "2", label: "Second" }, { ...numbered(1)[0], key: "1", label: "First" }] as ItemOption[] });
+    expect([picked(choose(0), swapped), picked(choose(1), swapped), picked(choose(2), swapped)]).toEqual(["1", "2", null]);
+    // One number among the keys is enough: no digit is a place then, and a key that is no digit's own text is no digit's.
+    const mixed = sample(POLL, { options: [{ ...numbered(1)[0], key: "A", label: "A letter" }, { ...numbered(1)[0], key: "3", label: "Three" },
+      { ...numbered(1)[0], key: "02", label: "Two, padded" }] as ItemOption[] });
+    expect([0, 1, 2, 3].map((index) => picked(choose(index), mixed))).toEqual([null, null, "3", null]);
+    // Letters alone are answered by place: a steward's and a declared poll's.
+    expect([picked(choose(0), sample(READY)), picked(choose(1), sample(READY)), picked(choose(2), sample(READY))]).toEqual(["A", "B", null]);
+    const declared = from(DECLARED, DECLARED_ROUTINE);
+    expect([0, 1, 2, 3].map((index) => picked(choose(index), declared))).toEqual(["A", "B", "C", null]);
   });
 
   it("every digit from 1 to 9 chooses by its place, and no other character does", () => {

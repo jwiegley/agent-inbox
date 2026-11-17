@@ -30,7 +30,7 @@ import { formatWireTime } from "../../../src/core/wire/time";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestChannel, TestLocks } from "../../support/locks";
-import { fixture } from "../../support/node";
+import { fixture, webSample } from "../../support/node";
 import { refusal } from "../../support/pages";
 import { ScriptedFetch } from "../../support/scriptedFetch";
 import type { Answer as Scripted } from "../../support/scriptedFetch";
@@ -349,6 +349,26 @@ describe("the item screen's model: the coordinator's rulings", () => {
     f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
     expect(await m.key({ type: "choose", index: 1 })).toEqual({ type: "held", holdId: H });
     expect(sentBody()).toMatchObject({ choice: "2", path: "keyboard" });
+  });
+});
+
+describe("the item screen's model: the fix wave's rulings", () => {
+  // R1 (the review's S2). Pi's goal draft, a routine yes/no keyed 1 and 3,
+  // is answered at once by a key. 2 is `Continue chatting` in the pane and no
+  // option of the item: it sends nothing. 3 sends the option numbered 3.
+  it("aDigitSendsTheOptionThatCarriesItsNumberAndNothingAtAGap", async () => {
+    const draft = decodeItem(parseJson(webSample("pi-goal-draft")));
+    await synced([{ ...draft, context: null }]);
+    f.on("GET", wholeOf(draft.id), { status: 200, json: { item: JSON.parse(webSample("pi-goal-draft")) as Record<string, unknown> } });
+    const m = new ItemScreenModel(session, draft.id, deps); m.refresh(); await settle();
+    const bar = m.view.get().screen!.bar;
+    expect(bar.type === "options" && !bar.armed && bar.buttons.map((b) => b.key).sort().join()).toBe("1,3");
+    f.on("POST", wholeOf(draft.id) + "/answer", { status: 202, json: { ...ACCEPTED, target: draft.id } });
+    expect(await m.key({ type: "choose", index: 1 })).toBeNull();
+    expect([posts(), m.view.get().id]).toEqual([[], draft.id]);
+    expect(await m.key({ type: "choose", index: 2 })).toEqual({ type: "held", holdId: H });
+    expect(posts()).toHaveLength(1);
+    expect(sentBody()).toMatchObject({ choice: "3", path: "keyboard", display_digest: draft.display_digest });
   });
 });
 

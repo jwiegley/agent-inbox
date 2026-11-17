@@ -818,7 +818,7 @@ export type RowKey = { type: "choose"; index: number } | { type: "yes" } | { typ
 export function rowKeyAnswer(item: Item, local: LocalState, hostUnreachable: boolean, key: RowKey): string | null;
 ```
 
-  `rowKeyAnswer` is the option key that a digit, Y or N answers on the selected row of the stream (section 8): only where `rowActions` would offer the row an answer (the device can act, the risk is `routine`, no answer is on its way or queued, the host is reachable, the question is open with an enabled option), the digit by place among the item's options in the producer's order, Y and N by meaning as `isRefusing` reads a yes/no; `null` for a disabled option and in every other case, where the key opens the item instead.
+  `rowKeyAnswer` is the option key that a digit, Y or N answers on the selected row of the stream (section 8): only where `rowActions` would offer the row an answer (the device can act, the risk is `routine`, no answer is on its way or queued, the host is reachable, the question is open with an enabled option), the digit by the number the option carries, and by place among the item's options in the producer's order only where no option's key is a number (a steward's letters, a declared poll's; the core fix wave's ruling R1, which replaced this plan's reading by place: `optionAtDigit` of `item/canAct.ts`, the screen's rule too), Y and N by meaning as `isRefusing` reads a yes/no; `null` for a disabled option and in every other case, where the key opens the item instead.
   - `swipe.ts`:
 
 ```ts
@@ -1230,7 +1230,8 @@ it("aKeyArmsARiskyAnswerAndOnlyReturnSendsIt", () => {
   expect(screen.bar.type === "options" && screen.bar.armed).toBe(true);
   expect(optionFor({ type: "yes" }, screen)?.key).toBe("1");
   expect(optionFor({ type: "no" }, screen)?.key).toBe("3");
-  expect(optionFor({ type: "choose", index: 1 }, screen)?.key).toBe("3");                           // by place in the producer's order, wherever the bar puts it
+  expect(optionFor({ type: "choose", index: 2 }, screen)?.key).toBe("3");                           // 3 is the option the pane numbers 3, wherever the bar puts it (the core fix wave's ruling R1)
+  expect(optionFor({ type: "choose", index: 1 }, screen)).toBeNull();                               // the pane's row 2 is no option of the item: 2 picks nothing
   expect(armedKey({ itemId: "qna:4e7a1c9b0d2f", key: "1" }, screen)).toBe("1");
   expect(keyAction(press("Enter"), { ...onItem, armed: armedKey({ itemId: "qna:4e7a1c9b0d2f", key: "1" }, screen) !== null })).toEqual({ type: "confirm" });
 });

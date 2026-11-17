@@ -4,7 +4,7 @@
 // stream by id is the wire sample of that id here, as the samples stream-basic
 // and dialog-basic list them. The others are this client's own.
 import { describe, expect, it } from "vitest";
-import { deviceCanAct, isRefusing } from "../../../src/core/item/canAct";
+import { deviceCanAct, isRefusing, optionAtDigit } from "../../../src/core/item/canAct";
 import { chatAction, replyAction } from "../../../src/core/item/escapeAction";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Escape, Item, ItemOption } from "../../../src/core/wire/item";
@@ -115,5 +115,23 @@ describe("what Reply and Chat do, and what the device can act on", () => {
     expect(["No, then chat", "Cancel", "No", "NO", "cancel", "no."].map((label) => isRefusing(option(label)))).toEqual([true, true, true, true, true, true]);
     expect(["Nope", "Cancelled", "Yes", "Say no", ""].map((label) => isRefusing(option(label)))).toEqual([false, false, false, false, false]);
     expect(isRefusing(option(null)), "an option without a label").toBe(false);
+  });
+
+  // The fix wave's ruling R1: the one rule for a digit, the screen's and the row's.
+  it("a digit names the option of its number, and a place only among letters", () => {
+    const keyed = (...keys: string[]): ItemOption[] => keys.map((key) => ({ ...option(key), key }));
+    const at = (options: ItemOption[], index: number): string | null => optionAtDigit(options, index)?.key ?? null;
+    expect([0, 1, 2, 3].map((index) => at(keyed("1", "3"), index)), "a gap: 2 names nothing, 3 the option numbered 3").toEqual(["1", null, "3", null]);
+    expect([0, 1, 2].map((index) => at(keyed("3", "1"), index)), "out of order").toEqual(["1", null, "3"]);
+    expect([0, 1, 2, 3].map((index) => at(keyed("A", "B", "C"), index)), "letters, by place").toEqual(["A", "B", "C", null]);
+    expect([0, 1, 9].map((index) => at(keyed("A", "2", "10"), index)), "one number among the keys is enough").toEqual([null, "2", "10"]);
+    expect([0, 1].map((index) => at(keyed("01", "1.0", "+1", " 1"), index)), "no key but the digit's own text").toEqual([null, null]);
+    for (const index of [-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(at(keyed("0", "1", "2"), index), String(index)).toBeNull();
+      expect(at(keyed("A", "B"), index), String(index)).toBeNull();
+    }
+    expect(at([], 0)).toBeNull();
+    // The option is given as it stands, enabled or not: the caller judges that.
+    expect(optionAtDigit([{ ...option("Off"), key: "1", enabled: false }], 0)?.enabled).toBe(false);
   });
 });
