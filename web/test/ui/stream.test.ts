@@ -1067,10 +1067,13 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     expect(shell).toContain('return () => document.removeEventListener("keydown", down);');
     expect(shell).toContain("const press = pressOf(event);");
     expect(shell).toContain("if (pressesControl(active, press)) return;");
-    expect(shell).toContain('const action = keyAction(press, { screen: "stream", fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen(), armed: false });');
-    expect(shell).toContain("if (action !== null && front.act(action)) event.preventDefault();");
+    expect(shell).toContain("const action = keyAction(press, { screen: front.screen, fieldFocused: fieldHasFocus(active), sheetOpen: front.taker.sheetOpen(), armed: front.taker.armed() });");
+    expect(shell).toContain("if (action !== null && front.taker.act(action)) event.preventDefault();");
     expect(shell.match(/preventDefault\(\)/g)).toHaveLength(2);                  // the key taken, and the navigation's own click
-    expect(shell).toContain('const front = route.value.name === "stream" ? streamKeys.current : null;');
+    // The stream's screen is in front on its own route; beside an item's screen it is only while a sheet or a menu of its own is open.
+    expect(shell).toContain("const front = inFrontNow();");
+    expect(shell).toContain('if (name === "stream") return list === null ? null : { screen: "stream", taker: list };');
+    expect(shell).toContain('if (list !== null && list.sheetOpen()) return { screen: "stream", taker: list };');
     expect(shell).toContain("layout={layout.value} keys={streamKeys}");
     // No other file under src/ui listens for a key going down.
     expect(text).not.toContain("keydown");

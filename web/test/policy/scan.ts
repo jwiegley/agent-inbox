@@ -411,6 +411,37 @@ export function scanJsxHref(file: string, text: string): Finding[] {
   return findings;
 }
 
+// The design's section 8 (W2-28): a click is on a real control, which the
+// keyboard reaches and a reader of the page hears as one. In a .tsx file an
+// attribute named `onClick`, in any case and with `Capture` after it or not,
+// on an element of the page that is not a `button`, an `a`, an `input` or a
+// `summary`, is a finding (rule `click-not-a-control`), on the attribute's
+// line. A component takes the name as a prop of its own, and the element it
+// gives it to stands in its own file.
+// Not seen: a handler given by `h("div", { onClick })`, by a spread that is
+// written out, or by addEventListener; another element given a control's
+// role (`role="button"`); and an element under a capitalised alias, which
+// reads as a component.
+const CLICKED: readonly string[] = ["button", "a", "input", "summary"];
+const CLICK_NAME = /^onclick(?:capture)?$/i;
+
+export function scanClicks(file: string, text: string): Finding[] {
+  if (!file.endsWith(".tsx")) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxAttribute(node)) {
+      const name = ts.isIdentifier(node.name) ? node.name.text : node.name.name.text;
+      const tag = node.parent.parent.tagName;
+      const control = ts.isIdentifier(tag) && CLICKED.includes(tag.text);
+      if (CLICK_NAME.test(name) && isIntrinsic(tag) && !control) findings.push({ file, line: lineAt(text, node.getStart(source)), rule: "click-not-a-control" });
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return findings;
+}
+
 // W2's Review Focus 1: an answer is given the item that was shown, a
 // `Shown<Item>`, and digests that object; one module makes such an item, and a
 // stored item is none. So in every other .ts or .tsx file a cast whose type

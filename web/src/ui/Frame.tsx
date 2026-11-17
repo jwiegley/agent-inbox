@@ -9,7 +9,11 @@
 // stream's counts, and the freshness line stands under it;
 // directly under that, the notice line (4.9), which is there from the start
 // and takes no room while it is empty; and under that, the line of a pairing
-// that failed on this paired page, while there is one. The roots' entries
+// that failed on this paired page, while there is one. The undo strip (4.11)
+// is on every paired screen, and takes no room while it is empty: under 700
+// it is the last of what is pinned in the one pane, which on an item is the
+// top of the item; from 700 it stands at the top of the detail column, under
+// that column's bar, and the list has none. The roots' entries
 // are not here: they are the one navigation's (Nav.tsx), which the app draws
 // beside the frame, so the sidebar holds only what a root puts there, which
 // is nothing yet. The list's scroller holds the stream on the routes
@@ -17,8 +21,8 @@
 // pane. The detail's holds Settings' own: the theme's setting, and under it
 // this device. An item's screen is the detail's whole: it draws its own bar
 // and has its own scroller over its pinned panel, so the frame gives it the
-// pane and what it pins there, and draws no bar of its own over it. The
-// other screens are the later plans'.
+// pane and what it pins there, the strip among it, and draws no bar of its
+// own over it. The other screens are the later plans'.
 import type { ComponentChildren, VNode } from "preact";
 import type { InboxApp } from "../core/app/inboxApp";
 import type { Layout } from "../core/app/layout";
@@ -49,6 +53,9 @@ export interface FrameProps {
   // the list, and in the one pane under 700, over the scroller: the root's
   // grid has no place for it, and would put it under the navigation at the foot.
   failed?: ComponentChildren;
+  // The undo strip, which the app draws and the frame places: once, in the
+  // one pane under 700 and in the detail from there.
+  strip?: ComponentChildren;
   // The stream's screen, which the app draws and the frame places in the
   // list's scroller; nothing while no pairing's session stands. It keeps
   // listeners and timers, and nothing else here does.
@@ -58,9 +65,10 @@ export interface FrameProps {
   streamTitle?: string | null;
   // The item's screen, on the route `item`: the app draws it, around what the
   // frame pins under a bar, and the frame gives it the detail's pane whole.
-  // It is handed `pinned`, the freshness line, the notice and a failed
-  // pairing's line, in the one pane under 700, and nothing beside a list,
-  // which has them. Nothing while no pairing's session stands.
+  // It is handed `pinned`: the freshness line, the notice, a failed
+  // pairing's line and the strip in the one pane under 700, and the strip
+  // alone beside a list, which has the others. Nothing while no pairing's
+  // session stands.
   item?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
 }
 
@@ -80,7 +88,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, theme, notices, layout, route, freshness, failed, stream, streamTitle, item }: FrameProps): VNode {
+export function Frame({ app, theme, notices, layout, route, freshness, failed, strip, stream, streamTitle, item }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -122,10 +130,17 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
     </section>
   );
   if (layout === "one") {
-    if (itemScreen !== null) return itemPane(itemScreen, pinned);
+    // The one pane has all that is pinned, and the strip the last of it.
+    const all = (
+      <>
+        {pinned}
+        {strip}
+      </>
+    );
+    if (itemScreen !== null) return itemPane(itemScreen, all);
     const inDetail = IN_DETAIL.includes(route.name);
     return (
-      <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={pinned}>
+      <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={all}>
         {inDetail ? detail : route.name === "stream" ? stream : null}
       </Pane>
     );
@@ -138,8 +153,8 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
       <Pane which="list" testid="list" head={heading} pinned={pinned}>
         {listed}
       </Pane>
-      {itemScreen !== null ? itemPane(itemScreen, null) : (
-        <Pane which="detail" testid="detail">
+      {itemScreen !== null ? itemPane(itemScreen, strip ?? null) : (
+        <Pane which="detail" testid="detail" pinned={strip}>
           {detail}
         </Pane>
       )}

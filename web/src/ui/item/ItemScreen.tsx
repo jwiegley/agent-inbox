@@ -35,18 +35,28 @@
 //   behind that button, which brings it in front and puts it back;
 // - a moment after each new item in which its controls wait, as the native
 //   screen's slide gave: a second tap that was meant for the item before
-//   never answers the one that took its place.
+//   never answers the one that took its place;
+// - the keys (section 8): the page's one key listener hands this screen the
+//   key map's actions while it is in front, and each goes to the hand that
+//   the control of the same name has (ui/keys.ts): a key that answers or
+//   marks read waits while the controls wait, Reply, Chat and Pane press
+//   their own control, and Escape closes the sheet or the menu that is open
+//   and otherwise goes back. Under a screen pushed over the item, and on a
+//   chat, Escape alone is taken, and goes back;
+// - the focus, once the pass has moved on (section 8): it goes to the new
+//   item's question, unless John has put it somewhere outside this screen.
 //
-// The keys and the strip are the next task's: until then no key of the page
-// reaches this screen, under a sheet or not, and `sheet` is what that task's
-// key taker reads to say that one is open.
+// The strip is the page's: the frame hands it in with what it pins, and its
+// Undo comes back here as the key map's `undo`.
 import { useSignal } from "@preact/signals";
 import type { ComponentChildren, VNode } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
+import type { KeyAction } from "../../core/app/keyMap";
 import type { HistoryState, Route } from "../../core/app/routes";
 import type { InboxSession } from "../../core/app/session";
-import { offersContext, typeSizeFor } from "../../core/item/answerBar";
+import { offersContext } from "../../core/item/answerBar";
+import type { TypeSize } from "../../core/item/answerBar";
 import { paneSession } from "../../core/item/canAct";
 import type { Shown } from "../../core/item/copies";
 import { chatAction, replyAction } from "../../core/item/escapeAction";
@@ -58,6 +68,8 @@ import type { Item } from "../../core/wire/item";
 import type { JsonValue } from "../../core/wire/json";
 import { copyText } from "../../ports";
 import { signalOf } from "../cells";
+import { itemKey } from "../keys";
+import type { KeyTaker } from "../keys";
 import { Button } from "../look/Button";
 import type { BarActions } from "./AnswerBar";
 import { ConditionSheet } from "./ConditionSheet";
@@ -100,9 +112,17 @@ export interface ItemScreenProps {
   onGone: () => void;
   // Tells the page what the screen shows: the tag of the item in front, null once the pass has ended, and whether it is a Positron item; null once the screen has gone.
   onShows: (shown: { tag: string | null; positron: boolean } | null) => void;
-  // What the frame pins under the bar of the one pane under 700; nothing beside a list.
+  // What the frame pins under the bar: the freshness line, the notice and the strip in the one pane under 700, and the strip alone beside a list.
   pinned?: ComponentChildren;
+  // Where the page's key listener finds the screen that takes an item's
+  // keys: this screen puts itself there while it stands.
+  keys: { current: KeyTaker | null };
+  // The size of type the page is read at, which the screen lays out for (S6.2).
+  size: TypeSize;
 }
+
+// The controls R, C and P press, each by its test id: the bar's Reply, its Chat, and the Pane button of the screen's bar.
+const PRESSED: Readonly<Record<"reply" | "chat" | "pane", string>> = { reply: "escape-reply", chat: "escape-chat", pane: "item-pane" };
 
 // The sheet open over the item, with the control that opened it, which takes
 // the focus back: a text sheet, a Reply's or a No, then chat's, and a
@@ -172,7 +192,7 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       }
       made = new ItemScreenModel(session, result.id, {
         now, timeZone,
-        size: () => typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize)),
+        size: () => page.current.size,
         live: () => app.syncState.get().name === "live",
         lastHeardMs: () => app.connection.get().lastHeardMs,
       });
@@ -198,6 +218,12 @@ export function ItemScreen(props: ItemScreenProps): VNode {
       window.clearInterval(minute);
     };
   }, [current, session, app]);
+
+  // The size of type changed: the screen is laid out for the new one.
+  const size = props.size;
+  useEffect(() => {
+    current?.refresh();
+  }, [current, size]);
 
   // A window that is short, as a phone's on its side.
   useEffect(() => {
@@ -299,6 +325,77 @@ export function ItemScreen(props: ItemScreenProps): VNode {
 
   // Back is the browser's own: every screen pushed is an entry of its history.
   const back = (): void => history.back();
+
+  // After the pass has moved on, to the next item or back to one, the focus
+  // goes to the new item's question, without scrolling: the control that had
+  // it went with the item before. It is left alone where John has put it
+  // outside this screen, as on a row of the list beside it, and where the
+  // route named another item, whose screen is a new pass.
+  const passed = useRef<{ model: ItemScreenModel | null; id: string | null }>({ model: null, id: null });
+  useEffect(() => {
+    const before = passed.current;
+    passed.current = { model: current, id: shownId };
+    if (current === null || before.model !== current || before.id === null || shownId === null || before.id === shownId) return;
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && root.current?.contains(active) !== true) return;
+    root.current?.querySelector<HTMLElement>('[data-testid="panel-question"]')?.focus({ preventScroll: true });
+  }, [current, shownId]);
+
+  // The keys (section 8). An action of the key map, while this screen is in
+  // front; it says whether the key was taken. Under a screen pushed over the
+  // item, on a chat, and before the item is known, only Escape is taken, and
+  // goes back. A key that answers or marks read waits while the screen's
+  // controls wait; Reply, Chat and Pane press the control itself, so that
+  // the key opens what the press opens, with that control as the opener, and
+  // nothing where the control is absent or disabled.
+  const waits = busy.value || settling.value;
+  const beneath = covering !== undefined || view?.screen?.item.kind === "chat";
+  const press = (which: "reply" | "chat" | "pane"): boolean => {
+    const control = root.current?.querySelector<HTMLButtonElement>('button[data-testid="' + PRESSED[which] + '"]') ?? null;
+    if (control === null || control.disabled) return false;
+    control.click();
+    return true;
+  };
+  const onKey = (action: KeyAction): boolean => {
+    if (current === null || beneath) {
+      if (action.type !== "escape") return false;
+      back();
+      return true;
+    }
+    return itemKey(action, {
+      answer: (key) => void (waits ? undefined : current.key(key)),
+      skip: () => current.skip(),
+      previous: () => current.previous(),
+      press,
+      markRead: () => void (waits ? undefined : current.markRead(false)),
+      page: (pages) => {
+        const box = scroller.current;
+        box?.scrollBy({ top: pages * box.clientHeight });
+      },
+      undo: () => void current.undo(),
+      shut: () => {
+        if (sheet.value === null && !menuOpen.value) return false;
+        closeSheet();
+        menuOpen.value = false;
+        return true;
+      },
+      back,
+    });
+  };
+  // The page's key listener finds this screen for as long as it stands, and
+  // always its latest drawing's handlers. A sheet or the menu, open over the
+  // item, lets only Escape through; and an answer is armed while the screen
+  // says which.
+  const taking = useRef({ onKey, armed: false });
+  taking.current = { onKey, armed: !beneath && view?.armedKey !== null && view?.armedKey !== undefined };
+  const keys = props.keys;
+  useEffect(() => {
+    const taker: KeyTaker = { sheetOpen: () => sheet.value !== null || menuOpen.value, armed: () => taking.current.armed, act: (action) => taking.current.onKey(action) };
+    keys.current = taker;
+    return () => {
+      if (keys.current === taker) keys.current = null;
+    };
+  }, [keys, sheet, menuOpen]);
 
   // A screen pushed over the item, by its word. Until a later plan draws it, its heading and the way back.
   if (covering !== undefined) return <Later view={covering} heading={covering === "pane" ? L.pane : view?.title ?? ""} back={L.close} onBack={back} pinned={props.pinned} />;

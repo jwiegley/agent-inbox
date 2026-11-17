@@ -521,7 +521,7 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   const taking = useRef({ covered, onKey });
   taking.current = { covered, onKey };
   useEffect(() => {
-    const taker: KeyTaker = { sheetOpen: () => taking.current.covered(), act: (action) => taking.current.onKey(action) };
+    const taker: KeyTaker = { sheetOpen: () => taking.current.covered(), armed: () => false, act: (action) => taking.current.onKey(action) };
     keys.current = taker;
     return () => {
       if (keys.current === taker) keys.current = null;
