@@ -1,0 +1,119 @@
+// What the device can act on (S5.6, S6.4) and what Reply and Chat do on an
+// item (C1.2, S6.4, S6.9). A test under a Swift test's name is that test
+// translated, from the file its block names: an item the Swift takes from a
+// stream by id is the wire sample of that id here, as the samples stream-basic
+// and dialog-basic list them. The others are this client's own.
+import { describe, expect, it } from "vitest";
+import { deviceCanAct, isRefusing } from "../../../src/core/item/canAct";
+import { chatAction, replyAction } from "../../../src/core/item/escapeAction";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Escape, Item, ItemOption } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { fixture } from "../../support/node";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The sample with its Reply, or its Chat, replaced.
+function withReply(name: string, reply: Escape | null): Item {
+  return item(name, { escapes: { ...item(name).escapes, reply } });
+}
+function withChat(name: string, chat: Escape | null): Item {
+  return item(name, { escapes: { ...item(name).escapes, chat } });
+}
+
+function option(label: string | null): ItemOption {
+  return { key: "1", label, description: null, recommended: false, enabled: true, disabled_reason: null };
+}
+
+describe("DeviceCanActTests.swift", () => {
+  // The device can act on an item that holds no value this build does not
+  // know, does not need the pane, and whose digest it can compute. Risk is not
+  // among them: each path decides that for itself. The Swift's last line
+  // expects a router card without its fingerprint to be one the device cannot
+  // act on; the gateway's document stands with a null fingerprint (S9), so
+  // such a card can be acted on here, and the item without a document is the
+  // one with no options at all.
+  it("theDeviceCanActWithNoUnknownValueNoPaneAndADigest", () => {
+    expect(deviceCanAct(item("c17-poll")), "a routine poll").toBe(true);
+    expect(deviceCanAct(item("prose-yesno")), "a risky yes/no").toBe(true);
+    expect(deviceCanAct(item("c17-poll", { kind: "survey" })), "a kind this build does not know").toBe(false);
+    expect(deviceCanAct(item("d3-permission")), "an item that needs the pane").toBe(false);
+    expect(deviceCanAct(item("c17-positron")), "a Positron item before its text is loaded").toBe(false);
+    expect(deviceCanAct(item("c17-poll", { fingerprint: null })), "a router card without its fingerprint, as the gateway reads it").toBe(true);
+    expect(deviceCanAct(item("c17-poll", { options: null })), "an item with no document").toBe(false);
+  });
+});
+
+describe("EscapeActionContractTests.swift", () => {
+  it("eachViaHasOneAction", () => {
+    const poll = item("c17-poll-r6");
+    expect([replyAction(poll), chatAction(poll)]).toEqual(["textSheet", "heldChat"]);
+    const dialog = item("permission-r8");
+    expect([replyAction(dialog), chatAction(dialog)]).toEqual(["none", "noThenChatSheet"]);
+    const steward = item("steward-ready");
+    expect([replyAction(steward), chatAction(steward)]).toEqual(["letterSheet", "openChat"]);
+    expect(chatAction(item("prose-chat"))).toBe("ownChat");
+  });
+
+  // Chat via `discussion` opens the chat as `conductor` does, and an item with
+  // an unknown value, a null escape or a disabled one has no action, whatever
+  // its `via`.
+  it("chatHasNoActionWhenTheEscapeIsNullDisabledOrTheItemUnknown", () => {
+    const discussion = withChat("c17-poll-r6", { enabled: true, via: "discussion", reason: null });
+    expect(chatAction(discussion)).toBe("openChat");
+    expect(chatAction(withChat("c17-poll-r6", null))).toBe("none");
+    const off = withChat("c17-poll-r6", { enabled: false, via: "router-chat", reason: "x" });
+    expect(chatAction(off)).toBe("none");
+    const unknown = item("c17-poll-r6", { kind: "telepathy" });
+    expect([replyAction(unknown), chatAction(unknown)]).toEqual(["none", "none"]);
+    const unlisted = withChat("c17-poll-r6", { enabled: true, via: "steward-condition", reason: null });
+    expect(chatAction(unlisted)).toBe("none");
+  });
+
+  // Review Focus (scope risk 1): a menu's Reply never opens the letter sheet,
+  // and a Reply via `discussion`, which no item carries, or a disabled one,
+  // does nothing.
+  it("aMenusReplyNeverOpensTheLetterSheet", () => {
+    expect(replyAction(item("c17-poll-r6"))).not.toBe("letterSheet");
+    const discussion = withReply("c17-poll-r6", { enabled: true, via: "discussion", reason: null });
+    expect(replyAction(discussion)).toBe("none");
+    const off = withReply("c17-poll-r6", { enabled: false, via: "router-text", reason: "Needs the pane for now" });
+    expect(replyAction(off)).toBe("none");
+  });
+});
+
+describe("what Reply and Chat do, and what the device can act on", () => {
+  // As the plan gives it, but for the item without a document: a card without
+  // its fingerprint has one (the test above), so that item is the one with no
+  // options at all.
+  it("each via has one action, and an unknown value has none", () => {
+    expect([replyAction(item("c17-poll-r6")), chatAction(item("c17-poll-r6"))]).toEqual(["textSheet", "heldChat"]);
+    expect([replyAction(item("steward-ready")), chatAction(item("steward-ready"))]).toEqual(["letterSheet", "openChat"]);
+    expect([replyAction(item("declared-poll")), chatAction(item("declared-poll"))]).toEqual(["none", "openChat"]);
+    expect(chatAction(item("permission-r8"))).toBe("noThenChatSheet");
+    expect(chatAction(item("c17-poll-r6", { kind: "survey" }))).toBe("none");
+    expect(deviceCanAct(item("c17-poll"))).toBe(true);
+    expect([deviceCanAct(item("c17-positron")), deviceCanAct(item("c17-poll", { options: null })), deviceCanAct(item("c17-poll", { kind: "survey" }))]).toEqual([false, false, false]);
+  });
+
+  it("an enabled escape that names no via has no action, and neither has a disabled Chat on a chat", () => {
+    // An enabled Chat that names no via has no action, and neither has a Reply that names none.
+    expect(chatAction(withChat("c17-poll-r6", { enabled: true, via: null, reason: null }))).toBe("none");
+    expect(replyAction(withReply("c17-poll-r6", { enabled: true, via: null, reason: null }))).toBe("none");
+    // On a chat, a disabled Chat is still none: the chat's own screen is opened by the escape, not by the kind.
+    expect(chatAction(withChat("prose-chat", { enabled: false, via: "conductor", reason: "x" }))).toBe("none");
+  });
+
+  it("the device cannot act on a kept snapshot that hera has since replaced", () => {
+    expect(deviceCanAct(item("c17-poll", { superseded: true }))).toBe(false);
+  });
+
+  it("an option refuses when its label begins with the word no or cancel, in any case", () => {
+    expect(["No, then chat", "Cancel", "No", "NO", "cancel", "no."].map((label) => isRefusing(option(label)))).toEqual([true, true, true, true, true, true]);
+    expect(["Nope", "Cancelled", "Yes", "Say no", ""].map((label) => isRefusing(option(label)))).toEqual([false, false, false, false, false]);
+    expect(isRefusing(option(null)), "an option without a label").toBe(false);
+  });
+});
