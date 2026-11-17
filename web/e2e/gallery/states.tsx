@@ -117,6 +117,26 @@ function onePane(covered: boolean): VNode {
   );
 }
 
+// The app's root as a screen with a field pinned at its foot draws it: the
+// navigation, and one pane of a scroller of sixty lines and, pinned under
+// it, a panel that holds a field under its label. It is what the phone's
+// keyboard rule is tried on: the field must stay in view, on the keyboard.
+function withField(): VNode {
+  return (
+    <div class="app">
+      <Nav current="stream" badges={NO_BADGES} onGo={stay} />
+      <section class="col col--list">
+        <div class="scroll">
+          {SIXTY_LINES.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+        <div class="panel">{field("gallery-frame-field", "Reply")}</div>
+      </section>
+    </div>
+  );
+}
+
 // The freshness line with the alarms' segment after its first.
 function freshnessWithAlarms(): VNode {
   return (
@@ -371,7 +391,7 @@ function mark(words: string, tone?: "attention" | "danger"): VNode {
 }
 
 // How one row of the gallery stands.
-interface RowLook { run: "blocking" | "rest"; unopened?: true; selected?: true; dimmed?: true; arrived?: true; actions?: true; line?: string }
+interface RowLook { run: "blocking" | "rest"; unopened?: true; selected?: true; dimmed?: true; arrived?: true; actions?: true; line?: string; hostile?: true }
 
 // A row in its list. Its main control is a row button of the look, written
 // out as the chips are, since it says of itself that its row is the current
@@ -379,7 +399,8 @@ interface RowLook { run: "blocking" | "rest"; unopened?: true; selected?: true; 
 // and the age; line two is the row's line; then the marks. Where the parts
 // of a line stand is the row's screen's sheet's: here the gallery's own set
 // lays a line out. The row's own buttons, where it has them, come after its
-// main control.
+// main control. A row whose line is the hostile text marks that line as a
+// holder of it.
 function row(id: string, look: RowLook): VNode {
   const stateId = id + "-state";
   return (
@@ -401,7 +422,7 @@ function row(id: string, look: RowLook): VNode {
               <span class="row-host">{"\u00B7 hera"}</span>
               <span class="row-age">{time("4 min")}</span>
             </span>
-            <span class="row-line">{look.line ?? ROW_LINE}</span>
+            <span class="row-line" data-hostile={look.hostile === true ? "true" : undefined}>{look.line ?? ROW_LINE}</span>
             <span class="gallery-set">
               {look.run === "blocking" ? mark(MARK_DEADLINE, "attention") : mark(MARK_OPTIONS)}
               {look.run === "blocking" ? mark(MARK_RISKY, "danger") : mark(MARK_DEADLINE, "attention")}
@@ -575,20 +596,23 @@ function focusKept(count: number): VNode {
 // fixture text, drawn as text wherever it stands.
 const HOSTILE = "<img src=x onerror=alert(1)><script>alert(2)</script><iframe src=//x></iframe> [x](javascript:alert(3))";
 
-// The hostile text as the text of a row's line, a quote, a message, a notice, a button, a tag and a chip.
+// The hostile text as the text of a row's line, a quote, a message, a notice,
+// a button, a tag and a chip. Each of the seven is marked as a holder of it,
+// so that a browser test finds them; the notice, which takes no mark of its
+// own, is the one child of an element that carries it.
 function hostileText(): VNode {
   return (
     <div>
-      {row("gallery-hostile-row", { run: "rest", line: HOSTILE })}
-      <p class="quote">{HOSTILE}</p>
+      {row("gallery-hostile-row", { run: "rest", line: HOSTILE, hostile: true })}
+      <p class="quote" data-hostile="true">{HOSTILE}</p>
       <article class="msg" data-from="agent">
-        <div class="msg-text">{HOSTILE}</div>
+        <div class="msg-text" data-hostile="true">{HOSTILE}</div>
       </article>
-      {notice("neutral", HOSTILE)}
-      <Button>{HOSTILE}</Button>
-      <span class="tag">{HOSTILE}</span>
+      <div data-hostile="true">{notice("neutral", HOSTILE)}</div>
+      <Button data={{ hostile: "true" }}>{HOSTILE}</Button>
+      <span class="tag" data-hostile="true">{HOSTILE}</span>
       <div class="chips">
-        <button type="button" class="btn chip">{HOSTILE}</button>
+        <button type="button" class="btn chip" data-hostile="true">{HOSTILE}</button>
       </div>
     </div>
   );
@@ -609,6 +633,7 @@ export const STATES: readonly GalleryState[] = [
   { id: "root-heading-counts", component: "root-heading", render: () => <RootHeading name={L.inbox} rest={FIXTURE_COUNTS} testid="stream-title" /> },
 
   { id: "frame-one-pane", component: "frame", page: true, render: () => onePane(false) },
+  { id: "frame-with-field", component: "frame", page: true, render: withField },
 
   { id: "freshness-live", component: "freshness", render: () => <Freshness state="live" line={LIVE_LINE} /> },
   { id: "freshness-offline", component: "freshness", render: () => <Freshness state="backoff" line={OFFLINE_LINE} /> },

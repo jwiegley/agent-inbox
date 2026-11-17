@@ -1,6 +1,7 @@
 // Before the first test: a development gateway of the run's own, in the web
 // mode on a free loopback port, over a new state directory, with the fixture
-// fleet up behind it. Nothing of it is production's or the day-to-day
+// fleet up behind it; and the look's gallery, built into that directory, where
+// no gateway serves it. Nothing of it is production's or the day-to-day
 // development gateway's: the state directory is /tmp/aiw-<random>, and the
 // teardown removes it. Whatever fails here stops what was started and removes
 // the directory before it throws.
@@ -8,6 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import { ENV_VARIABLE } from "./support/env";
 import type { E2eEnv } from "./support/env";
+import { buildGallery } from "./support/gallery";
 import { freePort, repoRoot, startFleet, startServe, stopGateway, webRoot } from "./support/gateway";
 
 const DRIVER = "INBOX_PLAYWRIGHT_DRIVER";
@@ -49,6 +51,10 @@ export default async function globalSetup(): Promise<void> {
   // 3. The state directory, short so that the fleet's tmux socket fits its path; mkdtemp makes it 0700.
   const stateDir = mkdtempSync("/tmp/aiw-");
   try {
+    // The gallery, built now that the client's build is found: a build that fails stops the run here, with Vite's word for it.
+    const galleryDir = join(stateDir, "gallery");
+    buildGallery(galleryDir);
+
     const port = await freePort();
     const origin = "http://127.0.0.1:" + String(port);
     writeFileSync(join(stateDir, "gateway.toml"), 'listen = "loopback"\nport = ' + String(port) + "\n", { mode: 0o600 });
@@ -58,7 +64,7 @@ export default async function globalSetup(): Promise<void> {
     const servePid = await startServe(stateDir, origin, bundle);
 
     // 6. What the workers read.
-    const env: E2eEnv = { origin, port, stateDir, repoRoot, bundle, servePid, fleet };
+    const env: E2eEnv = { origin, port, stateDir, repoRoot, bundle, galleryDir, servePid, fleet };
     const file = join(stateDir, "e2e-env.json");
     writeFileSync(file, JSON.stringify(env) + "\n", { mode: 0o600 });
     process.env[ENV_VARIABLE] = file;

@@ -14,6 +14,11 @@
 // A state marked `redrawn`, when the query names it, is drawn again five
 // times a second, each time with the next count: what the state shows of the
 // count changes, and every other element of it stays the element it was.
+//
+// After the main, whatever the query says, the page draws its index: a list
+// that is not seen, with one item for each state, which says the state's id,
+// its component and whether it is a page. A spec learns the states from it,
+// and imports nothing of the gallery.
 
 // The sheets, in the app's order: the tokens before what is written on them.
 import "../../src/styles/tokens.css";
@@ -52,12 +57,26 @@ if (theme === "light" || theme === "dark") document.documentElement.setAttribute
 // The phone keyboard rule, as the app keeps it, for the states that hold a field.
 watchViewport(document.documentElement);
 
+// The index of the states, in their order: every state, those the page does not draw among them.
+function Index(): VNode {
+  return (
+    <ul class="vh" data-gallery-index>
+      {STATES.map((state) => (
+        <li key={state.id} data-id={state.id} data-component={state.component} data-page={state.page === true ? "true" : "false"} />
+      ))}
+    </ul>
+  );
+}
+
 // Draws the page, or draws it again: Preact keeps every element that did not change.
 function draw(count: number): void {
   render(
-    <main class="gallery" data-gallery={GALLERY_MARK}>
-      {shown(query.get("state"), count)}
-    </main>,
+    <>
+      <main class="gallery" data-gallery={GALLERY_MARK}>
+        {shown(query.get("state"), count)}
+      </main>
+      <Index />
+    </>,
     document.getElementById("gallery") ?? document.body,
   );
 }

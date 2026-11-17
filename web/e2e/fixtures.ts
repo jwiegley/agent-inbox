@@ -1,19 +1,23 @@
 // The fixtures of every end-to-end spec: the browser's profiles, which are
 // persistent contexts on directories of the run's own; the pairing of one with
 // no one at the terminal; and the guard, which fails a test whose page broke a
-// rule of the policy, asked another origin for anything, or threw. And what
-// more than one spec needs beside them: the one clock that paces the loads of
-// a run against the gateway's limit by address, the waits, and the trial of a
-// markup sink with the report that the guard keeps of it.
+// rule of the policy, asked another origin for anything, threw, or wrote an
+// error to the console. And what more than one spec needs beside them: the
+// one clock that paces the loads of a run against the gateway's limit by
+// address, the waits, and the trial of a markup sink with the report that the
+// guard keeps of it.
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test as base, expect } from "@playwright/test";
-import type { BrowserContext, BrowserType, Page, ViewportSize } from "@playwright/test";
+import type { BrowserContext, BrowserType, ConsoleMessage, Page, ViewportSize } from "@playwright/test";
 import { readEnv } from "./support/env";
 import { startPair, uniqueName } from "./support/gateway";
 
 export interface Profile { context: BrowserContext; deviceId: string }
-export interface Guard { violations: string[]; foreign: string[]; errors: string[] }
+// `console` holds every message of the console whose type is `error`, in the
+// order they were written, whatever wrote them: the page's own code, or the
+// browser for an answer that refuses or a rule of the policy that it enforced.
+export interface Guard { violations: string[]; foreign: string[]; errors: string[]; console: string[] }
 
 // The guard of the test that runs now. A worker runs one test at a time, and
 // the worker's own profile outlives each test, so what a context sees goes to
@@ -30,6 +34,10 @@ const BINDING = "inboxViolation";
 // guarded sink that was given a string.
 const REPORT = /^[a-z-]+ \S*$/;
 export const SINK_REFUSED = "require-trusted-types-for trusted-types-sink";
+// An engine's own line in the console for a refusal of the policy: each names
+// the trusted value that a sink was not given, the policy that was not made,
+// or the policy itself.
+const REFUSAL = /Trusted(?:HTML|Script|ScriptURL|TypePolicy)\b|Trusted Type|Content Security Policy/;
 
 // The gateway gives one address 300 requests a minute, with bursts of 60
 // (gateway/README.md, "Limits"), and answers 429 beyond them; a page that was
@@ -71,6 +79,7 @@ async function watch(context: BrowserContext, origin: string): Promise<void> {
   context.on("console", (message) => {
     const text = message.text();
     if (NAMED.some((name) => text.includes(name))) current?.violations.push(text);
+    if (message.type() === "error") current?.console.push(text);
   });
   context.on("request", (request) => {
     if (request.isNavigationRequest()) lastLoadAt = Date.now();
@@ -107,6 +116,24 @@ async function open(browser: BrowserType, use: { viewport?: ViewportSize | null;
     remove();
     throw error;
   }
+}
+
+// The browser's own line in the console for an answer of hera's that refuses,
+// the same in both engines: for 403, which is `device_pending` to each
+// question of a page that waits for the terminal, asked every 2 s, and
+// `device_revoked` to a device that was revoked; and for 401, which a pairing
+// code that hera does not know is answered with.
+export const FORBIDDEN_LINE = "Failed to load resource: the server responded with a status of 403 (Forbidden)";
+export const UNAUTHORIZED_LINE = "Failed to load resource: the server responded with a status of 401 (Unauthorized)";
+
+// Every `line` that the guard's `console` holds is taken out of it, and their
+// number given back: for a test whose own doing made hera refuse, which
+// names the line it expects. A line of anything else stays, and fails the test.
+export function takeLines(guard: Guard, line: string): number {
+  const kept = guard.console.filter((written) => written !== line);
+  const taken = guard.console.length - kept.length;
+  guard.console.splice(0, guard.console.length, ...kept);
+  return taken;
 }
 
 // The line of `pair-code` (C11.7): its first words, then the six digits as `239 620`.
@@ -148,10 +175,20 @@ export async function shownDeviceId(page: Page): Promise<string | null> {
 // until it shows the terminal's device: the page sets that and the state of
 // the new device's engine in one step, so the `live` awaited after it is the
 // new pairing's. The page is left on Settings.
+//
+// The pairing's own refusals are no fault of the test it runs in: each line
+// that this page's console wrote for a question refused while hera waited is
+// taken out of the guard's `console` again, one for one. Any other error of
+// the pairing's page stays there, and fails the test.
 export async function pairIn(context: BrowserContext, name: string): Promise<{ page: Page; deviceId: string }> {
   const pairing = startPair(name);
   try {
     const page = await context.newPage();
+    let pending = 0;
+    const count = (message: ConsoleMessage): void => {
+      if (message.type() === "error" && message.text() === FORBIDDEN_LINE) pending += 1;
+    };
+    page.on("console", count);
     await page.goto(await pairing.link());
     await page.getByTestId("pair-button").or(page.getByTestId("pair-replace")).click();
     const code = await pairCode(page);
@@ -160,6 +197,11 @@ export async function pairIn(context: BrowserContext, name: string): Promise<{ p
     await page.getByTestId("nav-settings").click({ timeout: LIVE_WAIT_MS });
     await expect.poll(() => shownDeviceId(page), { message: "the page runs as the device that the terminal printed", timeout: LIVE_WAIT_MS }).toBe(deviceId);
     await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
+    page.off("console", count);
+    for (; pending > 0; pending -= 1) {
+      const at = current?.console.indexOf(FORBIDDEN_LINE) ?? -1;
+      if (at >= 0) current?.console.splice(at, 1);
+    }
     return { page, deviceId };
   } catch (error) {
     pairing.kill();
@@ -171,9 +213,12 @@ export async function pairIn(context: BrowserContext, name: string): Promise<{ p
 // exactly `reports`, in their order; they arrive a moment after the page's
 // code has run, so they are awaited. Everything the guard holds of violations
 // is then taken out of it, and the console's lines among it are given back:
-// an engine may write a line of its own for a refusal, beside the event.
+// an engine may write a line of its own for a refusal, beside the event. The
+// engine's lines for those refusals leave the guard's `console` with them; an
+// error of the console that is no refusal of the policy stays there.
 export async function takeViolations(guard: Guard, reports: readonly string[]): Promise<string[]> {
   await expect.poll(() => guard.violations.filter((line) => REPORT.test(line)), "the reports of the page's violations").toEqual(reports);
+  guard.console.splice(0, guard.console.length, ...guard.console.filter((line) => !REFUSAL.test(line)));
   return guard.violations.splice(0).filter((line) => !REPORT.test(line));
 }
 
@@ -203,17 +248,18 @@ export const test = base.extend<{ fresh: BrowserContext; guard: Guard }, { profi
     }
   }, { scope: "worker" }],
 
-  // On every test. Whatever is left in one of the three lists fails the test,
+  // On every test. Whatever is left in one of the four lists fails the test,
   // unless the test emptied the list itself after asserting on it.
   guard: [async ({}, use) => {
-    const guard: Guard = { violations: [], foreign: [], errors: [] };
+    const guard: Guard = { violations: [], foreign: [], errors: [], console: [] };
     current = guard;
     try {
       await use(guard);
     } finally {
       current = null;
     }
-    expect(guard, "the page broke its policy, asked another origin, or threw").toEqual({ violations: [], foreign: [], errors: [] });
+    expect(guard, "the page broke its policy, asked another origin, threw, or wrote an error to the console")
+      .toEqual({ violations: [], foreign: [], errors: [], console: [] });
   }, { auto: true }],
 
   // A new page of the worker's profile. The guard is named so that it is torn down after the page.

@@ -5,7 +5,7 @@
 // worker's own profile is paired once, by the fixture; a test that pairs,
 // fails to pair or loses its pairing does so in a profile of its own.
 import type { Page } from "@playwright/test";
-import { expect, pairCode, pairIn, test } from "./fixtures";
+import { expect, FORBIDDEN_LINE, pairCode, pairIn, takeLines, test, UNAUTHORIZED_LINE } from "./fixtures";
 import { readEnv } from "./support/env";
 import { revoke, startPair, uniqueName } from "./support/gateway";
 
@@ -60,16 +60,19 @@ test("aReloadKeepsThePairing", async ({ page, profile }) => {
   expect(await settingsDeviceId(page)).toBe(profile.deviceId);
 });
 
-test("returnPressesThePairButton", async ({ fresh }) => {
+test("returnPressesThePairButton", async ({ fresh, guard }) => {
   const pairing = startPair(uniqueName("return")), page = await fresh.newPage();
   await page.goto(await pairing.link());
   await expect(page.getByTestId("pair-button")).toBeFocused();     // the button had the focus, and nothing was clicked
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("pair-code")).toBeVisible();
   pairing.kill();
+  // The page asks hera while it waits, and the browser writes down each refusal: the page is closed, and they are taken out.
+  await page.close();
+  takeLines(guard, FORBIDDEN_LINE);
 });
 
-test("aReloadWhileHeraWaitsShowsTheSameCode", async ({ fresh }) => {
+test("aReloadWhileHeraWaitsShowsTheSameCode", async ({ fresh, guard }) => {
   const pairing = startPair(uniqueName("reload")), page = await fresh.newPage();
   await page.goto(await pairing.link());
   await page.getByTestId("pair-button").click();
@@ -79,9 +82,11 @@ test("aReloadWhileHeraWaitsShowsTheSameCode", async ({ fresh }) => {
   expect(await pairing.shown()).toBe(code);
   await pairing.confirm();
   await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: HERA_WAIT_MS });
+  // The refusals of the questions asked while hera waited; once the page is live it is refused nothing.
+  takeLines(guard, FORBIDDEN_LINE);
 });
 
-test("anUnknownCodeIsRefusedInHerasWords", async ({ fresh }) => {
+test("anUnknownCodeIsRefusedInHerasWords", async ({ fresh, guard }) => {
   const page = await fresh.newPage();
   await page.goto("/pair#AAAAAAAAAAAAAAAAAAAAAA");
   await page.getByTestId("pair-button").click();
@@ -89,6 +94,8 @@ test("anUnknownCodeIsRefusedInHerasWords", async ({ fresh }) => {
   await page.reload();
   await expect(page.getByTestId("app")).toHaveAttribute("data-phase", "unpaired");
   await expect(page.getByTestId("unpaired")).toBeVisible();
+  // The one refusal, of the one code that was sent.
+  expect(takeLines(guard, UNAUTHORIZED_LINE)).toBe(1);
 });
 
 test("pastedTextIsALinkACodeOrNeither", async ({ fresh }) => {
@@ -146,10 +153,12 @@ test("aSecondLinkAsksBeforeItReplaces", async ({ fresh }) => {
   await expect(second.page.getByTestId("freshness")).toHaveAttribute("data-state", "live");
 });
 
-test("revocationAtTheTerminalWipesTheBrowser", async ({ fresh }) => {
+test("revocationAtTheTerminalWipesTheBrowser", async ({ fresh, guard }) => {
   const { page, deviceId } = await pairIn(fresh, uniqueName("revoked"));
   revoke(deviceId);
   await expect(page.getByTestId("unpaired")).toBeVisible({ timeout: HERA_WAIT_MS });
+  // The page learned of it by hera's refusal of its next question, which the browser wrote down.
+  expect(takeLines(guard, FORBIDDEN_LINE)).toBeGreaterThanOrEqual(1);
   const counts = await page.evaluate(async () => {
     const asked = <T>(request: IDBRequest<T>): Promise<T> => new Promise((found, failed) => {
       request.addEventListener("success", () => found(request.result));

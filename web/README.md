@@ -200,14 +200,24 @@ profile's IndexedDB and in no saved state. `guard` is on every test without
 being named: it fails a test whose page broke a rule of the policy (a
 `securitypolicyviolation` event, or a console message that names
 `Content Security Policy`, `Trusted Type` or `C5.1:`), asked another origin
-for anything, or threw. A test that means to cause one of these asserts on
-the guard's list and empties it. That each list holds what was planted, and
-so fails a test that leaves it there, is proved in every project:
-`e2e/smoke.spec.ts` plants a request to another origin (a second page of the
-profile, sent to the test's own loopback server; a load that the page's
-policy refuses would not serve, since WebKit reports no request for one) and
-an error thrown in a timer of the page, and `e2e/policy.spec.ts` a string
-given to a markup sink. `pairIn` pairs a profile with no one at the
+for anything, threw, or wrote an error to the console. Its four lists are
+`violations`, `foreign`, `errors` and `console`, the last holding every
+console message of the type `error`, in order: the page's own, and the
+browser's line for an answer that refuses (401, 403) or for a rule of the
+policy that it enforced. A test that means to cause one of these asserts on
+the guard's list and empties it: `takeViolations` takes the reports of the
+policy and the engine's own lines for them, and `takeLines(guard, line)`
+takes one named line out of `console` and says how many there were
+(`FORBIDDEN_LINE` for hera's 403, `UNAUTHORIZED_LINE` for its 401). A page
+that waits for the terminal is refused every 2 s until hera confirms it, so
+`pairIn` takes its own page's refusals out again. That each list holds what
+was planted, and so fails a test that leaves it there, is proved in every
+project: `e2e/smoke.spec.ts` plants a request to another origin (a second
+page of the profile, sent to the test's own loopback server; a load that the
+page's policy refuses would not serve, since WebKit reports no request for
+one), an error thrown in a timer of the page and an error written to the
+console, and `e2e/policy.spec.ts` a string given to a markup sink. `pairIn`
+pairs a profile with no one at the
 terminal and returns once the page runs as the device that the terminal
 printed: it moves the page to Settings and reads there until that device's
 id stands, and only then awaits the line's `live`, which a pairing that is
@@ -238,6 +248,84 @@ fixtures also hold what more than one spec needs of the policy's trials: the
 waits (`LIVE_WAIT_MS`, `WORKER_WAIT_MS`), the markup sink given a string
 (`assignMarkup`), and the guard's reports awaited and taken out
 (`takeViolations`, `SINK_REFUSED`).
+
+## The look
+
+The look of the client (`docs/superpowers/specs/2026-11-17-agent-inbox-web-look-and-feel.md`)
+is the tokens of `src/styles/tokens.css`, the classes of `src/styles/base.css`
+and `chat.css`, and the components under `src/ui/look`. What can be said of
+it without a browser is said by the unit tests under `test/policy` (the
+tokens' contrast from a declared table, the sheets' pinned declarations, the
+scans). What only a browser can say is measured on the gallery, in WebKit and
+in Chromium, by `e2e/gallery.spec.ts`.
+
+**The gallery** (`e2e/gallery/`) is a page of the tests' own: one entry of
+`states.tsx` for each state of each component, drawn by the app's own
+components over the app's own sheets, with fixture text and no word of a real
+session. With no query the page draws a section for every state that is not
+marked `page`; with `?state=<id>` it draws that state alone, a `page` state
+as the whole viewport (the frame, the navigation, a sheet, the pane);
+`?theme=light` or `dark` sets the theme as the app does. After its main
+element the page always draws its index, a hidden list of every state's id,
+component and whether it is a page, so that a spec learns the states from
+the page and imports nothing of the gallery.
+
+**It is no part of the bundle.** `npm run build` never makes it and
+`vite.config.ts` does not name it. It has a configuration of its own
+(`e2e/gallery/vite.config.ts`), which `buildGallery` of
+`e2e/support/gallery.ts` runs into a directory the caller names: the global
+setup of an end-to-end run builds it into `<state directory>/gallery`, which
+the teardown removes, and `readEnv().galleryDir` names it. A build that
+fails stops the run with what Vite said. `test/policy/bundle.test.ts` holds
+the production bundle to holding nothing of the gallery, and
+`test/policy/sources.test.ts` holds every file under `src` to importing
+nothing from outside `src`.
+
+**How one state is opened in a test.** No server serves the gallery.
+`openGallery` hands its files to the page by interception, under the
+gateway's own origin and with the five headers the gateway sent with its own
+page (the policy among them, read once from `GET /`), so the gallery runs
+under the policy the app runs under and asks the gateway for nothing:
+
+```ts
+import { expect, test } from "./fixtures";
+import { galleryStates, openGallery } from "./support/gallery";
+
+test("aSheetIsDrawn", async ({ page }) => {
+  await openGallery(page, { state: "sheet-foot", theme: "dark" });   // one state, alone
+  await expect(page.getByTestId("sheet")).toBeVisible();
+  await openGallery(page);                                           // the whole gallery
+  const states = await galleryStates(page);                          // { id, component, page } of each
+});
+```
+
+In the whole gallery a state is the section `[data-state="<id>"]`. The path
+is `/__gallery/index.html` of the gateway's origin, which the gateway itself
+does not answer; `/assets/<name>` is answered from the gallery's build for
+the files that build emitted and for no other.
+
+**The helpers** of `e2e/support/look.ts` (the addendum's 10.2) take a page as
+it stands, the gallery's or the app's:
+
+| Helper | What it does |
+|---|---|
+| `contrast(page)` | In one synchronous pass in the page: every visible text that matches `TEXT_SELECTORS`, its colour over the backgrounds from the root down to it, must be 4.5:1 or more; every boundary that matches `BOUNDARY_SELECTORS`, its border over what lies outside it (or its fill, where it draws no border), must be 3:1 or more. A disabled control and what is faded are left out. It gives `{ measured, failures }`, each failure named by its element's test id or class and its text |
+| `setTheme(page, theme)` | Sets `data-theme` on the root, as the app does; `null` takes it away |
+| `focusKept(page, act)` | The element that has the focus before `act` is the same node after it, still in the document and focused, with its selection range |
+| `literal(page, holders)` | With the hostile fixture on screen (`HOSTILE`): every element that `holders` selects has it as text; the body holds no `img`, `iframe` or `script`; no link leaves the origin without `rel="noopener noreferrer"` and `target="_blank"`; and a real click on each such link opens a page with no opener while this page stays where it is |
+| `WIDTHS` | The widths a screen is tried at: 320, 390, 700, 1,100 and 1,440 |
+
+`e2e/gallery.spec.ts` holds the gallery to: the floors in both themes, over
+the whole gallery and each page state, and under the pointer on a risky
+button; no state told by colour alone; every icon inside its grid, in the
+colour of what holds it, at its size; a long label wrapped and a command
+whole; every control 44 by 44 or more; the phone's keyboard, emulated by a
+viewport shrunk under a focused field, hiding the bar and keeping the field
+in view; a sheet at the foot on a phone and centred from 700; only a pane
+scrolling; a field's focus and selection kept through a redraw beside it;
+hostile text staying text; nothing moving for a reader who asked for less
+motion; and a tap on the end of a row being the row's, and no hidden
+button's.
 
 ## Spikes
 
