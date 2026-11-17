@@ -1,0 +1,102 @@
+// The item screen of a poll, a yes/no item or a notice (S6): what scrolls,
+// what is pinned, and the answer bar; and what a screen shows of an item while
+// it shows a version of it (S6.8). A chat opens the chat screen instead.
+// ItemScreen.swift, carried, less CollapsedPanel, which is a chat's.
+//
+// Every string from the item is as the gateway sent it (C0.4): the question,
+// the command, the labels and the descriptions are never trimmed, normalized
+// or re-wrapped. Only the bar's buttons cut a description, to its first line
+// (S6.3).
+import { sameServedDigest } from "../digest";
+import * as L from "../lines";
+import type { LocalState } from "../stream/local";
+import type { Command, Item } from "../wire/item";
+import { answerBar, offlineLine, optionButton } from "./answerBar";
+import type { AnswerBar, OptionButton, TypeSize } from "./answerBar";
+import { defaultLine } from "./defaultLine";
+import { headerLines } from "./headerLine";
+import type { HeaderLine } from "./headerLine";
+
+export interface ItemScreen {
+  // The lines that head the scrolling text (S6.2).
+  header: HeaderLine;
+  // The question, shown whole at the top of the pinned panel (S6.2): the
+  // item's `ask` as it stands, null when withheld. A notice's is its text.
+  question: string | null;
+  // A permission dialog's command, shown whole under the question (S6.1, S6.7).
+  command: Command | null;
+  // What happens if John does nothing (S4.6); null for a withheld item with no deadline, whose default is withheld.
+  defaultLine: string | null;
+  // The answers, or the line in their place.
+  bar: AnswerBar;
+  // The scrolling Options block: every option in the producer's order, each with its whole description (C1.2, S6.2).
+  optionsBlock: OptionButton[];
+  // Everything else the asker wrote, shown as `contextFormat` says (C0.4,
+  // C1.1); null in every form but a fetch of the one item.
+  context: string | null;
+  contextFormat: string | null;
+  // A multi-question form's step, `1 of 3` (S6.11); null for an item that is no form.
+  step: string | null;
+}
+
+// The screen of `item` as of `nowMs`, laid out for `size`. `timeZone` is the
+// zone of the clock times in the header and the default line.
+//
+// `shownVersion` is the version the screen shows, null before it shows one.
+// While hera serves the item with another digest than that version's, the bar
+// is `changed` until John takes the new version (S6.8). `local` is the
+// device's own marks: an item whose answer, or other write, is on its way, or
+// whose answer waits in the outbox, offers no answer, as its row does not,
+// and the bar says where it is in place of the answers it would offer. The
+// answer flow's refusal of a second answer stays behind it. The bar's rules
+// are answerBar's.
+export function itemScreen(p: { item: Item; shownVersion: Item | null; nowMs: number; timeZone: string; size: TypeSize; local: LocalState }): ItemScreen {
+  const item = p.item;
+  return {
+    header: headerLines(item, p.nowMs, p.timeZone),
+    question: item.ask,
+    command: item.command,
+    defaultLine: defaultLine(item, p.nowMs, p.timeZone),
+    bar: answerBar(item, p.shownVersion, p.size, p.local),
+    optionsBlock: (item.options ?? []).map((option) => optionButton(option, option.description)),
+    context: item.context,
+    contextFormat: item.context_format,
+    step: item.form === null ? null : L.formStep(item.form.step, item.form.steps),
+  };
+}
+
+// What a screen shows of an item while it shows a version of it, the one John
+// read (S6.8). The screen notes the versions it shows in ItemCopies (`show`,
+// `versionOf`, `takeNewVersion`).
+//
+// While hera serves the item with the digest of the version shown, or before
+// one is shown, the screen is the item's own, a newer copy's context and
+// marks included. Once the item has changed from it, the version's text stays
+// still, the question and the default line John read, under the bar of the
+// item as it now stands: changedShowNewVersion's line until he takes the new
+// one, or the line the item resolved on once it left the stream (answerBar's
+// rules 1 and 2).
+export interface ShownScreen {
+  // The version whose text shows: the one John read while the item has changed from it, else the item.
+  item: Item;
+  // What shows of that version: its header, question, command, default line,
+  // options and context. Its own bar does not show; `bar` does.
+  content: ItemScreen;
+  // The bar of the item as it now stands.
+  bar: AnswerBar;
+  // The line above the bar's options while hera cannot be reached (offlineLine), null otherwise.
+  offlineLine: string | null;
+}
+
+// The screen of `item` while the screen shows `version`, null before it shows
+// one, laid out as itemScreen lays it out for `nowMs`, `timeZone`, `size` and
+// the device's own marks, `local`. `offline` says that hera cannot be
+// reached.
+export function shownScreen(p: { item: Item; version: Item | null; nowMs: number; timeZone: string; size: TypeSize; local: LocalState;
+  offline: boolean }): ShownScreen {
+  const laidOut = { nowMs: p.nowMs, timeZone: p.timeZone, size: p.size, local: p.local };
+  const current = itemScreen({ item: p.item, shownVersion: p.version, ...laidOut });
+  const offline = offlineLine(current.bar, p.item, p.offline);
+  if (p.version === null || sameServedDigest(p.version, p.item)) return { item: p.item, content: current, bar: current.bar, offlineLine: offline };
+  return { item: p.version, content: itemScreen({ item: p.version, shownVersion: null, ...laidOut }), bar: current.bar, offlineLine: offline };
+}
