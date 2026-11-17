@@ -2,7 +2,7 @@
 // into a directory of its own, stamped, and scanned, and built again under
 // each other NODE_ENV to see that the build is one build. dist/ is never touched.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { stamp } from "../../scripts/stamp.mjs";
+import { OWED, stamp } from "../../scripts/stamp.mjs";
 import { listFiles, nodePath, readText, removeDir, run, tempDir, webRoot } from "../support/node";
 import { scanHtml, scriptsOf } from "./scan";
 
@@ -16,6 +16,7 @@ const count = (text: string, word: string): number => text.split(word).length - 
 
 let out = "";
 let js = "";   // the text of every .js file under out, joined
+let owed: string[] = [];   // what stamp said this build still owes a production gateway
 const built: string[] = [];   // every directory a build was made into, removed at the end
 
 // Builds the real project as `npm run build` does, into a directory of its
@@ -38,7 +39,7 @@ beforeAll(() => {
   const done = build(process.env.NODE_ENV);
   expect(done.status, done.stderr).toBe(0);
   out = done.dir;
-  stamp(out);
+  owed = stamp(out).owed;
   js = listFiles(out).filter((f) => f.endsWith(".js")).map((f) => readText(out + "/" + f)).join("");
 }, 120000);
 
@@ -90,6 +91,16 @@ describe("the built bundle (P1, 6.1)", () => {
     for (const path of build.files) expect(path).toMatch(/\.(html|js|css|json|webmanifest|png)$/);
     expect(readText(out + "/index.html")).toContain('<meta name="inbox-bundle" content="' + build.bundle + '">');
   });
+  // P6 of the closing wave: stamp refuses what the gateway's production start
+  // refuses, but for the root files this build does not make yet, which OWED
+  // names. The list is exactly what is missing: once the build makes the worker
+  // or the manifest, this fails until its name is taken out of OWED in
+  // scripts/stamp.mjs, and from then on stamp refuses a build without it.
+  it("theBuildOwesAProductionGatewayExactlyWhatStampNames", () => {
+    expect(owed).toEqual([...OWED]);
+    for (const path of OWED) expect(listFiles(out), path).not.toContain(path.slice(1));
+  });
+
   // P5 of the closing wave: under any NODE_ENV but "production" Vite and the
   // Preact preset would build another bundle, with preact/debug in it, than
   // the one this file scans. The configuration pins the build, so the id is one.

@@ -1,6 +1,9 @@
-// The bundle id and build.json (9.3), by the rules the gateway reads too (G8).
+// The bundle id and build.json (9.3), by the rules the gateway reads too (G8):
+// what its `load_bundle` refuses of a production bundle is refused here, each
+// refusal with its reason, and what it serves is what is hashed and listed.
+import { mkdirSync, symlinkSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { stamp } from "../scripts/stamp.mjs";
+import { OWED, stamp } from "../scripts/stamp.mjs";
 import { exists, readText, removeDir, tempDir, writeText } from "./support/node";
 
 const TOKEN = "__INBOX_BUNDLE_ID__";
@@ -48,25 +51,89 @@ describe("stamp (9.3)", () => {
     const twice = build();
     stamp(twice);
     const first = readText(twice + "/build.json");
-    expect(() => stamp(twice)).toThrow();
+    expect(() => stamp(twice)).toThrow("not stamped: /index.html holds the token 0 times, not once");
     expect(readText(twice + "/build.json")).toBe(first);
 
     const none = build();
     writeText(none + "/index.html", "<p>\n");
-    expect(() => stamp(none)).toThrow();
+    expect(() => stamp(none)).toThrow("not stamped: /index.html holds the token 0 times, not once");
     expect(exists(none + "/build.json")).toBe(false);
 
     const two = build();
     writeText(two + "/index.html", INDEX + INDEX);
-    expect(() => stamp(two)).toThrow();
+    expect(() => stamp(two)).toThrow("not stamped: /index.html holds the token 2 times, not once");
     expect(exists(two + "/build.json")).toBe(false);
     expect(readText(two + "/index.html")).toBe(INDEX + INDEX);
 
     const worker = build();
     writeText(worker + "/sw.js", "const BUNDLE=1;\n");
-    expect(() => stamp(worker)).toThrow();
+    expect(() => stamp(worker)).toThrow("not stamped: /sw.js does not hold the token");
     expect(exists(worker + "/build.json")).toBe(false);
     expect(readText(worker + "/index.html")).toBe(INDEX);
+  });
+
+  // The gateway's `_file` serves a link that resolves to a file under the
+  // root, so a link that the stamp passed over would be served outside the
+  // bundle id. No build of this project makes one: a link stops the stamp.
+  it("aLinkIsNoFileOfTheBundle", () => {
+    const outside = tempDir("inbox-stamp-outside-");
+    made.push(outside);
+    writeText(outside + "/x.js", "console.log(3);\n");
+    const links: [string, (dir: string) => string][] = [
+      ["/assets/b.js", (dir) => dir + "/assets/a.js"],       // to a file of the bundle
+      ["/assets/c.js", () => outside + "/x.js"],             // out of the root
+      ["/assets/d.js", (dir) => dir + "/assets/absent.js"],  // to nothing
+      ["/sw.js", (dir) => dir + "/assets/a.js"],             // a root file that is a link
+      ["/icons", (dir) => dir + "/assets"],                  // a directory that is a link
+    ];
+    for (const [path, target] of links) {
+      const dir = build();
+      symlinkSync(target(dir), dir + path);
+      expect(() => stamp(dir), path).toThrow("not stamped: " + path + " is neither a directory nor a regular file");
+      expect(exists(dir + "/build.json"), path).toBe(false);
+      expect(readText(dir + "/index.html"), path).toContain(TOKEN);
+    }
+  });
+
+  // The gateway's production start asks for index.html, sw.js and
+  // manifest.webmanifest (and build.json, which is written here). The second
+  // argument names those the build does not make yet; with none owed, a
+  // bundle that is not whole is not stamped.
+  it("aBundleThatIsNotWholeIsNotStamped", () => {
+    const bare = build();
+    expect(() => stamp(bare, [])).toThrow("not stamped: there is no /sw.js");
+    writeText(bare + "/sw.js", 'const BUNDLE="__INBOX_BUNDLE_ID__";\n');
+    expect(() => stamp(bare, [])).toThrow("not stamped: there is no /manifest.webmanifest");
+    expect(() => stamp(bare, ["/sw.js"])).toThrow("not stamped: there is no /manifest.webmanifest");
+    expect(exists(bare + "/build.json")).toBe(false);
+    expect(readText(bare + "/index.html")).toBe(INDEX);
+    writeText(bare + "/manifest.webmanifest", "{}\n");
+    const whole = stamp(bare, []);
+    expect(whole.files).toEqual(["/assets/a.js", "/assets/b.css", "/manifest.webmanifest"]);
+    expect(whole.owed).toEqual([]);
+
+    // index.html is owed by no one, whatever the list says.
+    const headless = tempDir("inbox-stamp-");
+    made.push(headless);
+    writeText(headless + "/assets/a.js", "console.log(1);\n");
+    expect(() => stamp(headless)).toThrow("not stamped: there is no /index.html");
+    expect(() => stamp(headless, ["/index.html", "/sw.js", "/manifest.webmanifest"])).toThrow("not stamped: there is no /index.html");
+    expect(exists(headless + "/build.json")).toBe(false);
+
+    // What is owed and absent is told; what is owed and there is stamped like any file.
+    expect(OWED).toEqual(["/sw.js", "/manifest.webmanifest"]);
+    expect(stamp(build()).owed).toEqual(["/sw.js", "/manifest.webmanifest"]);
+    const half = build();
+    writeText(half + "/manifest.webmanifest", "{}\n");
+    expect(stamp(half).owed).toEqual(["/sw.js"]);
+  });
+
+  it("aDirectoryThatIsNotThereIsNotStamped", () => {
+    const dir = build();
+    expect(() => stamp(dir + "/absent")).toThrow("not stamped: " + dir + "/absent is not a directory");
+    expect(() => stamp(dir + "/index.html")).toThrow("not stamped: " + dir + "/index.html is not a directory");
+    mkdirSync(dir + "/empty");
+    expect(() => stamp(dir + "/empty")).toThrow("not stamped: there is no /index.html");
   });
 
   it("one byte changes the id", () => {
@@ -86,7 +153,7 @@ describe("stamp (9.3)", () => {
     for (const path of outOfForm) {
       const dir = build();
       writeText(dir + "/" + path, "x\n");
-      expect(() => stamp(dir), path).toThrow("/" + path);
+      expect(() => stamp(dir), path).toThrow("not stamped: /" + path + " is not a file the gateway serves");
       expect(exists(dir + "/build.json"), path).toBe(false);
       expect(readText(dir + "/index.html"), path).toContain(TOKEN);
     }

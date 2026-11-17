@@ -46,6 +46,22 @@ lines of each emitted file's path and hash. `scripts/stamp.mjs` writes it into
 `dist/index.html`. The gateway serves `web/dist`; in development it looks each
 file up as it is asked, so a rebuild shows at the next reload.
 
+The build is one build: it sets `NODE_ENV` to `production` itself and refuses
+any mode but production's, so the bundle and its id are the same whatever the
+caller's environment holds.
+
+The stamp refuses what the gateway's production start refuses (`load_bundle`
+in `gateway/agent_inbox/api/static.py`) and lists what the gateway serves: a
+file whose name is out of the gateway's form stops it, and so does a link,
+which the gateway would serve outside the id. One difference stands for now.
+A production gateway does not start without `/sw.js` and
+`/manifest.webmanifest`, and this build makes neither yet: the worker and the
+manifest are later plans'. Until then the stamp writes
+`not yet whole: a production gateway asks also for ...` before its last line,
+and `dist` is the development gateway's alone. `OWED` in `scripts/stamp.mjs`
+names the two; a name leaves it in the commit that first builds its file, and
+from then on a build without that file is not stamped.
+
 What the page is at this point: the shell. It makes the Trusted Types policy
 first, opens its database, pairs (from the link's fragment, or from the link
 or the code pasted into the unpaired screen's field), syncs while it is

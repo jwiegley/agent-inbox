@@ -12,20 +12,42 @@
 //    least once.
 // 5. /build.json is written last, with the paths less /index.html and /sw.js.
 //
+// The gateway's side is `load_bundle` and `_file` of its api/static.py, and
+// the two agree. A name is of the gateway's form when it is one of the files
+// at the root, or lies directly under assets/ or icons/, is spelt as NAME has
+// it and ends in one of the six extensions; so `files` holds only
+// /manifest.webmanifest, /assets/<name> and /icons/<name>, each a file of
+// the bundle under exactly that spelling, since the names are the
+// directory's own listing. The gateway serves a link that resolves to a file
+// under the root; here an entry that is neither a directory nor a regular
+// file stops the stamp, so that nothing is served that the id does not cover.
+// In production the gateway does not start without /index.html, /sw.js,
+// /manifest.webmanifest and /build.json: a bundle without one of the first
+// three is not stamped, but for those in OWED.
+//
 // As a program: node scripts/stamp.mjs [distDir], the default being dist.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const TOKEN = "__INBOX_BUNDLE_ID__";
 const AT_THE_ROOT = ["/index.html", "/sw.js", "/manifest.webmanifest"];
+// The files of AT_THE_ROOT that this build does not make yet: the worker and
+// the manifest are later plans'. Until each is built, a production gateway
+// refuses this bundle (`sw.js is not a file of the bundle`) and the
+// development gateway serves it. A name leaves this list in the commit that
+// first builds its file, and from then on a build without it is not stamped;
+// test/policy/bundle.test.ts fails while a file that is built is still here.
+export const OWED = Object.freeze(["/sw.js", "/manifest.webmanifest"]);
 const IN_A_DIRECTORY = /^\/(?:assets|icons)\/([^/]+)$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const EXTENSION = /\.(?:html|js|css|json|webmanifest|png)$/;
 
 /**
  * Every regular file under a directory, as paths from it with a leading "/".
+ * Throws for an entry that is neither a directory nor a regular file: a link,
+ * whatever it leads to, is no file of the bundle.
  * @param {string} directory
  * @param {string} prefix
  * @returns {string[]}
@@ -36,6 +58,7 @@ function filesUnder(directory, prefix) {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     if (entry.isDirectory()) found.push(...filesUnder(join(directory, entry.name), prefix + entry.name + "/"));
     else if (entry.isFile()) found.push(prefix + entry.name);
+    else throw new Error("not stamped: " + prefix + entry.name + " is neither a directory nor a regular file");
   }
   return found;
 }
@@ -71,15 +94,22 @@ function tokens(text) {
 /**
  * Stamps a build: computes the bundle id, puts it where the token stands and
  * writes build.json. Throws, with nothing written, when a rule is broken.
+ * `owed` names the files at the root that the build may still lack (OWED);
+ * /index.html is owed by no build. What was owed and is not there is returned.
  * @param {string} distDir
- * @returns {{ bundle: string, files: string[] }}
+ * @param {readonly string[]} [owed]
+ * @returns {{ bundle: string, files: string[], owed: string[] }}
  */
-export function stamp(distDir) {
+export function stamp(distDir, owed = OWED) {
+  if (statSync(distDir, { throwIfNoEntry: false })?.isDirectory() !== true) throw new Error("not stamped: " + distDir + " is not a directory");
   const paths = filesUnder(distDir, "/").filter((path) => path !== "/build.json").sort();
   for (const path of paths) {
     if (!isOfTheGatewaysForm(path)) throw new Error("not stamped: " + path + " is not a file the gateway serves");
   }
-  if (!paths.includes("/index.html")) throw new Error("not stamped: there is no /index.html");
+  const absent = AT_THE_ROOT.filter((path) => !paths.includes(path));
+  for (const path of absent) {
+    if (path === "/index.html" || !owed.includes(path)) throw new Error("not stamped: there is no " + path);
+  }
 
   const lines = paths.map((path) => path + " " + sha256Hex(readFileSync(join(distDir, path))) + "\n");
   const bundle = sha256Hex(lines.join(""));
@@ -93,10 +123,13 @@ export function stamp(distDir) {
   if (worker !== undefined) writeFileSync(join(distDir, "sw.js"), worker.replaceAll(TOKEN, bundle));
   const files = paths.filter((path) => path !== "/index.html" && path !== "/sw.js");
   writeFileSync(join(distDir, "build.json"), JSON.stringify({ bundle, files }) + "\n");
-  return { bundle, files };
+  return { bundle, files, owed: absent };
 }
 
 const program = process.argv[1];
 if (program !== undefined && realpathSync(program) === fileURLToPath(import.meta.url)) {
-  console.log("stamped " + stamp(process.argv[2] ?? "dist").bundle);
+  const stamped = stamp(process.argv[2] ?? "dist");
+  // Said before the id, which stays the last line: this bundle is the development gateway's alone until nothing is owed.
+  if (stamped.owed.length > 0) console.error("not yet whole: a production gateway asks also for " + stamped.owed.join(" and "));
+  console.log("stamped " + stamped.bundle);
 }
