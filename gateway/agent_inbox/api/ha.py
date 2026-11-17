@@ -13,9 +13,10 @@ comes from, and its checks run in C7.3's order, the first failure its refusal:
   address is the peer's, and where `ha_host` is another machine's, as in production, the check cannot be passed from
   hera itself, whose processes connect from hera's own address. In the web mode it is the one read from the end of
   the forwarded header (`proxy`; C0.7, CC-77), Home Assistant's as Vulcan's nginx saw it. Behind a loopback listener
-  any process on hera is a loopback peer and can write that header: H2 then stops other machines of the LAN, and no
-  longer a process on hera; H1 still stops both, since hera holds only the hash of Home Assistant's secret (C7.6;
-  CC-82; the web app's design, 5.6);
+  any process on hera is a loopback peer and can write that header, and a process on a forwarder's machine reaches
+  hera's route as that machine's nginx does: H2 then stops the machines of the LAN other than hera and the
+  forwarders, and no longer a process on either; H1 still stops them all, since hera holds only the hash of Home
+  Assistant's secret (C7.6; CC-82; the web app's design, 5.6);
 - the body's shape, `malformed`;
 - H3, the user: `user_id` is `ha_user_id`, `ha_user`;
 - the iPhone: the device that `ha_iphone` names is an active one (`Notifier.on`), `ha_device`;

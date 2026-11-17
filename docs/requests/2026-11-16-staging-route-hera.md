@@ -28,7 +28,7 @@ johnw.omlxProxy.routes = [
 
 The paths are nix-config's, written from the directory that holds its checkout, so `nix/config/launchd.nix` is `config/launchd.nix` in the repository. The line numbers are those of a reading made on 2026-11-16; where the code has moved, the code is followed.
 
-(a) **This route's origin server admits Vulcan's address alone and denies every other.** Today every route's server takes the module's whole `allowedSources` (`nix/config/launchd.nix:105-107`, where the list is made, and `:223-224`, where each route's server writes it before `deny all`). hera's list holds more peers than Vulcan. The Vulcan vhost refuses one path of the gateway to every address and writes no access log; a peer that reaches the route directly passes neither rule.
+(a) **This route's origin server admits Vulcan's address alone and denies every other.** Today every route's server takes the module's whole `allowedSources` (`nix/config/launchd.nix:105-107`, where the list is made, and `:223-224`, where each route's server writes it before `deny all`). hera's list holds more peers than Vulcan. The Vulcan vhost refuses one path of the gateway, `/v1/ha/`, to every address and writes no access log; a peer that reaches the route directly is held to neither rule.
 
 (b) **This route's server writes no access log.** Today each route's server writes one (`launchd.nix:221`). A request path names item and session ids and a search's words, and the gateway itself keeps no access log for that reason.
 

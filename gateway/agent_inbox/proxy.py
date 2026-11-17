@@ -16,8 +16,10 @@ route without Vulcan and sends a list of its own is still the last entry, its ow
 
 What this cannot stop: a process on hera itself. It connects to the loopback listener as a loopback peer, as hera's
 nginx does, and writes the header as it likes, so it is whatever client it says (the design's 5.6, "H2 after the
-change"). The limits and the intake's source check that are by this address stop other machines, not hera's own
-processes.
+change"). Nor a process on a forwarder's machine: it reaches hera's route as that machine's nginx does, hera's nginx
+appends the forwarder's address to the list it sent, and the entry before that, its own text, is read as the client.
+The limits and the intake's source check that are by this address stop the machines other than hera and the
+forwarders, not a process on either.
 """
 import ipaddress
 from collections.abc import Sequence

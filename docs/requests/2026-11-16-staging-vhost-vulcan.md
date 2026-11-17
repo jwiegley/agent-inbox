@@ -95,7 +95,7 @@ Why each setting that differs from an ordinary vhost is as it is:
 
 ## 7. How it is checked after the switch
 
-1. `curl -sI https://inbox-dev.vulcan.lan/pair` from a machine that trusts the root shows the gateway's `Content-Security-Policy` header and no header of nginx's making beside the usual `Server` and `Date`, while the development gateway runs.
+1. `curl -s -D - -o /dev/null https://inbox-dev.vulcan.lan/pair` from a machine that trusts the root shows the gateway's `Content-Security-Policy` header, while the development gateway runs. It is a GET that prints the response's headers: the pages take GET alone, so a HEAD, as `curl -I` sends, is answered 401. Beside nginx's usual `Server` and `Date`, any header that Vulcan's nginx adds to every vhost is to be reported back, by its name, so that the page's policy can be checked against it.
 2. `curl -s https://inbox-dev.vulcan.lan/v1/sync` prints a JSON refusal whose `code` is `signature_missing`, while it runs.
 3. `curl -s -o /dev/null -w '%{http_code}' -X POST https://inbox-dev.vulcan.lan/v1/ha/answer` prints 403, whether it runs or not.
 
