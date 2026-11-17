@@ -39,7 +39,8 @@ The repository that all of this reads is `repo_of`'s: the conductor's own, `cfg.
 never another. In development it is the stand-in under the state directory, `<state>/review/conductor.git` (DEV_REPO),
 once `dev-fleet review` has made one (`devfleet.review`; C4.6, CC-94): a bare repository that holds the conductor's
 commits by reference and the development fleet's own, so that the development review has a change to show, and an
-approval of its head takes that change and not whatever the director has committed since. Only the git moves there:
+approval of its head takes that change and not whatever the director has committed since. It is read only while it
+is a repository with a commit at its HEAD, which is how that command puts it there. Only the git moves there:
 the copy is still run by the conductor's own interpreter (`cfg.conductor_python`) through the launcher, on the stores
 of `launch.data_dir`."""
 import asyncio
@@ -57,7 +58,7 @@ from agent_inbox import copycaps, ids
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.config import Config, replace_file
-from agent_inbox.gitrepo import GitFailed, check_approval, commits, diff, head, run_git
+from agent_inbox.gitrepo import GitFailed, check_approval, commits, diff, head, run_git, stands
 from agent_inbox.launch import call_launcher, data_dir
 from agent_inbox.limits import PATHS, PAUSE_CAUSE, Switches
 from agent_inbox.logrule import log_event
@@ -109,11 +110,15 @@ def _unheld(sha256: dict[str, str]) -> tuple[str, ...]:
 def repo_of(cfg: Config) -> Path:
     """The repository whose commits the review lists and an approval takes its copy from. In production it is the
     conductor's, `cfg.conductor_dir`, always, and nothing of the state directory is looked at. In development it is
-    the stand-in, `cfg.state_dir / DEV_REPO`, while that is a directory (`devfleet.review.change` makes it), else the
-    conductor's."""
+    the stand-in, `cfg.state_dir / DEV_REPO`, while one stands there, else the conductor's. A stand-in stands where
+    that directory is itself a repository whose HEAD names a commit (`gitrepo.stands`), as `devfleet.review.change`
+    puts one there, whole: never because a directory is at the path, which git would take for a part of whichever
+    repository encloses the state directory, and never a repository with no commit, whose HEAD no review can read.
+    A git that cannot tell is GitFailed, as it is for every reader of the review: the conductor's is not read in a
+    stand-in's place for a fault."""
     if cfg.env == "dev":
         stand_in = cfg.state_dir / DEV_REPO
-        if stand_in.is_dir():
+        if stands(stand_in):
             return stand_in
     return cfg.conductor_dir
 
@@ -406,8 +411,8 @@ class CopyGuard:
     async def _count(self, info: CopyInfo) -> None:
         """Count the commits and the files changed from the copy to HEAD, in `repo_of(cfg)`, in threads, unless they
         were counted from this copy to this HEAD already. A git that fails leaves the last count."""
-        repo = repo_of(self.cfg)
         try:
+            repo = await asyncio.to_thread(repo_of, self.cfg)
             tip = await asyncio.to_thread(head, repo)
             if self._counts is not None and (self._counts["commit"], self._counts["head"]) == (info.commit, tip):
                 return

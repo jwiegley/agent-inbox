@@ -30,7 +30,7 @@ from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, confirm_pairing, issue_pair_code,
                                  revoke_device, roster)
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
-from agent_inbox.routercopy import PATHSPECS, _blob, _hashes, approve, repo_of, router_status
+from agent_inbox.routercopy import DEV_REPO, PATHSPECS, _blob, _hashes, approve, repo_of, router_status
 from agent_inbox.sanitize import sanitize
 from agent_inbox.server import AlreadyServing, pin_of, serve, serving
 from agent_inbox.shape.risk import risk_report
@@ -541,7 +541,12 @@ def approve_router(args: argparse.Namespace, cfg: Config) -> int:
     here warns. The repository is `routercopy.repo_of`'s: the conductor's, or in development the stand-in for it once
     `dev-fleet review` has made one, which holds every commit of the conductor's by its id, and whose HEAD is then
     the commit approved where none is given."""
-    return _approve_commit(cfg, args.commit, repo_of(cfg), "router copy", "", router_status, approve, PATHSPECS,
+    try:
+        repo = repo_of(cfg)
+    except GitFailed as err:  # whether a stand-in stands could not be told: nothing is read in its place
+        print(f"cannot read {cfg.state_dir / DEV_REPO}: {err}", file=sys.stderr)
+        return 1
+    return _approve_commit(cfg, args.commit, repo, "router copy", "", router_status, approve, PATHSPECS,
                            files_at=_copy_files, lacking=_lacking_r1r2)
 
 

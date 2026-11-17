@@ -9,8 +9,11 @@ that repository under the state directory, `<state>/review/conductor.git` (`rout
 
 1. A production configuration is refused, then a store with no approved copy, or one whose files do not match their
    hashes (`fleet._development`, `fleet._approved`), and nothing is made.
-2. The stand-in is made where its `HEAD` is not there: `<state>/review`, mode 0700, and a bare repository made with no
-   template, whose HEAD names REF.
+2. `<state>/review` is made, mode 0700, and the run takes its lock there, LOCK (`_alone`): a run that finds another
+   at work is refused, so that one run at a time builds a tree and moves REF. Then, where no stand-in stands
+   (`routercopy.repo_of`'s test: a repository with a commit at its HEAD), a new one is made aside, in a directory of
+   this run's own beside the stand-in's path, `<state>/review/conductor.git.new-<random>`: a bare repository made
+   with no template, whose HEAD names REF. The steps below are then done in it.
 3. Its `objects/info/alternates` is written, whole, each time: one line, the conductor's object directory. So the
    stand-in holds every commit of the conductor's by reference, and copies none.
 4. The approved commit must be one that the stand-in can read, its own or the conductor's.
@@ -21,11 +24,20 @@ that repository under the state directory, `<state>/review/conductor.git` (`rout
    else 1.
 7. The new file is the parent's FILE with LINE at its end, in the parent's mode; the tree is the parent's with that one
    blob changed; and the commit has that tree, that one parent, SUBJECT as its whole message, and WHO as its author
-   and its committer, at the time now. REF then names it.
+   and its committer, at the time now. REF then names it; and a repository that was made aside is only then renamed
+   to the stand-in's path, in the place of whatever was there.
+
+So the stand-in is whole or it is not there (the Task 28 review's parked finding, with M16 and M18 of the whole-branch
+review): a run that is refused at step 4, or that fails at any step, removes what it made aside and leaves the
+stand-in's path as it found it, with no stand-in for `repo_of` to name, and a later run starts again. What a run
+finds at that path that is no stand-in, a plain directory or a repository with no commit, as an earlier build's
+failed run left one, is moved out of the way and removed once a whole one takes its place. On a stand-in that stands,
+a run that fails leaves REF where it was.
 
 The conductor's repository is never written. One command is run in it, `git rev-parse --git-path objects`, which
-writes nothing; every other names the stand-in by `--git-dir` and is run from `<state>/review`, so that git looks for
-no repository from where the command was typed, and writes no object anywhere but under the directory it was given:
+writes nothing; every other names the stand-in, or the one being made aside, by `--git-dir` and is run from
+`<state>/review`, so that git looks for no repository from where the command was typed, and writes no object
+anywhere but under the directory it was given:
 an alternate is read and never written. The commit is made by plumbing alone (`hash-object`, `read-tree` and
 `update-index` on an index file of the stand-in's own, `write-tree`, `commit-tree`, `update-ref`), not by `git
 commit`: no hook runs, nothing is signed and no working tree is needed. Each command is run without git's own
@@ -34,17 +46,22 @@ nothing of John's git configuration (his signing, his templates, his hooks path)
 
 The stand-in is not under `<state>/fleet/`, so `dev-fleet reset` leaves it: the gateway's store, which a reset leaves
 too, may hold a copy approved from it."""
+import contextlib
+import fcntl
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 from agent_inbox.config import Config, replace_file
 from agent_inbox.devfleet import fleet
 from agent_inbox.devfleet.fleet import FleetError
 from agent_inbox.gitrepo import GIT_TIMEOUT_S, GitFailed, git_text
-from agent_inbox.routercopy import DEV_REPO
+from agent_inbox.routercopy import DEV_REPO, _swap_in, repo_of
 
 FILE = "director/notify_discord.py"  # the one file a change touches: a comment at its end changes nothing that runs
 LINE = "# dev-fleet review {n}: a line the development fleet added, for the review to show."
@@ -52,22 +69,67 @@ SUBJECT = "dev-fleet: a change for the review to show ({n})"
 REF = "refs/heads/review"  # the stand-in's one branch, which its HEAD names
 WHO = ("dev-fleet", "dev-fleet@agent-inbox.invalid")  # the author and the committer of every change
 INDEX = "review-index"  # the index file of a change, in the stand-in, there only while the change is made
+LOCK = "change.lock"  # in <state>/review: locked by the one run that is making a change (`_alone`)
 _NUMBERED = re.compile("([0-9]{1,9})".join(re.escape(part) for part in SUBJECT.split("{n}")))
 
 
 def change(cfg: Config) -> dict:
     """One commit more in the stand-in, on what is approved (the module's seven steps), and what it made: `{"repo",
     "base", "parent", "head", "file", "line"}`, the stand-in's path as text, the approved commit, the new commit's
-    parent, the new commit, FILE, and the line it added. A FleetError where it is refused, and where a git command
-    fails, with git's last line."""
+    parent, the new commit, FILE, and the line it added. A FleetError where it is refused, another run at work among
+    the refusals, and where a git command fails, with git's last line. The stand-in is made whole or not at all: a
+    first run builds it aside and renames it into place only once its commit stands, and a run that is refused or
+    fails removes what it built and leaves nothing at the stand-in's path."""
     fleet._development(cfg)
     base = fleet._approved(cfg).commit
     stand_in = cfg.state_dir / DEV_REPO
-    if not (stand_in / "HEAD").exists():
-        stand_in.parent.mkdir(mode=0o700, exist_ok=True)
-        stand_in.parent.chmod(0o700)
-        _git(stand_in, "init", "-q", "--bare", "--template=", f"--initial-branch={REF.removeprefix('refs/heads/')}",
-             str(stand_in))
+    stand_in.parent.mkdir(mode=0o700, exist_ok=True)
+    stand_in.parent.chmod(0o700)
+    with _alone(stand_in.parent):
+        try:
+            stands = repo_of(cfg) == stand_in
+        except GitFailed as error:
+            raise FleetError(f"{stand_in} cannot be read: {error}") from None
+        if stands:
+            parent, head, line = _change(cfg, stand_in, base)
+        else:
+            aside = Path(tempfile.mkdtemp(prefix=f"{stand_in.name}.new-", dir=stand_in.parent))  # mode 0700
+            try:
+                _git(aside, "init", "-q", "--bare", "--template=",
+                     f"--initial-branch={REF.removeprefix('refs/heads/')}", str(aside))
+                parent, head, line = _change(cfg, aside, base)
+                _swap_in(aside, stand_in)
+            except BaseException:
+                shutil.rmtree(aside, ignore_errors=True)
+                raise
+    return {"repo": str(stand_in), "base": base, "parent": parent, "head": head, "file": FILE, "line": line}
+
+
+@contextlib.contextmanager
+def _alone(home: Path) -> Iterator[None]:
+    """Hold an exclusive lock on `home`'s LOCK (`fcntl.flock`), made mode 0600 when it is missing, for as long as the
+    block runs, so that one run at a time makes a change: two at once would build their trees in one index file, and
+    the one whose index the other removed would commit a tree that holds nothing (M16 of the whole-branch review).
+    The lock is the open file's, so it goes with the process however it ends, and the file stays. A lock that another
+    run holds is a FleetError that names that run as its reason; one that cannot be taken otherwise is that
+    OSError."""
+    path = home / LOCK
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise FleetError(f"another dev-fleet review is making a change (it holds {path}): run this one again "
+                             "when that one has ended") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+def _change(cfg: Config, stand_in: Path, base: str) -> tuple[str, str, str]:
+    """Steps 3 to 7 in the repository `stand_in`, the stand-in itself or one being made aside: its alternates, the
+    approved commit `base` read in it, and the commit of the change, which REF then names. The commit's parent, its
+    id and the line it added."""
     _borrow(cfg, stand_in)
     if _run(stand_in, "cat-file", "-e", f"{base}^{{commit}}").returncode:
         raise FleetError(f"the approved commit {base} is not in the conductor's repository, {cfg.conductor_dir}: "
@@ -75,8 +137,7 @@ def change(cfg: Config) -> dict:
     parent = _parent(stand_in, base)
     n = _number(stand_in, parent)
     line = LINE.format(n=n)
-    head = _commit(stand_in, parent, line, SUBJECT.format(n=n))
-    return {"repo": str(stand_in), "base": base, "parent": parent, "head": head, "file": FILE, "line": line}
+    return parent, _commit(stand_in, parent, line, SUBJECT.format(n=n)), line
 
 
 def _borrow(cfg: Config, stand_in: Path) -> None:
