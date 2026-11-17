@@ -12,7 +12,9 @@ subscribed as it was.
 The endpoint is a bearer address: whoever holds it can send that browser a push. It is kept in
 `push_subscriptions.endpoint` and it leaves this module only in a call to its own host. What this module says of it,
 in an audit record, a log line and C7.10's `subscription`, is its host and its SHA-256, the lowercase hex of the
-SHA-256 of the UTF-8 of the whole address, and nothing else; the browser's two keys are said nowhere.
+SHA-256 of the UTF-8 of the whole address, and nothing else; the browser's two keys are said nowhere. A log line is
+given the hash declared as one (`logrule.Sha256`), so that it holds the hash itself, the text by which a record and a
+response name the same subscription; the host it holds as the logging rule writes any word.
 """
 import hashlib
 import re
@@ -20,7 +22,7 @@ import sqlite3
 
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
-from agent_inbox.logrule import log_event
+from agent_inbox.logrule import Sha256, log_event
 from agent_inbox.notify.pushcall import Endpoint
 from agent_inbox.store import txn
 
@@ -50,6 +52,14 @@ def _record(db: sqlite3.Connection, op: str, now: float, request_sig: dict | Non
     """Append the audit record of `op`, `push-subscribe` or `push-unsubscribe`, with `fields`: the device's id, the
     host and the SHA-256 of the address, and a removal's `why`. It joins the caller's transaction."""
     append_audit(db, audit_body(op, now, request_sig=request_sig, **fields), now)
+
+
+def _log(event: str, fields: dict[str, str]) -> None:
+    """Write the log line of a record, `push.subscribed` or `push.unsubscribed`, with the record's own `fields` and no
+    other. The hash is declared to the logging rule as a hash of this module's making, so the line holds it as the
+    record does and not a hash of it; the host is held to that rule as any word is, so one that is no code, as the
+    development fleet's 127.0.0.1, is written by its length and SHA-256."""
+    log_event(event, **{**fields, "endpoint_sha256": Sha256(fields["endpoint_sha256"])})
 
 
 def subscription(db: sqlite3.Connection, device_id: str) -> sqlite3.Row | None:
@@ -85,8 +95,8 @@ def subscribe(db: sqlite3.Connection, device_id: str, endpoint: Endpoint, p256dh
                    "NULL)", (device_id, endpoint.url, p256dh, auth, now))
         _record(db, "push-subscribe", now, request_sig, **new)
     if was is not None:
-        log_event("push.unsubscribed", **was)
-    log_event("push.subscribed", **new)
+        _log("push.unsubscribed", was)
+    _log("push.subscribed", new)
     return True
 
 
@@ -108,7 +118,7 @@ def unsubscribe(db: sqlite3.Connection, device_id: str, why: str, now: float, *,
         for table in ("push_subscriptions", "push_queue", "push_cards"):
             db.execute(f"DELETE FROM {table} WHERE device_id = ?", (device_id,))
         _record(db, "push-unsubscribe", now, request_sig, **was)
-    log_event("push.unsubscribed", **was)
+    _log("push.unsubscribed", was)
     return True
 
 

@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_inbox.api.app import build_app
 from agent_inbox.clock import ts
+from agent_inbox.logrule import Sha256, log_event, safe_value
 from agent_inbox.notify import push
 from agent_inbox.notify.pushcall import usable
 from agent_inbox.notify.webpush import b64u
@@ -175,16 +176,12 @@ def test_the_endpoint_is_in_no_response_no_audit_record_and_no_log(tmp_path, cap
     lines = [json.loads(line) for line in logged]
     events = [line["event"] for line in lines]
     assert events.count("push.subscribed") == 2 and events.count("push.unsubscribed") == 2
-    # The logging rule writes a text longer than a code by its length and SHA-256 (`logrule`), and the endpoint's hash,
-    # 64 characters, is such a text: a line is given the record's own fields, and that is how it holds the hash.
-    hashed = {"len": 64, "sha256": hashlib.sha256(SHA.encode()).hexdigest()}
     made, replaced = ({key: value for key, value in line.items() if key != "at"}
                       for line in [line for line in lines if line["event"].startswith("push.")][:2])
-    assert made == {"event": "push.subscribed", "device_id": d, "host": "web.push.apple.com",
-                    "endpoint_sha256": hashed}
+    assert made == {"event": "push.subscribed", "device_id": d, "host": "web.push.apple.com", "endpoint_sha256": SHA}
     assert replaced == {"event": "push.unsubscribed", "device_id": d, "host": "web.push.apple.com",
-                        "endpoint_sha256": hashed, "why": "replaced"}
-    assert SHA in "".join(audited) and "web.push.apple.com" in "".join(audited)
+                        "endpoint_sha256": SHA, "why": "replaced"}
+    assert SHA in "".join(logged) and SHA in "".join(audited) and "web.push.apple.com" in "".join(audited)
     for text in (*said, *logged, *audited, json.dumps(ctx.health()), repr(usable(APPLE, "prod"))):
         assert SECRET not in text and b64u(AUTH) not in text and b64u(POINT) not in text
 
@@ -229,3 +226,32 @@ def test_the_stores_own_rules_for_a_subscription(tmp_path):
     assert [(record["op"], record["device_id"], record.get("why")) for record in records(ctx)] == [
         ("push-subscribe", other, None), ("push-subscribe", d, None), ("push-unsubscribe", d, "replaced"),
         ("push-subscribe", d, None), ("push-unsubscribe", d, "expired")]
+
+
+def test_a_log_line_holds_the_hash_itself_and_a_host_that_is_no_code_by_the_logging_rule(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = rig(tmp_path, env="dev")
+    address = "http://127.0.0.1:9/" + SECRET                # the form of the fleet's fake; nothing is called
+    sha = hashlib.sha256(address.encode()).hexdigest()
+    host = {"len": 9, "sha256": hashlib.sha256(b"127.0.0.1").hexdigest()}   # no code: it begins with a digit
+    assert push.subscribe(ctx.db, d, usable(address, "dev"), POINT, AUTH, CTX_NOW) is True
+    assert push.unsubscribe(ctx.db, d, "device", CTX_NOW + 1) is True
+    lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [{key: value for key, value in line.items() if key != "at"} for line in lines] == [
+        {"event": "push.subscribed", "device_id": d, "host": host, "endpoint_sha256": sha},
+        {"event": "push.unsubscribed", "device_id": d, "host": host, "endpoint_sha256": sha, "why": "device"}]
+    assert [(record["host"], record["endpoint_sha256"]) for record in records(ctx)] == [("127.0.0.1", sha)] * 2
+    assert SECRET not in "".join(r.getMessage() for r in caplog.records)
+
+
+def test_only_a_hash_that_its_caller_declares_is_logged_as_it_stands(caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    assert safe_value(Sha256(SHA)) and not safe_value(SHA)                 # the caller's word, never the shape
+    assert safe_value(Sha256("a" * 64)) and not safe_value("a" * 64)       # a channel's shape too, when undeclared
+    for value in ("g" * 64, SHA.upper(), SHA[:-1], SHA + "0", SHA + "\n", "Push the fix?", SECRET, ""):
+        assert not safe_value(Sha256(value)) and not safe_value(value)     # declared, and no SHA-256 in lowercase hex
+    assert safe_value(Sha256("held"))                                      # a code, as it is undeclared
+    log_event("check.done", made=Sha256(SHA), said=SHA, wrong=Sha256(SECRET))
+    line = json.loads(caplog.records[-1].getMessage())
+    assert line["made"] == SHA and line["said"] == {"len": 64, "sha256": hashlib.sha256(SHA.encode()).hexdigest()}
+    assert line["wrong"] == {"len": len(SECRET), "sha256": hashlib.sha256(SECRET.encode()).hexdigest()}
