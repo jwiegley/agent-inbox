@@ -121,6 +121,25 @@ time {
   font-size: var(--fs-2);
 }
 
+/* An icon (9): drawn by Icon.tsx in the colour of what holds it. Its size is
+   a class: 1.25rem as it stands, 1rem inside a tag, 1.5rem in the navigation.
+   A row never squeezes one. */
+.icon {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+}
+
+.icon--tag {
+  width: 1rem;
+  height: 1rem;
+}
+
+.icon--nav {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
 /* What follows is the foundation's, kept until the tasks of the look replace
    it (the navigation and the frame, then the components and the pairing
    screens), with each of its literals now a token. */

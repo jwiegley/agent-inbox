@@ -124,4 +124,12 @@ describe("base.css", () => {
     for (const list of ["ul[class]", "ol[class]"]) expectDecls(base, list, { "padding": "0", "list-style": "none" });
     for (const control of ["button", "input", "textarea", "select"]) expectDecls(base, control, { "font": "inherit" });
   });
+
+  // An icon's size is a class (9): 1.25rem as it stands, 1rem inside a tag,
+  // 1.5rem in the navigation; and a row never squeezes one.
+  it("theIconsSizesAreClasses", () => {
+    expectDecls(base, ".icon", { "width": "1.25rem", "height": "1.25rem", "flex": "none" });
+    expectDecls(base, ".icon--tag", { "width": "1rem", "height": "1rem" });
+    expectDecls(base, ".icon--nav", { "width": "1.5rem", "height": "1.5rem" });
+  });
 });
