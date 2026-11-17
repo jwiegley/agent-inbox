@@ -309,8 +309,17 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
     notifier itself stays on, by push alone, while a device holds a push subscription (C7.10). No other device's
     revocation touches either, and nothing of them is logged: under a name that is every device but the newest
     active device of the name, and so the older of two that both carry it, which `agent-inbox pair` offers to
-    revoke once the newer is paired. Where the newer of two is revoked, it was the phone, and its nonces and the
-    queue go; the older is the phone from then, and the notifier gives it its cards again (`policy.turn_on`)."""
+    revoke once the newer is paired.
+
+    Under a name the queue goes by what the revocation leaves, since the same name is the same phone (I-1 of the
+    review of the phone by its name). Where an older active device of the name is left, it is the phone from then
+    and Home Assistant reaches it as before: the nonces are voided, the revoked pairing's being every card's, and
+    the queue is kept as it stands, each row composed again at its attempt, as at a move by a pairing; the notifier
+    gives the cards their buttons again (`policy.turn_on`). Where none is left, the queue is dropped as a turning
+    on drops it (`policy.drop_unposted`), which keeps what a card that stands is owed: a withdrawal that was queued
+    and never made has its close given back, and a card left with no button is remembered, so that the turning on
+    which finds a phone of the name again makes the one and posts the other. Under a device's id the queue is
+    dropped as it stood, as before a key could hold a name."""
     revoker = None if by == "terminal" else by.removeprefix("device:")
     if revoker is not None and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(revoker)):
         raise ValueError(f"a revocation is by the terminal or by device:<id>, not {by!r}")
@@ -336,9 +345,12 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
         from agent_inbox.notify import push
         push.unsubscribe(db, device_id, "revoked", now, removed=unsubscribed)
         if was_the_phone:
-            from agent_inbox.notify import nonces, sender
+            from agent_inbox.notify import nonces, policy, sender
             nonces.void_all(db)
-            sender.drop_queue(db, now)
+            if ids.DEVICE_ID.fullmatch(ha_iphone):
+                sender.drop_queue(db, now)
+            elif phone(db, ha_iphone) is None:  # under a name: only where no phone is left to send the queue to
+                policy.drop_unposted(db, now)
         if notices is not None:
             recount_refreshes(db, notices, now)
     push.log_removed(unsubscribed)  # the transaction has committed: the line of a removal that stands

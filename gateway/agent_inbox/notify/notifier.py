@@ -79,6 +79,7 @@ _LIMIT = "ha-limit"  # C11.8: the check whose episode is a UTC day in which a re
 # meta: the `ha-limit` episode of a UTC day (C7.4), `{"day": "<the UTC date>", "n": <the day's count when its first
 # such report came>}`, kept from that report until the day has ended; absent otherwise.
 LIMITED_KEY = "ha_limited"
+_UNREAD = object()  # what a notifier holds as the phone a name last chose before its first read (`Notifier.phone`)
 
 
 class Notifier:
@@ -107,10 +108,10 @@ class Notifier:
         # The seq up to which a step of this notifier has judged the items (`policy.newest`): its next reads only
         # those changed since. A new notifier has judged none, so a start's first step reads them all.
         self.judged = 0
-        # The device that the pairing's name `ha_iphone` holds last chose as the phone, None before any read and
-        # while it chooses none: what `notifier.phone_chosen` was last logged for, so that the line is written once
-        # for a start and once for a change of the chosen device, and not at every read (`phone`).
-        self._chosen: str | None = None
+        # The device that the pairing's name `ha_iphone` holds last chose as the phone, None while it chose none,
+        # and `_UNREAD` before any read: what `notifier.phone_chosen` was last logged for, so that the line is
+        # written once for a start and once for a change of what is chosen, and not at every read (`phone`).
+        self._chosen: str | None | object = _UNREAD
 
     def on(self) -> bool:
         """Whether the notifier works (C7.6, C7.7, C7.10): while any carrier is on, Home Assistant (`ha_on`) or web
@@ -154,11 +155,14 @@ class Notifier:
         configuration, whether or not the older entry is ever revoked; where no active device carries the name
         there is no phone, and the path is off as it is with a device that is not active.
 
-        Which device a name chose is said in the log, since the roster may hold several of it:
+        What a name chose is said in the log, since the roster may hold several devices of it, or none:
         `notifier.phone_chosen`, with `count`, the active devices of the name, and `device`, the chosen one's id,
-        and no name. It is logged once for a start and once for a change of the chosen device: at this notifier's
-        first read that chooses one, and at each read that chooses another than the read before it did, a read
-        that finds none between two forgetting the choice. Nothing is logged under a device's id."""
+        and no name. It is logged once for a start and once for a change of what is chosen: at this notifier's
+        first read, and at each read that chooses otherwise than the read before it did. Where no active device
+        carries the name the line reads `count` 0 and `device` null, at a start and at a change to none (M-2 of
+        the review of the phone by its name): a name mistyped, or in another case, is a name all the same, and
+        nothing else in the log would say why Home Assistant's path is off. Nothing is logged under a device's
+        id."""
         ha = self.ctx.cfg.ha
         if ha is None:
             return None
@@ -168,8 +172,7 @@ class Notifier:
             device = None if chosen is None else chosen["device_id"]
             if device != self._chosen:
                 self._chosen = device
-                if device is not None:
-                    log_event("notifier.phone_chosen", count=len(named), device=device)
+                log_event("notifier.phone_chosen", count=len(named), device=device)
         return chosen
 
     async def step(self, now: float | None = None) -> None:
