@@ -10,6 +10,14 @@
 // commitPairing of store/db.ts, in one transaction with the wipe a new pairing
 // brings (5.2). So a key hera may never confirm cannot read as the page's own,
 // and the key of a working pairing stays until its successor is taken.
+//
+// The store is every tab's and window's of the browser (7.8), so a record
+// carries its identity, and no call acts on whatever a slot happens to hold:
+// an active record is its device's, by the id hera gave and its point; a
+// pending one is its flow's, by its point and the id of the pairing flow that
+// holds it, and gains the device id and the time of its POST once hera has
+// answered. A call that names a pending record writes only where the record
+// in the store is the one named, in the same transaction.
 import { committed, requested } from "../store/db";
 import { fromBase64Url, toBase64Url, toHex } from "../wire/hex";
 
@@ -47,6 +55,17 @@ export interface PendingKey {
   postedAt: number | null;
   // The six digits hera's 202 matched.
   code: string | null;
+  // The id of the pairing flow that holds the record: the one that staged it,
+  // or the one that last took its wait up. Null in a record no flow was named in.
+  flow: string | null;
+}
+
+// Which pending record a caller means: the key, by its point, and the flow
+// that holds it. A record of another point, or held by another flow, is not
+// the one meant, whatever slot it is in.
+export interface PendingRef {
+  point: string;
+  flow: string | null;
 }
 
 // A record as the store holds it, either one.
@@ -56,6 +75,7 @@ interface KeyRecord {
   device_id: string | null;
   posted_at: number | null;
   code: string | null;
+  flow: string | null;
 }
 
 // A new key: the private half cannot be exported and may only sign.
@@ -79,12 +99,19 @@ export async function fingerprint(point: string): Promise<string> {
 // something no call below wrote.
 function recordOf(value: unknown): KeyRecord | null {
   if (typeof value !== "object" || value === null) return null;
-  const { private_key, point, device_id, posted_at, code }: { [K in keyof KeyRecord]?: unknown } = value;
+  const { private_key, point, device_id, posted_at, code, flow = null }: { [K in keyof KeyRecord]?: unknown } = value;
   if (!(private_key instanceof CryptoKey) || typeof point !== "string") return null;
   if (device_id !== null && typeof device_id !== "string") return null;
   if (posted_at !== null && typeof posted_at !== "number") return null;
   if (code !== null && typeof code !== "string") return null;
-  return { private_key, point, device_id, posted_at, code };
+  // A record written before records named their flow has none, and is no flow's.
+  if (flow !== null && typeof flow !== "string") return null;
+  return { private_key, point, device_id, posted_at, code, flow };
+}
+
+// Whether `record` is the pending record `ref` means.
+function isMeant(record: KeyRecord | null, ref: PendingRef): record is KeyRecord {
+  return record !== null && record.point === ref.point && record.flow === ref.flow;
 }
 
 // The two records of the store `key`. A record that is not a key's reads as
@@ -108,22 +135,50 @@ export class KeyStore {
   async pending(): Promise<PendingKey | null> {
     const record = await this.#read(PENDING);
     if (record === null) return null;
-    return { privateKey: record.private_key, point: record.point, deviceId: record.device_id, postedAt: record.posted_at, code: record.code };
+    return { privateKey: record.private_key, point: record.point, deviceId: record.device_id, postedAt: record.posted_at, code: record.code, flow: record.flow };
   }
 
-  // Keeps a new key as the pending one, in place of any pending before it,
-  // with no device id yet. The active key is not touched.
-  async stage(key: NewKey): Promise<void> {
-    const record: KeyRecord = { private_key: key.privateKey, point: key.point, device_id: null, posted_at: null, code: null };
+  // Keeps a new key as the pending one, held by `flow`, with no device id
+  // yet. It takes the place of a pending record before it: a tap begins the
+  // browser's one pairing, and whatever was pending before it is over. The
+  // active key is not touched.
+  async stage(key: NewKey, flow: string): Promise<void> {
+    const record: KeyRecord = { private_key: key.privateKey, point: key.point, device_id: null, posted_at: null, code: null, flow };
     const tx = this.#db.transaction(STORE, "readwrite");
     tx.objectStore(STORE).put(record, PENDING);
     await committed(tx);
   }
 
-  // Hera's 202 named the device: the pending record gains its device id, when
-  // the pairing was posted and the code that matched. The key stays pending.
-  // It rejects, and writes nothing, when no key is pending.
-  async accepted(deviceId: string, postedAt: number, code: string): Promise<void> {
+  // Hera's 202 named the device: the pending record `ref` means gains its
+  // device id, when the pairing was posted and the code that matched. The key
+  // stays pending. It rejects, and writes nothing, when the pending record is
+  // not the one meant: none, another key's, or another flow's.
+  async accepted(ref: PendingRef, deviceId: string, postedAt: number, code: string): Promise<void> {
+    const named = await this.#rewrite(ref, (record) => ({ ...record, device_id: deviceId, posted_at: postedAt, code }));
+    if (!named) throw new Error("the pending key is not this flow's to name");
+  }
+
+  // `flow` takes up the wait of the pending record `ref` means, and holds the
+  // record from then on: the flow named in `ref` holds it no more. True when
+  // it did; false, with nothing written, when the pending record is not the
+  // one meant.
+  adopt(ref: PendingRef, flow: string): Promise<boolean> {
+    return this.#rewrite(ref, (record) => ({ ...record, flow }));
+  }
+
+  // Deletes the pending record `ref` means: its pairing failed, lapsed or was
+  // given up. True when it did; false, with nothing deleted, when the pending
+  // record is not the one meant, which is then another flow's business. The
+  // active key is not touched.
+  dropPending(ref: PendingRef): Promise<boolean> {
+    return this.#rewrite(ref, () => null);
+  }
+
+  // Reads the pending record and, where it is the one `ref` means, puts what
+  // `change` makes of it in its place, or deletes it for null: one
+  // transaction, so that no other tab's write comes between the reading and
+  // the writing. True when the record was the one meant.
+  async #rewrite(ref: PendingRef, change: (record: KeyRecord) => KeyRecord | null): Promise<boolean> {
     const tx = this.#db.transaction(STORE, "readwrite");
     const done = committed(tx);
     const store = tx.objectStore(STORE);
@@ -132,19 +187,17 @@ export class KeyStore {
     const found = new Promise<boolean>((resolve) => {
       read.addEventListener("success", () => {
         const record = recordOf(read.result);
-        if (record !== null) store.put({ ...record, device_id: deviceId, posted_at: postedAt, code }, PENDING);
-        resolve(record !== null);
+        const meant = isMeant(record, ref);
+        if (meant) {
+          const next = change(record);
+          if (next === null) store.delete(PENDING);
+          else store.put(next, PENDING);
+        }
+        resolve(meant);
       });
     });
     await done;
-    if (!(await found)) throw new Error("no pending key to accept");
-  }
-
-  // Deletes the pending key: the pairing failed or lapsed. The active key is not touched.
-  async dropPending(): Promise<void> {
-    const tx = this.#db.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).delete(PENDING);
-    await committed(tx);
+    return found;
   }
 
   async #read(key: string): Promise<KeyRecord | null> {

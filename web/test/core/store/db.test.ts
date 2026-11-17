@@ -11,6 +11,9 @@ import type { StoreName } from "../../../src/core/store/db";
 import { fromBase64Url, toBase64 } from "../../../src/core/wire/hex";
 import { T0 } from "../../support/keys";
 
+// The pairing flow that holds a pending record here.
+const FLOW = "flow-a";
+
 // The eight stores a pairing empties: every store but `key`.
 const OTHERS: readonly StoreName[] = STORES.filter((name) => name !== "key");
 
@@ -41,8 +44,8 @@ async function fillOthers(db: IDBDatabase): Promise<void> {
 async function pairAs(db: IDBDatabase, deviceId: string): Promise<string> {
   const keys = new KeyStore(db);
   const key = await generateKey();
-  await keys.stage(key);
-  await keys.accepted(deviceId, T0, "170315");
+  await keys.stage(key, FLOW);
+  await keys.accepted({ point: key.point, flow: FLOW }, deviceId, T0, "170315");
   await commitPairing(db);
   return key.point;
 }
@@ -132,8 +135,8 @@ describe("the two writes over every store", () => {
     const pointA = await pairAs(db, "aaaaaaaaaaaa");
     expect(await keys.active()).toMatchObject({ point: pointA, deviceId: "aaaaaaaaaaaa" });
     const b = await generateKey();
-    await keys.stage(b);
-    await keys.accepted("bbbbbbbbbbbb", T0, "734394");
+    await keys.stage(b, FLOW);
+    await keys.accepted({ point: b.point, flow: FLOW }, "bbbbbbbbbbbb", T0, "734394");
     await fillOthers(db);
     expect(await counts(db, OTHERS)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
 
@@ -157,7 +160,7 @@ describe("the two writes over every store", () => {
     const pointA = await pairAs(db, "aaaaaaaaaaaa");
     await fillOthers(db);
     const b = await generateKey();
-    await keys.stage(b);
+    await keys.stage(b, FLOW);
 
     // Staged, and never accepted: the record has no device id.
     await expect(commitPairing(db)).rejects.toThrow();
@@ -168,7 +171,7 @@ describe("the two writes over every store", () => {
     expect(await counts(db, OTHERS)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
 
     // No pending record at all: the same.
-    await keys.dropPending();
+    expect(await keys.dropPending({ point: b.point, flow: FLOW })).toBe(true);
     await expect(commitPairing(db)).rejects.toThrow();
     const still = await keys.active();
     expect([still?.point, still?.deviceId]).toEqual([pointA, "aaaaaaaaaaaa"]);
@@ -196,7 +199,7 @@ describe("the two writes over every store", () => {
     const db = await openDb(new IDBFactory());
     const keys = new KeyStore(db);
     await pairAs(db, "aaaaaaaaaaaa");
-    await keys.stage(await generateKey());
+    await keys.stage(await generateKey(), FLOW);
     await fillOthers(db);
     expect(await counts(db, STORES)).toEqual([2, 1, 1, 1, 1, 1, 1, 1, 1]);
 

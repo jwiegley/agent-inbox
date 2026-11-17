@@ -43,6 +43,8 @@ const OTHER = "AAAAAAAAAAAAAAAAAAAAAA";
 const DEVICE = "7c1e2b9a40d3";
 const EARLIER = "aaaaaaaaaaaa";
 const GENERATOR = fromBase64Url(GENERATOR_B64URL)!;
+// The flow of a page that is gone, which a record planted here names as the one that made it.
+const GONE = "a-page-that-is-gone";
 
 const ACCEPTED = { device_id: "7c1e2b9a40d3", state: "pending", awaiting: ["terminal"], comparison_code: "734394", gateway: "hera", env: "dev" };
 const PENDING: Answer = { status: 403, json: refusal("device_pending", "Confirm the code on hera.") };
@@ -596,19 +598,50 @@ describe("the pairing flow (5.2, 5.4)", () => {
     expect([await keys.pending(), await keys.active(), f.requests.length, paired]).toEqual([null, null, 2, []]);
   });
 
+  // K1 of the closing wave: the pending record is its flow's, and every tab's flow reads the one store.
+  it("aFlowDropsOnlyThePendingKeyItHolds", async () => {
+    // A page waits, and is let go without cancel; a second opening of the page takes its wait up.
+    const first = makeFlow({ sleep: new TestClock().sleep });
+    await toConfirm(first);
+    const second = makeFlow();
+    await second.resume();
+    await settle();
+    expect(second.step.get()).toEqual(WAITING);
+    const held = (await keys.pending())!.flow;
+    expect(held).not.toBeNull();
+    // The first page, were it still there, ends its own attempt and drops nothing: the record is the second's.
+    await first.cancel();
+    expect([first.step.get(), (await keys.pending())?.deviceId, (await keys.pending())?.flow]).toEqual([{ name: "idle" }, DEVICE, held]);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([second.step.get(), (await keys.active())?.deviceId, await keys.pending(), paired]).toEqual([{ name: "paired" }, DEVICE, null, [DEVICE]]);
+
+    // A flow with nothing of its own in flight drops no key: not by Cancel, and not by text that is no link.
+    await setUp();
+    await toConfirm();
+    const beside = makeFlow();
+    await beside.cancel();
+    await beside.paste("hello");
+    await beside.cancel();
+    expect([flow.step.get(), (await keys.pending())?.deviceId, beside.step.get()]).toEqual([WAITING, DEVICE, { name: "idle" }]);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), (await keys.active())?.deviceId, paired]).toEqual([{ name: "paired" }, DEVICE, [DEVICE]]);
+  });
+
   it("aPendingKeyHeraNeverNamedIsDroppedAtOpen", async () => {
     // With nothing kept, an open changes nothing.
     await flow.resume();
     expect([flow.step.get(), await keys.pending(), f.requests.length]).toEqual([{ name: "idle" }, null, 0]);
     // A key staged at a tap whose POST hera never answered before the page went.
-    await keys.stage({ privateKey: await scalarOneKey(), point: GENERATOR_B64URL });
+    await keys.stage({ privateKey: await scalarOneKey(), point: GENERATOR_B64URL }, GONE);
     const opened = makeFlow();
     await opened.resume();
     await clock.advance(10 * POLL_MS);
     expect([opened.step.get(), await keys.pending(), f.requests.length, sleeps]).toEqual([{ name: "idle" }, null, 0, []]);
     // An active key is no business of an open's.
-    await keys.stage({ privateKey: await scalarOneKey(), point: GENERATOR_B64URL });
-    await keys.accepted(DEVICE, T0, "734394");
+    await keys.stage({ privateKey: await scalarOneKey(), point: GENERATOR_B64URL }, GONE);
+    await keys.accepted({ point: GENERATOR_B64URL, flow: GONE }, DEVICE, T0, "734394");
     await commitPairing(db);
     const again = makeFlow();
     await again.resume();
@@ -620,8 +653,8 @@ describe("the pairing flow (5.2, 5.4)", () => {
   it("aReplacingPairingKeepsTheOldKeyUntilTheNewOneIsTaken", async () => {
     // The store has an active key A and one record in the cache store.
     const a = await generateKey();
-    await keys.stage(a);
-    await keys.accepted(EARLIER, T0 - 86_400_000, "239620");
+    await keys.stage(a, GONE);
+    await keys.accepted({ point: a.point, flow: GONE }, EARLIER, T0 - 86_400_000, "239620");
     await commitPairing(db);
     await plant("cache", "cursor", 41);
     const inForce = async (): Promise<unknown[]> => [(await keys.active())?.point, (await keys.active())?.deviceId, await count("cache")];

@@ -45,6 +45,8 @@ const CODE = "day6-mTEWr8OgGabwfPAjg";
 const DEVICE = "7c1e2b9a40d3";
 const EARLIER = "aaaaaaaaaaaa";
 const GENERATOR = fromBase64Url(GENERATOR_B64URL)!;
+// The flow of a page that is gone, which a record planted here names as the one that made it.
+const GONE = "a-page-that-is-gone";
 // The ids of the samples c17-poll and prose-yesno.
 const POLL = "qna:2b3b5c56de32";
 const YESNO = "qna:4a5b6c7d8e9f";
@@ -134,8 +136,8 @@ function tapsMakeTheTestKey(): void {
 // `deviceId`. The commit empties every other store, so a test plants its
 // cache after this.
 async function pairedAs(deviceId: string, key: NewKey): Promise<void> {
-  await keys.stage(key);
-  await keys.accepted(deviceId, T0 - DAY_MS, "239620");
+  await keys.stage(key, GONE);
+  await keys.accepted({ point: key.point, flow: GONE }, deviceId, T0 - DAY_MS, "239620");
   await commitPairing(db);
 }
 
@@ -329,8 +331,8 @@ describe("the start (7.3, 7.4)", () => {
     for (const inForce of [false, true]) {
       await setUp();
       if (inForce) await pairedAs(EARLIER, await generateKey());
-      await keys.stage(await testKey());
-      await keys.accepted(DEVICE, T0 - 30_000, "734394");
+      await keys.stage(await testKey(), GONE);
+      await keys.accepted({ point: GENERATOR_B64URL, flow: GONE }, DEVICE, T0 - 30_000, "734394");
       f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: PENDING }));
       const app = makeApp();
       await app.start(true);

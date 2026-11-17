@@ -11,6 +11,9 @@ import { commitPairing, committed, openDb } from "../../../src/core/store/db";
 import { fromBase64Url, toBase64, toBase64Url } from "../../../src/core/wire/hex";
 import { GENERATOR_B64URL, GENERATOR_FINGERPRINT, T0 } from "../../support/keys";
 
+// The pairing flow that holds a pending record here, where a test names no other.
+const FLOW = "flow-a";
+
 // Whether privateKey signs what verify accepts under point, the 65 bytes in base64url.
 async function signsUnder(privateKey: CryptoKey, point: string): Promise<boolean> {
   const base = signatureBase("GET", "/v1/sync", "after=0", EMPTY_DIGEST, "x");
@@ -71,33 +74,33 @@ describe("the key's two slots (5.2, 7.3)", () => {
     expect([await keys.active(), await keys.pending()]).toEqual([null, null]);
 
     const k = await generateKey();
-    await keys.stage(k);
+    await keys.stage(k, FLOW);
     expect(await keys.active()).toBeNull();
     const staged = (await keys.pending())!;
     expect([staged.point, staged.deviceId, staged.postedAt, staged.code]).toEqual([k.point, null, null, null]);
-    expect(Object.keys(staged).sort()).toEqual(["code", "deviceId", "point", "postedAt", "privateKey"]);
+    expect(Object.keys(staged).sort()).toEqual(["code", "deviceId", "flow", "point", "postedAt", "privateKey"]);
     expect([staged.privateKey.type, staged.privateKey.extractable, staged.privateKey.usages]).toEqual(["private", false, ["sign"]]);
     expect(await signsUnder(staged.privateKey, k.point)).toBe(true);
 
-    await keys.accepted("7c1e2b9a40d3", T0, "734394");
+    await keys.accepted({ point: k.point, flow: FLOW }, "7c1e2b9a40d3", T0, "734394");
     const accepted = (await keys.pending())!;
     expect([accepted.point, accepted.deviceId, accepted.postedAt, accepted.code]).toEqual([k.point, "7c1e2b9a40d3", T0, "734394"]);
     expect(await signsUnder(accepted.privateKey, k.point)).toBe(true);
     expect(await keys.active()).toBeNull();
 
     const k2 = await generateKey();
-    await keys.stage(k2);
+    await keys.stage(k2, FLOW);
     const replaced = (await keys.pending())!;
     expect([replaced.point, replaced.deviceId, replaced.postedAt, replaced.code]).toEqual([k2.point, null, null, null]);
     expect(await signsUnder(replaced.privateKey, k2.point)).toBe(true);
     expect(await signsUnder(replaced.privateKey, k.point)).toBe(false);
     expect(await keys.active()).toBeNull();
 
-    await keys.dropPending();
+    expect(await keys.dropPending({ point: k2.point, flow: FLOW })).toBe(true);
     expect(await keys.pending()).toBeNull();
     expect(await keys.active()).toBeNull();
     // With nothing pending there is nothing left to drop.
-    await keys.dropPending();
+    expect(await keys.dropPending({ point: k2.point, flow: FLOW })).toBe(false);
     expect(await keys.pending()).toBeNull();
   });
 
@@ -105,22 +108,22 @@ describe("the key's two slots (5.2, 7.3)", () => {
     const db = await openDb(new IDBFactory());
     const keys = new KeyStore(db);
     const a = await generateKey();
-    await keys.stage(a);
-    await keys.accepted("aaaaaaaaaaaa", T0, "170315");
+    await keys.stage(a, FLOW);
+    await keys.accepted({ point: a.point, flow: FLOW }, "aaaaaaaaaaaa", T0, "170315");
     expect(await commitPairing(db)).toBe("aaaaaaaaaaaa");
     const active = (await keys.active())!;
     expect(Object.keys(active).sort()).toEqual(["deviceId", "point", "privateKey"]);
     expect([active.point, active.deviceId]).toEqual([a.point, "aaaaaaaaaaaa"]);
 
     const b = await generateKey();
-    await keys.stage(b);
-    await keys.accepted("bbbbbbbbbbbb", T0 + 1000, "734394");
+    await keys.stage(b, FLOW);
+    await keys.accepted({ point: b.point, flow: FLOW }, "bbbbbbbbbbbb", T0 + 1000, "734394");
     const beside = (await keys.active())!;
     expect([beside.point, beside.deviceId]).toEqual([a.point, "aaaaaaaaaaaa"]);
     expect(await signsUnder(beside.privateKey, a.point)).toBe(true);
     expect((await keys.pending())?.deviceId).toBe("bbbbbbbbbbbb");
 
-    await keys.dropPending();
+    expect(await keys.dropPending({ point: b.point, flow: FLOW })).toBe(true);
     const after = (await keys.active())!;
     expect([after.point, after.deviceId]).toEqual([a.point, "aaaaaaaaaaaa"]);
     expect(await keys.pending()).toBeNull();
@@ -128,7 +131,7 @@ describe("the key's two slots (5.2, 7.3)", () => {
 
   it("accepted refuses when no key is pending, and writes nothing", async () => {
     const keys = new KeyStore(await openDb(new IDBFactory()));
-    await expect(keys.accepted("7c1e2b9a40d3", T0, "734394")).rejects.toThrow();
+    await expect(keys.accepted({ point: GENERATOR_B64URL, flow: FLOW }, "7c1e2b9a40d3", T0, "734394")).rejects.toThrow();
     expect([await keys.active(), await keys.pending()]).toEqual([null, null]);
   });
 
@@ -161,13 +164,64 @@ describe("the key's two slots (5.2, 7.3)", () => {
     expect((await keys.pending())?.code).toBe("734394");
   });
 
+  // K1 of the closing wave: the store is every tab's, so a record carries who
+  // made it, and no call acts on whatever the slot happens to hold.
+  it("aPendingKeyIsNamedAndDroppedOnlyByTheFlowThatHoldsIt", async () => {
+    const keys = new KeyStore(await openDb(new IDBFactory()));
+    const k = await generateKey();
+    const other = await generateKey();
+    await keys.stage(k, "flow-a");
+    expect((await keys.pending())?.flow).toBe("flow-a");
+
+    // Another key's point, or another flow's id, names nothing and writes nothing.
+    await expect(keys.accepted({ point: other.point, flow: "flow-a" }, "7c1e2b9a40d3", T0, "734394")).rejects.toThrow();
+    await expect(keys.accepted({ point: k.point, flow: "flow-b" }, "7c1e2b9a40d3", T0, "734394")).rejects.toThrow();
+    expect(await keys.pending()).toMatchObject({ point: k.point, flow: "flow-a", deviceId: null, postedAt: null, code: null });
+    await keys.accepted({ point: k.point, flow: "flow-a" }, "7c1e2b9a40d3", T0, "734394");
+    expect(await keys.pending()).toMatchObject({ point: k.point, flow: "flow-a", deviceId: "7c1e2b9a40d3", postedAt: T0, code: "734394" });
+
+    // Nor does either drop it.
+    expect(await keys.dropPending({ point: other.point, flow: "flow-a" })).toBe(false);
+    expect(await keys.dropPending({ point: k.point, flow: "flow-b" })).toBe(false);
+    expect((await keys.pending())?.deviceId).toBe("7c1e2b9a40d3");
+
+    // A flow that takes the wait up becomes the record's flow, and the one before it holds it no more.
+    expect(await keys.adopt({ point: k.point, flow: "flow-c" }, "flow-b")).toBe(false);
+    expect(await keys.adopt({ point: other.point, flow: "flow-a" }, "flow-b")).toBe(false);
+    expect((await keys.pending())?.flow).toBe("flow-a");
+    expect(await keys.adopt({ point: k.point, flow: "flow-a" }, "flow-b")).toBe(true);
+    expect(await keys.pending()).toMatchObject({ point: k.point, flow: "flow-b", deviceId: "7c1e2b9a40d3", postedAt: T0, code: "734394" });
+    expect(await keys.dropPending({ point: k.point, flow: "flow-a" })).toBe(false);
+    expect((await keys.pending())?.flow).toBe("flow-b");
+    expect(await keys.dropPending({ point: k.point, flow: "flow-b" })).toBe(true);
+    expect(await keys.pending()).toBeNull();
+    // With nothing pending there is nothing of anyone's to drop or to take up.
+    expect(await keys.dropPending({ point: k.point, flow: "flow-b" })).toBe(false);
+    expect(await keys.adopt({ point: k.point, flow: "flow-b" }, "flow-c")).toBe(false);
+  });
+
+  it("aRecordWithoutAFlowIsNoFlowsUntilOneTakesItUp", async () => {
+    const db = await openDb(new IDBFactory());
+    const keys = new KeyStore(db);
+    const { privateKey, point } = await generateKey();
+    // As the store held a pending key before a record named its flow.
+    await plant(db, "pending", { private_key: privateKey, point, device_id: "7c1e2b9a40d3", posted_at: T0, code: "734394" });
+    expect(await keys.pending()).toMatchObject({ point, flow: null, deviceId: "7c1e2b9a40d3" });
+    expect(await keys.dropPending({ point, flow: "flow-a" })).toBe(false);
+    expect(await keys.adopt({ point, flow: null }, "flow-a")).toBe(true);
+    expect((await keys.pending())?.flow).toBe("flow-a");
+    // A flow that is no text is no flow's.
+    await plant(db, "pending", { private_key: privateKey, point, device_id: "7c1e2b9a40d3", posted_at: T0, code: "734394", flow: 7 });
+    expect(await keys.pending()).toBeNull();
+  });
+
   it("the key outlives the connection that wrote it", async () => {
     const factory = new IDBFactory();
     const first = await openDb(factory);
     const key = await generateKey();
     const writer = new KeyStore(first);
-    await writer.stage(key);
-    await writer.accepted("7c1e2b9a40d3", T0, "734394");
+    await writer.stage(key, FLOW);
+    await writer.accepted({ point: key.point, flow: FLOW }, "7c1e2b9a40d3", T0, "734394");
     expect(await commitPairing(first)).toBe("7c1e2b9a40d3");
     first.close();
 
