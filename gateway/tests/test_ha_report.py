@@ -213,7 +213,8 @@ def test_revoking_the_iphone_ends_an_open_ha_down(tmp_path):
         ctx.db.execute("UPDATE devices SET state = 'active', revoked_at = NULL WHERE device_id = ?", (iphone,))
     ha_step(ctx, 1)
     assert ctx.notifier.health(ctx.clock.now()) == {"state": "ok", "since": None, "sent_today": 0, "limit": 500,
-                                                    "mode": "normal"}
+                                                    "mode": "normal", "device": "iPhone",
+                                                    "push": {"state": "off", "devices": 0}}
     (fresh,) = ha_burst(ctx, 1, session=NIX, start=0xaaa)                   # another session's: a window of its own
     ha_due(ctx)
     assert [(p["tag"], p["level"]) for p in posts] == [(fresh["tag"], "active")]

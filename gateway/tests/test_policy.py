@@ -148,11 +148,33 @@ def test_the_notifier_is_off_while_the_iphone_is_not_an_active_device(tmp_path):
     assert not ctx.notifier.on() and posts == [] and ctx.db.execute("SELECT COUNT(*) FROM ha_arrivals").fetchone()[0] == 0
     assert meta_get(ctx.db, "ha_on_since") is None
     assert ctx.notifier.health(ctx.clock.now()) == {"state": "off", "since": None, "sent_today": 0, "limit": 500,
-                                                    "mode": "normal"}
+                                                    "mode": "normal", "device": None,
+                                                    "push": {"state": "off", "devices": 0}}
     prod, _ = ha_ctx(tmp_path / "prod", env="prod")
     with txn(prod.db):
         prod.db.execute("UPDATE devices SET platform = 'simulator' WHERE device_id = ?", (prod.cfg.ha.iphone,))
     assert prod.notifier.on()                                               # the platform is not asked (C7.7)
+
+
+def test_health_names_the_device_that_ha_iphone_names_and_is_null_in_three_cases(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    as_loopback(ctx)
+    health = lambda: ctx.notifier.health(ctx.clock.now())
+    assert health()["device"] == "iPhone"                   # the roster's name of it, as `enrol` paired it
+    phone = enrol_web(ctx, 4, "Phone Safari")
+    named = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=phone))
+    ctx.cfg = named
+    assert health()["device"] == "Phone Safari"             # the terminal's name, whatever the platform
+    assert set(health()) == {"state", "since", "sent_today", "limit", "mode", "device", "push"}   # nothing else of it
+    assert phone not in json.dumps(health())
+    for state in ("pending", "revoked"):                    # 1: the device it names is not active
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE devices SET state = ? WHERE device_id = ?", (state, phone))
+        assert health() == NOTIFIER_OFF and health()["device"] is None
+    ctx.cfg = replace(named, ha=replace(named.ha, iphone="0123456789ab"))
+    assert health()["device"] is None                       # 2: the key names no device, the first iPhone active still
+    ctx.cfg = replace(named, ha=None)
+    assert health()["device"] is None and NOTIFIER_OFF["device"] is None                   # 3: no configuration
 
 
 @pytest.mark.parametrize("platform", ["ios", "ipados", "macos", "simulator", "web"])

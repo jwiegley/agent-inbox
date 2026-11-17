@@ -1648,7 +1648,8 @@ def test_a_start_without_the_keys_ends_what_the_notifier_left_open(tmp_path):
         server._start_notifier(again, again.clock.now())
         run(again.notifier.step())
         assert again.notifier.health(again.clock.now()) == {"state": "ok", "since": None, "sent_today": 0,
-                                                            "limit": 500, "mode": "normal"}
+                                                            "limit": 500, "mode": "normal", "device": "iPhone",
+                                                            "push": {"state": "off", "devices": 0}}
         assert not again.notifier.sender.outage() and again.notifier.sender.outage_ended_at() is None
         assert posts == [] and get_item(again.db, "pipe:ha-unsent:1") is None and get_item(again.db, "pipe:ha-down:2") is None
     finally:

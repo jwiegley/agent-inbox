@@ -20,7 +20,8 @@ tells it of each call refused for the secret, the host or the user (`refused`), 
 a day has passed without one. And `ha-limit`'s: a report that names the relay's rate limit opens it (`limited`), one
 episode a UTC day, and the upkeep ends it at midnight UTC. While the notifier is off the upkeep also ends Home
 Assistant's outage, so that unaccepted posts hold `ha-down` open no longer (C7.7): nothing is down while nothing is
-sent.
+sent. Where there is a push sender the upkeep brings its notice up to date too, `push-down`'s (C7.10;
+`PushSender.check_down`), which the push devices' own outages open and end.
 
 The sender's `compose` is the notifier's: a row of the queue becomes a body, and its buttons take their nonces, at
 each attempt and never before (C7.5, C7.9), each new body voiding the nonces of the one before it under its tag.
@@ -39,7 +40,7 @@ from typing import TYPE_CHECKING
 
 from agent_inbox.clock import ts
 from agent_inbox.config import Webhook
-from agent_inbox.health import NOTIFIER_OFF, Notices
+from agent_inbox.health import NOTIFIER_OFF, PUSH_OFF, Notices
 from agent_inbox.logrule import log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import nonces, policy, webhook
@@ -111,11 +112,17 @@ class Notifier:
         a notification's link leads to is the pairing of the phone's browser, a `web` device (the design of
         2026-11-16, D3), and revoking it stops the path. A device that is pending, revoked or unknown to the
         roster leaves it off. The intake's device check asks this, whatever else is on (`api.ha`)."""
+        return self._ha_device() is not None
+
+    def _ha_device(self) -> dict | None:
+        """The roster's entry (C6.5) of the device that `ha_iphone` names, read at the call, while Home Assistant's
+        path is on; None with no configuration of Home Assistant's, where the key names no device of the roster,
+        and where the device it names is not `active`."""
         ha = self.ctx.cfg.ha
         if ha is None:
-            return False
+            return None
         iphone = next((device for device in roster(self.ctx.db) if device["device_id"] == ha.iphone), None)
-        return iphone is not None and iphone["state"] == "active"
+        return iphone if iphone is not None and iphone["state"] == "active" else None
 
     async def step(self, now: float | None = None) -> None:
         """One step at `now`, the clock's time unless given (see the module's docstring). The upkeep of the notices'
@@ -288,19 +295,34 @@ class Notifier:
     def health(self, now: float) -> dict:
         """C10.1's `notifier` at `now`: off, whatever the upkeep holds open, while the notifier is not on; else
         `down`, with the time of what opened the episode, while `ha-down` is open (C7.9), and `ok` otherwise, with
-        the day's count, the relay's limit and the mode the count gives (C7.8)."""
+        the day's count, the relay's limit and the mode the count gives (C7.8).
+
+        `device` is Home Assistant's own, as `state` is: the name that the roster holds (C6.5) for the device that
+        `ha_iphone` names, the word given at the terminal, read from the roster at each call by the rule that
+        `ha_on` asks, so that a revocation or a new name shows at the next read. It is None in three cases and no
+        other: `gateway.toml` holds no configuration of Home Assistant's; the key names no device of the roster;
+        and the device it names is not `active`, pending or revoked. Nothing else of the device is said, not its
+        id, its platform or its state, and whether web push is on changes nothing of it.
+
+        `push` is the push carrier's (`PushSender.health`), as its sender reports it whatever Home Assistant's own
+        state, in the off answer too; with no push sender it is `health.PUSH_OFF`."""
+        push = dict(PUSH_OFF) if self.push is None else self.push.health()
         if not self.on():
-            return dict(NOTIFIER_OFF)
-        since = self.sender.down_since(now)
+            return {**NOTIFIER_OFF, "push": push}
+        since, named = self.sender.down_since(now), self._ha_device()
         return {"state": "ok" if since is None else "down", "since": None if since is None else ts(since),
-                "sent_today": self.sender.sent_today(now), "limit": LIMIT, "mode": self.sender.mode(now)}
+                "sent_today": self.sender.sent_today(now), "limit": LIMIT, "mode": self.sender.mode(now),
+                "device": None if named is None else named["name"], "push": push}
 
     def _upkeep(self, now: float) -> None:
         """The episodes of the notifier's notices brought up to `now`: `ha-down`'s (`Sender.check_down`),
-        `ha-refused`'s (`_end_refused`) and `ha-limit`'s (`_end_limit`)."""
+        `ha-refused`'s (`_end_refused`) and `ha-limit`'s (`_end_limit`), and where there is a push sender
+        `push-down`'s (`PushSender.check_down`; C7.10)."""
         self.sender.check_down(now)
         self._end_refused(now)
         self._end_limit(now)
+        if self.push is not None:
+            self.push.check_down(now)
 
     def _forget_outage(self) -> None:
         """The notifier is off (C7.7; rulings-2c.md, 13): what the sender keeps of Home Assistant's outage

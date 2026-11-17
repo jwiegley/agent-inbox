@@ -1291,17 +1291,20 @@ from tests.helpers import ha_ctx
 def test_the_snapshots_notifier_is_the_notifiers_own(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     ctx.attach_health(Health(ctx))
-    assert ctx.health()["notifier"] == {"state": "ok", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}
+    assert ctx.health()["notifier"] == {"state": "ok", "since": None, "sent_today": 0, "limit": 500, "mode": "normal",
+                                        "device": "iPhone", "push": {"state": "off", "devices": 0}}
     with txn(ctx.db):
         meta_set(ctx.db, "ha_day", json.dumps({"day": "2026-11-07", "n": 312}))
     assert ctx.health()["notifier"]["mode"] == "summaries" and ctx.health()["notifier"]["sent_today"] == 312
     ctx.notifier.sender.note_failed_report(ctx.clock.now() - 5)
     ctx.notifier.sender.check_down(ctx.clock.now())
     assert ctx.health()["notifier"] == {"state": "down", "since": ts(ctx.clock.now() - 5), "sent_today": 312,
-                                        "limit": 500, "mode": "summaries"}
+                                        "limit": 500, "mode": "summaries", "device": "iPhone",
+                                        "push": {"state": "off", "devices": 0}}
     plain = make_ctx(tmp_path / "plain")
     plain.attach_health(Health(plain))
-    assert plain.health()["notifier"] == {"state": "off", "since": None, "sent_today": 0, "limit": 500, "mode": "normal"}
+    assert plain.health()["notifier"] == {"state": "off", "since": None, "sent_today": 0, "limit": 500,
+                                          "mode": "normal", "device": None, "push": {"state": "off", "devices": 0}}
 
 
 # Phase 2D, Task 1: a held page's receipt (C8.10).

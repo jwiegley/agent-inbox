@@ -35,6 +35,21 @@ under the summary's tag says when the device last accepted one, by which its lev
 `health_only` are kept for that device alone; the summaries that the hour holds back are owed under OWED_KEY
 (`PushSender.queue_owed`). A device's summary is never cleared, since a clear would be a push that shows nothing: one
 whose items are all gone stands as it was until John clears it.
+
+What a push service answers decides what becomes of a row (10.2, "Answers"; C7.10). 201 alone is an acceptance. A
+404 or a 410 says that the subscription is gone: it reads `expired`, and its queue and its cards go with it
+(`PushSender._ended`). Anything else, no answer at all among it, is an attempt not accepted: its row keeps its place
+and is tried again after C7.9's waits, which are Home Assistant's sender's own constants, a 429's `Retry-After` kept
+where it is longer, and nothing behind it in that device's queue goes meanwhile (`PushSender._refused`). A log line
+of any of them names the device and, of the endpoint, its host at most; no line holds the address, the token or a
+word of the payload, and an error is named by its class alone.
+
+A device has an outage of its own (10.2, "Outage"; 10.3), kept in its row of `push_subscriptions`, by the rule that
+Home Assistant's has (C7.9): it opens when the row whose turn it is has gone unaccepted through 120 s, the device's
+queued first cards of blocking items then joining its summary, and it ends with the device's first acceptance or
+with its queue left empty (`PushSender._watch`). A start opens none. The notice `push-down` is open while every
+device that holds a subscription is in its outage (`PushSender.check_down`), which is when the push carrier's
+health reads `down` (`PushSender.health`); both read the store alone, so that every instance agrees.
 """
 import hashlib
 import json
@@ -45,16 +60,17 @@ from typing import TYPE_CHECKING
 
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
+from agent_inbox.health import Notices
 from agent_inbox.lifecycle import counts
 from agent_inbox.logrule import Sha256, log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import policy, pushcall, webpush
 from agent_inbox.notify.compose import compose_item, compose_replacement, compose_summary, encode, replacement_text
 from agent_inbox.notify.pushcall import Answer, Endpoint
-from agent_inbox.notify.sender import DAY_KEY, _utc_day
+from agent_inbox.notify.sender import DAY_KEY, DOWN_AFTER_S, RETRY_S, RETRY_THEN_S, _utc_day
 from agent_inbox.notify.webpush import Vapid
 from agent_inbox.store import item_by_tag, meta_get, meta_set, notification, open_items, set_notified, txn
-from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS
+from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS, GatewayError
 
 if TYPE_CHECKING:  # the context names the notifier, so its module is imported only for the annotations
     from agent_inbox.context import Context
@@ -82,6 +98,10 @@ OWED_KEY = "push_summary_owed"
 _WHATS = ("item", "replacement", "summary", "test")  # C7.5: what a row of a device's queue is to send; never a clear
 _CARD_STANDS = ("sent", "replaced")  # a `push_cards` row's `result` while a card of the device's own stands under it
 _NO_NONCE = "0" * 22  # what stands where Home Assistant's body has a nonce: a push has no button, and so none
+_DOWN = "push-down"  # C11.8: the check whose episode is every push device in its outage at once (C7.10)
+# What came of an attempt that an error of its own ended, in the making of its message or in the call: no answer,
+# with the cause `error`, as Home Assistant's sender says of its own (C7.9).
+_ERROR = Answer(None, "error")
 
 # The one call of the sender, `pushcall.send` or what stands in for it: an endpoint, the encrypted message and its
 # headers, to what came of the call.
@@ -97,6 +117,16 @@ def _host_of(address: str) -> str:
     that `subscribe` wrote holds."""
     found = _HOST.match(address)
     return "" if found is None else found["host"]
+
+
+def _host_in_form(address: str, env: str) -> str:
+    """The host that may be said of a stored `address` which the gateway may not call (`pushcall.usable`): its host
+    where the address is in its form, the host alone then being off the list; and the empty text where it is out of
+    form, no part of such an address being known to be a host and not, as a user before one is, a secret of it."""
+    try:
+        return pushcall.parse_endpoint(address, env).host
+    except GatewayError:
+        return ""
 
 
 def _sha256_of(address: str) -> str:
@@ -497,24 +527,124 @@ class PushSender:
     async def pump(self, now: float) -> int:
         """Send what is due at `now`, and return how many messages the push services accepted: each device's queue
         in turn, the oldest subscription's first, and within a device one row at a time, the oldest while its
-        `next_at` has come. A row whose payload is None is dropped unposted. An accepted message is written
-        (`_accepted`) and the device's next row tried. An answer that is no acceptance leaves its row as it was and
-        ends that device's round, since a device's messages go in order; the next device's round follows, one
-        device's failure being none of another's."""
-        db, accepted = self.ctx.db, 0
+        `next_at` has come (`_turn`). A row that is no longer wanted is dropped unposted and the next tried; an
+        accepted message is written and the next tried; anything else ends that device's round, since a device's
+        messages go in order, and the next device's round follows, one device's failure being none of another's.
+        Whatever a device's round did, an attempt due or not, its outage is then looked at (`_watch`).
+
+        What an attempt came to is stamped with the clock's time when it ended, not the step's (`_moment`): a call
+        may take its 10 s and several go in one round, so that C7.9's waits run from the moment the attempt before
+        ended, as Home Assistant's do."""
+        accepted = 0
         for device_id in self.devices():
             while (row := self._head(device_id)) is not None and row["next_at"] <= now:
-                payload = self.payload(row, now)
-                if payload is None:
-                    with txn(db):
-                        db.execute("DELETE FROM push_queue WHERE id = ?", (row["id"],))
+                taken = await self._turn(row, now)
+                if taken is None:
                     continue
-                answer = await self._attempt(row, payload, now)
-                if not answer.accepted:
+                if not taken:
                     break
-                self._accepted(row, now, payload["level"])
                 accepted += 1
+            self._watch(device_id, self._moment(now))
         return accepted
+
+    def at_start(self, now: float) -> None:
+        """What a start does with the queues it finds (C7.9, "The push carrier"): every row of every device's queue
+        falls due at `now`, whatever its last attempt left it. That is all: a start opens no outage of a device's,
+        raises no notice, and drops and joins nothing."""
+        with txn(self.ctx.db):
+            self.ctx.db.execute("UPDATE push_queue SET next_at = ?", (now,))
+
+    # A device's outage and `push-down` (C7.9, "The push carrier"; C7.10).
+
+    def out(self, device_id: str, now: float) -> bool:
+        """Whether the device is in its outage at `now`, or within 180 s of its end (`policy.RETURN_S`), its
+        return. False for a device that holds no subscription."""
+        held = subscription(self.ctx.db, device_id)
+        if held is None:
+            return False
+        return bool(held["outage_open"]) or (held["ended_at"] is not None
+                                             and now - held["ended_at"] < policy.RETURN_S)
+
+    def check_down(self, now: float) -> None:
+        """Bring the `push-down` notice up to its condition at `now` (C7.10): open, its `{time}` the latest
+        `failed_at` among them, while at least one device holds a subscription and every one that does is in its
+        outage (`_down_since`); and cleared, `Running again`, otherwise, as by the first message that a push
+        service accepts. Called at every step, it writes nothing while nothing changes, and it reads the store
+        alone."""
+        since, notices = self._down_since(), Notices(self.ctx)
+        if since is None:
+            notices.clear(_DOWN, now)
+        else:
+            notices.open(_DOWN, now, time=ts(since))
+
+    def health(self) -> dict:
+        """C10.1's `notifier.push`: `{"state", "devices"}`, `devices` the number of devices that hold a subscription
+        which has not expired, and `state` `off` with none, `down` while `push-down`'s condition holds
+        (`_down_since`), and `ok` otherwise. It reads the store alone, and says nothing of any device."""
+        devices, since = len(self.devices()), self._down_since()
+        return {"state": "off" if not devices else "ok" if since is None else "down", "devices": devices}
+
+    def _down_since(self) -> float | None:
+        """`push-down`'s time: the latest `failed_at` among the devices that hold a subscription which has not
+        expired, while there is at least one and the outage of every one of them is open; None otherwise. An open
+        outage has its `failed_at`: `_watch` alone opens one."""
+        rows = self.ctx.db.execute("SELECT outage_open, failed_at FROM push_subscriptions "
+                                   "WHERE state != 'expired'").fetchall()
+        if not rows or not all(row["outage_open"] for row in rows):
+            return None
+        return max(row["failed_at"] for row in rows)
+
+    def _watch(self, device_id: str, now: float) -> None:
+        """The device's outage at `now`, kept in its row of `push_subscriptions`, by Home Assistant's rule over the
+        device's own rows (C7.9; `Sender._watch`). It opens, once, when the row whose turn it is has gone unaccepted
+        through 120 s since the first failure of its run: `outage_open` 1, `failed_at` that failure and `state`
+        `failing`, and in the same transaction the device's queued first cards of blocking items join its summary
+        (`_join_queued`). And an open one ends when the device's queue is left empty, the rows that failed having
+        been dropped unposted, so that no message is unaccepted any more (`_end_outage`); its end by an acceptance
+        is `_accepted`'s. Nothing is looked at for a device whose subscription has expired or is gone."""
+        db = self.ctx.db
+        held, head = subscription(db, device_id), self._head(device_id)
+        if held is None or held["state"] == "expired":
+            return
+        if head is None:
+            if held["outage_open"]:
+                with txn(db):
+                    self._end_outage(device_id, now)
+            return
+        if held["outage_open"] or head["first_failed_at"] is None or now - head["first_failed_at"] < DOWN_AFTER_S:
+            return
+        with txn(db):
+            db.execute("UPDATE push_subscriptions SET outage_open = 1, failed_at = ?, state = 'failing' "
+                       "WHERE device_id = ?", (head["first_failed_at"], device_id))
+            self._join_queued(device_id, now)
+
+    def _join_queued(self, device_id: str, now: float) -> None:
+        """An outage of the device's opens at `now`, in the transaction that opens it (C7.9, "The push carrier"):
+        its queued first cards of blocking items are dropped unposted, and their items, those still in the unread
+        stream, join the device's summary (`join`), whose own row is then what its queue tries again. The rows
+        dropped are the `item` rows whose level is not `time-sensitive` and under whose tag the device has had no
+        body accepted: a time-sensitive card, a replacement and the card of an item whose own card stands on the
+        device, a re-page's, stay queued as they are, as Home Assistant's do (`policy.join_queued`). A join carries
+        the decision of the card it stands for, and counts where that card was to: the decision still counts
+        toward the day once, at the first acceptance of any of its rows (C7.8)."""
+        db = self.ctx.db
+        for row in self.queued(device_id, "item"):
+            stands = self._stands(device_id, row["tag"])
+            if row["level"] == "time-sensitive" or (stands is not None and stands["count"] > 0):
+                continue
+            db.execute("DELETE FROM push_queue WHERE id = ?", (row["id"],))
+            stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL",
+                                (row["tag"],)).fetchone()
+            if stored is not None:
+                self.join(device_id, json.loads(stored["data"]), now, decision=row["decision"],
+                          counts=bool(row["counts"]))
+
+    def _end_outage(self, device_id: str, now: float) -> None:
+        """In the caller's transaction: the device's open outage ends at `now`, `outage_open` 0, `failed_at` null,
+        `ended_at` `now` and `state` `ok`, from which its return's 180 s run (`out`). Nothing is written while
+        none is open, and an expired subscription, which has none, is left as it is."""
+        self.ctx.db.execute("UPDATE push_subscriptions SET outage_open = 0, failed_at = NULL, ended_at = ?, "
+                            "state = 'ok' WHERE device_id = ? AND outage_open = 1", (now, device_id))
 
     def _head(self, device_id: str) -> sqlite3.Row | None:
         """The oldest row of the device's queue, the one whose turn it is."""
@@ -526,19 +656,108 @@ class PushSender:
         return self.ctx.db.execute("SELECT * FROM push_cards WHERE device_id = ? AND tag = ?",
                                    (device_id, tag)).fetchone()
 
-    async def _attempt(self, row: sqlite3.Row, payload: dict, now: float) -> Answer:
+    def _moment(self, now: float) -> float:
+        """The time of what has just happened in a pump begun at `now`: the clock's, which a call that took its time
+        has moved on, and never earlier than the step's own (`Sender._moment`)."""
+        return max(now, self.ctx.clock.now())
+
+    async def _turn(self, row: sqlite3.Row, now: float) -> bool | None:
+        """The turn of `row`, the head of its device's queue, in a pump at `now`, and what it came to: None where
+        the row was no longer wanted and was dropped unposted (`payload`), so that the next row's turn follows;
+        True where the push service accepted its message, which is then written (`_accepted`); and False for
+        everything that ends the device's round (C7.10, "Answers"):
+
+        - the stored endpoint is one that the gateway may not call any more (`pushcall.usable`, asked at every
+          turn, before anything is made or sent): the subscription ends as by a 410 (`_ended`), and the log line
+          `push.endpoint_refused` names the device alone, nothing of an address that no rule passes being said;
+        - a 404 or a 410: the subscription is gone (`_ended`), with one log line `push.expired`, the device, the
+          host and the status;
+        - any other answer, and no answer: the row keeps its place for its next attempt (`_refused`);
+        - an error of the attempt's own, in the making of the payload, of the message or of its headers or in the
+          call: an attempt not accepted, with the cause `error`. So is an acceptance that the store did not take:
+          the message is posted again after the wait, and its tag has it replace the card that it made.
+
+        Nothing but a cancellation leaves an attempt uncounted. The subscription is read at the turn: a row waits
+        only for a device that holds one, since whatever removes a subscription removes its queue with it."""
+        db, device_id = self.ctx.db, row["device_id"]
+        held = subscription(db, device_id)
+        try:
+            endpoint = pushcall.usable(held["endpoint"], self.ctx.cfg.env)
+        except GatewayError:
+            if self._ended(held, self._moment(now), _host_in_form(held["endpoint"], self.ctx.cfg.env)):
+                log_event("push.endpoint_refused", device_id=device_id)
+            return False
+        try:
+            payload = self.payload(row, now)
+            answer = None if payload is None else await self._attempt(row, held, endpoint, payload, now)
+            if answer is not None and answer.accepted:
+                self._accepted(row, self._moment(now), payload["level"])
+                return True
+        except Exception as error:
+            self._refused(row, endpoint.host, self._moment(now), _ERROR, error)
+            return False
+        if answer is None:
+            with txn(db):
+                db.execute("DELETE FROM push_queue WHERE id = ?", (row["id"],))
+            return None
+        if not answer.gone:
+            self._refused(row, endpoint.host, self._moment(now), answer)
+        elif self._ended(held, self._moment(now), endpoint.host):
+            log_event("push.expired", device_id=device_id, host=endpoint.host, status=answer.status)
+        return False
+
+    async def _attempt(self, row: sqlite3.Row, held: sqlite3.Row, endpoint: Endpoint, payload: dict,
+                       now: float) -> Answer:
         """One attempt of `row` at `now`, and what came of it: `payload`, as it is posted, encrypted to the keys of
-        the device's subscription (`webpush.encrypt`); the stored endpoint held to its form and its host again
-        (`pushcall.usable`), as before every send; the call's headers, its `Topic` the row's tag and its `Urgency`
-        `low` for a `passive` payload and `high` for any other (`pushcall.headers_for`); and the one call, with
-        no transaction open. The subscription is read at the attempt: a row waits only for a device that holds
-        one, since whatever removes a subscription removes its queue with it."""
-        held = subscription(self.ctx.db, row["device_id"])
+        `held`, the device's subscription (`webpush.encrypt`); the call's headers, its `Topic` the row's tag and
+        its `Urgency` `low` for a `passive` payload and `high` for any other (`pushcall.headers_for`); and the one
+        call to `endpoint`, the subscription's address as `_turn` held it to its form and its host, with no
+        transaction open."""
         body = webpush.encrypt(encode(payload), bytes(held["p256dh"]), bytes(held["auth"]))
-        endpoint = pushcall.usable(held["endpoint"], self.ctx.cfg.env)
         headers = pushcall.headers_for(self.vapid, endpoint, topic=row["tag"],
                                        urgency="low" if payload["level"] == "passive" else "high", now=now)
         return await self.post(endpoint, body, headers)
+
+    def _refused(self, row: sqlite3.Row, host: str, now: float, answer: Answer,
+                 error: Exception | None = None) -> None:
+        """`row`'s message was not accepted at `now`: `answer` is what the push service said, or why it said
+        nothing, the cause `error` where `error`, an error of the attempt's own, ended it. The row keeps its place,
+        with one attempt more and the first failure of its run kept, and its next attempt comes after the next of
+        C7.9's waits, 5, 10, 20 and 40 s and then 60 s by the attempts made, or after a 429's `Retry-After` where
+        that is longer (`Answer.retry_after_s`, 0 for every other answer). The log line `push.post_failed` says the
+        device, `host`, the host of its endpoint, what the row was, and the status, or for want of one the cause,
+        with the error's class where there is one, and nothing else: no address, no token and no word of the
+        message. The audit says nothing of an attempt that failed."""
+        wait = RETRY_S[row["attempts"]] if row["attempts"] < len(RETRY_S) else RETRY_THEN_S
+        with txn(self.ctx.db):
+            self.ctx.db.execute("UPDATE push_queue SET attempts = attempts + 1, next_at = ?, "
+                                "first_failed_at = COALESCE(first_failed_at, ?) WHERE id = ?",
+                                (now + max(wait, answer.retry_after_s), now, row["id"]))
+        said: dict[str, object] = {"cause": answer.cause} if answer.status is None else {"status": answer.status}
+        if error is not None:
+            said["error"] = type(error).__name__.lower()
+        log_event("push.post_failed", device_id=row["device_id"], host=host, what=row["what"], **said)
+
+    def _ended(self, held: sqlite3.Row, now: float, host: str) -> bool:
+        """The subscription `held` is no more at `now`, its push service having said so, a 404 or a 410, or its
+        address being one that the gateway may not call (C7.10, "Answers"); whether this ended it. In one
+        transaction: its row stays and reads `expired`, with no outage open, so that the device reads that state
+        (`state_json`) and nothing more is queued for it (`enqueue`, `devices`); the device's rows of `push_queue`
+        and `push_cards` are deleted; and one `push-unsubscribe` record with the `why` `expired` names `host`, the
+        host of its address, and the address's hash. Nothing is written, and it is False, where the device's row
+        no longer holds the address that was called, another subscription having taken its place meanwhile, or
+        reads `expired` already."""
+        db, device_id = self.ctx.db, held["device_id"]
+        with txn(db):
+            if not db.execute("UPDATE push_subscriptions SET state = 'expired', outage_open = 0, failed_at = NULL "
+                              "WHERE device_id = ? AND endpoint = ? AND state != 'expired'",
+                              (device_id, held["endpoint"])).rowcount:
+                return False
+            db.execute("DELETE FROM push_queue WHERE device_id = ?", (device_id,))
+            db.execute("DELETE FROM push_cards WHERE device_id = ?", (device_id,))
+            _record(db, "push-unsubscribe", now, None, device_id=device_id, host=host,
+                    endpoint_sha256=_sha256_of(held["endpoint"]), why="expired")
+        return True
 
     def _accepted(self, row: sqlite3.Row, now: float, level: str | None = None) -> None:
         """The device's push service took `row`'s message at `now`, shown at `level`, which a summary's row does not
@@ -557,7 +776,8 @@ class PushSender:
           exists is left exactly as it is: it is Home Assistant's own state too;
         - where the row is to count, the day's count grows by one (`_count_one`) and no other queued row of its
           decision counts any more, whichever device it waits for, so that a decision counts once (C7.8);
-        - and the subscription's `last_ok_at` is `now`.
+        - and the subscription's `last_ok_at` is `now`, and an open outage of the device's ends (`_end_outage`):
+          its first acceptance is its return.
 
         Then the bus is told. A message accepted after its row was dropped, as by a replacement queued in mid-post,
         is written all the same: it is on the device. A card whose item the store no longer holds leaves no row."""
@@ -586,4 +806,5 @@ class PushSender:
                 _count_one(db, now)
                 db.execute("UPDATE push_queue SET counts = 0 WHERE decision = ?", (row["decision"],))
             db.execute("UPDATE push_subscriptions SET last_ok_at = ? WHERE device_id = ?", (now, device_id))
+            self._end_outage(device_id, now)
         self.ctx.bus.notify()
