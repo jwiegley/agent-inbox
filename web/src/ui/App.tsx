@@ -10,6 +10,7 @@ import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
 import { pageTitle, parseRoute, pushRoute } from "../core/app/routes";
 import type { Route } from "../core/app/routes";
+import type { ThemeController } from "../core/app/theme";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
 import { signalOf } from "./cells";
@@ -17,6 +18,8 @@ import { PairFailed, PairScreen } from "./pair/PairScreen";
 
 export interface AppProps {
   app: InboxApp;
+  // The theme on the page, started before the mount. Nothing here reads it yet: the settings' own screen will.
+  theme: ThemeController;
   // The page's clock, in milliseconds since 1970.
   now: () => number;
   // The zone the page shows its times in.

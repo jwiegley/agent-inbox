@@ -4,7 +4,8 @@
 // tokens' and the scale's; lengths are rem and nothing is fetched (W2-28's two
 // rules); script writes style in one file, for three properties; and no file
 // under src imports from outside src. Each scan is tried on planted text
-// first, then run on the project.
+// first, then run on the project. Last, the order of the page's start: the
+// stored theme is on the root before the mount (2.2).
 import { describe, expect, it } from "vitest";
 import { listFiles, readText } from "../support/node";
 import { scanCss, scanOutsideImport, scanSinks, scanStyleWrite, STYLE_PROPERTIES, STYLE_WRITE_FILE } from "./scan";
@@ -208,5 +209,27 @@ describe("the project's own sheets", () => {
     expect(sheets).toContain("src/styles/tokens.css");
     expect(sheets).toContain("src/styles/base.css");
     expect(sheets.flatMap((f) => scanCss(f, readText(f)))).toEqual([]);
+  });
+});
+
+describe("the theme at the page's start (the look's addendum, 2.2)", () => {
+  // The order is read from the text of main.tsx: the tokens before every
+  // other import, and the stored choice on the root once the database has
+  // opened and before the app is mounted. The system's scheme is CSS's to
+  // follow, not script's, and nothing synchronous may hold the choice (7.3).
+  it("theThemeIsAppliedBeforeTheMount", () => {
+    const main = readText("src/main.tsx");
+    expect(/^import\b.*$/m.exec(main)?.[0]).toBe('import "./styles/tokens.css";');
+    const opened = main.indexOf("openDb(");
+    const started = main.indexOf("await theme.start();");
+    const mounted = main.indexOf("render(<App ");
+    expect(opened).toBeGreaterThan(-1);
+    expect(started).toBeGreaterThan(opened);
+    expect(mounted).toBeGreaterThan(started);
+    // The one thing drawn before it is the line of a database that did not open, which has no choice to read.
+    const drawnBefore = main.slice(0, started).match(/(?<![\w$.])render\(.*/g);
+    expect(drawnBefore).toEqual(['render(<p data-testid="storage-failed">{storeCouldNotBeRead}</p>, root);']);
+    expect(main).not.toContain("localStorage");
+    expect(main).not.toContain("matchMedia");
   });
 });
