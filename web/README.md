@@ -310,8 +310,10 @@ These bind every later change. The plan's Global Constraints
   `pushRoute` and `replaceWithPath`, which the shell hands the browser's
   history.
 - **The served digest is read once.** The name `display_digest` stands in
-  `src/core/digest.ts`, for its one comparison, and in the item's decoder, and
-  nowhere else under `src`: an answer carries the digest the page computed.
+  `src/core/digest.ts`, for its one comparison, in the item's decoder, and in
+  `src/core/net/endpoints.ts`, which reads no served value and builds each
+  request body from a digest handed in, and nowhere else under `src`: an
+  answer carries the digest the page computed.
 - **`src/core` has no DOM.** No file under it imports a bare module specifier
   or names `document` or `window`; it compiles under `tsconfig.core.json`. No
   file under `src` imports a `node:` module or names `process`, `Buffer` or

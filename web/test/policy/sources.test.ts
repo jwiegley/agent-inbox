@@ -168,8 +168,10 @@ describe("the scans, on planted text", () => {
   });
 
   // The one-read rule (7.6 item 5; P3 of the closing wave): the name is found in
-  // any form, and the two files that may hold it hold it no oftener than they do.
-  it("theServedDigestsNameIsFoundInEveryFormOutsideItsTwoFiles", () => {
+  // any form, and the three files that may hold it hold it no oftener than they
+  // do. The third never reads the served value: it gives the page's own digest
+  // the wire's key in a request body (W2's pre-flight ruling 1).
+  it("theServedDigestsNameIsFoundInEveryFormOutsideItsThreeFiles", () => {
     const flow = "src/core/item/answerFlow.ts";
     const found = [{ file: flow, line: 2, rule: "digest-read" }];
     for (const line of ["const { display_digest } = item;", "const { display_digest: served } = item;", "const { id, display_digest = none } = item;",
@@ -189,6 +191,17 @@ describe("the scans, on planted text", () => {
     const decoded = 'interface Item {\n  display_digest: string;\n}\nconst item = { display_digest: str(raw, "display_digest", path) };\n';
     expect(scanDigestRead(decoder, decoded)).toEqual([]);
     expect(scanDigestRead(decoder, decoded + "ok();\nsend(item.display_digest);\n")).toEqual([{ file: decoder, line: 6, rule: "digest-read" }]);
+    // endpoints.ts holds it seven times: in the three bodies' types, in the three functions that build them, and in Drop's body.
+    const calls = "src/core/net/endpoints.ts";
+    const bodies = ["Answer", "Reply", "HeldChat"].map((name) => "interface " + name + "Body { display_digest: string }\n"
+      + "function body(digest: string): " + name + "Body { return { display_digest: digest }; }\n").join("")
+      + "const dropped = { confirmed: true, display_digest: digest };\n";
+    expect(scanDigestRead(calls, bodies)).toEqual([]);
+    expect(scanDigestRead(calls, bodies + "send(item.display_digest);\n")).toEqual([{ file: calls, line: 8, rule: "digest-read" }]);
+    // And the file as it stands holds it exactly so often, none of them a member read off an item or a body.
+    const standing = readText(calls);
+    expect(standing.match(/(?<![\w$])display_digest(?![\w$])/g)).toHaveLength(7);
+    expect(standing).not.toMatch(/[.[]\s*["'`]?display_digest/);
   });
 
   // P8: the worker imports nothing but the push payload's type and check,

@@ -471,15 +471,20 @@ export function scanTitleAndHistory(file: string, text: string): Finding[] {
 // page's own and never sent back: sent back it would be accepted, and would
 // have bound nothing. The rule is on the name itself, in any form it can take
 // (a member, a key, a binding of a destructuring, a string, a comment), since a
-// read needs none of them in particular. The name may stand in two files, and
-// in each no oftener than this: once in digest.ts, its one comparison; three
-// times in the decoder, the type's member and the line that reads the key.
-// Each place beyond those is a finding. (An item spread whole into another
-// object carries the value without the name; no scan of words sees that.)
+// read needs none of them in particular. The name may stand in three files,
+// and in each no oftener than this: once in digest.ts, its one comparison;
+// three times in the decoder, the type's member and the line that reads the
+// key; and seven times in endpoints.ts, which reads no served value and gives
+// the digest the page computed the wire's key on its way out: the types of the
+// three bodies that carry it, the three functions that build them from a
+// digest handed in, and Drop's body. Each place beyond those is a finding, so
+// the flow and the outbox build a body by those functions and never spell the
+// name. (An item spread whole into another object carries the value without
+// the name; no scan of words sees that.)
 // Not seen: the name spelt with an escape in place of one of its characters,
 // and a key built from parts (`"display" + "_digest"`).
 const DIGEST_NAME = /(?<![\w$])display_digest(?![\w$])/g;
-const DIGEST_PLACES: Readonly<Record<string, number>> = { "src/core/digest.ts": 1, "src/core/wire/item.ts": 3 };
+const DIGEST_PLACES: Readonly<Record<string, number>> = { "src/core/digest.ts": 1, "src/core/wire/item.ts": 3, "src/core/net/endpoints.ts": 7 };
 
 export function scanDigestRead(file: string, text: string): Finding[] {
   const allowed = Object.hasOwn(DIGEST_PLACES, file) ? DIGEST_PLACES[file] ?? 0 : 0;
