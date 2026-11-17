@@ -25,9 +25,10 @@ where the outcome sends no line.
 
 The rest of what it remembers is under keys of `meta`. The moment the notifier last turned on is `ha_on_since`,
 absent while it is off: whatever was in the stream at that moment, with a row or without one, is settled then and
-never falls due, and whatever the time off left to be acted on is settled with it (`turn_on`). The iPhone it was
-last on with is `ha_on_device`, kept while it is off, by which a turning on tells the phone that has the cards
-already sent from one that never had them. The windows still open are `ha_windows`. `ha_summary_owed` is there
+never falls due, and whatever the time off left to be acted on is settled with it (`turn_on`). The device it was
+last on with is `ha_on_device`, the iPhone's id or, while web push was its one carrier, the word `push`
+(`Notifier.on_device`), kept while it is off, by which a turning on tells the phone that has the cards already sent
+from one that never had them. The windows still open are `ha_windows`. `ha_summary_owed` is there
 while the mode `health_only` has held a summary back. `ha_hosts_down` names the hosts the notifier has seen
 unreachable, which the catalog alone cannot tell from the hosts it has only just tried for the first time. And
 `ha_cards_owed` names the tags of the standing cards that a drop of the queue left with no button that works, until
@@ -65,8 +66,8 @@ HEALTH_ONLY_GAP_S = 3600.0  # C7.8: in the mode `health_only` the summary is pos
 RETURN_S = 180.0  # C7.8: after an outage ends, the items it concerned still join the summary for this long
 
 ON_SINCE_KEY = "ha_on_since"  # meta: the moment the notifier last turned on (C7.8), absent while it is off
-# meta: the device id of the iPhone the notifier was last on with (C7.7), kept while it is off and absent only in a
-# store it has never been on in.
+# meta: the device the notifier was last on with (C7.7, C7.8; `Notifier.on_device`), the id of the iPhone or the
+# word `push` where web push was alone, kept while it is off and absent only in a store it has never been on in.
 ON_DEVICE_KEY = "ha_on_device"
 # meta: the windows still open (C7.8), `{"<group>": {"opened_at": <the moment it opened>, "taken": <its places
 # taken>}}`.
@@ -186,21 +187,27 @@ def turn_off(db: sqlite3.Connection) -> None:
 
 def on_with(db: sqlite3.Connection, iphone: str) -> bool:
     """Whether the store has the notifier on, and on with `iphone`: it was on when it last stepped, with the device
-    that gateway.toml now names. Where it does not, the notifier's next step that is on is a turning on."""
+    that gateway.toml now names, or with the word `push` where that is what it is on with now
+    (`Notifier.on_device`). Where it does not, the notifier's next step that is on is a turning on."""
     return meta_get(db, ON_SINCE_KEY) is not None and meta_get(db, ON_DEVICE_KEY) == iphone
 
 
 def turn_on(ctx: Context, now: float) -> None:
-    """The notifier is on at `now`, with the iPhone that gateway.toml names. Nothing is written while it was on
-    already, with that iPhone (`on_with`). Where it was off before, or on with another device, this is a turning on:
-    the moment and the iPhone are kept and, in the same transaction, everything that the time off left to be acted
-    on is settled, so that the first step posts nothing for it (C7.8, §12.11; rulings-2c.md, 16; F4 of the
-    whole-branch review). One rule, whatever the notifier was off for:
+    """The notifier is on at `now`, with the device it is on with (`Notifier.on_device`): the iPhone that
+    gateway.toml names while Home Assistant is a carrier, and the word `push` while web push is alone. Nothing is
+    written while it was on already, with that device (`on_with`). Where it was off before, or on with another
+    device, a change between an iPhone and `push` among them, this is a turning on: the moment and the device are
+    kept and, in the same transaction, everything that the time off left to be acted on is settled, so that the
+    first step posts nothing for it (C7.8, §12.11; rulings-2c.md, 16; F4 of the whole-branch review). One rule,
+    whatever the notifier was off for:
 
     - every row still `waiting` is `settled`, and every item now in the unread stream that has no row takes one
       that is `settled`: none of them falls due;
     - what the queue holds is dropped unposted, each row a `dropped` record (`drop_unposted`): nothing wanted before
       the turning on is posted after it, but what a card that stands is owed, below;
+    - where there is a push sender, what the push devices' queues hold is dropped too and the summaries they were
+      owed are forgotten (`PushSender.turned_on`); the devices' own cards stand, each withdrawn when its item
+      closes;
     - each row's `still_open` is brought up to its item's mark, so that a mark that turned meanwhile is no re-page;
     - a summary that was owed, and the windows, are forgotten;
     - each answer and each reply from a card whose outcome has not been dealt with is marked as sending no line
@@ -214,8 +221,10 @@ def turn_on(ctx: Context, now: float) -> None:
     the first of them, and refresh one whose item changed, as they would have. On another iPhone, which never had
     them, every one of those rows is ended with no body sent, before the closes are stamped: its `result` is
     `cleared` and its `cleared_at` this moment, its item's `notified` with it, and every unused nonce is voided, so
-    that nothing is withdrawn from, refreshed on or cleared from a phone that shows none of it. A store that has
-    never had the notifier on names no last iPhone, and no card stands in it.
+    that nothing is withdrawn from, refreshed on or cleared from a phone that shows none of it. The word `push` is
+    another device than any iPhone, so a change between the two ends them likewise: with push alone Home Assistant
+    can send no line to the phone that had them. A store that has never had the notifier on names no last device,
+    and no card stands in it.
 
     So the drop of the queue takes nothing from a card on the same iPhone that its item is still owed (round R of
     the fix wave, R1; `drop_unposted`). A withdrawal that the queue held, of an item that closed before the time
@@ -223,7 +232,7 @@ def turn_on(ctx: Context, now: float) -> None:
     without the keys before this. And a card that the drop left with no button that works, for an item still in the
     stream, is queued again (`_queue_owed_cards`): the one behind a re-page's row that had an attempt, or behind a
     line that the queue held with the card that was to follow it."""
-    db, iphone = ctx.db, ctx.cfg.ha.iphone
+    db, iphone = ctx.db, ctx.notifier.on_device()
     if on_with(db, iphone):
         return
     last = meta_get(db, ON_DEVICE_KEY)
@@ -234,6 +243,8 @@ def turn_on(ctx: Context, now: float) -> None:
         for item in _unseen(db):
             _note(db, item, now, "settled")
         drop_unposted(db, now)
+        if ctx.notifier.push is not None:
+            ctx.notifier.push.turned_on(now)
         db.execute("UPDATE ha_arrivals SET still_open = (SELECT COALESCE(json_extract(items.data, "
                    "'$.marks.still_open'), 0) FROM items WHERE items.id = ha_arrivals.item_id) "
                    "WHERE item_id IN (SELECT id FROM items)")

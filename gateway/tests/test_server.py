@@ -1674,3 +1674,53 @@ def test_the_startup_settles_the_notifiers_leavings_where_there_is_no_notifier_a
     assert Notices(ctx).open_checks() & {"ha-down", "ha-refused", "ha-limit"} == set()
     assert ctx.db.execute("SELECT COUNT(*) FROM ha_queue").fetchone()[0] == 0
     assert len(logged(tmp_path, "startup.notifier_failed")) == 1
+
+
+# Push alone (the design of 2026-11-16, 10.3; the notifications plan's Task 22 and its Correction 8): a gateway whose
+# gateway.toml holds `push_contact` and no key of Home Assistant's has a notifier, whose one carrier is web push.
+
+from agent_inbox.config import new_vapid_key_text
+from agent_inbox.notify import push
+
+
+def push_toml(tmp_path, key=True):
+    (tmp_path / "gateway.toml").write_text(f'listen = "loopback"\npush_contact = "mailto:push@example.invalid"\n'
+                                           f'conductor_dir = "{tmp_path / "conductor"}"\n')
+    if key:
+        (tmp_path / "vapid-key").write_text(new_vapid_key_text() + "\n")
+        (tmp_path / "vapid-key").chmod(0o600)
+    return load_config("dev", state_dir=tmp_path)
+
+
+def test_a_gateway_with_push_and_no_key_of_home_assistants_has_a_notifier_and_no_intake_loop(tmp_path):
+    ctx = server.build_context(push_toml(tmp_path))
+    try:
+        assert ctx.cfg.ha is None and ctx.vapid is not None and ctx.notifier is not None
+        assert ctx.notifier.push is not None and ctx.notifier.hook is None and not ctx.notifier.on()
+        with txn(ctx.db):                                   # what an earlier run's Home Assistant left
+            ctx.db.execute("INSERT INTO ha_queue (tag, what, wanted_at, attempts, next_at) "
+                           "VALUES ('0123456789abcdef', 'summary', 1.0, 0, 1.0)")
+        server._start_notifier(ctx, T0)
+        assert ctx.db.execute("SELECT COUNT(*) FROM ha_queue").fetchone()[0] == 0
+        assert meta_get(ctx.db, push.KEY_KEY) == ctx.vapid.public_b64
+        loops = server._loops(ctx, asyncio.Event(), None)
+        names = set(loops)
+        for loop in loops.values():
+            loop.close()                                    # none is run here
+        assert "notifier" in names and "ha" not in names
+    finally:
+        ctx.db.close()
+
+
+def test_a_gateway_with_neither_has_no_notifier_and_one_whose_key_cannot_be_read_does_not_start(tmp_path):
+    (tmp_path / "plain").mkdir()
+    (tmp_path / "plain" / "gateway.toml").write_text(f'listen = "loopback"\nconductor_dir = "{tmp_path / "conductor"}"\n')
+    ctx = server.build_context(load_config("dev", state_dir=tmp_path / "plain"))
+    try:
+        assert ctx.vapid is None and ctx.notifier is None
+    finally:
+        ctx.db.close()
+    (tmp_path / "keyless").mkdir()
+    with pytest.raises(RuntimeError, match="vapid-key cannot be read"):
+        server.build_context(push_toml(tmp_path / "keyless", key=False))
+    assert not (tmp_path / "keyless" / "inbox.sqlite3").exists()                           # before the store is opened

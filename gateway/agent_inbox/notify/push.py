@@ -346,6 +346,17 @@ class PushSender:
             "SELECT * FROM push_queue WHERE (:device IS NULL OR device_id = :device) AND (:what IS NULL OR "
             "what = :what) ORDER BY id", {"device": device_id, "what": what}).fetchall()
 
+    def turned_on(self, now: float) -> None:
+        """The notifier turns on at `now` (`policy.turn_on`; C7.8), in that turning on's transaction, after Home
+        Assistant's queue is dropped: every row of every device's queue is deleted, unsent, so that nothing wanted
+        before the turning on is sent after it, and the summaries that the devices were owed are forgotten
+        (OWED_KEY). The devices' rows of `push_cards` stay: a card that stands on a device is withdrawn when its
+        item closes (`withdraw`). No record is written, as none is for a message that was sent."""
+        db = self.ctx.db
+        with txn(db):
+            db.execute("DELETE FROM push_queue")
+            db.execute("DELETE FROM meta WHERE key = ?", (OWED_KEY,))
+
     # What the policy's decisions ask of a device (C7.8, "The carriers").
 
     def carded(self, device_id: str, tag: str) -> bool:

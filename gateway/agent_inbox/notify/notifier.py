@@ -1,7 +1,12 @@
-"""The notifier (design §9, §12.2 item 3; C7.6 to C7.9, C10.1): the one object that holds the policy and the sender
+"""The notifier (design §9, §12.2 item 3; C7.6 to C7.10, C10.1): the one object that holds the policy and the sender
 together, and its loop. What the policy queues with, `Notifier.sender`, is the dispatcher (`carriers`; the design of
 2026-11-16, 10.3), whose sender's interface is that of `Notifier.ha`, Home Assistant's sender, which is the one
 carrier behind it until the push sender is given.
+
+The notifier is on while any carrier is on (`Notifier.on`): Home Assistant, while its configuration is there and the
+device it names is active (`ha_on`), or web push, while there is a push sender and a device holds a subscription
+(`push_on`). Push alone is a whole configuration (C7.10): every rule of the policy holds with it, and the device the
+notifier is on with is then the word `push` (`on_device`).
 
 A step is everything the notifier does at one moment, in one order: it sees whether it is on (C7.7); where it has
 just turned on, what was already waiting is settled (C7.8); the hosts it has seen unreachable are brought up to
@@ -19,9 +24,10 @@ upkeep, and nothing else: nothing is noted, composed, queued or posted, and no n
 The episodes are `ha-down`'s, the sender's (C7.9), and two of the notifier's own (C7.4). `ha-refused`'s: the intake
 tells it of each call refused for the secret, the host or the user (`refused`), and the upkeep ends the episode once
 a day has passed without one. And `ha-limit`'s: a report that names the relay's rate limit opens it (`limited`), one
-episode a UTC day, and the upkeep ends it at midnight UTC. While the notifier is off the upkeep also ends Home
-Assistant's outage, so that unaccepted posts hold `ha-down` open no longer (C7.7): nothing is down while nothing is
-sent. Where there is a push sender the upkeep brings its notice up to date too, `push-down`'s (C7.10;
+episode a UTC day, and the upkeep ends it at midnight UTC. While Home Assistant is not on, the notifier off or on by
+push alone, a step also ends Home Assistant's outage, so that unaccepted posts hold `ha-down` open no longer (C7.7):
+nothing is down while nothing is sent. Where there is a push sender the upkeep brings its notice up to date too,
+`push-down`'s (C7.10;
 `PushSender.check_down`), which the push devices' own outages open and end.
 
 The sender's `compose` is the notifier's: a row of the queue becomes a body, and its buttons take their nonces, at
@@ -103,9 +109,23 @@ class Notifier:
         self.judged = 0
 
     def on(self) -> bool:
-        """Whether the notifier works (C7.6, C7.7): while a carrier is on, which with Home Assistant alone is
-        `ha_on`."""
-        return self.ha_on()
+        """Whether the notifier works (C7.6, C7.7, C7.10): while any carrier is on, Home Assistant (`ha_on`) or web
+        push (`push_on`). With Home Assistant alone that is `ha_on`."""
+        return self.ha_on() or self.push_on()
+
+    def push_on(self) -> bool:
+        """Whether web push is a carrier that is on (C7.10): there is a push sender, and a device holds a
+        subscription which has not expired (`PushSender.on`)."""
+        return self.push is not None and self.push.on()
+
+    def on_device(self) -> str | None:
+        """The device the notifier is on with (C7.8; `meta.ha_on_device`): the device that `ha_iphone` names while
+        Home Assistant is a carrier that is on, whatever web push does; the word `push`, which is no device's id,
+        while web push is on alone; and None while the notifier is off. A change from one to another is a turning
+        on (`policy.turn_on`)."""
+        if self.ha_on():
+            return self.ctx.cfg.ha.iphone
+        return "push" if self.push_on() else None
 
     def ha_on(self) -> bool:
         """Whether Home Assistant's path works (C7.6, C7.7): the configuration is there, and the device it names as
@@ -129,8 +149,9 @@ class Notifier:
         """One step at `now`, the clock's time unless given (see the module's docstring). The upkeep of the notices'
         episodes runs in every step, on or off, and last: `ha-down`'s, so that a failed-notify report opens it and
         its 600 s end it while the iPhone is not active too, and `ha-refused`'s and `ha-limit`'s, whose day runs
-        out likewise (C7.4). A step that is off first ends Home Assistant's outage (`_forget_outage`), so that the
-        upkeep clears an `ha-down` that only unaccepted posts held open (C7.7).
+        out likewise (C7.4). A step in which Home Assistant is not on, the notifier off or on by push alone, first
+        ends Home Assistant's outage (`_forget_outage`), so that the upkeep clears an `ha-down` that only unaccepted
+        posts held open (C7.7).
 
         The upkeep runs though the step before it failed (F6 of the whole-branch review), so that no error of the
         policy's or the pump's keeps an outage from being said or an episode from ending; the step's own error is
@@ -143,6 +164,8 @@ class Notifier:
             self._upkeep(now)
             return
         try:
+            if not self.ha_on():
+                self._forget_outage()
             newest = policy.newest(db)
             policy.turn_on(self.ctx, now)
             policy.note_hosts_down(self.ctx, now)
@@ -287,18 +310,31 @@ class Notifier:
             Notices(self.ctx).open(_LIMIT, now, n=n)
 
     def at_start(self, now: float) -> None:
-        """What a start does with the queue it finds: the sender's (`Sender.at_start`, C7.9), and only where the
-        notifier is on as the last run left it, on with the same iPhone (`policy.on_with`). While it is off nothing
-        is taken up. And where the last run ended with it off, or on with another iPhone, its first step is a turning
-        on, which drops what the queue holds (`policy.turn_on`; C7.8): no `ha-unsent` is raised and no outage opened
-        for rows that will never be posted (F4 of the whole-branch review)."""
-        if self.on() and policy.on_with(self.ctx.db, self.ctx.cfg.ha.iphone):
+        """What a start does with the queues it finds, and only where the notifier is on as the last run left it, on
+        with the same device (`policy.on_with` of `on_device`): Home Assistant's sender's start where Home Assistant
+        is on (`Sender.at_start`, C7.9), and the push sender's where there is one (`PushSender.at_start`), which
+        makes every device's rows due. While it is off nothing is taken up. And where the last run ended with it
+        off, or on with another device, its first step is a turning on, which drops what the queues hold
+        (`policy.turn_on`; C7.8): no `ha-unsent` is raised and no outage opened for rows that will never be posted
+        (F4 of the whole-branch review)."""
+        device = self.on_device()
+        if device is None or not policy.on_with(self.ctx.db, device):
+            return
+        if self.ha_on():
             self.sender.at_start(now)
+        if self.push is not None:
+            self.push.at_start(now)
 
     def health(self, now: float) -> dict:
-        """C10.1's `notifier` at `now`: off, whatever the upkeep holds open, while the notifier is not on; else
-        `down`, with the time of what opened the episode, while `ha-down` is open (C7.9), and `ok` otherwise, with
-        the day's count, the relay's limit and the mode the count gives (C7.8).
+        """C10.1's `notifier` at `now`: the whole of `health.NOTIFIER_OFF`, whatever the upkeep holds open, while
+        the notifier is not on, no carrier being on. While it is on, by either carrier:
+
+        `state` and `since` are Home Assistant's own: `off` and None while Home Assistant is not on, the notifier
+        then being on by push alone; else `down`, with the time of what opened the episode, while `ha-down` is open
+        (C7.9), and `ok` with None otherwise.
+
+        `sent_today`, `limit` and `mode` are the day's, whichever carrier counted (C7.8): the day's count, the
+        relay's limit and the mode the count gives.
 
         `device` is Home Assistant's own, as `state` is: the name that the roster holds (C6.5) for the device that
         `ha_iphone` names, the word given at the terminal, read from the roster at each call by the rule that
@@ -308,14 +344,16 @@ class Notifier:
         id, its platform or its state, and whether web push is on changes nothing of it.
 
         `push` is the push carrier's (`PushSender.health`), as its sender reports it whatever Home Assistant's own
-        state, in the off answer too; with no push sender it is `health.PUSH_OFF`."""
-        push = dict(PUSH_OFF) if self.push is None else self.push.health()
+        state; with no push sender it is `health.PUSH_OFF`, which it also reads while the notifier is off, no
+        device then holding a subscription."""
         if not self.on():
-            return {**NOTIFIER_OFF, "push": push}
-        since, named = self.sender.down_since(now), self._ha_device()
-        return {"state": "ok" if since is None else "down", "since": None if since is None else ts(since),
-                "sent_today": self.sender.sent_today(now), "limit": LIMIT, "mode": self.sender.mode(now),
-                "device": None if named is None else named["name"], "push": push}
+            return {**NOTIFIER_OFF, "push": dict(PUSH_OFF)}
+        named = self._ha_device()
+        since = None if named is None else self.sender.down_since(now)
+        return {"state": "off" if named is None else "ok" if since is None else "down",
+                "since": None if since is None else ts(since), "sent_today": self.sender.sent_today(now),
+                "limit": LIMIT, "mode": self.sender.mode(now), "device": None if named is None else named["name"],
+                "push": dict(PUSH_OFF) if self.push is None else self.push.health()}
 
     def _upkeep(self, now: float) -> None:
         """The episodes of the notifier's notices brought up to `now`: `ha-down`'s (`Sender.check_down`),
@@ -328,12 +366,13 @@ class Notifier:
             self.push.check_down(now)
 
     def _forget_outage(self) -> None:
-        """The notifier is off (C7.7; rulings-2c.md, 13): what the sender keeps of Home Assistant's outage
-        (`meta.ha_outage`) is forgotten, whatever went unaccepted before, since nothing is down while nothing is
-        sent. `Sender.outage` is false from then and `ha-down` is held open by nothing but a failed-notify report
-        inside its 600 s, so that the upkeep clears its notice at this step, or at the report's end; and a later
-        turning on starts clean, with no outage open and none just ended. Nothing is written while nothing is kept,
-        and `ha-unsent` is left as it is: John reads it."""
+        """Home Assistant is not on, the notifier being off or on by push alone (C7.7; rulings-2c.md, 13): what
+        the sender keeps of Home Assistant's outage (`meta.ha_outage`) is forgotten, whatever went unaccepted
+        before, since nothing is down while nothing is sent. `Sender.outage` is false from then and `ha-down` is
+        held open by nothing but a failed-notify report inside its 600 s, so that the upkeep clears its notice at
+        this step, or at the report's end; and a later turning on of Home Assistant starts clean, with no outage
+        open and none just ended. Nothing is written while nothing is kept, and `ha-unsent` is left as it is: John
+        reads it."""
         db = self.ctx.db
         if meta_get(db, OUTAGE_KEY) is not None:
             with txn(db):

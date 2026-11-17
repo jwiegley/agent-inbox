@@ -28,6 +28,12 @@ other where one is on (`unsent`, `card`).
 
 With Home Assistant alone behind it, no push sender given or no device subscribed, each decision comes to what the
 policy did before the dispatcher stood here, and nothing of web push is written.
+
+And Home Assistant is a carrier only while it is on (`Notifier.ha_on`). While it is not, with no configuration of
+its own or its iPhone not active, the push devices are every carrier (C7.10, "Push alone"): a card, a re-page and a
+join queue nothing for Home Assistant, a join writing the item's `notifications` row all the same, since that row is
+the item's `notified`; the pump posts nothing to it; and what a decision queues for the devices counts toward the
+day.
 """
 import sqlite3
 from collections.abc import Callable
@@ -56,8 +62,8 @@ def _of_ha(name: str) -> property:
 
 class Dispatcher:
     """The carriers of one notifier. `ha` is Home Assistant's `Sender`; `push` the push sender, None while there is
-    none; `ha_on` says whether Home Assistant is a carrier that is on (`Notifier.ha_on`), which a decision asks only
-    where it queues for a push device, whose acceptance counts toward the day while Home Assistant is not on.
+    none; `ha_on` says whether Home Assistant is a carrier that is on (`Notifier.ha_on`): a decision and the pump
+    reach it only while it is, and a push device's acceptance counts toward the day while it is not.
 
     Whoever holds the dispatcher as a sender reads and writes exactly what `Sender` does: `post`, `compose` and
     `on_outage` are `ha`'s own attributes, and each method of the sender's interface below is `ha`'s, with its
@@ -89,9 +95,10 @@ class Dispatcher:
         return self.ha.drop(tag=tag, what=what)
 
     async def pump(self, now: float) -> int:
-        """`Sender.pump`, Home Assistant's pump, and then the push sender's where there is one, each device's queue
-        in turn (`PushSender.pump`): how many bodies and messages the two pumps had accepted."""
-        accepted = await self.ha.pump(now)
+        """`Sender.pump`, Home Assistant's pump, while Home Assistant is on, and then the push sender's where there
+        is one, each device's queue in turn (`PushSender.pump`): how many bodies and messages the two pumps had
+        accepted. While Home Assistant is not on nothing is posted to it, whatever its queue holds."""
+        accepted = await self.ha.pump(now) if self._ha_on() else 0
         if self.push is not None:
             accepted += await self.push.pump(now)
         return accepted
@@ -141,8 +148,9 @@ class Dispatcher:
         return () if self._ha_on() else (OWN_NOTICES["push"],)
 
     def card(self, item: dict, now: float, *, level: str) -> None:
-        """A due item's own notification (10.3, item 1), at `level`, for each carrier in turn, Home Assistant and
-        then each push device, by one rule for both kinds, each carrier judged by its own state alone:
+        """A due item's own notification (10.3, item 1), at `level`, for each carrier that is on in turn, Home
+        Assistant, while it is on, and then each push device, by one rule for both kinds, each carrier judged by its
+        own state alone:
 
         - a carrier is given nothing of the notice of its own outage (OWN_NOTICES): Home Assistant nothing of an
           item whose id begins `pipe:ha-down:`, and no push device anything of one that begins `pipe:push-down:`;
@@ -160,7 +168,7 @@ class Dispatcher:
         no `notify_decision`; and the first of its rows that a push service accepts counts toward the day only
         while Home Assistant is not on, whose own count the day's otherwise is (C7.8)."""
         tag = item["tag"]
-        if not item["id"].startswith(OWN_NOTICES["ha"]):
+        if self._ha_on() and not item["id"].startswith(OWN_NOTICES["ha"]):
             if level != "time-sensitive" and self._ha_out(now) and not self._ha_carded(tag):
                 policy.join_summary(self.ctx, self.ha, item, now)
                 self.ctx.bus.notify()
@@ -178,13 +186,14 @@ class Dispatcher:
 
     def again(self, item: dict, now: float, *, level: str) -> None:
         """A re-page of `item` (10.3, item 3), queued at `level` for each carrier whose own card it is to follow:
-        for Home Assistant, where the tag's `notifications` row exists and its `result` is neither `summarized` nor
-        `pushed`, a row that Home Assistant reads as it reads none; and for each push device whose own row of the
-        tag reads `sent` or `replaced` (`PushSender.carded`), and for no other: a device that only joined its
-        summary, or that subscribed after the card went, gets no re-page."""
-        stands = notification(self.ctx.db, item["tag"])
-        if stands is not None and stands["result"] not in _NO_HA_CARD:
-            self.ha.enqueue(item["tag"], "item", now, level=level)
+        for Home Assistant, while it is on, where the tag's `notifications` row exists and its `result` is neither
+        `summarized` nor `pushed`, a row that Home Assistant reads as it reads none; and for each push device whose
+        own row of the tag reads `sent` or `replaced` (`PushSender.carded`), and for no other: a device that only
+        joined its summary, or that subscribed after the card went, gets no re-page."""
+        if self._ha_on():
+            stands = notification(self.ctx.db, item["tag"])
+            if stands is not None and stands["result"] not in _NO_HA_CARD:
+                self.ha.enqueue(item["tag"], "item", now, level=level)
         self._card_for([device for device in self._devices() if self.push.carded(device, item["tag"])], item, now,
                        level)
 
@@ -192,8 +201,10 @@ class Dispatcher:
         """`item` joins the summary by the decision (10.3, item 2), the mode's, a full window's or an outage's that
         concerns it: its `notifications` row reads `summarized`, and each carrier's own summary is queued, Home
         Assistant's by `policy.join_summary`; and each push device takes its own row `summarized` and its own
-        summary, which counts that device's joined items (`PushSender.join`)."""
-        policy.join_summary(self.ctx, self.ha, item, now)
+        summary, which counts that device's joined items (`PushSender.join`). While Home Assistant is not on the
+        item's row is written with no sender, so that nothing is queued for it or owed to it, and what the devices
+        are queued counts toward the day."""
+        policy.join_summary(self.ctx, self.ha if self._ha_on() else None, item, now)
         devices = self._devices()
         if devices:
             decision, counts = next_decision(self.ctx.db), not self._ha_on()
@@ -237,4 +248,4 @@ class Dispatcher:
         devices = self._devices()
         if not devices:
             return self._ha_out(now)
-        return (self._ha_out(now) or not self._ha_on()) and all(self.push.out(device, now) for device in devices)
+        return (not self._ha_on() or self._ha_out(now)) and all(self.push.out(device, now) for device in devices)

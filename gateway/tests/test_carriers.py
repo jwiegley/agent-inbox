@@ -5,14 +5,17 @@ and written through. With Home Assistant alone behind it, on `ha_ctx`, its five 
 devices beside Home Assistant, on `push_ctx`, a due item's card, a re-page and a join reach every carrier (C7.8, "The
 carriers"): each device has a queue and a summary of its own; a close is withdrawn by each carrier where its own card
 stands (C7.9, "Withdrawal"); and a carrier's outage is its own, which keeps a first card from that carrier alone,
-concerns the decision only while every carrier is out, and is told of by the other carrier. Time is the context's
-clock."""
+concerns the decision only while every carrier is out, and is told of by the other carrier. And with push devices
+alone, on `push_ctx` with no configuration of Home Assistant's, the notifier is on all the same: a whole configuration
+(C7.10, "Push alone"), whose day counts each decision once and whose device is the word `push` (C7.8). Time is the
+context's clock."""
 import json
 
 import pytest
 
 from agent_inbox.api.app import build_app
 from agent_inbox.devfleet import fakepush
+from agent_inbox.health import NOTIFIER_OFF
 from agent_inbox.notify import policy, push
 from agent_inbox.notify.carriers import OWN_NOTICES, Dispatcher
 from agent_inbox.notify.notifier import Notifier
@@ -21,6 +24,7 @@ from agent_inbox.notify.pushcall import usable
 from agent_inbox.notify.sender import Sender
 from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.notify.webpush import unb64u
+from agent_inbox.pairing import revoke_device
 from agent_inbox.store import get_item, meta_get, meta_set, notification, set_notified, txn
 from tests.helpers import (CTX_NOW, client_for, enrol_web, ha_burst, ha_ctx, ha_due, ha_step, poll, push_ctx, pushes,
                            run)
@@ -461,3 +465,150 @@ def test_a_carrier_that_is_not_on_is_none_of_every_carrier_and_carries_no_notice
         ctx.db.execute("UPDATE push_subscriptions SET outage_open = 1, failed_at = ?, state = 'failing'",
                        (CTX_NOW - 130,))
     assert sender.all_out(CTX_NOW)                          # the one device is every carrier that is on
+
+
+# Push alone is a whole configuration (the design of 2026-11-16, 10.3, "The principle" and "Turning on"; C7.8, C7.10).
+
+def today(ctx):
+    """The day's count at the clock's time (C7.8)."""
+    return ctx.notifier.sender.sent_today(ctx.clock.now())
+
+
+def test_push_alone_is_a_whole_configuration(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path)                 # no key of Home Assistant's at all
+    notifier = ctx.notifier
+    assert notifier.on() and notifier.push_on() and not notifier.ha_on() and notifier.on_device() == "push"
+    assert notifier.sender.unsent() == ("pipe:push-down:",)
+    item = poll(ctx)
+    ha_due(ctx)
+    assert kinds(ctx) == [(mac, "item", item["tag"], "active")] and posts == [] and queue(ctx) == []
+    assert get_item(ctx.db, item["id"])["notified"]["result"] == "pushed"
+    assert notifier.health(ctx.clock.now()) == {"state": "off", "since": None, "sent_today": 1, "limit": 500,
+                                                "mode": "normal", "device": None,
+                                                "push": {"state": "ok", "devices": 1}}
+    leave(ctx, item["id"]); ha_step(ctx)
+    assert kinds(ctx)[-1][1] == "replacement" and today(ctx) == 2 and posts == []
+
+
+def test_with_push_alone_a_decision_counts_once_whatever_the_devices_and_the_modes_follow_the_count(tmp_path):
+    ctx, _, (mac, pad) = push_ctx(tmp_path, browsers=2)
+    ha_burst(ctx, 3)
+    ha_due(ctx)
+    assert len(kinds(ctx)) == 6 and today(ctx) == 3         # three decisions, six acceptances
+    day_count(ctx, 300)                                     # `summaries`: one place a window
+    ha_step(ctx, 200); ha_burst(ctx, 3, start=0x100); ha_due(ctx)
+    later = [kind for _, kind, _, _ in kinds(ctx)[6:]]
+    assert sorted(later) == ["item", "item", "summary", "summary"] and today(ctx) == 302   # the card's, the summary's
+    assert pushes(ctx)[-1][1]["body"] == "2 blocking items from hera"
+    day_count(ctx, 450)                                     # `health_only`: no card at all
+    ha_step(ctx, 200); ha_burst(ctx, 1, start=0x200); ha_due(ctx)
+    assert "item" not in [kind for _, kind, _, _ in kinds(ctx)[10:]]
+
+
+def test_the_first_subscription_is_a_turning_on_and_the_last_ones_end_turns_the_notifier_off(tmp_path):
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    with txn(ctx.db):                                       # as before any carrier was ever on
+        ctx.db.execute("DELETE FROM meta WHERE key IN ('ha_on_since', 'ha_on_device')")
+    poll(ctx)
+    ha_due(ctx)
+    assert pushes(ctx) == [] and meta_get(ctx.db, "ha_on_device") == "push"                # settled, never notified
+    new = poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)
+    assert kinds(ctx) == [(mac, "item", new["tag"], "active")]
+    push.unsubscribe(ctx.db, mac, "device", ctx.clock.now())
+    ha_step(ctx)
+    assert not ctx.notifier.on() and ctx.notifier.on_device() is None and meta_get(ctx.db, "ha_on_since") is None
+    assert ctx.notifier.health(ctx.clock.now()) == NOTIFIER_OFF
+
+
+def test_a_change_between_the_iphone_and_push_is_a_turning_on(tmp_path, any_status):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    item = poll(ctx)
+    ha_due(ctx)                                             # a card on the phone and one on the Mac
+    fakepush.answer_with(ctx.cfg, 503)
+    waiting = poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)                                             # the phone has it; the Mac's is queued, unaccepted
+    assert ctx.notifier.push.queued(mac) != [] and ctx.notifier.on_device() == ctx.cfg.ha.iphone
+    assert ctx.notifier.health(ctx.clock.now())["device"] == "The phone"
+    revoke_device(ctx.db, ctx.cfg.ha.iphone, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    fakepush.answer_with(ctx.cfg, 201)
+    ha_step(ctx)
+    assert ctx.notifier.on() and not ctx.notifier.ha_on() and meta_get(ctx.db, "ha_on_device") == "push"
+    assert ctx.notifier.health(ctx.clock.now())["device"] is None                         # on, by push alone: no name
+    assert ctx.notifier.push.queued() == [] and len(pushes(ctx)) == 1                      # nothing wanted before goes
+    assert {notification(ctx.db, each["tag"])["result"] for each in (item, waiting)} == {"cleared"}
+    assert cards(ctx)[(mac, item["tag"])] == ("sent", 1)    # the Mac's card stands, and is withdrawn at its close
+    leave(ctx, item["id"]); ha_step(ctx)
+    assert kinds(ctx)[-1] == (mac, "replacement", item["tag"], "passive")
+    assert meta_get(ctx.db, "ha_outage") is None            # Home Assistant holds nothing down while it is off
+
+
+def test_with_push_alone_its_own_outages_notice_is_never_noted(tmp_path, any_status):
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    fakepush.answer_with(ctx.cfg, 503)
+    out_for_135_s(ctx)
+    down = get_item(ctx.db, "pipe:push-down:1")
+    ha_step(ctx); ha_step(ctx, 20)
+    assert down["stream"] is not None and down["id"] not in arrivals(ctx)
+    assert ctx.notifier.health(ctx.clock.now())["push"] == {"state": "down", "devices": 1}
+
+
+# Beyond the brief's five: the start (`Notifier.at_start`) and the dispatcher while Home Assistant is not on.
+
+def test_a_start_takes_up_each_carriers_queue_only_where_the_notifier_is_on_as_the_last_run_left_it(tmp_path):
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    item = poll(ctx)
+    with txn(ctx.db):                                       # a card the stop left, its next attempt a minute away
+        ctx.notifier.push.enqueue(mac, item["tag"], "item", CTX_NOW, level="active")
+        ctx.notifier.sender.enqueue(item["tag"], "item", CTX_NOW, level="active")          # and a row of a carrier
+        ctx.db.execute("UPDATE push_queue SET next_at = next_at + 60")                     # that is not on
+        ctx.db.execute("UPDATE ha_queue SET next_at = next_at + 60")
+    ctx.notifier.at_start(CTX_NOW + 5)                      # on with `push`, as the last run left it
+    assert [row["next_at"] for row in ctx.notifier.push.queued()] == [CTX_NOW + 5]
+    assert [row["next_at"] for row in ctx.notifier.sender.queued()] == [CTX_NOW + 60]      # Home Assistant's start is
+    assert get_item(ctx.db, "pipe:ha-unsent:1") is None and not ctx.notifier.sender.outage()   # not run: it is off
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_on_device", "0123456789ab")    # the last run ended on with an iPhone
+    ctx.notifier.at_start(CTX_NOW + 9)
+    assert [row["next_at"] for row in ctx.notifier.push.queued()] == [CTX_NOW + 5]         # left for the turning on
+    ha_step(ctx)
+    assert ctx.notifier.push.queued() == [] and pushes(ctx) == [] and meta_get(ctx.db, "ha_on_device") == "push"
+    assert queue(ctx) == []                                 # the turning on dropped Home Assistant's row too
+    both, posts, (mac,) = push_ctx(tmp_path / "both", ha=True)
+    card = poll(both)
+    with txn(both.db):
+        both.notifier.sender.enqueue(card["tag"], "item", CTX_NOW, level="active")
+        both.notifier.push.enqueue(mac, card["tag"], "item", CTX_NOW, level="active")
+        both.db.execute("UPDATE ha_queue SET next_at = next_at + 60")
+        both.db.execute("UPDATE push_queue SET next_at = next_at + 60")
+    both.notifier.at_start(CTX_NOW + 5)                     # on with the phone: each carrier's start
+    assert [row["next_at"] for row in both.notifier.sender.queued()] == [CTX_NOW + 5]
+    assert [row["next_at"] for row in both.notifier.push.queued()] == [CTX_NOW + 5]
+    assert get_item(both.db, "pipe:ha-unsent:1") is not None
+
+
+def test_while_home_assistant_is_not_on_no_decision_and_no_pump_reaches_it(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    carded = poll(ctx)
+    ha_due(ctx)                                             # a card on the phone and one on the Mac
+    with txn(ctx.db):                                       # as an outage that Home Assistant's posts left open
+        meta_set(ctx.db, "ha_outage", json.dumps({"open": True, "failed_at": CTX_NOW - 130, "ended_at": None}))
+    revoke_device(ctx.db, ctx.cfg.ha.iphone, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    ha_step(ctx)                                            # the turning on, by push alone
+    assert meta_get(ctx.db, "ha_outage") is None            # forgotten in a step that is on
+    assert ctx.notifier.health(ctx.clock.now())["state"] == "off" and not ctx.notifier.sender.all_out(ctx.clock.now())
+    was = len(posts)
+    ha_step(ctx, 200)                                       # the group's window has ended
+    items = ha_burst(ctx, 7, start=0x100)                   # five places, two joins
+    ha_due(ctx)
+    assert [notification(ctx.db, item["tag"])["result"] for item in items] == ["pushed"] * 5 + ["summarized"] * 2
+    assert queue(ctx) == [] and meta_get(ctx.db, "ha_summary_owed") is None and len(posts) == was
+    assert kinds(ctx)[-1][1:3] == ("summary", SUMMARY_TAG) and today(ctx) == 1 + 6         # five cards, one summary
+    assert notification(ctx.db, carded["tag"])["result"] == "cleared"
+    assert cards(ctx)[(mac, carded["tag"])] == ("sent", 1)
+    ha_step(ctx, 14400); mark_still_open(ctx, carded["id"]); ha_step(ctx)
+    assert kinds(ctx)[-1] == (mac, "item", carded["tag"], "active")                        # the Mac's own card again
+    assert queue(ctx) == [] and len(posts) == was           # and none for Home Assistant, whose row reads `cleared`
+    with txn(ctx.db):
+        ctx.notifier.sender.enqueue(carded["tag"], "item", ctx.clock.now(), level="passive")
+    assert run(ctx.notifier.sender.pump(ctx.clock.now())) == 0 and len(posts) == was and len(queue(ctx)) == 1
