@@ -10,7 +10,12 @@ import type { LockPort } from "./core/ports";
 // settled and the lock is let go.
 //
 // Where the browser has no Web Locks, every request is granted at once: each
-// tab is then on its own, as it was before the locks.
+// tab is then on its own, as it was before the locks. Every browser the
+// design supports has them (7.8 takes them as a browser fact), so this is a
+// known limit and no mode of the page: two tabs that both tap there replace
+// each other's pending key, and the commit promotes only the key of the
+// device hera answered (store/db.ts), so one attempt ends unpaired and no
+// wrong key is kept.
 export function browserLocks(manager: Pick<LockManager, "request"> | undefined = navigator.locks): LockPort {
   if (manager === undefined) return { request: (_name, _options, held) => held(true) };
   return {
