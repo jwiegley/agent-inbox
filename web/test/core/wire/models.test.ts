@@ -9,8 +9,8 @@ import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
 import type { Device } from "../../../src/core/wire/device";
 import { KNOWN, isKnown } from "../../../src/core/wire/enums";
-import { decodeChatMessage, decodeEvent, decodeFleetFrame, decodeHold } from "../../../src/core/wire/events";
-import type { ChatMessage, Delivery, EventPayload, Hold, WireEvent } from "../../../src/core/wire/events";
+import { decodeChatMessage, decodeEvent, decodeFleetFrame, decodeHold, unreadItemEvent } from "../../../src/core/wire/events";
+import type { ChatMessage, Delivery, EventPayload, Hold, UnreadItemEvent, WireEvent } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
@@ -52,14 +52,14 @@ function asDocument(model: unknown): JsonValue {
 }
 
 // The payload of an event that was read.
-function payloadOf(event: WireEvent | null | undefined): EventPayload {
-  if (event === null || event === undefined) throw new Error("the event was not read");
+function payloadOf(event: WireEvent | UnreadItemEvent | null | undefined): EventPayload {
+  if (event === null || event === undefined || !("payload" in event)) throw new Error("the event was not read");
   return event.payload;
 }
 
 // The seq of each event of a page, null for one that was not read.
-function seqs(events: (WireEvent | null)[]): (number | null)[] {
-  return events.map((event) => (event === null ? null : event.seq));
+function seqs(events: (WireEvent | UnreadItemEvent | null)[]): (number | null)[] {
+  return events.map((event) => (event !== null && "payload" in event ? event.seq : null));
 }
 
 // The samples of WireModelsContractTests.swift, each field with a value that no other field shares.
@@ -260,6 +260,8 @@ describe("WireModelsContractTests.swift", () => {
     expect([r.next, r.head, r.more, r.health]).toEqual([1050, 1060, true, null]);
     expect(r.roster).toEqual([device()]);
     expect(seqs(r.events)).toEqual([1043, 1044, 1045, null, 1047, 1048, 1049, null]);
+    // The two that were not read are `item` events, and still name their item (SR2 of the residual round).
+    expect([r.events[3], r.events[7]]).toEqual([{ unreadItem: "qna:2b3b5c56de32", seq: null }, { unreadItem: "qna:2b3b5c56de32", seq: 1050 }]);
     const first = payloadOf(r.events[0]);
     if (first.type !== "item") throw new Error("event 1043");
     expect(first.item.id).toBe("qna:2b3b5c56de32");
@@ -1073,7 +1075,8 @@ describe("a page read part by part (C0.2, C2.4)", () => {
     const text = viaText(JSON.stringify(page));
     try {
       const r = decodeSyncResponse(parseJsonByParts(text));
-      const events = r.events.map((event) => (event === null ? "null" : event.payload.type === "undecodable" ? "undecodable: " + event.payload.what : event.payload.type));
+      const events = r.events.map((event) => (event === null ? "null" : !("payload" in event) ? "unread item"
+        : event.payload.type === "undecodable" ? "undecodable: " + event.payload.what : event.payload.type));
       return "[" + events.join(", ") + "] health " + (r.health === null ? "null" : "read") + " next " + String(r.next);
     } catch (error) {
       if (!(error instanceof DecodeError)) throw error;
@@ -1106,7 +1109,7 @@ describe("a page read part by part (C0.2, C2.4)", () => {
     // 8. An item whose ask is a number.
     expect(read({ "events[0].data.ask": 7 })).toBe("[undecodable: typeMismatch at events[0].data.ask] health read next 1042");
     // 9. An event without its seq: the envelope cannot be read, and the page's `next` moves the cursor past it.
-    expect(read({ "events[0].seq": undefined })).toBe("[null] health read next 1042");
+    expect(read({ "events[0].seq": undefined })).toBe("[unread item] health read next 1042");
     // 10. A health that is no object costs the page its health.
     expect(read({ health: "x" })).toBe("[item] health null next 1042");
     // 11 to 15. The page's own keys: each still fails the page, which the engine then shows as an answer it could not read.
@@ -1127,7 +1130,7 @@ describe("a page read part by part (C0.2, C2.4)", () => {
       .toBe("[undecodable: dataCorrupted at events[0].data.options[0].label] health read next 1042");
     // A number a reader takes that is no integer, or beyond 2^53.
     expect(read({ "events[0].data.rev": "RATIO" }, (t) => t.replace('"RATIO"', "1.5"))).toBe("[undecodable: dataCorrupted at events[0].data.rev] health read next 1042");
-    expect(read({ "events[0].seq": "BIG" }, (t) => t.replace('"BIG"', "9007199254740993"))).toBe("[null] health read next 1042");
+    expect(read({ "events[0].seq": "BIG" }, (t) => t.replace('"BIG"', "9007199254740993"))).toBe("[unread item] health read next 1042");
     // The same values under a key of the item that no reader takes cost nothing.
     expect(read({ "events[0].data.zz_new": { ratio: "RATIO", t: "LONE" } }, (t) => t.replace('"RATIO"', "0.5").replace("LONE", "\\ud800"))).toBe("[item] health read next 1042");
     // A dictionary's key is data: one that is half a pair costs the health it sits in, and in the counts, a key of the page's own, the page.
@@ -1169,5 +1172,48 @@ describe("an item event that cannot be read (C0.2, C2.1)", () => {
     expect(payloadOf(decodeEvent(event(JSON.parse('{"__proto__": {"id": "qna:2b3b5c56de32"}}') as JsonValue)))).toMatchObject({ itemId: null });
     // Only an item event names one: a message that cannot be read has no item, whatever its data holds.
     expect(payloadOf(decodeEvent({ seq: 1045, at: "2026-11-07T22:10:02.000Z", type: "message", data: { id: "qna:2b3b5c56de32" } }))).toMatchObject({ type: "undecodable", itemId: null });
+  });
+
+  // SR2 of the residual round (S5): the same for an `item` event whose envelope cannot be read, which
+  // decodeEvent throws for. What is left of it is the item its data names, and its seq where that reads by itself.
+  it("anItemEventWhoseEnvelopeCannotBeReadStillNamesItsItem", () => {
+    const POLL = "qna:2b3b5c56de32";
+    const whole: JsonObject = { seq: 1044, at: "2026-11-07T22:10:02.000Z", type: "item", data: sample("c17-poll") };
+    // A bad `at`, of any kind, and one that is missing: the seq is read by itself.
+    for (const at of ["2026-11-07 22:10:02", 1794090005, null]) {
+      expect(() => decodeEvent({ ...whole, at })).toThrow(DecodeError);
+      expect(unreadItemEvent({ ...whole, at }), String(at)).toEqual({ unreadItem: POLL, seq: 1044 });
+    }
+    const { at: _at, ...noAt } = whole;
+    expect(unreadItemEvent(noAt)).toEqual({ unreadItem: POLL, seq: 1044 });
+    // A seq that is none: the item is named, and the seq is null.
+    for (const seq of ["1044", -1, 1.5, 2 ** 60, null, true]) expect(unreadItemEvent({ ...whole, seq }), String(seq)).toEqual({ unreadItem: POLL, seq: null });
+    const { seq: _seq, ...noSeq } = whole;
+    expect(unreadItemEvent(noSeq)).toEqual({ unreadItem: POLL, seq: null });
+    // The data may itself be unreadable as an item, as long as its own id is an item's.
+    expect(unreadItemEvent({ ...whole, at: "yesterday", data: { id: "chat:48d63b54-1793914207", ask: 7 } })).toEqual({ unreadItem: "chat:48d63b54-1793914207", seq: 1044 });
+    // The event's `type` must be the text `item`: no other event names an item, whatever its data holds.
+    for (const type of ["message", "hold", "roster", "ITEM", "items", "", 7, null, ["item"]]) expect(unreadItemEvent({ ...whole, at: "yesterday", type }), String(type)).toBeNull();
+    const { type: _type, ...noType } = whole;
+    expect(unreadItemEvent(noType)).toBeNull();
+    // Data that names no item, as itemIdOf reads it: an id out of its form, none, no object, no data at all.
+    const nameless: JsonValue[] = [{ ...sample("c17-poll"), id: POLL + "/answer" }, { ...sample("c17-poll"), id: 7 }, { ask: "x" }, [sample("c17-poll")], POLL, null];
+    for (const data of nameless) expect(unreadItemEvent({ ...whole, at: "yesterday", data }), JSON.stringify(data).slice(0, 40)).toBeNull();
+    const { data: _data, ...noData } = whole;
+    expect(unreadItemEvent(noData)).toBeNull();
+    // What is no object is no event, and an inherited name is no key of one.
+    for (const raw of [null, 7, "item", [whole]]) expect(unreadItemEvent(raw), JSON.stringify(raw).slice(0, 40)).toBeNull();
+    expect(unreadItemEvent(JSON.parse('{"__proto__": {"type": "item", "data": {"id": "qna:2b3b5c56de32"}}}') as JsonValue)).toBeNull();
+
+    // In a page each such event is carried in its place, and any other event that was not read is null as before.
+    const page: JsonObject = {
+      events: [{ ...whole, at: "yesterday" }, { ...whole, seq: 1045, type: "message", at: "yesterday" }, { ...whole, seq: "1046" }, 7, { ...whole, seq: 1047 }],
+      next: 1047, head: 1047, more: false,
+      audit: { records: [], head: 0, more: false, base: { seq: 0, hash: hex("0", 64) } },
+      roster: [], counts: { unread: 1, blocking: 1, rest: 0, badge: 1, check: 0, unreachable: {} }, health: null, server_time: "2026-11-07T22:20:05.311Z",
+    };
+    const events = decodeSyncResponse(page).events;
+    expect(events.slice(0, 4)).toEqual([{ unreadItem: POLL, seq: 1044 }, null, { unreadItem: POLL, seq: null }, null]);
+    expect(seqs(events)).toEqual([null, null, null, null, 1047]);
   });
 });

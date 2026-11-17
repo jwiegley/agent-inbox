@@ -4,8 +4,8 @@ import { DecodeError, arr, asObject, bool, dict, int, nat, part, partOrNull, par
 import type { Read } from "./decode";
 import { decodeDevice } from "./device";
 import type { Device } from "./device";
-import { decodeEvent } from "./events";
-import type { WireEvent } from "./events";
+import { decodeEvent, unreadItemEvent } from "./events";
+import type { UnreadItemEvent, WireEvent } from "./events";
 import { decodeHealth } from "./health";
 import type { Health } from "./health";
 import type { JsonObject, JsonValue } from "./json";
@@ -58,9 +58,10 @@ export interface AuditPage {
 
 // The answer of `GET /v1/sync` (C2.4). The call is repeated until `next` equals `head`.
 export interface SyncResponse {
-  // In the page's order. An event whose envelope could not be read is null,
-  // and costs the page nothing else.
-  events: (WireEvent | null)[];
+  // In the page's order. An event whose envelope could not be read costs the
+  // page nothing else: it is what is left of it where it is an `item` event
+  // that still names its item (events.ts), and null otherwise.
+  events: (WireEvent | UnreadItemEvent | null)[];
   // The seq of the last event returned, or the request's `after` when there is none.
   next: number;
   // The highest seq at the time of the read.
@@ -112,15 +113,17 @@ const decodeAuditPage: Read<AuditPage> = (raw, at) => ({
 });
 
 // The events of a page, each read on its own under its place in `events`. One
-// whose envelope cannot be read is null: the others are kept, and the engine
-// moves its cursor past it by the page's `next` (C2.4).
-function decodeEvents(page: JsonObject, path: string): (WireEvent | null)[] {
+// whose envelope cannot be read is not an event of the page: the others are
+// kept, and the engine moves its cursor past it by the page's `next` (C2.4).
+// In its place stands the item it still names, where it is an `item` event
+// that names one, and null otherwise.
+function decodeEvents(page: JsonObject, path: string): (WireEvent | UnreadItemEvent | null)[] {
   const at = under(path, "events");
   return arr(page, "events", path).map((member, index) => {
     try {
       return decodeEvent(member, at + "[" + index + "]");
     } catch (error) {
-      if (error instanceof DecodeError) return null;
+      if (error instanceof DecodeError) return unreadItemEvent(member);
       throw error;
     }
   });

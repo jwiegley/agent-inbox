@@ -1679,6 +1679,91 @@ describe("an update that cannot be read (C0.2)", () => {
     expect(changes.slice(-2)).toEqual([change(), change({ items: [ANSWERED] })]);
   });
 
+  // SR2 of the residual round (S5), the re-reviewer's probe: the update's data is whole, and its envelope
+  // cannot be read. The cursor moved past it, and the kept snapshot stood open and unmarked.
+  it("aStreamedUpdateWhoseEnvelopeCannotBeReadLeavesTheKeptItemNeedingThePane", async () => {
+    await goLive(1001, [itemEvent(1001, "c17-poll"), itemEvent(1000, "prose-yesno")]);
+    expect(await keptItems()).toEqual([[POLL, false], [YESNO, false]]);
+    // hera sends the poll answered and out of the stream, in an event whose `at` is no time of the wire's.
+    s.push(sseOf({ ...(itemEvent(1002, "c17-poll", { stream: null, state: "answered" }) as object), at: "2026-11-07 22:20:05" }));
+    await settle();
+    // The cursor is past it and it is counted once, as before; the kept poll now needs the pane, and the change names it.
+    expect([await cache.cursor(), engine.unreadable.get()]).toEqual([1002, 1]);
+    expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
+    expect(changes.at(-1)).toEqual(change({ items: [POLL] }));
+    // A later update that can be read clears the mark.
+    s.push(sseOf(itemEvent(1003, "c17-poll")));
+    await settle();
+    expect(await keptItems()).toEqual([[POLL, false], [YESNO, false]]);
+    // An envelope whose seq cannot be read: the frame's `id:` still spells where the cursor goes.
+    s.push(sseOf({ ...(itemEvent(1004, "prose-yesno") as object), seq: "1004" }));
+    await settle();
+    expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1004, 2, [[POLL, false], [YESNO, true]]]);
+    expect(changes.at(-1)).toEqual(change({ items: [YESNO] }));
+    // What names no kept item marks nothing, and is counted as before: an event of another type whatever
+    // its data holds, data that names no item, and an item the cache does not keep.
+    s.push(sseOf({ seq: 1005, at: "yesterday", type: "message", data: { id: POLL } }));
+    s.push(sseOf({ seq: 1006, at: "yesterday", type: "item", data: { id: 7 } }));
+    s.push(sseOf({ ...(itemEvent(1007, "answered") as object), at: "yesterday" }));
+    await settle();
+    expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1007, 5, [[POLL, false], [YESNO, true]]]);
+    expect(changes.slice(-3)).toEqual([change(), change(), change({ items: [ANSWERED] })]);
+    // A frame that is no log event's is no update of an item, whatever its data spells; and an event the
+    // engine has taken already, sent again, marks nothing over the snapshot that came after it.
+    s.push(frame("id: 1008", "event: counts", "data: " + JSON.stringify({ ...(itemEvent(1008, "c17-poll") as object), at: "yesterday" })));
+    s.push(sseOf({ ...(itemEvent(1002, "c17-poll") as object), at: "yesterday" }));
+    // Nor does data that is no JSON name anything.
+    s.push(frame("id: 1009", "event: item", 'data: {"type": "item", "data": {"id": "' + POLL + '"}'));
+    await settle();
+    expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1009, 7, [[POLL, false], [YESNO, true]]]);
+    expect(changes.slice(-3)).toEqual([change(), change(), change()]);
+    expect([engine.state.get().name, faults]).toEqual(["live", []]);
+  });
+
+  // SR2: the same in a page, where such an event was null, and named no item.
+  it("aPagesUpdateWhoseEnvelopeCannotBeReadLeavesTheKeptItemNeedingThePane", async () => {
+    await stored(10, { item: item("c17-poll") });
+    await stored(11, { item: item("prose-yesno") });
+    const spoiled = (made: unknown, envelope: object): unknown => ({ ...(made as object), ...envelope });
+    // The poll's later event has a number for its `at`. The yes/no's first has no time of the wire's, and its second can be read.
+    const events = [
+      spoiled(itemEvent(12, "c17-poll", { stream: null, state: "answered" }), { at: 1794090005 }),
+      spoiled(itemEvent(13, "prose-yesno", { ask: "Never read" }), { at: "yesterday" }),
+      itemEvent(14, "prose-yesno", { ask: "Read again?" }),
+    ];
+    f.on("GET", "/v1/sync", page({ events, next: 14, head: 14 }));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    // The count is as it was, one for each event that could not be read.
+    expect([await cache.cursor(), engine.unreadable.get()]).toEqual([14, 2]);
+    expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
+    expect((await cache.read()).items[1]?.ask).toBe("Read again?");
+    // The change names both, each once, in the order they came.
+    expect(changes).toEqual([pageChange({ items: [POLL, YESNO], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    // A readable snapshot and then an event whose seq cannot be read either, in one page: the page's own
+    // snapshot is kept, and marked; and an event of another type, or one that names no item, marks nothing.
+    f.on("GET", "/v1/sync", page({
+      events: [
+        itemEvent(15, "prose-yesno", { ask: "And again?" }),
+        spoiled(itemEvent(16, "prose-yesno"), { seq: -16 }),
+        { seq: 17, at: "yesterday", type: "hold", data: { id: POLL } },
+        { seq: 18, at: "yesterday", type: "item", data: { ask: "x" } },
+      ],
+      next: 18, head: 18,
+    }));
+    s.end();
+    await clock.advance(1_000);
+    expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([18, 5, [[POLL, true], [YESNO, true]]]);
+    expect((await cache.read()).items[1]?.ask).toBe("And again?");
+    expect(changes.at(-1)).toEqual(pageChange({ items: [YESNO], serverTime: "2026-11-07T22:20:05.311Z" }));
+    // A later update that can be read clears the mark, in a page as on the stream.
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(19, "c17-poll"), itemEvent(20, "prose-yesno")], next: 20, head: 20 }));
+    s.end();
+    await clock.advance(2_000);
+    expect([await cache.cursor(), await keptItems()]).toEqual([20, [[POLL, false], [YESNO, false]]]);
+  });
+
   it("aPagesUpdateThatCannotBeReadLeavesTheKeptItemNeedingThePane", async () => {
     await stored(10, { item: item("c17-poll") });
     await stored(11, { item: item("prose-yesno") });

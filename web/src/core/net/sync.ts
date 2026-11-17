@@ -81,7 +81,7 @@ import type { Cache, PageWrite, Stand } from "../store/cache";
 import { DecodeError } from "../wire/decode";
 import type { Device } from "../wire/device";
 import { KNOWN, isKnown } from "../wire/enums";
-import type { ChatMessage, FleetFrame, Hold, WireEvent } from "../wire/events";
+import type { ChatMessage, FleetFrame, Hold, UnreadItemEvent, WireEvent } from "../wire/events";
 import type { Health } from "../wire/health";
 import type { Item } from "../wire/item";
 import type { AuditPage, Counts } from "../wire/sync";
@@ -89,7 +89,7 @@ import { GatewayError } from "./client";
 import type { GatewayClient } from "./client";
 import { openItems, sync } from "./endpoints";
 import { ReconnectPolicy } from "./reconnect";
-import { decodeFrame } from "./sse";
+import { decodeFrame, unreadItemOf } from "./sse";
 import type { SseMessage, SseOutput, StreamFrame } from "./sse";
 import { followStream } from "./stream";
 import type { StreamDeps } from "./stream";
@@ -283,8 +283,11 @@ function writesOf(brought: readonly Brought[]): { items: Item[]; superseded: str
 // over, the page's `roster` being the whole roster, and so is an event of a
 // type this build does not list. An event whose envelope or data could not be
 // read is counted; one of them that still names its item is kept among the
-// items, with no snapshot.
-function readEvents(events: readonly (WireEvent | null)[]): { items: Brought[]; messages: ChatMessage[]; holds: Hold[]; unreadable: number } {
+// items, with no snapshot. Where its envelope's seq could not be read
+// either, it counts as the page's last, at `next`: it is then among what is
+// written wherever the page writes anything, and what the cache keeps of
+// its item is marked unless a readable snapshot follows it in the page.
+function readEvents(events: readonly (WireEvent | UnreadItemEvent | null)[], next: number): { items: Brought[]; messages: ChatMessage[]; holds: Hold[]; unreadable: number } {
   const items: Brought[] = [];
   const messages: ChatMessage[] = [];
   const holds: Hold[] = [];
@@ -292,6 +295,11 @@ function readEvents(events: readonly (WireEvent | null)[]): { items: Brought[]; 
   for (const event of events) {
     if (event === null) {
       unreadable += 1;
+      continue;
+    }
+    if (!("payload" in event)) {
+      unreadable += 1;
+      items.push({ seq: event.seq ?? next, id: event.unreadItem, item: null });
       continue;
     }
     const payload = event.payload;
@@ -615,7 +623,7 @@ export class SyncEngine {
       const page = await this.#client.call(sync({ after: at.cursor, auditAfter, build: this.#build }), signal);
       const atHead = page.next === page.head;
       if (!atHead && page.next <= at.cursor) throw new SyncStalled();
-      const { items: brought, messages, holds, unreadable } = readEvents(page.events);
+      const { items: brought, messages, holds, unreadable } = readEvents(page.events, page.next);
       const items = writesOf(brought).items;
       const now = this.#fn.now();
       await this.#keep(brought, { next: page.next, counts: page.counts, health: page.health, roster: page.roster, syncedAt: atHead ? now : null, at: now }, at);
@@ -683,7 +691,8 @@ export class SyncEngine {
   //   whole number.
   // - A message that cannot be read as its frame: the cursor moves to its
   //   `id:` in the same way, and it is counted when its name is a log
-  //   event's.
+  //   event's. Where it is an `item` event that still names its item, what
+  //   the cache keeps of that item is marked with the cursor.
   //
   // Each message applied reports one change, which carries nothing when the
   // message brought nothing a change names. A store that fails lets its
@@ -713,11 +722,18 @@ export class SyncEngine {
     }
   }
 
-  // A message of the stream that decodeFrame could not read.
+  // A message of the stream that decodeFrame could not read. An `item` event
+  // among them whose envelope cannot be read may still name its item
+  // (wire/events.ts): hera has sent a later state of that item, so what the
+  // cache keeps of it is marked, in the write that moves the cursor past the
+  // event, and the change names the item, as for a snapshot that could not
+  // be read (#event). One that moves no cursor, the engine having taken its
+  // seq already, marks nothing.
   async #unreadable(message: SseMessage): Promise<void> {
-    await this.#advanceTo(message.id);
+    const itemId = unreadItemOf(message);
+    const taken = await this.#advanceTo(message.id, itemId);
     if (isKnown(KNOWN.eventType, message.event ?? "")) this.#count(1);
-    this.#report({});
+    this.#report(taken && itemId !== null ? { items: [itemId] } : {});
   }
 
   // One event of the stream. An `item` event whose snapshot could not be
@@ -778,10 +794,14 @@ export class SyncEngine {
   }
 
   // Moves the engine's place, and the cursor with it, to the seq that `id`
-  // spells, a frame's `id:`, when it spells one above the place.
-  async #advanceTo(id: string | null): Promise<void> {
+  // spells, a frame's `id:`, when it spells one above the place, and resolves
+  // with whether it did. What the cache keeps of the item `superseded`, when
+  // one is given, is marked in the same write.
+  async #advanceTo(id: string | null, superseded: string | null = null): Promise<boolean> {
     const seq = seqOf(id);
-    if (seq !== null && seq > (await this.#place()).cursor) await this.#take(seq, {});
+    if (seq === null || seq <= (await this.#place()).cursor) return false;
+    await this.#take(seq, superseded === null ? {} : { superseded });
+    return true;
   }
 
   // C5.1's check, while it is on (7.6 item 5): each item's served digest

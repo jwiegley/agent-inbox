@@ -5,7 +5,7 @@
 // frame its name says. Nothing here opens a stream or keeps a cursor: that is
 // stream.ts and sync.ts.
 import { KNOWN, isKnown } from "../wire/enums";
-import { decodeEvent, decodeFleetFrame } from "../wire/events";
+import { decodeEvent, decodeFleetFrame, unreadItemEvent } from "../wire/events";
 import type { FleetFrame, WireEvent } from "../wire/events";
 import { decodeHealth } from "../wire/health";
 import type { Health } from "../wire/health";
@@ -125,6 +125,20 @@ export type StreamFrame =
   | { kind: "fleet"; frame: FleetFrame }
   // Any other name, which is all it carries: a frame this build does not know. Its data is not read.
   | { kind: "other"; name: string };
+
+// The item that a message which decodeFrame could not read still names: the
+// frame is a log event's by its name, and its data spells an `item` event
+// whose envelope cannot be read and whose data names an item
+// (wire/events.ts). Null for every other message. It never throws.
+export function unreadItemOf(message: SseMessage): string | null {
+  if (!isKnown(KNOWN.eventType, message.event ?? "")) return null;
+  try {
+    return unreadItemEvent(parseJsonByParts(message.data))?.unreadItem ?? null;
+  } catch {
+    // Data that is no JSON names nothing.
+    return null;
+  }
+}
 
 // `message` as the frame its `event:` names. A log event's type that this
 // build lists reads the data as an event, whose own `type` decides its

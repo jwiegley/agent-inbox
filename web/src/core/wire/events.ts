@@ -208,13 +208,39 @@ function decodePayload(event: JsonObject, type: string, path: string): EventPayl
 // The event that `raw` spells, `path` being the place of `raw` in its
 // document. Only an envelope that cannot be read (`seq`, `at` or `type`)
 // throws; a page of events then drops that one event and keeps the rest
-// (sync.ts), and the cursor still moves (C2.4).
+// (sync.ts), and the cursor still moves (C2.4). What such an event still
+// says of an item is unreadItemEvent's to read.
 export function decodeEvent(raw: JsonValue, path: string = ""): WireEvent {
   const event = asObject(raw, path);
   const seq = nat(event, "seq", path);
   const at = time(event, "at", path);
   const type = str(event, "type", path);
   return { seq, at, type, payload: decodePayload(event, type, path) };
+}
+
+// What is left of an `item` event whose envelope could not be read, a bad
+// `seq`, a bad `at` or anything else of it, so that decodeEvent threw: the
+// id of the item its data names, read by itself as itemIdOf reads it, and
+// the event's `seq` where that can be read by itself, null where it cannot.
+// The data may be a snapshot that reads whole; without its envelope it is
+// not taken as one. But hera has sent a later state of that item, so a
+// snapshot the page keeps of it is not left standing as if it were the item
+// (C0.2): whoever passes the event over marks what is kept (store/cache.ts).
+export interface UnreadItemEvent {
+  unreadItem: string;
+  seq: number | null;
+}
+
+// That, for the event `raw` spells; null for anything that is no object,
+// for an event whose own `type` is not the text `item`, and for one whose
+// data names no item.
+export function unreadItemEvent(raw: JsonValue): UnreadItemEvent | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  if (!Object.hasOwn(raw, "type") || raw["type"] !== "item" || !Object.hasOwn(raw, "data")) return null;
+  const unreadItem = itemIdOf(raw["data"] ?? null);
+  if (unreadItem === null) return null;
+  const seq = Object.hasOwn(raw, "seq") ? raw["seq"] : null;
+  return { unreadItem, seq: typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0 ? seq : null };
 }
 
 // The fleet frame that `raw` spells, `path` being the place of `raw` in its document.
