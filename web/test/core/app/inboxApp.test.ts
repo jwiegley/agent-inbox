@@ -16,7 +16,9 @@
 // InboxAppTests.swift, InboxAppContractTests.swift and
 // PairingFlowContractTests.swift are the Swift files these tests translate
 // from; the port ledger says which Swift test each web test holds. A test
-// under a Swift test's name is that test on this app.
+// under a Swift test's name is that test on this app. What the session of a
+// pairing does is session.test.ts's; here, that the app makes it, feeds it
+// and closes it.
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InboxApp } from "../../../src/core/app/inboxApp";
@@ -25,6 +27,7 @@ import { POLL_MS } from "../../../src/core/app/pairingFlow";
 import { KeyStore, generateKey } from "../../../src/core/crypto/key";
 import type { NewKey } from "../../../src/core/crypto/key";
 import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
+import { ItemCopies } from "../../../src/core/item/copies";
 import { Cache } from "../../../src/core/store/cache";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
 import { connectionSegment } from "../../../src/core/stream/freshness";
@@ -36,7 +39,7 @@ import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, GENERATOR_FINGERPRINT, T0, scalarOneKey } from "../../support/keys";
-import { TestLocks, closableTab } from "../../support/locks";
+import { TestChannel, TestLocks, closableTab } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import { ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
@@ -79,6 +82,8 @@ let factory: IDBFactory;
 let db: IDBDatabase;
 // The browser's Web Locks: every app a test makes is a tab or a window of it.
 let locks: TestLocks;
+// The channel between those tabs and windows.
+let channel: TestChannel;
 let keys: KeyStore;
 let cache: Cache;
 // The body of each stream that `GET /v1/stream` answered with, in order: each opening gets a body of its own.
@@ -101,11 +106,14 @@ async function setUp(): Promise<void> {
   factory = new IDBFactory();
   db = await openDb(factory);
   locks = new TestLocks();
+  channel = new TestChannel();
   keys = new KeyStore(db);
   cache = new Cache(db);
   streams = [];
   streamOf = [];
   closed = new Set();
+  // hera takes every presence report (CC-16): a page that leaves the front says so.
+  f.on("POST", "/v1/presence", { status: 204 });
   f.on("GET", "/v1/stream", (sent) => {
     const body = new StreamScript();
     streams.push(body);
@@ -123,6 +131,7 @@ function makeApp(over: Partial<AppEnv> = {}): InboxApp {
     now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     storage: null,
     locks: locks.port(),
+    channel: channel.port(),
     onDigestMismatch: (itemId) => { mismatches.push(itemId); },
     onFault: (kind) => { faults.push(kind); },
     ...over,
@@ -296,6 +305,8 @@ describe("the start (7.3, 7.4)", () => {
     expect(app.phase.get()).toBe("unpaired");
     expect([app.device.get(), app.counts.get(), app.health.get(), app.roster.get(), app.persistent.get(), app.unreadable.get()]).toEqual([null, null, null, null, null, 0]);
     expect([app.syncState.get(), app.connection.get(), app.pairing.step.get()]).toEqual([NO_STATE, NO_CONNECTION, { name: "idle" }]);
+    // InboxAppContractTests.linksWaitForAPairing: without a pairing there is no session, so no link is resolved and no flow answers.
+    expect(app.session.get()).toBeNull();
     // Neither the front and back nor the network's return finds anything to ask with.
     app.setVisible(false);
     app.setVisible(true);
@@ -343,12 +354,14 @@ describe("the start (7.3, 7.4)", () => {
     expect([streams[0]!.cancelled, app.syncState.get()]).toEqual([true, { name: "hidden" }]);
     streams[0]!.push(sseOf(itemEvent(1002, "prose-yesno")));
     await settle();
-    expect([await cache.cursor(), f.requests.length]).toEqual([1001, 2]);
-    // A page shown and hidden again before anything went asks nothing.
+    // hera is told that the page left the front (CC-16), and nothing else is asked.
+    expect([await cache.cursor(), asked().slice(2)]).toEqual([1001, ["/v1/presence?"]]);
+    // A page shown and hidden again before anything went asks nothing of the sync, and says again that it left.
     app.setVisible(true);
     app.setVisible(false);
     await settle();
-    expect([f.requests.length, app.syncState.get(), clock.pending]).toEqual([2, { name: "hidden" }, 0]);
+    expect([asked().slice(2), app.syncState.get(), clock.pending]).toEqual([["/v1/presence?", "/v1/presence?"], { name: "hidden" }, 0]);
+    expect(f.requests.slice(2).map((sent) => new TextDecoder().decode(sent.body))).toEqual(Array(2).fill('{"foreground":false,"touched_at":null}'));
   });
 
   // InboxAppContractTests.eachForegroundPrunesTheStore, at each open of the page as 7.3 has it.
@@ -1053,6 +1066,7 @@ describe("a cache that cannot be read, and a database a later build has taken (7
     // Nothing of the engine runs on a closed database: the pairing in force is ended, and the line says to reload.
     expect(() => db.transaction("cache")).toThrow();
     expect([app.syncState.get(), app.connection.get()]).toEqual([NO_STATE, { ...NO_CONNECTION, fault: "internal" }]);
+    expect(app.session.get()).toBeNull();
     expect(connectionSegment(app.syncState.get().name, app.connection.get(), clock.now(), "UTC")).toBe("This page stopped on an error. Reload it.");
     expect(faults).toEqual(["internal"]);
     expect(openStreams(EARLIER)).toEqual([]);
@@ -1063,5 +1077,127 @@ describe("a cache that cannot be read, and a database a later build has taken (7
     await clock.advance(60_000);
     expect([f.requests.length, app.connection.get().fault, faults]).toEqual([before, "internal", ["internal"]]);
     later.result.close();
+  });
+});
+
+describe("the session of the pairing in force (7.3, 7.4)", () => {
+  // hera's 202 for a Mark read of the item `target`.
+  const held = (target: string): Answer => ({ status: 202, json: { hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", due_at: "2026-11-07T22:20:08.000Z", op: "read",
+    target, answer_id: null, message_id: null, replayed: false, receipt: null } });
+
+  it("theSessionOpensOnTheCacheHearsEachChangeAndClosesWithItsPairing", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await plantCache(T0 - 60_000);
+    const first = gate<Answer>();
+    f.on("GET", "/v1/sync", () => first.promise);
+    const app = makeApp();
+    expect(app.session.get()).toBeNull();
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    // The stream is the cache's before hera has answered, and hera is not yet heard: a write is refused there.
+    expect([session.stream.displayedIds, session.synced.get()]).toEqual([[POLL], true]);
+    const poll = new ItemCopies().show(session.stored(POLL)!);
+    expect(await session.flow.write({ type: "read" }, poll)).toEqual({ type: "refused", line: "Offline" });
+    // A page of the sync, then a frame of the stream, each after the app's own cells.
+    first.open(page({ events: [itemEvent(1050, "prose-yesno")], next: 1050, head: 1050 }));
+    await settle();
+    expect([app.counts.get(), [...session.stream.displayedIds].sort()]).toEqual([COUNTS, [POLL, YESNO].sort()]);
+    streams[0]!.push(sseOf(itemEvent(1051, "c17-poll", { stream: null, state: "answered" })));
+    await settle();
+    expect([session.stored(POLL)?.state, session.stream.displayedIds]).toEqual(["answered", [YESNO]]);
+    // The engine's state is the session's: hera is heard now, and the write goes.
+    f.on("POST", "/v1/items/" + YESNO + "/read", held(YESNO));
+    const yesno = new ItemCopies().show(session.stored(YESNO)!);
+    expect((await session.flow.write({ type: "read" }, yesno)).type).toBe("held");
+    // The page's visibility is the session's: hidden, its Positron text goes.
+    const purges = session.purges.get();
+    app.setVisible(false);
+    expect(session.purges.get()).toBe(purges + 1);
+    await settle();
+    // A revocation ends the session with its pairing, and the cell holds none.
+    f.on("GET", "/v1/sync", REVOKED);
+    app.setVisible(true);
+    await settle();
+    expect([app.phase.get(), app.session.get()]).toEqual(["unpaired", null]);
+    expect(await session.flow.write({ type: "read" }, yesno)).toEqual({ type: "refused", line: "This device was revoked." });
+    expect(await recordCounts()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  // InboxAppContractTests.onceARevocationBeginsNothingOfTheOldPairingSignsOrWrites: a flow write, a presence report and
+  // the reply of a whole item's read on its way, each through the session of the pairing hera revoked, sign and write nothing.
+  it("onceARevocationBeginsNothingOfTheOldPairingSignsOrWrites", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await plantCache(T0 - 60_000);
+    f.on("GET", "/v1/sync", page({ next: 1001, head: 1001 }));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    expect([app.syncState.get(), session.stream.displayedIds]).toEqual([{ name: "live" }, [POLL]]);
+    const poll = new ItemCopies().show(session.stored(POLL)!);
+    const reading = gate<Answer>();
+    f.on("GET", "/v1/items/" + POLL, () => reading.promise);
+    const read = session.whole(POLL);
+    await settle();
+    // hera revokes the device: the stream ends, and the sync after it is refused.
+    f.on("GET", "/v1/sync", REVOKED);
+    closeStream(streams[0]!);
+    await clock.advance(1_000);
+    expect([app.phase.get(), app.session.get(), await recordCounts()]).toEqual(["unpaired", null, [0, 0, 0, 0, 0, 0, 0, 0, 0]]);
+    const sent = f.requests.length;
+    expect(await session.flow.answer(poll, "1", null, "swipe")).toEqual({ type: "refused", line: "This device was revoked." });
+    expect(await session.swipeAnswer(poll, "1", true)).toEqual({ type: "refused", line: "This device was revoked." });
+    expect(await session.flow.write({ type: "read" }, poll)).toEqual({ type: "refused", line: "This device was revoked." });
+    await session.markOpened(POLL);
+    session.setVisible(true);
+    session.inputNoted();
+    session.tick(clock.now());
+    reading.open({ status: 200, json: { item: JSON.parse(fixture("c17-poll")) as unknown } });
+    expect(await read).toEqual({ item: null, live: false });
+    await settle();
+    expect(f.requests.length, "nothing more was sent").toBe(sent);
+    expect(await recordCounts()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect([session.flow.marks.get().sending.size, session.flow.strip.get()]).toEqual([0, null]);
+  });
+
+  // The session takes a change outside the engine's guard: what it rejects with is told as the engine's own fault would be.
+  it("aChangeTheSessionRejectsIsToldAsAnInternalFault", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    expect(session.stream.displayedIds).toEqual([POLL]);
+    vi.spyOn(session, "changed").mockRejectedValueOnce(new Error("the session's own"));
+    streams[0]!.push(sseOf(itemEvent(1050, "prose-yesno")));
+    await settle();
+    expect([faults, session.stored(YESNO)]).toEqual([["internal"], null]);
+    // The change after it is taken all the same.
+    streams[0]!.push(sseOf(itemEvent(1051, "c17-poll", { stream: null, state: "answered" })));
+    await settle();
+    expect([faults, session.stored(POLL)?.state]).toEqual([["internal"], "answered"]);
+  });
+
+  // A window that restarts under another key (7.8) closes the session of the key it ran under, and opens one for the database's.
+  it("aPairingsSessionIsItsOwn", async () => {
+    await pairedAs(EARLIER, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const earlier = app.session.get()!;
+    // Another window pairs the browser again: at its next showing the page restarts under the database's key.
+    await keys.stage(await testKey(), GONE);
+    await keys.accepted({ point: GENERATOR_B64URL, flow: GONE }, DEVICE, T0, "239620");
+    expect(await commitPairing(db, DEVICE)).toBe("promoted");
+    app.setVisible(false);
+    app.setVisible(true);
+    await settle();
+    const later = app.session.get()!;
+    expect([later === earlier, app.device.get()?.deviceId]).toEqual([false, DEVICE]);
+    const poll = new ItemCopies().show(decodeItem(parseJson(fixture("c17-poll"))));
+    expect(await earlier.flow.write({ type: "read" }, poll)).toEqual({ type: "refused", line: "This device was revoked." });
   });
 });

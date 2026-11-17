@@ -1,8 +1,11 @@
 // The browser's side of core's ports (core/ports.ts): what core takes as an
 // argument because it names nothing of the DOM (the design, 7.1). main.tsx
-// hands these to the app. And the worker's registration, which main.tsx
-// starts, here so that a test can run it without a browser.
-import type { LockPort } from "./core/ports";
+// hands these to the app, and a screen copies a text through copyText. And
+// the worker's registration, which main.tsx starts, here so that a test can
+// run it without a browser.
+import { CHANNEL_NAME } from "./core/ports";
+import type { ChannelPort, LockPort } from "./core/ports";
+import type { JsonValue } from "./core/wire/json";
 
 // The Web Locks of the page's origin, which every tab and window of the
 // browser shares (the design, 7.8), as a LockPort. A lock that is not free,
@@ -33,6 +36,73 @@ export function browserLocks(manager: Pick<LockManager, "request"> | undefined =
       return kept.result;
     },
   };
+}
+
+// Whether `value`, as another tab posted it, is JSON: null, a boolean, a
+// number, a string, an array or a plain object of those, at every depth. One
+// walk by a list and not by recursion, so that a value nested deeper than
+// the stack is read like any other. A tab of this build posts nothing else;
+// what a tab of another build posts is the browser's copy of any value at
+// all, a date or a map among them, and such a message is told to no one.
+function isJson(value: unknown): value is JsonValue {
+  const pending: unknown[] = [value];
+  while (pending.length > 0) {
+    const next = pending.pop();
+    if (next === null || typeof next === "boolean" || typeof next === "number" || typeof next === "string") continue;
+    if (Array.isArray(next)) {
+      for (const member of next) pending.push(member);
+      continue;
+    }
+    if (typeof next !== "object") return false;
+    const made: unknown = Object.getPrototypeOf(next);
+    if (made !== Object.prototype && made !== null) return false;
+    for (const member of Object.values(next)) pending.push(member);
+  }
+  return true;
+}
+
+// What the port asks of a BroadcastChannel.
+type Broadcast = Pick<BroadcastChannel, "postMessage" | "addEventListener" | "removeEventListener">;
+
+// The page's one BroadcastChannel; null where the browser has none.
+function inboxChannel(): Broadcast | null {
+  return typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(CHANNEL_NAME);
+}
+
+// The channel `inbox` between the tabs and windows of the browser (the
+// design, 7.8), as a ChannelPort over one BroadcastChannel: what the page
+// posts reaches the other tabs of the origin and never the page itself, which
+// is the browser's own rule. A message that is not JSON is passed over.
+//
+// Where the browser has no BroadcastChannel, the port posts to no one and
+// hears nothing: each tab is then on its own, and reports its own touches at
+// its own pace (core/net/presence.ts), which hera takes as it takes any
+// device's.
+export function browserChannel(channel: Broadcast | null = inboxChannel()): ChannelPort {
+  if (channel === null) return { post: () => undefined, subscribe: () => () => undefined };
+  return {
+    post: (message) => channel.postMessage(message),
+    subscribe: (listener) => {
+      const heard = (event: MessageEvent<unknown>): void => {
+        if (isJson(event.data)) listener(event.data);
+      };
+      channel.addEventListener("message", heard);
+      return () => channel.removeEventListener("message", heard);
+    },
+  };
+}
+
+// Copies `text` to the system's clipboard, and says whether it was taken:
+// false where the browser gives the page no clipboard, as on an origin that
+// is not secure, and when it refuses the write, as without a tap of John's.
+export async function copyText(text: string, clipboard: Pick<Clipboard, "writeText"> | undefined = navigator.clipboard): Promise<boolean> {
+  if (clipboard === undefined) return false;
+  try {
+    await clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // What the page asks of the browser's service worker container: one registration.

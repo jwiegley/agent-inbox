@@ -30,6 +30,12 @@
 // one. Each of these changes of what is in force is made one at a time, in
 // the order asked.
 //
+// The pairing in force also has one session (app/session.ts), which the
+// stream's and the item's screens stand on: it is made where the engine is,
+// on what the cache held, is handed each of the engine's changes after the
+// app's own cells have taken theirs, one after another, hears the engine's
+// state and the page's visibility, and is closed where the client ends.
+//
 // The screens read the cells and call the four methods. Nothing here draws.
 import { KeyStore, fingerprint } from "../crypto/key";
 import type { ActiveKey } from "../crypto/key";
@@ -38,16 +44,18 @@ import type { Identity } from "../net/client";
 import { SyncEngine } from "../net/sync";
 import type { Connection, FaultKind, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
-import type { LockPort } from "../ports";
+import type { ChannelPort, LockPort } from "../ports";
 import { Cache } from "../store/cache";
 import type { CacheSnapshot, Found, PageWrite, Stand } from "../store/cache";
 import { wipeRevoked } from "../store/db";
+import { SettingsStore } from "../store/settings";
 import { DecodeError } from "../wire/decode";
 import type { Device } from "../wire/device";
 import type { Health } from "../wire/health";
 import type { Item } from "../wire/item";
 import type { Counts } from "../wire/sync";
 import { PairingFlow } from "./pairingFlow";
+import { InboxSession } from "./session";
 
 // What the page hands the app: its database, its network, its clock and what the browser says of its storage.
 export interface AppEnv {
@@ -68,8 +76,11 @@ export interface AppEnv {
   clearTimeout: (id: unknown) => void;
   // The browser's storage manager (5.4), whose two functions are called as its own members; null in a browser without one.
   storage: { persist(): Promise<boolean>; persisted(): Promise<boolean> } | null;
-  // The browser's locks, shared by its tabs and windows (7.8): a pairing holds `pairing`.
+  // The browser's locks, shared by its tabs and windows (7.8): a pairing
+  // holds `pairing`, the outbox's flush `outbox`, and a visible tab `front`.
   locks: LockPort;
+  // The one channel between the browser's tabs and windows (7.8): a tab tells the others of a touch it reported.
+  channel: ChannelPort;
   // Told the id of each item whose served digest is not the one the page computes, while that check is on (7.6 item 5).
   onDigestMismatch: (itemId: string) => void;
   // Told each fault of the engine once, when it is set, with the error that
@@ -97,6 +108,8 @@ const NO_STATE: SyncState = { name: "unpaired" };
 const NO_CONNECTION: Connection = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null };
 // What the connection reads once a later build has taken the database: the fault whose line says to reload.
 const TAKEN: Connection = { ...NO_CONNECTION, fault: "internal" };
+// What a session is opened on where the cache could not be read, and was emptied: nothing, and no sync yet.
+const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
 
 // The functions of AppEnv, each to be called with no receiver.
 type Functions = Pick<AppEnv, "fetch" | "now" | "sleep" | "setTimeout" | "clearTimeout" | "onDigestMismatch" | "onFault">;
@@ -164,6 +177,8 @@ interface InForce {
   readonly client: GatewayClient;
   readonly cache: PairingCache;
   readonly engine: SyncEngine;
+  // What the stream's and the item's screens stand on (app/session.ts).
+  readonly session: InboxSession;
   // Ends the subscriptions that carry the engine's cells to the app's.
   readonly unmirror: () => void;
 }
@@ -187,10 +202,15 @@ export class InboxApp {
   readonly persistent: Cell<boolean | null> = new Cell<boolean | null>(null);
   // The events and items the engine passed over because they could not be read (net/sync.ts); 0 without a pairing.
   readonly unreadable: Cell<number> = new Cell<number>(0);
+  // The session of the pairing in force; null without a pairing, and from a pairing's end until the next is opened.
+  readonly session: Cell<InboxSession | null> = new Cell<InboxSession | null>(null);
 
   readonly #db: IDBDatabase;
   readonly #origin: string;
   readonly #bundle: string;
+  readonly #timeZone: string;
+  readonly #locks: LockPort;
+  readonly #channel: ChannelPort;
   readonly #storage: AppEnv["storage"];
   readonly #fn: Functions;
   readonly #keys: KeyStore;
@@ -212,6 +232,9 @@ export class InboxApp {
     this.#db = env.db;
     this.#origin = env.origin;
     this.#bundle = env.bundle;
+    this.#timeZone = env.timeZone;
+    this.#locks = env.locks;
+    this.#channel = env.channel;
     this.#storage = env.storage;
     this.#fn = detached(env);
     this.#keys = new KeyStore(env.db);
@@ -276,6 +299,8 @@ export class InboxApp {
   // start() has read the key it is start()'s to do.
   setVisible(visible: boolean): void {
     this.#visible = visible;
+    // The session first, so that a change the engine reports as it starts finds the page visible.
+    this.#inForce?.session.setVisible(visible);
     this.#inForce?.engine.setVisible(visible);
     if (visible && this.#inForce === null) void this.#follow();
     if (visible && this.phase.get() !== "starting") void this.pairing.resume();
@@ -337,9 +362,10 @@ export class InboxApp {
   // What the page does for the database's active key, at the start, once
   // hera has taken a pairing, and whenever the key it ran under is the
   // database's no more: what worked before ends; the cells take what the
-  // cache holds, `device` its summary, and an engine is made over a client
-  // that signs as that key, visible as the page last was. Without an active
-  // key the page is `unpaired`.
+  // cache holds, `device` its summary, and a session and an engine are made
+  // over a client that signs as that key, visible as the page last was. The
+  // session is started on what the cache held before the engine reports
+  // anything. Without an active key the page is `unpaired`.
   async #open(): Promise<void> {
     if (this.#inForce !== null) this.#end(this.#inForce);
     if (this.#closed) return;
@@ -367,6 +393,11 @@ export class InboxApp {
       if (error instanceof DecodeError) await cache.empty().catch(() => undefined);
     }
     const client = this.#clientFor({ deviceId: key.deviceId, privateKey: key.privateKey, point: key.point });
+    const session = new InboxSession({ db: this.#db, client, cache, settings: new SettingsStore(this.#db), locks: this.#locks, channel: this.#channel,
+      deviceId: key.deviceId, timeZone: this.#timeZone, now: this.#fn.now });
+    await session.start(kept ?? NO_CACHE);
+    // The session's changes, each after the one before it has been taken.
+    let taken: Promise<void> = Promise.resolve();
     const engine = new SyncEngine({
       client,
       cache,
@@ -377,7 +408,11 @@ export class InboxApp {
       sleep: this.#fn.sleep,
       setTimeout: this.#fn.setTimeout,
       clearTimeout: this.#fn.clearTimeout,
-      onChange: (change) => this.#changed(change),
+      onChange: (change) => {
+        this.#changed(change);
+        // The session's taking is outside the engine's guard: what it rejects with is told as the engine's own fault would be.
+        taken = taken.then(() => session.changed(change)).catch((error: unknown) => this.#sessionFault(error));
+      },
       onRevoked: () => this.#revoked(inForce),
       // C5.1's check is a development build's (7.6 item 5): it runs while hera says it is the development gateway.
       checkDigests: () => this.health.get()?.gateway?.env === "dev",
@@ -387,14 +422,19 @@ export class InboxApp {
     const mirrors = [
       engine.state.subscribe((state) => {
         this.syncState.set(state);
+        session.connectionChanged(state.name, engine.connection.get());
         // At each sync, which a page begins while it is visible: is the key it runs under still the database's?
         if (state.name === "syncing") void this.#follow();
       }),
-      engine.connection.subscribe((connection) => this.connection.set(connection)),
+      engine.connection.subscribe((connection) => {
+        this.connection.set(connection);
+        session.connectionChanged(engine.state.get().name, connection);
+      }),
       engine.unreadable.subscribe((count) => this.unreadable.set(count)),
     ];
-    const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, unmirror: () => mirrors.forEach((end) => end()) };
+    const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, session, unmirror: () => mirrors.forEach((end) => end()) };
     this.#inForce = inForce;
+    this.session.set(session);
     this.counts.set(kept?.counts ?? null);
     this.health.set(kept?.health ?? null);
     this.roster.set(kept?.roster ?? null);
@@ -403,6 +443,8 @@ export class InboxApp {
     this.connection.set(engine.connection.get());
     this.unreadable.set(engine.unreadable.get());
     this.phase.set("paired");
+    session.connectionChanged(engine.state.get().name, engine.connection.get());
+    session.setVisible(this.#visible);
     engine.setVisible(this.#visible);
   }
 
@@ -422,6 +464,7 @@ export class InboxApp {
 
   // No pairing is in force: the cells are emptied, and the page is `unpaired`.
   #unpaired(): void {
+    this.session.set(null);
     this.counts.set(null);
     this.health.set(null);
     this.roster.set(null);
@@ -440,6 +483,15 @@ export class InboxApp {
     if (change.counts !== null) this.counts.set(change.counts);
     if (change.health !== null) this.health.set(change.health);
     if (change.roster !== null) this.roster.set(change.roster);
+  }
+
+  // The session rejected a change: told as an `internal` fault, once for each. It never throws.
+  #sessionFault(error: unknown): void {
+    try {
+      this.#fn.onFault("internal", error);
+    } catch {
+      // What the page's own report throws has nowhere further to go.
+    }
   }
 
   // hera has revoked the device this page runs as (5.3). The revocation
@@ -468,15 +520,19 @@ export class InboxApp {
   }
 
   // Ends what works for a pairing, at once: the engine stops, which gives
-  // up its stream and whatever else is on its way; the client ends, so that
-  // nothing more is signed as the device; the cache takes no further write
-  // of that engine; and the engine's cells read as with no pairing.
+  // up its stream and whatever else is on its way; the session closes, with
+  // no wait, so that its flow sends nothing more, its Positron text goes and
+  // its stores take no further write; the client ends, so that nothing more
+  // is signed as the device; the cache takes no further write of that
+  // engine; and the engine's cells read as with no pairing.
   #end(inForce: InForce): void {
     inForce.unmirror();
     inForce.engine.stop();
+    void inForce.session.close();
     inForce.client.end();
     inForce.cache.end();
     this.#inForce = null;
+    this.session.set(null);
     this.syncState.set(NO_STATE);
     this.connection.set(this.#closed ? TAKEN : NO_CONNECTION);
     this.unreadable.set(0);

@@ -3,8 +3,10 @@
 // the database; the theme John chose, on the root before anything of the app
 // is drawn (the look's addendum, 2.2); the app over the browser's own network,
 // clock and storage; the page's one notice board over the browser's timers
-// (the look's addendum, 4.9); the pairing code out of the URL; the mount; then
-// the app's start; and only then the worker, registered through the policy.
+// (the look's addendum, 4.9); the pairing code out of the URL; the mount; what
+// the page tells the session in force of itself (its input, its second, its
+// putting away); then the app's start; and only then the worker, registered
+// through the policy.
 
 // The tokens come before every other sheet: the others are written on them (the look-and-feel addendum, 2).
 import "./styles/tokens.css";
@@ -21,11 +23,14 @@ import { SettingsStore } from "./core/store/settings";
 import { isBundleId } from "./core/wire/ids";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
-import { browserLocks, registerWorker } from "./ports";
+import { browserChannel, browserLocks, registerWorker } from "./ports";
 import "./styles/base.css";
 import "./styles/chat.css";
 import { App } from "./ui/App";
 import { browserThemePort } from "./ui/theme";
+
+// How often the session in force is ticked while the page is visible.
+const TICK_MS = 1_000;
 
 // Whether `value` is a policy factory, as far as this page uses one.
 function isPolicyFactory(value: unknown): value is TrustedTypesLike {
@@ -105,8 +110,11 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     setTimeout: setTimer,
     clearTimeout: clearTimer,
     storage: storageOf(navigator),
-    // One pairing at a time for the browser, across its tabs and windows (7.8).
+    // One pairing at a time for the browser, across its tabs and windows
+    // (7.8), one tab's flush of the outbox, and one voice for presence, which
+    // the tabs keep in step over the channel.
     locks: browserLocks(),
+    channel: browserChannel(),
     // C5.1's check runs against the development gateway only, and an end-to-end test that sees this line fails.
     onDigestMismatch: (itemId) => console.error("C5.1: display digest differs: " + itemId),
     // A fault of the engine is written once, as an error: its kind and the error's name, and nothing hera sent.
@@ -138,6 +146,20 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     app.setVisible(document.visibilityState === "visible");
   });
   window.addEventListener("online", () => app.online());
+  // What the session of the pairing in force hears of the page beside its
+  // visibility, which the app tells it (the design, section 8). A key or a
+  // pointer going down is John's input: presence's touch, and the start of
+  // the ten idle minutes after which Positron text goes. A page that is put
+  // away or frozen drops that text at once, as a hidden one does. And once a
+  // second, while the page is visible, the session's tick.
+  const noted = (): void => app.session.get()?.inputNoted();
+  document.addEventListener("keydown", noted, { capture: true, passive: true });
+  document.addEventListener("pointerdown", noted, { capture: true, passive: true });
+  window.addEventListener("pagehide", () => app.session.get()?.purge());
+  document.addEventListener("freeze", () => app.session.get()?.purge());
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") app.session.get()?.tick(now());
+  }, TICK_MS);
   await app.start(document.visibilityState === "visible");
 
   // The worker, registered through the one policy (6.1: P2, E11). Under the

@@ -1,0 +1,736 @@
+// One session for a pairing (the design, 7.3, 7.4, D14, P9 and section 8):
+// what the stream's and the item's screens stand on, from a pairing's open to
+// its end. Of the native InboxApp it ports the refresh, the item read whole,
+// the links, the swipes' log, the purge, presence and the tick.
+//
+// The stream's items. The cache keeps the unread stream alone, and deletes an
+// item that leaves it (7.3). So the session keeps, in memory, the snapshot of
+// every item of the unread stream, from the cache at `start` and then from
+// each change's snapshots, and the newest snapshot of the last 200 items seen
+// out of it, for their reasons and receipts. After `start` and after each
+// change the stream model is given the stream's items, and the flow the
+// snapshots it watches. The stream is not updated before a first sync has
+// ended on an empty cache: a stream drawn empty would say what only a sync
+// can say (7.4).
+//
+// What cannot be read. An item a change names with no snapshot was updated
+// on hera in a form this build could not read: what the session holds of it
+// is marked `superseded`, as the cache marks its own copy, so that it reads
+// as needing the pane and takes no answer until a snapshot that can be read
+// takes its place. After a resync the stream's items are exactly the ones the
+// change brought; what the session held besides is kept among the items out
+// of the stream, marked the same way, since hera holds another state of it.
+//
+// Positron text is held in memory only, in the text cache and the rows'
+// copies, and goes at every purge (C1.6): when the page is hidden, put away
+// or frozen, after ten idle minutes, and at the session's end. A snapshot is
+// kept in its withheld form whatever hera sent. No store written here holds
+// any text of a Positron item.
+//
+// The session belongs to one pairing. Once closed it sends nothing, and its
+// four stores, the opened marks, the drafts, the outbox and the time log,
+// refuse every write before a transaction is opened, so that nothing begun
+// under the pairing that ended lands in the stores of the next.
+import { AnswerFlow } from "../item/answerFlow";
+import type { FlowMarks, FlowResult } from "../item/answerFlow";
+import type { Shown } from "../item/copies";
+import { holdMs } from "../item/hold";
+import { GatewayError } from "../net/client";
+import type { GatewayClient } from "../net/client";
+import { presence, readItem, readItemByTag, readItems } from "../net/endpoints";
+import { PresenceVoice } from "../net/presence";
+import type { Connection, SyncChange, SyncState } from "../net/sync";
+import { Cell } from "../observe";
+import type { ChannelPort, LockPort } from "../ports";
+import { IdlePurge } from "../positron/purge";
+import { PositronRowFetch } from "../positron/rowFetch";
+import { PositronTextCache } from "../positron/textCache";
+import type { Cache, CacheSnapshot } from "../store/cache";
+import { DraftStore } from "../store/drafts";
+import { MarksStore } from "../store/marks";
+import { Outbox } from "../store/outbox";
+import { DEFAULT_SETTINGS } from "../store/settings";
+import type { Settings, SettingsStore } from "../store/settings";
+import { TIMING_MAX_AGE_MS, TimingLog } from "../store/timing";
+import type { TimingRecord } from "../store/timing";
+import { fullSwipeEnabled } from "../stream/fullSwipe";
+import { NO_MARKS } from "../stream/local";
+import type { LocalState } from "../stream/local";
+import { StreamModel } from "../stream/model";
+import type { Health } from "../wire/health";
+import { isTag, newUuid } from "../wire/ids";
+import { withheldForm } from "../wire/item";
+import type { Item } from "../wire/item";
+import type { Counts } from "../wire/sync";
+import { formatWireTime } from "../wire/time";
+
+// What a session is given: the page's database, the client and the cache of
+// the pairing in force, the store of John's settings, the browser's locks and
+// its channel between tabs, the device the pairing made, the zone the page
+// shows its times in, and the clock.
+export interface SessionDeps { db: IDBDatabase; client: Pick<GatewayClient, "call">; cache: Cache; settings: SettingsStore; locks: LockPort;
+  channel: ChannelPort; deviceId: string; timeZone: string; now: () => number }
+
+// What a link's tag came to (D14): the item it names; no item, for a tag out
+// of form and one hera does not hold; or hera could not be asked.
+export type OpenResult = { type: "item"; id: string; tag: string } | { type: "noItem" } | { type: "offline" };
+
+// How many items out of the stream the session keeps the newest snapshot of.
+const DEPARTED_KEPT = 200;
+
+// How long the stream's passing line shows.
+const LINE_MS = 2_000;
+
+// A read of one item that brought nothing while hera was not heard.
+const NOTHING_READ = { item: null, live: false } as const;
+
+// The snapshot as the session may keep it: a Positron item's in its withheld
+// form, whatever hera sent (C1.6), as the cache keeps it.
+function kept(item: Item): Item {
+  return item.positron && !item.withheld ? withheldForm(item) : item;
+}
+
+// Whether two feeds of the stream hold the same snapshots, in the same order.
+function sameItems(a: readonly Item[], b: readonly Item[]): boolean {
+  return a.length === b.length && a.every((item, index) => item === b[index]);
+}
+
+export class InboxSession {
+  readonly stream: StreamModel;
+  readonly flow: AnswerFlow;
+  readonly timing: TimingLog;
+  // The flow's marks and the opened marks, as the stream last took them.
+  readonly local = new Cell<LocalState>(NO_MARKS);
+  // John's settings: the ones he has not changed until `start` has read the store.
+  readonly settings = new Cell<Settings>(DEFAULT_SETTINGS);
+  // Whether a row's full swipe answers (S5.6): fullSwipeEnabled over the
+  // settings and the log's last 30 days, judged at `start`, at each change of
+  // the settings, and after each swipe answer and each correction. The first
+  // verdict that turns it off under `automatic` is recorded in the settings
+  // as the trip, with its counts.
+  readonly fullSwipe = new Cell<boolean>(true);
+  // The Positron copies of the rows on screen, with their text, by item id: memory only.
+  readonly rowCopies = new Cell<ReadonlyMap<string, Item>>(new Map());
+  // The stream's passing line, which whoever sets it shows for 2 s: `tick` ends it.
+  readonly line = new Cell<string | null>(null);
+  // Counts the purges: a screen that holds Positron text drops it when this moves.
+  readonly purges = new Cell<number>(0);
+  // Whether a sync has ended on what the stream shows: false before the first
+  // sync on a cache no sync has confirmed, and from a resynced change until
+  // the next change that reaches hera's head, so that `Stream clear` is never
+  // read off a cache that was just replaced or emptied.
+  readonly synced = new Cell<boolean>(false);
+
+  readonly #client: Pick<GatewayClient, "call">;
+  readonly #cache: Cache;
+  readonly #settingsStore: SettingsStore;
+  readonly #now: () => number;
+  readonly #marks: MarksStore;
+  readonly #drafts: DraftStore;
+  readonly #outbox: Outbox;
+  readonly #text = new PositronTextCache();
+  readonly #rows = new PositronRowFetch();
+  readonly #idle: IdlePurge;
+  readonly #voice: PresenceVoice;
+  // The snapshot of every item of the unread stream, by id.
+  #inStream = new Map<string, Item>();
+  // The newest snapshot of each item seen out of the stream, by id, the latest seen last: DEPARTED_KEPT at most.
+  readonly #departed = new Map<string, Item>();
+  // The counts and the health hera last sent, or the cache held at the start.
+  #counts: Counts | null = null;
+  #health: Health | null = null;
+  // The items John has opened.
+  #opened: ReadonlySet<string> = new Set();
+  // What `local` was last made from, so that it is made again only when one of the two has changed.
+  #localOf: { marks: FlowMarks; opened: ReadonlySet<string> } | null = null;
+  // Whether the stream may be updated: not before a first sync has ended on an empty cache (7.4).
+  #mayShow = false;
+  // What the stream was last updated with: it is never given the same again.
+  #fed: { items: Item[]; counts: Counts | null; health: Health | null; local: LocalState } | null = null;
+  // The engine's state by its name, as connectionChanged last said, and whether the page is visible.
+  #state: SyncState["name"] = "hidden";
+  #visible = false;
+  // True from an idle purge until John's next input or the page's next coming to the front: no Positron text is fetched or kept meanwhile.
+  #idled = false;
+  // When `line` ends; null while it shows none.
+  #lineUntilMs: number | null = null;
+  // The swipe answers on their way, by answer id, and those of them John undid before they came back.
+  readonly #swipes = new Set<string>();
+  readonly #undoneSwipes = new Set<string>();
+  // The reads that wait out a 429: each goes again at the first tick at or after its time.
+  #waits: { dueMs: number; go: () => void }[] = [];
+  // Whether a flush is on its way, and whether another was asked for meanwhile.
+  #flushing = false;
+  #flushOwed = false;
+  // Ends the session's own subscriptions.
+  readonly #unsubscribe: (() => void)[];
+  #closed = false;
+
+  constructor(deps: SessionDeps) {
+    const { db, client, now } = deps;
+    this.#client = client;
+    this.#cache = deps.cache;
+    this.#settingsStore = deps.settings;
+    this.#now = () => now();
+    this.#marks = new MarksStore(db, this.#now);
+    this.#drafts = new DraftStore(db);
+    this.#outbox = new Outbox(db);
+    this.timing = new TimingLog(db, this.#now);
+    // The page is hidden until setVisible says otherwise, and the log counts no time meanwhile.
+    this.timing.paused();
+    this.stream = new StreamModel(this.#now);
+    this.flow = new AnswerFlow({
+      client, outbox: this.#outbox, drafts: this.#drafts, locks: deps.locks,
+      // The hold, read at every tap, so that the setting reaches the next write (S6.6, E17).
+      holdMs: () => holdMs(this.settings.get().hold_seconds, this.settings.get().double_hold),
+      // Offline is every state of the engine but `live`.
+      offline: () => this.#state !== "live",
+      now: this.#now, timeZone: deps.timeZone, deviceId: deps.deviceId,
+      onUndo: (answerId, target) => this.#undoTold(answerId, target),
+    });
+    this.#idle = new IdlePurge(this.#now());
+    this.#voice = new PresenceVoice({
+      locks: deps.locks, channel: deps.channel, now: this.#now,
+      send: async (body) => {
+        await client.call(presence(body));
+      },
+    });
+    this.#unsubscribe = [
+      // A row John just answered leaves as his own at once, before any snapshot that settles it (S6.5).
+      this.flow.marks.subscribe(() => this.#refresh()),
+      this.line.subscribe((line) => {
+        this.#lineUntilMs = line === null ? null : this.#now() + LINE_MS;
+      }),
+    ];
+  }
+
+  // Opens the session on what the cache held, before the engine's first
+  // change: the stream's items, the counts and the health are the cache's;
+  // the opened marks and the log's records past their 30 days go; the
+  // settings, the opened marks and the outbox's marks are read; the full
+  // swipe is judged; and the stream is shown, unless the cache is empty and
+  // no sync has yet ended on it. It never rejects: a store that cannot be
+  // read reads as one that holds nothing.
+  async start(snapshot: CacheSnapshot): Promise<void> {
+    for (const item of snapshot.items) this.#take(item);
+    this.#counts = snapshot.counts;
+    this.#health = snapshot.health;
+    this.synced.set(snapshot.syncedAt !== null);
+    const at = Math.round(this.#now());
+    await Promise.all([this.#marks.prune(at).catch(() => undefined), this.timing.prune(at).catch(() => undefined)]);
+    const [settings, opened] = await Promise.all([
+      this.#settingsStore.read().catch(() => null),
+      this.#marks.opened().catch(() => null),
+      this.flow.start().catch(() => undefined),
+    ]);
+    if (this.#closed) return;
+    if (settings !== null) this.settings.set(settings);
+    if (opened !== null) this.#opened = opened;
+    await this.#judge();
+    if (this.#closed) return;
+    // Only now, so that the stream's first update has the marks that were read.
+    if (snapshot.syncedAt !== null || snapshot.items.length > 0) this.#mayShow = true;
+    this.#refresh();
+  }
+
+  // One change of the engine, after the cache has taken what it names. The
+  // counts and the health it carries are kept; its snapshots take their
+  // places, in the stream or out of it; an item it names with no snapshot is
+  // marked as superseded; the stream is updated; the flow is shown the
+  // snapshots it watches and the holds the change brought; and the outbox is
+  // flushed while hera is heard and the page is visible.
+  async changed(change: SyncChange): Promise<void> {
+    if (this.#closed) return;
+    if (change.counts !== null) this.#counts = change.counts;
+    if (change.health !== null) this.#health = change.health;
+    if (change.resynced) this.#replace(change.snapshots);
+    else for (const snapshot of change.snapshots) this.#take(snapshot);
+    const read = new Set(change.snapshots.map((snapshot) => snapshot.id));
+    for (const id of change.items) if (!read.has(id)) this.#supersede(id);
+    if (change.serverTime !== null) {
+      this.#mayShow = true;
+      this.synced.set(true);
+    } else if (change.resynced) {
+      this.synced.set(false);
+    }
+    this.#refresh();
+    this.flow.itemsChanged(this.#watched(), change.serverTime);
+    this.flow.holdsChanged(change.holds, change.serverTime);
+    if (this.#state === "live" && this.#visible) this.#flush();
+  }
+
+  // The engine's state, by its name, with its connection, at each change of
+  // either. The session reads the state alone: hera is heard only while it is
+  // `live`, and each time it becomes so the outbox's due answers go.
+  connectionChanged(state: SyncState["name"], _connection: Connection): void {
+    const was = this.#state;
+    this.#state = state;
+    if (state === "live" && was !== "live") this.#flush();
+  }
+
+  // The newest snapshot seen of the item, in the stream or out of it; null for one the session has not seen.
+  stored(id: string): Item | null {
+    return this.#inStream.get(id) ?? this.#departed.get(id) ?? null;
+  }
+
+  // The item `id` whole, read with `GET /v1/items/{id}` (C3.2). A personal
+  // item's answer is given as it came. A Positron item's goes into the text
+  // cache, under the epoch read before the call, and is given from there: so
+  // null when a purge came between, and while the page may hold no Positron
+  // text. `live` says whether hera was heard when the answer came.
+  //
+  // A 404 gives null. A 429 is tried again once its `retry_after_s` has
+  // passed, at a tick, the caller waiting meanwhile. Any other failure, an
+  // answer that is another item's among them, gives null with `live` false.
+  async whole(id: string): Promise<{ item: Item | null; live: boolean }> {
+    for (;;) {
+      if (this.#closed) return NOTHING_READ;
+      const epoch = this.#text.epoch;
+      let fetched: Item;
+      try {
+        fetched = (await this.#client.call(readItem(id))).item;
+      } catch (error) {
+        if (this.#closed || !(error instanceof GatewayError) || error.kind !== "refused") return NOTHING_READ;
+        if (error.status === 404) return { item: null, live: this.#state === "live" };
+        const waitS = error.status === 429 ? error.refusal?.error.retry_after_s ?? null : null;
+        if (waitS === null) return NOTHING_READ;
+        await this.#after(waitS * 1_000);
+        continue;
+      }
+      if (this.#closed || fetched.id !== id) return NOTHING_READ;
+      const live = this.#state === "live";
+      if (!fetched.positron) return { item: fetched, live };
+      if (this.#mayHoldText()) this.#text.store([fetched], epoch);
+      return { item: this.#text.item(id), live };
+    }
+  }
+
+  // The item a link's tag names (D14), in this order: a tag out of form names
+  // none, and nothing is asked; an item the session or the cache holds under
+  // the tag; else `GET /v1/items?tag=`, whose item is kept as a snapshot, in
+  // the withheld form for a Positron item, as hera serves it there; hera's
+  // 404 names none; and any other failure leaves the link for when hera
+  // answers. A cache that cannot be read is passed over, and never emptied
+  // here. The caller shows the line of an outcome that opens nothing.
+  async resolveTag(tag: string): Promise<OpenResult> {
+    if (!isTag(tag)) return { type: "noItem" };
+    for (const held of [...this.#inStream.values(), ...this.#departed.values()]) if (held.tag === tag) return { type: "item", id: held.id, tag };
+    let cached: Item | null = null;
+    try {
+      cached = await this.#cache.itemByTag(tag);
+    } catch {
+      // hera is asked instead.
+    }
+    if (this.#closed) return { type: "offline" };
+    if (cached !== null) return this.#opens(cached, tag);
+    try {
+      const item = (await this.#client.call(readItemByTag(tag))).item;
+      if (this.#closed || item.tag !== tag) return { type: "offline" };
+      return this.#opens(item, tag);
+    } catch (error) {
+      return error instanceof GatewayError && error.kind === "refused" && error.status === 404 ? { type: "noItem" } : { type: "offline" };
+    }
+  }
+
+  // The tag of the item `id`, which its path is written with (D14): of the
+  // snapshot the session holds, else of the cache's, else of hera's answer to
+  // `GET /v1/items/{id}`, of which the tag alone is read; null when none can
+  // be had.
+  async tagOf(id: string): Promise<string | null> {
+    const held = this.stored(id);
+    if (held !== null) return held.tag;
+    try {
+      const cached = await this.#cache.item(id);
+      if (cached !== null) return cached.tag;
+    } catch {
+      // hera is asked instead.
+    }
+    if (this.#closed) return null;
+    try {
+      const item = (await this.#client.call(readItem(id))).item;
+      return item.id === id ? item.tag : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // John opened the item `id` on its screen: its row loses the unopened dot
+  // at once, with no sync between (S5.2), and the mark is kept. Nothing goes
+  // to hera, and opening it again changes nothing. A mark the store cannot
+  // keep, as once the session has closed, stands in memory alone.
+  async markOpened(id: string): Promise<void> {
+    if (!this.#opened.has(id)) {
+      this.#opened = new Set([...this.#opened, id]);
+      this.#refresh();
+    }
+    try {
+      await this.#marks.markOpened(id);
+    } catch {
+      // The mark stands in memory.
+    }
+  }
+
+  // A row of the item `id` came on screen, or went off it: the rows on screen fetch their Positron text (`tick`).
+  rowAppeared(id: string): void {
+    this.#rows.appeared(id);
+  }
+
+  rowDisappeared(id: string): void {
+    this.#rows.disappeared(id);
+  }
+
+  // Answers the version `shown` with `key` from a swipe, through the flow, by
+  // the path `swipe` and under an answer id made here. Unless the flow
+  // refused it, or the session closed meanwhile, the answer is written to the
+  // time log, `full` marking a full swipe, which the full-swipe rule counts.
+  // An Undo of it is a correction (S5.6): one John gave while the answer was
+  // still on its way is counted once the answer is logged.
+  async swipeAnswer(shown: Shown<Item>, key: string, full: boolean): Promise<FlowResult> {
+    const answerId = newUuid();
+    this.#swipes.add(answerId);
+    let result: FlowResult;
+    try {
+      result = await this.flow.answer(shown, key, null, "swipe", answerId);
+    } finally {
+      this.#swipes.delete(answerId);
+    }
+    const undone = this.#undoneSwipes.delete(answerId);
+    if (this.#closed || result.type === "refused") return result;
+    try {
+      await this.timing.swipeAnswered(shown.item, key, full);
+      if (undone) await this.timing.corrected(shown.item.id);
+    } catch {
+      // A log that cannot be written leaves the answer as it is.
+    }
+    await this.#judge();
+    return result;
+  }
+
+  // Keeps `next` as John's settings: in the cell at once, so that the next
+  // write carries its hold, then in the store. A change of the full-swipe
+  // setting clears the trip and its counts, and the full swipe is judged
+  // again either way. It rejects when the store cannot keep them.
+  async saveSettings(next: Settings): Promise<void> {
+    if (this.#closed) return;
+    const changed = next.full_swipe !== this.settings.get().full_swipe;
+    await this.#keepSettings(changed ? { ...next, full_swipe_tripped_at: null, full_swipe_trip_corrected: null, full_swipe_trip_answers: null } : next);
+    await this.#judge();
+  }
+
+  // The page became visible, or hidden. Visible: the time log runs again, the
+  // idle purge's ten minutes begin anew, and the tab holds its part of the
+  // device's presence. Hidden: the log stops, the Positron text goes, and
+  // hera hears that John left when no other tab is in front (CC-16).
+  setVisible(visible: boolean): void {
+    if (this.#closed || visible === this.#visible) return;
+    this.#visible = visible;
+    if (visible) {
+      this.#idle.noteInput(this.#now());
+      this.#idled = false;
+      this.timing.resumed();
+    } else {
+      this.timing.paused();
+      this.purge();
+    }
+    void this.#voice.setVisible(visible);
+  }
+
+  // A key or a pointer went down: presence's touch, reported at most every
+  // 10 s while in front; the filter's idle clock; and the idle purge's, whose
+  // spell it ends.
+  inputNoted(): void {
+    if (this.#closed) return;
+    const at = this.#now();
+    this.#idle.noteInput(at);
+    this.#idled = false;
+    this.stream.touched(at);
+    this.#voice.touched();
+  }
+
+  // Once a second while the page is visible: the strip's time and the
+  // filter's idle time, the passing line's 2 s, the reads that waited out a
+  // 429, the purge after ten idle minutes, and, while hera is heard and the
+  // page may hold Positron text, the fetch the rows on screen are due.
+  tick(nowMs: number): void {
+    if (this.#closed) return;
+    this.flow.tick(nowMs);
+    this.stream.expireFilter(nowMs);
+    if (this.#lineUntilMs !== null && nowMs >= this.#lineUntilMs) this.line.set(null);
+    const due = this.#waits.filter((wait) => nowMs >= wait.dueMs);
+    this.#waits = this.#waits.filter((wait) => nowMs < wait.dueMs);
+    for (const wait of due) wait.go();
+    if (!this.#mayHoldText()) return;
+    if (this.#idle.due(nowMs)) {
+      this.#idled = true;
+      this.purge();
+    } else if (this.#state === "live") {
+      this.#fetchRows(nowMs);
+    }
+  }
+
+  // The purge of Positron text (C1.6; the design, section 8): the text cache
+  // is emptied, and begins a new epoch, so that no read on its way keeps
+  // anything; the rows' fetch forgets its visit; the flow drops its Positron
+  // drafts and withholds the titles in its lines, the strip's among them; the
+  // rows' copies go; and `purges` moves on, for the screens that hold text.
+  purge(): void {
+    this.#text.purge();
+    this.#rows.forget();
+    this.flow.forgetPositronDrafts();
+    this.flow.withholdPositronTitles();
+    if (this.rowCopies.get().size > 0) this.rowCopies.set(new Map());
+    this.purges.set(this.purges.get() + 1);
+  }
+
+  // The pairing ended, at a revocation or before a replacing pairing's
+  // commit: the flow is closed, the Positron text goes, the voice stops, and
+  // the four stores take no further write. All of it is done before this
+  // returns, with no wait, and nothing moves the session afterwards. The
+  // stores are emptied by the path that ended the pairing.
+  close(): Promise<void> {
+    if (this.#closed) return Promise.resolve();
+    this.#closed = true;
+    for (const end of this.#unsubscribe) end();
+    this.#marks.end();
+    this.#drafts.end();
+    this.#outbox.end();
+    this.timing.end();
+    this.flow.close();
+    this.purge();
+    this.#voice.stop();
+    const waits = this.#waits;
+    this.#waits = [];
+    for (const wait of waits) wait.go();
+    return Promise.resolve();
+  }
+
+  // Whether the page may hold Positron text now: while it is visible, and not from an idle purge until John's next input.
+  #mayHoldText(): boolean {
+    return this.#visible && !this.#idled;
+  }
+
+  // Keeps `item` in its place by its own `stream`, unless what is held of
+  // the item is a later snapshot: another tab may have stored a later event
+  // first, and an item's own `seq` says which is the later (net/sync.ts).
+  #take(item: Item): void {
+    const held = this.stored(item.id);
+    if (held !== null && item.seq < held.seq) return;
+    this.#place(kept(item));
+  }
+
+  // Puts `item` among the stream's items or among those out of it, by its own `stream`, in place of what was held of it.
+  #place(item: Item): void {
+    if (item.stream === null) {
+      this.#inStream.delete(item.id);
+      this.#leave(item);
+    } else {
+      this.#departed.delete(item.id);
+      this.#inStream.set(item.id, item);
+    }
+  }
+
+  // Keeps `item` as the latest seen out of the stream, and lets go of the earliest seen past DEPARTED_KEPT.
+  #leave(item: Item): void {
+    this.#departed.delete(item.id);
+    this.#departed.set(item.id, item);
+    for (const id of this.#departed.keys()) {
+      if (this.#departed.size <= DEPARTED_KEPT) break;
+      this.#departed.delete(id);
+    }
+  }
+
+  // A resync's change: the stream's items become exactly its snapshots that
+  // are in the stream. An item held besides is out of the stream as far as
+  // the page can tell, in a state hera has not said, so its snapshot is kept
+  // marked as superseded.
+  #replace(snapshots: readonly Item[]): void {
+    const brought = new Set(snapshots.map((snapshot) => snapshot.id));
+    for (const item of this.#inStream.values()) if (!brought.has(item.id)) this.#leave({ ...item, superseded: true });
+    this.#inStream = new Map();
+    for (const snapshot of snapshots) this.#place(kept(snapshot));
+  }
+
+  // hera holds a later snapshot of the item `id` than the one held here, which could not be read.
+  #supersede(id: string): void {
+    const inStream = this.#inStream.get(id);
+    if (inStream !== undefined && !inStream.superseded) this.#inStream.set(id, { ...inStream, superseded: true });
+    const left = this.#departed.get(id);
+    if (left !== undefined && !left.superseded) this.#departed.set(id, { ...left, superseded: true });
+  }
+
+  // The item a tag was found to name is kept, and the stream shown with it.
+  #opens(item: Item, tag: string): OpenResult {
+    this.#take(item);
+    this.#refresh();
+    return { type: "item", id: item.id, tag };
+  }
+
+  // The snapshots the flow is shown after each change: of every item with a
+  // write on its way, and of those it watches. A snapshot marked superseded
+  // is not shown: it is no longer the item as hera holds it, so that an
+  // answer missing from it says nothing of what hera took.
+  #watched(): Item[] {
+    const ids = new Set([...this.flow.marks.get().sending, ...this.flow.itemsToWatch]);
+    const items: Item[] = [];
+    for (const id of ids) {
+      const item = this.stored(id);
+      if (item !== null && !item.superseded) items.push(item);
+    }
+    return items;
+  }
+
+  // Brings `local` and the stream into step with what the session holds:
+  // `local` when the flow's marks or the opened marks have changed; the
+  // stream with its items, and the snapshots of those it waits to see come
+  // back (`awaitingReturn`), the counts, the health and `local`, unless it
+  // may not be shown yet or was last given the same.
+  #refresh(): void {
+    if (this.#closed) return;
+    const marks = this.flow.marks.get();
+    if (this.#localOf === null || this.#localOf.marks !== marks || this.#localOf.opened !== this.#opened) {
+      this.#localOf = { marks, opened: this.#opened };
+      this.local.set({ sending: marks.sending, queued: marks.queued, notSent: marks.notSent, opened: this.#opened,
+        sendingLines: marks.sendingLines, reviewLines: marks.reviewLines });
+    }
+    if (!this.#mayShow) return;
+    const local = this.local.get();
+    const items = [...this.#inStream.values()];
+    for (const id of this.stream.awaitingReturn) {
+      const left = this.#departed.get(id);
+      // Only one that is out of the stream by its own word: a snapshot a resync left behind still names its run.
+      if (left !== undefined && left.stream === null) items.push(left);
+    }
+    const fed = this.#fed;
+    if (fed !== null && fed.counts === this.#counts && fed.health === this.#health && fed.local === local && sameItems(fed.items, items)) return;
+    this.#fed = { items, counts: this.#counts, health: this.#health, local };
+    this.stream.update(items, this.#counts, this.#health, local);
+  }
+
+  // Sends the outbox's due answers through the flow, one flush at a time: one asked for while another runs goes once that has ended.
+  #flush(): void {
+    if (this.#closed) return;
+    if (this.#flushing) {
+      this.#flushOwed = true;
+      return;
+    }
+    this.#flushing = true;
+    void this.flow.flush().catch(() => undefined).then(() => {
+      this.#flushing = false;
+      if (!this.#flushOwed) return;
+      this.#flushOwed = false;
+      if (this.#state === "live" && this.#visible) this.#flush();
+    });
+  }
+
+  // The flow's word of an Undo's tap (S5.6): of a swipe answer still on its
+  // way, the Undo is counted once the answer is logged (`swipeAnswer`); of
+  // any other write, it is a correction of the latest full-swipe answer to
+  // the item, which the log marks within its 10 minutes and passes over
+  // otherwise.
+  #undoTold(answerId: string | null, target: string): void {
+    if (answerId !== null && this.#swipes.has(answerId)) {
+      this.#undoneSwipes.add(answerId);
+      return;
+    }
+    void this.#correct(target);
+  }
+
+  async #correct(itemId: string): Promise<void> {
+    try {
+      if (await this.timing.corrected(itemId)) await this.#judge();
+    } catch {
+      // The session has closed, or the log cannot be written: nothing is marked.
+    }
+  }
+
+  // Judges the full swipe over the time log's last 30 days (S5.6). Under
+  // `automatic` with no trip recorded, the first verdict that turns it off is
+  // kept in the settings as the trip, now, with the counts of the records
+  // that verdict read, and keeps it off until John changes the setting. Under
+  // `on`, `off` or a trip recorded the log is not read. A log that cannot be
+  // read judges as an empty one, which trips nothing, and so does a trip the
+  // store cannot keep.
+  async #judge(): Promise<void> {
+    const settings = this.settings.get();
+    const open = settings.full_swipe === "automatic" && settings.full_swipe_tripped_at === null;
+    let records: TimingRecord[] = [];
+    const at = Math.round(this.#now());
+    if (open) {
+      try {
+        records = await this.timing.records(at - TIMING_MAX_AGE_MS);
+      } catch {
+        records = [];
+      }
+    }
+    // The settings changed while the log was read: the verdict is theirs to give, by the judging that change began.
+    if (this.#closed || this.settings.get() !== settings) return;
+    const enabled = fullSwipeEnabled(settings, records);
+    if (!enabled && open) {
+      const full = records.filter((record) => record.full_swipe);
+      const tripped = { ...settings, full_swipe_tripped_at: formatWireTime(at), full_swipe_trip_corrected: full.filter((record) => record.corrected).length,
+        full_swipe_trip_answers: full.length };
+      try {
+        await this.#keepSettings(tripped);
+      } catch {
+        // The verdict stands for this visit.
+      }
+    }
+    if (!this.#closed) this.fullSwipe.set(enabled);
+  }
+
+  // Keeps `next` in the cell, then in the store. The theme is the theme
+  // controller's key of the one record (app/theme.ts), which it writes by
+  // itself: the theme the store holds stays, so that a record written here
+  // never puts back a theme John has changed since.
+  async #keepSettings(next: Settings): Promise<void> {
+    this.settings.set(next);
+    let theme = next.theme;
+    try {
+      theme = (await this.#settingsStore.read()).theme;
+    } catch {
+      // The settings given are written as they are.
+    }
+    if (this.#closed) return;
+    const record = theme === next.theme ? next : { ...next, theme };
+    if (record !== next && this.settings.get() === next) this.settings.set(record);
+    await this.#settingsStore.write(record);
+  }
+
+  // Resolves once `ms` have passed, at a tick, or when the session closes.
+  #after(ms: number): Promise<void> {
+    return new Promise((go) => {
+      this.#waits.push({ dueMs: this.#now() + ms, go });
+    });
+  }
+
+  // The fetch of Positron text the rows on screen are due at `nowMs`, if any
+  // (positron/rowFetch.ts): `GET /v1/items?ids=` for the ids it gives, what
+  // came kept under the text cache's epoch read before the call, and the
+  // rows' copies set from what the cache then holds, unless the text was
+  // purged meanwhile.
+  #fetchRows(nowMs: number): void {
+    const visible = this.#rows.visible;
+    if (visible.size === 0) return;
+    const request = this.#rows.due(this.stream.rows.filter((item) => visible.has(item.id)), this.rowCopies.get(), nowMs);
+    if (request === null) return;
+    const epoch = this.#text.epoch;
+    void (async (): Promise<void> => {
+      let items: (Item | null)[];
+      try {
+        items = (await this.#client.call(readItems(request.ids))).items;
+      } catch (error) {
+        this.#rows.failed(request, error, this.#now());
+        return;
+      }
+      if (this.#closed) return;
+      this.#text.store(items.filter((item) => item !== null), epoch);
+      const held = new Map<string, Item>();
+      for (const id of request.ids) {
+        const copy = this.#text.item(id);
+        if (copy !== null) held.set(id, copy);
+      }
+      const copies = this.#rows.received(request, held);
+      if (copies.size > 0) this.rowCopies.set(new Map([...this.rowCopies.get(), ...copies]));
+    })();
+  }
+}
