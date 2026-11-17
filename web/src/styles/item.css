@@ -222,9 +222,11 @@
   margin-inline-start: auto;
 }
 
-/* An option's button: its key, then its label over the first line of its
-   description, then its mark, across the whole of the button. */
-.panel-options .btn-label {
+/* An option's button, on the bar and in the sheet of every option: its key,
+   then its label over the first line of its description, then its mark,
+   across the whole of the button. */
+.panel-options .btn-label,
+.item-sheet-options .btn-label {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -239,7 +241,8 @@
   flex-direction: column;
 }
 
-.panel-options .item-option-detail {
+.panel-options .item-option-detail,
+.item-sheet-options .item-option-detail {
   font-weight: 400;
   font-size: var(--fs-2);
   overflow-wrap: anywhere;
@@ -257,6 +260,40 @@
   flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--s-3) var(--s-4);
+}
+
+/* A sheet over the item (S6.4, S6.9): the question, the letters and the
+   field of a Reply's, a No, then chat's and a steward's, one under another. */
+.item-sheet > * + * {
+  margin-top: var(--s-4);
+}
+
+/* The field of a sheet: its hint stands close under it, as its line does. */
+.item-sheet-field > .field + .field-label {
+  margin-top: var(--s-2);
+  margin-bottom: 0;
+}
+
+/* The two answers to a question the sheet asks, side by side under it. */
+.item-sheet-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+}
+
+/* Every option of an item with more than four: one under another, each as
+   wide as the sheet, its words from the start, a disabled one's reason
+   under it. */
+.item-sheet-options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.item-sheet-options .btn {
+  justify-content: flex-start;
+  text-align: start;
 }
 
 /* The line a pass ends on, and Review under it, in the middle of the pane. */

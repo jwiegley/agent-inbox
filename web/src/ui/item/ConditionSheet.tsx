@@ -1,0 +1,83 @@
+// Reply on a steward's question (S6.4, S6.9, C3.3): the question above, the
+// letters the steward takes as one segmented choice, each letter's label
+// under it, and one field for the condition, which may only narrow the
+// letter. Send answers with the letter and the condition, and waits for a
+// letter; an empty condition sends the letter alone. StewardReplySheet.swift,
+// carried as a drawing: what the sheet holds and what its Send does is
+// core's (item/sheets.ts).
+//
+// The field keeps what was typed or pasted, a line break and a text past
+// 300 characters among them: Send refuses such a condition with the line
+// that says why, under the field, and nothing is cut. Cmd-Return and
+// Ctrl-Return send; Escape and Cancel close the sheet.
+import type { VNode } from "preact";
+import type { ConditionSheet as Condition } from "../../core/item/sheets";
+import * as L from "../../core/lines";
+import type { ItemOption } from "../../core/wire/item";
+import { signalOf } from "../cells";
+import { Button } from "../look/Button";
+import { Sheet, sendsFromField } from "./Sheet";
+
+export interface ConditionSheetProps {
+  // The sheet's value.
+  sheet: Condition;
+  // The question of the version on screen; null for an item that asks none.
+  question: string | null;
+  // The options of the version on screen, of which the enabled ones are the letters.
+  options: readonly ItemOption[];
+  // The control that opened the sheet.
+  opener: HTMLElement | null;
+  // Send, Cmd-Return and Ctrl-Return.
+  onSend: () => void;
+  // Cancel, Escape, the scrim and the close button.
+  onCancel: () => void;
+}
+
+export function ConditionSheet({ sheet, question, options, opener, onSend, onCancel }: ConditionSheetProps): VNode {
+  const state = signalOf(sheet.state).value;
+  const letters = options.filter((option) => option.enabled);
+  const typed = (event: Event): void => {
+    const field = event.currentTarget;
+    if (!(field instanceof HTMLTextAreaElement)) return;
+    sheet.type(field.value);
+    const kept = sheet.state.get().text;
+    if (field.value !== kept) field.value = kept;
+  };
+  const keyed = (event: KeyboardEvent): void => {
+    if (!sendsFromField(event)) return;
+    event.preventDefault();
+    onSend();
+  };
+  return (
+    <Sheet kind="condition" title={L.replyWithCondition} opener={opener} focus="sheet-letter" onClose={onCancel} actions={[
+      <Button key="cancel" testid="sheet-cancel" onClick={onCancel}>{L.cancel}</Button>,
+      <Button key="send" variants={["primary"]} testid="sheet-send" disabled={state.letter === null} busy={state.sending} onClick={onSend}>{L.send}</Button>,
+    ]}>
+      <div class="item-sheet">
+        {question !== null && <p class="quote" data-testid="sheet-question">{question}</p>}
+        <div class="seg" role="group" aria-label={L.options}>
+          {letters.map((option) => (
+            <Button key={option.key} testid="sheet-letter" data={{ key: option.key }} pressed={state.letter === option.key} disabled={state.sending}
+              onClick={() => sheet.choose(option.key)}>
+              <span class="item-option-key">{option.key}</span>
+            </Button>
+          ))}
+        </div>
+        <ul class="item-option-list">
+          {letters.map((option) => (
+            <li key={option.key} class="item-option-head">
+              <span class="item-option-key">{option.key}</span>
+              <span class="item-option-label">{option.label ?? option.key}</span>
+            </li>
+          ))}
+        </ul>
+        <div class="item-sheet-field">
+          <label class="field-label" for="sheet-text-condition">{L.condition}</label>
+          <textarea class="field" id="sheet-text-condition" data-testid="sheet-text" rows={2} value={state.text} readOnly={state.sending}
+            aria-invalid={state.line !== null ? "true" : undefined} aria-busy={state.sending ? "true" : undefined} onInput={typed} onKeyDown={keyed} />
+          {state.line !== null && <p class="field-status" data-tone="danger" role="status" data-testid="sheet-line">{state.line}</p>}
+        </div>
+      </div>
+    </Sheet>
+  );
+}

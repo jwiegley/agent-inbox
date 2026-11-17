@@ -23,9 +23,10 @@
 //
 // An option's press is a deliberate tap on a labelled button, which answers
 // (S6.7): the armed look is the keyboard's alone. A control whose press
-// opens a sheet does nothing where its opener is not handed in. Every word is
-// the gateway's or a line of core's; it is a function of its props and keeps
-// nothing.
+// opens a sheet does nothing where its opener is not handed in, and hands
+// its opener the press, whose control takes the focus back when the sheet
+// closes. Every word is the gateway's or a line of core's; it is a function
+// of its props and keeps nothing.
 import { h } from "preact";
 import type { ComponentChildren, JSX, VNode } from "preact";
 import { optionButtons } from "../../core/item/answerBar";
@@ -40,12 +41,13 @@ export interface BarActions {
   answer: (key: string) => void;
   // The confirming control beside an armed option.
   confirm: () => void;
-  reply?: () => void;
-  chat?: () => void;
+  // Reply and Chat, each given its press: either may open a sheet.
+  reply?: (event: MouseEvent) => void;
+  chat?: (event: MouseEvent) => void;
   // A steward question's More.
   more: () => void;
-  // The sheet of every option, past four.
-  moreOptions?: () => void;
+  // The sheet of every option, past four, given its press.
+  moreOptions?: (event: MouseEvent) => void;
   // The Context button: the context comes in front of the panel, or goes back behind it.
   context: () => void;
   // The pane of the session that asks the item; null for an item no session asks.
@@ -88,18 +90,22 @@ function reasonId(itemId: string, key: string): string {
   return "option-reason-" + itemId + "-" + key;
 }
 
-// One option: its key, its label whole, the first line of its description,
-// and the mark of the recommended one. It is named as a row's answer is,
-// `Answer 1: File (2) only, recommended`. On a risky or protected item it has
-// the danger's outline, and never the fill of the recommended one.
-function Option(props: { option: OptionButton; itemId: string; risky: boolean; armed: boolean; disabled: boolean; busy: boolean; onAnswer: (key: string) => void }): VNode {
+// One option, on the bar and in the sheet of every option: its key, its
+// label whole, the first line of its description, and the mark of the
+// recommended one. It is named as a row's answer is, `Answer 1: File (2)
+// only, recommended`. On a risky or protected item it has the danger's
+// outline, and never the fill of the recommended one. `testid` says where it
+// stands, and `reason` is the id of the line that says why it is disabled,
+// where it has one.
+export function Option(props: { option: OptionButton; testid: string; reason: string | undefined; risky: boolean; armed: boolean; disabled: boolean; busy: boolean;
+  onAnswer: (key: string) => void }): VNode {
   const { option } = props;
   const variants: readonly ButtonVariant[] = props.risky ? ["danger"] : option.recommended ? ["primary"] : [];
   const stopped = props.disabled || !option.enabled;
   return (
-    <Button variants={variants} testid="option" data={{ key: option.key, recommended: option.recommended ? "true" : "false" }} armed={props.armed}
-      name={L.answerAction(option.key, option.label, option.recommended)} disabled={stopped} busy={props.busy}
-      describedBy={option.disabledReason === null ? undefined : reasonId(props.itemId, option.key)} onClick={() => props.onAnswer(option.key)}>
+    <Button variants={variants} testid={props.testid} data={{ key: option.key, recommended: option.recommended ? "true" : "false" }} armed={props.armed}
+      name={L.answerAction(option.key, option.label, option.recommended)} disabled={stopped} busy={props.busy} describedBy={props.reason}
+      onClick={() => props.onAnswer(option.key)}>
       <span class="item-option-key">{option.key}</span>
       <span class="item-option-text">
         <span class="item-option-label">{option.label}</span>
@@ -116,8 +122,8 @@ function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; 
   return (
     <OptionsBox layout={props.layout}>
       {props.buttons.map((option) => [
-        <Option key={option.key} option={option} itemId={props.itemId} risky={props.risky} armed={props.armedKey === option.key} disabled={props.disabled} busy={props.busy}
-          onAnswer={props.onAnswer} />,
+        <Option key={option.key} option={option} testid="option" reason={option.disabledReason === null ? undefined : reasonId(props.itemId, option.key)} risky={props.risky}
+          armed={props.armedKey === option.key} disabled={props.disabled} busy={props.busy} onAnswer={props.onAnswer} />,
         option.disabledReason !== null && (
           <p key={"reason-" + option.key} class="option-reason" id={reasonId(props.itemId, option.key)} data-testid="option-reason">{option.disabledReason}</p>
         ),
@@ -127,7 +133,8 @@ function Options(props: { buttons: readonly OptionButton[]; layout: PanelStyle; 
 }
 
 // Reply, Chat or More: a quiet button, and under a disabled one why it is.
-function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; itemId: string; busy: boolean; onPress: (() => void) | undefined }): VNode | null {
+function Escape(props: { which: "reply" | "chat" | "more"; button: EscapeButton | null; itemId: string; busy: boolean;
+  onPress: ((event: MouseEvent) => void) | undefined }): VNode | null {
   const { which, button } = props;
   if (button === null) return null;
   const id = "escape-reason-" + props.itemId + "-" + which;
