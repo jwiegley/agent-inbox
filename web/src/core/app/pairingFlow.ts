@@ -20,6 +20,7 @@
 //    only such a one: so at the lapse the page asks before it drops the key,
 //    and a device hera took while the page slept is committed. Only an
 //    answer of hera's drops the key then; while none comes, the page asks on.
+//    A key that cannot ask at all is dropped then, with the keys' line.
 // 5. An answer hera gives only to a device it has taken, a 200 or a 410
 //    `resync`, is the proof. Then, and only then, the pending key becomes the
 //    active one, in one transaction with the wipe a new pairing brings
@@ -197,17 +198,33 @@ function lineForPost(error: unknown): string {
   return error instanceof GatewayError ? pairingHeraDidNotAnswer : pairingKeysUnusable;
 }
 
+// Whether a call that brought no word of hera's may have asked hera at all,
+// by the client's kinds (net/client.ts). A request was made, or may have
+// been, for `transport` (no answer, or none in time), `decoding` (a 2xx that
+// cannot be read), `refused` (here an answer outside 2xx with no body of
+// hera's) and `aborted` (the caller gave the call up, perhaps on its way).
+// None was made for `target` and `notPaired`, which the client throws before
+// it signs: a pairing's client is never ended, so its `notPaired` is a device
+// with no id to sign under. And none for an error that is no GatewayError:
+// the key's own, thrown as it stands when it cannot sign.
+function mayHaveAsked(error: unknown): boolean {
+  return error instanceof GatewayError && error.kind !== "target" && error.kind !== "notPaired";
+}
+
 // What a poll that was not answered 2xx says of the pending device.
 // - pending: hera keeps it, and `line` is hera's.
 // - taken: a 410 `resync` is an answer hera gives only to a device it has taken.
 // - lapsed: hera no longer knows the key, or has revoked the device.
 // - refused: any other refusal of hera's, with its line.
-// - silent: no answer of hera's. Nothing is known, and the poll is made again.
-type Poll = { is: "pending"; line: string } | { is: "taken" } | { is: "lapsed" } | { is: "refused"; line: string } | { is: "silent" };
+// - silent: a request was made, or may have been, and no answer of hera's
+//   came. Nothing is known, and the poll is made again.
+// - unasked: no request was made, so hera can answer nothing. Until the
+//   lapse the poll is made again as after silence; past it, the wait ends.
+type Poll = { is: "pending"; line: string } | { is: "taken" } | { is: "lapsed" } | { is: "refused"; line: string } | { is: "silent" } | { is: "unasked" };
 
 function pollOf(error: unknown): Poll {
   const refusal = refusalOf(error);
-  if (refusal === null) return { is: "silent" };
+  if (refusal === null) return mayHaveAsked(error) ? { is: "silent" } : { is: "unasked" };
   const { status, code, reason } = refusal;
   if (status === 403 && code === "device_pending") return { is: "pending", line: reason };
   if (status === 410 && code === "resync") return { is: "taken" };
@@ -644,6 +661,10 @@ export class PairingFlow {
   // the page is shown, and the first answer of hera's is decisive. A page
   // that is hidden asks no more, and sets no timer, until wake() finds it
   // shown again.
+  //
+  // A poll that was never sent is no silence (mayHaveAsked): hera can answer
+  // nothing, however often the page tries. Past the lapse one such try ends
+  // the wait with the keys' line, and drops the key and the lock.
   async #wait(turn: Turn, identity: Identity, deviceId: string, postedAt: number): Promise<void> {
     // Nothing of the log is wanted, only whether hera answers the device.
     const poll = sync({ after: 0, limit: 1, auditAfter: 0, build: this.#bundle });
@@ -659,6 +680,11 @@ export class PairingFlow {
         answer = pollOf(error);
       }
       if (this.#turn !== turn) return;
+      if (lapsed && answer.is === "unasked") {
+        // Nothing was asked, and nothing will be: the key that cannot ask goes, as a POST's does (lineForPost).
+        await this.#fail(turn, pairingKeysUnusable);
+        return;
+      }
       if (lapsed && answer.is !== "taken" && answer.is !== "silent") {
         await this.#fail(turn, pairingLapsed);
         return;
@@ -680,6 +706,7 @@ export class PairingFlow {
           break;
         }
         case "silent":
+        case "unasked":
           break;
       }
       if (lapsed) {

@@ -29,6 +29,7 @@ import type { Identity } from "../../../src/core/net/client";
 import type { LockPort } from "../../../src/core/ports";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
 import { fromBase64Url } from "../../../src/core/wire/hex";
+import { unreadableRefusal } from "../../../src/core/wire/refusal";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
 import { TestLocks, closableTab } from "../../support/locks";
@@ -584,6 +585,89 @@ describe("the pairing flow (5.2, 5.4)", () => {
     f.on("GET", "/v1/sync", TAKEN);
     await clock.advance(POLL_MS);
     expect([steps, (await keys.active())?.deviceId, await keys.pending(), paired, polls().length, locks.held("pairing")]).toEqual([["paired"], DEVICE, null, [DEVICE], 4, FREE]);
+  });
+
+  // L2 of the lapse's minors: past the lapse, silence is a request that hera did not answer. A poll that was
+  // never sent is none: hera can answer nothing, and the attempt ends as a POST does that the key could not sign.
+  it("pastTheLapseAPollThatWasNeverSentEndsWithTheKeysLine", async () => {
+    // The re-reviewer's probe: the pending record of a page that is gone, 660 s old, whose key cannot sign
+    // (the public half of a pair), which the client throws as it stands. hera would answer, were it asked.
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"]);
+    await keys.stage({ privateKey: pair.publicKey, point: GENERATOR_B64URL }, GONE);
+    await keys.accepted({ point: GENERATOR_B64URL, flow: GONE }, DEVICE, T0 - 660_000, "734394");
+    f.on("GET", "/v1/sync", TAKEN);
+    let tries = 0;
+    const reopened = makeFlow({
+      clientFor: (identity) => {
+        tries += 1;
+        return clientFor(identity);
+      },
+    });
+    await reopened.resume();
+    await settle();
+    // One try: the keys' line, no key, and the lock free.
+    expect([reopened.step.get(), await keys.pending(), await keys.active(), tries, f.requests.length, locks.held("pairing"), paired]).toEqual([KEYS_UNUSABLE, null, null, 1, 0, FREE, []]);
+    await clock.advance(60 * POLL_MS);
+    expect([tries, sleeps, clock.pending]).toEqual([1, [], 0]);
+    // And the browser's next pairing is not held back.
+    const next = makeFlow();
+    await next.offer(OTHER);
+    expect(next.step.get()).toEqual({ name: "ready", replacing: false });
+
+    // The client's other errors that mean nothing was sent, in a wait that runs through the lapse: the target
+    // that would not go as signed, a device with no id to sign under, and anything that is no GatewayError.
+    const unasked: [string, unknown][] = [["target", new GatewayError("target")], ["notPaired", new GatewayError("notPaired")], ["no GatewayError", new TypeError("the key is no key")]];
+    for (const [name, error] of unasked) {
+      await setUp();
+      let calls = 0;
+      await keys.stage({ privateKey: await scalarOneKey(), point: GENERATOR_B64URL }, GONE);
+      await keys.accepted({ point: GENERATOR_B64URL, flow: GONE }, DEVICE, T0 - 1_000, "734394");
+      const waiting = makeFlow({
+        clientFor: () => ({
+          call: async () => {
+            calls += 1;
+            throw error;
+          },
+        }),
+      });
+      await waiting.resume();
+      await settle();
+      // Before the lapse the wait is as it was: the code is shown, and the poll is made again.
+      expect([waiting.step.get(), calls, (await keys.pending())?.deviceId, locks.held("pairing")], name).toEqual([{ name: "confirm", code: "734 394", line: null }, 1, DEVICE, HELD]);
+      slept = PENDING_MS;
+      await clock.advance(POLL_MS);
+      expect([waiting.step.get(), calls, await keys.pending(), await keys.active(), locks.held("pairing")], name).toEqual([KEYS_UNUSABLE, 2, null, null, FREE]);
+      await clock.advance(60 * POLL_MS);
+      expect([calls, clock.pending], name).toEqual([2, 0]);
+    }
+
+    // A request that was made and brought no answer of hera's keeps the key, whatever the kind: no answer
+    // at all, an answer that cannot be read, and a refusal with no body of hera's. So does a call given up,
+    // which may have gone.
+    const silent: [string, unknown][] = [
+      ["transport", new GatewayError("transport")],
+      ["decoding", new GatewayError("decoding")],
+      ["refused, no body", new GatewayError("refused", 502, unreadableRefusal(502))],
+      ["aborted", new GatewayError("aborted")],
+    ];
+    for (const [name, error] of silent) {
+      await setUp();
+      let calls = 0;
+      await keys.stage({ privateKey: await scalarOneKey(), point: GENERATOR_B64URL }, GONE);
+      await keys.accepted({ point: GENERATOR_B64URL, flow: GONE }, DEVICE, T0 - 660_000, "734394");
+      const asking = makeFlow({
+        clientFor: () => ({
+          call: async () => {
+            calls += 1;
+            throw error;
+          },
+        }),
+      });
+      await asking.resume();
+      await clock.advance(2 * POLL_MS);
+      expect([asking.step.get(), calls, (await keys.pending())?.deviceId, locks.held("pairing")], name).toEqual([{ name: "idle" }, 3, DEVICE, HELD]);
+      await asking.cancel();
+    }
   });
 
   // PairingFlowContractTests.aPollNoListenerAnswersIsAskedAgainUntilTenMinutesAfterThePost, its second half:
