@@ -1,0 +1,160 @@
+// What a row offers without opening its item (S5.6): the swipe from each
+// edge, whether that swipe may be taken to its end, the menu, and the option
+// a digit, Y or N answers on the selected row (section 8). RowActions.swift,
+// carried rule for rule; the keys are this client's own, under the row's rule.
+//
+// A full swipe commits the first action on its edge. It is never offered for
+// an item that is risky or protected, that needs the pane, that holds a value
+// this build does not know, or whose text the device cannot yet bind an
+// answer to (a Positron item before its text is fetched), so that a swipe
+// cannot answer, or close, what John has not read. Nor is it, or any answer,
+// offered for an item whose answer is already on its way, sending or queued:
+// a second answer for it is refused; nor for an item in an unreachable host's
+// group, which hera would refuse with `host_unreachable`.
+import { deviceCanAct, isRefusing, paneSession } from "../item/canAct";
+import { chatAction } from "../item/escapeAction";
+import * as L from "../lines";
+import { isChatId } from "../wire/item";
+import type { Item, ItemOption } from "../wire/item";
+import type { LocalState } from "./local";
+
+// One thing a row offers: on a swipe, in the menu and to a screen reader.
+//
+// - answer: an option of the item, answered from the row. `title` is what
+//   the swipe's button shows and `label` the option's own words.
+// - more: more options than the swipe shows: opens the item.
+// - open: opens the item. It is all the leading edge offers for a risky or
+//   protected item, or one that a swipe cannot answer.
+// - read: marks a notice or a question read.
+// - doneForNow: a chat's Read: closes it until the agent writes again.
+// - chat, openPane, notAQuestion, copyId.
+export type RowAction = { type: "answer"; key: string; title: string; label: string; recommended: boolean } | { type: "more" } | { type: "open" }
+  | { type: "read" } | { type: "doneForNow" } | { type: "chat" } | { type: "openPane" } | { type: "notAQuestion" } | { type: "copyId" };
+
+// The action's accessible name (S5.6): `Answer 1: File (2) only, recommended`, `Mark read`, `Copy id`.
+export function rowActionName(action: RowAction): string {
+  switch (action.type) {
+    case "answer": return L.answerAction(action.key, action.label, action.recommended);
+    case "more": return L.moreOptions;
+    case "open": return L.openAction;
+    case "read": return L.markReadAction;
+    case "doneForNow": return L.doneForNowAction;
+    case "chat": return L.chatAction;
+    case "openPane": return L.openPaneAction;
+    case "notAQuestion": return L.notAQuestionAction;
+    case "copyId": return L.copyIdAction;
+  }
+}
+
+export interface RowActions {
+  // The swipe from the leading edge: the item's answers, or only Open.
+  leading: RowAction[];
+  leadingFullSwipe: boolean;
+  // The swipe from the trailing edge: Read (Done for now on a chat), then
+  // Chat where it opens a chat without a hold (`openChat`, `ownChat`).
+  trailing: RowAction[];
+  trailingFullSwipe: boolean;
+  // The menu: both swipes' actions, then Open pane, Not a question and Copy id, where they apply.
+  menu: RowAction[];
+}
+
+// Whether the row may answer the item, or close it by a full swipe (S5.6):
+// the device holds all it needs to act, the gateway classes the item as
+// routine, no answer to it is sending or queued, and its host is not
+// unreachable. The check for values this build does not know comes first, in
+// deviceCanAct, as on every path to an answer, so that a level of risk this
+// build does not know is never read as routine. A risky or protected item is
+// opened to be answered.
+function mayAct(item: Item, local: LocalState, hostUnreachable: boolean): boolean {
+  const onItsWay = local.sending.has(item.id) || local.queued.has(item.id);
+  return deviceCanAct(item) && item.risk.level === "routine" && !onItsWay && !hostUnreachable;
+}
+
+// Whether the item is a question a row could answer, apart from what the
+// device holds and how risky it is: a poll or yes/no that is open, or refused
+// while it is still in the stream; that is not being re-read; and that has an
+// enabled option. A steward that has not read S2 and S3 disables every
+// option, so a row never answers its items (S6.4, C1.7).
+function hasAnswerableQuestion(item: Item): boolean {
+  if (item.kind !== "poll" && item.kind !== "yesno") return false;
+  if (item.state !== "open" && !(item.state === "refused" && item.stream !== null)) return false;
+  return !item.marks.rereading && (item.options ?? []).some((option) => option.enabled);
+}
+
+// The actions of `item`'s row, given the device's own marks in `local`.
+// `fullSwipeEnabled` is the setting S5.6's 2% rule turns off
+// (fullSwipe.ts): it governs the leading full swipe, which answers, and not
+// the trailing one, which only marks a notice read or a chat done.
+// `hostUnreachable` is set for a row drawn in its unreachable host's group:
+// its leading edge offers Open only, and neither edge a full swipe.
+export function rowActions(item: Item, local: LocalState, fullSwipeEnabled: boolean, hostUnreachable: boolean): RowActions {
+  const may = mayAct(item, local, hostUnreachable);
+
+  let leading: RowAction[] = [{ type: "open" }];
+  let leadingFullSwipe = false;
+  if (may && hasAnswerableQuestion(item)) {
+    const options = (item.options ?? []).filter((option) => option.enabled);
+    // Only the full swipe commits the recommended option, so only then does
+    // it go first; the producer's order is kept for everything else.
+    const recommended = fullSwipeEnabled ? options.findIndex((option) => option.recommended) : -1;
+    if (recommended >= 0) {
+      options.unshift(...options.splice(recommended, 1));
+      leadingFullSwipe = true;
+    }
+    leading = options.slice(0, 3).map((option, place): RowAction => {
+      const label = option.label ?? option.key;
+      const title = leadingFullSwipe && place === 0 ? L.fullSwipeTitle(option.key, label) : option.key;
+      return { type: "answer", key: option.key, title, label, recommended: option.recommended };
+    });
+    if (options.length > 3) leading.push({ type: "more" });
+  }
+
+  const chatItem = isChatId(item.id);
+  const trailing: RowAction[] = [chatItem ? { type: "doneForNow" } : { type: "read" }];
+  // Chat only where it types nothing into the session's form: a held Chat
+  // types into a menu or a dialog, so it goes from the item screen, where the
+  // form is shown whole (S6.7).
+  const chat = chatAction(item);
+  if (chat === "openChat" || chat === "ownChat") trailing.push({ type: "chat" });
+  const closesOnFullSwipe = item.kind === "notice" || (chatItem && item.ask === null);
+  const trailingFullSwipe = may && closesOnFullSwipe;
+
+  const menu = [...leading, ...trailing];
+  if (paneSession(item) !== null) menu.push({ type: "openPane" });
+  if (item.kind !== "notice") menu.push({ type: "notAQuestion" });
+  menu.push({ type: "copyId" });
+
+  return { leading, leadingFullSwipe, trailing, trailingFullSwipe, menu };
+}
+
+// A key pressed on the selected row of the stream (section 8): a digit, as
+// the place it names, from 0; Y; or N.
+export type RowKey = { type: "choose"; index: number } | { type: "yes" } | { type: "no" };
+
+// The key of the option that `key` answers on `item`'s row, or null, where
+// the key opens the item instead. A key answers only where the row's leading
+// swipe would offer an answer (mayAct, and an answerable question): never a
+// risky or protected item, one the device cannot act on, one whose answer is
+// on its way or queued, or one in an unreachable host's group.
+//
+// A digit is the option at that place among the item's options in the
+// producer's order, a router's number and a steward's letter alike, wherever
+// the swipe put it and whether or not the swipe shows it. Y is a yes/no's
+// affirming option and N its refusing one, the option whose label begins with
+// the word `no` or `cancel` (isRefusing), wherever they stand; and neither
+// answers unless the item is a yes/no of two options of which exactly one
+// refuses, as the native key map reads one (KeyMap.option). null for an
+// option that is disabled or not there.
+export function rowKeyAnswer(item: Item, local: LocalState, hostUnreachable: boolean, key: RowKey): string | null {
+  if (!mayAct(item, local, hostUnreachable) || !hasAnswerableQuestion(item)) return null;
+  const options = item.options ?? [];
+  let option: ItemOption | undefined;
+  if (key.type === "choose") {
+    option = options[key.index];
+  } else {
+    const refusing = options.filter(isRefusing);
+    if (item.kind !== "yesno" || options.length !== 2 || refusing.length !== 1) return null;
+    option = key.type === "no" ? refusing[0] : options.find((one) => !isRefusing(one));
+  }
+  return option !== undefined && option.enabled ? option.key : null;
+}
