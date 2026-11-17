@@ -337,13 +337,26 @@ describe("the project's own sources", () => {
   // were left out; and by a planted e2e/screenshots/planted.txt,
   // e2e/screenshots/more/planted.png and e2e/planted.png, each holding U+00B7
   // and each still found.)
+  //
+  // The app's four icons are the project's own files and are pictures (W5's
+  // row N17): each is left out by its path, and what scripts/make-icons.mjs
+  // drew into it is held by test/icons.test.ts. The manifest beside them is
+  // text, and is read. (Proved by the four files, which failed this test
+  // until they were left out; and by a planted public/icons/planted.png,
+  // public/icons/more/icon-192.png and public/planted.txt, each holding
+  // U+00B7 and each still found.)
   it("every file this project writes is ASCII", () => {
     const notOurs = ["node_modules/", "dist/", "test-results/", "playwright-report/", "test/fixtures/"];
     const shot = /^e2e\/screenshots\/[^/]+\.png$/;
-    const ours = listFiles(webRoot).filter((f) => !notOurs.some((directory) => f.startsWith(directory)) && f !== "package-lock.json" && !shot.test(f));
+    const icons = ["public/icons/icon-192.png", "public/icons/icon-512.png", "public/icons/icon-maskable-512.png", "public/icons/apple-touch-icon.png"];
+    const ours = listFiles(webRoot).filter((f) => !notOurs.some((directory) => f.startsWith(directory)) && f !== "package-lock.json" && !shot.test(f)
+      && !icons.includes(f));
     expect(ours).toContain("package.json");
     expect(ours).toContain("e2e/smoke.spec.ts");
     expect(ours).toContain("e2e/screenshots/README.md");
+    expect(ours).toContain("public/manifest.webmanifest");
+    expect(ours).toContain("scripts/make-icons.mjs");
+    expect(listFiles(webRoot).filter((f) => icons.includes(f))).toHaveLength(4);     // each name left out is a file that is there
     expect(ours.flatMap((f) => scanAscii(f, readBytes(f)))).toEqual([]);
   });
 
