@@ -22,6 +22,9 @@
 // field.
 import type { ComponentChildren, VNode } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
+import { keyAction } from "../../core/app/keyMap";
+import type { KeyContext } from "../../core/app/keyMap";
+import { pressOf } from "../keys";
 import { SheetShell } from "../look/SheetShell";
 
 // The sheets of an item, each by the word the shell's `data-sheet` carries.
@@ -43,11 +46,18 @@ export interface SheetProps {
   actions?: ComponentChildren;
 }
 
+// The place a key of a sheet's field is pressed in, as the key map names it:
+// over an item, under an open sheet, the field focused.
+const IN_FIELD: KeyContext = { screen: "item", fieldFocused: true, sheetOpen: true, armed: false };
+
 // Whether `event` is the key that sends from a sheet's field (the design,
-// section 8): Return with Cmd or with Ctrl, pressed once, and no part of a
-// text being composed. Return alone is the field's own.
-export function sendsFromField(event: KeyboardEvent): boolean {
-  return event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.repeat && !event.isComposing;
+// section 8). The rule is the key map's and is asked of it, never written
+// again here: the press that is `send` there, Return with Cmd or with Ctrl
+// and nothing else held, pressed once, and no part of a text being composed.
+// Return alone is the field's own, and Return with anything else held sends
+// nothing.
+export function sendsFromField(event: Parameters<typeof pressOf>[0]): boolean {
+  return keyAction(pressOf(event), IN_FIELD)?.type === "send";
 }
 
 export function Sheet(props: SheetProps): VNode {

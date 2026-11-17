@@ -9,6 +9,7 @@ import { filterChoices } from "../../src/core/stream/choices";
 import { decodeItem } from "../../src/core/wire/item";
 import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
+import { sendsFromField } from "../../src/ui/item/Sheet";
 import { fieldHasFocus, pressOf, pressesControl } from "../../src/ui/keys";
 import { fixture } from "../support/node";
 
@@ -46,6 +47,32 @@ describe("a key event as the key map reads it (section 8)", () => {
     for (const held of ["metaKey", "ctrlKey", "altKey", "repeat", "isComposing"] as const) expect(keyAction(pressOf(event("j", { [held]: true })), stream), held).toBeNull();
     expect(keyAction(pressOf(event("j")), { ...stream, sheetOpen: true })).toBeNull();
     expect(keyAction(pressOf(event("Escape")), { ...stream, sheetOpen: true })).toEqual({ type: "escape" });
+  });
+
+  // A sheet's field sends on the press the key map gives `send` for under an
+  // open sheet with a field focused, and on no other: Return with Cmd or with
+  // Ctrl, not both, nothing else held, pressed once, and no part of a text
+  // being composed. Cmd-Shift-Return is a chat's, in W3, and does nothing here.
+  it("aSheetsFieldSendsOnThePressTheKeyMapSendsOnAndOnNoOther", () => {
+    expect(sendsFromField(event("Enter", { metaKey: true }))).toBe(true);
+    expect(sendsFromField(event("Enter", { ctrlKey: true }))).toBe(true);
+    const others: Partial<Parameters<typeof pressOf>[0]>[] = [{}, { shiftKey: true }, { altKey: true }, { metaKey: true, ctrlKey: true }, { metaKey: true, shiftKey: true },
+      { ctrlKey: true, shiftKey: true }, { metaKey: true, altKey: true }, { ctrlKey: true, altKey: true }, { metaKey: true, repeat: true }, { ctrlKey: true, repeat: true },
+      { metaKey: true, isComposing: true }, { ctrlKey: true, isComposing: true }];
+    for (const held of others) expect(sendsFromField(event("Enter", held)), JSON.stringify(held)).toBe(false);
+    for (const key of ["Escape", "j", " ", "Tab", "a"]) expect(sendsFromField(event(key, { metaKey: true })), key).toBe(false);
+    // Over every press of the six flags, the field's rule is the key map's own, under a sheet with its field focused.
+    const sheet = { screen: "item", fieldFocused: true, sheetOpen: true, armed: false } as const;
+    const flags = ["metaKey", "ctrlKey", "altKey", "shiftKey", "repeat", "isComposing"] as const;
+    let sent = 0;
+    for (const key of ["Enter", "Escape", "j"])
+      for (let bits = 0; bits < 64; bits += 1) {
+        const pressed = event(key, Object.fromEntries(flags.map((flag, at) => [flag, (bits & (1 << at)) !== 0])));
+        const sends = keyAction(pressOf(pressed), sheet)?.type === "send";
+        expect(sendsFromField(pressed), key + " " + String(bits)).toBe(sends);
+        if (sends) sent += 1;
+      }
+    expect(sent).toBe(2);
   });
 
   it("aFieldHasTheFocusWhenAnInputATextAreaASelectOrEditableContentDoes", () => {
