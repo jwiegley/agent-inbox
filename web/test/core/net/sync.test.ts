@@ -1072,6 +1072,35 @@ describe("two tabs on one database (7.8)", () => {
     expect(b.f.requests.at(-1)?.query).toBe("after=1002");
   });
 
+  it("anEngineBeginsFromThePlaceItsPageReadTheCacheAt", async () => {
+    // A tab opens on the cache at cursor 1001. Before its engine's first round, another tab's stream stores 1002 and a
+    // message at 1003, of which the cache keeps no trace.
+    await stored(1001, { item: item("c17-poll") });
+    const opened = await cache.stand();
+    await stored(1002, { item: item("prose-yesno") });
+    await stored(1003, {});
+    makeEngine({ at: opened });
+    f.on("GET", "/v1/sync", (sent) => page({ events: sent.query.startsWith("after=1001&") ? [itemEvent(1002, "prose-yesno"), event(1003, "message", MESSAGE)] : [], next: 1003, head: 1003 }));
+    engine.setVisible(true);
+    await settle();
+    // It asks from where its page read, not from the cursor as it stands, and so reports what the page never saw.
+    expect(syncsAfter()).toEqual(["after=1001"]);
+    expect(changes).toEqual([pageChange({ items: [YESNO], messages: [decodeChatMessage(MESSAGE)], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect([engine.state.get().name, await cache.cursor()]).toEqual(["live", 1003]);
+    // Where the cache was replaced whole between the page's read and the first round, the first write finds it so.
+    await setUp();
+    await stored(1001, { item: item("c17-poll") });
+    const before = await cache.stand();
+    await cache.replaceAll([item("prose-yesno")], 2000, T0, before);
+    makeEngine({ at: before });
+    f.on("GET", "/v1/sync", (sent) => page({ next: sent.query.startsWith("after=1001&") ? 1500 : 2000, head: 2000 }));
+    engine.setVisible(true);
+    await settle();
+    expect(syncsAfter()).toEqual(["after=1001", "after=2000"]);
+    expect(changes[0]).toEqual(change({ items: [YESNO], resynced: true }));
+    expect([engine.state.get().name, await cachedIds()]).toEqual(["live", [YESNO]]);
+  });
+
   it("aCacheEmptiedUnderALiveStreamIsNeverJumped", async () => {
     const a = await tab();
     a.f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));

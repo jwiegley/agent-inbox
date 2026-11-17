@@ -342,9 +342,14 @@ export class InboxApp {
     const { key, summary } = paired;
     const cache = new PairingCache(this.#db);
     let kept: CacheSnapshot | null;
+    // The page's place in the cache, taken before the read: the engine begins
+    // there, and so asks for whatever another window stores from now on.
+    let at: Stand | undefined;
     try {
+      at = await cache.stand();
       kept = await cache.read();
     } catch (error) {
+      at = undefined;
       kept = null;
       // A record that cannot be read, as one an older build kept, has no
       // other way out: the cache is emptied, never the key, and the engine's
@@ -358,6 +363,7 @@ export class InboxApp {
       cache,
       build: this.#bundle,
       lastSyncedMs: kept?.syncedAt ?? null,
+      at,
       now: this.#fn.now,
       sleep: this.#fn.sleep,
       setTimeout: this.#fn.setTimeout,

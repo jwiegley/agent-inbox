@@ -175,6 +175,12 @@ export interface SyncDeps {
   build: string;
   // When a sync last reached head before this engine was made, from the cache; null when none has.
   lastSyncedMs: number | null;
+  // Where the page stood in the cache when it read what it opened on
+  // (Cache.stand, taken before that read): the engine's place begins there,
+  // so that what another tab stores between the page's read and the engine's
+  // first round is asked for, and reported, like anything else the page has
+  // not seen. Left out, the engine takes its place at its first round.
+  at?: Stand;
   // The time, in milliseconds since 1970.
   now: () => number;
   // Resolves once `ms` have passed; rejects, and leaves nothing behind, when `signal` aborts first.
@@ -355,9 +361,10 @@ export class SyncEngine {
   // aborted still has in hand.
   #loop: Promise<void> = Promise.resolve();
   // The engine's own place in the cache: the epoch it read, and the seq of
-  // the last event it has taken and reported. Null until its first round
-  // takes one.
-  #at: Stand | null = null;
+  // the last event it has taken and reported. It begins where the page read
+  // the cache, when the engine was told that; else it is null until the
+  // first round takes one.
+  #at: Stand | null;
   // True from a write that found the cache replaced or emptied until the engine has taken its place again.
   #moved = false;
 
@@ -366,6 +373,7 @@ export class SyncEngine {
     this.#client = client;
     this.#cache = cache;
     this.#build = build;
+    this.#at = deps.at ?? null;
     this.#fn = detached(deps);
     // stream.ts takes each of these out and calls it by its own name.
     this.#streamDeps = { client, now, setTimeout, clearTimeout };
@@ -469,9 +477,8 @@ export class SyncEngine {
   // a stream opened, which is the signal's reason when the loop was aborted
   // before one did, and what ended the stream when that was a cache replaced
   // under it or one that could not be read. A stream that ended because a
-  // frame of it could not be applied
-  // for any other reason leaves its fault set, unless the loop was aborted
-  // meanwhile.
+  // frame of it could not be applied for any other reason leaves its fault
+  // set, unless the loop was aborted meanwhile.
   async #round(signal: AbortSignal, resyncFirst: boolean): Promise<number> {
     if (this.#moved) await this.#reload();
     if (resyncFirst) await this.#resync(signal);
@@ -489,8 +496,9 @@ export class SyncEngine {
     return end.livedMs;
   }
 
-  // The engine's place in the cache: the one it keeps, or, at its first
-  // round, the cache's epoch and cursor as they stand.
+  // The engine's place in the cache: the one it keeps, or, where it was given
+  // none and this is its first round, the cache's epoch and cursor as they
+  // stand.
   async #place(): Promise<Stand> {
     this.#at ??= await this.#kept(this.#cache.stand());
     return this.#at;
