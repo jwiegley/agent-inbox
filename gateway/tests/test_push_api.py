@@ -98,6 +98,40 @@ def test_a_browser_subscribes_reads_its_own_state_and_unsubscribes(tmp_path):
         {"op": "push-unsubscribe", "device_id": d, "host": "web.push.apple.com", "endpoint_sha256": SHA, "why": "device"}]
 
 
+def test_a_devices_put_and_delete_are_of_its_own_subscription_and_leave_anothers_as_it_was(tmp_path):
+    """M23 of the notifications' whole-branch review: each call is of the signing device's subscription and of no
+    other's (C7.10, "The calls"), though the body it puts names the address that another device holds."""
+    ctx, d = rig(tmp_path)
+    other = enrol_web(ctx, 4, "Mac Chrome")
+
+    def held(device):
+        """The device's rows of web push's three tables, whole, as a hash: an assertion that fails says no address."""
+        rows = [[tuple(row) for row in ctx.db.execute(f"SELECT * FROM {table} WHERE device_id = ? ORDER BY 1, 2",
+                                                      (device,))]
+                for table in ("push_subscriptions", "push_queue", "push_cards")]
+        return hashlib.sha256(repr(rows).encode()).hexdigest()
+
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await call(c, d, "PUT", "/v1/push/subscription", sub())).status == 200
+            fill(ctx, d)                                    # a card on its way and one that stands
+            before = held(d)
+            assert rows_of(ctx, d) == (1, 1, 1) and rows_of(ctx, other) == (0, 0, 0)
+            r = await call(c, other, "DELETE", "/v1/push/subscription", scalar=4)           # it holds none itself
+            assert (r.status, await r.json()) == (200, {"subscription": None}) and held(d) == before
+            r = await call(c, other, "PUT", "/v1/push/subscription", sub(), scalar=4)       # the first's own address
+            assert r.status == 200 and (await r.json())["subscription"]["endpoint_sha256"] == SHA
+            assert held(d) == before and rows_of(ctx, other) == (1, 0, 0) and set(push.holders(ctx.db)) == {d, other}
+            fill(ctx, other)
+            r = await call(c, other, "DELETE", "/v1/push/subscription", scalar=4)
+            assert (r.status, await r.json()) == (200, {"subscription": None})
+            assert held(d) == before and rows_of(ctx, other) == (0, 0, 0) and push.holders(ctx.db) == [d]
+            assert (await (await call(c, d, "GET", "/v1/push")).json())["subscription"]["state"] == "ok"
+    run(go())
+    assert [(record["op"], record["device_id"], record.get("why")) for record in records(ctx)] == [
+        ("push-subscribe", d, None), ("push-subscribe", other, None), ("push-unsubscribe", other, "device")]
+
+
 def test_a_put_replaces_the_subscription_and_the_same_one_again_changes_nothing(tmp_path):
     ctx, d = rig(tmp_path)
     async def go():
@@ -304,6 +338,8 @@ def test_a_test_is_queued_for_the_asking_device_alone_once_a_minute(tmp_path):
         async with client_for(build_app(ctx)) as c:
             r = await call(c, mac, "POST", "/v1/push/test", {})
             assert (r.status, await r.json()) == (202, {"queued": True})
+            asked = [(row["device_id"], row["what"]) for row in ctx.notifier.push.queued()]
+            assert asked == [(mac, "test")]                 # the asking device's alone: the other one has none
             r = await call(c, mac, "POST", "/v1/push/test", {})
             assert await refused(r) == (429, "rate_limited") and (await r.json())["error"]["retry_after_s"] == 60
             assert (await call(c, pad, "POST", "/v1/push/test", {}, scalar=4)).status == 202     # its own minute
