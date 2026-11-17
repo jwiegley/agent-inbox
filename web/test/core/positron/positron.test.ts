@@ -27,6 +27,7 @@ import { PositronTextCache } from "../../../src/core/positron/textCache";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { presentRow } from "../../../src/core/stream/row";
 import type { RowPresentation } from "../../../src/core/stream/row";
+import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
 import { decodeEvent } from "../../../src/core/wire/events";
 import { decodeItem, withheldForm } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
@@ -414,6 +415,33 @@ describe("PositronContractTests.swift", () => {
     expect(digestDocument(changed)).toBeNull();
     expect([row(current).title, row(current).line]).toEqual(["pos-train", "Retry the shard on gpu-7?"]);
     expect(digestDocument(current)).not.toBeNull();
+  });
+
+  // The fix wave's ruling R2 (the review's S5). A snapshot the session marked
+  // as superseded keeps its `rev`, so the row's copy of that `rev` would hide
+  // the mark, and the row would be answered as the version before: the row
+  // shows the marked snapshot, which reads `Positron item` and takes no
+  // answer, until a copy above it or a snapshot that can be read comes. The
+  // copy held still counts as loaded, so the rows do not ask for it each
+  // second. This client's own test, here for the block's helpers.
+  it("aRowShowsASupersededSnapshotOverTheCopyOfItsRev", () => {
+    const marked = { ...withheld(1, 3), superseded: true };
+    expect(mergeDisplay(marked, fetched(1, 3))).toBe(marked);
+    expect(mergeDisplay(marked, fetched(1, 2))).toBe(marked);
+    expect(mergeDisplay(marked, fetched(1, 4))).toEqual(fetched(1, 4));
+    const shown = mergeDisplay(marked, fetched(1, 3));
+    expect([row(shown).title, row(shown).line, row(shown).marks.some((mark) => mark.kind === "needsPane")]).toEqual(["Positron item", null, true]);
+    // A routine copy of that `rev` answers from its row while the snapshot is unmarked, and not under the mark.
+    const routine: Item = { ...fetched(1, 3), risk: { ...fetched(1, 3).risk, level: "routine" } };
+    const digit = { type: "choose", index: 0 } as const;
+    expect(rowKeyAnswer(mergeDisplay(withheld(1, 3), routine), NO_MARKS, false, digit)).toBe("1");
+    expect(rowActions(mergeDisplay(withheld(1, 3), routine), NO_MARKS, true, false).leading[0]?.type).toBe("answer");
+    expect(rowKeyAnswer(mergeDisplay(marked, routine), NO_MARKS, false, digit)).toBeNull();
+    expect(rowActions(mergeDisplay(marked, routine), NO_MARKS, true, false).leading).toEqual([{ type: "open" }]);
+    const f = new PositronRowFetch();
+    f.appeared(idOf(1));
+    expect(f.due([marked], copiesOf(fetched(1, 3)), T0)).toBeNull();
+    expect(idsOf(f.due([marked], copiesOf(fetched(1, 2)), T0))).toEqual([idOf(1)]);
   });
 
   // From hera to the row

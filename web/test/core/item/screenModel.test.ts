@@ -372,6 +372,26 @@ describe("the item screen's model: the fix wave's rulings", () => {
   });
 });
 
+describe("the item screen's model: the superseded mark after a resync", () => {
+  // R2 (the review's S5), the mark's other way in: a resync that did not
+  // bring the item leaves the session's snapshot of it marked, at the `rev`
+  // of the whole copy the screen holds. The item on screen then takes no
+  // answer, by a tap or by a key.
+  it("anItemAResyncDidNotBringTakesNoAnswerOnScreen", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect([m.view.get().id, m.view.get().screen!.bar.type]).toEqual([POLL, "options"]);
+    const rest = [item("permission-r8", { context: null }), item("notice-stall", { context: null })];
+    await session.changed(change({ resynced: true, items: rest.map((one) => one.id), snapshots: rest })); m.refresh();
+    expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev]).toEqual([true, 1]);
+    const v = m.view.get();
+    expect([v.id, v.screen!.bar, v.shown!.item.superseded]).toEqual([POLL, { type: "needsPane", reason: "Answer in the pane." }, true]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect([await m.tapOption("1"), await m.key({ type: "choose", index: 0 }), await m.key({ type: "confirm" })]).toEqual([null, null, null]);
+    await settle();
+    expect(posts()).toEqual([]);
+  });
+});
+
 describe("the item screen's model: Chat about this", () => {
   const CHAT = wholeOf(POLL) + "/chat", POLL_CHAT = "chat:0a1b2c3d-1794000000";
   const UNCERTAIN = "Uncertain: check the session", NOT_SENT = "Not sent \u00B7 Send";
