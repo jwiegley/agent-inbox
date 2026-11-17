@@ -220,15 +220,21 @@ export function scanHref(file: string, text: string): Finding[] {
   return file === "src/core/markdown/links.ts" ? [] : findAll(file, text, HREF);
 }
 
-// 7.6 item 5: the served digest is read in one file, to be compared with the
-// page's own and never sent back. A member access is a read; the key of an
-// object literal, or its name given to a decoder, is not.
-const DIGEST_READ: readonly Rule[] = [
-  { rule: "digest-read", pattern: /\.\s*display_digest(?![\w$])|\[\s*["'`]display_digest["'`]\s*\]/g },
-];
+// 7.6 item 5: the served digest is read in one place, to be compared with the
+// page's own and never sent back: sent back it would be accepted, and would
+// have bound nothing. The rule is on the name itself, in any form it can take
+// (a member, a key, a binding of a destructuring, a string, a comment), since a
+// read needs none of them in particular. The name may stand in two files, and
+// in each no oftener than this: once in digest.ts, its one comparison; three
+// times in the decoder, the type's member and the line that reads the key.
+// Each place beyond those is a finding. (An item spread whole into another
+// object carries the value without the name; no scan of words sees that.)
+const DIGEST_NAME = /(?<![\w$])display_digest(?![\w$])/g;
+const DIGEST_PLACES: Readonly<Record<string, number>> = { "src/core/digest.ts": 1, "src/core/wire/item.ts": 3 };
 
 export function scanDigestRead(file: string, text: string): Finding[] {
-  return file === "src/core/digest.ts" ? [] : findAll(file, text, DIGEST_READ);
+  const allowed = Object.hasOwn(DIGEST_PLACES, file) ? DIGEST_PLACES[file] ?? 0 : 0;
+  return findAll(file, text, [{ rule: "digest-read", pattern: DIGEST_NAME }]).slice(allowed);
 }
 
 // One finding for each line that holds a byte outside 0x20 to 0x7E other than LF.

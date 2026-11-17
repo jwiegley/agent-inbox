@@ -73,6 +73,30 @@ describe("the scans, on planted text", () => {
     expect(scanDigestRead("src/core/x.ts", "ok();\nsend(item?.display_digest)")).toEqual([{ file: "src/core/x.ts", line: 2, rule: "digest-read" }]);
   });
 
+  // The one-read rule (7.6 item 5; P3 of the closing wave): the name is found in
+  // any form, and the two files that may hold it hold it no oftener than they do.
+  it("theServedDigestsNameIsFoundInEveryFormOutsideItsTwoFiles", () => {
+    const flow = "src/core/item/answerFlow.ts";
+    const found = [{ file: flow, line: 2, rule: "digest-read" }];
+    for (const line of ["const { display_digest } = item;", "const { display_digest: served } = item;", "const { id, display_digest = none } = item;",
+      'const KEY = "display_digest"; send(item[KEY]);', "const KEY = 'display_digest';", "const KEY = `display_digest`;",
+      "send({ id, display_digest: served });", "send(item?.display_digest);", "send(item . display_digest);", 'send(item["display_digest"]);',
+      "function pick(item: Pick<Item, \"display_digest\">) {}", "// the display_digest goes back as it came", "type Body = { display_digest: string };"])
+      expect(scanDigestRead(flow, "ok();\n" + line + "\n"), line).toEqual(found);
+    expect(scanDigestRead(flow, "ok();\nconst pick = ({ display_digest }: Item): string => display_digest;\n")).toEqual([...found, ...found]);
+    expect(scanDigestRead("src/ui/item/Row.tsx", "ok();\n<p>{item.display_digest}</p>\n")).toEqual([{ file: "src/ui/item/Row.tsx", line: 2, rule: "digest-read" }]);
+    for (const line of ["const displayDigest = await digestOfItem(item);", "const display_digests = 1;", "const my_display_digest = 1;", "send({ digest });"])
+      expect(scanDigestRead(flow, line), line).toEqual([]);
+    // digest.ts holds the name once, in its one comparison; the decoder thrice, in the type and in the line that reads the key.
+    const digest = "src/core/digest.ts", decoder = "src/core/wire/item.ts";
+    expect(scanDigestRead(digest, "return computed !== item.display_digest;\n")).toEqual([]);
+    expect(scanDigestRead(digest, "return computed !== item.display_digest;\nsend(item.display_digest);\nconst { display_digest } = item;\n"))
+      .toEqual([{ file: digest, line: 2, rule: "digest-read" }, { file: digest, line: 3, rule: "digest-read" }]);
+    const decoded = 'interface Item {\n  display_digest: string;\n}\nconst item = { display_digest: str(raw, "display_digest", path) };\n';
+    expect(scanDigestRead(decoder, decoded)).toEqual([]);
+    expect(scanDigestRead(decoder, decoded + "ok();\nsend(item.display_digest);\n")).toEqual([{ file: decoder, line: 6, rule: "digest-read" }]);
+  });
+
   it("a byte outside printable ASCII and LF is found", () => {
     const bytes = (s: string) => new TextEncoder().encode(s);
     for (const bad of ["a\tb", "a\r\n", "caf\u00e9", "a\u200bb", "x\u00a0y"]) expect(scanAscii("f", bytes(bad)), JSON.stringify(bad)).toHaveLength(1);
