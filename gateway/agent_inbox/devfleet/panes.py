@@ -1,5 +1,6 @@
 """The fixture fleet's pane programs (Task 39; Task 12 of the dialog plan): what each fixture session's tmux pane runs,
-as `python3 -u panes.py menu|permission|permission-esc|prose|steward|form <state> <title>`, and the screens they draw,
+as `python3 -u panes.py menu|permission|permission-esc|prose|steward|form|menu-seven <state> <title>`, and the screens
+they draw,
 which `fleet` takes for each session's transcript and last response, so that a pane, its transcript and agent-deck's
 answers agree. As a script it uses the standard library alone, and `talkback` from its own directory.
 
@@ -8,6 +9,11 @@ answers agree. As a script it uses the standard library alone, and `talkback` fr
   or Esc clears. Enter on row 1, row 2 or a drafted row 3 answers the AskUserQuestion call with that label or the
   draft, and Claude says it will use it; Enter on row 4, Chat about this, answers that John wants to clarify, and
   Claude asks what.
+- `menu-seven` draws MENU_SEVEN, dev-menu's menu of seven options, which `fleet.rearm_menu` opens in place of its menu
+  (`dev-fleet menu dev-menu --seven`): MENU's layout below SEVEN_PREAMBLE, what Claude said, with seven options, then
+  Type something. as row 8 and Chat about this as row 9. It is `menu`'s own program over that screen: its text row
+  and its chat row are the screen's (`input_row`, and the last), and its result names SEVEN_QUESTION. No Claude
+  session draws it, Claude's question tool taking four options at most: it stands in for the tools that ask more.
 - `form` draws dev-menu's two-question form, which `fleet.rearm_menu` opens in place of its menu (`dev-fleet menu
   dev-menu --form`): below FORM_PREAMBLE, what Claude said, one AskUserQuestion call of FORM's two questions as
   Claude's multi-question dialog, a tab for each (`form_tab`) and then the review (`form_review`). On a tab, Enter on
@@ -84,8 +90,8 @@ MENU_PREAMBLE = "Private transcript must not be posted"  # the text the menu's c
 MENU_QUESTION = "Which policy should be used for this evaluation?"
 MENU_ROWS = 4
 TEXT_PLACEHOLDER = "Type something."  # the menu's input row while it is empty, selected or not
-MENU_DRAFT_ROW = 3  # Type something.
-MENU_CHAT_ROW = 4  # Chat about this
+MENU_DRAFT_ROW = 3  # MENU's own Type something.
+MENU_CHAT_ROW = 4  # and its Chat about this: the menu of any screen takes its two rows from the screen (`menu`)
 MENU_CLARIFY = ("The user wants to clarify these questions. This means they may have additional information, context "
                 "or questions for you. Take their response into account and then reformulate the questions if "
                 "appropriate. Start by asking them what they would like to clarify.")
@@ -110,13 +116,45 @@ REVIEW_HEADING = "Review your answers"
 REVIEW_ASK = "Ready to submit your answers?"
 REVIEW_SUBMIT, REVIEW_CANCEL = 1, 2
 FORM_CLARIFY_REPLY = "What would you like to clarify about the evaluation?"
+# dev-menu's menu of seven options (`menu-seven`): what Claude says above the dialog, and the one question of its
+# AskUserQuestion call, its header, its text and its options in their order, each `(label, description)`. No label
+# holds a word of the risk vocabulary or of the router's custom-choice pattern, as FORM's hold none.
+SEVEN_PREAMBLE = "Seven lanes are ready, and one runs first."
+SEVEN_HEADER = "Lane"
+SEVEN_QUESTION = "Which lane should the evaluation run first?"
+SEVEN = (
+    ("Ingest (Recommended)", "Read the fixture store."),
+    ("Parse", "Split the records."),
+    ("Index", "Build the lane index."),
+    ("Rank", "Order the lanes."),
+    ("Render", "Draw the report."),
+    ("Export", "Write the report out."),
+    ("Archive", "Keep the run's files."),
+)
 # For each form of the menu that draws a line of its own above the dialog (`fleet.FORMS`), that line, which the
 # call's record holds as its text (`fleet.rearm_menu`).
-PREAMBLES = {"form": FORM_PREAMBLE}
+PREAMBLES = {"form": FORM_PREAMBLE, "seven": SEVEN_PREAMBLE}
 _BAR, _TODO, _DONE, _TICK, _LEFT, _RIGHT, _DOT = "\u2502", "\u2610", "\u2612", "\u2714", "\u2190", "\u2192", "\u25cf"
+_SAID = "\u23fa"  # the mark of what Claude said, as `_said` writes it
 _SHORT_RULE = "\u2500" * 22  # the rule above Chat about this, as MENU has it
 _CHAT_LABEL = "Chat about this"
 _FORM_FOOTER = "Enter to select \u00b7 Tab/Arrow keys to navigate \u00b7 Esc to cancel"
+_MENU_FOOTER = "Enter to select \u00b7 \u2191/\u2193 to navigate \u00b7 Esc to cancel"  # as MENU has it
+
+
+def _rows(options: tuple[tuple[str, str], ...]) -> list[str]:
+    """A question's rows as MENU has them, the marker on row 1: each of `options`, `(label, description)`, numbered
+    from 1 with its description under it, then Type something., the short rule and Chat about this."""
+    rows = []
+    for n, (label, description) in enumerate(options, 1):
+        rows += [f"{MARKER if n == 1 else ' '} {n}. {label}", f"     {description}"]
+    return [*rows, f"  {len(options) + 1}. {TEXT_PLACEHOLDER}", _SHORT_RULE, f"  {len(options) + 2}. {_CHAT_LABEL}"]
+
+
+# The seven's screen, in MENU's layout: SEVEN_PREAMBLE as what Claude said, the one tab, the question on one line
+# after the box's bar, the rows (`_rows`) and MENU's footer.
+MENU_SEVEN = "\n".join([f"{_SAID} {SEVEN_PREAMBLE}", f" {_TODO} {SEVEN_HEADER}", f"{_BAR} {SEVEN_QUESTION}", "",
+                        *_rows(SEVEN), _MENU_FOOTER, ""])
 
 # dev-permission's pane: a Bash call's permission dialog, below the response its call follows. Its No row is an input
 # row, drawn here as it stands while the selection is elsewhere and nothing is typed; PERMISSION_ESC is the dialog
@@ -318,16 +356,23 @@ def _answer(state: Path, title: str, result: str, *, rejected: bool = False, rep
     return _last_response(state, row) if reply is None else reply
 
 
-def menu(state: Path, title: str) -> None:
+def menu(state: Path, title: str, screen: str = MENU, question: str = MENU_QUESTION) -> None:
+    """The programs `menu` and `menu-seven`: a composer below the session's last response where its transcript holds
+    no open call; else the menu of `screen`, drawn by `choose`, whose text row is the screen's own (`input_row`:
+    MENU's row 3, MENU_SEVEN's row 8) and whose chat row is its last. Enter on an option answers the call with that
+    label under `question`, as drawn, `(Recommended)` and all; on the text row with a draft, with the draft, and with
+    none it is not taken; Claude then says `Using <the label or the draft> for the evaluation.` Enter on the chat row
+    answers MENU_CLARIFY, and Claude replies MENU_CLARIFY_REPLY."""
     if not _asks(state, title):
         return composer(_last_response(state, _row(state, title)))
     tty.setraw(0)
-    selected, draft = choose(MENU, lambda n, typed: n != MENU_DRAFT_ROW or typed, mangled(state))
-    if selected == MENU_CHAT_ROW:
+    draft_row, chat_row = input_row(screen), max(labels(screen))
+    selected, draft = choose(screen, lambda n, typed: n != draft_row or typed, mangled(state))
+    if selected == chat_row:
         response = _answer(state, title, MENU_CLARIFY, reply=MENU_CLARIFY_REPLY)
     else:
-        chosen = draft if selected == MENU_DRAFT_ROW else labels(MENU)[selected]
-        response = _answer(state, title, f'User has answered your questions: "{MENU_QUESTION}"="{chosen}". You can now '
+        chosen = draft if selected == draft_row else labels(screen)[selected]
+        response = _answer(state, title, f'User has answered your questions: "{question}"="{chosen}". You can now '
                                          "continue with the user's answers in mind.",
                            reply=f"Using {chosen} for the evaluation.")
     composer(response)
@@ -348,16 +393,11 @@ def _form_head(done: int) -> list[str]:
 
 def form_tab(index: int, answers: tuple[str, ...]) -> str:
     """The screen of the form's question `index`, counted from 0, with `len(answers)` tabs answered and the marker on
-    row 1: the head (`_form_head`), the question after the box's bar, then its rows, the question's options, each with
-    its description under it, Type something., the short rule and Chat about this, as MENU has them, and the
-    footer."""
+    row 1: the head (`_form_head`), the question after the box's bar, then its rows (`_rows`), the question's options,
+    each with its description under it, Type something., the short rule and Chat about this, as MENU has them, and
+    the footer."""
     _, question, options = FORM[index]
-    rows = []
-    for n, (label, description) in enumerate(options, 1):
-        rows += [f"{MARKER if n == 1 else ' '} {n}. {label}", f"     {description}"]
-    return "\n".join([*_form_head(len(answers)), f"{_BAR} {question}", "", *rows,
-                      f"  {len(options) + 1}. {TEXT_PLACEHOLDER}", _SHORT_RULE, f"  {len(options) + 2}. {_CHAT_LABEL}",
-                      _FORM_FOOTER, ""])
+    return "\n".join([*_form_head(len(answers)), f"{_BAR} {question}", "", *_rows(options), _FORM_FOOTER, ""])
 
 
 def form_review(answers: tuple[str, ...]) -> str:
@@ -374,9 +414,12 @@ def form_review(answers: tuple[str, ...]) -> str:
 
 def asked(form: str | None, step: object) -> str:
     """The question that a menu's pane asks now, which the scanner's stand-in offers the copy (`fleet.questions`):
-    MENU_QUESTION with no form. For the form `form`, whose pane (`form`) keeps its `step` in the session's live
-    state, the question of tab `step`, counted from 1, REVIEW_ASK for the step after the last question, and the first
-    question for a step that is neither, as before the pane has written one."""
+    MENU_QUESTION with no form, and SEVEN_QUESTION for the form `seven`, whatever `step` is, a menu's pane keeping
+    none. For the form `form`, whose pane (`form`) keeps its `step` in the session's live state, the question of tab
+    `step`, counted from 1, REVIEW_ASK for the step after the last question, and the first question for a step that
+    is neither, as before the pane has written one."""
+    if form == "seven":
+        return SEVEN_QUESTION
     if form != "form":
         return MENU_QUESTION
     questions = [question for _, question, _ in FORM]
@@ -470,7 +513,7 @@ PROGRAMS = {"menu": menu, "permission": permission,
             "permission-esc": lambda state, title: permission(state, title, PERMISSION_ESC),
             "prose": lambda state, title: composer(_last_response(state, _row(state, title))),
             "steward": lambda state, title: composer(_last_response(state, _row(state, title))),
-            "form": form}
+            "form": form, "menu-seven": lambda state, title: menu(state, title, MENU_SEVEN, SEVEN_QUESTION)}
 
 if __name__ == "__main__":
     if len(sys.argv) != 4 or sys.argv[1] not in PROGRAMS:

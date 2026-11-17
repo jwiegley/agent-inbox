@@ -39,7 +39,8 @@ pages a question that is one (`questions`' `discussion_id`; C4.6, C8.3); `rearm_
 a fresh menu or permission dialog on a fixture session that has answered its own (`dev-fleet menu`), the dialog in
 either of its forms and the menu, in place of its own, as a two-question form (`FORMS`), a call of two questions
 whose pane walks a tab for each and then the review, and of which `questions` asks the question of the step that the
-pane is at (`panes.asked`); `declare` declares a question for a fixture session (`dev-fleet declare`; C8.12), a
+pane is at (`panes.asked`), or as a menu of seven options, a call of one question that names the seven; `declare`
+declares a question for a fixture session (`dev-fleet declare`; C8.12), a
 record made by `tools/inbox-declare`'s own functions, written into the development gateway's spool, and the response
 that asks it; `set_session`, `set_remote` and `set_mail` change the fleet while the app watches
 (`dev-fleet set`, whose words `set_words` reads): a session's row and the key withheld from it, fleet.json's `holds`,
@@ -97,8 +98,10 @@ STALLED_FOR_S = 2400  # and dev-stalled's pane last changed this long before
 PANE_SIZE = ("-x", str(panes.PANE_WIDTH), "-y", "40")  # as the director's own tests size a fixture pane
 # The forms a fixture's pane can be opened in again (`rearm_menu`), by its program, each the program that draws it:
 # dev-permission's dialog with a No row that takes no text (`panes.PERMISSION_ESC`), where it first draws the input row;
-# and dev-menu's two-question form (`panes.FORM`), a call of its own (`_FORM_ASK`), in place of its menu.
-FORMS = {"permission": {"esc": "permission-esc"}, "menu": {"form": "form"}}
+# dev-menu's two-question form (`panes.FORM`), a call of its own (`_FORM_ASK`), in place of its menu; and its menu of
+# seven options (`panes.MENU_SEVEN`), a call of its own too (`_SEVEN_ASK`), which stands in for the tools that ask
+# more than the four options Claude's own takes.
+FORMS = {"permission": {"esc": "permission-esc"}, "menu": {"form": "form", "seven": "menu-seven"}}
 TMUX_TIMEOUT_S = 10
 LAUNCHER_TIMEOUT_S = 30
 DRAWN_WITHIN_S = 10.0  # each pane's program draws its screen within this of `up` starting it
@@ -153,6 +156,12 @@ _FORM_ASK = {"questions": [
     {"question": question, "header": header, "multiSelect": False,
      "options": [{"label": label, "description": description} for label, description in options]}
     for header, question, options in panes.FORM]}
+# The seven's AskUserQuestion call (`FORMS`' `seven`): one question of header `Lane`, with `panes.SEVEN`'s options.
+_SEVEN_ASK = {"questions": [{"question": panes.SEVEN_QUESTION, "header": panes.SEVEN_HEADER, "multiSelect": False,
+                             "options": [{"label": label, "description": description}
+                                         for label, description in panes.SEVEN]}]}
+# The call of each form of the menu's that asks one of its own (`_call`).
+_FORM_ASKS = {"form": _FORM_ASK, "seven": _SEVEN_ASK}
 # The permission dialog's Bash call: the command and the description its pane draws.
 _PERMISSION_CALL = {"command": panes.PERMISSION_COMMAND, "description": panes.PERMISSION_DESCRIPTION}
 
@@ -366,7 +375,8 @@ def questions(cfg: Config) -> list[dict]:
     "session", "text", "question", "kind"}`, `session` the row as the fleet lists it and `text` the pane as it stands):
     dev-menu and dev-permission while their substate is `interactive-menu` (`talkback.live_substate`), asking the menu's
     question, or, while the menu is open as a form (`_open_form`), the question of the step that its pane says it is at,
-    the live state's `step` (`panes.asked`), and the dialog's; dev-prose while its response, its live one or else its
+    the live state's `step`, or, as the seven, the seven's question (`panes.asked`), and the dialog's; dev-prose while
+    its response, its live one or else its
     first, ends with a question, asking that response's last line. A prose session's question whose whole response is
     a discussion's own message (`own_discussion`) carries that discussion as `discussion_id`, as the scanner's page of
     such a message carries one, so that it is its chat's own message and folds no second one (C4.6, C8.3); any other
@@ -634,7 +644,8 @@ def rearm_menu(cfg: Config, title: str, *, form: str | None = None) -> None:
     reads the session's current turn (the router copy's continuation, for a Chat on the menu) finds where it began;
     its live substate `interactive-menu`; and its pane's program started again (`tmux respawn-pane
     -k`), which draws the menu or dialog that answers the new call: the fixture's own, or, with `form`, that form of
-    it (`FORMS`: dev-permission's `esc`, whose No row takes no text; dev-menu's `form`, a two-question form). The call
+    it (`FORMS`: dev-permission's `esc`, whose No row takes no text; dev-menu's `form`, a two-question form, and its
+    `seven`, a menu of seven options). The call
     is the form's own where it has one (`_call`), and where the form draws a line of its own above the dialog
     (`panes.PREAMBLES`) the assistant's record holds that line as a text block before the call, as the fixture's
     first record holds its response. The form is kept with the session's live state, null for the fixture's own, so
@@ -1131,9 +1142,9 @@ def _conductor(session: Fixture | Listed, at: str) -> dict:
 def _call(fixture: Fixture, form: str | None = None) -> tuple[str, dict] | None:
     """The tool call that the fixture's response ends with, its name and input: a menu's AskUserQuestion, a permission
     dialog's Bash; None for a session that asks nothing. With `form`, a form of the menu's that asks a call of its
-    own (`FORMS`), that form's call: the two questions of `form`."""
-    if fixture.pane == "menu" and form == "form":
-        return "AskUserQuestion", _FORM_ASK
+    own (`_FORM_ASKS`), that form's call: the two questions of `form`, the one question of `seven`."""
+    if fixture.pane == "menu" and form in _FORM_ASKS:
+        return "AskUserQuestion", _FORM_ASKS[form]
     if fixture.ask is not None:
         return "AskUserQuestion", fixture.ask
     if fixture.pane == "permission":

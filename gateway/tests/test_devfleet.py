@@ -1025,8 +1025,10 @@ def test_panes_runs_as_a_script_where_the_package_cannot_be_imported(tmp_path):
     out = subprocess.run([sys.executable, "-E", "-S", "-B", str(fleet.PANES)], cwd=tmp_path, capture_output=True,
                          text=True, timeout=30)
     assert out.returncode == 2
-    # amended for Task 26 of the notifications plan: the usage names its programs from PROGRAMS, `form` now the last
-    assert out.stderr.startswith("usage: panes.py menu|permission|permission-esc|prose|steward|form <state> <title>")
+    # amended for Tasks 26 and 27 of the notifications plan: the usage names its programs from PROGRAMS, `form` and
+    # then `menu-seven` now the last
+    assert out.stderr.startswith(
+        "usage: panes.py menu|permission|permission-esc|prose|steward|form|menu-seven <state> <title>")
 
 
 def test_the_permission_dialog_s_no_row_is_drawn_in_an_input_row_s_three_forms_and_the_esc_row_in_its_one():
@@ -1530,6 +1532,111 @@ def test_the_conductors_own_copy_reads_the_forms_tab_and_its_review_as_drawn(tmp
     moved = FORM_REVIEW.replace(f"{panes.MARKER} 1.", "  1.").replace("  2. Cancel", f"{panes.MARKER} 2. Cancel")
     assert copy_parse(cfg, moved, "")["selected"] == 2
     assert copy_parse(cfg, FORM_REVIEW.replace(f"{DONE} Records", f"{TODO} Records"), "") is None   # as the director's
+
+
+# Task 27 of the notifications plan: dev-menu's menu of seven options (`dev-fleet menu dev-menu --seven`), one
+# AskUserQuestion call that names the seven, drawn in MENU's layout with Claude's own two rows after them.
+
+SEVEN_LABELS = ["Ingest (Recommended)", "Parse", "Index", "Rank", "Render", "Export", "Archive"]
+SEVEN_DRAWN = (f"{SAID} Seven lanes are ready, and one runs first.\n {TODO} Lane\n"
+               f"{BAR} Which lane should the evaluation run first?\n\n"
+               f"{panes.MARKER} 1. Ingest (Recommended)\n     Read the fixture store.\n"
+               "  2. Parse\n     Split the records.\n  3. Index\n     Build the lane index.\n"
+               "  4. Rank\n     Order the lanes.\n  5. Render\n     Draw the report.\n"
+               "  6. Export\n     Write the report out.\n  7. Archive\n     Keep the run's files.\n"
+               f"  8. Type something.\n{SHORT_RULE}\n  9. Chat about this\n"
+               f"Enter to select {MID} {UP}/{DOWN} to navigate {MID} Esc to cancel\n")
+SEVEN_ANSWERED = ('User has answered your questions: "Which lane should the evaluation run first?"="Export". You can '
+                  "now continue with the user's answers in mind.")
+
+
+def test_the_seven_option_menu_is_claudes_layout_with_seven_rows_and_one_call_names_them_all():
+    assert panes.MENU_SEVEN == SEVEN_DRAWN
+    assert panes.labels(SEVEN_DRAWN) == {**dict(enumerate(SEVEN_LABELS, 1)), 8: "Type something.", 9: "Chat about this"}
+    assert panes.input_row(SEVEN_DRAWN) == 8 and panes.input_row(MENU) == panes.MENU_DRAFT_ROW == 3
+    assert panes.asked("seven", None) == panes.asked("seven", 2) == "Which lane should the evaluation run first?"
+    name, ask = fleet._call(fleet._fixture("dev-menu"), "seven")
+    (question,) = ask["questions"]
+    assert name == "AskUserQuestion" and ask == fleet._SEVEN_ASK and fleet.FORMS["menu"] == {
+        "form": "form", "seven": "menu-seven"}
+    assert (question["question"], question["header"], question["multiSelect"]) == (
+        "Which lane should the evaluation run first?", "Lane", False)
+    assert [o["label"] for o in question["options"]] == SEVEN_LABELS
+    assert question["options"][5] == {"label": "Export", "description": "Write the report out."}
+    # Claude's own tool takes four options at most: the join does not count them, and serves all seven
+    joined = join_claude({"question": question["question"],
+                          "options": {str(n): label for n, label in panes.labels(SEVEN_DRAWN).items()}},
+                         {"pending_questions": [{"tool_use_id": "toolu_seven", "questions": ask["questions"]}]})
+    assert (joined.ok, joined.steps, joined.recommended) == (True, None, 0)
+    assert joined.labels == ("Ingest", "Parse", "Index", "Rank", "Render", "Export", "Archive")
+    assert pane_context(SEVEN_DRAWN) == f"{SAID} Seven lanes are ready, and one runs first."
+
+
+def test_dev_fleet_menu_seven_opens_the_menu_and_its_sixth_row_answers_it(fleet_up, capsys):
+    cfg = fleet_up
+    argv = ["--env", "dev", "--state-dir", str(cfg.state_dir), *MENU_ARGV]
+    answer_menu(cfg)
+    capsys.readouterr()
+    assert main([*argv, "dev-menu", "--seven", "--form"]) == 1
+    assert "--esc, --form, --seven" in capsys.readouterr().err
+    assert main([*argv, "dev-menu", "--seven"]) == 0
+    (asked,) = pending_tool_use_ids(cfg, "dev-menu")
+    said, call = transcript_records(cfg, "dev-menu")[-1]["message"]["content"]
+    assert said == {"type": "text", "text": panes.SEVEN_PREAMBLE} and call["input"] == fleet._SEVEN_ASK
+    assert drawn_in(cfg, SEVEN_DRAWN) and menu_asks(cfg) == "Which lane should the evaluation run first?"
+    assert talkback.read_live(cfg.state_dir, MENU_ID)["form"] == "seven"
+    keys(cfg, "dev-menu", "Down", "Down", "Down", "Down", "Down")
+    until_sync(lambda: f"{panes.MARKER} 6. Export" in fleet.capture(cfg, "dev-menu"))
+    keys(cfg, "dev-menu", "Enter")
+    until_idle(cfg, "dev-menu")
+    result, reply = transcript_records(cfg, "dev-menu")[-2:]
+    assert result["message"]["content"] == [{"type": "tool_result", "tool_use_id": asked, "content": SEVEN_ANSWERED}]
+    assert reply["message"]["content"] == [{"type": "text", "text": "Using Export for the evaluation."}]
+    assert main([*argv, "dev-menu"]) == 0 and drawn_in(cfg, MENU)       # and without a flag, its own menu again
+    assert talkback.read_live(cfg.state_dir, MENU_ID)["form"] is None
+
+
+def test_the_seven_option_menu_takes_its_text_row_and_its_chat_row_from_the_screen(fleet_up):
+    # beyond the brief's three: its Interfaces give the menu of a screen that screen's own two rows, where MENU's are
+    # rows 3 and 4, which on the seven are options
+    cfg = fleet_up
+    answer_menu(cfg)
+
+    def answered(*typed):
+        """The seven opened, `typed` sent to its pane, each a `tmux send-keys` call's arguments, the screen awaited
+        between them, and what its call was answered with: the result's content and Claude's reply."""
+        fleet.rearm_menu(cfg, "dev-menu", form="seven")
+        (asked,) = pending_tool_use_ids(cfg, "dev-menu")
+        for sent, shows in typed:
+            keys(cfg, "dev-menu", *sent)
+            until_sync(lambda: shows in fleet.capture(cfg, "dev-menu"))
+        keys(cfg, "dev-menu", "Enter")
+        until_idle(cfg, "dev-menu")
+        result, reply = transcript_records(cfg, "dev-menu")[-2:]
+        (block,) = result["message"]["content"]
+        assert block["tool_use_id"] == asked and pending_tool_use_ids(cfg, "dev-menu") == []
+        return block["content"], reply["message"]["content"][0]["text"]
+
+    def chose(label):
+        return (f'User has answered your questions: "Which lane should the evaluation run first?"="{label}". You can '
+                "now continue with the user's answers in mind.", f"Using {label} for the evaluation.")
+
+    assert answered((["Down", "Down"], f"{panes.MARKER} 3. Index")) == chose("Index")      # no draft is asked of row 3
+    assert answered((["Down", "Down", "Down"], f"{panes.MARKER} 4. Rank")) == chose("Rank")   # and row 4 is no chat
+    # row 8, Type something., with no draft is not taken, and with one answers with the draft
+    assert answered(([*["Down"] * 7, "Enter"], f"{panes.MARKER} 8. Type something."),
+                    (["-l", "The ninth lane"], f"{panes.MARKER} 8. The ninth lane")) == chose("The ninth lane")
+    assert answered((["Down"] * 8, f"{panes.MARKER} 9. Chat about this")) == (
+        panes.MENU_CLARIFY, panes.MENU_CLARIFY_REPLY)
+
+
+@pytest.mark.hera
+def test_the_conductors_own_copy_reads_all_nine_rows_of_the_seven_option_menu(tmp_path):
+    cfg = conductor_head_config(tmp_path)
+    assert copy_parse(cfg, SEVEN_DRAWN, "Which lane should the evaluation run first?") == {
+        "question": "Which lane should the evaluation run first?", "selected": 1, "confirmation": False,
+        "options": {**{str(n): label for n, label in enumerate(SEVEN_LABELS, 1)}, "8": "Type something.",
+                    "9": "Chat about this"}}
 
 
 # `up` on a fleet that is up: it waits only for the panes it started, starts a lacking pane over what its files say,

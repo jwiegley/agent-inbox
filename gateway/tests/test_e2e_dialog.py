@@ -939,3 +939,30 @@ def test_a_two_question_form_is_answered_step_by_step_through_the_approved_copy(
         assert (done["state"], done["answer"]["receipt"]["state"]) == ("answered", "recorded")
         until_sync(lambda: "Using Changed lanes only and Every record (Recommended) for the evaluation."
                    in fleet.capture(d.cfg, "dev-menu"))
+
+
+def test_the_sixth_of_seven_options_is_answered_through_the_approved_copy(tmp_path):
+    with dialog(tmp_path, menu="seven") as d:
+        device = begin(d)
+        item_id = f"qna:{d.rows['dev-menu']}"
+        item = get_item(d.ctx.db, item_id)
+        assert (item["ask"], item["kind"], item["form"]) == ("Which lane should the evaluation run first?", "poll", None)
+        assert [(o["key"], o["label"], o["enabled"]) for o in item["options"]] == [
+            ("1", "Ingest", True), ("2", "Parse", True), ("3", "Index", True), ("4", "Rank", True),
+            ("5", "Render", True), ("6", "Export", True), ("7", "Archive", True)]
+        assert [o["recommended"] for o in item["options"]] == [True] + [False] * 6
+        assert item["options"][5]["description"] == "Write the report out." and item["risk"]["level"] == "routine"
+
+        async def go():
+            async with client_for(build_app(d.ctx)) as c:
+                answer_id = new_id()
+                await post(c, d, device, f"/v1/items/{item_id}/answer", answer_body(d.ctx, item, "6", answer_id))
+                return await settled(d.ctx, device, answer_id)
+
+        assert run(go())["state"] == "recorded"
+        until_sync(lambda: talkback.read_live(d.cfg.state_dir, MENU_ID).get("substate") == IDLE)
+        assert tool_results(d.cfg, "dev-menu")[-1] == (
+            'User has answered your questions: "Which lane should the evaluation run first?"="Export". You can now '
+            "continue with the user's answers in mind.")
+        until_sync(lambda: "Using Export for the evaluation." in fleet.capture(d.cfg, "dev-menu"))
+        assert read_row(data_dir(d.cfg) / "discord-qna.sqlite3", d.rows["dev-menu"]).status == "recorded"
