@@ -33,13 +33,14 @@ import { fileURLToPath } from "node:url";
 
 const TOKEN = "__INBOX_BUNDLE_ID__";
 const AT_THE_ROOT = ["/index.html", "/sw.js", "/manifest.webmanifest"];
-// The files of AT_THE_ROOT that this build does not make yet: the worker and
-// the manifest are later plans'. Until each is built, a production gateway
-// refuses this bundle (`sw.js is not a file of the bundle`) and the
-// development gateway serves it. A name leaves this list in the commit that
-// first builds its file, and from then on a build without it is not stamped;
+// The files of AT_THE_ROOT that this build does not make yet: the manifest is
+// a later plan's. Until it is built, a production gateway refuses this bundle
+// (`manifest.webmanifest is not a file of the bundle`) and the development
+// gateway serves it. A name leaves this list in the commit that first builds
+// its file, and from then on a build without it is not stamped;
 // test/policy/bundle.test.ts fails while a file that is built is still here.
-export const OWED = Object.freeze(["/sw.js", "/manifest.webmanifest"]);
+// /sw.js left it when the build first made its worker (src/sw.ts).
+export const OWED = Object.freeze(["/manifest.webmanifest"]);
 const IN_A_DIRECTORY = /^\/(?:assets|icons)\/([^/]+)$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const EXTENSION = /\.(?:html|js|css|json|webmanifest|png)$/;

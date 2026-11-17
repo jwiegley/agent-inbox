@@ -43,8 +43,15 @@ alone against the library without the DOM, builds, and ends with the line
 `stamped <64 hex>`. That value is the bundle id: the SHA-256 over the sorted
 lines of each emitted file's path and hash. `scripts/stamp.mjs` writes it into
 `dist/build.json` and in place of the token `__INBOX_BUNDLE_ID__` in
-`dist/index.html`. The gateway serves `web/dist`; in development it looks each
-file up as it is asked, so a rebuild shows at the next reload.
+`dist/index.html` and in `dist/sw.js`. The gateway serves `web/dist`; in
+development it looks each file up as it is asked, so a rebuild shows at the
+next reload.
+
+The build has two entries: the page, whose files lie flat under
+`dist/assets/` with a hash in each name, and the worker, `src/sw.ts`, which
+is emitted as `dist/sw.js` at the root, under that one name, since a worker's
+scope is the directory it is served from. The worker imports nothing, and its
+types are checked with `src/core`, against the library of a worker.
 
 The build is one build: it sets `NODE_ENV` to `production` itself and refuses
 any mode but production's, so the bundle and its id are the same whatever the
@@ -58,12 +65,13 @@ in `gateway/agent_inbox/api/static.py`) and lists what the gateway serves: a
 file whose name is out of the gateway's form stops it, and so does a link,
 which the gateway would serve outside the id. One difference stands for now.
 A production gateway does not start without `/sw.js` and
-`/manifest.webmanifest`, and this build makes neither yet: the worker and the
-manifest are later plans'. Until then the stamp writes
-`not yet whole: a production gateway asks also for ...` before its last line,
-and `dist` is the development gateway's alone. `OWED` in `scripts/stamp.mjs`
-names the two; a name leaves it in the commit that first builds its file, and
-from then on a build without that file is not stamped.
+`/manifest.webmanifest`, and this build makes the first and not yet the
+second: the manifest is a later plan's. Until then the stamp writes
+`not yet whole: a production gateway asks also for /manifest.webmanifest`
+before its last line, and `dist` is the development gateway's alone. `OWED` in
+`scripts/stamp.mjs` names what is owed; a name leaves it in the commit that
+first builds its file, and from then on a build without that file is not
+stamped. The worker left it so: a build without `/sw.js` is not stamped.
 
 What the page is at this point: the shell. It makes the Trusted Types policy
 first, opens its database, pairs (from the link's fragment, or from the link
@@ -71,7 +79,13 @@ or the code pasted into the unpaired screen's field), syncs while it is
 visible, and shows the freshness line and, under Settings, the block of this
 device: its id, its key's fingerprint, the storage line and the build. The
 frame has its three layouts by the window's width and its five entries, and
-its panes are empty until the stream plan.
+its panes are empty until the stream plan. Once it has started it registers
+its worker, through the policy: under the gateway's header the worker's URL
+is a guarded sink, which takes the policy's own value and no string. The
+worker of this point only installs. It opens the cache `inbox-<bundle id>`
+and puts nothing into it, and it listens for no request, no push and no
+message, so the page's requests go to the network as before. The worker of
+the design's 9.2 and 9.3 is a later plan's.
 
 ## Unit tests
 
@@ -190,13 +204,21 @@ through its pipes (`startPair`), `revoke`, the gateway stopped and continued
 A test that fails leaves Playwright's report of it under `test-results/`,
 which git ignores and the next run clears.
 
+**The gateway's limit by address.** Every test of a run comes from one
+address, which the gateway gives 300 requests a minute with bursts of 60
+(`gateway/README.md`, "Limits"); a request beyond them is answered 429, and a
+page that was loaded then is hera's refusal as text and no page of the client.
+A load of the page is six requests at the most. A spec that loads the page
+many times in a row leaves 1,500 ms between two loads, as `paced` does in
+`e2e/policy.spec.ts` and `e2e/spikes/s4-policy.spec.ts`.
+
 ## Spikes
 
 | Spike | Must show | Result | Date |
 |---|---|---|---|
 | S1 | In Playwright's WebKit and Chromium on `http://127.0.0.1:<port>`: a non-extractable P-256 key is made, stored in IndexedDB, survives a reload and a relaunch of a persistent context, and signs vector S1's base so that `verify_raw` accepts it; Web Locks and `BroadcastChannel` work between two pages. Also: nixpkgs' browsers run on hera | All of it held, in WebKit 27.2 and in Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine: loopback is a secure context; a P-256 key made with `extractable` false is stored in IndexedDB and read back, still not extractable, after a reload and after a relaunch of the persistent context; hera's `verify_raw` accepts its signature over S1's base after the reload and after the relaunch, and refuses that signature over the base with `PUT` for `POST`; a Web Lock that one page holds is refused to a second page that asks with `ifAvailable`, and given to it once the first lets go; a `BroadcastChannel` message posted in the second page reaches the first within 1 s. The browsers were nixpkgs' (`playwright-driver.browsers` 1.64.1), and they ran on hera. The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s1-key.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and its version | 2026-11-17 |
 | S2 | The stream read by a signed `fetch`: frames arrive one by one within a second; an abort ends it; a body idle for 45 s is seen. Then the same through the staging name | On loopback all of it held in both engines, but for one delay, which is hera's and no engine's (below). WebKit 27.2 and Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway. In each engine a script of the page's own signed `GET /v1/stream?after=<cursor>` with the key of the database `inbox`, and read the body chunk by chunk. **A frame of the serving gateway's own event**: the `roster` frame of a second browser's `POST /v1/pair` was a chunk of its own, read in the millisecond in which the test saw the response to the POST, in each engine, so within the second. **A frame of the terminal's event**: the `roster` frame of the terminal's confirmation was a separate chunk, 14,310 ms after the terminal printed `paired` in WebKit and 14,306 ms in Chromium, so not within the second. `agent-inbox pair` confirms in a process of its own, whose write wakes no stream, and a stream sends such an event at its next wake, the keepalive's 15 s after its last round at most (`gateway/agent_inbox/api/reads.py`); the test gives that frame 16 s, and the 1 s stands for the POST's. Whether an event written at the terminal should reach the streams sooner is the coordinator's and John's to decide. **The keepalive**: two comments in a row, each a chunk of its own, 15,003 ms apart in each engine. **An abort**: the read in hand rejected with `AbortError` 2 ms after the abort in WebKit and in the abort's own millisecond in Chromium, one more read rejected in the same way, and no chunk followed. **The client's 45 s**, against a gateway stopped where it stood (`SIGSTOP`): the freshness line still read Live 25 s after the stop, left Live 45.4 s after the stop in each engine and read Offline, and read Live again within 45 s of the gateway going on (`SIGCONT`). The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s2-stream.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and each measurement. Through the staging name: the rows of "S2 on staging", not yet run | 2026-11-17 |
-| S4 | The policy of 6.1 with the pinned Preact's production bundle: the page mounts in both engines with no violation; an `innerHTML` assignment throws in Chromium; the worker registers through the `inbox` policy | | |
+| S4 | The policy of 6.1 with the pinned Preact's production bundle: the page mounts in both engines with no violation; an `innerHTML` assignment throws in Chromium; the worker registers through the `inbox` policy | All of it held, in WebKit 27.2 and in Chromium 156.0.8078.4, the versions that Playwright 1.64.1 reports, each headless on `http://127.0.0.1:<port>` of the run's own gateway, under the gateway's own header, over the built bundle (Preact 10.29.1, the build of production) on the worker's paired page. Neither engine refused the `trusted-types` directive. **The page mounts with no violation**, in each engine: at `/stream`, moved to `/settings` by its entry and reloaded, the freshness line read Live, with no `securitypolicyviolation` event, no line of the console that names the policy, no request to another origin and no error. **Trusted Types exist and enforce in both** (`"trustedTypes" in globalThis` is true in WebKit as in Chromium): markup assigned as a string to `innerHTML` of an element that was made and never attached threw `TypeError` in each, with the one report `require-trusted-types-for` of `trusted-types-sink`. **`eval` and an injected script did not run**, in each engine: `eval` of a string, in a task of the page's own, threw `EvalError`; a `script` element's `text` given as a string threw `TypeError`, and the element, appended to the head, set no mark; a `script` element given its code as a text node, which is no sink, was appended and set no mark. Each of the three was reported as a refused sink, so where Trusted Types are enforced they refuse code from a string before `script-src 'self'` is asked. (An `eval` written in the function that `page.evaluate` runs does evaluate, in both engines: that is the inspector's own evaluation, which the policy does not bind, so the test calls `eval` from a timer of the page's.) **The worker registered through the policy**, in each engine: `navigator.serviceWorker.ready` resolved, in a test that took about a second in all, with `active.scriptURL` the origin and `/sw.js` and `scope` the origin and `/`, and `caches.keys()` was `inbox-<bundle id>` alone; `trustedTypes.createPolicy("other", {})` threw `TypeError` (the header allows the one name), `trustedTypes.createPolicy("inbox", {})` threw `TypeError` (the page made it first), and `navigator.serviceWorker.register("/sw.js")`, by a plain string, was refused with `TypeError`: the sink is guarded, so the registration that worked was the policy's. The run is `INBOX_E2E_NO_FLEET=1 npm run e2e -- e2e/spikes/s4-policy.spec.ts`, which needs no fleet and whose json report (`--reporter=json`) names each engine and what each test saw. `e2e/policy.spec.ts` holds the shell to the same policy in all four projects: the refusal of `innerHTML`, no request to another origin (P5), every route under the header with no violation (P2), nothing kept but the database `inbox` and the worker's one cache, which is empty (7.3), and the URL, the title and `history.state` (P9) | 2026-11-17 |
 
 ### S2 on staging
 
@@ -258,6 +280,12 @@ These bind every later change. The plan's Global Constraints
   file under `src` imports a `node:` module or names `process`, `Buffer` or
   another of Node's own globals, and none names `localStorage`,
   `sessionStorage` or a cookie.
+- **The worker reaches neither the key nor the API.** `src/sw.ts` imports
+  nothing but `./core/push`, the push payload's type and check, which a later
+  plan gives it; it calls no `importScripts`; and it names neither `indexedDB`
+  nor a path under `/v1/`. The page registers it with the value the policy
+  `inbox` made, and never with a string: that call holds the one
+  `as unknown as` under `src`.
 - **ASCII only**: bytes 0x20 to 0x7E and LF in every file, no TAB and no CR. A
   character outside ASCII is written as an escape. The fixture files copied
   byte for byte under `test/fixtures/` are the one exception.

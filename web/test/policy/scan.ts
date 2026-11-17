@@ -267,21 +267,17 @@ function asksForAModule(call: ts.CallExpression): boolean {
   return call.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(call.expression) && call.expression.text === "require");
 }
 
-// P7: every module a .ts or .tsx file under src asks for, by any of the ways
-// there are (import and export declarations, `import x = require()`, a call
-// of `import()` or `require()`, a type's `import()`), is one of
-// RUN_TIME_IMPORTS or a relative path. A specifier that is no plain string
-// cannot be read and is a finding too. The finding is on the specifier's line.
-// Not seen: a relative specifier that leaves src (a path into node_modules),
-// `import.meta.glob`, and a style sheet's `@import` of a package.
-export function scanImports(file: string, text: string): Finding[] {
-  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
+// Every module a .ts or .tsx file asks for, by any of the ways there are
+// (import and export declarations, `import x = require()`, a call of
+// `import()` or `require()`, a type's `import()`): the specifier as it is
+// written, null for one that is no plain string and so cannot be read, and
+// the line the specifier stands on.
+function modulesAsked(file: string, text: string): { name: string | null; line: number }[] {
   const source = parse(file, text);
-  const findings: Finding[] = [];
+  const found: { name: string | null; line: number }[] = [];
   const asked = (specifier: ts.Node | undefined, at: ts.Node): void => {
     const name = specifier !== undefined && ts.isStringLiteralLike(specifier) ? specifier.text : null;
-    if (name === null || !(RUN_TIME_IMPORTS.includes(name) || name.startsWith("./") || name.startsWith("../")))
-      findings.push({ file, line: lineAt(text, (specifier ?? at).getStart(source)), rule: "import" });
+    found.push({ name, line: lineAt(text, (specifier ?? at).getStart(source)) });
   };
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node)) asked(node.moduleSpecifier, node);
@@ -292,7 +288,42 @@ export function scanImports(file: string, text: string): Finding[] {
     node.forEachChild(visit);
   };
   visit(source);
-  return findings;
+  return found;
+}
+
+// P7: every module a .ts or .tsx file under src asks for (modulesAsked) is one
+// of RUN_TIME_IMPORTS or a relative path. A specifier that is no plain string
+// cannot be read and is a finding too. The finding is on the specifier's line.
+// Not seen: a relative specifier that leaves src (a path into node_modules),
+// `import.meta.glob`, and a style sheet's `@import` of a package.
+export function scanImports(file: string, text: string): Finding[] {
+  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
+  return modulesAsked(file, text)
+    .filter(({ name }) => name === null || !(RUN_TIME_IMPORTS.includes(name) || name.startsWith("./") || name.startsWith("../")))
+    .map(({ line }) => ({ file, line, rule: "import" }));
+}
+
+// P8: the service worker never reads the key, never calls the API, and holds
+// nothing of core/ but the push payload's type and check. In the worker's one
+// file, every module asked for (modulesAsked) but `./core/push`, spelt so, is
+// a finding (rule `worker-import`), a package as much as a file of core/; and
+// so is `importScripts`, a worker's own way to load a script. The name of the
+// browser's database and the API's prefix are findings wherever they stand, a
+// comment included (rule `worker-reach`).
+// Not seen: the database reached through an alias or a name built from parts,
+// and a path built from parts (`"/v" + "1/"`).
+const WORKER_FILE = "src/sw.ts";
+const WORKER_MAY_IMPORT = "./core/push";
+const WORKER_LOADS: Rule = { rule: "worker-import", pattern: /(?<![\w$])importScripts(?![\w$])/g };
+const WORKER_REACH: readonly Rule[] = [
+  { rule: "worker-reach", pattern: /(?<![\w$])indexedDB(?![\w$])/g },
+  { rule: "worker-reach", pattern: /\/v1\//g },
+];
+
+export function scanWorker(file: string, text: string): Finding[] {
+  if (file !== WORKER_FILE) return [];
+  const imports = modulesAsked(file, text).filter(({ name }) => name !== WORKER_MAY_IMPORT).map(({ line }) => ({ file, line, rule: "worker-import" }));
+  return [...imports, ...findAll(file, text, [WORKER_LOADS, ...WORKER_REACH])].sort((a, b) => a.line - b.line);
 }
 
 // P3: an href is assigned in one file, where the link rule is: as a member, or by setAttribute.

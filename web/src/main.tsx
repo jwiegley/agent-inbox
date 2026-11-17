@@ -1,7 +1,8 @@
 // The page's start, in the one order that holds (the design, 5.2, 6.1 and
 // 7.3): the Trusted Types policy before anything else; the build's stamp;
 // the database; the app over the browser's own network, clock and storage;
-// the pairing code out of the URL; the mount; and only then the app's start.
+// the pairing code out of the URL; the mount; then the app's start; and only
+// then the worker, registered through the policy.
 import { render } from "preact";
 import { InboxApp } from "./core/app/inboxApp";
 import { codeFromLocation } from "./core/app/pairLink";
@@ -53,8 +54,9 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-// Everything after the policy and the stamp. `bundle` is the build's id.
-async function boot(bundle: string): Promise<void> {
+// Everything after the policy and the stamp. `bundle` is the build's id, and
+// `policy` the one policy, which alone makes the worker's URL.
+async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<void> {
   const root = document.getElementById("app") ?? document.body;
   let db: IDBDatabase;
   try {
@@ -102,13 +104,21 @@ async function boot(bundle: string): Promise<void> {
   window.addEventListener("online", () => app.online());
   await app.start(document.visibilityState === "visible");
 
+  // The worker, registered through the one policy (6.1: P2, E11). Under the
+  // header the URL is a guarded sink, which takes the policy's own value and
+  // no string; the DOM's types still say string, so this is the one cast under
+  // src. The page never passes a URL of its own making. A browser that will
+  // not register the worker runs the page without one: nothing here needs it.
+  if ("serviceWorker" in navigator)
+    void navigator.serviceWorker.register(policy.scriptUrl() as unknown as string, { scope: "/" }).catch(() => undefined);
+
   // Nothing is sent before the tap: a code is only offered. A pairing link
   // whose fragment held no code reads as pasted text that is no pairing link.
   if (code !== null) await app.offerCode(code);
   else if (hadFragment && onPair) await app.pairing.paste(fragment);
 }
 
-makeInboxPolicy(trustedTypesOf(globalThis));
+const policy = makeInboxPolicy(trustedTypesOf(globalThis));
 const bundle = document.querySelector('meta[name="inbox-bundle"]')?.getAttribute("content") ?? "";
 if (!isBundleId(bundle)) throw new Error("unstamped build");
-void boot(bundle);
+void boot(bundle, policy);

@@ -2,7 +2,7 @@
 // each scan of scan.ts is tried on planted text first, then run on the project.
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
-import { scanAscii, scanCore, scanDigestRead, scanHref, scanKind, scanSinks, scanTitleAndHistory } from "./scan";
+import { scanAscii, scanCore, scanDigestRead, scanHref, scanKind, scanSinks, scanTitleAndHistory, scanWorker } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -186,6 +186,33 @@ describe("the scans, on planted text", () => {
     expect(scanDigestRead(decoder, decoded + "ok();\nsend(item.display_digest);\n")).toEqual([{ file: decoder, line: 6, rule: "digest-read" }]);
   });
 
+  // P8: the worker imports nothing but the push payload's type and check,
+  // which a later plan gives it, and reaches neither the key's database nor a
+  // call of the API. The two words are found wherever they stand, a comment
+  // included; the scan is of the worker's file and of no other.
+  it("theWorkerImportsNothingOfCoreButThePushCheck", () => {
+    const worker = "src/sw.ts";
+    expect(scanWorker(worker, 'ok();\nimport { x } from "./core/digest";\n')).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
+    expect(scanWorker(worker, 'ok();\nimport "./core/wire/item";\n')).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
+    expect(scanWorker(worker, 'import { checkPush } from "./core/push";')).toEqual([]);
+    expect(scanWorker(worker, 'ok();\nindexedDB.open("inbox")\n')).toEqual([{ file: worker, line: 2, rule: "worker-reach" }]);
+    expect(scanWorker(worker, 'ok();\nfetch("/v1/sync")\n')).toEqual([{ file: worker, line: 2, rule: "worker-reach" }]);
+    // Every way to ask for a module, as the import scan reads them, and a package as much as a file of core.
+    for (const line of ['export { x } from "./core/digest";', 'export * from "./core/lines";', 'import type { Item } from "./core/wire/item";',
+      'import { render } from "preact";', 'import { checkPush } from "./core/push/check";', 'import { checkPush } from "./core/push.ts";',
+      'const digest = await import("./core/digest");', 'import digest = require("./core/digest");', 'let item: import("./core/wire/item").Item;'])
+      expect(scanWorker(worker, "ok();\n" + line + "\n"), line).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
+    for (const line of ['import type { PushPayload } from "./core/push";', 'export { checkPush } from "./core/push";', "export {};",
+      'const BUNDLE = "__INBOX_BUNDLE_ID__";', 'self.addEventListener("install", (event) => event.waitUntil(caches.open("inbox-" + BUNDLE)));',
+      "const indexedDBs = 1; // the version v1 of /v10/"])
+      expect(scanWorker(worker, line), line).toEqual([]);
+    expect(scanWorker(worker, 'ok();\nimportScripts("/assets/more.js");\n')).toEqual([{ file: worker, line: 2, rule: "worker-import" }]);
+    expect(scanWorker(worker, "ok();\n// never indexedDB, and no call under /v1/\n"))
+      .toEqual([{ file: worker, line: 2, rule: "worker-reach" }, { file: worker, line: 2, rule: "worker-reach" }]);
+    // The page's own files may do all of it: the rule is the worker's.
+    expect(scanWorker("src/main.tsx", 'import { openDb } from "./core/store/db";\nindexedDB.open("inbox");\nfetch("/v1/sync");\n')).toEqual([]);
+  });
+
   it("a byte outside printable ASCII and LF is found", () => {
     const bytes = (s: string) => new TextEncoder().encode(s);
     for (const bad of ["a\tb", "a\r\n", "caf\u00e9", "a\u200bb", "x\u00a0y"]) expect(scanAscii("f", bytes(bad)), JSON.stringify(bad)).toHaveLength(1);
@@ -207,11 +234,12 @@ describe("the project's own sources", () => {
 
   it("the sources are clean", () => {
     expect(sources).toContain("src/main.tsx");
+    expect(sources).toContain("src/sw.ts");
     const findings: Finding[] = [];
     for (const file of sources) {
       const text = readText(file);
       findings.push(...scanKind(file), ...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
-        ...scanTitleAndHistory(file, text));
+        ...scanTitleAndHistory(file, text), ...scanWorker(file, text));
     }
     expect(findings).toEqual([]);
   });
@@ -245,6 +273,7 @@ describe("the project's own sources", () => {
 
   // A package's types, or a reference to a library, could bring the DOM's names
   // back into that compile and leave it passing: the program is read as well.
+  // The worker's one file is of that program too (Task 26): its scope has a name in the worker's library alone.
   it("core's program is core's own files and TypeScript's libraries, the DOM's not among them", () => {
     const done = run(nodePath, ["node_modules/typescript/bin/tsc", "-p", "tsconfig.core.json", "--listFilesOnly"], { cwd: webRoot });
     expect(done.status, done.stdout + done.stderr).toBe(0);
@@ -252,8 +281,9 @@ describe("the project's own sources", () => {
     const libraries = files.filter((f) => /\/node_modules\/typescript\/lib\/lib\.[a-z0-9.]+\.d\.ts$/.test(f));
     expect(libraries.some((f) => f.endsWith("/lib.webworker.d.ts"))).toBe(true);
     expect(libraries.filter((f) => f.includes("/lib.dom."))).toEqual([]);
-    const own = files.filter((f) => !f.includes("/node_modules/") && f.includes("/src/core/"));
+    const own = files.filter((f) => !f.includes("/node_modules/") && (f.includes("/src/core/") || f.endsWith("/src/sw.ts")));
     expect(own.some((f) => f.endsWith("/src/core/observe.ts"))).toBe(true);
+    expect(own.filter((f) => !f.includes("/src/core/")).map((f) => f.slice(f.lastIndexOf("/src/")))).toEqual(["/src/sw.ts"]);
     expect(files.filter((f) => !libraries.includes(f) && !own.includes(f))).toEqual([]);
   }, 120000);
 });

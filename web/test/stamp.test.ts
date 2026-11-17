@@ -10,6 +10,10 @@ const TOKEN = "__INBOX_BUNDLE_ID__";
 const INDEX = '<meta name="inbox-bundle" content="__INBOX_BUNDLE_ID__">\n';
 const FIRST_ID = "88427208094786d9e234224c94817667b63b7a045184ae3ccae23e5c28b15bfa";
 
+// What a build of three files owes a production gateway, named to stamp in
+// full: the build itself owes less (OWED), now that it makes its worker.
+const BOTH_OWED = ["/sw.js", "/manifest.webmanifest"];
+
 const made: string[] = [];
 
 // A build of three files in a directory of its own, removed after the test.
@@ -29,7 +33,7 @@ afterEach(() => {
 describe("stamp (9.3)", () => {
   it("the bundle id is the SHA-256 of the sorted lines of path and file hash (9.3)", () => {
     const dir = build();
-    const stamped = stamp(dir);
+    const stamped = stamp(dir, BOTH_OWED);
     expect(stamped.bundle).toBe("88427208094786d9e234224c94817667b63b7a045184ae3ccae23e5c28b15bfa");
     expect(stamped.files).toEqual(["/assets/a.js", "/assets/b.css"]);
     expect(readText(dir + "/build.json")).toBe(
@@ -49,19 +53,19 @@ describe("stamp (9.3)", () => {
 
   it("stamping refuses a build already stamped, an index without the token, and one with two", () => {
     const twice = build();
-    stamp(twice);
+    stamp(twice, BOTH_OWED);
     const first = readText(twice + "/build.json");
-    expect(() => stamp(twice)).toThrow("not stamped: /index.html holds the token 0 times, not once");
+    expect(() => stamp(twice, BOTH_OWED)).toThrow("not stamped: /index.html holds the token 0 times, not once");
     expect(readText(twice + "/build.json")).toBe(first);
 
     const none = build();
     writeText(none + "/index.html", "<p>\n");
-    expect(() => stamp(none)).toThrow("not stamped: /index.html holds the token 0 times, not once");
+    expect(() => stamp(none, BOTH_OWED)).toThrow("not stamped: /index.html holds the token 0 times, not once");
     expect(exists(none + "/build.json")).toBe(false);
 
     const two = build();
     writeText(two + "/index.html", INDEX + INDEX);
-    expect(() => stamp(two)).toThrow("not stamped: /index.html holds the token 2 times, not once");
+    expect(() => stamp(two, BOTH_OWED)).toThrow("not stamped: /index.html holds the token 2 times, not once");
     expect(exists(two + "/build.json")).toBe(false);
     expect(readText(two + "/index.html")).toBe(INDEX + INDEX);
 
@@ -121,11 +125,19 @@ describe("stamp (9.3)", () => {
     expect(exists(headless + "/build.json")).toBe(false);
 
     // What is owed and absent is told; what is owed and there is stamped like any file.
-    expect(OWED).toEqual(["/sw.js", "/manifest.webmanifest"]);
-    expect(stamp(build()).owed).toEqual(["/sw.js", "/manifest.webmanifest"]);
+    expect(stamp(build(), BOTH_OWED).owed).toEqual(["/sw.js", "/manifest.webmanifest"]);
     const half = build();
     writeText(half + "/manifest.webmanifest", "{}\n");
-    expect(stamp(half).owed).toEqual(["/sw.js"]);
+    expect(stamp(half, BOTH_OWED).owed).toEqual(["/sw.js"]);
+
+    // The build owes the manifest alone, now that it makes its worker: with no
+    // list named, a bundle without the worker is not stamped, and one with it is.
+    expect(OWED).toEqual(["/manifest.webmanifest"]);
+    const unworked = build();
+    expect(() => stamp(unworked)).toThrow("not stamped: there is no /sw.js");
+    expect(exists(unworked + "/build.json")).toBe(false);
+    writeText(unworked + "/sw.js", 'const BUNDLE="__INBOX_BUNDLE_ID__";\n');
+    expect(stamp(unworked).owed).toEqual(["/manifest.webmanifest"]);
   });
 
   it("aDirectoryThatIsNotThereIsNotStamped", () => {
@@ -139,7 +151,7 @@ describe("stamp (9.3)", () => {
   it("one byte changes the id", () => {
     const dir = build();
     writeText(dir + "/assets/a.js", "console.log(2);\n");
-    const { bundle } = stamp(dir);
+    const { bundle } = stamp(dir, BOTH_OWED);
     expect(bundle).toMatch(/^[0-9a-f]{64}$/);
     expect(bundle).not.toBe(FIRST_ID);
   });
@@ -161,6 +173,6 @@ describe("stamp (9.3)", () => {
     const dir = build();
     writeText(dir + "/icons/icon-192.png", "png\n");
     writeText(dir + "/manifest.webmanifest", "{}\n");
-    expect(stamp(dir).files).toEqual(["/assets/a.js", "/assets/b.css", "/icons/icon-192.png", "/manifest.webmanifest"]);
+    expect(stamp(dir, BOTH_OWED).files).toEqual(["/assets/a.js", "/assets/b.css", "/icons/icon-192.png", "/manifest.webmanifest"]);
   });
 });

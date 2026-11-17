@@ -77,7 +77,10 @@ describe("the built bundle (P1, 6.1)", () => {
     expect(scanHtml("index.html", html)).toEqual([]);
     const dataUri = /data:[a-z]+\/[a-z0-9.+-]+[;,]/i;                                // a data: URI, not an object's `data:` key
     expect(listFiles(out).filter((f) => f.endsWith(".map"))).toEqual([]);
-    expect(listFiles(out).filter((f) => f.endsWith(".js")).length).toBe(1);          // one chunk: nothing loads later
+    const scriptFiles = listFiles(out).filter((f) => f.endsWith(".js"));              // the page's one chunk, so nothing loads later, and the worker
+    expect(scriptFiles).toHaveLength(2);
+    expect(scriptFiles[0]).toMatch(/^assets\/[A-Za-z0-9_.-]+\.js$/);
+    expect(scriptFiles[1]).toBe("sw.js");
     const css = listFiles(out).filter((f) => f.endsWith(".css")).map((f) => readText(out + "/" + f)).join("");
     for (const text of [js, css]) {
       expect(text).not.toMatch(dataUri);
@@ -91,11 +94,26 @@ describe("the built bundle (P1, 6.1)", () => {
     const build = JSON.parse(readText(out + "/build.json"));
     expect(build.bundle).toMatch(/^[0-9a-f]{64}$/);
     expect(build.files).toEqual(listFiles(out).map((f) => "/" + f).filter((f) => !["/index.html", "/build.json", "/sw.js"].includes(f)));
+    expect(listFiles(out)).toContain("sw.js");                                       // the worker is built, and is no file of the list
+    expect(build.files).not.toContain("/sw.js");
     for (const path of build.files)                                                  // the gateway's form (G8): flat, named, of a served type
       expect(path).toMatch(/^(\/(assets|icons)\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}|\/manifest\.webmanifest)$/);
     for (const path of build.files) expect(path).toMatch(/\.(html|js|css|json|webmanifest|png)$/);
     expect(readText(out + "/index.html")).toContain('<meta name="inbox-bundle" content="' + build.bundle + '">');
   });
+  // The worker of this plan only installs: it carries the bundle's id, which
+  // names its cache (9.2), and listens for nothing else, so it answers no
+  // request, takes no push and no message. W5 replaces it.
+  it("theWorkerCarriesTheBundlesIdAndOnlyInstalls", () => {
+    const build = JSON.parse(readText(out + "/build.json"));
+    const worker = readText(out + "/sw.js");
+    expect(count(worker, build.bundle)).toBeGreaterThanOrEqual(1);
+    expect(worker).not.toContain("__INBOX_BUNDLE_ID__");
+    expect(count(worker, "addEventListener")).toBe(1);
+    expect(worker).toMatch(/addEventListener\(["'`]install["'`]/);
+    expect(worker).not.toMatch(/\b(?:import|export)\b/);                              // a classic script: it loads nothing
+  });
+
   // P6 of the closing wave: stamp refuses what the gateway's production start
   // refuses, but for the root files this build does not make yet, which OWED
   // names. The list is exactly what is missing: once the build makes the worker

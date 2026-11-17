@@ -55,11 +55,12 @@ export default defineConfig(({ command, mode }) => {
       assetsInlineLimit: 0,
       sourcemap: false,
       rollupOptions: {
-        // The worker's entry joins this object; nothing else names an entry.
-        input: { main: "index.html" },
-        // Every emitted file lies flat in assets/ under a name of the gateway's form.
+        // The page and the worker; nothing else names an entry.
+        input: { main: "index.html", sw: "src/sw.ts" },
+        // Every emitted file lies flat in assets/ under a name of the gateway's form, but the
+        // worker, which is /sw.js at the root: its scope is the origin, and its name never changes.
         output: {
-          entryFileNames: "assets/[name]-[hash].js",
+          entryFileNames: (chunk) => (chunk.name === "sw" ? "sw.js" : "assets/[name]-[hash].js"),
           chunkFileNames: "assets/[name]-[hash].js",
           assetFileNames: "assets/[name]-[hash][extname]",
         },
