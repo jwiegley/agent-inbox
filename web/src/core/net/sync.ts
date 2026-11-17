@@ -106,9 +106,9 @@ export type FaultKind = "store" | "decode" | "internal";
 
 // What the page's console is given for a fault: its kind and the error's
 // name. The message is added only for the two errors of this client whose
-// message holds a call or a place and never a value; any other error's may
-// hold what hera sent, a Positron item's text among it, which no log may
-// hold (C1.6).
+// message holds a call or a place and never a value, a place naming no key
+// of a dictionary either (wire/decode.ts); any other error's may hold what
+// hera sent, a Positron item's text among it, which no log may hold (C1.6).
 export function faultReport(kind: FaultKind, error: unknown): string {
   const what = error instanceof Error ? error.name : typeof error;
   const safe = error instanceof GatewayError || error instanceof DecodeError;

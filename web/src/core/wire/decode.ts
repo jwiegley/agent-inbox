@@ -203,11 +203,17 @@ export function partsOrNull<T>(parent: JsonObject, key: string, path: string, re
 // A dictionary: every member of `raw` read by `member`, one of the readers
 // above, under the key it came with. The keys are data (a host's name, a
 // source's), so they are kept as sent, and a name that every object inherits
-// is a key of the result's own like any other. A key with a lone surrogate
-// is dataCorrupted at the dictionary's own place, which names no key.
+// is a key of the result's own like any other. No place names a key, since a
+// place may be written where data may not (C1.6): a key with a lone
+// surrogate is dataCorrupted at the dictionary's own place, and a member
+// that cannot be read is its reader's kind of failure at that same place.
 export function dict<T>(raw: JsonObject, at: string, member: (parent: JsonObject, key: string, path: string) => T): { [key: string]: T } {
   return Object.fromEntries(Object.keys(raw).map((key) => {
     if (!isWellFormed(key)) throw new DecodeError("dataCorrupted", at);
-    return [key, member(raw, key, at)];
+    try {
+      return [key, member(raw, key, at)];
+    } catch (error) {
+      throw error instanceof DecodeError ? new DecodeError(error.kind, at) : error;
+    }
   }));
 }

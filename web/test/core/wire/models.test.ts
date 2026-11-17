@@ -440,6 +440,27 @@ describe("WireModelsContractTests.swift", () => {
     expect(refreshed.builds?.[0]?.last_refresh).toEqual({ at: null, status: "failed", cause: null });
   });
 
+  // SR4 of the residual round: a dictionary's key is data (a host's name, a source's), and a place is
+  // written to the page's console (net/sync.ts's faultReport). So no place names one.
+  it("noPlaceNamesADictionarysKey", () => {
+    const counts = (unreachable: string): string => '{"unread": 3, "blocking": 1, "rest": 2, "badge": 1, "check": 0, "unreachable": ' + unreachable + "}";
+    // The re-reviewer's probe: a page whose counts cannot be read for one host's rows.
+    const page = '{"events": [], "next": 1, "head": 1, "more": false, "audit": {"records": [], "head": 0, "more": false, "base": {"seq": 0, "hash": "'
+      + hex("0", 64) + '"}}, "roster": [], "counts": ' + counts('{"a-host-name": "3"}') + ', "health": null, "server_time": "2026-11-07T22:20:05.311Z"}';
+    const cases: [() => unknown, string][] = [
+      [() => decodeCounts(parseJson(counts('{"a-host-name": "3"}')), "counts"), "typeMismatch at counts.unreachable"],
+      [() => decodeCounts(parseJson(counts('{"clio": 2, "a-host-name": null}')), "counts"), "valueNotFound at counts.unreachable"],
+      [() => decodeCounts(parseJsonByParts(counts('{"a-host-name": 1.5}')), "counts"), "dataCorrupted at counts.unreachable"],
+      [() => decodeHealth(parseJson('{"sources": {"a-source-name": 7}}'), "health"), "typeMismatch at health.sources"],
+      [() => decodeHealth(parseJson('{"executors": {"a-path-name": "2"}}'), "health"), "typeMismatch at health.executors"],
+      [() => decodeSyncResponse(parseJson(page)), "typeMismatch at counts.unreachable"],
+    ];
+    for (const [read, expected] of cases) {
+      const error = refusal(read, expected);
+      expect([error.message, error.path, /name/.test(error.message)], expected).toEqual([expected, expected.slice(expected.indexOf(" at ") + 4), false]);
+    }
+  });
+
   it("dictionariesKeepTheirKeysAsTheyArrived", () => {
     // A dictionary's keys are data, and they must come back as the gateway wrote them: Health's sources
     // (router_store) and executors, and Counts' unreachable, whose keys are host names.
@@ -802,15 +823,15 @@ describe("the models' own rules", () => {
     expect(refusal(() => capabilities('{"r1": "yes"}')).message).toBe("typeMismatch at router_copy.capabilities.r1");
   });
 
-  it("a snapshot names the place of what it cannot read: a member by its index, a dictionary's value by its key", () => {
+  it("a snapshot names the place of what it cannot read: a member by its index, a dictionary's value by the dictionary's place", () => {
     const host = '{"host": "hera", "reachable": true, "since": null, "open_items": 0, "blocking_items": 0}';
     const cases: [string, string][] = [
       ['{"hosts": [' + host + ", null]}", "valueNotFound at hosts[1]"],
       ['{"hosts": [7]}', "typeMismatch at hosts[0]"],
       ['{"hosts": {}}', "typeMismatch at hosts"],
       ['{"hosts": [' + host.replace('"open_items": 0, ', "") + "]}", "keyNotFound at hosts[0].open_items"],
-      ['{"sources": {"router_store": "ok", "catalog": 7}}', "typeMismatch at sources.catalog"],
-      ['{"executors": {"router": null}}', "valueNotFound at executors.router"],
+      ['{"sources": {"router_store": "ok", "catalog": 7}}', "typeMismatch at sources"],
+      ['{"executors": {"router": null}}', "valueNotFound at executors"],
       ['{"scanner": {"last_pass_at": null, "last_pass_ok": "yes", "silent_s": 0, "hosts_ok": [], "hosts_failed": []}}',
         "typeMismatch at scanner.last_pass_ok"],
       ['{"writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false}, "paused": [{"cause": null}]}}',
@@ -863,7 +884,7 @@ describe("the models' own rules", () => {
     const text = '{"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"clio":11}}';
     expect(decodeCounts(parseJson(text))).toEqual({ unread: 45, blocking: 13, rest: 32, badge: 10, check: 1, unreachable: { clio: 11 } });
     expect(refusal(() => decodeCounts(parseJson(text.replace('"clio":11', '"clio":"11"')), "counts")).message)
-      .toBe("typeMismatch at counts.unreachable.clio");
+      .toBe("typeMismatch at counts.unreachable");
     expect(refusal(() => decodeCounts(parseJson(text.replace('"check":1,', "")))).message).toBe("keyNotFound at check");
     // A host may bear a name that every object inherits, and its rows are still its own.
     const odd = decodeCounts(parseJson(text.replace('"clio":11', '"__proto__":2,"constructor":3')));

@@ -1556,13 +1556,24 @@ describe("faults (7.4)", () => {
     expect([engine.state.get().name, engine.connection.get().fault, faults]).toEqual(["hidden", null, []]);
   });
 
-  it("whatTheConsoleIsGivenHoldsNoValue", () => {
+  it("whatTheConsoleIsGivenHoldsNoValue", async () => {
     // The kind, the error's name, and a message only where the error is one whose message holds a place and never a value (C1.6).
     expect(faultReport("decode", new GatewayError("decoding", null, null, "GET /v1/sync: typeMismatch at counts.unread"))).toBe("sync fault (decode): GatewayError: GET /v1/sync: typeMismatch at counts.unread");
     expect(faultReport("store", new DecodeError("dataCorrupted", "cursor"))).toBe("sync fault (store): DecodeError: dataCorrupted at cursor");
     expect(faultReport("internal", new TypeError("Positron text that no log may hold"))).toBe("sync fault (internal): TypeError");
     expect(faultReport("internal", "Positron text that no log may hold")).toBe("sync fault (internal): string");
     expect(faultReport("store", null)).toBe("sync fault (store): object");
+    // SR4 of the residual round: a place holds no key of a dictionary, which is data too, as a host's name
+    // is. A page whose counts cannot be read for one host's rows names the dictionary, and not the host.
+    f.on("GET", "/v1/sync", page({ next: 5, head: 5, counts: { ...COUNTS, unreachable: { "a-host-name": "3" } } }));
+    engine.setVisible(true);
+    await settle();
+    expect(faults).toEqual([["decode", "sync fault (decode): GatewayError: GET /v1/sync: typeMismatch at counts.unreachable"]]);
+    // And so for a record of the cache, which the same report is given for.
+    await setUp();
+    await db.transaction("cache", "readwrite").objectStore("cache").put({ ...COUNTS, unreachable: { "a-host-name": "3" } }, "counts");
+    const unread = await cache.read().then(() => null, (error: unknown) => error);
+    expect(faultReport("store", unread)).toBe("sync fault (store): DecodeError: typeMismatch at counts.unreachable");
   });
 });
 
