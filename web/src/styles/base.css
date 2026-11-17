@@ -1312,7 +1312,9 @@ time {
 /* The row's own buttons, at its end. They are hidden by their opacity alone
    and never taken out of the page, so that Tab reaches them always; they are
    shown while the focus is anywhere in the row and, further down, under a
-   pointer that hovers. */
+   pointer that hovers. While they are not shown they take no pointer: a tap
+   on the end of a row, where they stand unseen over its age, is the row's,
+   and opens it. Each rule that shows them gives the pointer back. */
 .row-actions {
   position: absolute;
   inset-inline-end: var(--s-5);
@@ -1320,10 +1322,12 @@ time {
   display: flex;
   gap: var(--s-2);
   opacity: 0;
+  pointer-events: none;
 }
 
 .row:focus-within .row-actions {
   opacity: 1;
+  pointer-events: auto;
 }
 
 /* A row of the blocking run: a bar at its start, besides the run's heading. */
@@ -1706,6 +1710,7 @@ kbd {
 @media (hover: hover) {
   .row:hover .row-actions {
     opacity: 1;
+    pointer-events: auto;
   }
 
   .table th[aria-sort="none"]:hover .icon {

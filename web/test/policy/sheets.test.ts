@@ -654,8 +654,10 @@ describe("base.css", () => {
     expectDecls(base, '.row-mark[data-tone="attention"]', { "color": "var(--attention)" });
     expectDecls(base, '.row-mark[data-tone="danger"]', { "color": "var(--danger)" });
     expectDecls(base, ".row-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--accent)" });
-    expectDecls(base, ".row-actions", { "position": "absolute", "inset-inline-end": "var(--s-5)", "top": "var(--s-4)", "opacity": "0" });
-    expectDecls(base, ".row:focus-within .row-actions", { "opacity": "1" });
+    // A row's own buttons take no pointer while they are not shown: a tap on
+    // the end of a row, where they stand unseen, is the row's.
+    expectDecls(base, ".row-actions", { "position": "absolute", "inset-inline-end": "var(--s-5)", "top": "var(--s-4)", "opacity": "0", "pointer-events": "none" });
+    expectDecls(base, ".row:focus-within .row-actions", { "opacity": "1", "pointer-events": "auto" });
     expectDecls(base, ".run-head", {
       "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--surface)", "padding": "var(--s-3) var(--s-5)",
     });
@@ -732,7 +734,11 @@ describe("base.css", () => {
     // A row's own buttons are shown under a pointer that hovers and while the
     // focus is in the row. They are hidden by opacity alone, never taken out
     // of the page, so that Tab reaches them always.
-    expectDecls(base, ".row:hover .row-actions", { "opacity": "1" }, HOVER);
+    // They take a pointer where they are shown, and nowhere else: every rule
+    // that shows them gives the pointer back, and no other rule does.
+    expectDecls(base, ".row:hover .row-actions", { "opacity": "1", "pointer-events": "auto" }, HOVER);
+    expect(all.filter((one) => one.selector.includes(".row-actions")).map((rule) => [rule.selector, rule.media, rule.decls["opacity"], rule.decls["pointer-events"]])).toEqual([
+      [".row-actions", null, "0", "none"], [".row:focus-within .row-actions", null, "1", "auto"], [".row:hover .row-actions", HOVER, "1", "auto"]]);
     for (const rule of all.filter((one) => one.selector.includes(".row-actions"))) {
       expect(rule.decls["display"], rule.selector + " { display }").not.toBe("none");
       expect(rule.decls["visibility"], rule.selector + " { visibility }").toBeUndefined();
