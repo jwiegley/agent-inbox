@@ -26,6 +26,7 @@ import { KeyStore, generateKey } from "../../../src/core/crypto/key";
 import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
 import { CALL_TIMEOUT_MS, GatewayClient, GatewayError } from "../../../src/core/net/client";
 import type { Identity } from "../../../src/core/net/client";
+import type { LockPort } from "../../../src/core/ports";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
 import { fromBase64Url } from "../../../src/core/wire/hex";
 import { TestClock, settle } from "../../support/clock";
@@ -941,6 +942,36 @@ describe("the pairing flow (5.2, 5.4)", () => {
     f.on("GET", "/v1/sync", TAKEN);
     await clock.advance(POLL_MS);
     expect([flow.step.get(), (await keys.active())?.deviceId]).toEqual([{ name: "paired" }, DEVICE]);
+  });
+
+  // K4: a pairing that cannot know it is the browser's only one is not begun.
+  it("aBrowserWhoseLocksGiveNoAnswerBeginsNoPairing", async () => {
+    // Each stand-in answers the offer's question as a free lock, and then fails the tap's request its own way.
+    const failures: [string, () => Promise<never>][] = [
+      ["a request that rejects", () => Promise.reject(new DOMException("The page may not use locks.", "SecurityError"))],
+      ["a request that throws", () => { throw new DOMException("The page may not use locks.", "SecurityError"); }],
+      // It settles, and its callback was never called.
+      ["a request that never calls back", () => Promise.resolve(undefined as never)],
+    ];
+    for (const [name, fails] of failures) {
+      await setUp();
+      let asked = 0;
+      const port: LockPort = {
+        request: (_name, _options, held) => {
+          asked += 1;
+          return asked === 1 ? held(true) : fails();
+        },
+      };
+      const alone = makeFlow({ locks: port });
+      f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+      await alone.offer(CODE);
+      expect(alone.step.get(), name).toEqual({ name: "ready", replacing: false });
+      void alone.pair(); await settle();
+      expect([alone.step.get(), asked, await keys.pending(), f.requests.length, made], name).toEqual([ELSEWHERE, 2, null, 0, 0]);
+      // Nor is a code offered where the question itself fails.
+      await alone.offer(OTHER);
+      expect([alone.step.get(), asked], name).toEqual([ELSEWHERE, 3]);
+    }
   });
 
   it("theLockIsLetGoHoweverAnAttemptEnds", async () => {

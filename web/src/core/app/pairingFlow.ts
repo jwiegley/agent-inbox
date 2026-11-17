@@ -540,7 +540,8 @@ export class PairingFlow {
         resolve(null);
         return;
       }
-      asked.catch(() => resolve(null));
+      // A request that settles without having called back granted nothing; once it has, this changes nothing.
+      asked.then(() => resolve(null), () => resolve(null));
     });
   }
 

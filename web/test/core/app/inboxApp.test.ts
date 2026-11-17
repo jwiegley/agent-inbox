@@ -2,7 +2,9 @@
 // opens on its cache and syncs while it is visible, a browser without a key
 // is unpaired and sends nothing, a pairing hera takes ends with the stream
 // open, a pairing that replaces another stops everything of the old one
-// before the stores are wiped, and a revocation leaves nothing behind.
+// before the stores are wiped, a revocation leaves nothing of its device
+// behind, and a window follows the key the browser's other windows left in
+// the database.
 //
 // Each test has an app over a database of its own, the scripted fetch at the
 // development gateway's loopback origin, and the tests' clock. No test
