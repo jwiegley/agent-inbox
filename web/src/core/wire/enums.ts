@@ -61,6 +61,8 @@ export const KNOWN = {
     "undo-decision"),
   // A paired device's state (C6.5).
   deviceState: known("pending", "active", "revoked"),
+  // Whether the proxies forward the client's address, health's proxy (C10.1).
+  proxyState: known("ok", "no_forwarded_address"),
 } as const;
 
 // False for a value this build's contracts do not list.

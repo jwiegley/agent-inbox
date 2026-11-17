@@ -153,7 +153,7 @@ const HEALTH_JSON = `
 }
 `;
 
-// What HEALTH_JSON must decode to. The sample names no capabilities and no web block, which read null.
+// What HEALTH_JSON must decode to. The sample names no capabilities, no web block and no proxy, which read null.
 function health(): Health {
   return {
     at: "2026-11-07T22:20:05.000Z",
@@ -172,14 +172,14 @@ function health(): Health {
     builds: [{ device_id: "7c1e2b9a40d3", name: "iPhone", commit: hex("3", 40), profile_expires_at: "2026-11-12T22:00:00.000Z",
       approved: true, last_refresh: { at: "2026-11-07T03:00:00.000Z", status: "partial", cause: "not_on_wifi" } }],
     reconciliation: { date: "2026-11-07", discord_pages: 142, app_items: 141, missing: 1, app_only: 2, missed_menus: 3 },
-    web: null,
+    web: null, proxy: null,
   };
 }
 
 // A snapshot with nothing in it: every block null.
 function noHealth(): Health {
   return { at: null, gateway: null, scanner: null, hosts: null, sources: null, writes: null, router_copy: null, notifier: null,
-    executors: null, builds: null, reconciliation: null, web: null };
+    executors: null, builds: null, reconciliation: null, web: null, proxy: null };
 }
 
 describe("WireModelsTests.swift", () => {
@@ -934,5 +934,76 @@ describe("a seq and a rev are never below zero (C2.1, C2.4)", () => {
     expect(refusal(() => decodeSyncResponse(parseJson(whole.replace('"next": 7', '"next": -5')))).message).toBe("dataCorrupted at next");
     expect(refusal(() => decodeSyncResponse(parseJson(whole.replace('"head": 9', '"head": -1')))).message).toBe("dataCorrupted at head");
     expect(refusal(() => decodeOpenItems(parseJson('{"items": [], "head": -1}'))).message).toBe("dataCorrupted at head");
+  });
+});
+
+// The closing wave's S4: C10.1 as the gateway's web stream amends it (CC-81,
+// read from work/web-gateway's contracts): `web` may have no bundle, and the
+// snapshot ends with `proxy`.
+describe("health in the web mode (C10.1, CC-81)", () => {
+  // C10.1's example as that branch gives it, its placeholders filled.
+  const EXAMPLE = `
+    {
+      "at": "2026-11-07T22:20:05.000Z",
+      "gateway": {"env": "prod", "commit": "${hex("1", 40)}", "started_at": "2026-11-07T08:00:00.000Z"},
+      "scanner": {"last_pass_at": "2026-11-07T22:19:05.000Z", "last_pass_ok": false, "silent_s": 60, "hosts_ok": ["andoria-08", "hera"], "hosts_failed": ["clio"]},
+      "hosts": [{"host": "clio", "reachable": false, "since": "2026-11-07T21:02:00.000Z", "open_items": 11, "blocking_items": 9}],
+      "sources": {"router_store": "ok", "discussion_store": "ok", "state_json": "ok", "catalog": "ok", "stewards": "ok",
+                  "channels": "ok", "mail_doctor": "ok", "session_output": "ok"},
+      "writes": {"enabled": true, "kill_switch": false, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []},
+      "router_copy": {"commit": "${hex("2", 40)}", "approved_at": "2026-11-06T12:00:00.000Z", "commits_since": 3, "files_changed": 2, "drift": false,
+                      "capabilities": {"r1": true, "r2": true, "r6": true, "r8": true, "no_then_chat": true, "handover": true}},
+      "notifier": {"state": "off", "since": null, "sent_today": 0, "limit": 500, "mode": "normal"},
+      "executors": {"router": 0, "discussion": 0, "conductor": 0},
+      "builds": [{"device_id": "7c1e2b9a40d3", "name": "iPhone", "commit": "${hex("3", 40)}", "profile_expires_at": "2026-11-12T22:00:00.000Z", "approved": true,
+                  "last_refresh": {"at": "2026-11-07T03:00:00.000Z", "status": "ok", "cause": null}}],
+      "reconciliation": {"date": "2026-11-07", "discord_pages": 142, "app_items": 142, "missing": 0, "app_only": 0, "missed_menus": 1},
+      "web": {"bundle": "${hex("b", 64)}", "origin": "https://inbox.vulcan.lan"},
+      "proxy": "ok"
+    }`;
+
+  it("theSnapshotIsReadKeyForKeyAsC101GivesIt", () => {
+    const h = decodeHealth(parseJson(EXAMPLE));
+    // Exactly C10.1's keys, in its order, `web` and `proxy` the last two.
+    expect(Object.keys(h)).toEqual(["at", "gateway", "scanner", "hosts", "sources", "writes", "router_copy", "notifier", "executors", "builds",
+      "reconciliation", "web", "proxy"]);
+    expect(Object.keys(object(EXAMPLE))).toEqual(Object.keys(h));
+    expect(h.web).toEqual({ bundle: hex("b", 64), origin: "https://inbox.vulcan.lan" });
+    expect(h.proxy).toBe("ok");
+    expect(h.sources).toEqual({ router_store: "ok", discussion_store: "ok", state_json: "ok", catalog: "ok", stewards: "ok", channels: "ok",
+      mail_doctor: "ok", session_output: "ok" });
+    // What was read is the document again, value for value.
+    expect(asDocument(h)).toEqual(parseJson(EXAMPLE));
+  });
+
+  it("theWebBlockMayHaveNoBundle", () => {
+    // A development gateway whose build.json is absent or out of its form serves no bundle id (C10.1 `web`).
+    const dev = '{"gateway": {"env": "dev", "commit": null, "started_at": null}, "web": {"bundle": null, "origin": "http://127.0.0.1:7444"}, "proxy": "ok"}';
+    const h = decodeHealth(parseJson(dev));
+    expect(h.web).toEqual({ bundle: null, origin: "http://127.0.0.1:7444" });
+    expect(h.gateway?.env).toBe("dev");
+    // A key left out reads as a null (C0.2).
+    expect(decodeHealth(parseJson('{"web": {"origin": "http://127.0.0.1:7444"}}')).web).toEqual({ bundle: null, origin: "http://127.0.0.1:7444" });
+    // The page keeps its health, and with it the word that this is the development gateway.
+    const r = decodeSyncResponse(parseJson(page(dev)));
+    expect(r.health?.web).toEqual({ bundle: null, origin: "http://127.0.0.1:7444" });
+    expect(r.health?.gateway?.env).toBe("dev");
+  });
+
+  it("aBundleThatIsThereIsABundleId", () => {
+    // 64 lowercase hex (C0.7): the page compares it with its own id to learn of an update, and another text is no id.
+    for (const bundle of ["", "dev", hex("b", 63), hex("b", 65), hex("B", 64), hex("g", 64)])
+      expect(refusal(() => decodeHealth(parseJson('{"web": {"bundle": "' + bundle + '", "origin": "x"}}')), bundle).message).toBe("dataCorrupted at web.bundle");
+    expect(refusal(() => decodeHealth(parseJson('{"web": {"bundle": 7, "origin": "x"}}'))).message).toBe("typeMismatch at web.bundle");
+  });
+
+  it("theProxyIsNullOutsideTheWebModeAndKeptAsSentWithin", () => {
+    expect(decodeHealth(parseJson("{}")).proxy).toBeNull();
+    expect(decodeHealth(parseJson('{"proxy": null}')).proxy).toBeNull();
+    expect(decodeHealth(parseJson('{"proxy": "no_forwarded_address"}')).proxy).toBe("no_forwarded_address");
+    // A value a later gateway adds is kept as the string it is (C0.2).
+    expect(decodeHealth(parseJson('{"proxy": "zz-unknown"}')).proxy).toBe("zz-unknown");
+    expect(refusal(() => decodeHealth(parseJson('{"proxy": true}'))).message).toBe("typeMismatch at proxy");
+    expect([...KNOWN.proxyState]).toEqual(["ok", "no_forwarded_address"]);
   });
 });

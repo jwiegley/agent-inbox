@@ -4,9 +4,10 @@
 // gateway leaves out is null. The nested types follow C10.1's fields in its
 // order; their timestamps and causes may be null, since the gateway sends null
 // for a moment that has not happened and a fault that is not there.
-import { asObject, bool, boolOrNull, dict, int, intOrNull, json, part, partOrNull, parts, partsOrNull, str, strArr, strOrNull,
-  timeOrNull } from "./decode";
+import { DecodeError, asObject, bool, boolOrNull, dict, int, intOrNull, json, part, partOrNull, parts, partsOrNull, str, strArr, strOrNull,
+  timeOrNull, under } from "./decode";
 import type { Read } from "./decode";
+import { isBundleId } from "./ids";
 import type { JsonObject, JsonValue } from "./json";
 
 export interface Health {
@@ -24,8 +25,12 @@ export interface Health {
   builds: BuildHealth[] | null;
   reconciliation: Reconciliation | null;
   // The bundle the gateway serves and the origin it serves it at; null from a
-  // gateway that serves no web client (the design's 5.6, row 11).
+  // gateway that serves no web client (C10.1 `web`, CC-81; the design's 5.6, row 11).
   web: WebInfo | null;
+  // Whether every request came with its forwarded address (C10.1 `proxy`,
+  // CC-81): `ok` or `no_forwarded_address`, kept as sent; null from a gateway
+  // that serves no web client.
+  proxy: string | null;
 }
 
 // The gateway itself (C10.1 `gateway`).
@@ -155,10 +160,13 @@ export interface Reconciliation {
   missed_menus: number;
 }
 
-// The web client as the gateway serves it (the design's 5.6, row 11).
+// The web client as the gateway serves it (C10.1 `web`, CC-81; the design's 5.6, row 11).
 export interface WebInfo {
-  // The bundle id, 64 hex (the design's 9.3): the page learns of an update when it differs from its own.
-  bundle: string;
+  // The bundle id, 64 lowercase hex (the design's 9.3): the page learns of an
+  // update when it differs from its own. Null where the gateway has no bundle
+  // or the bundle no id, as in development while build.json is absent or out
+  // of its form; a null says nothing of an update.
+  bundle: string | null;
   origin: string;
 }
 
@@ -258,8 +266,15 @@ const decodeReconciliation: Read<Reconciliation> = (raw, at) => ({
   missed_menus: int(raw, "missed_menus", at),
 });
 
+// The bundle's id, which is one when it is there: another text would read as an update that is none.
+function bundleOrNull(raw: JsonObject, at: string): string | null {
+  const bundle = strOrNull(raw, "bundle", at);
+  if (bundle !== null && !isBundleId(bundle)) throw new DecodeError("dataCorrupted", under(at, "bundle"));
+  return bundle;
+}
+
 const decodeWeb: Read<WebInfo> = (raw, at) => ({
-  bundle: str(raw, "bundle", at),
+  bundle: bundleOrNull(raw, at),
   origin: str(raw, "origin", at),
 });
 
@@ -282,5 +297,6 @@ export function decodeHealth(raw: JsonValue, path: string = ""): Health {
     builds: partsOrNull(health, "builds", path, decodeBuild),
     reconciliation: partOrNull(health, "reconciliation", path, decodeReconciliation),
     web: partOrNull(health, "web", path, decodeWeb),
+    proxy: strOrNull(health, "proxy", path),
   };
 }

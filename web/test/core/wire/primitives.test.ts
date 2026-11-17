@@ -122,6 +122,7 @@ describe("WirePrimitivesContractTests.swift", () => {
       holdState: ["held", "applied", "cancelled", "dropped"],
       holdOp: ["answer", "reply", "chat", "more", "drop", "read", "unread", "read-batch", "message", "resend", "done", "digest", "undo-decision"],
       deviceState: ["pending", "active", "revoked"],
+      proxyState: ["ok", "no_forwarded_address"],
     };
     expect(Object.keys(KNOWN)).toEqual(Object.keys(wire));
     for (const [name, values] of Object.entries(wire)) {
