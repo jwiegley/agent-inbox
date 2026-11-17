@@ -1180,6 +1180,30 @@ describe("the session of the pairing in force (7.3, 7.4)", () => {
     expect([faults, session.stored(POLL)?.state]).toEqual([["internal"], "answered"]);
   });
 
+  // The fix wave's ruling R3 (the review's S3), through the whole app, with
+  // the real engine and the real cache: one page of a catch-up brings a
+  // snapshot of the poll that can be read and then an update of it that
+  // cannot. The cache marks its copy, and the session, told by the change's
+  // `unread`, marks its own: the two agree, and the item takes no answer.
+  it("aPageWithASnapshotThenAnUpdateThatCannotBeReadMarksTheSessionsCopyAsTheCaches", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1050, "c17-poll", { rev: 2 }), itemEvent(1051, "c17-poll", { rev: 3, since: "yesterday" })], next: 1051, head: 1051 }));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    const session = app.session.get()!;
+    expect([(await cache.item(POLL))?.superseded, (await cache.item(POLL))?.rev]).toEqual([true, 2]);
+    expect([session.stored(POLL)?.superseded, session.stored(POLL)?.rev]).toEqual([true, 2]);
+    expect(session.stream.rows.find((row) => row.id === POLL)?.superseded).toBe(true);
+    const posts = f.requests.filter((r) => r.method === "POST" && r.path.startsWith("/v1/items/")).length;
+    expect(await session.flow.answer(new ItemCopies().show(session.stored(POLL)!), "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(f.requests.filter((r) => r.method === "POST" && r.path.startsWith("/v1/items/")).length).toBe(posts);
+    // The next snapshot that can be read, on the stream, clears both.
+    streams[0]!.push(sseOf(itemEvent(1052, "c17-poll", { rev: 4 })));
+    await settle();
+    expect([(await cache.item(POLL))?.superseded, session.stored(POLL)?.superseded, session.stored(POLL)?.rev]).toEqual([false, false, 4]);
+  });
+
   // A window that restarts under another key (7.8) closes the session of the key it ran under, and opens one for the database's.
   it("aPairingsSessionIsItsOwn", async () => {
     await pairedAs(EARLIER, await testKey());

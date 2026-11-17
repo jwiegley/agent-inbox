@@ -13,10 +13,11 @@
 // ended on an empty cache: a stream drawn empty would say what only a sync
 // can say (7.4).
 //
-// What cannot be read. An item a change names with no snapshot was updated
-// on hera in a form this build could not read: what the session holds of it
-// is marked `superseded`, as the cache marks its own copy, so that it reads
-// as needing the pane and takes no answer until a snapshot that can be read
+// What cannot be read. An item a change names as `unread` was updated on
+// hera in a form this build could not read, after any snapshot of it the
+// change brought: what the session holds of it, that snapshot included, is
+// marked `superseded`, as the cache marks its own copy, so that it reads as
+// needing the pane and takes no answer until a snapshot that can be read
 // takes its place. After a resync the stream's items are exactly the ones the
 // change brought; what the session held besides is kept among the items out
 // of the stream, marked the same way, since hera holds another state of it.
@@ -240,8 +241,10 @@ export class InboxSession {
 
   // One change of the engine, after the cache has taken what it names. The
   // counts and the health it carries are kept; its snapshots take their
-  // places, in the stream or out of it; an item it names with no snapshot is
-  // marked as superseded; the stream is updated; the flow is shown the
+  // places, in the stream or out of it; then each item whose latest word in
+  // the change could not be read (`unread`) is marked as superseded, whether
+  // or not the change brought an earlier snapshot of it, as a page of a
+  // catch-up may; the stream is updated; the flow is shown the
   // snapshots it watches and the holds the change brought; and the outbox is
   // flushed while hera is heard and the page is visible.
   async changed(change: SyncChange): Promise<void> {
@@ -250,8 +253,7 @@ export class InboxSession {
     if (change.health !== null) this.#health = change.health;
     if (change.resynced) this.#replace(change.snapshots);
     else for (const snapshot of change.snapshots) this.#take(snapshot);
-    const read = new Set(change.snapshots.map((snapshot) => snapshot.id));
-    for (const id of change.items) if (!read.has(id)) this.#supersede(id);
+    for (const id of change.unread) this.#supersede(id);
     if (change.serverTime !== null) {
       this.#mayShow = true;
       this.synced.set(true);

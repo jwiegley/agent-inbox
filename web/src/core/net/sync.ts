@@ -166,10 +166,22 @@ export interface SyncChange {
   //
   // So an id of `items` with no snapshot here is an update that could not be
   // read, and an item with two snapshots in a page has both, the later last.
-  // A snapshot may be older than the one the cache keeps, where another tab
-  // stored a later event first: an item's own `seq` says which is the later.
-  // [] for a change that brought no item.
+  // The converse does not hold: an item with a snapshot here may have had a
+  // later update in the same page that could not be read, which `unread`
+  // names. A snapshot may be older than the one the cache keeps, where
+  // another tab stored a later event first: an item's own `seq` says which
+  // is the later. [] for a change that brought no item.
   snapshots: Item[];
+  // The ids of `items` whose latest word in the change could not be read,
+  // each once: hera holds a later state of the item than any snapshot here.
+  // Of a page, every item whose last event in it could not be read, whether
+  // or not an earlier event of the page brought a snapshot of it, which is
+  // what the cache is given to mark (writesOf); of the stream, the item of an
+  // event that could not be read. What a screen holds of each is to be marked
+  // as superseded once the change's snapshots are taken. [] for a resync, a
+  // reload and every other change: what could not be read of the open items
+  // names no item.
+  unread: string[];
   // The chat messages (C2.2) and the holds (C2.3) read, in their order. The cache keeps neither (7.3).
   messages: ChatMessage[];
   holds: Hold[];
@@ -279,8 +291,8 @@ type Step = "resync" | "reload" | "backoff" | "over";
 
 // A change that carries `part` and nothing else.
 function changeOf(part: Partial<SyncChange>): SyncChange {
-  return { items: [], snapshots: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null, resynced: false, revoked: false,
-    ...part };
+  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null, resynced: false,
+    revoked: false, ...part };
 }
 
 // The ids of the items, each once, in the order they first came.
@@ -672,8 +684,9 @@ export class SyncEngine {
   // A page is written by #keep, as far as the cache has not taken it already,
   // and is reported whole either way: the engine's place becomes the page's
   // `next`. After that the events that could not be read are counted, the
-  // change is reported, and the served digests are checked while that check
-  // is on. A page that was taken is reported even when the page went hidden
+  // change is reported, with the items whose last event in the page could
+  // not be read as its `unread`, the list the cache is given to mark, and the
+  // served digests are checked while that check is on. A page that was taken is reported even when the page went hidden
   // meanwhile, since no later sync brings its events again.
   async #catchUp(signal: AbortSignal): Promise<void> {
     for (;;) {
@@ -683,13 +696,13 @@ export class SyncEngine {
       const atHead = page.next === page.head;
       if (!atHead && page.next <= at.cursor) throw new SyncStalled();
       const { items: brought, messages, holds, unreadable } = readEvents(page.events, page.next);
-      const items = writesOf(brought).items;
+      const { items, superseded: unread } = writesOf(brought);
       const now = this.#fn.now();
       await this.#keep(brought, { next: page.next, counts: page.counts, health: page.health, roster: page.roster, syncedAt: atHead ? now : null, at: now }, at);
       this.#at = { epoch: at.epoch, cursor: Math.max(at.cursor, page.next) };
       this.#count(unreadable);
       this.#report({
-        items: idsOf(brought), snapshots: items, messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit,
+        items: idsOf(brought), snapshots: items, unread, messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit,
         serverTime: atHead ? page.server_time : null,
       });
       signal.throwIfAborted();
@@ -792,19 +805,19 @@ export class SyncEngine {
   // among them whose envelope cannot be read may still name its item
   // (wire/events.ts): hera has sent a later state of that item, so what the
   // cache keeps of it is marked, in the write that moves the cursor past the
-  // event, and the change names the item, as for a snapshot that could not
-  // be read (#event). One that moves no cursor, the engine having taken its
+  // event, and the change names the item, among its `unread` too, as for a
+  // snapshot that could not be read (#event). One that moves no cursor, the engine having taken its
   // seq already, marks nothing.
   async #unreadable(message: SseMessage): Promise<void> {
     const itemId = unreadItemOf(message);
     const taken = await this.#advanceTo(message.id, itemId);
     if (isKnown(KNOWN.eventType, message.event ?? "")) this.#count(1);
-    this.#report(taken && itemId !== null ? { items: [itemId] } : {});
+    this.#report(taken && itemId !== null ? { items: [itemId], unread: [itemId] } : {});
   }
 
   // One event of the stream. An `item` event whose snapshot could not be
   // read marks what the cache keeps of its item, is counted, and names the
-  // item in its change. One whose seq is not above the engine's own
+  // item in its change, among its `unread` too. One whose seq is not above the engine's own
   // place was taken by this engine already, from its sync, and reported
   // then: it is left alone, and nothing is reported. Else it is taken
   // (#take): an item and a device are written with the cursor in one
@@ -842,7 +855,7 @@ export class SyncEngine {
         // A snapshot that could not be read: what the cache keeps of its item is marked, with the cursor.
         await this.#take(seq, payload.itemId === null ? {} : { superseded: payload.itemId });
         this.#count(1);
-        this.#report({ items: payload.itemId === null ? [] : [payload.itemId] });
+        this.#report(payload.itemId === null ? {} : { items: [payload.itemId], unread: [payload.itemId] });
         return;
     }
   }

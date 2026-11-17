@@ -62,7 +62,7 @@ const CONNECTION: Connection = { lastHeardMs: T0, lastSyncedMs: T0, refusalLine:
 
 // A change that carries `part` and nothing else, as the engine makes one (net/sync.ts).
 function change(part: Partial<SyncChange> = {}): SyncChange {
-  return { items: [], snapshots: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
+  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
     resynced: false, revoked: false, ...part };
 }
 
@@ -313,8 +313,8 @@ describe("the item screen's model: the coordinator's rulings", () => {
   it("anUpdateThatCouldNotBeReadLeavesTheItemOnScreenUnanswerableUntilOneThatCan", async () => {
     const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
     expect([m.view.get().screen!.bar.type, m.view.get().screen!.content.context, readsOf(POLL)]).toEqual(["options", "THE POLL'S CONTEXT", 1]);
-    // The change names the item and brings no snapshot of it.
-    await session.changed(change({ items: [POLL] })); m.refresh();
+    // The change names the item, brings no snapshot of it, and says that its latest word could not be read.
+    await session.changed(change({ items: [POLL], unread: [POLL] })); m.refresh();
     expect([session.stored(POLL)!.superseded, session.stored(POLL)!.rev]).toEqual([true, 1]);
     expect(m.view.get().screen!.bar).toEqual({ type: "needsPane", reason: "Answer in the pane." });
     expect([m.view.get().id, m.view.get().screen!.content.question, m.view.get().shown!.item.superseded]).toEqual([POLL, POLL_ASK, true]);
@@ -340,7 +340,7 @@ describe("the item screen's model: the coordinator's rulings", () => {
   it("aWholeCopyAboveTheMarkedSnapshotIsShownAndAnswered", async () => {
     const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
     f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S LATER CONTEXT", { rev: 2 }));
-    await session.changed(change({ items: [POLL] })); m.refresh();
+    await session.changed(change({ items: [POLL], unread: [POLL] })); m.refresh();
     expect(m.view.get().screen!.bar.type).toBe("needsPane");
     await settle();
     const v = m.view.get();

@@ -45,7 +45,7 @@ import { Outbox } from "../../../src/core/store/outbox";
 import { DEFAULT_SETTINGS, SettingsStore } from "../../../src/core/store/settings";
 import type { TimingRecord } from "../../../src/core/store/timing";
 import { navigationTitle, presentRow } from "../../../src/core/stream/row";
-import { rowActions } from "../../../src/core/stream/rowActions";
+import { rowActions, rowKeyAnswer } from "../../../src/core/stream/rowActions";
 import { decodeEvent } from "../../../src/core/wire/events";
 import type { Hold } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
@@ -114,7 +114,7 @@ const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
 
 // A change that carries `part` and nothing else, as the engine makes one (net/sync.ts).
 function change(part: Partial<SyncChange> = {}): SyncChange {
-  return { items: [], snapshots: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
+  return { items: [], snapshots: [], unread: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
     resynced: false, revoked: false, ...part };
 }
 
@@ -602,11 +602,33 @@ describe("one session for a pairing: what the flow, the stream and the log are t
     await swipe;
     expect(sending(b)).toEqual([POLL]);
     // hera updates the item in a form this build cannot read, and a sync a minute on reaches its head.
-    await b.session.changed(change({ items: [POLL] }));
+    await b.session.changed(change({ items: [POLL], unread: [POLL] }));
     await b.clock.advance(61_000);
     await b.session.changed(page([], { serverTime: formatWireTime(T0 + 61_000) }));
     expect(sending(b), "the old snapshot, without the answer, is no word of hera's").toEqual([POLL]);
     await b.session.changed(page([sample(POLL, { seq: 1014, rev: 2 })], { serverTime: formatWireTime(T0 + 62_000) }));
+    expect(sending(b)).toEqual([]);
+  });
+
+  // The same where the two came in one page of a catch-up (the fix wave's
+  // ruling R3, the review's S3): the page brought a snapshot of the item that
+  // could be read and then an update of it that could not, so the change
+  // carries the snapshot and names the item among those whose latest word
+  // was not read. That snapshot is no word of hera's either.
+  it("aSnapshotWhoseLaterUpdateInItsPageCouldNotBeReadIsNotShownToTheFlow", async () => {
+    const b = await following();
+    const posted = gate(b.f, "POST", answerOf(POLL), { fail: true });
+    const swipe = b.session.swipeAnswer(show(sample(POLL)), "1", false);
+    await until(() => b.f.requests.length === 1);
+    await b.session.flow.undo();
+    posted.open();
+    await swipe;
+    expect(sending(b)).toEqual([POLL]);
+    await b.clock.advance(61_000);
+    await b.session.changed(page([sample(POLL, { seq: 1050, rev: 2 })], { unread: [POLL], serverTime: formatWireTime(T0 + 61_000) }));
+    expect(b.session.stored(POLL)).toMatchObject({ rev: 2, superseded: true });
+    expect(sending(b), "the snapshot the page brought, without the answer, is no word of hera's").toEqual([POLL]);
+    await b.session.changed(page([sample(POLL, { seq: 1052, rev: 3 })], { serverTime: formatWireTime(T0 + 62_000) }));
     expect(sending(b)).toEqual([]);
   });
 
@@ -647,8 +669,8 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     const b = await following();
     const before = b.session.stored(POLL)!;
     expect(rowActions(before, b.session.local.get(), true, false).leading[0]).toMatchObject({ type: "answer", key: "1" });
-    // The change names the item and brings no snapshot of it.
-    await b.session.changed(change({ items: [POLL] }));
+    // The change names the item, brings no snapshot of it, and says that its latest word could not be read.
+    await b.session.changed(change({ items: [POLL], unread: [POLL] }));
     const held = b.session.stored(POLL)!;
     expect(held.superseded).toBe(true);
     expect(presentRow(held, b.session.local.get(), b.clock.now(), "UTC").marks).toEqual([{ kind: "needsPane" }]);
@@ -663,8 +685,38 @@ describe("one session for a pairing: the coordinator's rulings", () => {
     expect(now.superseded).toBe(false);
     expect(answerBar(now, null, "standard", b.session.local.get()).type).toBe("options");
     // An item out of the stream is marked the same way.
-    await b.session.changed(change({ items: ["qna:e1e2e3e4e5e6"] }));
+    await b.session.changed(change({ items: ["qna:e1e2e3e4e5e6"], unread: ["qna:e1e2e3e4e5e6"] }));
     expect(b.session.stored("qna:e1e2e3e4e5e6")?.superseded).toBe(true);
+  });
+
+  // The fix wave's ruling R3 (the review's S3). A page of a catch-up carries
+  // every event since the cursor, so a snapshot of an item that could be read
+  // and then an update of it that could not come in one change: the engine
+  // reports the snapshot, and names the item in `unread`. The session takes
+  // the snapshot and then marks it, as it marks one a frame of the stream
+  // could not bring: the row offers Open alone, the bar needs the pane and
+  // the flow refuses. The other order, an update that could not be read and
+  // then a snapshot that could, leaves the item clear.
+  it("aSnapshotFollowedInItsPageByAnUpdateThatCannotBeReadNeedsThePane", async () => {
+    const b = await following();
+    await b.session.changed(page([sample(POLL, { seq: 1050, rev: 2 })], { unread: [POLL] }));
+    const held = b.session.stored(POLL)!;
+    expect([held.seq, held.rev, held.superseded]).toEqual([1050, 2, true]);
+    expect(presentRow(held, b.session.local.get(), b.clock.now(), "UTC").marks).toEqual([{ kind: "needsPane" }]);
+    expect(rowActions(held, b.session.local.get(), true, false).leading).toEqual([{ type: "open" }]);
+    expect(rowKeyAnswer(held, b.session.local.get(), false, { type: "choose", index: 0 })).toBeNull();
+    expect(answerBar(held, null, "standard", b.session.local.get())).toEqual({ type: "needsPane", reason: "Answer in the pane." });
+    expect(await b.session.flow.answer(show(held), "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(b.session.stream.rows.find((row) => row.id === POLL)?.superseded).toBe(true);
+    expect(b.f.requests).toEqual([]);
+    // The other order in one page: the update that could not be read came first, and the snapshot is the item's latest word.
+    await b.session.changed(page([sample(POLL, { seq: 1053, rev: 3 })]));
+    const now = b.session.stored(POLL)!;
+    expect([now.rev, now.superseded, answerBar(now, null, "standard", b.session.local.get()).type]).toEqual([3, false, "options"]);
+    // An item out of the stream is marked the same way, and one the session does not hold is passed over.
+    const gone = sample(NOTICE, { seq: 1054, rev: 3, state: "read", stream: null });
+    await b.session.changed(page([gone], { unread: [NOTICE, "qna:0000000000ff"] }));
+    expect([b.session.stored(NOTICE)?.superseded, b.session.stored("qna:0000000000ff")]).toEqual([true, null]);
   });
 
   it("aResyncMakesTheStreamExactlyWhatItBroughtAndSyncedWaitsForTheNextHead", async () => {
