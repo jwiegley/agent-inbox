@@ -435,9 +435,10 @@ def test_config_takes_every_key_it_lists(tmp_path):
     assert load_config("prod", state_dir=tmp_path).factor_helper_sha256 == "a" * 64
     keys = set(tomllib.loads((tmp_path / "gateway.toml").read_text()))
     # every key the configuration lists, `agent_mail` among them, and no other, but the notifier's, which are whole or
-    # absent together and have their own tests below (C7.6), and the web mode's three, which stand only with
-    # `listen = "loopback"` and have theirs in tests/test_web_config.py (C0.7)
-    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS) - set(WEB_KEYS)
+    # absent together and have their own tests below (C7.6), and the web mode's three and web push's `push_contact`,
+    # which stand only with `listen = "loopback"` and have theirs in tests/test_web_config.py (C0.7) and
+    # tests/test_push_config.py (C7.10)
+    assert keys == KEYS - set(HA_KEYS) - set(HA_OPTIONS) - set(WEB_KEYS) - {"push_contact"}
 
 def test_the_command_line_refuses_a_gateway_toml_with_a_key_not_listed_on_one_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli, "COMMANDS", {})

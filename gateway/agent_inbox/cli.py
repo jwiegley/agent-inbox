@@ -19,7 +19,7 @@ from pathlib import Path
 from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
-from agent_inbox.config import Config, StatePaths, load_config, record_factor_helper_sha256
+from agent_inbox.config import Config, StatePaths, load_config, new_vapid_key_text, record_factor_helper_sha256
 from agent_inbox.devfleet import fakeha, fleet
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
@@ -100,12 +100,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the command that `argv` names on the gateway.toml of its environment, or, for a command that reads none,
-    `disable`, `enable` and `devices`, on its state directory's paths alone. A gateway.toml that cannot be read, as
-    one not there, or that `load_config` refuses, as one that is not UTF-8 or not TOML, one with a key not listed or
-    one whose address is not unicast IPv4, is one line on stderr and exit 2, as a usage error is (`_config_refused`);
-    so is a store that is the other environment's (`store.WrongEnvironment`), which no command acts on; and so,
-    before anything is read or made, is a `--state-dir` that is the other environment's own state directory
-    (`config.StatePaths.of`; M29's second half, the residual round's ruling)."""
+    `disable`, `enable`, `devices` and `vapid new`, on its state directory's paths alone. A gateway.toml that cannot
+    be read, as one not there, or that `load_config` refuses, as one that is not UTF-8 or not TOML, one with a key not
+    listed or one whose address is not unicast IPv4, is one line on stderr and exit 2, as a usage error is
+    (`_config_refused`); so is a store that is the other environment's (`store.WrongEnvironment`), which no command
+    acts on; and so, before anything is read or made, is a `--state-dir` that is the other environment's own state
+    directory (`config.StatePaths.of`; M29's second half, the residual round's ruling)."""
     args = build_parser().parse_args(argv)
     try:
         paths = StatePaths.of(args.env, args.state_dir)
@@ -392,6 +392,17 @@ def devices(args: argparse.Namespace, cfg: StatePaths) -> int:
         listed = roster(db)
     for device in listed:
         print(f"{device['device_id']}  {device['state']}  {device['platform']}  {' '.join(device['name'].split())}")
+    return 0
+
+
+@command("vapid new", "print a new VAPID key for web push, for John to store; nothing is written", reads_config=False)
+def vapid_new(args: argparse.Namespace, cfg: StatePaths) -> int:
+    """Print a new VAPID key (C7.10; CC-87), its one line on stdout, and on stderr where John stores it and what a new
+    key ends; return 0. Nothing is read and nothing written: no gateway.toml, no store, no keychain and no file, so the
+    key is in no place until John puts it in one."""
+    print(new_vapid_key_text())
+    print("Store it as the keychain item agent-inbox-vapid-key, or for the development gateway as the file vapid-key, "
+          "mode 0600, in its state directory. A new key ends every web push subscription.", file=sys.stderr)
     return 0
 
 
