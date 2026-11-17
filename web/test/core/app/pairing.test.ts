@@ -1227,6 +1227,84 @@ describe("the pairing flow (5.2, 5.4)", () => {
     expect([three.step.get(), locks.held("pairing")]).toEqual([ELSEWHERE, HELD]);
   });
 
+  // KR3 of the residual round, the re-reviewer's probe: the tab that pairs is closed, John confirms at
+  // hera, and the tab that is still open had found the lock held.
+  it("aTabThatFoundTheLockHeldTakesTheWaitUpWhenItLooksAgain", async () => {
+    // Two tabs: the first waits for hera; the second was opened meanwhile, and then offered the link.
+    const twoTabs = async (): Promise<{ first: { flow: PairingFlow; gone: () => void }; second: PairingFlow; steps: PairingStep[] }> => {
+      await setUp();
+      const first = leavingPage();
+      await toConfirm(first.flow);
+      const second = makeFlow();
+      await second.resume();
+      expect(second.step.get()).toEqual({ name: "idle" });
+      await second.offer(CODE);
+      expect(second.step.get()).toEqual(ELSEWHERE);
+      const steps: PairingStep[] = [];
+      second.step.subscribe((step) => { steps.push(step); });
+      return { first, second, steps };
+    };
+
+    // While the first tab pairs, a second look finds the lock held as the first did, and touches nothing.
+    let { first, second, steps } = await twoTabs();
+    const record = await keys.pending();
+    await second.resume();
+    await settle();
+    expect([steps, await keys.pending(), polls().length, locks.held("pairing")]).toEqual([[], record, 1, HELD]);
+    // The first tab is closed, and John confirms at hera. No page asks: the second tab keeps its line.
+    first.gone();
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(120_000);
+    expect([second.step.get(), await keys.active(), (await keys.pending())?.deviceId, polls().length, locks.held("pairing")]).toEqual([ELSEWHERE, null, DEVICE, 1, FREE]);
+    // It looks again, as when its page is shown: the wait is its own now, hera is asked, and the device is paired.
+    await second.resume();
+    await settle();
+    expect([second.step.get(), (await keys.active())?.deviceId, await keys.pending(), paired, polls().length, locks.held("pairing")]).toEqual([{ name: "paired" }, DEVICE, null, [DEVICE], 2, FREE]);
+    expect([keyId(polls()[1]!), await verifies(polls()[1]!)]).toEqual([DEVICE + ".sig", true]);
+
+    // Where hera still waits, the tab shows the code the wait kept, holds the lock, and polls on.
+    ({ first, second, steps } = await twoTabs());
+    first.gone();
+    await second.resume();
+    await settle();
+    expect([second.step.get(), steps, (await keys.pending())?.deviceId, polls().length, locks.held("pairing")]).toEqual([WAITING, [{ name: "confirm", code: "734 394", line: null }, WAITING], DEVICE, 2, HELD]);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([second.step.get(), (await keys.active())?.deviceId, locks.held("pairing")]).toEqual([{ name: "paired" }, DEVICE, FREE]);
+
+    // Past the lapse the wait is its last look alone: the line of another window, true no more, gives way,
+    // the code is not shown again, and hera's answer decides.
+    ({ first, second, steps } = await twoTabs());
+    first.gone();
+    slept = PENDING_MS + 60_000;
+    await second.resume();
+    await settle();
+    expect([steps, await keys.pending(), await keys.active(), polls().length, locks.held("pairing")]).toEqual([[{ name: "idle" }, LAPSED], null, null, 2, FREE]);
+
+    // A tab that was opened meanwhile and offered nothing, and so stayed idle, looks again in the same way.
+    await setUp();
+    first = leavingPage();
+    await toConfirm(first.flow);
+    const opened = makeFlow();
+    await opened.resume();
+    expect([opened.step.get(), polls().length]).toEqual([{ name: "idle" }, 1]);
+    first.gone();
+    await opened.resume();
+    await settle();
+    expect([opened.step.get(), polls().length, locks.held("pairing")]).toEqual([WAITING, 2, HELD]);
+
+    // Any other line stands until a code is offered: an open is not a way past it.
+    await setUp();
+    first = leavingPage();
+    await toConfirm(first.flow);
+    first.gone();
+    const other = makeFlow();
+    await other.paste("hello");
+    await other.resume();
+    await settle();
+    expect([other.step.get(), (await keys.pending())?.deviceId, polls().length]).toEqual([NOT_A_LINK, DEVICE, 1]);
+  });
+
   // PairingFlowContractTests.theSameLinkAgainIsLeftAloneAndAnotherReplacesTheAttempt, as 5.2 changes its
   // second half: the other link waits for its own tap.
   it("theSameLinkAgainIsLeftAloneAndAnotherReplacesTheAttempt", async () => {

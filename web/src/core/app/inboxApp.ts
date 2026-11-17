@@ -266,10 +266,17 @@ export class InboxApp {
   // A page that is shown reads which key the database holds now, since
   // another window may have changed it while this one was away: with an
   // engine, at the sync the engine begins; without one, here.
+  //
+  // And it looks again for a pairing's wait to take up: one that another
+  // window held when this page last looked, and has left since, as a window
+  // that was closed while John was at hera. The flow does that only while it
+  // has nothing in flight (pairingFlow.ts). Before start() has read the key
+  // it is start()'s to do.
   setVisible(visible: boolean): void {
     this.#visible = visible;
     this.#inForce?.engine.setVisible(visible);
     if (visible && this.#inForce === null) void this.#follow();
+    if (visible && this.phase.get() !== "starting") void this.pairing.resume();
     this.pairing.wake();
   }
 

@@ -36,7 +36,7 @@ import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, GENERATOR_FINGERPRINT, T0, scalarOneKey } from "../../support/keys";
-import { TestLocks } from "../../support/locks";
+import { TestLocks, closableTab } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import { ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
@@ -897,6 +897,43 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
     await clock.advance(POLL_MS);
     expect([one.pairing.step.get(), one.phase.get(), one.device.get()?.deviceId, one.syncState.get()]).toEqual([{ name: "paired" }, "paired", DEVICE, { name: "live" }]);
     expect([(await keys.active())?.deviceId, await keys.pending(), locks.held("pairing")]).toEqual([DEVICE, null, { exclusive: 0, shared: 0 }]);
+  });
+
+  // KR3 of the residual round, the re-reviewer's probe: the window that pairs is closed after the second
+  // found its lock held, and John confirms at hera. The window still open looks again when it is shown.
+  it("aWaitWhoseOwnWindowWasClosedIsTakenUpByTheWindowStillOpenWhenItIsShown", async () => {
+    f.on("GET", "/v1/sync", PENDING);
+    // The first window, which will be closed: its timers stand still from then on, and the browser lets go of its locks.
+    const tab = closableTab(locks);
+    const one = makeApp({ locks: tab.port, sleep: new TestClock().sleep });
+    await one.start(true);
+    await toConfirm(one);
+    const two = await secondWindow();
+    await two.start(true);
+    await two.offerCode(CODE);
+    const ELSEWHERE = { name: "failed", line: "Pairing is under way in another window of this browser." };
+    expect(two.pairing.step.get()).toEqual(ELSEWHERE);
+    // Shown again while the first window still pairs, it finds the lock held as before.
+    two.setVisible(false);
+    two.setVisible(true);
+    await settle();
+    expect([two.pairing.step.get(), signedBy(DEVICE).length, locks.held("pairing")]).toEqual([ELSEWHERE, 1, { exclusive: 1, shared: 0 }]);
+
+    // The first window is closed, and is no window of the test's from here on. John confirms at hera.
+    tab.close();
+    apps.splice(apps.indexOf(one), 1);
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    await clock.advance(120_000);
+    expect([two.pairing.step.get(), two.phase.get(), signedBy(DEVICE).length, (await keys.pending())?.deviceId]).toEqual([ELSEWHERE, "unpaired", 1, DEVICE]);
+    // The window still open is hidden and shown: it takes the wait up, asks hera, and is paired.
+    two.setVisible(false);
+    await settle();
+    expect([two.pairing.step.get(), signedBy(DEVICE).length]).toEqual([ELSEWHERE, 1]);
+    two.setVisible(true);
+    await settle();
+    expect([two.pairing.step.get(), two.phase.get(), two.device.get()?.deviceId, two.syncState.get()]).toEqual([{ name: "paired" }, "paired", DEVICE, { name: "live" }]);
+    expect([(await keys.active())?.deviceId, await keys.pending(), locks.held("pairing")]).toEqual([DEVICE, null, { exclusive: 0, shared: 0 }]);
+    expect(signedBy(DEVICE).slice(1).map((sent) => sent.path + "?" + sent.query)).toEqual([POLL_SYNC, FIRST_SYNC, "/v1/stream?after=1001"]);
   });
 
   it("storageSaysWhetherItPersists", async () => {

@@ -40,8 +40,9 @@
 // took a wait up, until its commit, its failure or its lapse. A tab that is
 // offered a code while another holds the lock touches nothing, and says that
 // a pairing is under way in another window; a tab opened meanwhile leaves the
-// wait to the tab that holds it. The link of a flow's own wait, offered to it
-// again, is left alone.
+// wait to the tab that holds it, and looks again each time it is shown, so
+// that a wait whose own tab was closed is taken up by a tab that is still
+// open. The link of a flow's own wait, offered to it again, is left alone.
 //
 // The step changes at once, with what the flow is about; the key store
 // follows. No method here rejects: what fails is a step with its line, and
@@ -396,12 +397,21 @@ export class PairingFlow {
   // shown again: a device hera took meanwhile is committed, and any other
   // answer drops the key, with the lapse's line. That last look goes on after
   // this has resolved. A key hera never named is dropped, and the step stays
-  // `idle`. It does nothing unless the step is `idle` with nothing in flight.
+  // as it was.
   //
   // A pending key whose lock another tab or window holds is that tab's
-  // pairing, on its way: this open touches nothing.
+  // pairing, on its way: this open touches nothing. That tab may be closed
+  // before hera answers, and its wait left with no page to ask. So the page
+  // calls this again each time it is shown, and it runs from the step that
+  // says a pairing is under way in another window as it does from `idle`:
+  // once the lock is free, the wait is taken up here. The line of another
+  // window is then true no more, and gives way: to the code, or past the
+  // lapse to `idle`, as a reload would show it. From any other step, and
+  // while anything is in flight, it does nothing.
   async resume(): Promise<void> {
-    if (this.step.get().name !== "idle" || this.#turn !== null) return;
+    const from = this.step.get();
+    const elsewhere = from.name === "failed" && from.line === pairingInAnotherWindow;
+    if ((from.name !== "idle" && !elsewhere) || this.#turn !== null) return;
     const turn = this.#take();
     if ((await this.#readPending()) === null || !this.#isCurrent(turn)) {
       if (this.#isCurrent(turn)) this.#turn = null;
@@ -461,6 +471,7 @@ export class PairingFlow {
     turn.link = pending.link;
     // Past the lapse the wait is its last look alone, and the code is not shown for it.
     if (this.#fn.now() - postedAt < PENDING_MS) this.#show({ name: "confirm", code: groupCode(code), line: null });
+    else if (elsewhere) this.#show({ name: "idle" });
     void this.#wait(turn, { deviceId, privateKey: pending.privateKey, point: pending.point }, deviceId, postedAt);
   }
 
