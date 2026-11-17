@@ -1,4 +1,6 @@
-/* The base: system fonts, sizes in rem, both colour schemes. Nothing is fetched. */
+/* The base: system fonts, sizes in rem, both colour schemes by the system's
+   own colours. Nothing is fetched. The root carries its layout as a class,
+   layout-one, layout-two or layout-three (the design, section 8). */
 :root {
   color-scheme: light dark;
   font-family: system-ui, sans-serif;
@@ -9,8 +11,154 @@
 body {
   margin: 0;
   font-size: 1rem;
+  background: Canvas;
+  color: CanvasText;
 }
 
-main {
+p,
+h2 {
+  margin: 0 0 0.5rem;
+}
+
+h2 {
+  font-size: 1.125rem;
+}
+
+/* Tap targets: 44 CSS pixels at the least, for the buttons, the field and the entries. */
+button,
+input {
+  box-sizing: border-box;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid GrayText;
+  border-radius: 0.5rem;
+  font: inherit;
+}
+
+input {
+  width: 100%;
+}
+
+button.primary {
+  background: Highlight;
+  color: HighlightText;
+}
+
+button:disabled {
+  background: Canvas;
+  color: GrayText;
+}
+
+/* The freshness line, over every screen. */
+.freshness {
+  margin: 0;
+  padding: 0.25rem 1rem;
+  border-bottom: 1px solid GrayText;
+  font-size: 0.875rem;
+}
+
+/* The frame: one pane under 700 pixels; the list and the detail from 700; the sidebar beside them from 1,100. */
+.frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.layout-two .frame {
+  grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr);
+}
+
+.layout-three .frame {
+  grid-template-columns: 12rem minmax(18rem, 24rem) minmax(0, 1fr);
+}
+
+.pane {
+  min-width: 0;
   padding: 1rem;
+}
+
+.layout-two .pane + .pane,
+.layout-three .pane + .pane {
+  border-left: 1px solid GrayText;
+}
+
+/* The entries: a row in a header, a column in the sidebar. */
+.entries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.layout-three .entries {
+  flex-direction: column;
+}
+
+.entries a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 0.5rem;
+}
+
+/* The pairing screens: a full page in one column, a centred card otherwise. */
+.pair {
+  padding: 1rem;
+}
+
+.layout-two .pair,
+.layout-three .pair {
+  max-width: 28rem;
+  margin: 4rem auto;
+  padding: 1.5rem;
+  border: 1px solid GrayText;
+  border-radius: 0.75rem;
+}
+
+.pair-form label {
+  display: block;
+  margin-bottom: 0.5rem;
+}
+
+.pair .code {
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.choices {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.failed {
+  margin: 0.5rem 0 0;
+}
+
+.app > .failed {
+  padding: 0 1rem;
+}
+
+/* This device: a label and its value to a row; an id or a fingerprint breaks where it must. */
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+}
+
+.row .label {
+  min-width: 4rem;
+  color: GrayText;
+}
+
+.row .value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, monospace;
 }

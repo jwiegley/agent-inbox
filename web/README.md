@@ -46,6 +46,14 @@ lines of each emitted file's path and hash. `scripts/stamp.mjs` writes it into
 `dist/index.html`. The gateway serves `web/dist`; in development it looks each
 file up as it is asked, so a rebuild shows at the next reload.
 
+What the page is at this point: the shell. It makes the Trusted Types policy
+first, opens its database, pairs (from the link's fragment, or from the link
+or the code pasted into the unpaired screen's field), syncs while it is
+visible, and shows the freshness line and, under Settings, the block of this
+device: its id, its key's fingerprint, the storage line and the build. The
+frame has its three layouts by the window's width and its five entries, and
+its panes are empty until the stream plan.
+
 ## Unit tests
 
 ```sh

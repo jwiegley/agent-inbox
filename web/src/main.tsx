@@ -1,6 +1,105 @@
-// The mount. The Trusted Types policy and the wiring join it in later tasks.
+// The page's start, in the one order that holds (the design, 5.2, 6.1 and
+// 7.3): the Trusted Types policy before anything else; the build's stamp;
+// the database; the app over the browser's own network, clock and storage;
+// the pairing code out of the URL; the mount; and only then the app's start.
 import { render } from "preact";
+import { InboxApp } from "./core/app/inboxApp";
+import { codeFromFragment } from "./core/app/pairLink";
+import { cleanHistoryState, parseRoute } from "./core/app/routes";
+import { storeCouldNotBeRead } from "./core/lines";
+import { openDb } from "./core/store/db";
+import { isBundleId } from "./core/wire/ids";
+import { makeInboxPolicy } from "./policy";
+import type { TrustedTypesLike } from "./policy";
 import "./styles/base.css";
+import { App } from "./ui/App";
 
-const app = document.getElementById("app");
-if (app !== null) render(<main />, app);
+// Whether `value` is a policy factory, as far as this page uses one.
+function isPolicyFactory(value: unknown): value is TrustedTypesLike {
+  return typeof value === "object" && value !== null && "createPolicy" in value && typeof value.createPolicy === "function";
+}
+
+// The browser's policy factory, in an engine that has Trusted Types.
+function trustedTypesOf(global: object): TrustedTypesLike | undefined {
+  const factory: unknown = Reflect.get(global, "trustedTypes");
+  return isPolicyFactory(factory) ? factory : undefined;
+}
+
+// The browser's storage manager when it can be asked both questions of 5.4;
+// null in a browser, or on an origin, that gives the page none.
+function storageOf(browser: Navigator): { persist(): Promise<boolean>; persisted(): Promise<boolean> } | null {
+  const storage = browser.storage;
+  return typeof storage?.persist === "function" && typeof storage.persisted === "function" ? storage : null;
+}
+
+// Resolves once `ms` have passed; rejects, and leaves no timer behind, when `signal` aborts first.
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason);
+      return;
+    }
+    const aborted = (): void => {
+      window.clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", aborted);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", aborted, { once: true });
+  });
+}
+
+// Everything after the policy and the stamp. `bundle` is the build's id.
+async function boot(bundle: string): Promise<void> {
+  const root = document.getElementById("app") ?? document.body;
+  let db: IDBDatabase;
+  try {
+    db = await openDb();
+  } catch {
+    // A browser that gives the page no storage: the one line, and nothing is started.
+    render(<p data-testid="storage-failed">{storeCouldNotBeRead}</p>, root);
+    return;
+  }
+  const now = (): number => Date.now();
+  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const app = new InboxApp({
+    db,
+    fetch,
+    origin: location.origin,
+    bundle,
+    timeZone,
+    now,
+    sleep,
+    setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimeout: (id) => {
+      if (typeof id === "number") window.clearTimeout(id);
+    },
+    storage: storageOf(navigator),
+    // C5.1's check runs against the development gateway only, and an end-to-end test that sees this line fails.
+    onDigestMismatch: (itemId) => console.error("C5.1: display digest differs: " + itemId),
+  });
+
+  // 5.2 step 3: the code is read and the fragment is gone from the URL, and
+  // so from the browser's history, before anything else reads the URL.
+  const fragment = location.hash;
+  const hadFragment = location.href.includes("#");
+  const code = codeFromFragment(fragment);
+  if (hadFragment) history.replaceState(cleanHistoryState(history.state), "", location.pathname);
+
+  render(<App app={app} now={now} timeZone={timeZone} />, root);
+  document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));
+  window.addEventListener("online", () => app.online());
+  await app.start(document.visibilityState === "visible");
+
+  // Nothing is sent before the tap: a code is only offered. A pairing link
+  // whose fragment held no code reads as pasted text that is no pairing link.
+  if (code !== null) await app.offerCode(code);
+  else if (hadFragment && parseRoute(location.pathname)?.name === "pair") await app.pairing.paste(fragment);
+}
+
+makeInboxPolicy(trustedTypesOf(globalThis));
+const bundle = document.querySelector('meta[name="inbox-bundle"]')?.getAttribute("content") ?? "";
+if (!isBundleId(bundle)) throw new Error("unstamped build");
+void boot(bundle);
