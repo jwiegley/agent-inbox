@@ -1,0 +1,2152 @@
+// The answer, from the tap to its outcome (S6.5 to S6.8, S9.5, C3.1, C3.3,
+// C11.2): the shown version's digest, the strip at the tap, the hold and its
+// Undo, the lost and the unreadable 202, and what a sync then says. Groups of
+// tests, each named for where its tests come from.
+//
+// The first is the plan's own cases. Each of the others is a Swift file's
+// tests translated, each under its Swift name, onto what this flow carries so
+// far, an answer and its Undo: an item the Swift takes from a manifest by id
+// is the item of that id as the sample of that name serves it; a moment is a
+// number of milliseconds where the Swift has a Date; the Swift's item handed
+// to `answer` is the version a screen's copies show of it (the design, 7.6);
+// its connection, offline or not, is a boolean; and where the Swift's gateway
+// is its fake, hera's answers are scripted here, and what a sync would bring
+// is handed to `itemsChanged` and `holdsChanged` as hera serves it. There is
+// one origin, so a call that is lost is sent once where the Swift tries two
+// listeners. Where a Swift test makes a write other than an answer (Mark
+// read, Done for now), which this flow does not carry yet, the same is held
+// on an answer to another item, and the port ledger names each such line and
+// who owes the Swift's own. The last group is this client's own.
+//
+// The line an Undo shows while hera cannot be heard is `Offline` here, where
+// the Swift's is `Offline \u00B7 last synced 14:20`: this flow is told whether hera
+// is heard and not when it last was.
+//
+// The gateway is the judge of an item's document (digest.ts): a router card
+// without its fingerprint or its row id has one, so where the Swift expects
+// such a card refused it is answered here, and the item with no document is
+// the one with no options at all.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7", the check mark "\u2713", the warning sign "\u26A0".
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it } from "vitest";
+import { optionFor } from "../../../src/core/app/keyMap";
+import { digestOfItem } from "../../../src/core/digest";
+import { answerBar } from "../../../src/core/item/answerBar";
+import type { AnswerBar } from "../../../src/core/item/answerBar";
+import { AnswerFlow, stripTitle } from "../../../src/core/item/answerFlow";
+import type { FlowDeps, FlowResult } from "../../../src/core/item/answerFlow";
+import { ItemCopies } from "../../../src/core/item/copies";
+import type { Shown } from "../../../src/core/item/copies";
+import { holdMs } from "../../../src/core/item/hold";
+import { shownScreen } from "../../../src/core/item/itemScreen";
+import { offersUndoOfHold, stripLine } from "../../../src/core/item/strip";
+import type { Strip, StripTone } from "../../../src/core/item/strip";
+import * as L from "../../../src/core/lines";
+import { GatewayClient, GatewayError } from "../../../src/core/net/client";
+import { DraftStore } from "../../../src/core/store/drafts";
+import { openDb } from "../../../src/core/store/db";
+import { Outbox } from "../../../src/core/store/outbox";
+import { NO_MARKS } from "../../../src/core/stream/local";
+import { presentRow } from "../../../src/core/stream/row";
+import { decodeEvent } from "../../../src/core/wire/events";
+import type { Hold } from "../../../src/core/wire/events";
+import { isUuid, newUuid } from "../../../src/core/wire/ids";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Answer, Item, Receipt } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
+import { TestClock, settle } from "../../support/clock";
+import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { TestLocks } from "../../support/locks";
+import { fixture } from "../../support/node";
+import { itemEvent, refusal } from "../../support/pages";
+import { ScriptedFetch } from "../../support/scriptedFetch";
+import type { Answer as Scripted } from "../../support/scriptedFetch";
+
+const ORIGIN = "http://127.0.0.1:7444";
+const DEVICE = "7c1e2b9a40d3";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The items of the sample `name` as a sync serves them, in the order of its
+// events: each event's sample with the event's seq as its own and no context
+// (Fixtures.manifestItems).
+function manifest(name: string): Item[] {
+  return (parseJson(fixture(name)) as { events: { seq: number; item: string }[] }).events.map((entry) => {
+    const event = decodeEvent(parseJson(JSON.stringify(itemEvent(entry.seq, entry.item, { context: null }))));
+    if (event.payload.type !== "item") throw new Error("the sample " + entry.item + " did not read as an item");
+    return event.payload.item;
+  });
+}
+
+const STREAM = manifest("stream-basic"), DIALOGS = manifest("dialog-basic"), DECLARED = manifest("declared-basic"), FLEET = manifest("fleet-basic");
+
+// The item `id` of `items`, with the keys of `overrides` in place of its own.
+function from(items: Item[], id: string, overrides: Partial<Item> = {}): Item {
+  const found = items.find((one) => one.id === id);
+  if (found === undefined) throw new Error("the sample has no item " + id);
+  return { ...structuredClone(found), ...overrides };
+}
+
+// The item `id` of stream-basic, with the keys of `overrides` in place of its own.
+function sample(id: string, overrides: Partial<Item> = {}): Item {
+  return from(STREAM, id, overrides);
+}
+
+// The Swift tests' items of stream-basic, by their ids: the routine router
+// card, ares-pipeline's; the risky yes or no; the Positron poll, withheld;
+// the risky dialog that needs the pane; the steward's question that is ready;
+// clio's menu, routine.
+const POLL = "qna:2b3b5c56de32", YESNO = "qna:4a5b6c7d8e9f", POSITRON = "qna:7d0e4b1c9a2f", DIALOG = "qna:9f3c0d1e2a4b";
+const STQ = "stq:ingest-steward:ingest-2", MENU = "qna:c1c2c3c4c5c6";
+
+// `of` as hera serves it once nothing sends it to the pane: the sample
+// d3-permission carries the mark, and an item that needs the pane is refused
+// before the device asks whether hera can be reached.
+function actable(of: Item): Item {
+  return { ...of, marks: { ...of.marks, needs_pane: null } };
+}
+
+// The version of `of` a screen has shown: the first version a screen's copies keep of it.
+const show = (of: Item): Shown<Item> => new ItemCopies().show(of);
+
+// The poll's answer call, the flow's one new id in the plan's cases, hold ids, and hera's 202 for that answer.
+const ANSWER = "/v1/items/qna:2b3b5c56de32/answer";
+const A = "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10";
+const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", H2 = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", H3 = "9b2d7e4f-1a3c-4e5b-8d6f-7a8b9c0d1e2f";
+const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer", target: "qna:2b3b5c56de32", answer_id: A, message_id: null, replayed: false,
+  receipt: { state: "held", code: null, text: "Answered 1 \u00B7 ares-pipeline \u00B7 Undo", at: "2026-11-07T22:20:05.000Z" } };
+
+// The lines the cases name more than once.
+const UNCERTAIN = "Uncertain: check the session", OFFLINE = "Offline", QUEUED = "Queued: sends when hera answers";
+const TOO_LATE = "Too late to undo: already sent.", RECORDED = "\u2713 Recorded", POLL_LINE = "Answered 1 \u00B7 ares-pipeline \u00B7 Undo";
+
+// The path of the answer call of the item `id`, and of the Undo of the hold `id`.
+const answerOf = (id: string): string => "/v1/items/" + id + "/answer";
+const holdOf = (id: string): string => "/v1/holds/" + id;
+
+// hera's 202 for an answer under the hold `holdId`, due 3 s after T0, with no receipt, and the keys of `over` in place of those.
+function accepted(holdId: string, over: Record<string, unknown> = {}): Scripted {
+  return { status: 202, json: { hold_id: holdId, due_at: "2026-11-07T22:20:08.000Z", op: "answer", target: POLL, answer_id: null, message_id: null,
+    replayed: false, receipt: null, ...over } };
+}
+
+// A held receipt whose line is `text`.
+const heldReceipt = (text: string): Receipt => ({ state: "held", code: null, text, at: null });
+
+// The 200 of `DELETE /v1/holds/{id}`.
+function cancelled(holdId: string, target: string = POLL): Scripted {
+  return { status: 200, json: { hold_id: holdId, state: "cancelled", op: "answer", target } };
+}
+
+// hera's refusal of `status`, with C0.6's body for `code` and `reason`.
+function refuses(status: number, code: string, reason: string): Scripted {
+  return { status, json: refusal(code, reason) };
+}
+
+// A flow over a scripted hera, a clock, and stores of its own.
+interface World {
+  f: ScriptedFetch;
+  clock: TestClock;
+  outbox: Outbox;
+  flow: AnswerFlow;
+  // What the flow reads at every write, changed between writes.
+  knobs: { offline: boolean; holdMs: number };
+}
+
+// A world of its own: a real client for the device 7c1e2b9a40d3 over the
+// scripted fetch, an outbox and drafts on a fresh database, a lock port, a
+// hold of 3 s, hera heard, and the clock at `at` in UTC. `over` stands in
+// place of the flow's own dependencies.
+async function world(over: Partial<FlowDeps> = {}, at: number = T0): Promise<World> {
+  const f = new ScriptedFetch(), clock = new TestClock(at), knobs = { offline: false, holdMs: 3000 };
+  const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+  const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout });
+  const db = await openDb(new IDBFactory());
+  const outbox = over.outbox ?? new Outbox(db);
+  const flow = new AnswerFlow({ client, outbox, drafts: new DraftStore(db), locks: new TestLocks().port(), holdMs: () => knobs.holdMs,
+    offline: () => knobs.offline, now: clock.now, timeZone: "UTC", deviceId: DEVICE, ...over });
+  await flow.start();
+  return { f, clock, outbox, flow, knobs };
+}
+
+// An outbox a test can stop: while `keep` is set it removes nothing, as a
+// store that cannot write; while `refuse` is set it takes nothing; and an
+// answer waits at `gate`, when there is one, before it goes in. `asked`
+// counts the answers it was asked to take.
+class StoppableOutbox extends Outbox {
+  keep = false;
+  refuse = false;
+  gate: Promise<void> | null = null;
+  asked = 0;
+
+  override async remove(id: string): Promise<void> {
+    if (this.keep) throw new Error("kept");
+    return super.remove(id);
+  }
+
+  override async enqueueAnswer(...given: Parameters<Outbox["enqueueAnswer"]>): Promise<void> {
+    this.asked += 1;
+    if (this.gate !== null) await this.gate;
+    if (this.refuse) throw new Error("refused");
+    return super.enqueueAnswer(...given);
+  }
+}
+
+async function stoppableOutbox(): Promise<StoppableOutbox> {
+  return new StoppableOutbox(await openDb(new IDBFactory()));
+}
+
+// The body of the request `i` that `f` was sent.
+function bodyOf(f: ScriptedFetch, i: number): Record<string, unknown> {
+  return JSON.parse(new TextDecoder().decode(f.requests[i]!.body)) as Record<string, unknown>;
+}
+
+// The POSTs `f` was sent, in order, as their places among its requests; the
+// paths of its DELETEs; and the answer id of its first POST.
+const posts = (f: ScriptedFetch): number[] => f.requests.flatMap((request, i) => (request.method === "POST" ? [i] : []));
+const deletes = (f: ScriptedFetch): string[] => f.requests.filter((request) => request.method === "DELETE").map((request) => request.path);
+function firstAnswerId(f: ScriptedFetch): string {
+  const first = posts(f)[0];
+  if (first === undefined) throw new Error("no POST was sent");
+  return String(bodyOf(f, first).answer_id);
+}
+
+// Holds every request of `method` to `path` until `open` is called, then
+// answers each with `answer`: a test acts while a call is out, with no sleep.
+function gate(f: ScriptedFetch, method: string, path: string, answer: Scripted): { open: () => void } {
+  let open: () => void = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  f.on(method, path, () => opened.then(() => answer));
+  return { open: () => open() };
+}
+
+// Waits until `ready` holds, a turn of Node's loop at a time, so that a test
+// acts once a request has gone and while its answer is on its way, with no
+// sleep. The bound, 10 s of the machine's own time, only ends a test that
+// would hang.
+async function until(ready: () => boolean): Promise<void> {
+  const deadline = performance.now() + 10_000;
+  while (!ready()) {
+    if (performance.now() > deadline) throw new Error("waited 10 s");
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+// Waits until `f` has been sent `count` requests: the call is out, at its gate or answered.
+const arrived = (f: ScriptedFetch, count: number): Promise<void> => until(() => f.requests.length >= count);
+
+// The marks of `w`'s flow, as arrays.
+const sending = (w: World): string[] => [...w.flow.marks.get().sending];
+const queued = (w: World): string[] => [...w.flow.marks.get().queued];
+
+// The strip of an outcome or a refusal: `text` on `target` for 2 s from `w`'s now, with no Undo.
+function outcome(w: World, text: string, target: string, tone: StripTone = "neutral"): Strip {
+  return { text, undoable: false, tone, target, untilMs: w.clock.now() + 2000, holdId: null };
+}
+
+// The Queued strip on `target`, with Undo for 2 s from `w`'s now.
+function queuedStrip(w: World, target: string): Strip {
+  return { text: QUEUED, undoable: true, tone: "neutral", target, untilMs: w.clock.now() + 2000, holdId: null };
+}
+
+// `it` with C1.2's Answer of this device under `receipt`: the answer `answerId`, given on the screen, of the option 1.
+function withAnswer(it: Item, receipt: Receipt, answerId: string | null = A, over: Partial<Answer> = {}): Item {
+  return { ...it, answer: { answer_id: answerId, by: "app", device_id: DEVICE, via: null, path: "screen", choice: "1", condition: null, text: null,
+    given_at: "2026-11-07T22:20:05.000Z", hold_id: null, due_at: null, receipt, decision: null, ...over } };
+}
+
+// The item `id` of stream-basic out of the stream, with the app's answer `answerId` standing at `state`, whose line is `text`.
+function settled(id: string, answerId: string | null, state: string, text: string | null): Item {
+  return withAnswer(sample(id, { stream: null }), { state, code: null, text, at: null }, answerId);
+}
+
+// The item `id` of stream-basic holding the app's answer `answerId` in its hold `holdId`, as a sync shows it.
+function heldAnswer(w: World, id: string, answerId: string | null, holdId: string): Item {
+  return withAnswer(sample(id, { stream: null, state: "held" }), heldReceipt(POLL_LINE), answerId,
+    { hold_id: holdId, due_at: formatWireTime(w.clock.now() + 3000) });
+}
+
+// The answer hold `id` on `target`, placed by this device, in `state`, due 3 s from `w`'s now, with the keys of `over` in place of those.
+function hold(w: World, id: string, target: string, state: string, over: Partial<Hold> = {}): Hold {
+  return { hold_id: id, device_id: DEVICE, op: "answer", target, targets: null, state, due_at: formatWireTime(w.clock.now() + 3000), reason: null, ...over };
+}
+
+// Why hera dropped a hold: `text`, as the gateway's restart leaves it.
+function because(w: World, text: string): Pick<Hold, "reason"> {
+  return { reason: { code: "not_sent_restart", text, at: formatWireTime(w.clock.now()) } };
+}
+
+// hera's `server_time` `seconds` after `w`'s now, when the requests of a test began.
+const syncedAfter = (w: World, seconds: number): string => formatWireTime(w.clock.now() + seconds * 1000);
+
+describe("the answer flow: the plan's own cases", () => {
+  let f: ScriptedFetch;
+  let clock: TestClock;
+  let outbox: Outbox;
+  let flow: AnswerFlow;
+  let offline: boolean;
+  let version: Shown<Item>;
+  const sentBody = (i: number): Record<string, unknown> => bodyOf(f, i);
+
+  beforeEach(async () => {
+    offline = false;
+    ({ f, clock, outbox, flow } = await world({ offline: () => offline, newId: () => A }));
+    version = new ItemCopies().show(item("c17-poll"));
+  });
+
+  it("tapHoldsThenShowsTheOutcome", async () => {
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    const tap = flow.answer(version, "1", null, "screen");
+    expect(flow.strip.get()).toEqual({ text: "Answered 1 \u00B7 ares-pipeline \u00B7 Undo", undoable: true, tone: "neutral", target: "qna:2b3b5c56de32", untilMs: null, holdId: null });
+    expect([...flow.marks.get().sending]).toEqual(["qna:2b3b5c56de32"]);              // at once, before any answer
+    expect(await tap).toEqual({ type: "held", holdId: H });
+    expect(sentBody(0)).toEqual({ answer_id: A, choice: "1", condition: null, display_digest: "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a",
+      given_at: "2026-11-07T22:20:05.000Z", hold_ms: 3000, outbox: false, path: "screen" });
+    expect(flow.strip.get()).toMatchObject({ undoable: true, untilMs: T0 + 3000, holdId: H });
+    const recorded = { state: "recorded", code: null, text: "\u2713 Recorded", at: "2026-11-07T22:20:09.000Z" };
+    flow.itemsChanged([withAnswer(item("c17-poll", { stream: null, state: "answered" }), recorded)], null);
+    expect(flow.strip.get()).toMatchObject({ text: "\u2713 Recorded", undoable: false, tone: "success", untilMs: T0 + 2000 });
+    expect(flow.marks.get().sending.size).toBe(0);
+    await clock.advance(2000); flow.tick(clock.now());
+    expect(flow.strip.get()).toBeNull();
+  });
+
+  it("theDigestSentIsTheShownVersionsNotTheNewerSnapshots", async () => {
+    const newer = item("c17-poll", { rev: 2, ask: "Write both migrations now?", display_digest: "1".repeat(64) });
+    flow.itemsChanged([newer], null);                                                   // the flow has seen the newer snapshot
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    await flow.answer(version, "1", null, "screen");
+    expect(sentBody(0).display_digest).toBe("3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a");   // D1: what John read
+    expect(sentBody(0).display_digest).not.toBe(await digestOfItem(newer));
+    expect(sentBody(0).display_digest).not.toBe("1".repeat(64));                          // and never a served value sent back
+  });
+
+  it("eachLocalRefusalInItsOrder", async () => {
+    const show = (it: Item) => new ItemCopies().show(it);
+    expect(await flow.answer(show(item("d3-permission", { kind: "survey" })), "1", null, "swipe")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect(await flow.answer(show(item("d3-permission")), "1", null, "swipe")).toEqual({ type: "refused", line: "Risky: answer it on the item screen." });
+    expect(await flow.answer(show(item("declared-poll")), "A", null, "swipe")).toEqual({ type: "refused", line: "Risky: answer it on the item screen." });
+    expect(await flow.answer(show(item("c17-positron")), "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    flow.close();
+    expect(await flow.answer(version, "1", null, "screen")).toEqual({ type: "refused", line: "This device was revoked." });
+    expect(f.requests).toEqual([]);
+  });
+
+  // The plan's `d3-permission` is the sample without its `needs the pane`
+  // mark (`actable`), here and in the next case: with the mark the tap is
+  // refused a step earlier, with `Answer in the pane.`, hera reachable or not.
+  it("offlineARiskyAnswerIsRefusedAtTheTapAndNothingIsKept", async () => {
+    offline = true;
+    for (const [name, key] of [["d3-permission", "1"], ["declared-poll", "A"]] as const)
+      expect(await flow.answer(new ItemCopies().show(actable(item(name))), key, null, "screen")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    const fetched = { ...item("c17-poll"), positron: true };                              // a Positron item's fetched copy, routine
+    expect(await flow.answer(new ItemCopies().show(fetched), "1", null, "screen")).toMatchObject({ type: "refused" });
+    expect([await outbox.all(), f.requests, flow.marks.get().queued.size]).toEqual([[], [], 0]);
+    expect(await flow.answer(version, "1", null, "screen")).toEqual({ type: "queued" });  // the one answer that may wait
+    expect(flow.strip.get()).toMatchObject({ text: "Queued: sends when hera answers", undoable: true, untilMs: T0 + 2000 });
+    expect((await outbox.all()).map((e) => [e.id, e.given_at])).toEqual([[A, "2026-11-07T22:20:05.000Z"]]);
+  });
+
+  it("aLostRiskyAnswerIsUncertainAndNeverQueued", async () => {
+    f.on("POST", "/v1/items/qna:9f3c0d1e2a4b/answer", { fail: true });
+    const risky = new ItemCopies().show(actable(item("d3-permission")));
+    expect(await flow.answer(risky, "1", null, "screen")).toEqual({ type: "uncertain", line: "Uncertain: check the session" });
+    expect(await outbox.all()).toEqual([]);
+    expect([...flow.marks.get().sending]).toEqual(["qna:9f3c0d1e2a4b"]);                 // hera may hold it: a sync settles it, nothing sends it again
+    expect(flow.strip.get()).toMatchObject({ text: "Uncertain: check the session", tone: "warning", undoable: false });
+  });
+
+  it("undoInsideTheHold", async () => {
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: "qna:2b3b5c56de32" } });
+    await flow.answer(version, "1", null, "screen");
+    expect(await flow.undo()).toEqual({ type: "undone" });
+    expect([flow.strip.get(), flow.marks.get().sending.size]).toEqual([null, 0]);
+    expect(await flow.undo()).toEqual({ type: "nothing" });
+  });
+});
+
+describe("AnswerFlowTests.swift", () => {
+  // The strip's `{title}` follows the row's rule: `Positron item` only for a
+  // withheld Positron item; a personal item cut to its withheld form keeps
+  // its session's title. The last line is this client's: an item that gives
+  // no title is named by its id.
+  it("theStripsTitleIsPositronItemOnlyForAWithheldPositronItem", () => {
+    const cut = sample(POLL, { withheld: true, positron: false });
+    const positron = { ...cut, positron: true };
+    expect([stripTitle(cut), stripTitle(positron)]).toEqual(["ares-pipeline", "Positron item"]);
+    expect(stripTitle({ ...cut, asker: { ...cut.asker, title: null } })).toBe(POLL);
+  });
+
+  // The Swift's own order, the hold ending before the receipt comes: the
+  // strip goes at the hold's end and the item stays `sending` until its
+  // receipt settles it. The plan's case of this name stands in the block above.
+  it("tapHoldsThenShowsTheOutcome", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect(w.flow.strip.get()).toMatchObject({ text: POLL_LINE, undoable: true });
+    expect(sending(w)).toEqual([POLL]);
+    const body = bodyOf(w.f, 0);
+    expect([body.hold_ms, body.path, body.outbox]).toEqual([3000, "screen", false]);
+    expect(body.display_digest).toBe("3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a");
+    expect(isUuid(String(body.answer_id))).toBe(true);
+    const done = withAnswer(sample(POLL, { stream: null, state: "answered" }), { state: "recorded", code: null, text: RECORDED, at: null }, String(body.answer_id));
+    await w.clock.advance(3100); w.flow.tick(w.clock.now());
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [POLL]]);
+    w.flow.itemsChanged([done], null);
+    expect(w.flow.strip.get()).toMatchObject({ text: RECORDED, tone: "success" });
+    expect(sending(w)).toEqual([]);
+    w.flow.tick(w.clock.now() + 2100);
+    expect(w.flow.strip.get()).toBeNull();
+  });
+
+  it("undoInsideTheHold", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    w.f.on("DELETE", holdOf(H), cancelled(H));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await w.flow.undo();
+    expect(w.f.requests.at(-1)?.method).toBe("DELETE");
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, []]);
+  });
+
+  // A gate holds the POST, so the Undo lands before its 202.
+  it("undoBeforeThe202", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", ANSWER, accepted(H));
+    w.f.on("DELETE", holdOf(H), cancelled(H));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    expect(await w.flow.undo()).toEqual({ type: "waiting" });
+    posted.open();
+    await answering;
+    expect(w.f.requests.map((request) => request.method)).toEqual(["POST", "DELETE"]);
+  });
+
+  it("riskyNeverFromASwipe", async () => {
+    const w = await world();
+    expect(await w.flow.answer(show(sample(YESNO)), "1", null, "swipe")).toEqual({ type: "refused", line: "Risky: answer it on the item screen." });
+    expect(w.f.requests).toEqual([]);
+  });
+
+  it("alreadyAnsweredNamesTheWinner", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, { status: 409, json: { error: { code: "already_answered", reason: "Already answered on Discord: 2.", args: { key: "2" }, retry_after_s: null },
+      winner: { by: "discord", device_id: null, via: null, choice: "2", at: "2026-11-07T22:19:58.000Z" } } });
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "refused", line: "Already answered on Discord: 2." });
+    expect(w.flow.strip.get()?.text).toBe("Already answered on Discord: 2.");
+    expect(sending(w)).toEqual([]);
+  });
+});
+
+describe("AnswerFlowContractTests.swift", () => {
+  // An answer to the poll whose call got no answer, queued, under a hera that answers nothing else yet.
+  async function queuedAnswer(over: Partial<FlowDeps> = {}): Promise<World> {
+    const w = await world(over);
+    w.f.on("POST", ANSWER, { fail: true });
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    return w;
+  }
+
+  // The poll answered, undone before the 202, and the request lost, with the
+  // DELETE of `holdId` scripted: the world, and the answer's id.
+  async function lostAfterUndo(holdId: string = H, at: number = T0): Promise<{ w: World; answerId: string }> {
+    const w = await world({}, at);
+    const posted = gate(w.f, "POST", ANSWER, { fail: true });
+    w.f.on("DELETE", holdOf(holdId), cancelled(holdId));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    await w.flow.undo();
+    posted.open();
+    expect(await answering).toEqual({ type: "uncertain", line: OFFLINE });
+    return { w, answerId: firstAnswerId(w.f) };
+  }
+
+  // What every write reads
+
+  // The setting, `Double the hold`, which stands in VoiceOver's place, and
+  // whether hera is heard, each read at every tap. The Swift's four writes
+  // are a Mark read, a Not a question, an answer and a Digest; here each is
+  // an answer to an item of its own.
+  it("theSettingVoiceOverAndTheConnectionReachEveryWrite", async () => {
+    let seconds = 3, doubled = false;
+    const w = await world({ holdMs: () => holdMs(seconds, doubled) });
+    const permission = actable(sample(DIALOG));
+    for (const [id, holdId] of [[POLL, H], [MENU, H2], [STQ, H3], [YESNO, A], [DIALOG, "5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e"]] as const)
+      w.f.on("POST", answerOf(id), accepted(holdId, { target: id }));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    doubled = true;
+    await w.flow.answer(show(sample(MENU)), "1", null, "screen");
+    seconds = 9;
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    seconds = 0; doubled = false;
+    await w.flow.answer(show(sample(YESNO)), "2", null, "keyboard");
+    expect(posts(w.f).map((i) => bodyOf(w.f, i).hold_ms)).toEqual([3000, 6000, 10_000, 0]);
+    w.knobs.offline = true;
+    expect(await w.flow.answer(show(permission), "1", null, "screen")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    expect(w.f.requests).toHaveLength(4);
+    w.knobs.offline = false;
+    expect(await w.flow.answer(show(permission), "1", null, "screen")).toMatchObject({ type: "held" });
+    expect(w.f.requests).toHaveLength(5);
+  });
+
+  // Refusals before anything is sent (C11.1)
+
+  // The Swift's cases, each with its strip; the plan's case of this name
+  // stands in the first block. The Swift's last two rows, a router card
+  // without its fingerprint and one without its row id, are not refused here:
+  // hera has a document for each and is the judge of the answer, so the row
+  // with no document is the item with no options, and the two cards are
+  // answered at the end.
+  it("eachLocalRefusalInItsOrder", async () => {
+    const w = await world();
+    const cases: [Item, "screen" | "swipe" | "keyboard", string][] = [
+      // A value this build does not know comes first, even on a risky item from a swipe.
+      [sample(YESNO, { kind: "survey" }), "swipe", "Answer in the pane."],
+      [sample(POLL, { risk: { ...sample(POLL).risk, level: "severe" } }), "swipe", "Answer in the pane."],
+      [sample(YESNO), "swipe", "Risky: answer it on the item screen."],
+      [sample(POSITRON), "swipe", "Risky: answer it on the item screen."],
+      [sample(DIALOG), "screen", "Answer in the pane."],
+      [sample(POSITRON), "screen", "Answer in the pane."],
+      [sample(POLL, { options: null }), "screen", "Answer in the pane."],
+      [sample(POLL, { options: null }), "keyboard", "Answer in the pane."],
+    ];
+    for (const [target, path, line] of cases) {
+      expect(await w.flow.answer(show(target), "1", null, path), target.id + " " + path).toEqual({ type: "refused", line });
+      expect(w.flow.strip.get()).toEqual(outcome(w, line, target.id));
+    }
+    expect([w.f.requests, sending(w), queued(w)]).toEqual([[], [], []]);
+    // A risky item takes a keyboard's answer, which arms and confirms (S6.7).
+    w.f.on("POST", answerOf(YESNO), accepted(H, { target: YESNO }));
+    expect(await w.flow.answer(show(sample(YESNO)), "2", null, "keyboard")).toEqual({ type: "held", holdId: H });
+    expect(bodyOf(w.f, 0).path).toBe("keyboard");
+
+    // A card without its fingerprint, and one without its row id: each has a document, and is answered.
+    for (const [card, holdId] of [[sample(POLL, { fingerprint: null }), H2], [sample(POLL, { native: { ...sample(POLL).native, router_id: null } }), H3]] as const) {
+      const v = await world();
+      v.f.on("POST", ANSWER, accepted(holdId));
+      expect(await v.flow.answer(show(card), "1", null, "screen")).toEqual({ type: "held", holdId });
+      expect(bodyOf(v.f, 0).display_digest).toBe(await digestOfItem(card));
+    }
+  });
+
+  // Offline, and lost on the way (S9.5)
+
+  it("offlineOnlyARoutineAnswerThatIsNotPositronsWaits", async () => {
+    const w = await world();
+    w.knobs.offline = true;
+    expect(await w.flow.answer(show(sample(YESNO)), "1", null, "screen")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    expect(await w.flow.answer(show(sample(POLL, { positron: true })), "1", null, "screen")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    expect([await w.outbox.all(), queued(w)]).toEqual([[], []]);
+    expect(await w.flow.answer(show(sample(POLL)), "2", null, "swipe")).toEqual({ type: "queued" });
+    expect(w.flow.strip.get()).toEqual(queuedStrip(w, POLL));
+    const entry = (await w.outbox.all())[0]!;
+    expect([entry.target, entry.key, entry.path, entry.given_at, entry.hold_ms]).toEqual([POLL, "2", "swipe", formatWireTime(w.clock.now()), 3000]);
+    expect(isUuid(entry.id)).toBe(true);
+    expect([queued(w), sending(w), w.f.requests]).toEqual([[POLL], [], []]);
+  });
+
+  // A lost answer that may not wait, risky, protected or a Positron item's,
+  // may be held on hera all the same, so it is uncertain, never refused and
+  // never kept in the outbox. Its item stays `sending`, a second answer is
+  // refused, and the strip says `Uncertain: check the session`, in warning. A
+  // sync settles it: one served at least 60 s after the request that shows
+  // the item without the answer drops it with `Offline: answer it when hera
+  // is reachable.`, an earlier one keeps it; a hold of it is taken as its
+  // own, with no DELETE, and its receipt settles it; and an Undo John asks
+  // for meanwhile waits for that hold, whose DELETE then goes.
+  it("aLostAnswerThatMayNotWaitIsUncertain", async () => {
+    async function lost(target: Item): Promise<World> {
+      const w = await world();
+      w.f.on("POST", answerOf(target.id), { fail: true });
+      w.f.on("DELETE", holdOf(H), cancelled(H, target.id));
+      expect(await w.flow.answer(show(target), "1", null, "screen"), target.id).toEqual({ type: "uncertain", line: UNCERTAIN });
+      expect([await w.outbox.all(), sending(w), queued(w), posts(w.f).length]).toEqual([[], [target.id], [], 1]);
+      expect(w.flow.strip.get()).toEqual(outcome(w, UNCERTAIN, target.id, "warning"));
+      return w;
+    }
+    const f = await lost(sample(YESNO));
+    const line = L.answered("1", sample(YESNO).asker.title ?? YESNO);
+    expect(await f.flow.answer(show(sample(YESNO)), "2", null, "screen")).toEqual({ type: "refused", line });
+    f.flow.itemsChanged([sample(YESNO)], syncedAfter(f, 59));
+    expect(sending(f), "a sync 59 s on keeps it").toEqual([YESNO]);
+    f.flow.itemsChanged([sample(YESNO)], syncedAfter(f, 60));
+    expect([sending(f), deletes(f.f), posts(f.f).length]).toEqual([[], [], 1]);
+    expect(f.flow.strip.get()).toEqual(outcome(f, "Offline: answer it when hera is reachable.", YESNO));
+
+    // A Positron item's: the same, and nothing of it is kept.
+    await lost(sample(POLL, { positron: true }));
+
+    // hera holds it: the hold is taken with no DELETE, and its receipt settles it.
+    const g = await lost(sample(YESNO));
+    g.flow.holdsChanged([hold(g, H, YESNO, "held")], null);
+    g.flow.holdsChanged([hold(g, H, YESNO, "applied")], null);
+    expect([sending(g), deletes(g.f)]).toEqual([[YESNO], []]);
+    g.flow.itemsChanged([settled(YESNO, firstAnswerId(g.f), "recorded", RECORDED)], null);
+    expect([sending(g), g.flow.strip.get()?.text, deletes(g.f)]).toEqual([[], RECORDED, []]);
+
+    // The item names its hold: the same.
+    const h = await lost(sample(YESNO));
+    h.flow.itemsChanged([heldAnswer(h, YESNO, firstAnswerId(h.f), H)], null);
+    await settle();
+    expect([sending(h), deletes(h.f)]).toEqual([[YESNO], []]);
+
+    // John asks to undo it meanwhile: the Undo waits for its hold, whose DELETE then goes.
+    const k = await lost(sample(YESNO));
+    expect(await k.flow.undo()).toEqual({ type: "waiting" });
+    expect(deletes(k.f)).toEqual([]);
+    k.flow.holdsChanged([hold(k, H, YESNO, "held")], null);
+    await until(() => sending(k).length === 0);
+    expect(deletes(k.f)).toEqual([holdOf(H)]);
+  });
+
+  // A lost answer that may not wait takes only a hold this device placed.
+  // Another device's held answer hold on its item is not its own, nor is that
+  // hold's end; the other device's answer, recorded, shows the item without
+  // this one, so a sync 60 s on drops it, and its item leaves `sending`, with
+  // no DELETE.
+  it("aLostUncertainAnswerTakesNoOtherDevicesHold", async () => {
+    const theirs = "0a1b2c3d4e5f";
+    const w = await world();
+    w.f.on("POST", answerOf(YESNO), { fail: true });
+    expect(await w.flow.answer(show(sample(YESNO)), "1", null, "screen")).toEqual({ type: "uncertain", line: UNCERTAIN });
+    w.flow.holdsChanged([hold(w, H, YESNO, "held", { device_id: theirs })], null);
+    w.flow.holdsChanged([hold(w, H, YESNO, "applied", { device_id: theirs })], null);
+    const answered = withAnswer(sample(YESNO, { stream: null }), { state: "recorded", code: null, text: RECORDED, at: null },
+      "7d3e9c1a-5b2f-4e8d-9a6c-1f2e3d4c5b6a", { device_id: theirs });
+    w.flow.itemsChanged([answered], syncedAfter(w, 59));
+    expect(sending(w), "a sync 59 s on keeps it").toEqual([YESNO]);
+    w.flow.itemsChanged([answered], syncedAfter(w, 60));
+    expect([sending(w), deletes(w.f)]).toEqual([[], []]);
+  });
+
+  // A live answer whose call is lost keeps its write under the Queued strip,
+  // its answer id, its request's start and the hold hera reported meanwhile,
+  // its item `queued` and no longer `sending`. Its Undo takes it out of the
+  // outbox and waits for a sync, its item `sending` again, so that a hold
+  // hera placed for the lost request is undone once a sync shows it, by the
+  // hold or by the item's answer, or at once when it was reported while the
+  // call was out. An answer queued offline at the tap never left the device:
+  // its Undo only takes it out of the outbox.
+  it("aLostLiveAnswerKeepsItsWriteUnderTheQueuedStrip", async () => {
+    async function undone(): Promise<World> {
+      const w = await queuedAnswer();
+      w.f.on("DELETE", holdOf(H), cancelled(H));
+      expect(w.flow.strip.get()).toEqual(queuedStrip(w, POLL));
+      expect([sending(w), queued(w), (await w.outbox.all()).map((entry) => entry.id)]).toEqual([[], [POLL], [firstAnswerId(w.f)]]);
+      expect(await w.flow.undo()).toEqual({ type: "waiting" });
+      expect([await w.outbox.all(), queued(w), sending(w), deletes(w.f)]).toEqual([[], [], [POLL], []]);
+      expect(w.flow.strip.get()).toEqual(outcome(w, OFFLINE, POLL));
+      return w;
+    }
+    const f = await undone();
+    f.flow.holdsChanged([hold(f, H, POLL, "held")], null);
+    await until(() => sending(f).length === 0);
+    expect(deletes(f.f)).toEqual([holdOf(H)]);
+
+    const g = await undone();
+    g.flow.itemsChanged([heldAnswer(g, POLL, firstAnswerId(g.f), H)], null);
+    await until(() => sending(g).length === 0);
+    expect(deletes(g.f)).toEqual([holdOf(H)]);
+
+    // A sync a minute on that shows the item without the answer drops it, with no DELETE.
+    const h = await undone();
+    h.flow.itemsChanged([sample(POLL)], syncedAfter(h, 60));
+    expect([sending(h), deletes(h.f)]).toEqual([[], []]);
+
+    // The hold was reported while the call was out: the Undo's DELETE goes at once.
+    const k = await world();
+    const posted = gate(k.f, "POST", ANSWER, { fail: true });
+    k.f.on("DELETE", holdOf(H), cancelled(H));
+    const answering = k.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(k.f, 1);
+    k.flow.holdsChanged([hold(k, H, POLL, "held")], null);
+    posted.open();
+    expect(await answering).toEqual({ type: "queued" });
+    expect(deletes(k.f)).toEqual([]);
+    await k.flow.undo();
+    await until(() => sending(k).length === 0);
+    expect(deletes(k.f)).toEqual([holdOf(H)]);
+
+    // Queued offline at the tap: the Undo only takes it out.
+    const m = await world();
+    m.knobs.offline = true;
+    expect(await m.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect(await m.flow.undo()).toEqual({ type: "undone" });
+    expect([await m.outbox.all(), queued(m), sending(m), m.flow.strip.get(), m.f.requests]).toEqual([[], [], [], null, []]);
+  });
+
+  // A second answer (the standing ruling)
+
+  it("aSecondAnswerToAnItemOnItsWayIsRefused", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const shown = w.flow.strip.get();
+    expect(await w.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: POLL_LINE });
+    expect([w.flow.strip.get(), w.f.requests.length, sending(w)]).toEqual([shown, 1, [POLL]]);
+
+    const waiting = await queuedAnswer();
+    expect(await waiting.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: QUEUED });
+    expect([(await waiting.outbox.all()).length, posts(waiting.f).length]).toEqual([1, 1]);
+  });
+
+  // The strip, from the tap to the outcome (S6.5, C11.2)
+
+  it("theLineShowsAtOnceThenTheReceiptAndItsDueTime", async () => {
+    const w = await world();
+    const due = parseWireTime("2026-11-07T22:20:08.123Z")!;
+    // A gate holds the POST while the strip is read.
+    const posted = gate(w.f, "POST", ANSWER, accepted(H, { due_at: "2026-11-07T22:20:08.123Z", receipt: heldReceipt("Answered 1 \u00B7 Undo") }));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    expect(w.flow.strip.get()).toEqual({ text: POLL_LINE, undoable: true, tone: "neutral", target: POLL, untilMs: null, holdId: null });
+    expect(sending(w)).toEqual([POLL]);
+    posted.open();
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    // The held strip names its hold.
+    expect(w.flow.strip.get()).toEqual({ text: "Answered 1 \u00B7 Undo", undoable: true, tone: "neutral", target: POLL, untilMs: due, holdId: H });
+    w.flow.tick(due - 1);
+    expect(w.flow.strip.get()).not.toBeNull();
+    w.flow.tick(due);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [POLL]]);
+  });
+
+  it("eachFinalReceiptShowsForTwoSecondsInItsTone", async () => {
+    const cases: [string, string, StripTone][] = [
+      ["recorded", RECORDED, "success"], ["applied", "\u2713 Applied", "success"],
+      ["unconfirmed", "\u26A0 Unconfirmed: check the pane", "warning"], ["uncertain", UNCERTAIN, "warning"],
+      ["sent", "Sent \u00B7 the steward applies it at its next turn", "neutral"],
+      ["awaiting_confirmation", "Sent; the display has not caught up", "neutral"], ["refused", "Not sent: item changed", "neutral"],
+      ["not_applied", "Default applied 17:00Z: hold; your 1 was not applied", "neutral"],
+      ["dropped", "Not sent: already answered in the pane (2)", "neutral"],
+    ];
+    for (const [state, text, tone] of cases) {
+      const w = await world();
+      w.f.on("POST", ANSWER, accepted(H));
+      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      const id = firstAnswerId(w.f);
+      w.flow.itemsChanged([settled(POLL, id, "held", POLL_LINE), settled(POLL, id, "sending", "Sending 1")], null);
+      expect([sending(w), w.flow.strip.get()?.undoable], state + ": not final yet").toEqual([[POLL], true]);
+      w.flow.itemsChanged([settled(POLL, newUuid(), state, text), sample(STQ)], null);
+      expect(sending(w), state + ": another answer's receipt is not this one's").toEqual([POLL]);
+      w.flow.itemsChanged([settled(POLL, id, state, text)], null);
+      expect(w.flow.strip.get(), state).toEqual(outcome(w, text, POLL, tone));
+      expect(sending(w), state).toEqual([]);
+    }
+  });
+
+  // The newer write is a Mark read in the Swift; here it is an answer to the steward's question.
+  it("anOutcomeWaitsBehindANewerUndo", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    w.f.on("POST", answerOf(STQ), accepted(H2, { target: STQ }));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const id = firstAnswerId(w.f);
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    const newer = w.flow.strip.get();
+    w.flow.itemsChanged([settled(POLL, id, "recorded", RECORDED)], null);
+    expect(w.flow.strip.get()).toEqual(newer);
+    expect([newer?.text, sending(w)]).toEqual(["Answered A \u00B7 ingest-steward \u00B7 Undo", [STQ]]);
+  });
+
+  // Holds that end (C2.3)
+
+  // The Swift's writes are a Mark read, a Done for now and a Not a question,
+  // whose items leave `sending` when their hold is applied; here each hold is
+  // an answer's, whose item waits for its receipt when its hold is applied,
+  // and leaves when the hold is cancelled or dropped.
+  it("holdsThatEndSettleTheirWrites", async () => {
+    const w = await world();
+    for (const [id, holdId] of [[MENU, H], [STQ, H2], [POLL, H3]] as const) w.f.on("POST", answerOf(id), accepted(holdId, { target: id }));
+    await w.flow.answer(show(sample(MENU)), "1", null, "screen");
+    w.flow.holdsChanged([hold(w, H, MENU, "held"), hold(w, A, MENU, "applied")], null);
+    expect(sending(w), "a hold still held, and one this flow did not place, settle nothing").toEqual([MENU]);
+    w.flow.holdsChanged([hold(w, H, MENU, "cancelled")], null);
+    expect([sending(w), w.flow.strip.get()]).toEqual([[], null]);
+
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    expect(sending(w)).toEqual([STQ]);
+    w.flow.holdsChanged([hold(w, H2, STQ, "dropped", because(w, "Not sent: gateway restarted"))], null);
+    expect(sending(w)).toEqual([]);
+    expect(w.flow.strip.get()).toEqual(outcome(w, "Not sent: gateway restarted", STQ));
+
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    w.flow.holdsChanged([hold(w, H3, POLL, "applied")], null);
+    expect(sending(w), "an answer waits for its receipt").toEqual([POLL]);
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    expect(w.f.requests.at(-1)?.method, "an applied hold is not undone").toBe("POST");
+  });
+
+  // The Swift's write is a Mark read whose hold was applied before its 202;
+  // here it is an answer whose hold was cancelled before its 202, since an
+  // applied hold leaves an answer waiting for its receipt.
+  it("aHoldThatEndsBeforeIts202StillSettles", async () => {
+    const w = await world();
+    // A gate holds the POST until the hold's end has come.
+    const posted = gate(w.f, "POST", ANSWER, accepted(H));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    w.flow.holdsChanged([hold(w, H, POLL, "cancelled")], null);
+    expect(sending(w)).toEqual([POLL]);
+    posted.open();
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    expect([sending(w), w.flow.strip.get()]).toEqual([[], null]);
+  });
+
+  // Undo (S6.6, C3.3)
+
+  // The older write is a Mark read in the Swift; here it is an answer to the steward's question.
+  it("undoTakesBackTheNewestWriteWhileItCan", async () => {
+    const w = await world();
+    w.f.on("POST", answerOf(STQ), accepted(H2, { target: STQ }));
+    w.f.on("POST", ANSWER, accepted(H));
+    w.f.on("DELETE", holdOf(H), cancelled(H));
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await w.flow.undo();
+    expect([w.f.requests.at(-1)?.path, sending(w), w.flow.strip.get()]).toEqual([holdOf(H), [STQ], null]);
+    await w.clock.advance(3000);
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    expect(w.f.requests.at(-1)?.path, "a hold at its due time is not undone").toBe(holdOf(H));
+  });
+
+  it("tooLateToUndoShowsHerasLine", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    w.f.on("DELETE", holdOf(H), refuses(409, "hold_applied", TOO_LATE));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(await w.flow.undo()).toEqual({ type: "refused", line: TOO_LATE });
+    expect(w.flow.strip.get()).toEqual(outcome(w, TOO_LATE, POLL));
+    expect(sending(w)).toEqual([POLL]);
+    await w.flow.undo();
+    expect(deletes(w.f)).toHaveLength(1);
+  });
+
+  it("undoTakesAQueuedAnswerOutOfTheOutboxWhileItsStripShows", async () => {
+    const w = await queuedAnswer();
+    await w.flow.undo();
+    // The answer's call was lost, so hera may hold it; the Undo waits for a sync, which a hold it shows undoes.
+    expect([await w.outbox.all(), queued(w), sending(w), w.f.requests.length]).toEqual([[], [], [POLL], 1]);
+    expect(w.flow.strip.get()).toMatchObject({ text: OFFLINE, undoable: false });
+    const g = await queuedAnswer();
+    await g.clock.advance(2000);
+    expect(await g.flow.undo()).toEqual({ type: "nothing" });
+    expect([(await g.outbox.all()).length, queued(g)]).toEqual([1, [POLL]]);
+  });
+
+  // The strip carries its hold's id once hera has given it, so that Undo
+  // under a held chat message is found by that id, not by a time two holds
+  // can share.
+  it("theStripsUndoIsFoundByItsHoldsId", async () => {
+    const other = "5d3e0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e";
+    const due = parseWireTime("2026-11-07T22:20:08.000Z")!;
+    const w = await world();
+    const posted = gate(w.f, "POST", ANSWER, accepted(H2));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    // Before the 202 the strip names no hold, and offers the Undo of none.
+    expect([w.flow.strip.get()?.holdId, offersUndoOfHold(w.flow.strip.get(), H2)]).toEqual([null, false]);
+    posted.open();
+    expect(await answering).toEqual({ type: "held", holdId: H2 });
+    const strip = w.flow.strip.get()!;
+    expect([strip.holdId, strip.untilMs]).toEqual([H2, due]);
+    expect([offersUndoOfHold(strip, H2), offersUndoOfHold(strip, other), offersUndoOfHold(strip, null)]).toEqual([true, false, false]);
+    // A strip without Undo offers none, whatever hold it names.
+    expect(offersUndoOfHold({ text: "Answered 1", undoable: false, tone: "neutral", target: POLL, untilMs: due, holdId: H2 }, H2)).toBe(false);
+  });
+
+  // An Undo hera refuses, a second Undo, and an Undo the store cannot carry out
+
+  // A refused Undo settles its write by hera's answer. 409 `hold_applied`:
+  // the hold took effect, and an answer waits for its receipt. 404
+  // `hold_not_found`: hera holds nothing for it, and its item leaves
+  // `sending`, since no receipt will come. The hold's later end changes
+  // nothing, nothing is left to undo, and the item takes an answer again. Any
+  // other refusal leaves the hold as it stands, for Undo to try again. The
+  // Swift's rows on a Mark read, a Done for now, a batch and a Digest are
+  // those writes' own.
+  it("aRefusedUndoSettlesTheWriteByHerasAnswer", async () => {
+    for (const [status, code, reason, left] of [[409, "hold_applied", TOO_LATE, [POLL]], [404, "hold_not_found", "Nothing to undo.", []]] as const) {
+      const w = await world();
+      w.f.on("POST", ANSWER, accepted(H));
+      w.f.on("DELETE", holdOf(H), refuses(status, code, reason));
+      expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+      await w.flow.undo();
+      expect(w.flow.strip.get(), String(status)).toEqual(outcome(w, reason, POLL));
+      expect(sending(w), String(status)).toEqual(left);
+      w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
+      await w.flow.undo();
+      expect([sending(w), deletes(w.f).length], status + ": nothing is left to undo").toEqual([left, 1]);
+    }
+
+    // An answer's Undo refused 404: its item leaves `sending` at once, and takes an answer again.
+    const g = await world();
+    g.f.on("POST", ANSWER, accepted(H));
+    g.f.on("DELETE", holdOf(H), refuses(404, "hold_not_found", "Nothing to undo."));
+    await g.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(await g.flow.undo()).toEqual({ type: "undone" });
+    expect([sending(g), g.flow.strip.get()?.text]).toEqual([[], "Nothing to undo."]);
+    g.f.on("POST", ANSWER, accepted(A));
+    expect(await g.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: A });
+
+    // Refused for a reason of the request's own: the hold stands, and the next Undo drops it.
+    const h = await world();
+    h.f.on("POST", ANSWER, accepted(H));
+    h.f.on("DELETE", holdOf(H), { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 1 s.", args: {}, retry_after_s: 1 } } });
+    await h.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(await h.flow.undo()).toEqual({ type: "refused", line: "Too many requests: wait 1 s." });
+    expect([sending(h), h.flow.strip.get()?.text]).toEqual([[POLL], "Too many requests: wait 1 s."]);
+    h.f.on("DELETE", holdOf(H), cancelled(H));
+    expect(await h.flow.undo()).toEqual({ type: "undone" });
+    expect([sending(h), deletes(h.f).length]).toEqual([[], 2]);
+  });
+
+  // A write settles once, whichever comes first of its hold's end and hera's
+  // refusal of its Undo: the later one leaves its item alone, even when a new
+  // answer has made the item `sending` again meanwhile. The Swift's first
+  // write is a Mark read; here it is an answer, which a dropped hold ends and
+  // an applied one leaves waiting for its receipt, a second answer refused
+  // till then.
+  it("aWriteSettlesOnceWhicheverWordComesFirst", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    // A gate holds the DELETE.
+    const deleting = gate(w.f, "DELETE", holdOf(H), refuses(404, "hold_not_found", "Nothing to undo."));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const undoing = w.flow.undo();
+    await arrived(w.f, 2);
+    w.flow.holdsChanged([hold(w, H, POLL, "dropped")], null);
+    expect(sending(w)).toEqual([]);
+    w.f.on("POST", ANSWER, accepted(A));
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: A });
+    deleting.open();
+    await undoing;
+    expect(sending(w), "the answer stays sending until its receipt").toEqual([POLL]);
+    expect(w.flow.strip.get(), "the late line leaves the newer answer's Undo alone").toMatchObject({ undoable: true, holdId: A });
+
+    const g = await world();
+    g.f.on("POST", ANSWER, accepted(H));
+    const late = gate(g.f, "DELETE", holdOf(H), refuses(409, "hold_applied", TOO_LATE));
+    await g.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const refusing = g.flow.undo();
+    await arrived(g.f, 2);
+    g.flow.holdsChanged([hold(g, H, POLL, "applied")], null);
+    expect(await g.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: POLL_LINE });
+    late.open();
+    expect(await refusing).toEqual({ type: "refused", line: TOO_LATE });
+    expect([sending(g), g.flow.strip.get()?.text, posts(g.f).length]).toEqual([[POLL], TOO_LATE, 1]);
+  });
+
+  // An Undo asked before the 202 meets a hold that ended meanwhile: that end
+  // settles the write first. An applied hold's DELETE still goes, for hera's
+  // line on why it is too late, and its answer waits for its receipt (the
+  // Swift's Mark read leaves `sending` there). A dropped hold leaves nothing
+  // to undo, so no DELETE goes, and the strip says why it was not sent.
+  it("anEarlyEndSettlesAWriteWhoseUndoWaitsForIts202", async () => {
+    const w = await world();
+    w.f.on("DELETE", holdOf(H), refuses(409, "hold_applied", TOO_LATE));
+    const posted = gate(w.f, "POST", ANSWER, accepted(H));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    await w.flow.undo();
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [POLL]]);
+    w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
+    posted.open();
+    expect(await answering).toEqual({ type: "held", holdId: H });
+    expect([sending(w), w.flow.strip.get()?.text, deletes(w.f)]).toEqual([[POLL], TOO_LATE, [holdOf(H)]]);
+
+    const g = await world();
+    const held = gate(g.f, "POST", ANSWER, accepted(H));
+    const dropping = g.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(g.f, 1);
+    await g.flow.undo();
+    g.flow.holdsChanged([hold(g, H, POLL, "dropped", because(g, "Not sent: gateway restarted"))], null);
+    held.open();
+    expect(await dropping).toEqual({ type: "held", holdId: H });
+    expect([sending(g), g.flow.strip.get()?.text, deletes(g.f)]).toEqual([[], "Not sent: gateway restarted", []]);
+  });
+
+  // A second Undo while one is under way undoes nothing older: the strip
+  // stops offering Undo at the first tap, and the write being undone keeps
+  // Undo's place until hera answers, before its 202 as after. Once that Undo
+  // has settled, the next takes the newest write still in its hold. The older
+  // write is a Mark read in the Swift; here it is an answer to the steward's
+  // question.
+  it("aSecondUndoWhileOneIsUnderWayUndoesNothingOlder", async () => {
+    const a = "11111111-2b4d-4e5f-8a9b-0c1d2e3f4a5b", b = "22222222-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
+    const w = await world();
+    w.f.on("POST", answerOf(STQ), accepted(a, { target: STQ }));
+    w.f.on("POST", ANSWER, accepted(b));
+    w.f.on("DELETE", holdOf(a), cancelled(a, STQ));
+    // A gate holds the first DELETE.
+    const deleting = gate(w.f, "DELETE", holdOf(b), cancelled(b));
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const first = w.flow.undo();
+    await arrived(w.f, 3);
+    expect(w.flow.strip.get(), "the strip stops offering Undo once one is under way").toBeNull();
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    deleting.open();
+    await first;
+    expect([deletes(w.f), sending(w)]).toEqual([[holdOf(b)], [STQ]]);
+    await w.flow.undo();
+    expect([deletes(w.f), sending(w)]).toEqual([[holdOf(b), holdOf(a)], []]);
+
+    const g = await world();
+    g.f.on("POST", answerOf(STQ), accepted(a, { target: STQ }));
+    g.f.on("DELETE", holdOf(b), cancelled(b));
+    const posted = gate(g.f, "POST", ANSWER, accepted(b));
+    await g.flow.answer(show(sample(STQ)), "A", null, "screen");
+    const answering = g.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(g.f, 2);
+    await g.flow.undo();
+    await g.flow.undo();
+    posted.open();
+    expect(await answering).toEqual({ type: "held", holdId: b });
+    expect([deletes(g.f), sending(g)]).toEqual([[holdOf(b)], [STQ]]);
+  });
+
+  // The strip offers Undo only for a write that can still be undone: once
+  // its hold is applied, or dropped with no line to show, its Undo strip
+  // goes, so that no tap on it reaches an older write. The Swift's other
+  // writes are a Mark read and a Done for now; here they are answers.
+  it("aSettledWriteTakesItsUndoStripWithIt", async () => {
+    const w = await world();
+    for (const [id, holdId] of [[STQ, H2], [POLL, H], [MENU, H3]] as const) w.f.on("POST", answerOf(id), accepted(holdId, { target: id }));
+    w.knobs.holdMs = 5000;
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    w.knobs.holdMs = 1000;
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(w.flow.strip.get()?.undoable).toBe(true);
+    w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [STQ, POLL]]);
+    await w.flow.answer(show(sample(MENU)), "1", null, "screen");
+    w.flow.holdsChanged([hold(w, H3, MENU, "dropped")], null);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, [STQ, POLL]]);
+  });
+
+  // An Undo the store cannot carry out reports nothing it has not done. A
+  // queued answer whose entry the store keeps keeps its write, its strip and
+  // Undo, so that a second tap takes it out once the store can. The answer is
+  // queued offline at the tap: one whose call was lost waits for a sync at
+  // its Undo instead.
+  it("aQueuedAnswerTheStoreKeepsKeepsItsUndo", async () => {
+    const kept = await stoppableOutbox();
+    const w = await world({ outbox: kept });
+    w.knobs.offline = true;
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    const shown = w.flow.strip.get();
+    kept.keep = true;
+    expect(await w.flow.undo()).toEqual({ type: "refused", line: QUEUED });
+    expect([(await kept.all()).length, queued(w), w.flow.strip.get()]).toEqual([1, [POLL], shown]);
+    kept.keep = false;
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([await kept.all(), queued(w), w.flow.strip.get(), w.f.requests]).toEqual([[], [], null, []]);
+  });
+
+  // An Undo whose request is lost, and a 2xx that cannot be read
+
+  // An Undo before a 202 whose request is then lost: hera may have taken the
+  // answer, so the Undo stays pending. The strip says the device is offline,
+  // the write is kept, its item stays `sending` and nothing is queued, and a
+  // second answer is refused. When a sync shows hera holds it, by the
+  // answer's hold in `holdsChanged` or the item's answer in `itemsChanged`,
+  // the DELETE goes at once, as it would on the 202; past its hold, it can no
+  // longer be undone, and the strip says so while its receipt settles it; a
+  // sync served at least 60 s after the request began that shows the item
+  // without that answer drops the write.
+  it("anUndoBeforeA202WhoseRequestIsLostWaitsForASync", async () => {
+    const { w: f } = await lostAfterUndo();
+    expect(f.flow.strip.get()).toEqual(outcome(f, OFFLINE, POLL));
+    expect([sending(f), await f.outbox.all(), queued(f), deletes(f.f)]).toEqual([[POLL], [], [], []]);
+    expect(await f.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: POLL_LINE });
+    await f.flow.undo();
+    expect(deletes(f.f), "an Undo already asked is not asked again, and reaches nothing older").toEqual([]);
+    f.flow.holdsChanged([hold(f, H, POLL, "held")], null);
+    await until(() => !sending(f).includes(POLL));
+    expect(deletes(f.f)).toEqual([holdOf(H)]);
+    f.flow.holdsChanged([hold(f, H, POLL, "cancelled")], null);
+    expect([deletes(f.f).length, sending(f)]).toEqual([1, []]);
+
+    // The item's answer shows it held: the same.
+    const { w: g, answerId } = await lostAfterUndo();
+    g.flow.itemsChanged([heldAnswer(g, POLL, answerId, H)], null);
+    await until(() => !sending(g).includes(POLL));
+    expect(deletes(g.f)).toEqual([holdOf(H)]);
+
+    // The item without that answer, by a sync a minute after the request: hera never had it, and the write goes, with no DELETE.
+    const { w: h } = await lostAfterUndo();
+    h.flow.itemsChanged([sample(POLL)], syncedAfter(h, 61));
+    expect([sending(h), deletes(h.f)]).toEqual([[], []]);
+    await h.flow.answer(show(sample(POLL)), "2", null, "screen");
+    expect(posts(h.f), "the poll takes an answer again").toHaveLength(2);
+
+    // Past its hold already, its receipt final: it can no longer be undone, its receipt settles it, and the strip says the Undo came too late.
+    const { w: k, answerId: id } = await lostAfterUndo();
+    k.flow.itemsChanged([settled(POLL, id, "recorded", RECORDED)], null);
+    expect([sending(k), k.flow.strip.get(), deletes(k.f)]).toEqual([[], outcome(k, TOO_LATE, POLL), []]);
+
+    // Past its hold, its receipt not final yet: the strip says so at once, and
+    // the item stays `sending` until the receipt settles it, whose own line then shows.
+    const { w: m, answerId: sentId } = await lostAfterUndo();
+    m.flow.itemsChanged([settled(POLL, sentId, "sending", "Sending 1")], null);
+    expect([sending(m), m.flow.strip.get(), deletes(m.f)]).toEqual([[POLL], outcome(m, TOO_LATE, POLL), []]);
+    expect(await m.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: POLL_LINE });
+    m.flow.itemsChanged([settled(POLL, sentId, "recorded", RECORDED)], null);
+    expect([sending(m), m.flow.strip.get()?.text, deletes(m.f)]).toEqual([[], RECORDED, []]);
+    expect(L.tooLateToUndo).toBe(TOO_LATE);
+  });
+
+  // A write whose Undo waits for a sync is dropped only by a sync served at
+  // least 60 s after its request began that shows the item without that
+  // answer. A sync hera served before it took a slow request shows nothing of
+  // it yet, so an earlier one keeps the write, and so does a frame of the
+  // stream or a feed that gives no `server_time`.
+  it("aLostUndoIsDroppedOnlyByASyncAMinuteAfterItsRequest", async () => {
+    const { w: f } = await lostAfterUndo();
+    f.flow.itemsChanged([sample(POLL)], null);
+    expect(sending(f), "no server_time keeps it").toEqual([POLL]);
+    f.flow.itemsChanged([sample(POLL)], syncedAfter(f, 30));
+    expect(sending(f), "a sync 30 s on keeps it").toEqual([POLL]);
+    f.flow.itemsChanged([sample(POLL)], syncedAfter(f, 59.999));
+    expect(sending(f), "a sync 59.999 s on keeps it").toEqual([POLL]);
+    f.flow.itemsChanged([sample(YESNO)], syncedAfter(f, 61));
+    expect(sending(f), "a sync that does not show the item keeps it").toEqual([POLL]);
+    f.flow.itemsChanged([sample(POLL)], syncedAfter(f, 60));
+    expect([sending(f), deletes(f.f)], "a sync 60 s on drops it").toEqual([[], []]);
+    expect(f.flow.strip.get()?.text, "the drop shows nothing new").toBe(OFFLINE);
+
+    // A request that began later is measured from its own start.
+    const { w: g } = await lostAfterUndo();
+    const { w: h } = await lostAfterUndo(H, T0 + 120_000);
+    g.flow.itemsChanged([sample(POLL)], syncedAfter(h, 0));
+    h.flow.itemsChanged([sample(POLL)], syncedAfter(h, 0));
+    expect([sending(g), sending(h), deletes(g.f), deletes(h.f)]).toEqual([[], [POLL], [], []]);
+  });
+
+  // A 2xx that cannot be read: hera took the write, so it is neither lost
+  // nor queued. It settles uncertain: C11.2's line for 2 s, with no Undo,
+  // since the device does not know the hold. An answer stays `sending` until
+  // a sync settles it by its receipt. A DELETE's 2xx says the hold was
+  // dropped, read or not.
+  it("aTwoHundredTheDeviceCannotReadSettlesUncertain", async () => {
+    for (const unreadable of [{ status: 202, json: { hold_id: 7 } }, { status: 202, text: "" }]) {
+      const w = await world();
+      w.f.on("POST", ANSWER, unreadable);
+      expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "uncertain", line: UNCERTAIN });
+      expect(w.flow.strip.get()).toEqual(outcome(w, UNCERTAIN, POLL, "warning"));
+      expect([sending(w), await w.outbox.all(), queued(w)]).toEqual([[POLL], [], []]);
+      expect(await w.flow.undo()).toEqual({ type: "nothing" });
+      expect(deletes(w.f), "no Undo").toEqual([]);
+      w.flow.itemsChanged([settled(POLL, firstAnswerId(w.f), "recorded", RECORDED)], null);
+      expect([sending(w), w.flow.strip.get()?.text]).toEqual([[], RECORDED]);
+    }
+
+    // A DELETE whose 200 cannot be read dropped the hold all the same.
+    const k = await world();
+    k.f.on("POST", ANSWER, accepted(H));
+    k.f.on("DELETE", holdOf(H), { status: 200, text: "not json" });
+    await k.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(await k.flow.undo()).toEqual({ type: "undone" });
+    expect([sending(k), k.flow.strip.get(), deletes(k.f)]).toEqual([[], null, [holdOf(H)]]);
+  });
+
+  // An Undo asked before a 2xx that cannot be read waits for a sync, as after
+  // a lost request: hera holds the answer, and once a sync shows its hold the
+  // DELETE goes.
+  it("anUndoBeforeA202ThatCannotBeReadWaitsForASync", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", ANSWER, { status: 202, text: "[]" });
+    w.f.on("DELETE", holdOf(H), cancelled(H));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    await w.flow.undo();
+    posted.open();
+    expect(await answering).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([sending(w), w.flow.strip.get()?.text, w.flow.strip.get()?.undoable, deletes(w.f)]).toEqual([[POLL], UNCERTAIN, false, []]);
+    w.flow.itemsChanged([heldAnswer(w, POLL, firstAnswerId(w.f), H)], null);
+    await until(() => sending(w).length === 0);
+    expect(deletes(w.f)).toEqual([holdOf(H)]);
+  });
+
+  // hera may report an answer's hold while the call that placed it is still
+  // out, by the hold or by the item's answer, and reports it next at its end.
+  // The answer keeps that hold, so that an Undo that then waits for a sync,
+  // after a lost request or a 2xx that cannot be read, takes it at once and
+  // its DELETE goes, whether John asked to undo before the hold was reported
+  // or after.
+  it("aHoldReportedWhileTheCallIsOutIsUndoneOnceTheUndoWaits", async () => {
+    const replies: [string, Scripted, string][] = [["lost", { fail: true }, OFFLINE], ["unreadable", { status: 202, text: "[]" }, UNCERTAIN]];
+    for (const [reply, scripted, line] of replies) {
+      for (const byItem of [false, true]) {
+        for (const undoFirst of [true, false]) {
+          const label = reply + ", " + (byItem ? "the item" : "the hold") + " reported " + (undoFirst ? "after" : "before") + " the Undo";
+          const w = await world();
+          const posted = gate(w.f, "POST", ANSWER, scripted);
+          w.f.on("DELETE", holdOf(H), cancelled(H));
+          const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+          await arrived(w.f, 1);
+          const answerId = firstAnswerId(w.f);
+          const reportHeld = (): void => {
+            if (byItem) w.flow.itemsChanged([heldAnswer(w, POLL, answerId, H)], null);
+            else w.flow.holdsChanged([hold(w, H, POLL, "held")], null);
+          };
+          if (undoFirst) {
+            await w.flow.undo();
+            reportHeld();
+          } else {
+            reportHeld();
+            await w.flow.undo();
+          }
+          expect(deletes(w.f), label + ": nothing goes before the reply").toEqual([]);
+          posted.open();
+          expect(await answering, label).toEqual({ type: "uncertain", line });
+          await until(() => !sending(w).includes(POLL));
+          expect(deletes(w.f), label).toEqual([holdOf(H)]);
+        }
+      }
+    }
+  });
+
+  // The hold an answer keeps while its call is out undoes nothing else:
+  // without an Undo, a lost answer waits in the outbox under its id as
+  // before; a 202 that does come back names the hold its Undo's DELETE goes
+  // to, whatever hold was reported meanwhile; a held answer hold on another
+  // item, a held hold of another op on the item, or a hold the item names for
+  // another answer, is not kept, so the Undo waits for a sync, which drops
+  // the write when it shows the item without the answer; and an answer hold's
+  // end reported meanwhile is kept as an early end, by which the 202 that
+  // names it settles the write.
+  it("aHoldReportedWhileTheCallIsOutUndoesNothingElse", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", ANSWER, { fail: true });
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    w.flow.holdsChanged([hold(w, H2, POLL, "held")], null);
+    posted.open();
+    expect(await answering).toEqual({ type: "queued" });
+    expect([(await w.outbox.all()).map((entry) => entry.id), queued(w), deletes(w.f)]).toEqual([[firstAnswerId(w.f)], [POLL], []]);
+
+    const g = await world();
+    const accepting = gate(g.f, "POST", ANSWER, accepted(H));
+    g.f.on("DELETE", holdOf(H), cancelled(H));
+    const answered = g.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(g.f, 1);
+    g.flow.holdsChanged([hold(g, H2, POLL, "held")], null);
+    await g.flow.undo();
+    accepting.open();
+    expect(await answered).toEqual({ type: "held", holdId: H });
+    expect([deletes(g.f), sending(g)]).toEqual([[holdOf(H)], []]);
+
+    // No DELETE is scripted, so a hold taken in error would fail the test at its request.
+    const h = await world();
+    const lost = gate(h.f, "POST", ANSWER, { fail: true });
+    const undone = h.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(h.f, 1);
+    await h.flow.undo();
+    h.flow.holdsChanged([hold(h, H2, STQ, "held"), hold(h, H3, POLL, "held", { op: "read" })], null);
+    h.flow.itemsChanged([heldAnswer(h, POLL, A, H2)], null);
+    lost.open();
+    expect(await undone).toEqual({ type: "uncertain", line: OFFLINE });
+    await settle();
+    expect(sending(h)).toEqual([POLL]);
+    // Only a sync served a minute after the request began drops the write.
+    h.flow.itemsChanged([sample(POLL)], syncedAfter(h, 60));
+    expect([sending(h), deletes(h.f)]).toEqual([[], []]);
+
+    const k = await world();
+    const ending = gate(k.f, "POST", ANSWER, accepted(H));
+    const settling = k.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(k.f, 1);
+    k.flow.holdsChanged([hold(k, H, POLL, "dropped", because(k, "Not sent: gateway restarted"))], null);
+    ending.open();
+    expect(await settling).toEqual({ type: "held", holdId: H });
+    expect([sending(k), k.flow.strip.get()?.text]).toEqual([[], "Not sent: gateway restarted"]);
+  });
+
+  // The device's own earlier hold on the item is never taken for a later
+  // answer. John answers (hera holds it as H1), undoes it (H1 cancelled) and
+  // answers again, and undoes that before its reply, which is lost or cannot
+  // be read; a lagging stream brings H1's placement and its cancellation
+  // while the second call is out, or after its reply. The flow remembers H1
+  // as its own, so H1's DELETE goes once, and the second answer's own hold,
+  // H2, is the one undone when the stream brings it.
+  it("theDevicesOwnEarlierHoldIsNeverTakenForALaterAnswer", async () => {
+    const replies: [string, Scripted][] = [["unreadable", { status: 202, text: "[]" }], ["lost", { fail: true }]];
+    for (const [reply, scripted] of replies) {
+      for (const whileOut of [true, false]) {
+        const label = reply + ", H1 reported " + (whileOut ? "while the call is out" : "after the reply");
+        const w = await world();
+        w.f.on("POST", ANSWER, accepted(H));
+        w.f.on("DELETE", holdOf(H), cancelled(H));
+        expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+        await w.flow.undo();
+        expect([sending(w), deletes(w.f)]).toEqual([[], [holdOf(H)]]);
+
+        const posted = gate(w.f, "POST", ANSWER, scripted);
+        w.f.on("DELETE", holdOf(H), refuses(404, "hold_not_found", "Nothing to undo."));
+        w.f.on("DELETE", holdOf(H2), cancelled(H2));
+        const answering = w.flow.answer(show(sample(POLL)), "2", null, "screen");
+        await arrived(w.f, 3);
+        await w.flow.undo();
+        const lagging = [hold(w, H, POLL, "held"), hold(w, H, POLL, "cancelled")];
+        if (whileOut) w.flow.holdsChanged(lagging, null);
+        posted.open();
+        await answering;
+        if (!whileOut) w.flow.holdsChanged(lagging, null);
+        await settle();
+        expect(sending(w), label + ": the second answer still waits for a sync").toEqual([POLL]);
+        w.flow.holdsChanged([hold(w, H2, POLL, "held")], null);
+        await until(() => sending(w).length === 0);
+        expect(deletes(w.f), label).toEqual([holdOf(H), holdOf(H2)]);
+        expect(w.flow.strip.get()?.text, label).not.toBe("Nothing to undo.");
+      }
+    }
+  });
+
+  // A held answer hold kept for an answer while its call is out, when it is
+  // not the device's own, is let go once its cancellation is reported: a
+  // write with no hold id has sent no DELETE, so a cancelled hold is not its
+  // own. The Undo that then waits for a sync takes the answer's own hold when
+  // it comes.
+  it("aCancelledEndLetsGoOfTheHoldKeptForAnAnswerWhileItsCallIsOut", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", ANSWER, { status: 202, text: "[]" });
+    w.f.on("DELETE", holdOf(H3), refuses(404, "hold_not_found", "Nothing to undo."));
+    w.f.on("DELETE", holdOf(H2), cancelled(H2));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    await w.flow.undo();
+    w.flow.holdsChanged([hold(w, H3, POLL, "held")], null);
+    w.flow.holdsChanged([hold(w, H3, POLL, "cancelled")], null);
+    posted.open();
+    expect(await answering).toEqual({ type: "uncertain", line: UNCERTAIN });
+    await settle();
+    expect(sending(w)).toEqual([POLL]);
+    w.flow.holdsChanged([hold(w, H2, POLL, "held")], null);
+    await until(() => sending(w).length === 0);
+    expect(deletes(w.f)).toEqual([holdOf(H2)]);
+  });
+
+  // For each item in `sending` the flow carries the line its bar reads:
+  // `Sending {key}` for an answer. The line goes when the item leaves
+  // `sending`. The Swift's lines on a Mark read's own line, and on an answer
+  // from the outbox, are those writes' own.
+  it("theFlowCarriesTheBarsLineForEachItemOnItsWay", async () => {
+    const w = await world();
+    const answered = gate(w.f, "POST", ANSWER, accepted(H, { receipt: heldReceipt("Answered 2 \u00B7 ares-pipeline (hera) \u00B7 Undo") }));
+    const answering = w.flow.answer(show(sample(POLL)), "2", null, "screen");
+    await arrived(w.f, 1);
+    expect([...w.flow.marks.get().sendingLines]).toEqual([[POLL, "Sending 2"]]);
+    answered.open();
+    await answering;
+    expect([...w.flow.marks.get().sendingLines], "the 202's receipt is the strip's, not the bar's").toEqual([[POLL, "Sending 2"]]);
+    w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
+    expect([sending(w), [...w.flow.marks.get().sendingLines]]).toEqual([[POLL], [[POLL, "Sending 2"]]]);
+    w.flow.itemsChanged([settled(POLL, firstAnswerId(w.f), "recorded", RECORDED)], null);
+    expect([sending(w), [...w.flow.marks.get().sendingLines]]).toEqual([[], []]);
+  });
+
+  // The lines
+
+  // The last lines of the Swift's test, which read the line off the strip
+  // the flow makes for an answer; its lines on strips built by hand are in
+  // strip.test.ts.
+  it("theStripsLineLeavesOffTheUndoItsButtonStandsFor", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const strip = w.flow.strip.get()!;
+    expect([strip.text, stripLine(strip)]).toEqual([POLL_LINE, "Answered 1 \u00B7 ares-pipeline"]);
+  });
+
+  // The strip drops exactly the trailing ` \u00B7 Undo` segment of a held
+  // receipt's line while it draws the Undo button, and the flow's strip keeps
+  // hera's text as it was sent.
+  it("theStripDropsOnlyTheTrailingUndoSegmentOfHerasOwnReceiptText", async () => {
+    for (const [sent, drawn] of [
+      ["Answered 1 \u00B7 Undo", "Answered 1"],
+      ["Answered 1 \u00B7 Undo \u00B7 ares-pipeline", "Answered 1 \u00B7 Undo \u00B7 ares-pipeline"],
+      ["Answered 1 \u00B7 Undo \u00B7 Undo", "Answered 1 \u00B7 Undo"],
+      ["Answered 1 \u00B7 undo", "Answered 1 \u00B7 undo"],
+      ["Answered 1 \u00B7Undo", "Answered 1 \u00B7Undo"],
+    ] as const) {
+      const w = await world();
+      w.f.on("POST", ANSWER, accepted(H, { receipt: heldReceipt(sent) }));
+      await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      const strip = w.flow.strip.get()!;
+      expect(strip.text, "hera's text is kept as it was sent").toBe(sent);
+      expect([strip.undoable, stripLine(strip)], sent).toEqual([true, drawn]);
+    }
+  });
+
+  // The Swift's lines on `markedUnread`, `doneForNow`, `digest`,
+  // `decisionUndo` and `messageTo` are on lines no plan has composed so far.
+  it("theHoldAndTheStripsLines", () => {
+    expect([holdMs(-1, true), holdMs(5, false), holdMs(6, false), holdMs(4, true)]).toEqual([0, 5000, 5000, 8000]);
+    expect(L.answered("A", "ares-pipeline")).toBe("Answered A \u00B7 ares-pipeline \u00B7 Undo");
+    expect(L.sendingOffline("A", "14:02")).toBe("Sending A, given 14:02 offline");
+    expect([L.markedRead("t"), L.noise("t")]).toEqual(["Marked read \u00B7 t \u00B7 Undo", "Noise \u00B7 t \u00B7 Undo"]);
+    expect([L.moreHeld("nix-4"), L.dropHeld("nix-4")]).toEqual(["More \u00B7 nix-4 \u00B7 Undo", "Drop \u00B7 nix-4 \u00B7 Undo"]);
+    expect([L.markedReadNotices(3), L.markedReadNotices(1)]).toEqual(["Marked read: 3 notices \u00B7 Undo", "Marked read: 1 notice \u00B7 Undo"]);
+    expect([L.riskyPath, L.riskyOutbox]).toEqual(["Risky: answer it on the item screen.", "Offline: answer it when hera is reachable."]);
+    expect([L.answerInThePane, L.nothingToSend]).toEqual(["Answer in the pane.", "Nothing to send."]);
+  });
+
+  // A replay whose hold hera no longer keeps
+
+  // hera's replay of a write whose hold it has pruned carries `due_at` null.
+  // The 202 is read, not taken for one the device cannot read: an answer
+  // settles by its final receipt, and the strip offers no Undo and shows no
+  // countdown.
+  it("aReplayedAnswerWhoseHoldIsGoneSettlesByItsReceipt", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H, { due_at: null, replayed: true, receipt: { state: "recorded", code: null, text: RECORDED, at: null } }));
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect(w.flow.strip.get()).toEqual(outcome(w, RECORDED, POLL, "success"));
+    expect(sending(w)).toEqual([]);
+  });
+});
+
+// The bar of `of` on the item screen while the screen shows `version`, under the marks `w`'s flow now gives.
+function bar(w: World, of: Item, version: Item): AnswerBar {
+  return answerBar(of, version, "standard", { ...NO_MARKS, ...w.flow.marks.get() });
+}
+
+// The answer calls `f` was sent for the item `id`, as their places among its requests.
+const answersTo = (f: ScriptedFetch, id: string): number[] => posts(f).filter((i) => f.requests[i]?.path === answerOf(id));
+
+const held = (result: FlowResult): boolean => result.type === "held";
+
+// What the Swift's suites take from an app over their fake gateway, which
+// serves each item as hera does, is handed to the flow here: hera's 202 is
+// scripted, and each snapshot and each hold's end the fake would serve is
+// built as the Swift test reads it off its store, and fed as a sync feeds it.
+describe("SettledAnswerContractTests.swift", () => {
+  const QUESTION = "stq:nix-steward:nix-4";
+  const SENT_LINE = "Sent \u00B7 the steward applies it at its next turn";
+
+  // The steward's question of fleet-basic with the answer `A` under `receipt`, given by `by`.
+  function answered(change: Partial<Item>, receipt: Receipt, answerId: string, over: Partial<Answer> = {}): Item {
+    return withAnswer(from(FLEET, QUESTION, change), receipt, answerId, { choice: "A", given_at: "2026-11-07T22:20:06.000Z", ...over });
+  }
+  const sent = (answerId: string, over: Partial<Answer> = {}): Item =>
+    answered({ state: "sending", stream: null, reason: null }, { state: "sent", code: null, text: SENT_LINE, at: "2026-11-07T22:20:09.000Z" }, answerId, over);
+  const applied = (answerId: string, closed: string, over: Partial<Answer> = {}): Item =>
+    answered({ state: "answered", stream: null, reason: { code: "answered", text: closed, at: "2026-11-07T22:20:15.000Z" } },
+      { state: "applied", code: null, text: "\u2713 Applied", at: "2026-11-07T22:20:15.000Z" }, answerId, over);
+
+  // A world whose hera holds the answer to the steward's question, given on the version `read`.
+  async function asked(): Promise<{ w: World; read: Item; id: string }> {
+    const w = await world();
+    const read = from(FLEET, QUESTION);
+    w.f.on("POST", answerOf(QUESTION), accepted(H, { target: QUESTION }));
+    expect(held(await w.flow.answer(show(read), "A", null, "screen"))).toBe(true);
+    return { w, read, id: firstAnswerId(w.f) };
+  }
+
+  // C8.2's `box_open`: the receipt's line shows on the strip, the card is
+  // `open` again in its run with no reason, its options take an answer again,
+  // and the app sent nothing by itself.
+  it("aCardRefusedUnderAnOpenBoxShowsItsLineAndTakesAnAnswerAgain", async () => {
+    const w = await world();
+    const read = from(FLEET, POLL);
+    w.f.on("POST", ANSWER, accepted(H));
+    expect(held(await w.flow.answer(show(read), "1", null, "screen"))).toBe(true);
+    const line = "Not sent: a box is open in the session; answer it there first";
+    const back = withAnswer(from(FLEET, POLL, { state: "open", reason: null }), { state: "refused", code: "box_open", text: line, at: "2026-11-07T22:20:08.000Z" },
+      firstAnswerId(w.f));
+    await w.clock.advance(3000);
+    w.flow.holdsChanged([hold(w, H, POLL, "applied")], null);
+    w.flow.itemsChanged([back], syncedAfter(w, 0));
+    expect(sending(w)).toEqual([]);
+    expect(w.flow.strip.get()).toMatchObject({ text: line, tone: "neutral", undoable: false });
+    expect([back.state, back.stream, back.reason]).toEqual(["open", read.stream, null]);
+    expect(bar(w, back, read)).toEqual(bar(w, read, read));
+    const again = bar(w, back, read);
+    if (again.type !== "options") throw new Error("the card that came back offers no options");
+    expect([again.buttons.length > 0, again.buttons.every((button) => button.enabled)]).toEqual([true, true]);
+    expect(answersTo(w.f, POLL)).toHaveLength(1);
+    // The second answer is taken, and the router records it.
+    w.f.on("POST", ANSWER, accepted(H2));
+    expect(held(await w.flow.answer(show(back), "1", null, "screen"))).toBe(true);
+    expect(answersTo(w.f, POLL)).toHaveLength(2);
+    await w.clock.advance(3000);
+    w.flow.holdsChanged([hold(w, H2, POLL, "applied")], null);
+    w.flow.itemsChanged([settled(POLL, String(bodyOf(w.f, 1).answer_id), "recorded", RECORDED)], syncedAfter(w, 0));
+    expect(sending(w)).toEqual([]);
+    expect(w.flow.strip.get()).toMatchObject({ text: RECORDED, tone: "success" });
+  });
+
+  // An answer John gave on this device shows its receipt's line when it
+  // settles, a steward's `\u2713 Applied` as a card's `\u2713 Recorded`: on the strip,
+  // for 2 s, in the confirmed tone. The bar reads the gateway's lines
+  // throughout: the receipt's `Sent \u00B7 ...` while the steward has not applied
+  // it, then the reason the item closed on. The Swift's lines on the question
+  // pinned in the steward's chat and on its detail are those screens' own.
+  it("aStewardsAppliedAnswerShowsOnTheStripAsACardsRecordedDoes", async () => {
+    const { w, read, id } = await asked();
+    expect(w.flow.strip.get()).toMatchObject({ text: "Answered A \u00B7 nix-steward \u00B7 Undo", undoable: true });
+
+    // The hold ends: the letter is typed, and the steward has yet to apply it.
+    await w.clock.advance(3000);
+    w.flow.holdsChanged([hold(w, H, QUESTION, "applied")], null);
+    w.flow.itemsChanged([sent(id)], syncedAfter(w, 0));
+    expect(sending(w)).toEqual([]);
+    expect(w.flow.strip.get()).toMatchObject({ text: SENT_LINE, tone: "neutral", undoable: false });
+    expect([...w.flow.itemsToWatch]).toEqual([QUESTION]);
+    expect(bar(w, sent(id), read)).toEqual({ type: "resolved", line: SENT_LINE });
+    // The line's 2 s pass, and nothing stands on the strip while the steward works.
+    await w.clock.advance(2000); w.flow.tick(w.clock.now());
+    expect(w.flow.strip.get()).toBeNull();
+    w.flow.itemsChanged([sent(id)], syncedAfter(w, 0));
+    expect(w.flow.strip.get()).toBeNull();
+
+    // The steward's turn: the receipt is `applied`, and the strip says so, once.
+    await w.clock.advance(5000);
+    const closed = applied(id, "Answered A \u00B7 10 s");
+    w.flow.itemsChanged([closed], syncedAfter(w, 0));
+    expect(w.flow.strip.get()).toEqual(outcome(w, "\u2713 Applied", QUESTION, "success"));
+    expect(bar(w, closed, read)).toEqual({ type: "resolved", line: "Answered A \u00B7 10 s" });
+
+    // The line goes after its 2 s and does not come back with a later sync of the same item.
+    await w.clock.advance(2000); w.flow.tick(w.clock.now());
+    expect(w.flow.strip.get()).toBeNull();
+    await w.clock.advance(30_000);
+    w.flow.itemsChanged([closed], syncedAfter(w, 0));
+    expect([w.flow.strip.get(), [...w.flow.itemsToWatch]]).toEqual([null, []]);
+  });
+
+  // A sync that brings the applied receipt at once, the app having been away while the steward worked, shows the one line: `\u2713 Applied`.
+  it("anAnswerAppliedBeforeTheAppLooksShowsAppliedAlone", async () => {
+    const { w, id } = await asked();
+    await w.clock.advance(8000);
+    const closed = applied(id, "Answered A \u00B7 8 s");
+    w.flow.holdsChanged([hold(w, H, QUESTION, "applied")], null);
+    w.flow.itemsChanged([closed], syncedAfter(w, 0));
+    expect(sending(w)).toEqual([]);
+    expect(w.flow.strip.get()).toMatchObject({ text: "\u2713 Applied", tone: "success" });
+    await w.clock.advance(2000); w.flow.tick(w.clock.now());
+    await w.clock.advance(30_000);
+    w.flow.itemsChanged([closed], syncedAfter(w, 0));
+    expect(w.flow.strip.get()).toBeNull();
+  });
+
+  // The steward's default won after John's letter was typed: the receipt's
+  // own line shows as it settles, in no confirmed tone, and the question is
+  // back in its run.
+  it("anAnswerSentThatADefaultOvertookShowsItsLine", async () => {
+    const { w, read, id } = await asked();
+    await w.clock.advance(3000);
+    w.flow.holdsChanged([hold(w, H, QUESTION, "applied")], null);
+    w.flow.itemsChanged([sent(id)], syncedAfter(w, 0));
+    expect(sending(w)).toEqual([]);
+    await w.clock.advance(2000); w.flow.tick(w.clock.now());
+    const line = "Default applied 17:00Z: hold; your A was not applied";
+    const overtaken = answered({ state: "not_applied", stream: "blocking", reason: { code: "not_applied", text: line, at: "2026-11-07T22:20:12.000Z" } },
+      { state: "not_applied", code: null, text: line, at: "2026-11-07T22:20:12.000Z" }, id);
+    w.flow.itemsChanged([overtaken], syncedAfter(w, 0));
+    expect(w.flow.strip.get()).toMatchObject({ text: line, tone: "neutral" });
+    expect(bar(w, overtaken, read)).toEqual({ type: "settled", line });
+  });
+
+  // An answer given from a notification, or on another device, shows the
+  // winner's line on the bar, and nothing on this device's strip, whose write
+  // it was not.
+  it("anAnswerGivenElsewhereShowsItsWinnersLineAndNoReceipt", async () => {
+    const theirs = "0d1e2f3a-4b5c-4d6e-8f70-112233445566";
+    const rows: { by: string; device: string | null; via: string | null; path: string; closed: string }[] = [
+      { by: "ha", device: "ha", via: "iphone", path: "notification", closed: "Answered A from the iPhone" },
+      { by: "app", device: "aa11bb22cc33", via: null, path: "screen", closed: "Answered A \u00B7 9 s" },
+    ];
+    for (const row of rows) {
+      const w = await world();
+      const read = from(FLEET, QUESTION);
+      const given = { by: row.by, device_id: row.device, via: row.via, path: row.path };
+      w.flow.itemsChanged([sent(theirs, given)], syncedAfter(w, 0));
+      expect(w.flow.strip.get(), row.by).toBeNull();
+      expect(bar(w, sent(theirs, given), read), row.by).toEqual({ type: "resolved", line: SENT_LINE });
+      const closed = applied(theirs, row.closed, given);
+      w.flow.itemsChanged([closed], syncedAfter(w, 0));
+      expect(w.flow.strip.get(), row.by).toBeNull();
+      expect(closed.answer?.receipt.text, row.by).toBe("\u2713 Applied");
+      expect(bar(w, closed, read), row.by).toEqual({ type: "resolved", line: row.closed });
+    }
+  });
+});
+
+describe("DeclaredShapesContractTests.swift", () => {
+  const MENU_CARD = "qna:5d6e7f8a9b0c";
+  const NOT_SENT = "Not sent: already answered in the pane";
+
+  // The decorated menu as hera serves it once it was answered in its pane
+  // while John's tap was in its hold (C1.8's rule 7): out of the stream, with
+  // C1.5's reason, his answer dropped and held no more.
+  function withdrawn(answerId: string): Item {
+    return withAnswer(from(DECLARED, MENU_CARD, { state: "resolved_elsewhere", stream: null,
+      reason: { code: "answered_in_pane", text: "Answered in the pane", at: "2026-11-07T22:20:06.000Z" } }),
+      { state: "dropped", code: "resolved", text: NOT_SENT, at: "2026-11-07T22:20:06.000Z" }, answerId, { choice: "2" });
+  }
+
+  // The withdrawal reaches the flow as the hold's end and as the item's
+  // snapshot, in either order: the strip reads the one line either way. The
+  // Swift's last lines, on the history's actions, are the history's own.
+  it("aCardAnsweredInThePaneDuringTheHoldDropsTheAnswer", async () => {
+    for (const holdFirst of [true, false]) {
+      const w = await world();
+      const read = from(DECLARED, MENU_CARD);   // the version the screen showed at the tap
+      w.f.on("POST", answerOf(MENU_CARD), accepted(H, { target: MENU_CARD }));
+      expect(held(await w.flow.answer(show(read), "2", null, "screen"))).toBe(true);
+      // Before the hold falls due, the menu is answered in its pane.
+      const stored = withdrawn(firstAnswerId(w.f));
+      const dropped = hold(w, H, MENU_CARD, "dropped", { reason: { code: "resolved", text: NOT_SENT, at: "2026-11-07T22:20:06.000Z" } });
+      if (holdFirst) w.flow.holdsChanged([dropped], null);
+      w.flow.itemsChanged([stored], syncedAfter(w, 0));
+      if (!holdFirst) w.flow.holdsChanged([dropped], null);
+      expect(sending(w)).toEqual([]);
+      expect(w.flow.strip.get()).toMatchObject({ text: NOT_SENT, undoable: false, tone: "neutral" });
+      expect(bar(w, stored, read)).toEqual({ type: "resolved", line: "Answered in the pane" });
+      // The hold's own time brings nothing more: nothing of the tap is typed.
+      await w.clock.advance(3000);
+      w.flow.itemsChanged([stored], syncedAfter(w, 0));
+      expect(w.f.requests).toHaveLength(1);
+      w.f.on("POST", answerOf(MENU_CARD), refuses(409, "already_answered", "Already answered in the pane."));
+      expect(await w.flow.answer(show(read), "2", null, "screen")).toEqual({ type: "refused", line: "Already answered in the pane." });
+    }
+  });
+
+  // An Undo tapped as the gateway withdraws the card, before the app has
+  // heard of it, meets a hold that hera dropped. hera answers 404
+  // `hold_not_found`, and the strip reads its line; nothing of the tap is
+  // cancelled or typed.
+  it("anUndoAfterAWithdrawalFindsNothingToUndo", async () => {
+    const w = await world();
+    const read = from(DECLARED, MENU_CARD);
+    w.f.on("POST", answerOf(MENU_CARD), accepted(H, { target: MENU_CARD }));
+    w.f.on("DELETE", holdOf(H), refuses(404, "hold_not_found", "Nothing to undo."));
+    expect(held(await w.flow.answer(show(read), "2", null, "screen"))).toBe(true);
+    await w.flow.undo();
+    expect([sending(w), w.flow.strip.get()?.text]).toEqual([[], "Nothing to undo."]);
+    expect(w.f.requests.at(-1)?.method).toBe("DELETE");
+    const stored = withdrawn(firstAnswerId(w.f));
+    w.flow.holdsChanged([hold(w, H, MENU_CARD, "dropped")], null);
+    w.flow.itemsChanged([stored], syncedAfter(w, 0));
+    expect([stored.answer?.receipt.state, stored.answer?.hold_id, stored.answer?.due_at]).toEqual(["dropped", null, null]);
+    expect(bar(w, stored, read)).toEqual({ type: "resolved", line: "Answered in the pane" });
+    expect(w.flow.strip.get()?.text).toBe("Nothing to undo.");
+  });
+});
+
+describe("DeclaredPollContractTests.swift", () => {
+  const PROTECTED = "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", ROUTINE = "ask:7a1c5e9d-2b4f-4c6a-8d0e-1f3a5b7c9d2e";
+  const LA = "America/Los_Angeles";
+
+  // The flow's half of the Swift's test: a swipe's answer is refused on the
+  // device, offline it is refused and never queued, and on its screen the tap
+  // goes under its hold, with Undo. Its lines on the row are in keyMap.test.ts.
+  it("aProtectedDeclaredPollIsAnsweredOnlyOnItsScreen", async () => {
+    const poll = from(DECLARED, PROTECTED);
+    // A swipe's answer is refused on the device, before anything is sent.
+    const swiped = await world();
+    expect(await swiped.flow.answer(show(poll), "A", null, "swipe")).toEqual({ type: "refused", line: "Risky: answer it on the item screen." });
+    expect(swiped.f.requests).toEqual([]);
+    // Offline it is refused, and never queued.
+    const unreached = await world();
+    unreached.knobs.offline = true;
+    expect(await unreached.flow.answer(show(poll), "A", null, "screen")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    expect([await unreached.outbox.all(), unreached.f.requests]).toEqual([[], []]);
+    // On its screen the tap goes under its hold, with Undo.
+    const w = await world();
+    w.f.on("POST", answerOf(PROTECTED), accepted(H, { target: PROTECTED }));
+    expect(held(await w.flow.answer(show(poll), "A", null, "screen"))).toBe(true);
+    expect(posts(w.f).map((i) => w.f.requests[i]?.path)).toEqual(["/v1/items/ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14/answer"]);
+    const answer = bodyOf(w.f, 0);
+    expect([answer.choice, answer.condition, answer.path, answer.outbox]).toEqual(["A", null, "screen", false]);
+    expect(answer.display_digest).toBe("f78048fae7442542339c3bcb8dc2509d1183336c165bce741dbea0aa0f380ff8");
+    expect(w.flow.strip.get()?.text).toBe("Answered A \u00B7 ares-pipeline \u00B7 Undo");
+  });
+
+  // The flow's two lines of the Swift's test, at the deadline itself: the
+  // app applies no default and refuses nothing, and once the session acted
+  // hera refuses the answer. Its lines on the screen are in itemScreen.test.ts.
+  it("aDeadlinePassedLeavesTheAnswersUntilTheSessionActs", async () => {
+    const then = parseWireTime("2026-11-08T00:08:05.412Z")!;
+    const w = await world({}, then);
+    w.f.on("POST", answerOf(PROTECTED), accepted(H, { target: PROTECTED, due_at: "2026-11-08T00:08:08.412Z" }));
+    expect(held(await w.flow.answer(show(from(DECLARED, PROTECTED)), "B", null, "screen"))).toBe(true);
+    expect(bodyOf(w.f, 0).given_at).toBe("2026-11-08T00:08:05.412Z");
+    // The session acted.
+    const acted = await world({}, then);
+    acted.f.on("POST", answerOf(PROTECTED), refuses(409, "already_answered", "Already answered in the pane."));
+    expect(await acted.flow.answer(show(from(DECLARED, PROTECTED)), "B", null, "screen")).toEqual({ type: "refused", line: "Already answered in the pane." });
+    expect(sending(acted)).toEqual([]);
+  });
+
+  // An answer `B` to the routine poll whose label's send ended as `ended`
+  // serves it, after the sync that brings it.
+  it("aLabelNotSentComesBackOpenAndAnUncertainOneOffersNoAnswer", async () => {
+    async function ended(change: Partial<Item>, receipt: Receipt): Promise<{ w: World; read: Item; now: Item }> {
+      const w = await world();
+      const read = from(DECLARED, ROUTINE);
+      w.f.on("POST", answerOf(ROUTINE), accepted(H, { target: ROUTINE }));
+      expect(held(await w.flow.answer(show(read), "B", null, "screen"))).toBe(true);
+      const now = withAnswer(from(DECLARED, ROUTINE, change), receipt, firstAnswerId(w.f), { choice: "B" });
+      await w.clock.advance(3000);
+      w.flow.holdsChanged([hold(w, H, ROUTINE, "applied")], null);
+      w.flow.itemsChanged([now], syncedAfter(w, 0));
+      expect(sending(w)).toEqual([]);
+      return { w, read, now };
+    }
+    const at = "2026-11-07T22:20:08.000Z";
+    {
+      const { w, read, now: back } = await ended({ state: "open", stream: "rest", reason: null }, { state: "refused", code: "not_sent", text: "Not sent", at });
+      expect(w.flow.strip.get()).toMatchObject({ text: "Not sent", tone: "neutral", undoable: false });
+      const again = bar(w, back, read);
+      if (again.type !== "options") throw new Error("the poll that came back offers no options");
+      expect([again.buttons.map((button) => button.key), again.buttons.every((button) => button.enabled)]).toEqual([["A", "B", "C"], true]);
+      // The app sent nothing by itself.
+      expect(answersTo(w.f, ROUTINE)).toHaveLength(1);
+      w.f.on("POST", answerOf(ROUTINE), accepted(H2, { target: ROUTINE }));
+      expect(held(await w.flow.answer(show(back), "B", null, "screen"))).toBe(true);
+      const ids = answersTo(w.f, ROUTINE).map((i) => String(bodyOf(w.f, i).answer_id));
+      expect([ids.length, ids.every(isUuid), ids[0] !== ids[1]]).toEqual([2, true, true]);
+    }
+    {
+      const { w, read, now: unsure } = await ended({ state: "uncertain", stream: "rest", reason: { code: "uncertain", text: UNCERTAIN, at } },
+        { state: "uncertain", code: null, text: UNCERTAIN, at });
+      expect(w.flow.strip.get()).toMatchObject({ text: UNCERTAIN, tone: "warning" });
+      expect(bar(w, unsure, read)).toEqual({ type: "settled", line: UNCERTAIN });
+      expect(presentRow(unsure, NO_MARKS, w.clock.now(), LA).marks).toContainEqual({ kind: "check" });
+      const screen = shownScreen({ item: unsure, version: read, nowMs: w.clock.now(), timeZone: LA, size: "standard", local: NO_MARKS, offline: false });
+      expect(optionFor({ type: "choose", index: 0 }, screen)).toBeNull();
+    }
+    {
+      const changed = "That question changed or was answered locally. No input sent.";
+      const { w, read, now } = await ended({ state: "refused", stream: null, reason: { code: "refused", text: "Changed or answered in the pane; nothing sent", at } },
+        { state: "refused", code: "changed", text: changed, at });
+      expect(w.flow.strip.get()?.text).toBe(changed);
+      expect(bar(w, now, read)).toEqual({ type: "resolved", line: "Changed or answered in the pane; nothing sent" });
+    }
+  });
+});
+
+describe("PermissionDialogContractTests.swift", () => {
+  // The flow's half of the Swift's test, on permission-r8 as dialog-basic
+  // serves it: a swipe's answer is refused, and offline the answer is refused
+  // with nothing queued. Its lines on the keys and the row are in keyMap.test.ts.
+  it("yArmsTheYesAndOnlyTheScreenAnswers", async () => {
+    const dialog = from(DIALOGS, "qna:4e7a1c9b0d2f");
+    const live = await world();
+    expect(await live.flow.answer(show(dialog), "1", null, "swipe")).toEqual({ type: "refused", line: "Risky: answer it on the item screen." });
+    expect([await live.outbox.all(), live.f.requests, sending(live)]).toEqual([[], [], []]);
+
+    const cut = await world();
+    cut.knobs.offline = true;
+    expect(await cut.flow.answer(show(dialog), "1", null, "screen")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    expect([await cut.outbox.all(), queued(cut), cut.f.requests]).toEqual([[], [], []]);
+  });
+});
+
+// What the Swift has no test of, the flow's stores and calls being a
+// database's and a browser's here: what waits is read and written with a
+// wait, a call can fail before it is sent, and the cells are told once.
+describe("the answer flow: this client's own", () => {
+  // Only a call that got no answer may have reached hera. One that failed
+  // before it was sent, as it was built or signed, or because the parser
+  // would rewrite its target, is refused at once: nothing is queued, nothing
+  // is marked uncertain, and its item takes an answer again.
+  it("aCallThatWasNeverSentIsRefusedAtOnce", async () => {
+    const failures: [string, unknown][] = [["the key cannot be read", new Error("no key")], ["the target is refused", new GatewayError("target")]];
+    for (const [label, failure] of failures) {
+      const w = await world({ client: { call: () => Promise.reject(failure) } });
+      expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen"), label).toEqual({ type: "refused", line: "Answer in the pane." });
+      expect(w.flow.strip.get(), label).toEqual(outcome(w, "Answer in the pane.", POLL));
+      expect([sending(w), queued(w), await w.outbox.all()], label).toEqual([[], [], []]);
+    }
+    // A routine answer whose item's id is out of form: its call is never built.
+    const w = await world();
+    expect(await w.flow.answer(show(sample(POLL, { id: "qna:../x" })), "1", null, "screen")).toEqual({ type: "refused", line: "Answer in the pane." });
+    expect([w.f.requests, sending(w), await w.outbox.all()]).toEqual([[], [], []]);
+    // A client whose pairing has ended sends nothing, and the write is over.
+    const ended = await world({ client: { call: () => Promise.reject(new GatewayError("notPaired")) } });
+    expect(await ended.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "refused", line: "This device was revoked." });
+    expect([sending(ended), ended.flow.strip.get(), await ended.outbox.all()]).toEqual([[], null, []]);
+  });
+
+  // The flow itself keeps a risky, a protected and a Positron item's answer
+  // from the outbox, offline at the tap and after a lost call: the outbox,
+  // which would refuse each, is never asked, and the item is never `queued`,
+  // not for the time of a write.
+  it("anAnswerThatMayNotWaitIsNeverHandedToTheOutbox", async () => {
+    const mayNot = [sample(YESNO), from(DECLARED, "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14"), sample(POLL, { positron: true })];
+    for (const target of mayNot) {
+      const stopped = await stoppableOutbox();
+      const w = await world({ outbox: stopped });
+      const marked: string[][] = [];
+      w.flow.marks.subscribe((marks) => { marked.push([...marks.queued]); });
+      w.knobs.offline = true;
+      const tap = w.flow.answer(show(target), "1", null, "screen");
+      expect(w.flow.strip.get(), target.id).toEqual(outcome(w, "Offline: answer it when hera is reachable.", target.id));
+      expect(await tap, target.id).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+      w.knobs.offline = false;
+      w.f.on("POST", answerOf(target.id), { fail: true });
+      expect(await w.flow.answer(show(target), "1", null, "screen"), target.id).toEqual({ type: "uncertain", line: UNCERTAIN });
+      expect([stopped.asked, marked.flat(), await stopped.all()], target.id).toEqual([0, [], []]);
+    }
+  });
+
+  // An answer goes under the id it is given, where its caller made one.
+  it("anAnswerGoesUnderTheIdItIsGiven", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    await w.flow.answer(show(sample(POLL)), "1", null, "swipe", A);
+    expect([bodyOf(w.f, 0).answer_id, bodyOf(w.f, 0).path]).toEqual([A, "swipe"]);
+  });
+
+  // Once the 202 is back, a second answer to the item is refused with hera's line for the first.
+  it("aSecondAnswerIsRefusedWithHerasLineOnceThe202IsBack", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H, { receipt: heldReceipt("Answered 1 \u00B7 Undo") }));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(await w.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: "Answered 1 \u00B7 Undo" });
+  });
+
+  // Another answer's final receipt on an item whose answer is on its way settles nothing and shows nothing.
+  it("anotherAnswersReceiptOnTheItemShowsNothing", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await w.clock.advance(3000); w.flow.tick(w.clock.now());
+    w.flow.itemsChanged([settled(POLL, newUuid(), "sent", "Sent \u00B7 the steward applies it at its next turn")], null);
+    expect([w.flow.strip.get(), sending(w), [...w.flow.itemsToWatch]]).toEqual([null, [POLL], []]);
+  });
+
+  // A refusal of an answer John has asked to undo shows nothing: the strip stopped saying it was answered at his Undo.
+  it("aRefusalOfAnAnswerJohnUndidShowsNothing", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", ANSWER, refuses(409, "item_changed", "Item changed: look again."));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    expect(await w.flow.undo()).toEqual({ type: "waiting" });
+    posted.open();
+    expect(await answering).toEqual({ type: "refused", line: "Item changed: look again." });
+    expect([w.flow.strip.get(), sending(w), deletes(w.f)]).toEqual([null, [], []]);
+  });
+
+  // A dropped hold's reason, as a receipt's line, never replaces a newer write's live Undo strip.
+  it("aDroppedHoldsReasonWaitsBehindANewerUndo", async () => {
+    const w = await world();
+    w.f.on("POST", answerOf(STQ), accepted(H2, { target: STQ }));
+    w.f.on("POST", ANSWER, accepted(H));
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const newer = w.flow.strip.get();
+    w.flow.holdsChanged([hold(w, H2, STQ, "dropped", because(w, "Not sent: gateway restarted"))], null);
+    expect([w.flow.strip.get(), sending(w)]).toEqual([newer, [POLL]]);
+  });
+
+  // A lost answer's line, `Queued` for one that waits and the uncertain
+  // line for one that may not, comes late about its write, and leaves a newer
+  // write's live Undo strip alone; that Undo is still the newer write's.
+  it("aLostAnswersLineLeavesANewerWritesUndoStripAlone", async () => {
+    for (const [target, result] of [[sample(POLL), { type: "queued" }], [sample(YESNO), { type: "uncertain", line: UNCERTAIN }]] as const) {
+      const w = await world();
+      const posted = gate(w.f, "POST", answerOf(target.id), { fail: true });
+      w.f.on("POST", answerOf(STQ), accepted(H2, { target: STQ }));
+      w.f.on("DELETE", holdOf(H2), cancelled(H2, STQ));
+      const older = w.flow.answer(show(target), "1", null, "screen");
+      await arrived(w.f, 1);
+      await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+      const newer = w.flow.strip.get();
+      posted.open();
+      expect(await older, target.id).toEqual(result);
+      expect(w.flow.strip.get(), target.id).toEqual(newer);
+      expect(newer, target.id).toMatchObject({ undoable: true, holdId: H2 });
+      expect(await w.flow.undo(), target.id).toEqual({ type: "undone" });
+      expect(deletes(w.f), target.id).toEqual([holdOf(H2)]);
+    }
+  });
+
+  // An Undo hera refuses as too late leaves Undo's place to the write before it, which is still in its hold.
+  it("anUndoRefusedAsTooLateGivesUndosPlaceToTheWriteBeforeIt", async () => {
+    const w = await world();
+    w.f.on("POST", answerOf(STQ), accepted(H2, { target: STQ }));
+    w.f.on("POST", ANSWER, accepted(H));
+    w.f.on("DELETE", holdOf(H), refuses(409, "hold_applied", TOO_LATE));
+    w.f.on("DELETE", holdOf(H2), cancelled(H2, STQ));
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(await w.flow.undo()).toEqual({ type: "refused", line: TOO_LATE });
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([deletes(w.f), sending(w)]).toEqual([[holdOf(H), holdOf(H2)], [POLL]]);
+  });
+
+  // Undo takes back the write whose Undo the strip offers, which is not the
+  // newest once a refusal has taken a newer write's strip: a lost answer
+  // under the Queued strip is the one its Undo takes out, and the newer
+  // answer's hold stands.
+  it("undoTakesBackWhatTheStripOffers", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", ANSWER, { fail: true });
+    w.f.on("POST", answerOf(STQ), accepted(H2, { target: STQ }));
+    const older = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    await w.flow.answer(show(sample(YESNO)), "1", null, "swipe");
+    posted.open();
+    expect(await older).toEqual({ type: "queued" });
+    expect(w.flow.strip.get()).toEqual(queuedStrip(w, POLL));
+    expect(await w.flow.undo()).toEqual({ type: "waiting" });
+    expect([deletes(w.f), await w.outbox.all(), sending(w)]).toEqual([[], [], [STQ, POLL]]);
+  });
+
+  // A lost answer that may not wait takes the hold hera reported while its
+  // call was out as its own at once, with no DELETE: an Undo John then asks
+  // for goes to that hold there and then.
+  it("aLostAnswerThatMayNotWaitTakesTheHoldReportedWhileItsCallWasOut", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", answerOf(YESNO), { fail: true });
+    w.f.on("DELETE", holdOf(H), cancelled(H, YESNO));
+    const answering = w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    await arrived(w.f, 1);
+    w.flow.holdsChanged([hold(w, H, YESNO, "held")], null);
+    posted.open();
+    expect(await answering).toEqual({ type: "uncertain", line: UNCERTAIN });
+    await settle();
+    expect([sending(w), deletes(w.f)]).toEqual([[YESNO], []]);
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([sending(w), deletes(w.f)]).toEqual([[], [holdOf(H)]]);
+  });
+
+  // A lost answer that may not wait, which a sync shows past its hold with
+  // no Undo asked, can no longer be undone or dropped: its receipt settles it.
+  it("aLostAnswerShownPastItsHoldWaitsForItsReceipt", async () => {
+    const w = await world();
+    w.f.on("POST", answerOf(YESNO), { fail: true });
+    await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+    const id = firstAnswerId(w.f);
+    await w.clock.advance(2000); w.flow.tick(w.clock.now());
+    w.flow.itemsChanged([settled(YESNO, id, "sending", "Sending 1")], null);
+    expect([sending(w), w.flow.strip.get()]).toEqual([[YESNO], null]);
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    w.flow.itemsChanged([sample(YESNO)], syncedAfter(w, 60));
+    expect(sending(w), "an answer hera has shown is not dropped as one it never had").toEqual([YESNO]);
+    w.flow.itemsChanged([settled(YESNO, id, "recorded", RECORDED)], null);
+    expect([sending(w), w.flow.strip.get()?.text]).toEqual([[], RECORDED]);
+  });
+
+  // hera's replay of an answer whose hold it no longer keeps, its receipt
+  // not final yet: no Undo and no countdown, the receipt's line for 2 s, and
+  // the item `sending` until a sync settles it.
+  it("aReplayWhoseHoldIsGoneAndWhoseReceiptIsNotFinalWaitsForASync", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H, { due_at: null, replayed: true, receipt: { state: "sending", code: null, text: "Sending 1", at: null } }));
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "held", holdId: H });
+    expect([w.flow.strip.get(), sending(w)]).toEqual([outcome(w, "Sending 1", POLL), [POLL]]);
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    w.flow.itemsChanged([settled(POLL, firstAnswerId(w.f), "recorded", RECORDED)], null);
+    expect([sending(w), w.flow.strip.get()?.text]).toEqual([[], RECORDED]);
+  });
+
+  // An answer `sent` to a steward's question whose place another answer took says nothing more, and is watched no longer.
+  it("aSentAnswerAnotherTookThePlaceOfIsLetGo", async () => {
+    const w = await world();
+    w.f.on("POST", answerOf(STQ), accepted(H, { target: STQ }));
+    await w.flow.answer(show(sample(STQ)), "A", null, "screen");
+    w.flow.itemsChanged([settled(STQ, firstAnswerId(w.f), "sent", "Sent \u00B7 the steward applies it at its next turn")], null);
+    expect([...w.flow.itemsToWatch]).toEqual([STQ]);
+    await w.clock.advance(2000); w.flow.tick(w.clock.now());
+    w.flow.itemsChanged([settled(STQ, newUuid(), "applied", "\u2713 Applied")], null);
+    expect([w.flow.strip.get(), [...w.flow.itemsToWatch]]).toEqual([null, []]);
+  });
+
+  // An Undo that could not be sent leaves the hold as it stands, as one that got no answer does.
+  it("anUndoThatWasNeverSentLeavesTheHoldToBeUndoneAgain", async () => {
+    const w = await world();
+    w.f.on("POST", ANSWER, accepted(H));
+    w.f.on("DELETE", holdOf(H), { fail: true });
+    await w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(await w.flow.undo()).toEqual({ type: "refused", line: OFFLINE });
+    expect([sending(w), w.flow.strip.get()]).toEqual([[POLL], outcome(w, OFFLINE, POLL)]);
+    w.f.on("DELETE", holdOf(H), cancelled(H));
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect([sending(w), deletes(w.f).length]).toEqual([[], 2]);
+
+    // A hold whose id is out of form has no call to undo it by.
+    const g = await world();
+    g.f.on("POST", ANSWER, accepted("not-a-hold-id"));
+    await g.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(await g.flow.undo()).toEqual({ type: "refused", line: OFFLINE });
+    expect([sending(g), deletes(g.f)]).toEqual([[POLL], []]);
+  });
+
+  // The tap's line and marks stand before the tap's first wait, hera reachable or not, and a second tap is refused there and then.
+  it("theLineAndTheMarksStandBeforeTheTapsFirstWait", async () => {
+    const w = await world();
+    w.knobs.offline = true;
+    const first = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(w.flow.strip.get()).toEqual(queuedStrip(w, POLL));
+    expect([queued(w), sending(w)]).toEqual([[POLL], []]);
+    const second = w.flow.answer(show(sample(POLL)), "2", null, "screen");
+    expect(await second).toEqual({ type: "refused", line: QUEUED });
+    expect(await first).toEqual({ type: "queued" });
+    expect((await w.outbox.all()).map((entry) => entry.key)).toEqual(["1"]);
+  });
+
+  // An Undo tapped while the answer is still on its way into the outbox takes it out once it is there.
+  it("anUndoBeforeTheOutboxHasTheAnswerStillTakesItOut", async () => {
+    const w = await world();
+    w.knobs.offline = true;
+    const tap = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    const undo = w.flow.undo();
+    expect(await w.flow.undo(), "a second Undo while one is under way").toEqual({ type: "nothing" });
+    expect([await tap, await undo]).toEqual([{ type: "queued" }, { type: "undone" }]);
+    expect([await w.outbox.all(), queued(w), w.flow.strip.get()]).toEqual([[], [], null]);
+  });
+
+  // An answer the outbox does not take is not said to wait: the strip says so, and the item is not `queued`.
+  it("anAnswerTheOutboxRefusesIsNotQueued", async () => {
+    const stopped = await stoppableOutbox();
+    stopped.refuse = true;
+    const w = await world({ outbox: stopped });
+    w.knobs.offline = true;
+    expect(await w.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "refused", line: "Offline: answer it when hera is reachable." });
+    expect(w.flow.strip.get()).toEqual(outcome(w, "Offline: answer it when hera is reachable.", POLL));
+    expect([queued(w), await stopped.all()]).toEqual([[], []]);
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+
+    // A lost answer the outbox does not take is uncertain, as one that may not wait.
+    const g = await world({ outbox: stopped });
+    g.f.on("POST", ANSWER, { fail: true });
+    expect(await g.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "uncertain", line: UNCERTAIN });
+    expect([sending(g), queued(g), await stopped.all()]).toEqual([[POLL], [], []]);
+  });
+
+  // While a lost answer goes into the outbox, John's Undo, or a sync that settles it, keeps it from waiting there.
+  it("aLostAnswerUndoneOrSettledWhileItEntersTheOutboxDoesNotWaitThere", async () => {
+    async function entering(): Promise<{ w: World; stopped: StoppableOutbox; answering: Promise<FlowResult>; enter: () => void }> {
+      const stopped = await stoppableOutbox();
+      let enter: () => void = () => {};
+      stopped.gate = new Promise<void>((resolve) => {
+        enter = resolve;
+      });
+      const w = await world({ outbox: stopped });
+      w.f.on("POST", ANSWER, { fail: true });
+      const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+      await arrived(w.f, 1);
+      await settle();
+      expect(sending(w)).toEqual([POLL]);
+      return { w, stopped, answering, enter: () => enter() };
+    }
+    const undone = await entering();
+    expect(await undone.w.flow.undo()).toEqual({ type: "waiting" });
+    undone.enter();
+    expect(await undone.answering).toEqual({ type: "uncertain", line: OFFLINE });
+    await until(() => queued(undone.w).length === 0);
+    expect([await undone.stopped.all(), sending(undone.w), queued(undone.w)]).toEqual([[], [POLL], []]);
+
+    const recorded = await entering();
+    recorded.w.flow.itemsChanged([settled(POLL, firstAnswerId(recorded.w.f), "recorded", RECORDED)], null);
+    recorded.enter();
+    expect(await recorded.answering).toEqual({ type: "uncertain", line: UNCERTAIN });
+    await until(() => queued(recorded.w).length === 0);
+    expect([await recorded.stopped.all(), sending(recorded.w), recorded.w.flow.strip.get()?.text]).toEqual([[], [], RECORDED]);
+  });
+
+  // `start` reads what an earlier visit left in the outbox: the items
+  // queued, and those whose answer is too old to go by itself, each with its
+  // line; a second answer to either is refused with that line.
+  it("startReadsWhatAnEarlierVisitLeft", async () => {
+    const db = await openDb(new IDBFactory());
+    const earlier = new Outbox(db);
+    await earlier.enqueueAnswer(show(sample(POLL)), { key: "1", condition: null, path: "screen", answerId: A, givenAt: formatWireTime(T0 - 60_000), holdMs: 3000 });
+    await earlier.enqueueAnswer(show(sample(STQ)), { key: "A", condition: null, path: "screen", answerId: newUuid(), givenAt: formatWireTime(T0 - 700_000), holdMs: 3000 });
+    const w = await world({ outbox: new Outbox(db) });
+    const marks = w.flow.marks.get();
+    expect([[...marks.queued].sort(), [...marks.reviewLines], marks.notSent]).toEqual([[POLL, STQ].sort(), [[STQ, "Answer A, given 22:08 offline"]], { blocking: 1, rest: 0 }]);
+    expect(await w.flow.answer(show(sample(POLL)), "2", null, "screen")).toEqual({ type: "refused", line: QUEUED });
+    expect(await w.flow.answer(show(sample(STQ)), "B", null, "screen")).toEqual({ type: "refused", line: "Answer A, given 22:08 offline" });
+    expect(w.f.requests).toEqual([]);
+  });
+
+  // With no device id the flow takes any device's hold on its item for its
+  // own; with one, only that device's.
+  it("aFlowWithoutADeviceIdTakesAnyDevicesHoldOnItsItem", async () => {
+    for (const [deviceId, kept] of [[null, [YESNO]], [DEVICE, []]] as const) {
+      const w = await world({ deviceId });
+      w.f.on("POST", answerOf(YESNO), { fail: true });
+      await w.flow.answer(show(sample(YESNO)), "1", null, "screen");
+      w.flow.holdsChanged([hold(w, H, YESNO, "held", { device_id: "0a1b2c3d4e5f" })], null);
+      w.flow.itemsChanged([sample(YESNO)], syncedAfter(w, 60));
+      expect(sending(w), String(deviceId)).toEqual(kept);
+    }
+  });
+
+  // A change sets each cell once, whole: the tap, the 202, the receipt, and a lost answer's move from `sending` to `queued`.
+  it("eachChangeSetsTheStripAndTheMarksOnce", async () => {
+    const w = await world();
+    const sets = { strip: 0, marks: 0 };
+    w.flow.strip.subscribe(() => { sets.strip += 1; });
+    w.flow.marks.subscribe(() => { sets.marks += 1; });
+    const counted = (): [number, number] => {
+      const seen: [number, number] = [sets.strip, sets.marks];
+      sets.strip = 0; sets.marks = 0;
+      return seen;
+    };
+    const posted = gate(w.f, "POST", ANSWER, accepted(H));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    expect(counted(), "the tap").toEqual([1, 1]);
+    await arrived(w.f, 1);
+    posted.open();
+    await answering;
+    expect(counted(), "the 202 names the hold on the strip, and changes no mark").toEqual([1, 0]);
+    w.flow.itemsChanged([settled(POLL, firstAnswerId(w.f), "held", POLL_LINE)], null);
+    expect(counted(), "a sync that settles nothing").toEqual([0, 0]);
+    w.flow.itemsChanged([settled(POLL, firstAnswerId(w.f), "recorded", RECORDED)], null);
+    expect(counted(), "the receipt").toEqual([1, 1]);
+
+    const lost = await world();
+    const seen: string[][] = [];
+    lost.f.on("POST", ANSWER, { fail: true });
+    lost.flow.marks.subscribe((marks) => { seen.push([[...marks.sending].join(), [...marks.queued].join()]); });
+    expect(await lost.flow.answer(show(sample(POLL)), "1", null, "screen")).toEqual({ type: "queued" });
+    expect(seen, "sending, then queued, never both and never neither").toEqual([[POLL, ""], ["", POLL]]);
+  });
+
+  // The pairing ended: the reply to a call made before is taken for nothing,
+  // what the flow tracked goes at once, and every later tap is refused.
+  it("aClosedFlowTakesNoReplyAndKeepsNothing", async () => {
+    const w = await world();
+    const posted = gate(w.f, "POST", ANSWER, accepted(H));
+    const answering = w.flow.answer(show(sample(POLL)), "1", null, "screen");
+    await arrived(w.f, 1);
+    w.flow.close();
+    expect([w.flow.strip.get(), sending(w), queued(w)]).toEqual([null, [], []]);
+    posted.open();
+    expect(await answering).toEqual({ type: "refused", line: "This device was revoked." });
+    expect([w.flow.strip.get(), sending(w)]).toEqual([null, []]);
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    w.flow.holdsChanged([hold(w, H, POLL, "dropped", because(w, "Not sent: gateway restarted"))], null);
+    w.flow.itemsChanged([settled(POLL, firstAnswerId(w.f), "recorded", RECORDED)], null);
+    expect(w.flow.strip.get()).toBeNull();
+
+    // An answer queued as the pairing ends is not said to wait.
+    const g = await world();
+    g.knobs.offline = true;
+    const tap = g.flow.answer(show(sample(POLL)), "1", null, "screen");
+    g.flow.close();
+    expect(await tap).toEqual({ type: "refused", line: "This device was revoked." });
+    expect([g.flow.strip.get(), queued(g)]).toEqual([null, []]);
+  });
+});
