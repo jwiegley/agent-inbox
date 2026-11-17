@@ -318,6 +318,32 @@ export function scanAscii(file: string, bytes: Uint8Array): Finding[] {
   return findings;
 }
 
+// The index, as it is written and as the build emits it (P5, P10, 6.1):
+// nothing inline, nothing from another origin, nothing loaded ahead. HTML
+// reads the names of its elements and attributes without regard to case, so
+// every expression here does too.
+const HTML: readonly Rule[] = [
+  { rule: "style", pattern: /<style\b|\sstyle\s*=/gi },
+  { rule: "handler", pattern: /\son[a-z]+\s*=/gi },
+  { rule: "origin", pattern: /https?:\/\//gi },
+  { rule: "base", pattern: /<base\b/gi },
+  { rule: "iframe", pattern: /<iframe\b/gi },
+  { rule: "srcdoc", pattern: /srcdoc/gi },
+  { rule: "data:", pattern: /data:/gi },
+  { rule: "modulepreload", pattern: /modulepreload/gi },
+];
+
+export function scanHtml(file: string, text: string): Finding[] {
+  return findAll(file, text, HTML);
+}
+
+// Every script element of an HTML text: its opening tag and what stands
+// directly after it, up to the next tag, so that a script with a body of its
+// own does not read as one that only names its source.
+export function scriptsOf(html: string): string[] {
+  return html.match(/<script\b[^>]*>[^<]*/gi) ?? [];
+}
+
 // The words and the three characters app/scripts/check-copy.sh forbids, found
 // as its grep finds them: anywhere in a line, whatever the case.
 const CHEER = ["ai summary", "great job", "awesome", "oops", "all caught up", "inbox zero", "\u2728", "\u{1F389}", "\u{1F916}"];

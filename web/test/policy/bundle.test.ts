@@ -1,8 +1,10 @@
 // P1 and 6.1, read from the bundle as it is built: the real project is built
-// once into a directory of its own, stamped, and scanned. dist/ is never touched.
+// into a directory of its own, stamped, and scanned, and built again under
+// each other NODE_ENV to see that the build is one build. dist/ is never touched.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { stamp } from "../../scripts/stamp.mjs";
 import { listFiles, nodePath, readText, removeDir, run, tempDir, webRoot } from "../support/node";
+import { scanHtml, scriptsOf } from "./scan";
 
 // A change of the Preact pin must change these three together.
 const PREACT_VERSION = "10.29.1";
@@ -14,29 +16,34 @@ const count = (text: string, word: string): number => text.split(word).length - 
 
 let out = "";
 let js = "";   // the text of every .js file under out, joined
+const built: string[] = [];   // every directory a build was made into, removed at the end
 
-beforeAll(() => {
-  out = tempDir("inbox-bundle-");
-  // Vitest sets NODE_ENV to "test" and the child inherits it. Under any value
-  // but "production" Vite and the Preact preset build another bundle, with
-  // preact/debug in it; the one that `npm run build` makes is asked for by name.
-  vi.stubEnv("NODE_ENV", "production");
+// Builds the real project as `npm run build` does, into a directory of its
+// own, with NODE_ENV as given (undefined: not set at all), and gives the
+// directory and how the build ended. Vitest itself sets NODE_ENV to "test".
+function build(nodeEnv: string | undefined, ...more: string[]): { dir: string; status: number; stderr: string } {
+  const dir = tempDir("inbox-bundle-");
+  built.push(dir);
+  vi.stubEnv("NODE_ENV", nodeEnv);
   try {
-    const built = run(
-      nodePath,
-      ["node_modules/vite/bin/vite.js", "build", "--outDir", out, "--emptyOutDir", "--logLevel", "silent"],
-      { cwd: webRoot },
-    );
-    expect(built.status, built.stderr).toBe(0);
+    const done = run(nodePath, ["node_modules/vite/bin/vite.js", "build", "--outDir", dir, "--emptyOutDir", "--logLevel", "error", ...more], { cwd: webRoot });
+    return { dir, status: done.status, stderr: done.stderr };
   } finally {
     vi.unstubAllEnvs();
   }
+}
+
+beforeAll(() => {
+  // The build is one build whatever NODE_ENV holds (the last test here), so it is made as the test finds it.
+  const done = build(process.env.NODE_ENV);
+  expect(done.status, done.stderr).toBe(0);
+  out = done.dir;
   stamp(out);
   js = listFiles(out).filter((f) => f.endsWith(".js")).map((f) => readText(out + "/" + f)).join("");
 }, 120000);
 
 afterAll(() => {
-  if (out !== "") removeDir(out);
+  for (const dir of built) removeDir(dir);
 });
 
 describe("the built bundle (P1, 6.1)", () => {
@@ -58,10 +65,10 @@ describe("the built bundle (P1, 6.1)", () => {
 
   it("the build emits no inline script, no data: asset, no source map and no lazy part (6.1, E28)", () => {
     const html = readText(out + "/index.html");
-    const scripts = html.match(/<script\b[^>]*>[^<]*/g) ?? [];
+    const scripts = scriptsOf(html);
     expect(scripts.length).toBe(1);
     expect(scripts[0]).toMatch(/^<script type="module" crossorigin src="\/assets\/[A-Za-z0-9_.-]+\.js">$/);
-    expect(html).not.toMatch(/<style\b|\sstyle=|\son[a-z]+=|data:|modulepreload|https?:\/\//);
+    expect(scanHtml("index.html", html)).toEqual([]);
     const dataUri = /data:[a-z]+\/[a-z0-9.+-]+[;,]/i;                                // a data: URI, not an object's `data:` key
     expect(listFiles(out).filter((f) => f.endsWith(".map"))).toEqual([]);
     expect(listFiles(out).filter((f) => f.endsWith(".js")).length).toBe(1);          // one chunk: nothing loads later
@@ -83,4 +90,22 @@ describe("the built bundle (P1, 6.1)", () => {
     for (const path of build.files) expect(path).toMatch(/\.(html|js|css|json|webmanifest|png)$/);
     expect(readText(out + "/index.html")).toContain('<meta name="inbox-bundle" content="' + build.bundle + '">');
   });
+  // P5 of the closing wave: under any NODE_ENV but "production" Vite and the
+  // Preact preset would build another bundle, with preact/debug in it, than
+  // the one this file scans. The configuration pins the build, so the id is one.
+  it("theBuildIsOneBuildWhateverNodeEnvHolds", () => {
+    const id = JSON.parse(readText(out + "/build.json")).bundle;
+    expect(process.env.NODE_ENV).toBe("test");
+    for (const nodeEnv of ["production", "development", undefined]) {
+      const done = build(nodeEnv);
+      expect(done.status, done.stderr).toBe(0);
+      expect(stamp(done.dir).bundle, String(nodeEnv)).toBe(id);
+    }
+    expect(js).not.toContain("preact/debug");
+    // The mode is production's and no other: a build asked for under another is refused, with nothing built.
+    const other = build("production", "--mode", "development");
+    expect(other.status).not.toBe(0);
+    expect(other.stderr).toContain("the build has one mode, production");
+    expect(listFiles(other.dir)).toEqual([]);
+  }, 120000);
 });
