@@ -87,7 +87,7 @@ from agent_inbox.engine import Engine
 from agent_inbox.executors import conductor, declared, discussion, router, steward
 from agent_inbox.executors.discussion import delivery
 from agent_inbox.fleet import FleetCollector
-from agent_inbox.health import Health
+from agent_inbox.health import Health, Notices
 from agent_inbox.holds import Holds
 from agent_inbox.launch import data_dir
 from agent_inbox.limits import AddressLimiter, Switches
@@ -516,31 +516,44 @@ def _verify_audit(ctx: Context) -> None:
 
 
 def _start_notifier(ctx: Context, now: float) -> None:
-    """The notifier's start, in three parts, each where it applies.
+    """The notifier's start, in its parts, each where it applies and each tried whatever came of the others.
 
-    Where gateway.toml holds no key of Home Assistant's, whether or not there is a notifier, no step will ever post
-    to Home Assistant, so what its notifier left open is ended here, once: Home Assistant's outage forgotten and
-    `ha-down` cleared, an open `ha-refused` and `ha-limit` settled, the queue dropped
+    `home_assistant`: where gateway.toml holds no key of Home Assistant's, whether or not there is a notifier, no
+    step will ever post to Home Assistant, so what its notifier left open is ended here, once: Home Assistant's
+    outage forgotten and `ha-down` cleared, an open `ha-refused` and `ha-limit` settled, the queue dropped
     (`notifier.settle_unconfigured`; rulings-2c.md, 13).
 
-    Where there is a VAPID key, it is kept as the key that the subscriptions stand under, and those made under
-    another are removed (`push.adopt_key`; C7.10), before anything is sent to one.
+    `push_key`: where there is a VAPID key, it is kept as the key that the subscriptions stand under, and those made
+    under another are removed (`push.adopt_key`; C7.10), before anything is sent to one.
 
-    And where there is a notifier, it takes up the queues that the stop left (`Notifier.at_start`, C7.9): each row
-    falls due, and Home Assistant's rows other than clears raise `ha-unsent`, where the notifier is on as the last
-    run left it.
+    `push_off`: where there is none, web push is not configured and there is no push sender, whose upkeep alone
+    brings `push-down` up to its condition: an open `push-down` is cleared here, `Running again`, as Home
+    Assistant's notice is where its keys are gone, since nothing is down while nothing is sent (S1 of the
+    whole-branch review; C7.10). Nothing is written while none is open, and the subscriptions stay as they are, each
+    with its own outage, for a start that finds `push_contact` again.
 
-    A failure of any is logged as `startup.notifier_failed`, the parts after it are left, and the gateway serves all
-    the same: the notifier's steps go on from the queues as they stand, and the next start tries again."""
-    try:
-        if ctx.cfg.ha is None:
-            settle_unconfigured(ctx, now)
-        if ctx.vapid is not None:
-            push.adopt_key(ctx.db, ctx.vapid.public_b64, now)
-        if ctx.notifier is not None:
-            ctx.notifier.at_start(now)
-    except Exception as error:
-        log_event("startup.notifier_failed", error=type(error).__name__.lower())
+    `queues`: where there is a notifier, it takes up the queues that the stop left (`Notifier.at_start`, C7.9): each
+    row falls due, and Home Assistant's rows other than clears raise `ha-unsent`, where the notifier is on as the
+    last run left it.
+
+    The parts are independent, one carrier's failure at the start being none of the other's (M6 and M13 of the
+    whole-branch review): each has a try of its own, a failure is logged as `startup.notifier_failed` with the
+    part's name, the parts after it are tried all the same, and the gateway serves: the notifier's steps go on from
+    the queues as they stand, and the next start tries again."""
+    parts: list[tuple[str, Callable[[], object]]] = []
+    if ctx.cfg.ha is None:
+        parts.append(("home_assistant", lambda: settle_unconfigured(ctx, now)))
+    if ctx.vapid is not None:
+        parts.append(("push_key", lambda: push.adopt_key(ctx.db, ctx.vapid.public_b64, now)))
+    else:
+        parts.append(("push_off", lambda: Notices(ctx).clear("push-down", now)))
+    if ctx.notifier is not None:
+        parts.append(("queues", lambda: ctx.notifier.at_start(now)))
+    for part, start in parts:
+        try:
+            start()
+        except Exception as error:
+            log_event("startup.notifier_failed", part=part, error=type(error).__name__.lower())
 
 
 async def _check_copy(ctx: Context, now: float) -> None:

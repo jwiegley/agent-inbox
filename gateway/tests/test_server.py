@@ -1724,3 +1724,163 @@ def test_a_gateway_with_neither_has_no_notifier_and_one_whose_key_cannot_be_read
     with pytest.raises(RuntimeError, match="vapid-key cannot be read"):
         server.build_context(push_toml(tmp_path / "keyless", key=False))
     assert not (tmp_path / "keyless" / "inbox.sqlite3").exists()                           # before the store is opened
+
+
+# The fix wave of the notifications' whole-branch review: what a start does where web push was turned off (S1), and
+# that each of the start's parts is tried whatever came of the others (M6, M13).
+
+from agent_inbox.devfleet import fakepush
+from agent_inbox.notify.pushcall import Answer, usable
+from agent_inbox.notify.webpush import unb64u
+from tests.helpers import enrol_web, push_ctx
+
+
+def carriers_toml(tmp_path, *, push_on, iphone=None):
+    """`gateway.toml` in the web mode, with `push_contact` where `push_on`, and Home Assistant's keys naming
+    `iphone` where one is given; the development gateway's webhook file beside it. The configuration."""
+    text = f'listen = "loopback"\nconductor_dir = "{tmp_path / "conductor"}"\n'
+    if push_on:
+        text += 'push_contact = "mailto:push@example.invalid"\n'
+    if iphone is not None:
+        text += HA_TOML.replace("7c1e2b9a40d3", iphone)
+        (tmp_path / "ha-webhook-url").write_text("http://127.0.0.1:7445/api/webhook/" + "d" * 32 + "\n")
+    (tmp_path / "gateway.toml").write_text(text)
+    return load_config("dev", state_dir=tmp_path)
+
+
+async def nothing_accepted(endpoint, body, headers):
+    return Answer(503)
+
+
+@pytest.mark.parametrize("with_ha", [False, True])
+def test_a_start_with_web_push_turned_off_clears_an_open_push_down_and_a_return_raises_it_only_while_it_holds(
+        tmp_path, with_ha):
+    """S1: `push-down` is open, every device in its outage, when John removes `push_contact` and restarts. No push
+    sender is left to bring the notice up to its condition, so the start clears it, as it clears Home Assistant's.
+    Each run's context is made through `gateway.toml`, the store carried over."""
+    posts = []
+
+    def context(at, *, push_on, iphone=None):
+        ctx = server.build_context(carriers_toml(tmp_path, push_on=push_on, iphone=iphone), FakeClock(at))
+        if ctx.notifier is not None:
+            ctx.notifier.sender.post = accept_ha(posts)
+            if ctx.notifier.push is not None:
+                ctx.notifier.push.post = nothing_accepted
+        return ctx
+
+    paired = context(T0 - 60, push_on=push_toml(tmp_path) is not None)      # the key's file, and the two pairings
+    try:
+        mac, phone = enrol_web(paired, 1, "Mac Safari"), enrol_web(paired, 7, "Phone Safari")
+        made = fakepush.new_subscription(paired.cfg)
+        push.subscribe(paired.db, mac, usable(made["endpoint"], "dev"), unb64u(made["p256dh"]), unb64u(made["auth"]),
+                       paired.clock.now())
+    finally:
+        paired.db.close()
+    iphone = phone if with_ha else None
+    first = context(T0, push_on=True, iphone=iphone)
+    try:
+        server._start_notifier(first, T0)
+        run(first.notifier.step())                          # on, with the phone or by push alone
+        assert meta_get(first.db, "ha_on_device") == (phone if with_ha else "push")
+        item = poll(first)
+        with txn(first.db):                                 # the Mac's card, unaccepted through its 120 s
+            first.notifier.push.enqueue(mac, item["tag"], "item", T0 - 300, level="time-sensitive")
+            first.db.execute("UPDATE push_queue SET attempts = 6, first_failed_at = ?", (T0 - 300,))
+            first.db.execute("UPDATE push_subscriptions SET outage_open = 1, failed_at = ?, state = 'failing'",
+                             (T0 - 300,))
+        first.notifier.push.check_down(T0)
+        assert Notices(first).open_checks() == {"push-down"}
+        assert get_item(first.db, "pipe:push-down:1")["ask"] == "Web push down since 14:15"
+    finally:
+        first.db.close()
+    off = context(T0 + 60, push_on=False, iphone=iphone)   # `push_contact` removed, and a restart
+    try:
+        assert off.vapid is None and (off.notifier is not None) is with_ha
+        assert Notices(off).open_checks() == {"push-down"}
+        server._start_notifier(off, off.clock.now())
+        notice = get_item(off.db, "pipe:push-down:1")
+        assert (notice["state"], notice["reason"]["text"]) == ("cleared", "Running again 14:21")
+        assert Notices(off).open_checks() == set()
+        if with_ha:
+            for _ in range(3):
+                off.clock.advance(700)
+                run(off.notifier.step())
+            assert off.notifier.health(off.clock.now())["push"] == {"state": "off", "devices": 0}
+        else:
+            before = off.db.total_changes
+            server._start_notifier(off, off.clock.now() + 60)               # a second such start writes nothing
+            assert off.db.total_changes == before
+        assert Notices(off).open_checks() == set() and get_item(off.db, "pipe:push-down:2") is None
+        assert off.db.execute("SELECT outage_open FROM push_subscriptions").fetchone()[0] == 1   # kept with it
+    finally:
+        off.db.close()
+    back = context(T0 + 7200, push_on=True, iphone=iphone)  # `push_contact` back, under the same key
+    try:
+        server._start_notifier(back, back.clock.now())
+        run(back.notifier.step())
+        if with_ha:                                         # the notifier stayed on: the queue stands, still refused
+            assert Notices(back).open_checks() == {"push-down"}
+            assert get_item(back.db, "pipe:push-down:2")["ask"] == "Web push down since 14:15"
+            assert back.notifier.health(back.clock.now())["push"] == {"state": "down", "devices": 1}
+        else:                                               # push alone: a turning on, which drops the queue
+            assert Notices(back).open_checks() == set() and get_item(back.db, "pipe:push-down:2") is None
+            assert back.db.execute("SELECT outage_open FROM push_subscriptions").fetchone()[0] == 0
+            assert back.notifier.health(back.clock.now())["push"] == {"state": "ok", "devices": 1}
+    finally:
+        back.db.close()
+
+
+def accept_ha(posts):
+    async def accept(body):
+        posts.append(json.loads(body))
+    return accept
+
+
+@pytest.mark.parametrize("failing", ["home_assistant", "push_key", "queues"])
+def test_each_part_of_the_notifiers_start_is_tried_whatever_came_of_the_others(tmp_path, monkeypatch, failing):
+    """M6 and M13: Home Assistant's leavings, the VAPID key's adoption and the queues' start each have a try of
+    their own, so that one's failure skips no other, and each failure is one `startup.notifier_failed` line."""
+    ctx, _, (mac,) = push_ctx(tmp_path)                     # push alone: no key of Home Assistant's, a VAPID key
+    setup_logging(tmp_path / "gateway.log")
+    other = a_vapid_public()
+    with txn(ctx.db):
+        meta_set(ctx.db, push.KEY_KEY, other)               # the subscription was made under another key
+        ctx.db.execute("INSERT INTO ha_queue (tag, what, wanted_at, attempts, next_at) "
+                       "VALUES ('0123456789abcdef', 'summary', 1.0, 0, 1.0)")       # an earlier run's leavings
+    started = []
+
+    def fails(*args, **kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(ctx.notifier, "at_start", fails if failing == "queues" else started.append)
+    if failing == "home_assistant":
+        monkeypatch.setattr(server, "settle_unconfigured", fails)
+    elif failing == "push_key":
+        monkeypatch.setattr(push, "adopt_key", fails)
+    server._start_notifier(ctx, T0)
+    assert [(line["part"], line["error"]) for line in logged(tmp_path, "startup.notifier_failed")] == [
+        (failing, "operationalerror")]
+    settled = ctx.db.execute("SELECT COUNT(*) FROM ha_queue").fetchone()[0] == 0
+    adopted = meta_get(ctx.db, push.KEY_KEY) == ctx.vapid.public_b64 and push.subscription(ctx.db, mac) is None
+    assert (settled, adopted, started == [T0]) == tuple(failing != part for part in ("home_assistant", "push_key",
+                                                                                     "queues"))
+
+
+def a_vapid_public():
+    from tests.helpers import a_vapid
+    return a_vapid().public_b64
+
+
+def test_a_start_that_cannot_clear_push_down_still_takes_up_the_queues(tmp_path, monkeypatch):
+    ctx, posts = ha_ctx(tmp_path)                           # Home Assistant alone: no VAPID key
+    setup_logging(tmp_path / "gateway.log")
+    started = []
+    monkeypatch.setattr(ctx.notifier, "at_start", started.append)
+
+    def fails(self, check, now):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Notices, "clear", fails)
+    server._start_notifier(ctx, T0)
+    assert [(line["part"], line["error"]) for line in logged(tmp_path, "startup.notifier_failed")] == [
+        ("push_off", "operationalerror")] and started == [T0]
