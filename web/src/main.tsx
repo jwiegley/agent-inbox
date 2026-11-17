@@ -2,6 +2,9 @@
 // 7.3): the Trusted Types policy before anything else; the build's stamp;
 // the database; the app over the browser's own network, clock and storage;
 // the pairing code out of the URL; the mount; and only then the app's start.
+
+// The tokens come before every other sheet: the others are written on them (the look-and-feel addendum, 2).
+import "./styles/tokens.css";
 import { render } from "preact";
 import { InboxApp } from "./core/app/inboxApp";
 import { codeFromLocation } from "./core/app/pairLink";

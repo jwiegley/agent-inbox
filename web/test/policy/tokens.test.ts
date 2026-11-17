@@ -1,0 +1,234 @@
+// The tokens of the look (the look-and-feel addendum, sections 2 and 10.1):
+// every token is in tokens.css with its value in both themes, and the
+// palette is measured from the sheet itself: text is 4.5:1 or more on every
+// surface, soft fill and state tint a class can put it on, and a control's
+// boundary is 3:1 or more. The reader of the sheets (test/support/css.ts) is
+// tried on planted text first.
+import { describe, expect, it } from "vitest";
+import { contrast, decl, expectDecls, mix, over, parseColour, parseTokens, rules } from "../support/css";
+import type { Rgba } from "../support/css";
+import { readText } from "../support/node";
+
+type Theme = "light" | "dark";
+const THEMES: readonly Theme[] = ["light", "dark"];
+
+// The colours (2.1, as corrected on 2026-11-16): the token, its light value, its dark value.
+const COLOURS: readonly (readonly [string, string, string])[] = [
+  ["--bg", "#f5f1e8", "#0a0b0e"],
+  ["--surface", "#fbf8f2", "#101319"],
+  ["--raised", "#ffffff", "#171c25"],
+  ["--text", "#3a3225", "#e7dcc4"],
+  ["--text-strong", "#1e180d", "#fff5df"],
+  ["--text-muted", "#63563f", "#ad9d80"],
+  ["--line", "#d8cdb7", "rgb(246 181 69 / 0.22)"],
+  ["--line-strong", "#8b7a5b", "rgb(246 181 69 / 0.55)"],
+  ["--accent", "#7a4a05", "#f6b545"],
+  ["--accent-soft", "#e7dcc9", "rgb(246 181 69 / 0.14)"],
+  ["--on-accent", "#ffffff", "#0a0b0e"],
+  ["--attention", "#9a3c0a", "#ff8f5a"],
+  ["--danger", "#a51f30", "#ff7480"],
+  ["--on-danger", "#ffffff", "#0a0b0e"],
+  ["--ok", "#0b6350", "#62dcae"],
+  ["--info", "#1b5796", "#6cb9ff"],
+  ["--working", "#62409b", "#c7a4ff"],
+  ["--pane-bg", "#f3f6f8", "#0b0d10"],
+  ["--pane-fg", "#1e180d", "#f1dfb8"],
+  ["--pane-sel", "#e7dcc9", "#4a3612"],
+  ["--scrim", "rgb(0 0 0 / 0.45)", "rgb(0 0 0 / 0.45)"],
+  ["--shadow", "rgb(0 0 0 / 0.3)", "rgb(0 0 0 / 0.3)"],
+];
+
+// The rest (2.3, 2.4, 14), the same in both themes; --fs-6 has two values by the width and is read apart.
+const REST: Record<string, string> = {
+  "--font-ui": 'system-ui, -apple-system, "Segoe UI", sans-serif',
+  "--font-mono": "ui-monospace, Menlo, Consolas, monospace",
+  "--font-display": "var(--font-ui)",
+  "--fs-1": "0.75rem", "--fs-2": "0.8125rem", "--fs-3": "0.9375rem", "--fs-4": "1rem", "--fs-5": "1.125rem",
+  "--s-1": "0.125rem", "--s-2": "0.25rem", "--s-3": "0.375rem", "--s-4": "0.5rem",
+  "--s-5": "0.75rem", "--s-6": "1rem", "--s-7": "1.25rem", "--s-8": "1.5rem",
+  "--r-1": "0.375rem", "--r-2": "0.5rem", "--r-3": "0.75rem", "--r-4": "1rem", "--r-pill": "62rem",
+  "--shadow-pop": "0 0.5rem 1.5rem var(--shadow)",
+  "--shadow-sheet": "0 -0.5rem 1.5rem var(--shadow)",
+  "--z-sticky": "10", "--z-bar": "20", "--z-pill": "30", "--z-menu": "40",
+  "--z-scrim": "50", "--z-sheet": "51", "--z-notice": "60", "--z-cover": "100",
+  "--w-rail": "4.75rem", "--w-side": "13.75rem", "--w-list": "clamp(20rem, 32vw, 26rem)", "--w-read": "46rem", "--w-inspector": "22rem",
+  "--t-1": "100ms", "--t-2": "180ms", "--ease": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+};
+
+describe("the reader of the sheets, on planted text", () => {
+  const planted = [
+    "/* a comment, with a brace { and a rule of its own: .gone { color: red; } */",
+    ".a,",
+    ".b > .c[data-x=\"1,2\"]:is(.d, .e) {",
+    "  margin:  0",
+    "    auto ; /* dropped */",
+    "  color: var(--text)",
+    "}",
+    "@keyframes fade { from { opacity: 0; } to { opacity: 1; } }",
+    "@media (min-width:   700px) {",
+    "  .a { margin: 1rem; }",
+    "}",
+    ".a { color: var(--accent); }",
+    "",
+  ].join("\n");
+
+  it("aSheetIsReadIntoItsRules", () => {
+    expect(rules(planted)).toEqual([
+      { selector: ".a", media: null, decls: { margin: "0 auto", color: "var(--text)" } },
+      { selector: '.b > .c[data-x="1,2"]:is(.d, .e)', media: null, decls: { margin: "0 auto", color: "var(--text)" } },
+      { selector: ".a", media: "(min-width: 700px)", decls: { margin: "1rem" } },
+      { selector: ".a", media: null, decls: { color: "var(--accent)" } },
+    ]);
+    expect(() => rules(".a { color: red;")).toThrow();
+    expect(() => rules("@supports (color: red) { .a { color: red; } }")).toThrow();
+  });
+
+  it("aDeclarationIsTheLastMatchingRulesAndTheMediaIsItsOwn", () => {
+    expect(decl(planted, ".a", "color")).toBe("var(--accent)");
+    expect(decl(planted, ".a", "margin")).toBe("0 auto");
+    expect(decl(planted, ".a", "margin", "(min-width: 700px)")).toBe("1rem");
+    expect(decl(planted, ".a", "color", "(min-width: 700px)")).toBeNull();
+    expect(decl(planted, ".gone", "color")).toBeNull();
+    expectDecls(planted, ".a", { margin: "0  auto", color: "var(--accent)" });
+    expectDecls(planted, ".a", { margin: "1rem" }, "(min-width: 700px)");
+    expect(() => expectDecls(planted, ".a", { margin: "1rem" })).toThrow(/\.a.*margin/);
+  });
+
+  it("theTokensOfEitherFormAreReadIntoBothThemes", () => {
+    const a = parseTokens(":root { color-scheme: light dark; --bg: light-dark(#ffffff, rgb(0 0 0 / 0.5)); --s-1: 0.125rem;"
+      + " --glow: 0 0 1rem light-dark(transparent, var(--bg)); }");
+    expect(a).toEqual({
+      form: "A",
+      light: { "--bg": "#ffffff", "--s-1": "0.125rem", "--glow": "0 0 1rem transparent" },
+      dark: { "--bg": "rgb(0 0 0 / 0.5)", "--s-1": "0.125rem", "--glow": "0 0 1rem var(--bg)" },
+    });
+    const dark = "--bg: #000000; --glow-nav: var(--accent);";
+    const b = parseTokens(":root { color-scheme: light dark; --bg: #ffffff; --s-1: 0.125rem; --glow-nav: transparent; }"
+      + ' @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { ' + dark + " } }"
+      + ' :root[data-theme="dark"] { color-scheme: dark; ' + dark + " }");
+    expect(b).toEqual({
+      form: "B",
+      light: { "--bg": "#ffffff", "--s-1": "0.125rem", "--glow-nav": "transparent" },
+      dark: { "--bg": "#000000", "--s-1": "0.125rem", "--glow-nav": "var(--accent)" },
+    });
+  });
+});
+
+describe("the tokens (2, 10.1)", () => {
+  const css = readText("src/styles/tokens.css");
+  const t = parseTokens(css);
+  const c = (theme: Theme, name: string): Rgba => parseColour(t[theme]["--" + name]!);
+
+  it("everyTokenOfTheAddendumIsThereWithItsValue", () => {
+    for (const [name, light, dark] of COLOURS) expect([name, t.light[name], t.dark[name]]).toEqual([name, light, dark]);
+    for (const [name, value] of Object.entries(REST)) expect([name, t.light[name], t.dark[name]]).toEqual([name, value, value]);
+    expect(decl(css, ":root", "--fs-6")).toBe("1.1875rem");
+    expect(decl(css, ":root", "--fs-6", "(min-width: 700px)")).toBe("1.375rem");
+    expect(Object.keys(t.light).sort()).toEqual([...COLOURS.map((r) => r[0]), ...Object.keys(REST), "--fs-6", ...(t.form === "B" ? ["--glow-nav", "--glow-text"] : [])].sort());
+    expect(Object.keys(t.dark).sort()).toEqual(Object.keys(t.light).sort());
+  });
+
+  it("theSchemeFollowsTheSystemUntilTheAttributeSaysOtherwise", () => {
+    expect(decl(css, ":root", "color-scheme")).toBe("light dark");
+    expect(decl(css, ':root[data-theme="light"]', "color-scheme")).toBe("light");
+    expect(decl(css, ':root[data-theme="dark"]', "color-scheme")).toBe("dark");
+    expect(css).not.toMatch(/url\(|@import|font-size:/);            // the root's size is never set, and nothing is fetched
+  });
+
+  // Form B writes the dark values twice, and the two must not part; form A
+  // writes each colour once, and asks the system's scheme of no media query.
+  it("theTwoDarkBlocksAreEqual", () => {
+    if (t.form === "B") {
+      const under = (selector: string, media: string | null): Record<string, string>[] =>
+        rules(css).filter((rule) => rule.selector === selector && rule.media === media).map((rule) =>
+          Object.fromEntries(Object.entries(rule.decls).filter(([property]) => property.startsWith("--"))));
+      const system = under(':root:not([data-theme="light"])', "(prefers-color-scheme: dark)");
+      const chosen = under(':root[data-theme="dark"]', null);
+      expect(system).toHaveLength(1);
+      expect(chosen).toEqual(system);
+      expect(Object.keys(system[0]!).length).toBeGreaterThan(0);
+    } else {
+      expect(css).not.toContain("prefers-color-scheme");
+    }
+  });
+
+  // The bundle's one sheet is the entry's sheets in the order of their imports, and every other sheet is written on the tokens.
+  it("theTokensAreTheFirstImportOfTheEntry", () => {
+    const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
+    expect(imports[0]).toBe("./styles/tokens.css");
+    expect(imports).toContain("./styles/base.css");
+  });
+
+  const SURFACES = ["bg", "surface", "raised"] as const;
+  const TEXT = ["text", "text-strong", "text-muted", "accent", "attention", "danger", "ok", "info", "working"] as const;
+  const ON_SOFT = ["text", "text-strong", "text-muted", "accent", "attention", "danger"] as const;
+  const TINTS: Record<string, readonly number[]> = { attention: [12, 18], danger: [12, 18], ok: [12, 18], info: [18], working: [18] };
+  function textPairs(theme: Theme): [string, number][] {
+    const out: [string, number][] = [];
+    for (const s of SURFACES) {
+      const surface = c(theme, s), soft = over(c(theme, "accent-soft"), surface);
+      for (const x of TEXT) out.push([x + " on " + s, contrast(c(theme, x), surface)]);
+      for (const x of ON_SOFT) out.push([x + " on soft over " + s, contrast(c(theme, x), soft)]);
+      for (const [x, steps] of Object.entries(TINTS)) for (const p of steps) out.push([x + " on its " + p + "% tint over " + s, contrast(c(theme, x), mix(c(theme, x), p, surface))]);
+    }
+    out.push(["danger on its 22% tint over raised", contrast(c(theme, "danger"), mix(c(theme, "danger"), 22, c(theme, "raised")))]);
+    out.push(["on-accent on accent", contrast(c(theme, "on-accent"), c(theme, "accent"))], ["on-accent on attention", contrast(c(theme, "on-accent"), c(theme, "attention"))],
+             ["on-danger on danger", contrast(c(theme, "on-danger"), c(theme, "danger"))], ["pane-fg on pane-bg", contrast(c(theme, "pane-fg"), c(theme, "pane-bg"))],
+             ["pane-fg on pane-sel", contrast(c(theme, "pane-fg"), c(theme, "pane-sel"))]);
+    return out;
+  }
+
+  it("everyTextPairIsAtLeastFourPointFive", () => {
+    for (const theme of THEMES) {
+      const pairs = textPairs(theme).sort((a, b) => a[1] - b[1]);
+      console.log(theme + ": lowest text pair " + pairs[0]![0] + " " + pairs[0]![1].toFixed(2));
+      for (const [name, ratio] of pairs) expect(ratio, theme + ": " + name).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  // A control's boundary (--line-strong), the focus ring (--accent) and the
+  // danger outline, each as it is drawn over a surface, against that surface;
+  // and the boundary of a control whose fill is the soft one.
+  const BOUNDARIES = ["line-strong", "accent", "danger"] as const;
+  function boundaryPairs(theme: Theme): [string, number][] {
+    const out: [string, number][] = [];
+    for (const s of [...SURFACES, "pane-bg"] as const) {
+      const surface = c(theme, s), soft = over(c(theme, "accent-soft"), surface);
+      for (const x of BOUNDARIES) out.push([x + " on " + s, contrast(over(c(theme, x), surface), surface)]);
+      out.push(["line-strong on soft over " + s, contrast(over(c(theme, "line-strong"), soft), soft)]);
+    }
+    return out;
+  }
+
+  it("everyBoundaryIsAtLeastThree", () => {
+    for (const theme of THEMES) {
+      const pairs = boundaryPairs(theme).sort((a, b) => a[1] - b[1]);
+      console.log(theme + ": lowest boundary " + pairs[0]![0] + " " + pairs[0]![1].toFixed(2));
+      for (const [name, ratio] of pairs) expect(ratio, theme + ": " + name).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("theArithmeticIsWcags", () => {
+    expect(contrast(parseColour("#000000"), parseColour("#ffffff"))).toBeCloseTo(21, 5);
+    expect(contrast(parseColour("#777777"), parseColour("#ffffff"))).toBeCloseTo(4.478, 2);
+    expect(over(parseColour("rgb(246 181 69 / 0.5)"), parseColour("#000000"))).toEqual([123, 90.5, 34.5, 1]);
+    expect(mix(parseColour("#ff0000"), 25, parseColour("#000000"))).toEqual([63.75, 0, 0, 1]);
+    expect(() => parseColour("red")).toThrow();
+  });
+
+  it("aColourIsOneOfThreeWritingsAndTheArithmeticIsOfOpaqueColours", () => {
+    expect(parseColour("#f6B545")).toEqual([246, 181, 69, 1]);
+    expect(parseColour("rgb(246 181 69)")).toEqual([246, 181, 69, 1]);
+    expect(parseColour("rgb(246 181 69 / 0.22)")).toEqual([246, 181, 69, 0.22]);
+    for (const text of ["#fff", "#f6b54538", "rgb(246, 181, 69)", "rgba(246 181 69 / 0.5)", "rgb(256 0 0)", "rgb(0 0 0 / 1.5)", "rgb(0 0 0 / 45%)",
+      "transparent", "light-dark(#ffffff, #000000)", "var(--bg)", ""]) expect(() => parseColour(text), text).toThrow();
+    const clear = parseColour("rgb(0 0 0 / 0.45)"), white = parseColour("#ffffff");
+    expect(over(parseColour("#102030"), white)).toEqual([16, 32, 48, 1]);
+    expect(over(clear, parseColour("rgb(255 255 255 / 0)"))).toEqual([0, 0, 0, 0.45]);
+    expect(() => contrast(clear, white)).toThrow();
+    expect(() => contrast(white, clear)).toThrow();
+    expect(() => mix(clear, 12, white)).toThrow();
+    expect(() => mix(white, 12, clear)).toThrow();
+    expect(contrast(white, parseColour("#000000"))).toBe(contrast(parseColour("#000000"), white));
+  });
+});
