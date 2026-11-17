@@ -19,16 +19,36 @@ response name the same subscription; the host it holds as the logging rule write
 A subscription stands under the VAPID key that its browser subscribed under: a push service takes a message for it
 only from that key. The public key that the store's subscriptions stand under is kept in `meta`, under KEY_KEY, and a
 start under another key removes them all (`adopt_key`).
+
+The push sender (`PushSender`) is the carrier that these rows are kept for (10.3, "What each carrier keeps for
+itself"). Each device that holds a subscription has a queue of its own, its rows of `push_queue`, which says what to
+send and holds none of it: a payload is made at each attempt (`PushSender.payload`), its title and its body the
+composer's, the words that Home Assistant's notification of the same item has, so that the unfit line and a Positron
+item's `Positron item` are the composer's own; and no nonce is ever issued for it, a push having no button. A
+payload is encrypted to its device and posted to that device's endpoint, one at a time in the order wanted, and each
+that the push service accepts is written at once, in one transaction (`PushSender._accepted`).
 """
 import hashlib
+import json
 import re
 import sqlite3
+from collections.abc import Awaitable, Callable, Mapping
+from typing import TYPE_CHECKING
 
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
+from agent_inbox.lifecycle import counts
 from agent_inbox.logrule import Sha256, log_event
-from agent_inbox.notify.pushcall import Endpoint
-from agent_inbox.store import meta_get, meta_set, txn
+from agent_inbox.notify import policy, pushcall, webpush
+from agent_inbox.notify.compose import compose_item, compose_replacement, encode, replacement_text
+from agent_inbox.notify.pushcall import Answer, Endpoint
+from agent_inbox.notify.sender import DAY_KEY, _utc_day
+from agent_inbox.notify.webpush import Vapid
+from agent_inbox.store import item_by_tag, meta_get, meta_set, notification, open_items, set_notified, txn
+from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS
+
+if TYPE_CHECKING:  # the context names the notifier, so its module is imported only for the annotations
+    from agent_inbox.context import Context
 
 # Why a subscription was removed, a `push-unsubscribe` record's `why`: its `device` asked; another took its place,
 # `replaced`; its device was `revoked`; the VAPID `key` it was made under is the gateway's no more; or its push
@@ -38,6 +58,20 @@ WHYS = ("device", "replaced", "revoked", "key", "expired")
 # The key of `meta` that holds the VAPID public key which the subscriptions stand under, as `Vapid.public_b64` gives
 # it: the 87 characters of base64url that a browser reads as `vapid_public_key` and subscribes under (C7.10).
 KEY_KEY = "push_vapid_public"
+
+# The most that a payload is, in bytes as it is posted (`compose.encode`): the bound that the webhook's body has
+# (C7.2; `compose.POST_MAX`), under which one `aes128gcm` record holds it with room to spare (`webpush.PLAINTEXT_MOST`).
+PAYLOAD_MAX = 3000
+# The key of `meta` that holds the number of the policy's latest decision that reached a push device
+# (`next_decision`); absent until there is one.
+DECISION_KEY = "notify_decision"
+
+_WHATS = ("item", "replacement", "summary", "test")  # C7.5: what a row of a device's queue is to send; never a clear
+_NO_NONCE = "0" * 22  # what stands where Home Assistant's body has a nonce: a push has no button, and so none
+
+# The one call of the sender, `pushcall.send` or what stands in for it: an endpoint, the encrypted message and its
+# headers, to what came of the call.
+Post = Callable[[Endpoint, bytes, Mapping[str, str]], Awaitable[Answer]]
 
 # The host of an address that a row holds: what stands between the scheme's `//` and the first `/` or `:` after it.
 # A row's address was in its form when it was taken (`pushcall.parse_endpoint`), so this reads it and judges nothing.
@@ -168,3 +202,262 @@ def holders(db: sqlite3.Connection) -> list[str]:
     rows = db.execute("SELECT device_id FROM push_subscriptions WHERE state != 'expired' "
                       "ORDER BY created_at, device_id")
     return [row["device_id"] for row in rows]
+
+
+def next_decision(db: sqlite3.Connection) -> int:
+    """The number of the policy's next decision, in the caller's transaction: one more than the last, which `meta`
+    keeps under DECISION_KEY, and 1 at first. The rows of `push_queue` that one decision makes share it, so that the
+    decision is counted toward the day once, at the first of them that is accepted (C7.8)."""
+    with txn(db):
+        number = int(meta_get(db, DECISION_KEY) or 0) + 1
+        meta_set(db, DECISION_KEY, str(number))
+    return number
+
+
+def _no_nonce(*button: object) -> str:
+    """The composer's `issue` and its `later` for a push: a placeholder of a nonce's length, whatever the button, and
+    nothing stored, so that no nonce is ever issued for a body that only lends a payload its title and its words."""
+    return _NO_NONCE
+
+
+def _count_one(db: sqlite3.Connection, now: float) -> None:
+    """In the caller's transaction: the day's count (C7.8) grows by one for the UTC day of `now`, in the key and the
+    form in which Home Assistant's sender keeps it (`sender.DAY_KEY`), so that the mode reads one count whichever
+    carrier counted."""
+    day, kept = _utc_day(now), meta_get(db, DAY_KEY)
+    held = {} if kept is None else json.loads(kept)
+    meta_set(db, DAY_KEY, json.dumps({"day": day, "n": (held["n"] if held.get("day") == day else 0) + 1}))
+
+
+class PushSender:
+    """The push carrier of one notifier: a queue for each device that holds a subscription, and the one place that
+    posts them. `vapid` is the gateway's VAPID key, which signs each call's token; `post` the one call, which gives
+    the encrypted message to an endpoint and returns what came of it, `pushcall.send` unless another is given. It
+    is a plain attribute, which a caller may replace."""
+
+    def __init__(self, ctx: Context, vapid: Vapid, post: Post | None = None) -> None:
+        self.ctx = ctx
+        self.vapid = vapid
+        self.post = pushcall.send if post is None else post
+
+    def devices(self) -> list[str]:
+        """The devices that hold a subscription which has not expired, the oldest subscription first (`holders`)."""
+        return holders(self.ctx.db)
+
+    def on(self) -> bool:
+        """Whether the push carrier is on: whether any device holds a subscription that has not expired."""
+        return bool(self.devices())
+
+    # The queues (C7.5's `push_queue`).
+
+    def enqueue(self, device_id: str, tag: str, what: str, now: float, *, level: str | None = None,
+                line: dict | None = None, decision: int = 0, counts: bool = False) -> None:
+        """Queue one message for the device under `tag`, wanted at `now`, in the caller's transaction: `what` is
+        `item`, with the `level` of its place, `replacement`, with `line` the code of its line and what that line
+        takes, `summary` or `test`; anything else, a `clear` among them, is a ValueError, since a clear would be a
+        push that shows nothing. `decision` is the number of the decision that wants it (`next_decision`), and
+        `counts` whether its acceptance is to count toward the day.
+
+        A device's queue keeps one card a tag, as Home Assistant's does (`Sender.enqueue`): an `item` row takes the
+        place of a queued `item` row of its tag and device, which keeps its place in the order, its run of failures
+        and the decision that made it, and takes the new level; and a `replacement` removes one, unposted, since
+        the line is all that is wanted of the tag now. At most one `summary` row and one `test` row stand for a
+        device: a second leaves the first as it is. Nothing is queued for a device that holds no subscription, or
+        whose subscription has expired."""
+        if what not in _WHATS:
+            raise ValueError(f"a row of a push queue is an item, a replacement, a summary or a test, not {what!r}")
+        db = self.ctx.db
+        line_text = None if line is None else json.dumps(line, separators=(",", ":"))
+        with txn(db):
+            held = subscription(db, device_id)
+            if held is None or held["state"] == "expired":
+                return
+            if what == "replacement":
+                db.execute("DELETE FROM push_queue WHERE device_id = ? AND tag = ? AND what = 'item'",
+                           (device_id, tag))
+            elif what == "item":
+                if db.execute("UPDATE push_queue SET level = ?, line = ? WHERE device_id = ? AND tag = ? AND "
+                              "what = 'item'", (level, line_text, device_id, tag)).rowcount:
+                    return
+            elif db.execute("SELECT 1 FROM push_queue WHERE device_id = ? AND what = ?",
+                            (device_id, what)).fetchone() is not None:
+                return
+            db.execute("INSERT INTO push_queue (device_id, tag, what, level, line, wanted_at, attempts, next_at, "
+                       "decision, counts) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+                       (device_id, tag, what, level, line_text, now, now, decision, int(counts)))
+
+    def queued(self, device_id: str | None = None, what: str | None = None) -> list[sqlite3.Row]:
+        """The queues' rows, those of the device and those that are `what` where either is given, oldest first."""
+        return self.ctx.db.execute(
+            "SELECT * FROM push_queue WHERE (:device IS NULL OR device_id = :device) AND (:what IS NULL OR "
+            "what = :what) ORDER BY id", {"device": device_id, "what": what}).fetchall()
+
+    # The payload (C7.10).
+
+    def payload(self, row: sqlite3.Row, now: float) -> dict | None:
+        """The payload of `row`, a row of a device's queue, for one attempt at `now`, or None for a row that is no
+        longer wanted, which the pump then drops unposted. Its nine keys, in this order: `v`, 1; `kind`, what the
+        row is; `tag`, the row's; `title` and `body`, the composer's (`_said`); `level`; `path`, the page that a
+        tap opens, `/item/<tag>` or `/stream`; `badge`, C2.6's count as the store has it at the attempt
+        (`_badge`); and `at`, the attempt's time. It holds no button, no nonce, no item id and no link but `path`.
+
+        A payload of more than PAYLOAD_MAX bytes as it is posted (`compose.encode`) keeps its title and takes the
+        line that says so for its body: a replacement `Not sent`, any other the composer's unfit line. The
+        composer holds a title and a body to the webhook's own 3,000 bytes, in a body that holds more beside them
+        than a payload does, so none passes while the two bounds agree; the rule is here so that no row can hold
+        its queue for good."""
+        said = self._said(row)
+        if said is None:
+            return None
+        title, body, level, path = said
+        made = {"v": 1, "kind": row["what"], "tag": row["tag"], "title": title, "body": body, "level": level,
+                "path": path, "badge": self._badge(), "at": ts(now)}
+        if len(encode(made)) > PAYLOAD_MAX:
+            made["body"] = REPLACEMENTS["not_sent"] if row["what"] == "replacement" else NOTIFICATION["unfit"][0]
+        return made
+
+    def _said(self, row: sqlite3.Row) -> tuple[str, str, str | None, str] | None:
+        """What `row`'s payload says, its title, its body, its level and its path, or None for a row that is no
+        longer wanted. An `item` row's is its item's card (`_card`) and a `replacement` row's the line of its
+        item's close (`_line`). A `test` row's is the title `Agent inbox` over the line that says notifications are
+        on for the browser, `active`, and its tap opens the stream. A `summary` row has none yet: nothing joins an
+        item to a device's summary, so there is none to count."""
+        if row["what"] == "item":
+            return self._card(row)
+        if row["what"] == "replacement":
+            return self._line(row)
+        if row["what"] == "test":
+            return NOTIFICATION["summary_title"][0], NOTIFICATION["push_test"][0], "active", "/stream"
+        return None
+
+    def _card(self, row: sqlite3.Row) -> tuple[str, str, str | None, str] | None:
+        """What the `item` row `row` says: the title and the body that the composer makes of its item for Home
+        Assistant at the row's level (`compose.compose_item`), the item read from the store by its tag as it now
+        stands, with the links of the configuration's `origin`, so that the measure which gives an item the unfit
+        line is the one Home Assistant's body is held to; and the item's page as its path. A Positron item's is an
+        empty title and `Positron item` (C1.6), and so is the notice of an unreachable host whose name is withheld
+        (`policy.withholds_host`), as in `Notifier._compose`. None for an item that is gone or has left the unread
+        stream. No nonce is issued: the composer is given a placeholder for each (`_no_nonce`)."""
+        ctx = self.ctx
+        stored = ctx.db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL",
+                                (row["tag"],)).fetchone()
+        if stored is None:
+            return None
+        item = json.loads(stored["data"])
+        if policy.withholds_host(ctx, item):  # a Positron host's notice goes as a Positron item does
+            item = {**item, "positron": True}
+        made = compose_item(item, level=row["level"], key=ctx.tag_key, tz=ctx.cfg.tz, issue=_no_nonce,
+                            later=_no_nonce, origin=ctx.cfg.origin)
+        return made["title"], made["body"], row["level"], "/item/" + row["tag"]
+
+    def _line(self, row: sqlite3.Row) -> tuple[str, str, str | None, str] | None:
+        """What the `replacement` row `row` says: the composer's replacement for the item of its tag
+        (`compose.compose_replacement`), read from the store as it now stands, in the stream or out of it, with
+        the line of the way it closed (`compose.replacement_text`, `withdrawn`): the item's title, empty for a
+        Positron item, whose line is the reason's Positron form; `passive`; and the item's page as its path. That
+        is the one line a push device is ever sent, whatever the row's `line` names. None where the store no
+        longer holds the item; where no body was ever accepted under the device's row of the tag, so that there is
+        nothing for the line to take the place of; and where the item is not closed with a reason
+        (`policy.closed`), having come back into the stream while its withdrawal waited."""
+        ctx, tag = self.ctx, row["tag"]
+        item, stands = item_by_tag(ctx.db, tag), self._stands(row["device_id"], tag)
+        if item is None or stands is None or not stands["count"] or not (policy.closed(item) and item["reason"]):
+            return None
+        text = replacement_text(item, "withdrawn", ctx.cfg.tz, origin=ctx.cfg.origin)
+        made = compose_replacement(item, text, key=ctx.tag_key, origin=ctx.cfg.origin)
+        return made["title"], made["body"], made["level"], "/item/" + tag
+
+    def _badge(self) -> int:
+        """C2.6's `badge` as the store has it now, as `api.reads.current_counts` computes it: `lifecycle.counts`
+        over the open items, a host whose last listing failed counting as unreachable, and with no catalog none."""
+        hosts = {} if self.ctx.catalog is None else self.ctx.catalog.hosts()
+        away = {host for host, state in hosts.items() if not state.reachable}
+        return counts(open_items(self.ctx.db), away)["badge"]
+
+    # Sending.
+
+    async def pump(self, now: float) -> int:
+        """Send what is due at `now`, and return how many messages the push services accepted: each device's queue
+        in turn, the oldest subscription's first, and within a device one row at a time, the oldest while its
+        `next_at` has come. A row whose payload is None is dropped unposted. An accepted message is written
+        (`_accepted`) and the device's next row tried. An answer that is no acceptance leaves its row as it was and
+        ends that device's round, since a device's messages go in order; the next device's round follows, one
+        device's failure being none of another's."""
+        db, accepted = self.ctx.db, 0
+        for device_id in self.devices():
+            while (row := self._head(device_id)) is not None and row["next_at"] <= now:
+                payload = self.payload(row, now)
+                if payload is None:
+                    with txn(db):
+                        db.execute("DELETE FROM push_queue WHERE id = ?", (row["id"],))
+                    continue
+                answer = await self._attempt(row, payload, now)
+                if not answer.accepted:
+                    break
+                self._accepted(row, now)
+                accepted += 1
+        return accepted
+
+    def _head(self, device_id: str) -> sqlite3.Row | None:
+        """The oldest row of the device's queue, the one whose turn it is."""
+        return self.ctx.db.execute("SELECT * FROM push_queue WHERE device_id = ? ORDER BY id LIMIT 1",
+                                   (device_id,)).fetchone()
+
+    def _stands(self, device_id: str, tag: str) -> sqlite3.Row | None:
+        """The device's row of `push_cards` under `tag`, what stands there on it, or None."""
+        return self.ctx.db.execute("SELECT * FROM push_cards WHERE device_id = ? AND tag = ?",
+                                   (device_id, tag)).fetchone()
+
+    async def _attempt(self, row: sqlite3.Row, payload: dict, now: float) -> Answer:
+        """One attempt of `row` at `now`, and what came of it: `payload`, as it is posted, encrypted to the keys of
+        the device's subscription (`webpush.encrypt`); the stored endpoint held to its form and its host again
+        (`pushcall.usable`), as before every send; the call's headers, its `Topic` the row's tag and its `Urgency`
+        `low` for a `passive` payload and `high` for any other (`pushcall.headers_for`); and the one call, with
+        no transaction open. The subscription is read at the attempt: a row waits only for a device that holds
+        one, since whatever removes a subscription removes its queue with it."""
+        held = subscription(self.ctx.db, row["device_id"])
+        body = webpush.encrypt(encode(payload), bytes(held["p256dh"]), bytes(held["auth"]))
+        endpoint = pushcall.usable(held["endpoint"], self.ctx.cfg.env)
+        headers = pushcall.headers_for(self.vapid, endpoint, topic=row["tag"],
+                                       urgency="low" if payload["level"] == "passive" else "high", now=now)
+        return await self.post(endpoint, body, headers)
+
+    def _accepted(self, row: sqlite3.Row, now: float) -> None:
+        """The device's push service took `row`'s message at `now`. In one transaction:
+
+        - the row leaves the queue;
+        - the device's row of `push_cards` under the tag says what stands on it. A card, an `item` row's message:
+          `sent`, at the row's level, with one more in `count`, `last_at` `now`, and `first_at` kept where a body
+          was accepted under it before and `now` otherwise, as for a row that only joined the device's summary. A
+          `replacement`: `replaced`, with `last_at` and `count` likewise. A `test` leaves no row;
+        - for a card, where the tag has no `notifications` row, that row is made (C7.5): `pushed`, with the card's
+          level, no button, a `count` of 0 and both times `now`, so that the item's `notified` says that it was
+          notified while Home Assistant, which reads such a row as it reads none, has accepted nothing. A row that
+          exists is left exactly as it is: it is Home Assistant's own state too;
+        - where the row is to count, the day's count grows by one (`_count_one`) and no other queued row of its
+          decision counts any more, whichever device it waits for, so that a decision counts once (C7.8);
+        - and the subscription's `last_ok_at` is `now`.
+
+        Then the bus is told. A message accepted after its row was dropped, as by a replacement queued in mid-post,
+        is written all the same: it is on the device. A card whose item the store no longer holds leaves no row."""
+        db, device_id, tag = self.ctx.db, row["device_id"], row["tag"]
+        with txn(db):
+            db.execute("DELETE FROM push_queue WHERE id = ?", (row["id"],))
+            item = item_by_tag(db, tag) if row["what"] == "item" else None
+            if item is not None:
+                db.execute("INSERT INTO push_cards (device_id, tag, item_id, level, first_at, last_at, count, "
+                           "result, closed_at) VALUES (?, ?, ?, ?, ?, ?, 1, 'sent', NULL) ON CONFLICT (device_id, tag) "
+                           "DO UPDATE SET level = excluded.level, last_at = excluded.last_at, count = count + 1, "
+                           "result = 'sent', first_at = CASE WHEN count > 0 THEN first_at ELSE excluded.first_at END",
+                           (device_id, tag, item["id"], row["level"], now, now))
+                if notification(db, tag) is None:
+                    set_notified(db, tag, item["id"], now, self.ctx.tag_key, level=row["level"], first_at=now,
+                                 last_at=now, result="pushed")
+            elif row["what"] == "replacement":
+                db.execute("UPDATE push_cards SET result = 'replaced', last_at = ?, count = count + 1 "
+                           "WHERE device_id = ? AND tag = ?", (now, device_id, tag))
+            if row["counts"]:
+                _count_one(db, now)
+                db.execute("UPDATE push_queue SET counts = 0 WHERE decision = ?", (row["decision"],))
+            db.execute("UPDATE push_subscriptions SET last_ok_at = ? WHERE device_id = ?", (now, device_id))
+        self.ctx.bus.notify()

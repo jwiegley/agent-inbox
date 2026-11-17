@@ -46,7 +46,7 @@ from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
 from agent_inbox.config import (LOOPBACK, Config, HaConfig, load_config, loopback_origin, new_vapid_key_text,
                                 parse_webhook, vapid_key_of)
 from agent_inbox.context import Context
-from agent_inbox.devfleet import fake_cli, fleet
+from agent_inbox.devfleet import fake_cli, fakepush, fleet
 from agent_inbox.executors.discussion import delivery, turn_key
 from agent_inbox.fleet import FleetCollector
 from agent_inbox.gitrepo import run_git
@@ -56,8 +56,10 @@ from agent_inbox.launch import LAUNCHER, data_dir
 from agent_inbox.lifecycle import stream_of
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.model import blank_item, blank_message
+from agent_inbox.notify import push
 from agent_inbox.notify.notifier import Notifier
-from agent_inbox.notify.webpush import Vapid
+from agent_inbox.notify.pushcall import usable
+from agent_inbox.notify.webpush import Vapid, unb64u
 from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
 from agent_inbox.readers.catalog import Catalog, HostState
@@ -1045,6 +1047,67 @@ def ha_ctx(tmp_path: Path, env: str = "dev", **over: object) -> tuple[Context, l
     if ctx.cfg.tmux_tmpdir is not None:
         ctx.cfg.tmux_tmpdir.mkdir()
     return ctx, posts
+
+
+# The browsers of `push_ctx`, each the scalar of its one key and the name the terminal gave it; the phone, which is
+# Home Assistant's device there and no browser of the list, pairs with the scalar 7.
+PUSH_BROWSERS = ((1, "Mac Safari"), (4, "iPad Safari"), (5, "Mac Chrome"), (6, "Mac Firefox"))
+
+
+def push_ctx(tmp_path: Path, *, ha: bool = False, browsers: int = 1) -> tuple[Context, list[dict], list[str]]:
+    """A context whose notifier has the push carrier, the list that Home Assistant's posts are recorded in, and the
+    ids of its subscribed browsers in the order made: a development context in the web mode with the fixture fleet
+    (`as_loopback` over `make_ctx`); `ctx.vapid`, a VAPID key made here (`a_vapid`); and `browsers` web devices, the
+    first of PUSH_BROWSERS (`enrol_web`), each subscribed with a subscription of the fleet's fake push service
+    (`fakepush.new_subscription`, `push.subscribe`), each a microsecond after the one before, which no timestamp
+    shows, so that the order made is the order of age, the order in which the push sender takes its devices.
+
+    With `ha`, one more web device, the phone's, which is not subscribed, and a configuration whose `ha` names it,
+    as `ha_ctx` makes one, with a webhook; without, no configuration for Home Assistant and no webhook. The store's
+    `ha_on_since` is a second before CTX_NOW and its `ha_on_device` the phone, or the word `push` without one, so
+    that the notifier was on, with those carriers, before anything the test stores.
+
+    `ctx.notifier` is a Notifier whose post to Home Assistant appends each body it is given, decoded, to the list and
+    accepts it, as `ha_ctx`'s does, and whose push sender posts to the fleet's fake with no socket (`fakepush.poster`),
+    at the context's clock: the fake opens each message with its subscription's keys and records it (`pushes`), and
+    a test makes it answer otherwise with `fakepush.answer_with`. No real push service is ever called."""
+    if not 0 <= browsers <= len(PUSH_BROWSERS):
+        raise ValueError(f"push_ctx has {len(PUSH_BROWSERS)} browsers at most")
+    ctx = as_loopback(make_ctx(tmp_path, "dev", with_fixture_fleet=True))
+    ctx.vapid = a_vapid()
+    devices = []
+    for n, (scalar, name) in enumerate(PUSH_BROWSERS[:browsers]):
+        devices.append(enrol_web(ctx, scalar, name))
+        made = fakepush.new_subscription(ctx.cfg)
+        push.subscribe(ctx.db, devices[-1], usable(made["endpoint"], ctx.cfg.env), unb64u(made["p256dh"]),
+                       unb64u(made["auth"]), ctx.clock.now() + n * 1e-6)
+    hook, on_with = None, "push"
+    if ha:
+        on_with = enrol_web(ctx, 7, "The phone")
+        ctx.cfg = dataclasses.replace(ctx.cfg, ha=HaConfig(
+            host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id="devuser", watch_id="dev-watch", iphone=on_with,
+            webhook_pin=None, webhook_http=True))
+        hook = parse_webhook("http://127.0.0.1:7445/api/webhook/" + "w" * 32)
+    with txn(ctx.db):
+        meta_set(ctx.db, "ha_on_since", repr(CTX_NOW - 1))
+        meta_set(ctx.db, "ha_on_device", on_with)
+    posts: list[dict] = []
+
+    async def record(body: bytes) -> None:
+        posts.append(json.loads(body))
+
+    sender = push.PushSender(ctx, ctx.vapid, post=fakepush.poster(ctx.cfg, ctx.clock))
+    ctx.notifier = Notifier(ctx, hook, post=record, push=sender)
+    return ctx, posts, devices
+
+
+def pushes(ctx: Context) -> list[tuple[str | None, dict]]:
+    """Each call that the fleet's fake push service answered 201 (`fakepush.calls`), oldest first, as the device it
+    went to and its payload in the clear. The device is the one whose subscription's endpoint ends in the call's
+    token, which is the fake's own; None for a call to a subscription that the store holds no more."""
+    devices = {row["endpoint"].rpartition("/")[2]: row["device_id"]
+               for row in ctx.db.execute("SELECT device_id, endpoint FROM push_subscriptions")}
+    return [(devices.get(call["token"]), call["payload"]) for call in fakepush.calls(ctx.cfg) if call["status"] == 201]
 
 
 def ha_step(ctx: Context, dt: float = 0) -> None:
