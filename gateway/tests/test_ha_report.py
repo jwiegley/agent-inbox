@@ -422,7 +422,7 @@ def test_an_invalid_call_that_names_the_url_is_a_failed_notify_and_one_that_name
     assert open_of(ctx) == set() and ctx.notifier.health(ctx.clock.now())["state"] == "ok"
     assert notification(ctx.db, cards[0]["tag"])["result"] == "failed"
     reported(ctx, "invalid_call", "refused: url is wrong", cards[0]["tag"])        # a detail in no form names no field
-    reported(ctx, "invalid_call", "refused: url, nonsense", cards[0]["tag"])       # nor one with a name not the script's
+    reported(ctx, "invalid_call", "refused: url, nonsense", cards[0]["tag"])       # nor one with a name not its own
     ha_step(ctx, 3)
     assert open_of(ctx) == set()
     arrived = ctx.clock.now()

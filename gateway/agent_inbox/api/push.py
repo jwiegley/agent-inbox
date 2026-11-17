@@ -70,7 +70,9 @@ def routes(ctx: Context) -> list[web.RouteDef]:
     async def put(request: web.Request) -> web.Response:
         """C7.10: the signing device's subscription made or replaced, after `malformed`, `push_off` and
         `push_host_refused` in that order. The same subscription put again changes nothing and answers the same.
-        Of the body the three keys are read, and any other is not (CC-3)."""
+        Of the body the three keys are read, and any other is not (CC-3). The write looks at the device again, in
+        its own transaction: one revoked since the request was authenticated, as at the terminal meanwhile, is
+        `device_revoked` with nothing written (`push.subscribe`; S3 of the whole-branch review)."""
         body = json_body(request)
         endpoint = parse_endpoint(body.get("endpoint"), ctx.cfg.env)
         try:
