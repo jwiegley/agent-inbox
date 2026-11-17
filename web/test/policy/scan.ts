@@ -3,7 +3,10 @@
 // copy.test.ts, deps.test.ts, index.test.ts). A file is named by its path from web/, with "/". A scan is
 // the quick sign of a broken rule, never the proof: the proofs are the built
 // bundle's own test, the compile of core/ without the DOM library, and the
-// headers the gateway sends.
+// headers the gateway sends. It is there to stop an honest change that
+// forgets a rule, not a writer who hides one, and every change is read by a
+// reviewer: where a rule is known not to see a spelling, its comment says
+// `Not seen:` and which (ruled on 2026-11-16).
 //
 // Where a rule is about what the code is, and not about a word in it, the file
 // is read by TypeScript's own parser (the pinned development dependency): a
@@ -66,6 +69,7 @@ const SINKS: readonly Rule[] = [
   ...["localStorage", "sessionStorage", "cookie"].map(token),
   // 6.1: classes only. The style attribute and the handlers by setAttribute (`srcdoc` is found by its
   // own token, and `href` by scanHref), the whole of an element's style as text, and its style assigned.
+  // Not seen: setAttributeNS, the method named as a quoted key, and an attribute's name in parentheses.
   { rule: "setAttribute", pattern: /(?<![\w$])setAttribute\s*\(\s*["'`](?:style|on\w+)["'`]/gi },
   token("cssText"),
   { rule: ".style=", pattern: /(?:\.\s*style|\[\s*["'`]style["'`]\s*\])\s*\+?=(?!=)/g },
@@ -87,7 +91,8 @@ const NODE_WORDS = new Set(["process", "Buffer", "setImmediate", "clearImmediate
 // Whether a JSX tag names an element of the page, and not a component. A
 // component is a member of something (`L.Row`, `this.Row`) or a plain name
 // that begins with a capital and holds no dash; every other tag, a name with
-// a namespace among them, is an element.
+// a namespace among them, is an element. Not seen: an element under a
+// capitalised alias (`const Tag = "a"`), which reads as a component here.
 function isIntrinsic(tag: ts.JsxTagNameExpression): boolean {
   if (ts.isPropertyAccessExpression(tag) || tag.kind === ts.SyntaxKind.ThisKeyword) return false;
   return !ts.isIdentifier(tag) || /^[a-z]/.test(tag.text) || tag.text.includes("-");
@@ -267,6 +272,8 @@ function asksForAModule(call: ts.CallExpression): boolean {
 // of `import()` or `require()`, a type's `import()`), is one of
 // RUN_TIME_IMPORTS or a relative path. A specifier that is no plain string
 // cannot be read and is a finding too. The finding is on the specifier's line.
+// Not seen: a relative specifier that leaves src (a path into node_modules),
+// `import.meta.glob`, and a style sheet's `@import` of a package.
 export function scanImports(file: string, text: string): Finding[] {
   if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
   const source = parse(file, text);
@@ -289,6 +296,7 @@ export function scanImports(file: string, text: string): Finding[] {
 }
 
 // P3: an href is assigned in one file, where the link rule is: as a member, or by setAttribute.
+// Not seen: setAttributeNS, and the method named as a quoted key.
 const HREF: readonly Rule[] = [
   { rule: "href", pattern: /(?:\.\s*href|\[\s*["'`]href["'`]\s*\])\s*=(?!=)/g },
   { rule: "href", pattern: /(?<![\w$])setAttribute\s*\(\s*["'`]href["'`]/gi },
@@ -305,6 +313,9 @@ export function scanHref(file: string, text: string): Finding[] {
 // `title` is the document's alone, a session's title being a member of many
 // objects; pushState and replaceState are found as members of anything, so
 // that an alias of the history is found and a function of the name is not.
+// Not seen: the title where another token stands between `document` and the
+// member (`(document).title`, `document!.title`, `window["document"].title`),
+// and pushState or replaceState taken out of the history by a destructuring.
 const TITLE_FILE = "src/ui/App.tsx";
 const HISTORY_FILE = "src/core/app/routes.ts";
 const TITLE: Rule = { rule: "title", pattern: /(?<![\w$])document\s*(?:\.\s*title|\[\s*["'`]title["'`]\s*\])\s*(?:[-+*\/%&|^]|\?\?|\|\||&&)?=(?!=)/g };
@@ -323,6 +334,8 @@ export function scanTitleAndHistory(file: string, text: string): Finding[] {
 // times in the decoder, the type's member and the line that reads the key.
 // Each place beyond those is a finding. (An item spread whole into another
 // object carries the value without the name; no scan of words sees that.)
+// Not seen: the name spelt with an escape in place of one of its characters,
+// and a key built from parts (`"display" + "_digest"`).
 const DIGEST_NAME = /(?<![\w$])display_digest(?![\w$])/g;
 const DIGEST_PLACES: Readonly<Record<string, number>> = { "src/core/digest.ts": 1, "src/core/wire/item.ts": 3 };
 
