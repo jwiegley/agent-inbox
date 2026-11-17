@@ -130,17 +130,38 @@ These bind every later change. The plan's Global Constraints
 - **The dependency list is fixed.** Run-time: `preact` and `@preact/signals`.
   Development: `typescript`, `vite`, `@preact/preset-vite`, `vitest`,
   `@playwright/test`, `fake-indexeddb` and `@types/node`. Every version is
-  pinned exactly. Never `--force` and never `--legacy-peer-deps`.
+  pinned exactly. Never `--force` and never `--legacy-peer-deps`. A file under
+  `src` imports `preact`, `preact/hooks`, `preact/jsx-runtime`,
+  `@preact/signals` and relative paths, and nothing else: what a source file
+  imports is what the bundle holds, whichever list names the package.
 - **No HTML from strings, anywhere**: none of `innerHTML`, `outerHTML`,
   `insertAdjacentHTML`, `dangerouslySetInnerHTML`, `document.write`,
   `DOMParser`, `createContextualFragment`, `srcdoc`, `eval`, `new Function`, a
-  string given to `setTimeout` or `setInterval`. No dynamic `import()`. No
-  `style` attribute and no `style` prop: classes only.
+  string given to `setTimeout` or `setInterval`, `setHTMLUnsafe`,
+  `parseHTMLUnsafe`, `execCommand`. No dynamic `import()`. No `style`
+  attribute and no `style` prop: classes only, so no `setAttribute` with
+  `style` or a handler's name, no `cssText`, no assignment to an element's
+  `.style`, and no spread onto an element of an object that is not written out
+  there. An `href` is assigned, as a member or by `setAttribute`, in the one
+  file that holds the link rule.
+- **Nothing a session or John wrote in the title, a URL or `history.state`.**
+  `document.title` is assigned in `src/ui/App.tsx` alone. `pushState` and
+  `replaceState` are called in `src/core/app/routes.ts` alone, through
+  `pushRoute` and `replaceWithPath`, which the shell hands the browser's
+  history.
+- **The served digest is read once.** The name `display_digest` stands in
+  `src/core/digest.ts`, for its one comparison, and in the item's decoder, and
+  nowhere else under `src`: an answer carries the digest the page computed.
 - **`src/core` has no DOM.** No file under it imports a bare module specifier
   or names `document` or `window`; it compiles under `tsconfig.core.json`. No
-  file under `src` imports a `node:` module or uses `process` or `Buffer`.
+  file under `src` imports a `node:` module or names `process`, `Buffer` or
+  another of Node's own globals, and none names `localStorage`,
+  `sessionStorage` or a cookie.
 - **ASCII only**: bytes 0x20 to 0x7E and LF in every file, no TAB and no CR. A
   character outside ASCII is written as an escape. The fixture files copied
   byte for byte under `test/fixtures/` are the one exception.
 - **Every line John reads** is a member of `src/core/lines.ts`. No task
-  invents a line, and lines the gateway composed are shown as they stand.
+  invents a line, and lines the gateway composed are shown as they stand. In
+  `src/ui` no text with a letter stands among an element's children, and no
+  string literal is a child in braces or the value of `aria-label`, `title`,
+  `placeholder`, `alt` or `label`, behind a condition or not.

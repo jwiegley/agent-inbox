@@ -102,7 +102,7 @@ describe("the scans, on planted text", () => {
     const found = [{ file: ui, line: 2, rule: "spread" }];
     for (const line of ["<a {...props}>{L.open}</a>", "<a {...{ href: u }} />", "<p {...{ style: s }} />", '<a {...{ "href": u }} />', "<a {...{ href }} />",
       "<p {...{ ...rest }} />", "<p {...{ [name]: value }} />", "<a {...(ok ? one : other)} />", "<my-link {...props} />", "<p class={L.row} {...rest} />",
-      "<a {...{ get href() { return u; } }} />"])
+      "<a {...{ get href() { return u; } }} />", "<svg:a {...props} />"])
       expect(scanSinks(ui, "ok();\n" + line + "\n"), line).toEqual(found);
     for (const line of ["<Row {...props} />", "<L.Row {...props} />", '<p {...{ class: "row", id: FIELD_ID }} />', "const next = { ...now, ...part };",
       "<p>{rows.map((row) => <Row {...row} />)}</p>"])

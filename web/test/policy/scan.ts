@@ -1,6 +1,6 @@
 // The source scans of the policy tests: pure functions over a file's text or
 // bytes, so that each is itself tested on planted text (sources.test.ts,
-// copy.test.ts). A file is named by its path from web/, with "/". A scan is
+// copy.test.ts, deps.test.ts, index.test.ts). A file is named by its path from web/, with "/". A scan is
 // the quick sign of a broken rule, never the proof: the proofs are the built
 // bundle's own test, the compile of core/ without the DOM library, and the
 // headers the gateway sends.
@@ -67,10 +67,13 @@ const STYLE: Rule = token("style=");                                    // 6.1: 
 // word of the code, an identifier or a quoted key, and never in a comment.
 const NODE_WORDS = new Set(["process", "Buffer", "setImmediate", "clearImmediate", "__dirname", "__filename"]);
 
-// Whether a JSX tag names an element of the page, and not a component: as
-// TypeScript and Preact read it, a name that begins in lower case or holds a dash.
+// Whether a JSX tag names an element of the page, and not a component. A
+// component is a member of something (`L.Row`, `this.Row`) or a plain name
+// that begins with a capital and holds no dash; every other tag, a name with
+// a namespace among them, is an element.
 function isIntrinsic(tag: ts.JsxTagNameExpression): boolean {
-  return ts.isIdentifier(tag) && (/^[a-z]/.test(tag.text) || tag.text.includes("-"));
+  if (ts.isPropertyAccessExpression(tag) || tag.kind === ts.SyntaxKind.ThisKeyword) return false;
+  return !ts.isIdentifier(tag) || /^[a-z]/.test(tag.text) || tag.text.includes("-");
 }
 
 // Whether an object spread onto an element could give it an href or a style:
