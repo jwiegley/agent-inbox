@@ -122,8 +122,18 @@ Task 22 fills this section.
 | S1 | In Playwright's WebKit and Chromium on `http://127.0.0.1:<port>`: a non-extractable P-256 key is made, stored in IndexedDB, survives a reload and a relaunch of a persistent context, and signs vector S1's base so that `verify_raw` accepts it; Web Locks and `BroadcastChannel` work between two pages. Also: nixpkgs' browsers run on hera | | |
 | S2 | The stream read by a signed `fetch`: frames arrive one by one within a second; an abort ends it; a body idle for 45 s is seen. Then the same through the staging name | | |
 | S4 | The policy of 6.1 with the pinned Preact's production bundle: the page mounts in both engines with no violation; an `innerHTML` assignment throws in Chromium; the worker registers through the `inbox` policy | | |
+| S5 | In Playwright's WebKit and Chromium, on a page the test wrote, with no gateway (`sh scripts/engines.sh`): `light-dark()` follows `color-scheme` under the system's scheme and under `data-theme` on the root; a translucent colour and a `color-mix()` compute; a modal dialog's backdrop inherits a token of the root; `dvh`, `env(safe-area-inset-bottom)` and `overscroll-behavior: contain` are taken | WebKit 27.2: all seven held. Chromium 156.0.8078.4: all seven held. Both are nixpkgs' browsers under `@playwright/test` 1.64.1, headless. The form taken is A: `tokens.css` writes each colour once, as `light-dark(<light>, <dark>)`, and `data-theme` changes `color-scheme` alone. A mixed colour is serialized as `color(srgb r g b)`, its channels from 0 to 1, and never as `rgb()`: `color-mix(in srgb, rgb(255 102 115) 12%, rgb(10 11 14))` computed to `color(srgb 0.15451 0.085961 0.102431)` in WebKit and to `color(srgb 0.15451 0.0859608 0.102431)` in Chromium. A translucent token computed to `rgba(246, 181, 69, 0.22)`. A custom property keeps its text, `light-dark(` included, and a `background-color` made of it computes to a plain `rgb()`: the page's colour is read from a background, never from the property. The backdrop read the root's `--scrim` as `rgba(0, 0, 0, 0.45)`, so the scrim's token stays on the root | 2026-11-16 |
 
 ### S2 on staging
+
+### S5 on John's devices
+
+The engines above are Playwright's own builds. This row is the runbook's, read
+on the device itself.
+
+| Device | Must show | Result | Date |
+|---|---|---|---|
+| iOS Safari 17.5 or later | The page is drawn in the system's scheme, light and dark, and in the chosen one when the theme is set to Light or to Dark against the system | | |
 
 ## Rules
 
