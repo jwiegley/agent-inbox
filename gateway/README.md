@@ -39,13 +39,17 @@ bin/agent-inbox [--env {prod,dev}] [--state-dir PATH] COMMAND ...
 
 ## State and `gateway.toml`
 
-Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-inbox` in production and `~/.local/share/agent-inbox-dev` in development. Its configuration is the file `gateway.toml` in that directory. A key with a value of the wrong type is refused, as is anything but two unicast IPv4 addresses for `lan` and `wg`, and so is a key that is not listed, by its name: a misspelt `positron_hosts` stops the gateway and the command, rather than leaving the list empty. The command says what it refused on one line and exits 2, and so it does for a `gateway.toml` that is missing, cannot be read, or is not UTF-8 or not TOML, naming the file; `serve` first writes `server.failed`, with the error's class, to `gateway.log`, where the log can be opened. `disable` and `enable` read no `gateway.toml` at all: the kill switch is the state directory's, which `--env` and `--state-dir` name alone, so that a file mistyped never stands in the way of the stop. The store, `inbox.sqlite3`, keeps the environment that made it. Given the other environment's own state directory, `~/.local/share/agent-inbox` with `--env dev` or `~/.local/share/agent-inbox-dev` with `--env prod`, by whatever name, every command is refused in one line on stderr, exit 2, before it reads `gateway.toml` or makes anything. Given another directory whose store the other environment made, a command is refused in one line, exit 2, once it opens the store and before it acts, save three: `serve` takes `serve.lock` and checks the store at once, before it makes or reads its TLS identity and its tag key, and so writes `server.failed` to `gateway.log` and exits 1; `disable` sets the switch first, as it always does, and then says that its record could not be written, exit 1; and `enable` cannot record the clearing, and leaves the switch on, exit 1. So `--env dev` never pairs a device with development's rules into production's roster, nor does `--env prod` serve the development gateway's devices.
+Each gateway keeps its state in a directory of mode 0700: `~/.local/share/agent-inbox` in production and `~/.local/share/agent-inbox-dev` in development. Its configuration is the file `gateway.toml` in that directory. A key with a value of the wrong type is refused, as is, in `addresses` mode, anything but two unicast IPv4 addresses for `lan` and `wg`, and so is a key that is not listed, by its name: a misspelt `positron_hosts` stops the gateway and the command, rather than leaving the list empty. The web mode's three keys, `origin`, `web_root` and `forwarders`, stand only with `listen = "loopback"`: in a file without it, or with `listen = "addresses"`, the first of the three that the file holds is refused by its name, as `gateway.toml: origin stands only with listen = "loopback"`, so that an `origin` written with `listen` forgotten never leaves the gateway serving TLS on the LAN and no page. The command says what it refused on one line and exits 2, and so it does for a `gateway.toml` that is missing, cannot be read, or is not UTF-8 or not TOML, naming the file; `serve` first writes `server.failed`, with the error's class, to `gateway.log`, where the log can be opened. `disable` and `enable` read no `gateway.toml` at all: the kill switch is the state directory's, which `--env` and `--state-dir` name alone, so that a file mistyped never stands in the way of the stop. The store, `inbox.sqlite3`, keeps the environment that made it. Given the other environment's own state directory, `~/.local/share/agent-inbox` with `--env dev` or `~/.local/share/agent-inbox-dev` with `--env prod`, by whatever name, every command is refused in one line on stderr, exit 2, before it reads `gateway.toml` or makes anything. Given another directory whose store the other environment made, a command is refused in one line, exit 2, once it opens the store and before it acts, save three: `serve` takes `serve.lock` and checks the store at once, before it makes or reads its TLS identity and its tag key, and so writes `server.failed` to `gateway.log` and exits 1; `disable` sets the switch first, as it always does, and then says that its record could not be written, exit 1; and `enable` cannot record the clearing, and leaves the switch on, exit 1. So `--env dev` never pairs a device with development's rules into production's roster, nor does `--env prod` serve the development gateway's devices.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | `"hera"` | the gateway's name, which the phone shows |
-| `lan`, `wg` | required | hera's address on the home network and on the WireGuard network, the only two the listeners bind, each on its own (below, "Serving"): IPv4, neither `0.0.0.0` nor multicast; one address named for both is bound once |
+| `listen` | `"addresses"`, in production and in development | the listener mode, one of two; any other value is refused. `"addresses"` is two TLS listeners, on `lan` and on `wg`, under the gateway's own TLS identity, which the native app pairs with. `"loopback"` is one plain HTTP listener on 127.0.0.1 at `port`, behind the two proxies, with no TLS identity, which serves the web client (below, "The web mode") |
+| `lan`, `wg` | required in `addresses` mode | hera's address on the home network and on the WireGuard network, the only two the listeners bind, each on its own (below, "Serving"): IPv4, neither `0.0.0.0` nor multicast; one address named for both is bound once. In `loopback` mode they are neither required nor read: whatever the file holds for them is not looked at, and the one listener binds 127.0.0.1 |
 | `port` | 7443 in production, 7444 in development | the listeners' port |
+| `origin` | with `listen = "loopback"`: required in production, `http://127.0.0.1:<port>` in development | the page's origin, where printed links point and the first of the origins that a pairing may name: `https://`, a host of lowercase labels and an optional port, and nothing else, no user, path, query or final slash. The development gateway also takes its own loopback origin, `http://127.0.0.1:<port>` with its own `port`, and accepts a pairing from that one beside whatever `origin` names; production accepts its one |
+| `web_root` | with `listen = "loopback"`: required in production, the checkout's `web/dist` in development | the directory that holds the web client's built bundle: an absolute path once a leading `~` is expanded. Nothing of the directory is read when the file is |
+| `forwarders` | with `listen = "loopback"`: required in production, `[]` in development | the addresses, as hera sees them, of the proxies that stand before hera's own nginx, Vulcan's: a list of unicast IPv4 addresses, each in its canonical spelling and named once, 1 to 4 of them in production and 0 to 4 in development. A forwarded address is read against it (below, "The web mode") |
 | `tz` | `"America/Los_Angeles"` | the zone in which refusal lines compose their times |
 | `positron_hosts` | `[]` | hosts whose sessions are Positron work whatever their group |
 | `factor` | `"localauth"` in production | the pairing factor, `localauth` or `yubikey`. Development always uses `none`, whatever the file says, and production refuses `none` |
@@ -77,6 +81,15 @@ The development gateway's, for the Simulator, which reaches it at `127.0.0.1:744
 ```toml
 lan = "127.0.0.1"
 wg = "127.0.0.1"
+```
+
+Production's in the web mode, behind the two proxies (below, "The web mode"), names no address of hera's, since its one listener is 127.0.0.1. Its two placeholders stand for what the packaging and the switch supply, the store path of the built bundle and the address from which Vulcan's nginx reaches hera's; as written here the file is refused, a placeholder being no value of its key's form:
+
+```toml
+listen = "loopback"
+origin = "https://inbox.vulcan.lan"
+web_root = "<the bundle's store path>"
+forwarders = ["<Vulcan's address as hera sees it>"]
 ```
 
 The production tag key is read from the login keychain, once, at start: `/usr/bin/security find-generic-password -s agent-inbox-tag-key -w` must print 32 bytes in base64. The development gateway keeps its own in `tag.key` in its state directory, made when it is absent.
@@ -384,6 +397,76 @@ Each of the two listeners is bound on its own. One whose address hera does not h
 
 While it serves, the engine ticks every 5 s; agent-deck is read every 10 s for hera's sessions, every 60 s for each remote's and every 30 s for the conductors; agent-mail is read every 60 s for the topics (`agent-mail channels`) and every 5 minutes for hera's mail pause (`agent-mail doctor`), those two command lines and no other, a read that fails leaving each as its last good read had it while health's `sources.channels` or `sources.mail_doctor` says `unreadable`; each hold is applied at its due time; the refresh results are read, and the pending devices dropped, every minute; where `gateway.toml` holds the notifier's keys, the notifier steps every second and at each change the gateway announces, and the answer intake looks every 5 s for an answer or a reply accepted from a notification whose hand-over failed or never began, and settles it from its owner's record, `Not sent` where nothing was typed and `Uncertain` where that cannot be known (above, "Notifications through Home Assistant"); and the log is compacted and the store pruned every hour. SIGTERM, which `launchctl bootout` sends, stops it, and so does Ctrl-C at a terminal: it stops listening first and ends the open event streams, within 2 s; gives a request still at work 5 s, then cancels it and gives it 5 s more to end; then gives its loops 35 s: a discussion submit, whose R2 is given 25 s, ends within them, and so does a call to R1 or to agent-deck that finishes within them, though each is given 90 s; one still at work then is cut off, to be settled at the next start. The tasks that carry the answers accepted from notifications are given the same 35 s beside the loops, and one cut off is logged as `server.cut_off` with its answer's id and settled at the next start too. From the stop on, no hold is begun: one that falls due, a hold of 0 among them, stays held, and the next start drops it, `Not sent: gateway restarted`. These bounds come to 47 s, within the 60 s that the LaunchAgent gives a stop (`ExitTimeOut`) before launchd kills the gateway. A gateway that cannot start, or stops on a fault, writes `server.failed` to `gateway.log`, by the fault's class alone, and then one line to stderr, which under launchd is `launchd.log`, saying what the fault was; and launchd starts it again. A fault that leaves no log to write, as a state directory that cannot be made, is that line alone, and so is a second `serve`'s refusal (above).
 
+## The web mode
+
+With `listen = "loopback"` in `gateway.toml` the gateway is the web app's: one plain HTTP listener on hera's loopback address, behind two nginx proxies, Vulcan's, which ends the browser's TLS under the page's name, and then hera's own, which hands each request on to the loopback port. The page and the API are served under one origin, `origin`, so that there is no CORS, no cookie and no second origin (the web app's design, `docs/superpowers/specs/2026-11-16-agent-inbox-web-app-design.md` at the repository's root, sections 4 and 5; the contracts' C0.7). `addresses` stays the default until the native app is archived, and a `gateway.toml` without `listen` is read exactly as before. A gateway serves one mode: one in `loopback` mode pairs browsers alone, and one in `addresses` mode native devices alone, each refusing the other's pairing as `malformed`.
+
+**The listener.** `serve` binds 127.0.0.1 at `port`, in plain HTTP, and no other address. `gateway.log` shows `server.listening` once, with the listener `loopback`, where `addresses` mode shows it for `lan` and for `wg`. No TLS identity is made or read: neither `serve` nor `pair` makes a `tls/` directory in the state directory, and there is no pin. A start at which the port cannot be bound fails at once, with `server.failed` in the log and `hera's loopback address cannot be bound` on stderr. To see the listener, with the gateway's port for `<port>`:
+
+```sh
+lsof -nP -iTCP:<port> -sTCP:LISTEN
+```
+
+It lists 127.0.0.1 alone.
+
+**The bundle.** `web_root` names the directory that holds the web client's built bundle. What the gateway serves of it is `index.html`, `sw.js`, `manifest.webmanifest` and `build.json` at its root, and the files directly under `assets/` and `icons/`, each by a name of `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`. The types served are six, each fixed by the file's extension: `.html`, `.js`, `.css`, `.json`, `.webmanifest` and `.png`. Anything else is not served and is no error: a file of another type, a source map among them, a dotfile, a subdirectory's file, and a link that leaves the directory. `build.json` is `{"bundle": <64 lowercase hex>, "files": [<path>]}`, the bundle's id and the paths of its files as a browser asks for them, and health's `web` names the bundle that is served, by that id, with its origin.
+
+Production reads the bundle once, whole, at its start, before it settles anything and before it listens, and serves it from memory, so that a file written afterwards is not served until the next start. It refuses to start without a whole bundle: where `web_root` is no directory, where one of the four root files is not served, where `build.json` is out of its form, or where a path of its `files` names no file that the bundle serves. `gateway.log` then shows `server.failed`, with the error `bundleerror`, and the line on stderr names the file or the key at fault and never anything a file holds. Development reads nothing at its start and looks each file up at each request: one that is not there answers 404 `not_found`, and one built since is served at the next reload.
+
+The bundle is served unsigned, since the page must load before its key can sign anything, by thirteen routes that each take GET alone: the eight pages `/`, `/stream`, `/item/<tag>`, `/history`, `/fleet`, `/health`, `/settings` and `/pair`, which all serve `index.html`; `/sw.js`, `/manifest.webmanifest` and `/build.json`; and `/assets/<file>` and `/icons/<file>`, one name deep. No path outside the thirteen is served unsigned. There is no catch-all and no directory is served as one, so that `/index.html`, `/assets/sub/app.js` and every other path are calls of the API, which without a signature answer 401 `signature_missing`.
+
+**What the two proxies must preserve.** The two nginx entries are asked of the sessions that own those repositories, each by a document that stands by itself: `docs/requests/2026-11-16-staging-route-hera.md` for hera's route and `docs/requests/2026-11-16-staging-vhost-vulcan.md` for Vulcan's vhost, both for the staging name, production's to follow as files of their own. Once a name's two entries are switched in, staging's first, each line here is checked (the design's section 4); each request document ends with the commands that show its own lines after the switch.
+
+- [ ] The request target passes byte for byte, since a signature covers the raw path and the raw query: `proxy_pass` with no URI part on both hops, and on hera a route with a port of its own, never a path prefix, which is rewritten. `curl -s https://<name>/v1/sync` prints a refusal whose `code` is `signature_missing`, and a paired page's signed calls are accepted.
+- [ ] The three signature headers, `Content-Digest`, `Signature-Input` and `Signature`, and the body pass untouched.
+- [ ] The stream is neither buffered nor cut: a frame passes at once, and the gateway writes a comment line on it every 15 s. On Vulcan, `proxy_buffering off`, read and send timeouts of 3600 s, HTTP/1.1 to the upstream with an empty `Connection`, and no gzip; hera's route does not buffer either. The gateway sends `X-Accel-Buffering: no` on the stream itself.
+- [ ] The client's address reaches the gateway: Vulcan sets `X-Forwarded-For` to the address of its own peer, replacing any that the client sent, and hera's nginx appends the address of its own, so that the header arrives as the client's address and then Vulcan's. A production gateway's `gateway.log` then holds no `proxy.no_forwarded_address`, and its health's `proxy` reads `ok`; on staging, whose development gateway logs none either way, `Strict-Transport-Security` on a response says that the header arrived, once `origin` is the staging name.
+- [ ] hera's route admits Vulcan alone and refuses every other peer, since a peer that reached the route itself would pass neither Vulcan's rule for `/v1/ha/` nor its rule against an access log.
+- [ ] No access log of the vhost or of the route: a request path names item and session ids, and a search of the history carries John's words. nginx's error log still names the request line of a failed upstream call, a stated residue.
+- [ ] `/v1/ha/` is refused on Vulcan's vhost to every address but Home Assistant's, and on staging's to every address, since the fixture fleet's fake Home Assistant posts on hera itself.
+- [ ] The gateway's response headers pass unchanged and nginx adds none, with no `add_header` on either hop: `curl -s -o /dev/null -D - https://<name>/pair` shows the gateway's `Content-Security-Policy`, with `Strict-Transport-Security` once the gateway's `origin` is that name, and no header of nginx's making but its usual `Server` and `Date`.
+- [ ] HTTP/2 to the browser, since each open tab holds one stream and HTTP/1.1 allows a browser about six connections to an origin.
+
+The gateway reads the client's address from the end of `X-Forwarded-For`, and only on a request whose peer is a loopback address: the last entry is the client, unless it is one of `forwarders` and another entry stands before it, in which case that entry before it is. Nothing further from the end is read, so that a list which a client forges moves nothing, and an entry that is no address leaves the client the peer.
+
+The limits before authentication and the answer intake's check of `ha_host` go by that address. `proxy.no_forwarded_address` in `gateway.log`, written once and with no field, says that a production gateway took a request with no `X-Forwarded-For` at all, which the proxies never send: something on hera reached the loopback listener itself, or hera's route no longer sets the header. Health's `proxy` reads `no_forwarded_address` from that request until the next start and `ok` otherwise, and is null in `addresses` mode. A development gateway logs none and reads `ok`, a browser on hera at its loopback origin being its direct way in. What none of this stops is a process on hera, which connects to the loopback listener as hera's nginx does and writes the header as it likes: the limits by address and the check of `ha_host` stop the other machines, not hera's own processes.
+
+**Pairing a browser.** At hera's terminal, once the gateway serves, from the repository's root:
+
+```sh
+gateway/bin/agent-inbox pair --name "Phone Safari"
+```
+
+`--name` is the browser's name in the roster, since a page does not name itself. It is kept as the sanitizer leaves it, with each run of white space one space, and one that keeps nothing visible is refused, `--name must hold something visible`. `pair` asks for hera's factor, then shows a QR code of the link, where `qrencode` can draw it, and the link on its own line, `<origin>/pair#<code>`. The code is in the fragment, which reaches no server and no log, and is good once, for 5 minutes. John opens the link in the browser that is being paired, and once the page has sent its key the terminal shows
+
+```
+Confirm on Phone Safari (web, no roster key): NNN NNN matches? [y/N]
+```
+
+When the six digits match the page's, `y`, then hera's factor again; `paired <device id>` ends it, and the browser is active from then. The six digits cover the code, the page's key and the origin that the page says it came by, and an origin that the gateway does not accept is refused, so that a page served under another name pairs nothing.
+
+Where the roster holds an older active browser of the same name, as after a browser lost its key with its site data, `pair` then offers to revoke each, the oldest first, and takes no factor for it: `Revoke the older Phone Safari (<device id>, paired <time>)? [y/N]`. `y` revokes it and prints `revoked <device id>`; anything else leaves it. Where the one revoked was the device that `ha_iphone` names, stderr says `<device id> was ha_iphone in gateway.toml: notifications are off until that key names an active device` (above, "When a device is lost"). As the notifier stands in this build, though, it is on only while `ha_iphone` names an active iPhone of the native app's, in development the Simulator too, and a gateway in the web mode pairs none: on a gateway that has only ever served the web mode, notifications through Home Assistant stay off until the notifier takes a browser for that device. `--rekey` is refused in the web mode, before the factor: `a web device has no roster key: --rekey is the native app's`.
+
+Approval and revocation are the terminal's alone. A browser awaits no enrolled device, and since it has no roster key it signs no approval, no revocation and no reset of the breaker. `gateway/bin/agent-inbox revoke <device id>` revokes one, with no factor: its signatures are refused from then on, and a stream that it holds open ends within 15 s, when the stream next reads the store.
+
+**The breaker.** In the web mode no device can clear a tripped breaker, so it is cleared at hera, and the command stands in both modes:
+
+```sh
+gateway/bin/agent-inbox breaker reset
+```
+
+Its three outcomes:
+
+- The breaker is not tripped: `The breaker is not tripped.` on stderr, the factor not asked, exit 1.
+- Hera's factor is not given: `hera's factor was not given: the breaker stays tripped` on stderr, exit 1.
+- Otherwise the breaker is cleared, the reset recorded in the audit as the terminal's: `breaker reset: tripped since <time> for <cause>` on stdout, exit 0.
+
+It needs no gateway serving. One that serves follows the reset at its next read of the breaker, and starts the counts behind the trip again, so that what tripped it does not trip it at once a second time. The kill switch and the paused paths stay as they are.
+
+**Limits.** Before authentication each client address has 300 requests a minute with bursts of 60, unsigned or signed, a file of the bundle among them. Each device has 600 signed requests a minute with bursts of 120, whatever address they came by, counted once a request is verified. One beyond either answers 429 `rate_limited`. The second limit is the web mode's alone: behind the proxies an address is what a header says, and a device's key no header changes.
+
+**The commit in health.** Health's `gateway.commit` is the commit that the gateway's code was built from. A packaged gateway runs from a store path, which is no git checkout, so its unit sets the environment variable `AGENT_INBOX_COMMIT` to that commit, 40 lowercase hex characters, which the gateway reads once a process, before it asks git and in both modes. A value out of that form, the empty one among them, is ignored and logged as `health.commit_ignored` in `gateway.log`, with no field, so that nothing of the environment reaches the log. Unset, or ignored, the commit is the checkout's own as before, and null where git cannot tell.
+
 ## The development gateway
 
 The Simulator pairs only with the development gateway (the design's §13.3 and §18). It keeps its state in `~/.local/share/agent-inbox-dev`, listens on `127.0.0.1:7444`, takes no factor, and answers through a fixture fleet of its own: tmux sessions on a tmux server under its state directory's `tmux/`, and director stores under its `fleet/`, which the approved router copy makes and reads. It never touches the live tmux server, the live director's data or the mailbox: in development, `agent_deck` is always `gateway/devbin/agent-deck` and `agent_mail` always `gateway/devbin/agent-mail`, the fixture fleet's stand-ins, and `factor` always `none`, whatever `gateway.toml` says. Discord is stood in for every development subcommand of the launcher, the six that it has for the fleet alone, `init-stores`, `dev-register`, `dev-bind`, `dev-later`, `dev-scan` and `dev-tick` (the contracts' C8.7). Under one of them no socket is opened, the launcher making every opening of a socket fail before anything of the copy is imported, and John's Discord settings, `~/.config/agent-deck/config.toml`, are not read, the copy being given fixed settings of the launcher's own in their place. The copy's own `save`, `publish`, `post` and `show_current` then run as they run live: the copy's posts are answered by the launcher itself, each with a message id made as Discord makes one from the time, and their receipts stand in the fleet's own discussion store, where the development gateway reads them as production reads the live one's. The stand-in answers a post to a channel and nothing that would make a thread, so no discussion of the fleet's has one. The launcher's other subcommands, those that the gateway itself runs, R1 and R2 among them, are the same in development as in production and are not stood in: for them the launcher leaves the copy's Discord configuration where it is, the live bot's, and the development gateway stays off Discord by the approved copy's own rules, the copy's router posting nothing for a question it never published, and none of the fleet's is. The end-to-end tests check the fleet's stores after each path, and the tests prove that a development subcommand opens no socket and never the settings file: each of the six on a copy written to try both, and five of them on the director's own, where `dev-register` is not run and `dev-scan` is given no question (above, "Set up and test"); a commit whose router or whose submit posted of itself would post from the development gateway's own calls, so a commit is read before it is approved into the development store, as one for production is. Each `--env dev` command reads that `gateway.toml`, so it is made first, once, with the state directory, naming hera's loopback address for both listeners:
@@ -550,6 +633,40 @@ A blocking card goes 20 s after its question arrives, and waits while the app is
 - Reply and Done for now on a chat that no declaration made blocking. A chat notifies only once it is blocking, and on the running fleet only a declared question sets that (`dev-fleet declare <title> --ask … --blocking`, whose card carries Later, Reply, Done for now and Open: row 6 of "Phase 2D's run" below); no card of a menu or a dialog carries Reply. The intake's `reply` and `done` paths run through the fake's own validation, record and tap in the tests, from a stored chat whose blocking mark the test sets.
 - `nonce_expired`, which takes a clock a day on.
 - A changed item, a burst past five, a blocking Positron item and an item that does not fit. `dev-fleet menu` opens questions on `dev-menu` and `dev-permission` alone, each with its fixed words, and `dev-positron` asks nothing.
+
+### The web mode in development
+
+The development gateway serves the web client (above, "The web mode") once its `gateway.toml` says so, in a file that then needs neither `lan` nor `wg`:
+
+```toml
+listen = "loopback"
+```
+
+It then serves plain HTTP on 127.0.0.1 at its port, and `http://127.0.0.1:7444` is the page's origin, which a browser on hera opens directly, with no proxy and no certificate. `web_root` defaults to the checkout's `web/dist`, and each file is looked up there at each request, so that a rebuild of the client shows at the next reload; until a bundle is built there the pages answer 404 `not_found`, and the API serves all the same. The fixture fleet, its loop and the approved copy stand as steps 1 to 3 above have them, and `serve` as step 4 has it; that step's Simulator is the other mode's (below).
+
+Pairing takes no factor and prints the link on its own line, after its QR code where `qrencode` can draw one: `gateway/bin/agent-inbox --env dev pair --name "hera Safari"` prints `http://127.0.0.1:7444/pair#<code>`, which John opens in the browser, and then `y` at the comparison code.
+
+Once staging fronts the development gateway (above, "What the two proxies must preserve"), `origin` names the staging name and `forwarders` the address from which Vulcan's nginx reaches hera's:
+
+```toml
+listen = "loopback"
+origin = "https://inbox-dev.vulcan.lan"
+forwarders = ["<Vulcan's address as hera sees it>"]
+```
+
+The gateway is then reached both ways and takes a pairing from either origin. `pair` prints both links, staging's first and the loopback one on the line after it, the QR code being staging's, and a page shows the comparison code of the origin it came by. `Strict-Transport-Security` goes only with a request that came through the proxies.
+
+The Simulator cannot use a plain listener, and a gateway serves one mode. To run the native app beside the page, a second development gateway is run, with a `--state-dir` and a port of its own and `listen = "addresses"`: its `gateway.toml` holds `listen = "addresses"`, `lan = "127.0.0.1"`, `wg = "127.0.0.1"` and a `port` other than the first gateway's, and every command for it is `gateway/bin/agent-inbox --env dev --state-dir <its directory> ...`. Each state directory carries a fixture fleet of its own.
+
+`dev-fleet tap` (above, "The fake Home Assistant") posts over plain HTTP in this mode, to the one listener, `http://127.0.0.1:<port>/v1/ha/answer`, and `dev-fleet ha`'s reports go the same way, to `/v1/ha/report`: no `ca.pem` is read, since this gateway makes no certificate. `ha_host = "127.0.0.1"` stands as it is, the tap's address being its peer's.
+
+A browser is paired with no one at the terminal as `tests/test_web_e2e.py` pairs one, which is the method for a build session's own gateways:
+
+1. A temporary state directory, which `--state-dir` names in every command.
+2. A free port, found by binding 127.0.0.1 at port 0 and letting it go, and written as `port` into that directory's `gateway.toml`, with `listen = "loopback"`, the bundle's `web_root` and a `conductor_dir` under the directory.
+3. `agent-inbox --env dev --state-dir <dir> serve`, awaited until `/pair` answers.
+4. `agent-inbox --env dev --state-dir <dir> pair --name <name>` as a child process with pipes: the link is the line of its stdout that holds `/pair#`, and the browser opens it.
+5. Once its stdout shows the question, as far as `[y/N] `, `y` and a newline on its stdin; `paired <device id>` and exit 0 end it.
 
 ### Phase 2B's dashboard run
 
