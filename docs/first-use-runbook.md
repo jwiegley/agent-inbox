@@ -128,7 +128,7 @@ The requests are `docs/requests/2026-11-17-production-vhost-vulcan.md` and `docs
 
 The gateway types nothing into a session until a copy of the director's router is approved. The order matters: the live director is reloaded first, and only then is its commit approved. The other way round pauses the discussion path until the reloaded director has opened its stores.
 
-- [ ] **F1. Give your word in the director's pane** for the line `work/agent-inbox-r1-r8-on-main-6`, at `2841bc9c4debcad4b99670ecaadcd7ea5cfedbde`, once the director has reviewed it. The director lands it on the conductor's main and reloads the bridge and the heartbeat together.
+- [ ] **F1. Give your word in the director's pane** for the line `work/agent-inbox-r1-r8-on-main-7`, at `abe264a777681d92969d10dae91ef60ae1f66f46`, once the director has reviewed it. The director lands it on the conductor's main and reloads the bridge and the heartbeat together.
   - See: the director reports the reload and the commit that is live. `git -C ~/.local/share/agent-deck/conductor rev-parse HEAD` prints that commit.
   - If the commit is not the one above: the line was rebased at landing. Ask the coordinator to confirm the new id before F3.
 - [ ] **F2. Read the commit's markers.**
