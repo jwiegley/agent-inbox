@@ -355,6 +355,10 @@ def test_home_assistant_withdraws_nothing_it_never_showed(tmp_path):            
     assert kinds(ctx)[-1] == (mac, "replacement", item["tag"], "passive")
     stamped = ctx.db.execute("SELECT closed_at FROM ha_arrivals WHERE item_id = ?", (item["id"],)).fetchone()
     assert stamped["closed_at"] is not None
+    # and the policy asked Home Assistant for neither (C7.9; M27 of the whole-branch review): a line or a clear queued
+    # for a row that reads `pushed` would be dropped by the sender's own guard, unposted, and leave its record
+    records = [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit WHERE op = 'ha-notify'")]
+    assert [(body["tag"], body["what"], body["result"]) for body in records] == [(item["tag"], "item", "dropped")]
 
 
 def test_each_carrier_withdraws_its_own_card_once_and_the_device_gets_no_clear(tmp_path):
