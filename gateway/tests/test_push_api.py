@@ -391,3 +391,39 @@ def test_a_subscription_is_made_only_for_a_device_that_is_active(tmp_path):
     with pytest.raises(GatewayError) as revoked:
         push.subscribe(ctx.db, d, apple, POINT, AUTH, CTX_NOW + 1)                          # the same one put again
     assert revoked.value.code == "device_revoked" and len(records(ctx)) == 1
+
+
+def test_push_unsubscribed_is_logged_only_for_a_removal_that_is_committed(tmp_path, monkeypatch, caplog):
+    """P14 (Task 14's parked finding): a revocation and a new key each remove inside a transaction of their own, and
+    a later step of it may fail. The line is the record's twin: where the record is rolled back, there is no line."""
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = rig(tmp_path)
+    other = enrol_web(ctx, 4, "Mac Chrome")
+    first, second = a_vapid().public_b64, a_vapid().public_b64
+    assert push.adopt_key(ctx.db, first, CTX_NOW) == 0
+    subscribed(ctx, d); subscribed(ctx, other, MOZILLA)
+
+    def lines():
+        said = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+        return [(line["event"], line["device_id"], line.get("why")) for line in said if line["event"].startswith("push.")]
+
+    def failing(*args, **kw):
+        raise RuntimeError("the store would not take it")
+    made = [("push.subscribed", d, None), ("push.subscribed", other, None)]
+    with monkeypatch.context() as patched:                  # the step after the removal, in the revoking transaction
+        patched.setattr("agent_inbox.notify.nonces.void_all", failing)
+        with pytest.raises(RuntimeError):
+            revoke_device(ctx.db, d, "terminal", ctx.clock.now(), ha_iphone=d)
+    assert rows_of(ctx, d) == (1, 1, 1) and [r["op"] for r in records(ctx)] == ["push-subscribe"] * 2
+    assert lines() == made                                  # the subscription stands, and nothing says it went
+    with monkeypatch.context() as patched:                  # the new key's own write, after both removals
+        patched.setattr(push, "meta_set", failing)
+        with pytest.raises(RuntimeError):
+            push.adopt_key(ctx.db, second, CTX_NOW + 1)
+    assert rows_of(ctx, d) == rows_of(ctx, other) == (1, 1, 1) and meta_get(ctx.db, "push_vapid_public") == first
+    assert lines() == made and len(records(ctx)) == 2
+    revoke_device(ctx.db, d, "terminal", ctx.clock.now(), ha_iphone=d)                     # and committed: one line each
+    assert push.adopt_key(ctx.db, second, CTX_NOW + 2) == 1
+    assert lines() == [*made, ("push.unsubscribed", d, "revoked"), ("push.unsubscribed", other, "key")]
+    assert [(r["op"], r.get("why")) for r in records(ctx)][2:] == [("push-unsubscribe", "revoked"),
+                                                                    ("push-unsubscribe", "key")]

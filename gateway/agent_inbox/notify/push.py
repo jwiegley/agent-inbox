@@ -215,12 +215,19 @@ def subscribe(db: sqlite3.Connection, device_id: str, endpoint: Endpoint, p256dh
 
 
 def unsubscribe(db: sqlite3.Connection, device_id: str, why: str, now: float, *,
-                request_sig: dict | None = None) -> bool:
+                request_sig: dict | None = None, removed: list[dict[str, str]] | None = None) -> bool:
     """Remove the device's subscription, and say whether it had one: its rows of `push_subscriptions`, `push_queue`
     and `push_cards` deleted in one transaction, with one `push-unsubscribe` record that names the host and the hash
-    of the address it held and `why`, and the log line `push.unsubscribed` with the record's own fields and no
-    other. False, with nothing written, where the device has no subscription. `why` is one of WHYS, and any other is
-    a ValueError, whether there is a subscription or not."""
+    of the address it held and `why`. False, with nothing written, where the device has no subscription. `why` is
+    one of WHYS, and any other is a ValueError, whether there is a subscription or not.
+
+    The log line `push.unsubscribed`, with the record's own fields and no other, is the record's twin, and is
+    written only for a removal that is committed (the coordinator's ruling on Task 14's parked finding). Called
+    alone, this call's transaction is the whole of it, and the line is written once it has ended. A caller that
+    removes inside a transaction of its own, which this one then only joins (`store.txn`), gives `removed`, a
+    list: the line's fields are appended to it and no line is written here, and the caller writes them once its
+    own transaction has committed (`log_removed`), so that a removal which a later step of that transaction rolls
+    back leaves no line, as it leaves no record."""
     if why not in WHYS:
         raise ValueError(f"why a subscription is removed is one of {', '.join(WHYS)}")
     held = subscription(db, device_id)
@@ -232,8 +239,18 @@ def unsubscribe(db: sqlite3.Connection, device_id: str, why: str, now: float, *,
         for table in ("push_subscriptions", "push_queue", "push_cards"):
             db.execute(f"DELETE FROM {table} WHERE device_id = ?", (device_id,))
         _record(db, "push-unsubscribe", now, request_sig, **was)
-    _log("push.unsubscribed", was)
+    if removed is None:
+        _log("push.unsubscribed", was)
+    else:
+        removed.append(was)
     return True
+
+
+def log_removed(removed: list[dict[str, str]]) -> None:
+    """Write the line `push.unsubscribed` of each removal that `removed` holds, in their order: what a caller that
+    removed inside a transaction of its own (`unsubscribe`'s `removed`) does once that transaction has committed."""
+    for was in removed:
+        _log("push.unsubscribed", was)
 
 
 def adopt_key(db: sqlite3.Connection, public_b64: str, now: float) -> int:
@@ -242,8 +259,10 @@ def adopt_key(db: sqlite3.Connection, public_b64: str, now: float) -> int:
     subscription was made under a key that is the gateway's no more, and no push service would take a message for
     one: each is removed, whatever its `state`, as `unsubscribe` removes it with the `why` `key`, the oldest first,
     in the one transaction that writes the new key, so that the key is kept and they are gone together or not at
-    all. Where `meta` holds no key, the key is written and nothing is removed, 0; where it holds this one, nothing
-    is written, 0."""
+    all; their log lines are written once that transaction has committed, and none where it did not
+    (`log_removed`). Where `meta` holds no key, the key is written and nothing is removed, 0; where it holds this
+    one, nothing is written, 0."""
+    removed: list[dict[str, str]] = []
     with txn(db):
         held = meta_get(db, KEY_KEY)
         if held == public_b64:
@@ -251,8 +270,9 @@ def adopt_key(db: sqlite3.Connection, public_b64: str, now: float) -> int:
         made_under_another = [] if held is None else [row["device_id"] for row in db.execute(
             "SELECT device_id FROM push_subscriptions ORDER BY created_at, device_id").fetchall()]
         for device_id in made_under_another:
-            unsubscribe(db, device_id, "key", now)
+            unsubscribe(db, device_id, "key", now, removed=removed)
         meta_set(db, KEY_KEY, public_b64)
+    log_removed(removed)
     return len(made_under_another)
 
 

@@ -295,7 +295,9 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
 
     The device's push subscription, with its queue and its cards, goes in the transaction that revokes it, whatever
     device is revoked and whoever revokes it: one `push-unsubscribe` record with the `why` `revoked`, after the
-    revocation's own (`push.unsubscribe`; C3.6, C7.10), and nothing where the device has no subscription.
+    revocation's own (`push.unsubscribe`; C3.6, C7.10), and nothing where the device has no subscription. The
+    removal's log line, `push.unsubscribed`, is written once the revocation has committed (`push.log_removed`): a
+    revocation that a later step fails leaves the subscription as it stood, and no line.
 
     `ha_iphone` is the device that gateway.toml names as the notifier's iPhone (C7.6), None with no configuration
     for the notifier. When the device revoked is that one, the revoking transaction also voids every unused nonce
@@ -308,6 +310,7 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
         raise ValueError(f"a revocation is by the terminal or by device:<id>, not {by!r}")
     if revoker == device_id:
         raise GatewayError("self_revoke")
+    unsubscribed: list[dict[str, str]] = []
     with txn(db):
         if revoker is not None:
             _roster_signer(db, revoker)
@@ -324,13 +327,14 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
         # imported here, as the notifier's two below are: the notifier's modules import the health, which imports
         # this module
         from agent_inbox.notify import push
-        push.unsubscribe(db, device_id, "revoked", now)
+        push.unsubscribe(db, device_id, "revoked", now, removed=unsubscribed)
         if device_id == ha_iphone:
             from agent_inbox.notify import nonces, sender
             nonces.void_all(db)
             sender.drop_queue(db, now)
         if notices is not None:
             recount_refreshes(db, notices, now)
+    push.log_removed(unsubscribed)  # the transaction has committed: the line of a removal that stands
     return device
 
 
