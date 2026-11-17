@@ -213,7 +213,10 @@ describe("base.css", () => {
       "background-color": "var(--accent-soft)", "color": "var(--text-strong)",
       "box-shadow": "inset 0 0 0 1px var(--line-strong), 0 0 0.875rem -0.375rem light-dark(transparent, var(--accent))",
     });
-    expectDecls(base, ".nav .badge", { "position": "absolute", "top": "var(--s-2)", "inset-inline-start": "calc(50% + var(--s-3))", "pointer-events": "none" });
+    // A count stays inside its entry however many digits it has: it is no wider than what is left of the entry after its start.
+    expectDecls(base, ".nav .badge", {
+      "position": "absolute", "top": "var(--s-2)", "inset-inline-start": "calc(50% + var(--s-3))", "max-width": "calc(50% - var(--s-3))", "pointer-events": "none",
+    });
 
     expectDecls(base, ".nav", { "flex-direction": "column", "border-top": "0", "border-inline-end": "1px solid var(--line)", "padding-bottom": "0" }, RAIL);
     expectDecls(base, ':root[data-keyboard="open"] .nav', { "display": "flex" }, RAIL);
