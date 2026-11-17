@@ -59,4 +59,18 @@ describe("Cell", () => {
     cell.set(2);
     expect(told).toEqual(["first 1", "second 1", "third 1", "first 2", "third 2"]);
   });
+
+  // The closing wave's S1: one listener's error keeps no other from the value.
+  it("aListenerThatThrowsDoesNotKeepTheOthersFromTheValue", () => {
+    const cell = new Cell<number>(0);
+    const told: string[] = [];
+    cell.subscribe((value) => told.push("first " + value));
+    cell.subscribe(() => { throw new Error("second"); });
+    cell.subscribe(() => { throw new Error("third"); });
+    cell.subscribe((value) => told.push("fourth " + value));
+    // Every listener is told, and then the setter learns of the first error.
+    expect(() => cell.set(1)).toThrow("second");
+    expect(told).toEqual(["first 1", "fourth 1"]);
+    expect(cell.get()).toBe(1);
+  });
 });

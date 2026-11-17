@@ -22,6 +22,8 @@ const constants: [string, string][] = [
   ["notPaired", "This browser is not paired."],
   ["clockDiffers", "This device's clock differs from hera's by more than a minute."],
   ["storeCouldNotBeRead", "Store could not be read."],
+  ["herasAnswerCouldNotBeRead", "hera's answer could not be read."],
+  ["pageStoppedOnAnError", "This page stopped on an error. Reload it."],
   ["storagePersistent", "Storage: persistent"],
   ["storageMayClear", "Storage: the browser may clear it, and this browser would then be paired again"],
   ["thisDevice", "This device"],

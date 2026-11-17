@@ -16,13 +16,14 @@
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { itemsCouldNotBeRead } from "../../../src/core/lines";
-import { GatewayClient } from "../../../src/core/net/client";
+import { GatewayClient, GatewayError } from "../../../src/core/net/client";
 import type { Identity } from "../../../src/core/net/client";
-import { SyncEngine } from "../../../src/core/net/sync";
-import type { SyncChange, SyncDeps } from "../../../src/core/net/sync";
+import { SyncEngine, faultReport } from "../../../src/core/net/sync";
+import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync";
 import { Cache } from "../../../src/core/store/cache";
 import type { PageWrite } from "../../../src/core/store/cache";
 import { openDb, wipeAll } from "../../../src/core/store/db";
+import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
 import type { Device } from "../../../src/core/wire/device";
 import { decodeChatMessage, decodeHold } from "../../../src/core/wire/events";
@@ -87,6 +88,8 @@ let changes: SyncChange[];
 let wipes: number;
 // The ids onDigestMismatch was given, in order.
 let mismatches: string[];
+// Every fault onFault was told, in order: its kind, and what the page's console is given for it.
+let faults: [FaultKind, string][];
 
 // A bench of its own for a test, or for a second part of one: nothing of the last is kept.
 async function setUp(): Promise<void> {
@@ -105,6 +108,7 @@ async function setUp(): Promise<void> {
   changes = [];
   wipes = 0;
   mismatches = [];
+  faults = [];
   engine = makeEngine();
 }
 
@@ -119,6 +123,7 @@ function makeEngine(over: Partial<SyncDeps> = {}): SyncEngine {
     now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     onChange: (change) => { changes.push(change); },
     onRevoked: async () => { wipes += 1; },
+    onFault: (kind, error) => { faults.push([kind, faultReport(kind, error)]); },
     ...over,
   });
   made.state.subscribe((state) => { states.push(state.name); });
@@ -211,10 +216,10 @@ async function cachedIds(): Promise<string[]> {
 describe("the machine (7.4)", () => {
   it("the engine starts hidden, with the time of the last sync it was given and nothing heard", () => {
     expect(engine.state.get()).toEqual({ name: "hidden" });
-    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null });
     expect(engine.unreadable.get()).toBe(0);
     // SyncEngineContractTests.revocationWipesClearsTheBadgeAndSaysSo's first line: the last sync of an earlier open.
-    expect(makeEngine({ lastSyncedMs: 1_794_000_000_000 }).connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: 1_794_000_000_000, refusalLine: null, clockOff: false });
+    expect(makeEngine({ lastSyncedMs: 1_794_000_000_000 }).connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: 1_794_000_000_000, refusalLine: null, clockOff: false, fault: null });
     expect(f.requests).toEqual([]);
     expect(clock.pending).toBe(0);
   });
@@ -225,7 +230,7 @@ describe("the machine (7.4)", () => {
     engine.setVisible(true); await settle();
     expect(states).toEqual(["syncing", "connecting", "live"]);
     expect(f.requests.map((r) => r.path + "?" + r.query)).toEqual(["/v1/sync?after=0&limit=500&audit_after=0&build=" + BUILD, "/v1/stream?after=1001"]);
-    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null });
   });
 
   it("aDeadStreamLeavesLiveAndSyncsAgain", async () => {
@@ -274,7 +279,7 @@ describe("the machine (7.4)", () => {
     await settle();
     expect(f.requests[0]?.init.signal?.aborted).toBe(true);
     expect([engine.state.get(), clock.pending, changes]).toEqual([{ name: "hidden" }, 0, []]);
-    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null });
     f.on("GET", "/v1/sync", page({ next: 0, head: 0 }));
     engine.setVisible(true);
     await settle();
@@ -312,7 +317,7 @@ describe("the machine (7.4)", () => {
     await settle();
     expect(await cache.cursor()).toBe(1001);
     expect(changes).toEqual([pageChange({ items: [POLL], serverTime: "2026-11-07T22:20:05.311Z" })]);
-    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null });
     expect([states, asked().length, clock.pending]).toEqual([["syncing", "hidden"], 1, 0]);
   });
 
@@ -428,12 +433,12 @@ describe("a page (C2.4)", () => {
     expect(changes).toEqual([pageChange({ items: [POLL] })]);
     const kept = await cache.read();
     expect([kept.cursor, kept.items.length, kept.syncedAt]).toEqual([1, 1, null]);
-    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null });
     // The sync after the delay goes on from where the first came to, and the page that reaches head is the sync.
     await clock.advance(1_000);
     expect(syncsAfter()).toEqual(["after=0", "after=1", "after=1"]);
     expect((await cache.read()).syncedAt).toBe(T0 + 1_000);
-    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 1_000, lastSyncedMs: T0 + 1_000, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 1_000, lastSyncedMs: T0 + 1_000, refusalLine: null, clockOff: false, fault: null });
   });
 
   it("the page's audit goes to its change, and each page is asked from the audit seq the device gives", async () => {
@@ -631,7 +636,7 @@ describe("the resync (C2.5; 7.3)", () => {
     expect([await cachedIds(), engine.unreadable.get()]).toEqual([[POLL], 1]);
     expect(changes[1]).toEqual(change({ items: [POLL, ANSWERED], resynced: true }));
     expect(f.requests.some((r) => r.path === "/v1/history")).toBe(false);
-    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null });
   });
 
   it("aSecondResyncInOneSyncIsARefusal", async () => {
@@ -713,7 +718,7 @@ describe("the stream's messages (C2.4)", () => {
     // Where the Swift stores the frames' counts and health, here nothing of either is stored (7.4): the page's stand.
     expect([kept.counts?.badge, kept.health]).toEqual([2, null]);
     expect(itemsCouldNotBeRead(engine.unreadable.get())).toBe("2 items could not be read");
-    expect(engine.connection.get()).toEqual({ lastHeardMs: clock.now(), lastSyncedMs: T0, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: clock.now(), lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null });
     // The stream ends: the first delay.
     s.end();
     await settle();
@@ -809,13 +814,13 @@ describe("the stream's messages (C2.4)", () => {
       await clock.advance(10_000);
       s.push(text);
       await settle();
-      expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + heard, lastSyncedMs: T0, refusalLine: null, clockOff: false });
+      expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + heard, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null });
     }
     // The second sync is refused: when the device last heard hera stands.
     f.on("GET", "/v1/sync", NOT_FOUND);
     s.end();
     await clock.advance(1_000);
-    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 30_000, lastSyncedMs: T0, refusalLine: "Item not found.", clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 30_000, lastSyncedMs: T0, refusalLine: "Item not found.", clockOff: false, fault: null });
   });
 
   it("theStreamLeavesAloneWhatASyncAlreadyApplied", async () => {
@@ -880,7 +885,7 @@ describe("refusals and failures (7.4)", () => {
     expect(changes).toEqual([change({ revoked: true })]);
     expect([states, clock.pending]).toEqual([["syncing", "unpaired"], 0]);
     // What the device last synced went with the store.
-    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null });
     expect([await cache.cursor(), await cachedIds()]).toEqual([0, []]);
     // Unpaired for good: nothing is sent, whatever the page does.
     engine.setVisible(true);
@@ -967,7 +972,8 @@ describe("refusals and failures (7.4)", () => {
     expect(wipes).toBe(1);
     expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 3_000 });
     expect(changes.map((reported) => reported.revoked)).toEqual([false]);
-    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false });
+    // Neither hera's line nor offline: the store, which could not be wiped.
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: "store" });
     expect([await cachedIds(), await cache.cursor()]).toEqual([[POLL], 1]);
 
     // With the store back, the next sync is refused in the same way, and the wipe works.
@@ -976,7 +982,7 @@ describe("refusals and failures (7.4)", () => {
     expect(wipes).toBe(2);
     expect(changes.map((reported) => reported.revoked)).toEqual([false, true]);
     expect(changes.at(-1)).toEqual(change({ revoked: true }));
-    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null });
     expect([await cachedIds(), await cache.cursor(), engine.state.get()]).toEqual([[], 0, { name: "unpaired" }]);
     expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/stream", "/v1/sync", "/v1/sync"]);
     expect(clock.pending).toBe(0);
@@ -986,11 +992,11 @@ describe("refusals and failures (7.4)", () => {
     f.on("GET", "/v1/sync", inTurn(STALE, page({ next: 0, head: 0 })));
     engine.setVisible(true);
     await settle();
-    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: true });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: true, fault: null });
     expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
     await clock.advance(1_000);
     expect(engine.state.get()).toEqual({ name: "live" });
-    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 1_000, lastSyncedMs: T0 + 1_000, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 1_000, lastSyncedMs: T0 + 1_000, refusalLine: null, clockOff: false, fault: null });
 
     // The same refusal of the stream: the mark, and the delay.
     await setUp();
@@ -999,7 +1005,7 @@ describe("refusals and failures (7.4)", () => {
     engine.setVisible(true);
     await settle();
     expect(states).toEqual(["syncing", "connecting", "backoff"]);
-    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: true });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: true, fault: null });
   });
 
   it("failuresGoOfflineAndOnlyASuccessClearsTheRefusal", async () => {
@@ -1007,27 +1013,28 @@ describe("refusals and failures (7.4)", () => {
     const never = { lastHeardMs: null, lastSyncedMs: null };
     // hera refuses for the clock, then for the rate; then no answer comes; then one that cannot be read; then a page.
     f.on("GET", "/v1/sync", inTurn(STALE, limited, { fail: true }, { status: 200, json: { events: [] } }, page({ next: 0, head: 0 }), { fail: true }));
-    expect(engine.connection.get()).toEqual({ ...never, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: null, clockOff: false, fault: null });
     engine.setVisible(true);
     await settle();
-    expect(engine.connection.get()).toEqual({ ...never, refusalLine: null, clockOff: true });
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: null, clockOff: true, fault: null });
     await clock.advance(1_000);
-    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true });
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true, fault: null });
     await clock.advance(2_000);
-    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true });
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true, fault: null });
     await clock.advance(4_000);
-    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true });
+    // The answer that cannot be read is a fault, which leaves hera's line and the mark as they were.
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true, fault: "decode" });
     expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 15_000 });
     await clock.advance(8_000);
     const synced = clock.now();
     expect(engine.state.get()).toEqual({ name: "live" });
-    expect(engine.connection.get()).toEqual({ lastHeardMs: synced, lastSyncedMs: synced, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: synced, lastSyncedMs: synced, refusalLine: null, clockOff: false, fault: null });
     await clock.advance(5_000);
     s.fail();
     await settle();
     await clock.advance(16_000);
     expect(states.slice(-3)).toEqual(["backoff", "syncing", "backoff"]);
-    expect(engine.connection.get()).toEqual({ lastHeardMs: synced, lastSyncedMs: synced, refusalLine: null, clockOff: false });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: synced, lastSyncedMs: synced, refusalLine: null, clockOff: false, fault: null });
     expect(changes).toHaveLength(1);
   });
 
@@ -1049,6 +1056,203 @@ describe("refusals and failures (7.4)", () => {
     engine.setVisible(true);
     await settle();
     expect([engine.state.get(), f.requests.length]).toEqual([{ name: "backoff", untilMs: T0 + 1_000 }, 0]);
+  });
+});
+
+// The closing wave's S1 (the parked finding of Task 17, with the whole-branch
+// review's engine 5): a failure that is no refusal and no silence of hera's
+// sets a fault on the connection, is told once for the console, and leaves
+// the engine at its delays; a sync that reaches head clears it.
+describe("faults (7.4)", () => {
+  // A cache whose writes of a page are refused while `broken`.
+  class BrokenCache extends Cache {
+    broken = true;
+    override applyPage(write: PageWrite, expectCursor: number): Promise<boolean> {
+      return this.broken ? Promise.reject(new DOMException("The transaction was aborted.", "AbortError")) : super.applyPage(write, expectCursor);
+    }
+  }
+
+  it("aStoreThatFailsSetsTheStoreFaultAndASuccessClearsIt", async () => {
+    const broken = new BrokenCache(db);
+    makeEngine({ cache: broken });
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));
+    engine.setVisible(true);
+    await settle();
+    // Not offline, and not a refusal: the store. The engine waits out its delay as after any failure.
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: "store" });
+    expect(faults).toEqual([["store", "sync fault (store): AbortError"]]);
+    // It tries again, fails again, and the fault that stands is not told a second time.
+    await clock.advance(1_000);
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 3_000 });
+    expect([syncsAfter(), faults.length, engine.connection.get().fault]).toEqual([["after=0", "after=0"], 1, "store"]);
+    // The store works again: the sync reaches head, and the fault is gone.
+    broken.broken = false;
+    await clock.advance(2_000);
+    expect(engine.state.get()).toEqual({ name: "live" });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 3_000, lastSyncedMs: T0 + 3_000, refusalLine: null, clockOff: false, fault: null });
+    // A fault that comes back is told again.
+    broken.broken = true;
+    s.end();
+    await clock.advance(4_000);
+    expect(faults.map(([kind]) => kind)).toEqual(["store", "store"]);
+  });
+
+  it("anAnswerThatCannotBeReadSetsTheDecodeFault", async () => {
+    // A page whose own keys cannot be read; text that is no JSON; a page that goes nowhere; a stream that is none.
+    f.on("GET", "/v1/sync", inTurn({ status: 200, json: { events: [] } }, { status: 200, text: "<html>" }, page({ next: 0, head: 9 }), page({ next: 0, head: 0 })));
+    f.on("GET", "/v1/stream", inTurn({ status: 200, text: "<html>It works</html>" }, { status: 200, stream: new StreamScript() }));
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, engine.connection.get().fault]).toEqual(["backoff", "decode"]);
+    expect(faults).toEqual([["decode", "sync fault (decode): GatewayError: GET /v1/sync: keyNotFound at next"]]);
+    await clock.advance(1_000);
+    await clock.advance(2_000);
+    expect([engine.state.get().name, engine.connection.get().fault, faults.length]).toEqual(["backoff", "decode", 1]);
+    // The page is read and reaches head, which clears the fault; then the stream's answer is no stream, and sets it again.
+    await clock.advance(4_000);
+    expect(states.slice(-3)).toEqual(["syncing", "connecting", "backoff"]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 7_000, lastSyncedMs: T0 + 7_000, refusalLine: null, clockOff: false, fault: "decode" });
+    expect(faults.map(([, text]) => text)).toEqual(["sync fault (decode): GatewayError: GET /v1/sync: keyNotFound at next", "sync fault (decode): GatewayError: GET /v1/stream: not an event stream"]);
+    await clock.advance(8_000);
+    expect([engine.state.get().name, engine.connection.get().fault]).toEqual(["live", null]);
+  });
+
+  it("aRefusalAndNoAnswerAreNoFault", async () => {
+    f.on("GET", "/v1/sync", inTurn({ fail: true }, NOT_FOUND, { hang: true }));
+    engine.setVisible(true);
+    await settle();
+    await clock.advance(1_000);
+    await clock.advance(2_000 + 15_000);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: "Item not found.", clockOff: false, fault: null });
+    expect(faults).toEqual([]);
+    // Nor is a device without an id, or a client that has ended.
+    await setUp();
+    identity = { ...identity, deviceId: null };
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, engine.connection.get().fault, faults]).toEqual(["backoff", null, []]);
+  });
+
+  it("anErrorOfAListenerSetsTheInternalFaultAndTheEngineRetries", async () => {
+    let breakNext = true;
+    makeEngine({
+      onChange: (reported) => {
+        if (breakNext) {
+          breakNext = false;
+          throw new TypeError("a screen's own error");
+        }
+        changes.push(reported);
+      },
+    });
+    f.on("GET", "/v1/sync", inTurn(page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }), page({ next: 1001, head: 1001 })));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    expect(engine.connection.get().fault).toBe("internal");
+    // The console is given the error's name and never its message, which may hold anything.
+    expect(faults).toEqual([["internal", "sync fault (internal): TypeError"]]);
+    // The page was written before its listener failed, so the next sync reads on from it; it reaches head, and the fault is gone.
+    await clock.advance(1_000);
+    expect(syncsAfter()).toEqual(["after=0", "after=1001"]);
+    expect([engine.state.get().name, engine.connection.get().fault]).toEqual(["live", null]);
+  });
+
+  it("aThrowOutsideTheRoundNeverEndsTheLoop", async () => {
+    // A listener of the state that throws at the first `backoff`, which is set outside the round's own try (the reviewer's probe).
+    let thrown = 0;
+    engine.state.subscribe((state) => {
+      if (state.name === "backoff" && thrown === 0) {
+        thrown += 1;
+        throw new Error("a screen's effect");
+      }
+    });
+    f.on("GET", "/v1/sync", { fail: true });
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get(), engine.connection.get().fault]).toEqual([{ name: "backoff", untilMs: T0 + 1_000 }, "internal"]);
+    expect(faults).toEqual([["internal", "sync fault (internal): Error"]]);
+    // The loop lives: it waits its delays and asks again, as long as the page is visible.
+    await clock.advance(1_000);
+    await clock.advance(2_000);
+    await clock.advance(4_000);
+    expect(f.requests.length).toBe(4);
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 15_000 });
+    // And a listener that throws when the page is shown does not keep the loop from starting.
+    await setUp();
+    engine.state.subscribe((state) => {
+      if (state.name === "syncing") throw new Error("a screen's effect");
+    });
+    f.on("GET", "/v1/sync", page({ next: 0, head: 0 }));
+    engine.setVisible(true);
+    await settle();
+    expect(f.requests.length).toBeGreaterThan(0);
+    expect(faults).toEqual([["internal", "sync fault (internal): Error"]]);
+    // online() and a hiding whose listeners throw reach their caller with nothing thrown.
+    engine.state.subscribe(() => { throw new Error("every time"); });
+    expect(() => { engine.online(); engine.setVisible(false); engine.setVisible(true); }).not.toThrow();
+  });
+
+  it("aFrameWhoseWriteFailsSetsTheStoreFault", async () => {
+    class FailingCache extends Cache {
+      failNext = false;
+      override applyEvent(seq: number, write: { item?: Item; device?: Device }): Promise<boolean> {
+        if (!this.failNext) return super.applyEvent(seq, write);
+        this.failNext = false;
+        return Promise.reject(new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+      }
+    }
+    const failing = new FailingCache(db);
+    cache = failing;
+    makeEngine({ cache });
+    await goLive();
+    failing.failNext = true;
+    s.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect([engine.state.get().name, engine.connection.get().fault]).toEqual(["backoff", "store"]);
+    expect(faults).toEqual([["store", "sync fault (store): QuotaExceededError"]]);
+    await clock.advance(1_000);
+    expect([engine.state.get().name, engine.connection.get().fault]).toEqual(["live", null]);
+  });
+
+  it("aWipeThatRejectsSetsTheStoreFault", async () => {
+    let fails = true;
+    makeEngine({
+      onRevoked: async () => {
+        wipes += 1;
+        if (fails) throw new DOMException("The transaction was aborted.", "AbortError");
+        await wipeAll(db);
+      },
+    });
+    f.on("GET", "/v1/sync", REVOKED);
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get().name, engine.connection.get().fault, engine.connection.get().refusalLine]).toEqual(["backoff", "store", null]);
+    expect(faults).toEqual([["store", "sync fault (store): AbortError"]]);
+    fails = false;
+    await clock.advance(1_000);
+    expect([engine.state.get().name, engine.connection.get().fault, wipes]).toEqual(["unpaired", null, 2]);
+  });
+
+  it("aPageHiddenOrAnEngineStoppedSetsNoFault", async () => {
+    // What a hiding aborts fails for no reason of its own.
+    const broken = new BrokenCache(db);
+    makeEngine({ cache: broken });
+    f.on("GET", "/v1/sync", { hang: true });
+    engine.setVisible(true);
+    await settle();
+    engine.setVisible(false);
+    await settle();
+    expect([engine.state.get().name, engine.connection.get().fault, faults]).toEqual(["hidden", null, []]);
+  });
+
+  it("whatTheConsoleIsGivenHoldsNoValue", () => {
+    // The kind, the error's name, and a message only where the error is one whose message holds a place and never a value (C1.6).
+    expect(faultReport("decode", new GatewayError("decoding", null, null, "GET /v1/sync: typeMismatch at counts.unread"))).toBe("sync fault (decode): GatewayError: GET /v1/sync: typeMismatch at counts.unread");
+    expect(faultReport("store", new DecodeError("dataCorrupted", "cursor"))).toBe("sync fault (store): DecodeError: dataCorrupted at cursor");
+    expect(faultReport("internal", new TypeError("Positron text that no log may hold"))).toBe("sync fault (internal): TypeError");
+    expect(faultReport("internal", "Positron text that no log may hold")).toBe("sync fault (internal): string");
+    expect(faultReport("store", null)).toBe("sync fault (store): object");
   });
 });
 

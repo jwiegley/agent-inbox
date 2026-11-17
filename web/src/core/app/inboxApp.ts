@@ -36,7 +36,7 @@ import type { ActiveKey } from "../crypto/key";
 import { GatewayClient } from "../net/client";
 import type { Identity } from "../net/client";
 import { SyncEngine } from "../net/sync";
-import type { Connection, SyncChange, SyncState } from "../net/sync";
+import type { Connection, FaultKind, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
 import type { LockPort } from "../ports";
 import { Cache } from "../store/cache";
@@ -71,6 +71,10 @@ export interface AppEnv {
   locks: LockPort;
   // Told the id of each item whose served digest is not the one the page computes, while that check is on (7.6 item 5).
   onDigestMismatch: (itemId: string) => void;
+  // Told each fault of the engine once, when it is set, with the error that
+  // set it (net/sync.ts): the page writes faultReport's line of it to its
+  // console as an error.
+  onFault: (kind: FaultKind, error: unknown) => void;
 }
 
 // - starting: the key store has not been read yet.
@@ -89,16 +93,16 @@ export interface DeviceSummary {
 
 // What the two cells of the engine read while no pairing is in force.
 const NO_STATE: SyncState = { name: "unpaired" };
-const NO_CONNECTION: Connection = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false };
+const NO_CONNECTION: Connection = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null };
 
 // The functions of AppEnv, each to be called with no receiver.
-type Functions = Pick<AppEnv, "fetch" | "now" | "sleep" | "setTimeout" | "clearTimeout" | "onDigestMismatch">;
+type Functions = Pick<AppEnv, "fetch" | "now" | "sleep" | "setTimeout" | "clearTimeout" | "onDigestMismatch" | "onFault">;
 
 // The page's own fetch and timers refuse to run as members of another
 // object, the one that holds them here included. So each function is taken
 // out of `env` once and called by its own name, as client.ts does.
 function detached(env: AppEnv): Functions {
-  const { fetch, now, sleep, setTimeout, clearTimeout, onDigestMismatch } = env;
+  const { fetch, now, sleep, setTimeout, clearTimeout, onDigestMismatch, onFault } = env;
   return {
     fetch: (input, init) => fetch(input, init),
     now: () => now(),
@@ -106,6 +110,7 @@ function detached(env: AppEnv): Functions {
     setTimeout: (fn, ms) => setTimeout(fn, ms),
     clearTimeout: (id) => clearTimeout(id),
     onDigestMismatch: (itemId) => onDigestMismatch(itemId),
+    onFault: (kind, error) => onFault(kind, error),
   };
 }
 
@@ -344,6 +349,7 @@ export class InboxApp {
       // C5.1's check is a development build's (7.6 item 5): it runs while hera says it is the development gateway.
       checkDigests: () => this.health.get()?.gateway?.env === "dev",
       onDigestMismatch: this.#fn.onDigestMismatch,
+      onFault: this.#fn.onFault,
     });
     const mirrors = [
       engine.state.subscribe((state) => {

@@ -124,8 +124,18 @@ export function notSentHeraRefused(status: number): string {
   return "Not sent: hera refused (" + status + ")";
 }
 
-// Lines.swift.
+// Lines.swift. In the freshness line it is the `store` fault's line (the design, 7.4).
 export const storeCouldNotBeRead = "Store could not be read.";
+
+// Approved by the coordinator on 2026-11-16, for the closing wave of the
+// foundation (S1: the `decode` fault of the freshness line); it joins C11 in
+// the documentation task.
+export const herasAnswerCouldNotBeRead = "hera's answer could not be read.";
+
+// Approved by the coordinator on 2026-11-16, for the closing wave of the
+// foundation (S1: the `internal` fault of the freshness line); it joins C11
+// in the documentation task.
+export const pageStoppedOnAnError = "This page stopped on an error. Reload it.";
 
 // Lines.swift.
 export function itemsCouldNotBeRead(n: number): string {

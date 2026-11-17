@@ -24,9 +24,19 @@
 // - The same three, on 401 `signature_stale`: the clock mark is set;
 //   `backoff`.
 // - The same three, on any other refusal: hera's line is kept; `backoff`.
-// - The same three, on no answer, an answer that cannot be read, no pairing,
-//   or a store that fails: `backoff`.
+// - The same three, on no answer or no pairing: `backoff`.
+// - The same three, and `live`, on a fault: the fault is set on the
+//   connection; `backoff`.
 // - `backoff`, when the delay has passed, or on online(): `syncing`.
+//
+// A fault is a failure that is neither hera's refusal nor hera's silence, so
+// that the freshness line does not read offline while hera is fine: a store
+// that fails (`store`), an answer that cannot be read (`decode`), and an
+// error of the engine's own or of one of its listeners (`internal`). It is
+// told once to onFault, for the page's console, when it is set, and stands
+// in the offline line's place (stream/freshness.ts). The engine keeps its
+// delays and tries again, and a sync that reaches head clears the fault.
+// Nothing a listener throws ends the loop while the page is visible.
 //
 // A round is one sync and the stream that follows it, from `syncing` to the
 // next `backoff`. It resyncs once at most: a second 410 in the round, the
@@ -41,6 +51,7 @@
 import { servedDigestDiffers } from "../digest";
 import { Cell } from "../observe";
 import type { Cache } from "../store/cache";
+import { DecodeError } from "../wire/decode";
 import type { Device } from "../wire/device";
 import { KNOWN, isKnown } from "../wire/enums";
 import type { ChatMessage, FleetFrame, Hold, WireEvent } from "../wire/events";
@@ -59,6 +70,24 @@ import type { StreamDeps } from "./stream";
 // Where the machine stands. `untilMs` is when a backoff's delay ends, by the page's clock.
 export type SyncState = { name: "hidden" } | { name: "syncing" } | { name: "resyncing" } | { name: "connecting" } | { name: "live" } | { name: "backoff"; untilMs: number } | { name: "unpaired" };
 
+// Why the engine cannot go on though hera may be fine.
+// - store: the cache could not be read or written, or the wipe of a revocation failed.
+// - decode: hera's answer could not be read: a page whose own keys cannot be
+//   read, one that goes nowhere, a stream's answer that is no stream.
+// - internal: an error of the engine's own, or of a listener it told.
+export type FaultKind = "store" | "decode" | "internal";
+
+// What the page's console is given for a fault: its kind and the error's
+// name. The message is added only for the two errors of this client whose
+// message holds a call or a place and never a value; any other error's may
+// hold what hera sent, a Positron item's text among it, which no log may
+// hold (C1.6).
+export function faultReport(kind: FaultKind, error: unknown): string {
+  const what = error instanceof Error ? error.name : typeof error;
+  const safe = error instanceof GatewayError || error instanceof DecodeError;
+  return "sync fault (" + kind + "): " + what + (safe ? ": " + error.message : "");
+}
+
 // What the freshness line needs beside the state.
 export interface Connection {
   // When hera was last heard, by the page's clock: a sync that reached head,
@@ -74,6 +103,8 @@ export interface Connection {
   // True from a 401 signature_stale until a sync reaches head: the device's
   // clock differs from hera's by more than a minute (7.4).
   clockOff: boolean;
+  // The fault that stands, from the failure that set it until a sync reaches head; null while there is none.
+  fault: FaultKind | null;
 }
 
 // What one page, one resync, one message of the stream or a revocation
@@ -122,11 +153,16 @@ export interface SyncDeps {
   clearTimeout: (id: unknown) => void;
   // Hears each change, after what it names has been written.
   onChange: (change: SyncChange) => void;
-  // hera has revoked the device: wipes the stores and deletes the key (5.3).
-  // The revocation is reported only once this has resolved; while it rejects,
-  // the engine backs off, and the next sync, which hera refuses in the same
-  // way, calls it again.
+  // hera has revoked the device: wipes the stores and deletes the key, where
+  // they are still that device's (5.3; app/inboxApp.ts). The revocation is
+  // reported only once this has resolved; while it rejects, the engine sets
+  // the `store` fault and backs off, and the next sync, which hera refuses in
+  // the same way, calls it again.
   onRevoked: () => Promise<void>;
+  // Told each fault once, when it is set and not while it stands, with the
+  // error that set it: for the page's console, through faultReport. Nothing
+  // is told when left out.
+  onFault?: (kind: FaultKind, error: unknown) => void;
   // The last audit seq the device verified, which each page is asked from; 0 when left out.
   auditAfter?: () => Promise<number>;
   // Whether C5.1's check of the served digests is on (7.6 item 5): asked before each item; off when left out.
@@ -137,6 +173,32 @@ export interface SyncDeps {
 
 // A sync page whose `next` neither reached `head` nor moved past the cursor: asking again from the same cursor would loop.
 class SyncStalled extends Error {}
+
+// The cache failed: `cause` is what it rejected with.
+class StoreFailure extends Error {
+  constructor(cause: unknown) {
+    super("the store failed", { cause });
+  }
+}
+
+// What is told of a failure of the store: the store's own error, not the wrapping that marks it.
+function causeOf(error: unknown): unknown {
+  return error instanceof StoreFailure ? error.cause : error;
+}
+
+// The fault that `error` is, when a round or its stream failed with it; null
+// for a failure that is none: hera's refusal, no answer, no pairing, the
+// caller's abort.
+function faultOf(error: unknown): FaultKind | null {
+  if (error instanceof StoreFailure) return "store";
+  if (error instanceof SyncStalled) return "decode";
+  if (error instanceof GatewayError) {
+    if (error.kind === "decoding") return "decode";
+    // A target the client would not send is the client's own error.
+    return error.kind === "target" ? "internal" : null;
+  }
+  return "internal";
+}
 
 // What follows a failure: the cache is replaced and the round goes on, the delay is waited, or the loop ends.
 type Step = "resync" | "backoff" | "over";
@@ -186,18 +248,19 @@ function seqOf(id: string | null): number | null {
 }
 
 // The functions of SyncDeps that the engine calls itself, each to be called with no receiver.
-type Functions = Required<Pick<SyncDeps, "now" | "sleep" | "onChange" | "onRevoked" | "auditAfter" | "checkDigests" | "onDigestMismatch">>;
+type Functions = Required<Pick<SyncDeps, "now" | "sleep" | "onChange" | "onRevoked" | "onFault" | "auditAfter" | "checkDigests" | "onDigestMismatch">>;
 
 // The page's own functions refuse to run as members of another object, the
 // one that holds them here included. So each function is taken out of `deps`
 // once and called by its own name, as client.ts does.
 function detached(deps: SyncDeps): Functions {
-  const { now, sleep, onChange, onRevoked, auditAfter, checkDigests, onDigestMismatch } = deps;
+  const { now, sleep, onChange, onRevoked, onFault, auditAfter, checkDigests, onDigestMismatch } = deps;
   return {
     now: () => now(),
     sleep: (ms, signal) => sleep(ms, signal),
     onChange: (change) => onChange(change),
     onRevoked: () => onRevoked(),
+    onFault: (kind, error) => onFault?.(kind, error),
     auditAfter: async () => (auditAfter === undefined ? 0 : auditAfter()),
     checkDigests: () => checkDigests !== undefined && checkDigests(),
     onDigestMismatch: (itemId) => onDigestMismatch?.(itemId),
@@ -236,28 +299,30 @@ export class SyncEngine {
     this.#fn = detached(deps);
     // stream.ts takes each of these out and calls it by its own name.
     this.#streamDeps = { client, now, setTimeout, clearTimeout };
-    this.connection = new Cell<Connection>({ lastHeardMs: null, lastSyncedMs, refusalLine: null, clockOff: false });
+    this.connection = new Cell<Connection>({ lastHeardMs: null, lastSyncedMs, refusalLine: null, clockOff: false, fault: null });
   }
 
   // The page's `visibilitychange`. Shown, a hidden engine begins with a sync.
   // Hidden, whatever is on its way is aborted, the stream included; what that
   // leaves is no news of hera, and the connection stays as it was. A call
   // that repeats the last changes nothing, and neither does any call once
-  // the device is unpaired or the engine has stopped.
+  // the device is unpaired or the engine has stopped. It never throws: what
+  // a listener of the state throws is the `internal` fault, and the loop
+  // begins all the same.
   setVisible(visible: boolean): void {
     if (this.#over()) return;
     if (visible) {
       if (this.#visible !== null) return;
       const shown = new AbortController();
       this.#visible = shown;
-      this.state.set({ name: "syncing" });
+      this.#guarded(() => this.state.set({ name: "syncing" }));
       const run = (): Promise<void> => this.#run(shown.signal);
       this.#loop = this.#loop.then(run, run);
     } else {
       if (this.#visible === null) return;
       this.#visible.abort();
       this.#visible = null;
-      this.state.set({ name: "hidden" });
+      this.#guarded(() => this.state.set({ name: "hidden" }));
     }
   }
 
@@ -283,7 +348,11 @@ export class SyncEngine {
 
   // The loop of one visible spell: round after round, a delay between two,
   // until `signal` aborts or the device is unpaired. The delays are the
-  // spell's own, and start from the first with each.
+  // spell's own, and start from the first with each. It never rejects, and
+  // nothing thrown ends it while the page is visible: what a round throws is
+  // read by #failed, and what #failed itself throws, a listener of what it
+  // set, is the `internal` fault, after which the delay is waited like any
+  // other.
   async #run(signal: AbortSignal): Promise<void> {
     const delays = new ReconnectPolicy();
     // Whether the round has replaced the cache already, and begins there.
@@ -291,15 +360,20 @@ export class SyncEngine {
     while (!signal.aborted && !this.#over()) {
       // How long the round's stream was open; null when none opened.
       let lived: number | null = null;
+      let step: Step = "backoff";
       try {
-        lived = await this.#round(signal, resynced);
-      } catch (error) {
-        const step = await this.#failed(error, signal, !resynced);
-        if (step === "over") return;
-        if (step === "resync") {
-          resynced = true;
-          continue;
+        try {
+          lived = await this.#round(signal, resynced);
+        } catch (error) {
+          step = await this.#failed(error, signal, !resynced);
         }
+      } catch (error) {
+        this.#fault("internal", error);
+      }
+      if (step === "over") return;
+      if (step === "resync") {
+        resynced = true;
+        continue;
       }
       resynced = false;
       if (signal.aborted) return;
@@ -311,21 +385,28 @@ export class SyncEngine {
   // stream from the cursor until it ends, by the loop's own abort or
   // otherwise. Resolves with how long the stream was open. Throws whatever
   // failed before a stream opened, which is the signal's reason when the loop
-  // was aborted before one did.
+  // was aborted before one did. A stream that ended because a frame of it
+  // could not be applied leaves its fault set, unless the loop was aborted
+  // meanwhile.
   async #round(signal: AbortSignal, resyncFirst: boolean): Promise<number> {
     if (resyncFirst) await this.#resync(signal);
     this.#enter({ name: "syncing" });
     await this.#catchUp(signal);
     this.#enter({ name: "connecting" });
-    const after = await this.#cache.cursor();
+    const after = await this.#kept(this.#cache.cursor());
     const end = await followStream(this.#streamDeps, after, () => this.#enter({ name: "live" }), (output) => this.#output(output, signal), signal);
     if (!end.opened) throw end.error;
+    if (end.reason === "handler" && !signal.aborted) {
+      const kind = faultOf(end.error);
+      if (kind !== null) this.#fault(kind, causeOf(end.error));
+    }
     return end.livedMs;
   }
 
   // What follows the failure `error`, with what it shows set: the clock mark
-  // for a signature refused for its time, hera's line for any other refusal.
-  // A failure of a loop that was aborted is no news of hera.
+  // for a signature refused for its time, hera's line for any other refusal,
+  // and the fault for a failure that is one. A failure of a loop that was
+  // aborted is no news of hera, and no fault.
   async #failed(error: unknown, signal: AbortSignal, mayResync: boolean): Promise<Step> {
     if (signal.aborted) return "over";
     if (error instanceof GatewayError && error.kind === "refused" && error.refusal !== null) {
@@ -334,40 +415,46 @@ export class SyncEngine {
       if (error.status === 403 && code === "device_revoked") return this.#revoked();
       if (error.status === 401 && code === "signature_stale") this.#connect({ clockOff: true });
       else this.#connect({ refusalLine: reason });
+      return "backoff";
     }
+    const kind = faultOf(error);
+    if (kind !== null) this.#fault(kind, causeOf(error));
     return "backoff";
   }
 
   // hera revoked the device (the design, 5.3). Only a wipe that worked is
-  // reported: one that failed is a failure like any other, so that the next
-  // sync, which hera refuses in the same way, wipes again. A wipe that worked
-  // is reported even when the page went hidden meanwhile, since the stores
-  // are empty whatever the page shows.
+  // reported: one that failed is the `store` fault, and the delay is waited,
+  // so that the next sync, which hera refuses in the same way, wipes again.
+  // A wipe that worked is reported even when the page went hidden meanwhile,
+  // since the stores are empty whatever the page shows. Each of the four
+  // things that follow it is done whatever a listener of another throws.
   async #revoked(): Promise<Step> {
     try {
       await this.#fn.onRevoked();
-    } catch {
+    } catch (error) {
+      this.#fault("store", error);
       return "backoff";
     }
     if (this.#stopped) return "over";
-    this.unreadable.set(0);
-    this.connection.set({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
-    this.state.set({ name: "unpaired" });
-    this.#report({ revoked: true });
+    this.#guarded(() => this.unreadable.set(0));
+    this.#guarded(() => this.connection.set({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null }));
+    this.#guarded(() => this.state.set({ name: "unpaired" }));
+    this.#guarded(() => this.#report({ revoked: true }));
     return "over";
   }
 
   // Waits out a delay, in `backoff`. It ends when the time has passed, when
-  // online() skips the rest of it, or when `signal` aborts.
+  // online() skips the rest of it, or when `signal` aborts. It never rejects,
+  // and the delay is waited whatever a listener of the state throws.
   async #delay(ms: number, signal: AbortSignal): Promise<void> {
     const waiting = new AbortController();
     const end = (): void => waiting.abort();
     signal.addEventListener("abort", end, { once: true });
     this.#skipDelay = () => {
-      this.state.set({ name: "syncing" });
+      this.#guarded(() => this.state.set({ name: "syncing" }));
       waiting.abort();
     };
-    this.state.set({ name: "backoff", untilMs: this.#fn.now() + ms });
+    this.#guarded(() => this.state.set({ name: "backoff", untilMs: this.#fn.now() + ms }));
     try {
       await this.#fn.sleep(ms, waiting.signal);
     } catch {
@@ -394,21 +481,21 @@ export class SyncEngine {
   // meanwhile, since no later sync brings its events again.
   async #catchUp(signal: AbortSignal): Promise<void> {
     for (;;) {
-      const after = await this.#cache.cursor();
+      const after = await this.#kept(this.#cache.cursor());
       const auditAfter = await this.#fn.auditAfter();
       const page = await this.#client.call(sync({ after, auditAfter, build: this.#build }), signal);
       const atHead = page.next === page.head;
       if (!atHead && page.next <= after) throw new SyncStalled();
       const { items, messages, holds, unreadable } = readEvents(page.events);
       const now = this.#fn.now();
-      const written = await this.#cache.applyPage({ items, next: page.next, counts: page.counts, health: page.health, roster: page.roster, syncedAt: atHead ? now : null }, after);
+      const written = await this.#kept(this.#cache.applyPage({ items, next: page.next, counts: page.counts, health: page.health, roster: page.roster, syncedAt: atHead ? now : null }, after));
       if (written) {
         this.#count(unreadable);
         this.#report({ items: idsOf(items), messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit, serverTime: atHead ? page.server_time : null });
       }
       signal.throwIfAborted();
       if (!written) continue;
-      if (atHead) this.#connect({ lastHeardMs: now, lastSyncedMs: now, refusalLine: null, clockOff: false });
+      if (atHead) this.#connect({ lastHeardMs: now, lastSyncedMs: now, refusalLine: null, clockOff: false, fault: null });
       await this.#checkDigests(items, signal);
       signal.throwIfAborted();
       if (atHead) return;
@@ -423,7 +510,7 @@ export class SyncEngine {
     this.#enter({ name: "resyncing" });
     const open = await this.#client.call(openItems(), signal);
     const items = open.items.filter((item): item is Item => item !== null);
-    await this.#cache.replaceAll(items, open.head, this.#fn.now());
+    await this.#kept(this.#cache.replaceAll(items, open.head, this.#fn.now()));
     if (!this.#stopped) this.unreadable.set(open.items.length - items.length);
     this.#report({ items: idsOf(items), resynced: true });
     signal.throwIfAborted();
@@ -446,7 +533,8 @@ export class SyncEngine {
   // Each message applied reports one change, which carries nothing when the
   // message brought nothing a change names. A store that fails lets its
   // error out to stream.ts, which ends the stream: the cursor has not moved,
-  // and the sync after the delay reads on from it.
+  // the `store` fault is set (#round), and the sync after the delay reads on
+  // from the cursor.
   async #output(output: SseOutput, signal: AbortSignal): Promise<void> {
     this.#connect({ lastHeardMs: this.#fn.now() });
     if (output.kind === "comment") return;
@@ -486,31 +574,31 @@ export class SyncEngine {
   // whole roster, as the cache now holds it.
   async #event(event: WireEvent, signal: AbortSignal): Promise<void> {
     const { seq, payload } = event;
-    if (seq <= (await this.#cache.cursor())) return;
+    if (seq <= (await this.#kept(this.#cache.cursor()))) return;
     switch (payload.type) {
       case "item":
-        if (!(await this.#cache.applyEvent(seq, { item: payload.item }))) return;
+        if (!(await this.#kept(this.#cache.applyEvent(seq, { item: payload.item })))) return;
         this.#report({ items: [payload.item.id] });
         await this.#checkDigests([payload.item], signal);
         return;
       case "roster":
-        if (!(await this.#cache.applyEvent(seq, { device: payload.device }))) return;
-        this.#report({ roster: (await this.#cache.read()).roster });
+        if (!(await this.#kept(this.#cache.applyEvent(seq, { device: payload.device })))) return;
+        this.#report({ roster: (await this.#kept(this.#cache.read())).roster });
         return;
       case "message":
-        await this.#cache.advance(seq);
+        await this.#kept(this.#cache.advance(seq));
         this.#report({ messages: [payload.message] });
         return;
       case "hold":
-        await this.#cache.advance(seq);
+        await this.#kept(this.#cache.advance(seq));
         this.#report({ holds: [payload.hold] });
         return;
       case "unknown":
-        await this.#cache.advance(seq);
+        await this.#kept(this.#cache.advance(seq));
         this.#report({});
         return;
       case "undecodable":
-        await this.#cache.advance(seq);
+        await this.#kept(this.#cache.advance(seq));
         this.#count(1);
         this.#report({});
         return;
@@ -520,7 +608,7 @@ export class SyncEngine {
   // Moves the cursor to the seq that `id` spells, a frame's `id:`, when it spells one; the cache moves it forward only.
   async #advanceTo(id: string | null): Promise<void> {
     const seq = seqOf(id);
-    if (seq !== null) await this.#cache.advance(seq);
+    if (seq !== null) await this.#kept(this.#cache.advance(seq));
   }
 
   // C5.1's check, while it is on (7.6 item 5): each item's served digest
@@ -529,6 +617,43 @@ export class SyncEngine {
     for (const item of items) {
       if (signal.aborted || !this.#fn.checkDigests()) return;
       if (await servedDigestDiffers(item)) this.#fn.onDigestMismatch(item.id);
+    }
+  }
+
+  // What the cache resolves `work` with. A cache that rejects is a failure of the store, and is marked as one.
+  async #kept<T>(work: Promise<T>): Promise<T> {
+    try {
+      return await work;
+    } catch (error) {
+      throw new StoreFailure(error);
+    }
+  }
+
+  // Sets the fault `kind`, and tells onFault of it with `error`, unless that
+  // fault stands already or the engine has stopped. It never throws: what
+  // onFault or a listener of the connection throws has nowhere further to go.
+  #fault(kind: FaultKind, error: unknown): void {
+    if (this.#stopped) return;
+    try {
+      if (this.connection.get().fault !== kind) this.#fn.onFault(kind, error);
+    } catch {
+      // The fault is set all the same.
+    }
+    try {
+      this.#connect({ fault: kind });
+    } catch {
+      // The connection holds the fault already: a cell takes its value before it tells its listeners.
+    }
+  }
+
+  // Does what stands outside a round's own try: a set of a cell, or a
+  // report. What a listener throws there is the `internal` fault, and the
+  // engine goes on.
+  #guarded(act: () => void): void {
+    try {
+      act();
+    } catch (error) {
+      this.#fault("internal", error);
     }
   }
 
@@ -541,7 +666,8 @@ export class SyncEngine {
   #connect(part: Partial<Connection>): void {
     const now = this.connection.get();
     const next = { ...now, ...part };
-    if (next.lastHeardMs !== now.lastHeardMs || next.lastSyncedMs !== now.lastSyncedMs || next.refusalLine !== now.refusalLine || next.clockOff !== now.clockOff) this.connection.set(next);
+    if (next.lastHeardMs !== now.lastHeardMs || next.lastSyncedMs !== now.lastSyncedMs || next.refusalLine !== now.refusalLine || next.clockOff !== now.clockOff
+      || next.fault !== now.fault) this.connection.set(next);
   }
 
   // Reports a change that carries `part` and nothing else, unless the engine has stopped.

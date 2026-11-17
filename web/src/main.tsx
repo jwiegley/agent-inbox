@@ -7,6 +7,7 @@ import { InboxApp } from "./core/app/inboxApp";
 import { codeFromFragment } from "./core/app/pairLink";
 import { cleanHistoryState, parseRoute } from "./core/app/routes";
 import { storeCouldNotBeRead } from "./core/lines";
+import { faultReport } from "./core/net/sync";
 import { openDb } from "./core/store/db";
 import { isBundleId } from "./core/wire/ids";
 import { makeInboxPolicy } from "./policy";
@@ -82,6 +83,8 @@ async function boot(bundle: string): Promise<void> {
     locks: browserLocks(),
     // C5.1's check runs against the development gateway only, and an end-to-end test that sees this line fails.
     onDigestMismatch: (itemId) => console.error("C5.1: display digest differs: " + itemId),
+    // A fault of the engine is written once, as an error: its kind and the error's name, and nothing hera sent.
+    onFault: (kind, error) => console.error(faultReport(kind, error)),
   });
 
   // 5.2 step 3: the code is read and the fragment is gone from the URL, and

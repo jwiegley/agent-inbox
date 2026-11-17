@@ -64,7 +64,7 @@ const COUNTS = { unread: 2, blocking: 1, rest: 1, badge: 1, check: 0, unreachabl
 const KEPT = { unread: 7, blocking: 3, rest: 4, badge: 3, check: 0, unreachable: {} };
 // What the cells read while no pairing is in force.
 const NO_STATE = { name: "unpaired" };
-const NO_CONNECTION = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false };
+const NO_CONNECTION = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null };
 // The first sync of an engine whose cache is empty, and the poll of a pairing that waits.
 const FIRST_SYNC = "/v1/sync?after=0&limit=500&audit_after=0&build=" + BUNDLE;
 const POLL_SYNC = "/v1/sync?after=0&limit=1&audit_after=0&build=" + BUNDLE;
@@ -87,6 +87,8 @@ let streamOf: string[];
 let closed: Set<StreamScript>;
 // The ids onDigestMismatch was given, in order.
 let mismatches: string[];
+// The kind of each fault onFault was told, in order.
+let faults: string[];
 // Every app a test made, to be hidden when the test ends.
 let apps: InboxApp[];
 
@@ -109,6 +111,7 @@ async function setUp(): Promise<void> {
     return { status: 200, stream: body };
   });
   mismatches = [];
+  faults = [];
 }
 
 // An app over the bench, with `over` in place of its parts: the page as a browser opens it.
@@ -119,6 +122,7 @@ function makeApp(over: Partial<AppEnv> = {}): InboxApp {
     storage: null,
     locks: locks.port(),
     onDigestMismatch: (itemId) => { mismatches.push(itemId); },
+    onFault: (kind) => { faults.push(kind); },
     ...over,
   });
   apps.push(app);
@@ -310,7 +314,7 @@ describe("the start (7.3, 7.4)", () => {
     // Before hera has answered anything: the cache, and a sync on its way.
     expect([app.phase.get(), app.counts.get()!.unread, app.syncState.get()]).toEqual(["paired", 7, { name: "syncing" }]);
     expect([app.counts.get(), app.health.get(), app.roster.get()]).toEqual([KEPT, null, []]);
-    expect(app.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: T0 - 60_000, refusalLine: null, clockOff: false });
+    expect(app.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: T0 - 60_000, refusalLine: null, clockOff: false, fault: null });
     expect(app.device.get()).toEqual({ deviceId: DEVICE, fingerprint: GENERATOR_FINGERPRINT, bundle: BUNDLE });
     expect(asked()).toEqual(["/v1/sync?after=1001&limit=500&audit_after=0&build=" + BUNDLE]);
     held.open(page({ events: [itemEvent(1002, "prose-yesno")], next: 1002, head: 1002 }));
@@ -925,5 +929,26 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
     f.on("GET", "/v1/sync", ONE_ITEM());
     await clock.advance(POLL_MS);
     expect([without.persistent.get(), without.phase.get(), without.device.get()?.deviceId]).toEqual([null, "paired", DEVICE]);
+  });
+});
+
+// The closing wave's S1: the engine's fault reaches the page.
+describe("a fault of the engine (7.4)", () => {
+  it("theEnginesFaultReachesThePagesConnectionAndItsConsoleOnce", async () => {
+    await pairedAs(EARLIER, await generateKey());
+    // hera answers with a page whose own keys cannot be read, twice, and then with one that can.
+    let asked = 0;
+    f.on("GET", "/v1/sync", () => {
+      asked += 1;
+      return asked <= 2 ? { status: 200, json: { events: [] } } : ONE_ITEM();
+    });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect([app.phase.get(), app.syncState.get().name, app.connection.get().fault]).toEqual(["paired", "backoff", "decode"]);
+    await clock.advance(1_000);
+    expect([app.connection.get().fault, faults]).toEqual(["decode", ["decode"]]);
+    await clock.advance(2_000);
+    expect([app.syncState.get().name, app.connection.get().fault, faults]).toEqual(["live", null, ["decode"]]);
   });
 });
