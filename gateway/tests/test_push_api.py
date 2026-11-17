@@ -14,7 +14,8 @@ from agent_inbox.logrule import Sha256, log_event, safe_value
 from agent_inbox.notify import push
 from agent_inbox.notify.pushcall import usable
 from agent_inbox.notify.webpush import b64u
-from agent_inbox.store import txn
+from agent_inbox.pairing import revoke_device, roster
+from agent_inbox.store import meta_get, txn
 from tests.helpers import CTX_NOW, a_vapid, as_loopback, client_for, enrol_web, make_ctx, run, signed
 
 NOW = int(CTX_NOW)
@@ -226,6 +227,43 @@ def test_the_stores_own_rules_for_a_subscription(tmp_path):
     assert [(record["op"], record["device_id"], record.get("why")) for record in records(ctx)] == [
         ("push-subscribe", other, None), ("push-subscribe", d, None), ("push-unsubscribe", d, "replaced"),
         ("push-subscribe", d, None), ("push-unsubscribe", d, "expired")]
+
+
+def subscribed(ctx, device, address=APPLE):
+    push.subscribe(ctx.db, device, usable(address, "prod"), POINT, AUTH, ctx.clock.now())
+    fill(ctx, device)
+
+
+def test_revoking_a_device_removes_its_subscription_its_queue_and_its_cards_with_it(tmp_path, monkeypatch):
+    ctx, d = rig(tmp_path)
+    other = enrol_web(ctx, 4, "Mac Chrome")
+    subscribed(ctx, d); subscribed(ctx, other, MOZILLA)
+    revoke_device(ctx.db, d, "terminal", ctx.clock.now())
+    assert rows_of(ctx, d) == (0, 0, 0) and rows_of(ctx, other) == (1, 1, 1)
+    last = [json.loads(row["body"]) for row in ctx.db.execute("SELECT body FROM audit ORDER BY seq DESC LIMIT 2")]
+    assert [(record["op"], record.get("why")) for record in reversed(last)] == [
+        ("device-revoke", None), ("push-unsubscribe", "revoked")]
+    def failing(*args, **kw):
+        raise RuntimeError("the store would not take it")
+    monkeypatch.setattr(push, "unsubscribe", failing)
+    with pytest.raises(RuntimeError):
+        revoke_device(ctx.db, other, "terminal", ctx.clock.now())
+    states = {device["device_id"]: device["state"] for device in roster(ctx.db)}
+    assert states[other] == "active" and rows_of(ctx, other) == (1, 1, 1)                  # one transaction: neither
+
+
+def test_a_start_under_another_key_removes_every_subscription(tmp_path):
+    ctx, d = rig(tmp_path)
+    other = enrol_web(ctx, 4, "Mac Chrome")
+    first, second = a_vapid().public_b64, a_vapid().public_b64
+    assert push.adopt_key(ctx.db, first, CTX_NOW) == 0 and meta_get(ctx.db, "push_vapid_public") == first
+    subscribed(ctx, d); subscribed(ctx, other, MOZILLA)
+    assert push.adopt_key(ctx.db, first, CTX_NOW + 1) == 0 and rows_of(ctx, d) == (1, 1, 1)
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE push_subscriptions SET state = 'expired' WHERE device_id = ?", (other,))
+    assert push.adopt_key(ctx.db, second, CTX_NOW + 2) == 2                                 # an expired one too
+    assert rows_of(ctx, d) == rows_of(ctx, other) == (0, 0, 0) and meta_get(ctx.db, "push_vapid_public") == second
+    assert [record["why"] for record in records(ctx) if record["op"] == "push-unsubscribe"] == ["key", "key"]
 
 
 def test_a_log_line_holds_the_hash_itself_and_a_host_that_is_no_code_by_the_logging_rule(tmp_path, caplog):

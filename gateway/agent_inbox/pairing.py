@@ -293,6 +293,10 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
     (`builds.recount_refreshes`; the coordinator's ruling on Task 37, in 40c); the terminal, which runs in a process
     of its own with no context, gives none, and the gateway recomputes it at its next read of the results.
 
+    The device's push subscription, with its queue and its cards, goes in the transaction that revokes it, whatever
+    device is revoked and whoever revokes it: one `push-unsubscribe` record with the `why` `revoked`, after the
+    revocation's own (`push.unsubscribe`; C3.6, C7.10), and nothing where the device has no subscription.
+
     `ha_iphone` is the device that gateway.toml names as the notifier's iPhone (C7.6), None with no configuration
     for the notifier. When the device revoked is that one, the revoking transaction also voids every unused nonce
     of a notification's buttons (`nonces.void_all`; C7.5, C7.7) and drops what the notifier's queue holds, each row
@@ -317,8 +321,11 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
         device = _announce(db, device_id, now)
         append_audit(db, audit_body("device-revoke", now, request_sig=request_sig, device_id=device_id, by=by,
                                     verdict="accepted"), now)
+        # imported here, as the notifier's two below are: the notifier's modules import the health, which imports
+        # this module
+        from agent_inbox.notify import push
+        push.unsubscribe(db, device_id, "revoked", now)
         if device_id == ha_iphone:
-            # imported here: the notifier's modules import the health, which imports this module
             from agent_inbox.notify import nonces, sender
             nonces.void_all(db)
             sender.drop_queue(db, now)

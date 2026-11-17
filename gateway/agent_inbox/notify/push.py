@@ -15,6 +15,10 @@ in an audit record, a log line and C7.10's `subscription`, is its host and its S
 SHA-256 of the UTF-8 of the whole address, and nothing else; the browser's two keys are said nowhere. A log line is
 given the hash declared as one (`logrule.Sha256`), so that it holds the hash itself, the text by which a record and a
 response name the same subscription; the host it holds as the logging rule writes any word.
+
+A subscription stands under the VAPID key that its browser subscribed under: a push service takes a message for it
+only from that key. The public key that the store's subscriptions stand under is kept in `meta`, under KEY_KEY, and a
+start under another key removes them all (`adopt_key`).
 """
 import hashlib
 import re
@@ -24,12 +28,16 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.logrule import Sha256, log_event
 from agent_inbox.notify.pushcall import Endpoint
-from agent_inbox.store import txn
+from agent_inbox.store import meta_get, meta_set, txn
 
 # Why a subscription was removed, a `push-unsubscribe` record's `why`: its `device` asked; another took its place,
 # `replaced`; its device was `revoked`; the VAPID `key` it was made under is the gateway's no more; or its push
 # service said that it is gone, `expired`.
 WHYS = ("device", "replaced", "revoked", "key", "expired")
+
+# The key of `meta` that holds the VAPID public key which the subscriptions stand under, as `Vapid.public_b64` gives
+# it: the 87 characters of base64url that a browser reads as `vapid_public_key` and subscribes under (C7.10).
+KEY_KEY = "push_vapid_public"
 
 # The host of an address that a row holds: what stands between the scheme's `//` and the first `/` or `:` after it.
 # A row's address was in its form when it was taken (`pushcall.parse_endpoint`), so this reads it and judges nothing.
@@ -120,6 +128,26 @@ def unsubscribe(db: sqlite3.Connection, device_id: str, why: str, now: float, *,
         _record(db, "push-unsubscribe", now, request_sig, **was)
     _log("push.unsubscribed", was)
     return True
+
+
+def adopt_key(db: sqlite3.Connection, public_b64: str, now: float) -> int:
+    """Keep `public_b64`, the gateway's VAPID public key, as the key that the subscriptions stand under
+    (`meta`, KEY_KEY), and return how many subscriptions that removed. Where `meta` holds another key, every
+    subscription was made under a key that is the gateway's no more, and no push service would take a message for
+    one: each is removed, whatever its `state`, as `unsubscribe` removes it with the `why` `key`, the oldest first,
+    in the one transaction that writes the new key, so that the key is kept and they are gone together or not at
+    all. Where `meta` holds no key, the key is written and nothing is removed, 0; where it holds this one, nothing
+    is written, 0."""
+    with txn(db):
+        held = meta_get(db, KEY_KEY)
+        if held == public_b64:
+            return 0
+        made_under_another = [] if held is None else [row["device_id"] for row in db.execute(
+            "SELECT device_id FROM push_subscriptions ORDER BY created_at, device_id").fetchall()]
+        for device_id in made_under_another:
+            unsubscribe(db, device_id, "key", now)
+        meta_set(db, KEY_KEY, public_b64)
+    return len(made_under_another)
 
 
 def state_json(db: sqlite3.Connection, device_id: str) -> dict | None:
