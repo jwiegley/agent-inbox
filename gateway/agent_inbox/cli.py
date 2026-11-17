@@ -330,9 +330,9 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
     active, of platform `web` and of `device`'s name, the oldest paired first, ask `Revoke the older <name> (<device
     id>, paired <its paired_at>)? [y/N] `, so that a browser paired again after its key was lost leaves no dead entry
     behind. On `y` or `yes` the device is revoked as `agent-inbox revoke` revokes one, with no factor, and `revoked
-    <id>` is printed; where it was the device that gateway.toml's `ha_iphone` names, the notifier is off from then
-    (C7.7), and stderr says so: the line is of Home Assistant's path, which is the one that device carries.
-    Anything else, the end of input included, leaves the device as it is."""
+    <id>` is printed; where it was the device that gateway.toml's `ha_iphone` names, Home Assistant's path is off
+    from then (C7.7), web push going on where a browser holds a subscription, and stderr says so
+    (`_say_ha_iphone_revoked`). Anything else, the end of input included, leaves the device as it is."""
     ha_iphone = None if cfg.ha is None else cfg.ha.iphone
     older = [other for other in roster(db)
              if other["device_id"] != device["device_id"] and other["state"] == "active"
@@ -347,9 +347,18 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
             continue
         revoke_device(db, older_id, "terminal", time.time(), ha_iphone=ha_iphone)
         print(f"revoked {older_id}")
-        if older_id == ha_iphone:
-            print(f"{older_id} was ha_iphone in gateway.toml: Home Assistant's notifications are off until that key "
-                  "names an active device", file=sys.stderr)
+        _say_ha_iphone_revoked(cfg, older_id)
+
+
+def _say_ha_iphone_revoked(cfg: Config, device_id: str) -> None:
+    """After the terminal has revoked `device_id`, by `agent-inbox revoke` or by `pair`'s offer (C3.6, C6.1): where it
+    is the device that gateway.toml's `ha_iphone` names, stderr says `<id> was ha_iphone in gateway.toml: Home
+    Assistant's notifications are off until that key names an active device`. The line is of Home Assistant's path,
+    which is the one that device carries; one act has one answer, whichever command did it (M3 of the whole-branch
+    review). Nothing is said of any other device, or with no configuration of Home Assistant's."""
+    if cfg.ha is not None and device_id == cfg.ha.iphone:
+        print(f"{device_id} was ha_iphone in gateway.toml: Home Assistant's notifications are off until that key "
+              "names an active device", file=sys.stderr)
 
 
 @command("revoke", "revoke a device at hera, which needs no factor",
@@ -357,7 +366,8 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
 def revoke(args: argparse.Namespace, cfg: Config) -> int:
     """Revoke DEVICE as the terminal (C3.6, design §13.8): print `revoked <id>` and return 0, or say that there is no
     such device and return 1. Where gateway.toml holds the notifier's configuration, the revocation is told which
-    device is its iPhone, whose nonces and queue go with it (C7.7)."""
+    device is its iPhone, whose nonces and queue go with it (C7.7); and where DEVICE is that one, stderr says that
+    Home Assistant's path is off, in the line that `pair`'s offer has for the same act (`_say_ha_iphone_revoked`)."""
     db = open_store(cfg.store_path, cfg.env)
     try:
         device = revoke_device(db, args.device, "terminal", time.time(),
@@ -370,6 +380,7 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     finally:
         db.close()
     print(f"revoked {device['device_id']}")
+    _say_ha_iphone_revoked(cfg, device["device_id"])
     return 0
 
 

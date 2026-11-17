@@ -302,9 +302,10 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
     `ha_iphone` is the device that gateway.toml names as the notifier's iPhone (C7.6), None with no configuration
     for the notifier. When the device revoked is that one, the revoking transaction also voids every unused nonce
     of a notification's buttons (`nonces.void_all`; C7.5, C7.7) and drops what the notifier's queue holds, each row
-    one `ha-notify` record with the result `dropped` (`sender.drop_queue`; C7.9): the notifier is off from then, and
-    nothing is sent to a phone that has been revoked. No other device's revocation touches either, and nothing of
-    them is logged."""
+    one `ha-notify` record with the result `dropped` (`sender.drop_queue`; C7.9): Home Assistant's path is off from
+    then (`Notifier.ha_on`), and nothing is sent through it to a phone that has been revoked; the notifier itself
+    stays on, by push alone, while a device holds a push subscription (C7.10). No other device's revocation touches
+    either, and nothing of them is logged."""
     revoker = None if by == "terminal" else by.removeprefix("device:")
     if revoker is not None and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(revoker)):
         raise ValueError(f"a revocation is by the terminal or by device:<id>, not {by!r}")
