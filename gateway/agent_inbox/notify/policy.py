@@ -226,6 +226,13 @@ def turn_on(ctx: Context, now: float) -> None:
     can send no line to the phone that had them. A store that has never had the notifier on names no last device,
     and no card stands in it.
 
+    One other device is the same phone (M1 of the whole-branch review, as ruled and as `_same_phone` narrows it): in
+    the web mode the device is the pairing of the phone's browser, and where that pairing was revoked and the phone
+    paired again under its name, `ha_iphone` names a new id for the phone that still shows the cards. The rows then
+    stand as on the iPhone the notifier was last on with: the steps withdraw each when its item closes, and each
+    card whose buttons the revocation voided, for an item still in the stream, is owed a card again
+    (`_owe_voided_cards`), so that a question that still waits has buttons that work.
+
     So the drop of the queue takes nothing from a card on the same iPhone that its item is still owed (round R of
     the fix wave, R1; `drop_unposted`). A withdrawal that the queue held, of an item that closed before the time
     off, is made again at the first step: the drop itself gives the close back to be taken, here or at a start
@@ -253,9 +260,13 @@ def turn_on(ctx: Context, now: float) -> None:
                    "AND op IN ('answer', 'message') AND json_extract(payload, '$.lined') IS NULL",
                    (NO_LINE, HA_DEVICE))
         if last is not None and last != iphone:
-            for row in db.execute("SELECT tag FROM notifications WHERE result IN (?, ?)", _CARD_MAY_STAND).fetchall():
-                set_notified(db, row["tag"], None, now, ctx.tag_key, result="cleared", cleared_at=now)
-            nonces.void_all(db)
+            if _same_phone(db, last, iphone):
+                _owe_voided_cards(db)
+            else:
+                for row in db.execute("SELECT tag FROM notifications WHERE result IN (?, ?)",
+                                      _CARD_MAY_STAND).fetchall():
+                    set_notified(db, row["tag"], None, now, ctx.tag_key, result="cleared", cleared_at=now)
+                nonces.void_all(db)
         _queue_owed_cards(ctx, now)  # after the rows of another iPhone are ended: none of them is `sent` by now
         unstamped = db.execute(
             "SELECT items.data FROM ha_arrivals JOIN items ON items.id = ha_arrivals.item_id "
@@ -820,6 +831,40 @@ def _queue_owed_cards(ctx: Context, now: float) -> None:
                       "WHERE notifications.tag = ? AND notifications.result = 'sent' "
                       "AND items.stream IS NOT NULL", (tag,)).fetchone() is not None:
             ctx.notifier.sender.enqueue(tag, "item", now, level="passive")
+
+
+def _same_phone(db: sqlite3.Connection, last: str, iphone: str) -> bool:
+    """Whether `iphone`, the device that gateway.toml now names, is the phone that `last` was, paired again (M1 of
+    the whole-branch review): `last` is a device of the roster that is `revoked` and of platform `web`, and `iphone`
+    a `web` device of the same name. That is the entry which `agent-inbox pair` offers to revoke as the older one of
+    its name, and its successor (C6.1): a browser's pairing lost and made again on the phone that Home Assistant's
+    notify action still reaches.
+
+    Anything else is another phone, as it was before, so that the rule fails closed, its cards ended with nothing
+    sent: a device named last that is still active, pending or unknown to the roster; another name; the word
+    `push`, which is no device's id; and a native pairing on either side, which is the phone's own and whose
+    revocation is a lost phone's (C7.7). The coordinator's ruling asked only that the device named last be revoked;
+    the platform and the name are asked too because a lost iPhone revoked and a new one named is exactly that case
+    with native devices, which `tests/test_notifier_replay.py` records as another iPhone and which must stay
+    byte for byte as it is."""
+    rows = {row["device_id"]: row for row in db.execute(
+        "SELECT device_id, name, platform, state FROM devices WHERE device_id IN (?, ?)", (last, iphone))}
+    was, named = rows.get(last), rows.get(iphone)
+    return (was is not None and named is not None and was["state"] == "revoked"
+            and was["platform"] == named["platform"] == "web" and was["name"] == named["name"])
+
+
+def _owe_voided_cards(db: sqlite3.Connection) -> None:
+    """In the turning on's transaction, on the same phone paired again (`_same_phone`): each card that stands with
+    buttons that carry a nonce (`carries_nonce`), its `notifications` row `sent`, and with no unused nonce kept
+    under its tag, the revocation of the earlier pairing having voided them all (C7.5), is owed a card again
+    (`meta.ha_cards_owed`), which `_queue_owed_cards` then queues for each whose item is still in the stream:
+    `passive`, taking no place, as the card that a dropped queue left with no button is."""
+    owed = [row["tag"] for row in db.execute("SELECT tag, buttons FROM notifications WHERE result = 'sent' "
+                                             "AND item_id IS NOT NULL ORDER BY tag").fetchall()
+            if carries_nonce(json.loads(row["buttons"])) and not _unused_under(db, row["tag"])]
+    if owed:
+        meta_set(db, CARDS_OWED_KEY, json.dumps(sorted({*_cards_owed(db), *owed})))
 
 
 def _cards_owed(db: sqlite3.Connection) -> list[str]:

@@ -1790,3 +1790,72 @@ def test_the_notifier_composes_every_link_from_the_configurations_origin(tmp_pat
         page = "/stream" if body["tag"] == SUMMARY_TAG else "/item/" + body["tag"]
         assert body["url"] == origin + page
         assert [button["uri"] for button in body["buttons"] if button["kind"] == "open"] in ([], [origin + page])
+
+
+# The fix wave of the notifications' whole-branch review, M1: in the web mode `ha_iphone` is a browser's pairing, and
+# the same phone paired again has another device id.
+
+def web_phone(tmp_path):
+    """`ha_ctx` in the web mode, on with the phone's browser, `Phone Safari`, and a card on it for each of two polls:
+    the context, its posts, the phone's device id and the two items."""
+    ctx, posts = ha_ctx(tmp_path)
+    as_loopback(ctx)
+    phone = enrol_web(ctx, 4, "Phone Safari")
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=phone))
+    ha_step(ctx)                                            # the turning on with the browser's pairing
+    waits, closes = poll(ctx, item_id="qna:aaaaaaaaaaaa"), poll(ctx, item_id="qna:bbbbbbbbbbbb")
+    ha_due(ctx)
+    assert len(posts) == 2 and nonce_states(ctx, waits["tag"]) == {"unused": 3}
+    return ctx, posts, phone, waits, closes
+
+
+def test_the_same_phone_paired_again_keeps_its_cards_and_is_given_working_ones(tmp_path):
+    ctx, posts, phone, waits, closes = web_phone(tmp_path)
+    revoke_device(ctx.db, phone, "terminal", ctx.clock.now(), ha_iphone=phone)   # as `pair` offers: the older entry
+    ha_step(ctx)
+    assert not ctx.notifier.on() and nonce_states(ctx, waits["tag"]) == {"void": 3}
+    again = enrol_web(ctx, 5, "Phone Safari")               # the same phone's browser, paired again under its name
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=again))
+    restart(ctx, posts)                                     # gateway.toml names the new id: a restart
+    ha_step(ctx, 5)
+    assert meta_get(ctx.db, "ha_on_device") == again and meta_get(ctx.db, "ha_cards_owed") is None
+    assert sorted(cards(posts[2:])) == sorted([(waits["tag"], "passive"), (closes["tag"], "passive")])
+    assert all(len(post["buttons"]) == 4 for post in posts[2:])            # each the item's own card again
+    assert [notification(ctx.db, item["tag"])["result"] for item in (waits, closes)] == ["sent", "sent"]
+    assert nonce_states(ctx, waits["tag"]) == {"void": 3, "unused": 3}     # and its buttons work
+    assert get_item(ctx.db, waits["id"])["notified"]["count"] == 2
+    leave(ctx, closes["id"]); ha_step(ctx, 5)               # and a card that closes is withdrawn from that phone
+    assert [(post["op"], post["tag"], len(post.get("buttons", []))) for post in posts[4:]] == [
+        ("notify", closes["tag"], 0), ("clear", closes["tag"], 0)]
+    ha_step(ctx, 30); ha_step(ctx, 3600)
+    assert len(posts) == 6 and queue(ctx) == []
+    assert ctx.notifier.sender.sent_today(ctx.clock.now()) == 5            # counted, as a fresh card is
+
+
+@pytest.mark.parametrize("other", ["still active", "another name", "a native pairing"])
+def test_a_device_that_is_not_the_same_phone_paired_again_is_another_phone_as_it_was(tmp_path, other):
+    if other == "a native pairing":                         # the iPhone's own pairing revoked, as a lost phone's is
+        ctx, posts = ha_ctx(tmp_path)
+        phone = ctx.cfg.ha.iphone
+        waits, closes = poll(ctx, item_id="qna:aaaaaaaaaaaa"), poll(ctx, item_id="qna:bbbbbbbbbbbb")
+        ha_due(ctx)
+        as_loopback(ctx)
+    else:
+        ctx, posts, phone, waits, closes = web_phone(tmp_path)
+    if other != "still active":                             # else gateway.toml names another, the first never revoked
+        revoke_device(ctx.db, phone, "terminal", ctx.clock.now(), ha_iphone=phone)
+        ha_step(ctx)
+    name = {"still active": "Phone Safari", "another name": "Tablet Safari", "a native pairing": "iPhone"}[other]
+    new = enrol_web(ctx, 5, name)
+    if other == "a native pairing":
+        names = dict(ctx.db.execute("SELECT device_id, name FROM devices").fetchall())
+        assert names[phone] == names[new] == "iPhone"       # its name, and no browser's pairing all the same
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=new))
+    restart(ctx, posts)
+    ha_step(ctx, 5)
+    on = ctx.clock.now()
+    leave(ctx, closes["id"]); ha_step(ctx, 5); ha_step(ctx, 3600)
+    assert len(posts) == 2 and queue(ctx) == [] and meta_get(ctx.db, "ha_on_device") == new
+    rows = [(row["result"], row["cleared_at"]) for row in ctx.db.execute("SELECT * FROM notifications")]
+    assert rows == [("cleared", on)] * 2                    # ended in the store, with nothing sent
+    assert {row["state"] for row in ctx.db.execute("SELECT state FROM ha_nonces")} == {"void"}

@@ -405,7 +405,8 @@ def test_push_unsubscribed_is_logged_only_for_a_removal_that_is_committed(tmp_pa
 
     def lines():
         said = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
-        return [(line["event"], line["device_id"], line.get("why")) for line in said if line["event"].startswith("push.")]
+        return [(line["event"], line["device_id"], line.get("why")) for line in said
+                if line["event"].startswith("push.")]
 
     def failing(*args, **kw):
         raise RuntimeError("the store would not take it")
@@ -422,7 +423,7 @@ def test_push_unsubscribed_is_logged_only_for_a_removal_that_is_committed(tmp_pa
             push.adopt_key(ctx.db, second, CTX_NOW + 1)
     assert rows_of(ctx, d) == rows_of(ctx, other) == (1, 1, 1) and meta_get(ctx.db, "push_vapid_public") == first
     assert lines() == made and len(records(ctx)) == 2
-    revoke_device(ctx.db, d, "terminal", ctx.clock.now(), ha_iphone=d)                     # and committed: one line each
+    revoke_device(ctx.db, d, "terminal", ctx.clock.now(), ha_iphone=d)                     # committed: one line each
     assert push.adopt_key(ctx.db, second, CTX_NOW + 2) == 1
     assert lines() == [*made, ("push.unsubscribed", d, "revoked"), ("push.unsubscribed", other, "key")]
     assert [(r["op"], r.get("why")) for r in records(ctx)][2:] == [("push-unsubscribe", "revoked"),
