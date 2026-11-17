@@ -32,7 +32,9 @@ from one that never had them. The windows still open are `ha_windows`. `ha_summa
 while the mode `health_only` has held a summary back. `ha_hosts_down` names the hosts the notifier has seen
 unreachable, which the catalog alone cannot tell from the hosts it has only just tried for the first time. And
 `ha_cards_owed` names the tags of the standing cards that a drop of the queue left with no button that works, until
-the next turning on has dealt with them.
+the next turning on has dealt with them. And `ha_phone_cards` holds what a turning on by push alone ended of the
+cards of a phone that `ha_iphone` names by its pairing's name, until the turning on that finds a phone again: the
+same name is the same phone, and its cards are then given back (`turn_on`).
 
 An item that joins the summary is told from the others by its `notifications` row, whose `result` is `summarized`:
 the summary counts those of them that are still in the unread stream, each time its body is made. The summary's own
@@ -84,6 +86,13 @@ HOSTS_DOWN_KEY = "ha_hosts_down"
 # sorted JSON list, absent while there is none: the next turning on queues each on the iPhone that has it, or ends
 # it on another, and forgets the list (`_queue_owed_cards`). A start without the keys leaves it for that turning on.
 CARDS_OWED_KEY = "ha_cards_owed"
+# meta: the cards that stood on the phone when Home Assistant's path went off under a pairing's name while web push
+# stayed on (C7.8; `_keep_phone_cards`): `{"name": <the name `ha_iphone` held>, "at": <the moment of that turning
+# on>, "cards": {"<tag>": <the row's `result` then, `sent` or `replaced`>}}`. It is kept while the notifier is on by
+# push alone, or off, and through a restart, and forgotten at the next turning on with a phone, which gives the rows
+# back where the key holds that name still (`_stand_again`). Absent otherwise.
+PHONE_CARDS_KEY = "ha_phone_cards"
+_PUSH = "push"  # the word the notifier is on with while web push is its one carrier (`Notifier.on_device`)
 _BLOCKING_KINDS = ("poll", "yesno", "chat")  # C7.8: the kinds that notify for being blocking
 _HA_DOWN = "pipe:ha-down:"  # the one health notice that is never sent: Home Assistant cannot carry word of its failure
 _SCANNER_SILENT = "scanner-silent"  # C11.8: the check whose open episode is the scanner's outage
@@ -233,6 +242,17 @@ def turn_on(ctx: Context, now: float) -> None:
     card whose buttons the revocation voided, for an item still in the stream, is owed a card again
     (`_owe_voided_cards`), so that a question that still waits has buttons that work.
 
+    Where `ha_iphone` holds a pairing's name the same name is the same phone (John's decision of 2026-11-17, which
+    takes the place of that narrower rule there): the device the notifier was last on with carried the name, and
+    the one it is on with now does. That holds across a time by push alone too. Where Home Assistant's path goes
+    off under the name while a device holds a push subscription, the revocation of the phone's pairing or a second
+    pairing of its name, that is a turning on by push alone, which ends the cards as on another iPhone since
+    nothing can reach the phone; but what it ended is kept (`meta.ha_phone_cards`, `_keep_phone_cards`), and the
+    turning on that finds a phone of that name again gives the rows back as they stood (`_stand_again`), so that
+    they go by the rule above: a card whose item still waits is posted again with buttons that work, and one whose
+    item closed meanwhile is withdrawn at the first step, by its line and its clear. Under another name, or a
+    device's id, what was kept is forgotten and nothing is sent: those cards were never that phone's.
+
     So the drop of the queue takes nothing from a card on the same iPhone that its item is still owed (round R of
     the fix wave, R1; `drop_unposted`). A withdrawal that the queue held, of an item that closed before the time
     off, is made again at the first step: the drop itself gives the close back to be taken, here or at a start
@@ -243,6 +263,7 @@ def turn_on(ctx: Context, now: float) -> None:
     if on_with(db, iphone):
         return
     last = meta_get(db, ON_DEVICE_KEY)
+    name = None if ctx.cfg.ha is None else ctx.cfg.ha.phone_name
     with txn(db):
         meta_set(db, ON_SINCE_KEY, repr(now))
         meta_set(db, ON_DEVICE_KEY, iphone)
@@ -260,13 +281,18 @@ def turn_on(ctx: Context, now: float) -> None:
                    "AND op IN ('answer', 'message') AND json_extract(payload, '$.lined') IS NULL",
                    (NO_LINE, HA_DEVICE))
         if last is not None and last != iphone:
-            if _same_phone(db, last, iphone):
+            if _same_phone(db, last, iphone, name):
+                _stand_again(ctx, now)
                 _owe_voided_cards(db)
             else:
-                for row in db.execute("SELECT tag FROM notifications WHERE result IN (?, ?)",
-                                      _CARD_MAY_STAND).fetchall():
+                stood = db.execute("SELECT tag, result FROM notifications WHERE result IN (?, ?)",
+                                   _CARD_MAY_STAND).fetchall()
+                for row in stood:
                     set_notified(db, row["tag"], None, now, ctx.tag_key, result="cleared", cleared_at=now)
                 nonces.void_all(db)
+                _keep_phone_cards(db, last, iphone, name, stood, now)
+        if iphone != _PUSH:  # on with a phone: what a time by push alone kept of one is used by now, or not its own
+            db.execute("DELETE FROM meta WHERE key = ?", (PHONE_CARDS_KEY,))
         _queue_owed_cards(ctx, now)  # after the rows of another iPhone are ended: none of them is `sent` by now
         unstamped = db.execute(
             "SELECT items.data FROM ha_arrivals JOIN items ON items.id = ha_arrivals.item_id "
@@ -837,31 +863,102 @@ def _queue_owed_cards(ctx: Context, now: float) -> None:
             ctx.notifier.sender.enqueue(tag, "item", now, level="passive")
 
 
-def _same_phone(db: sqlite3.Connection, last: str, iphone: str) -> bool:
-    """Whether `iphone`, the device that gateway.toml now names, is the phone that `last` was, paired again (M1 of
-    the whole-branch review): `last` is a device of the roster that is `revoked` and of platform `web`, and `iphone`
-    a `web` device of the same name. That is the entry which `agent-inbox pair` offers to revoke as the older one of
-    its name, and its successor (C6.1): a browser's pairing lost and made again on the phone that Home Assistant's
-    notify action still reaches.
+def _same_phone(db: sqlite3.Connection, last: str, iphone: str, name: str | None = None) -> bool:
+    """Whether `iphone`, the device the notifier is on with now, is the phone that `last` was, the one it was last
+    on with, under another pairing; `name` is the pairing's name that `ha_iphone` holds, None where it holds a
+    device's id.
 
-    Anything else is another phone, as it was before, so that the rule fails closed, its cards ended with nothing
-    sent: a device named last that is still active, pending or unknown to the roster; another name; the word
-    `push`, which is no device's id; and a native pairing on either side, which is the phone's own and whose
-    revocation is a lost phone's (C7.7). The coordinator's ruling asked only that the device named last be revoked;
-    the platform and the name are asked too because a lost iPhone revoked and a new one named is exactly that case
-    with native devices, which `tests/test_notifier_replay.py` records as another iPhone and which must stay
-    byte for byte as it is."""
-    rows = {row["device_id"]: row for row in db.execute(
-        "SELECT device_id, name, platform, state FROM devices WHERE device_id IN (?, ?)", (last, iphone))}
-    was, named = rows.get(last), rows.get(iphone)
-    return (was is not None and named is not None and was["state"] == "revoked"
-            and was["platform"] == named["platform"] == "web" and was["name"] == named["name"])
+    Under an id (M1 of the whole-branch review): `last` is a device of the roster that is `revoked` and of platform
+    `web`, and `iphone` a `web` device of the same name. That is the entry which `agent-inbox pair` offers to revoke
+    as the older one of its name, and its successor (C6.1): a browser's pairing lost and made again on the phone
+    that Home Assistant's notify action still reaches, which gateway.toml was then changed to name. Anything else is
+    another phone, as it was before, so that the rule fails closed, its cards ended with nothing sent: a device
+    named last that is still active, pending or unknown to the roster; another name; the word `push`, which is no
+    device's id; and a native pairing on either side, which is the phone's own and whose revocation is a lost
+    phone's (C7.7). The coordinator's ruling asked only that the device named last be revoked; the platform and the
+    name are asked too because a lost iPhone revoked and a new one named is exactly that case with native devices,
+    which `tests/test_notifier_replay.py` records as another iPhone and which must stay byte for byte as it is.
+
+    Under a name (John's decision of 2026-11-17): the same name is the same phone, whatever the platform of either
+    pairing and whatever became of the earlier one. `iphone` carries the name, being the phone by it
+    (`pairing.phone`). So it is the same phone where `last` is a device of the roster that carries the name too;
+    and where `last` is the word `push`, where what a turning on by push alone kept of the phone's cards was kept
+    under this name (`meta.ha_phone_cards`). A device of another name, as after the key was changed, the word
+    `push` with nothing kept or with another name's cards, and the word `push` as what the notifier is on with now
+    are another phone: the rule fails closed there as well."""
+    if name is None:
+        rows = {row["device_id"]: row for row in db.execute(
+            "SELECT device_id, name, platform, state FROM devices WHERE device_id IN (?, ?)", (last, iphone))}
+        was, named = rows.get(last), rows.get(iphone)
+        return (was is not None and named is not None and was["state"] == "revoked"
+                and was["platform"] == named["platform"] == "web" and was["name"] == named["name"])
+    if iphone == _PUSH:
+        return False
+    if last == _PUSH:
+        kept = _phone_cards(db)
+        return kept is not None and kept["name"] == name
+    return _carried(db, last, name)
+
+
+def _carried(db: sqlite3.Connection, device_id: str, name: str) -> bool:
+    """Whether the roster holds the device `device_id` under the name `name`, whatever its state: compared exactly,
+    as the key is with an active device's name (`pairing.phones`)."""
+    row = db.execute("SELECT name FROM devices WHERE device_id = ?", (device_id,)).fetchone()
+    return row is not None and row["name"] == name
+
+
+def _phone_cards(db: sqlite3.Connection) -> dict | None:
+    """`meta.ha_phone_cards`, decoded: what a turning on by push alone kept of the phone's cards; None while there
+    is none."""
+    kept = meta_get(db, PHONE_CARDS_KEY)
+    return None if kept is None else json.loads(kept)
+
+
+def _keep_phone_cards(db: sqlite3.Connection, last: str, iphone: str, name: str | None, stood: list[sqlite3.Row],
+                      now: float) -> None:
+    """In the turning on's transaction, once the cards of another device have been ended at `now` (`turn_on`):
+    where this is the turning on by push alone that follows the phone under the pairing's name `name`, `iphone`
+    the word `push` and `last` a device that carried the name, what stood is kept (`meta.ha_phone_cards`): the
+    name, the moment, and each ended row's tag with the `result` it had, `stood`. The phone still shows those
+    cards, Home Assistant having been sent nothing, and a pairing made again under the name is that phone
+    (`_stand_again`). In every other case nothing is kept, and what an earlier time kept is forgotten: under a
+    device's id the successor is named by a change of gateway.toml, as it was."""
+    if name is not None and iphone == _PUSH and _carried(db, last, name):
+        meta_set(db, PHONE_CARDS_KEY, json.dumps({"name": name, "at": now,
+                                                  "cards": {row["tag"]: row["result"] for row in stood}}))
+    else:
+        db.execute("DELETE FROM meta WHERE key = ?", (PHONE_CARDS_KEY,))
+
+
+def _stand_again(ctx: Context, now: float) -> None:
+    """In the turning on's transaction, on the same phone (`_same_phone`), before the cards that are owed are
+    reckoned: what a turning on by push alone ended of this phone's cards and kept (`meta.ha_phone_cards`) is given
+    back. Each kept tag whose `notifications` row is still as that turning on left it, `cleared` at its moment,
+    takes the `result` it had, `sent` or `replaced`, with no clear standing, and its item's `notified` with it: the
+    card is on the phone, and the store says so again. A row that anything has written since is left as it is.
+    And where the item of a row given back has closed, with its close stamped at that moment or after it, by that
+    turning on or by a step while nothing could reach the phone, the stamp is taken off, so that the first step
+    deals with the close as it would have (`withdraw`): its line and its clear, or nothing where the close was the
+    card's own. A close stamped before that moment was dealt with while the card could be reached, and stays so.
+    Nothing is written while nothing was kept, which is every such turning on but the one after a time by push
+    alone; the turning on then forgets what was kept."""
+    db, kept = ctx.db, _phone_cards(ctx.db)
+    if kept is None:
+        return
+    for tag, result in kept["cards"].items():
+        row = notification(db, tag)
+        if row is None or row["result"] != "cleared" or row["cleared_at"] != kept["at"]:
+            continue
+        set_notified(db, tag, None, now, ctx.tag_key, result=result, cleared_at=None)
+        db.execute("UPDATE ha_arrivals SET closed_at = NULL WHERE item_id = ? AND closed_at >= ? "
+                   "AND item_id IN (SELECT id FROM items WHERE stream IS NULL)", (row["item_id"], kept["at"]))
 
 
 def _owe_voided_cards(db: sqlite3.Connection) -> None:
     """In the turning on's transaction, on the same phone paired again (`_same_phone`): each card that stands with
     buttons that carry a nonce (`carries_nonce`), its `notifications` row `sent`, and with no unused nonce kept
-    under its tag, the revocation of the earlier pairing having voided them all (C7.5), is owed a card again
+    under its tag, the revocation of the earlier pairing, or a turning on by push alone between the two, having
+    voided them all (C7.5), is owed a card again
     (`meta.ha_cards_owed`), which `_queue_owed_cards` then queues for each whose item is still in the stream:
     `passive`, taking no place, as the card that a dropped queue left with no button is."""
     owed = [row["tag"] for row in db.execute("SELECT tag, buttons FROM notifications WHERE result = 'sent' "

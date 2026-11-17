@@ -299,13 +299,16 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
     removal's log line, `push.unsubscribed`, is written once the revocation has committed (`push.log_removed`): a
     revocation that a later step fails leaves the subscription as it stood, and no line.
 
-    `ha_iphone` is the device that gateway.toml names as the notifier's iPhone (C7.6), None with no configuration
-    for the notifier. When the device revoked is that one, the revoking transaction also voids every unused nonce
-    of a notification's buttons (`nonces.void_all`; C7.5, C7.7) and drops what the notifier's queue holds, each row
-    one `ha-notify` record with the result `dropped` (`sender.drop_queue`; C7.9): Home Assistant's path is off from
-    then (`Notifier.ha_on`), and nothing is sent through it to a phone that has been revoked; the notifier itself
-    stays on, by push alone, while a device holds a push subscription (C7.10). No other device's revocation touches
-    either, and nothing of them is logged."""
+    `ha_iphone` is gateway.toml's key of that name as it is written (C7.6), which names the notifier's iPhone by
+    its device id or by its pairing's name; None with no configuration for the notifier. When the device revoked
+    is the one it names (`phone_id`, read in the revoking transaction before the device's state changes: the id
+    the key holds, or under a name the device that is the phone then), the revoking transaction also voids every
+    unused nonce of a notification's buttons (`nonces.void_all`; C7.5, C7.7) and drops what the notifier's queue
+    holds, each row one `ha-notify` record with the result `dropped` (`sender.drop_queue`; C7.9): Home Assistant's
+    path is off from then (`Notifier.ha_on`), and nothing is sent through it to a phone that has been revoked; the
+    notifier itself stays on, by push alone, while a device holds a push subscription (C7.10). No other device's
+    revocation touches either, and nothing of them is logged: under a name that is every device but the one
+    active device of the name, and so each of two that both carry it, neither being the phone."""
     revoker = None if by == "terminal" else by.removeprefix("device:")
     if revoker is not None and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(revoker)):
         raise ValueError(f"a revocation is by the terminal or by device:<id>, not {by!r}")
@@ -320,6 +323,7 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
             raise GatewayError("not_found")
         if row["state"] == "revoked":
             return device_json(db, row)
+        was_the_phone = device_id == phone_id(db, ha_iphone)  # read while the device is still what it was
         db.execute("UPDATE devices SET state = 'revoked', awaiting = '[]', revoked_at = ? WHERE device_id = ?",
                    (now, device_id))
         device = _announce(db, device_id, now)
@@ -329,7 +333,7 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
         # this module
         from agent_inbox.notify import push
         push.unsubscribe(db, device_id, "revoked", now, removed=unsubscribed)
-        if device_id == ha_iphone:
+        if was_the_phone:
             from agent_inbox.notify import nonces, sender
             nonces.void_all(db)
             sender.drop_queue(db, now)
@@ -398,6 +402,43 @@ def device_json(db: sqlite3.Connection, row: sqlite3.Row) -> dict:
 def roster(db: sqlite3.Connection) -> list[dict]:
     """Every device, revoked ones included, as C6.5's Devices, in the order of their first requests to pair."""
     return [device_json(db, row) for row in db.execute("SELECT * FROM devices ORDER BY rowid").fetchall()]
+
+
+def phones(db: sqlite3.Connection, key: str | None) -> list[dict]:
+    """The active devices that gateway.toml's `ha_iphone`, `key`, names (C7.6, C7.7; John's decision of
+    2026-11-17), each as the roster's entry (C6.5), in the roster's order; none with no key, which is no
+    configuration of Home Assistant's. A key in a device id's form (C0.5) names that device, and the list is that
+    one while it is `active`. Any other key is a pairing's name, compared exactly with a device's name as the
+    roster keeps it, which is as `agent-inbox pair --name` stored it (`sanitize.pairing_name`): every active device
+    of that name, whatever its platform (CC-86).
+
+    This is the one place where the key is read against the roster, at each call and never kept, since a pairing or
+    a revocation at the terminal is another process's: the notifier, the intake's device check, health and the
+    terminal all ask it (`phone`, `phone_id`), so that they cannot disagree on which device is the phone."""
+    if key is None:
+        return []
+    by_id = ids.DEVICE_ID.fullmatch(key) is not None
+    return [device for device in roster(db)
+            if device["state"] == "active" and (device["device_id"] if by_id else device["name"]) == key]
+
+
+def phone(db: sqlite3.Connection, key: str | None) -> dict | None:
+    """The device that is the phone now (C7.7): the one active device that `key` names (`phones`), as the roster's
+    entry. None where it names none, and where a pairing's name is carried by more than one active device, which
+    is no phone either: Home Assistant's path is then off as it is with none (it fails closed)."""
+    named = phones(db, key)
+    return named[0] if len(named) == 1 else None
+
+
+def phone_id(db: sqlite3.Connection, key: str | None) -> str | None:
+    """The id of the device that `key` names, for what is kept by a device's id, the audit's `iphone` and the
+    rate's buckets (C7.7), and for the revocation's test (`revoke_device`): `key` itself where it is a device id,
+    whatever that device's state, as before a key could be a name; under a pairing's name the id of the device
+    that is the phone now (`phone`), None where there is none; and None with no key."""
+    if key is None or ids.DEVICE_ID.fullmatch(key):
+        return key
+    named = phone(db, key)
+    return None if named is None else named["device_id"]
 
 
 def code_used_by(db: sqlite3.Connection, code: str) -> tuple[str, str] | None:

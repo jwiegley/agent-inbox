@@ -24,7 +24,8 @@ comes from, and its checks run in C7.3's order, the first failure its refusal:
   Assistant's secret (C7.6; CC-82; the web app's design, 5.6);
 - the body's shape, `malformed`;
 - H3, the user: `user_id` is `ha_user_id`, `ha_user`;
-- the iPhone: the device that `ha_iphone` names is an active one (`Notifier.on`), `ha_device`;
+- the iPhone: there is a device that is the phone, the one active device that `ha_iphone` names, by its id or by
+  its pairing's name (`Notifier.phone`), `ha_device`;
 - H4, the action: its form, and where `action_data` holds a `tag`, that tag the action's own, `ha_action`; then the
   tag an item's, `unknown_tag`;
 - H5, the nonce, consumed in a transaction of its own (`nonces.consume`): `nonce_invalid`, `nonce_used`,
@@ -149,9 +150,12 @@ LOOK_S = 5.0
 @dataclass
 class _Call:
     """What one call's `ha-answer` record keeps of it (C7.7), each None until the check that reads it has: the
-    offered user id, at H3 and only in C7.6's form; the action's tag and choice, its nonce's hash and the via, at
-    H4. And whether the call reached H5, from where its nonce is spent and its refusal's line the gateway's."""
+    offered user id, at H3 and only in C7.6's form; the id of the device that is the phone, at the device check,
+    which is what the record holds as `iphone` where `ha_iphone` names the phone by its pairing's name (`_record`);
+    the action's tag and choice, its nonce's hash and the via, at H4. And whether the call reached H5, from where
+    its nonce is spent and its refusal's line the gateway's."""
     ha_user_id: str | None = None
+    iphone: str | None = None
     tag: str | None = None
     choice: str | None = None
     nonce_sha256: str | None = None
@@ -263,8 +267,10 @@ async def _checked(ctx: Context, request: web.Request, call: _Call, now: float) 
     if user_id != cfg.user_id:  # H3: one that no user's device fired, null, among them
         ctx.notifier.refused("user", now)
         raise GatewayError("ha_user")
-    if not ctx.notifier.ha_on():
+    phone = ctx.notifier.phone()
+    if phone is None:
         raise GatewayError("ha_device")
+    call.iphone = phone["device_id"]  # read once for the call: its record and its rate are this device's
     action = ACTION.fullmatch(body["action"])  # H4
     if action is None:
         raise GatewayError("ha_action")
@@ -285,7 +291,8 @@ async def _checked(ctx: Context, request: web.Request, call: _Call, now: float) 
     accept = KINDS.get(row["kind"])
     if accept is None:
         raise GatewayError("not_answerable")
-    return await accept(ctx, item, row, {"via": via, "reply_text": body["reply_text"], "user_id": user_id})
+    return await accept(ctx, item, row, {"via": via, "reply_text": body["reply_text"], "user_id": user_id,
+                                         "iphone": call.iphone})
 
 
 def _body(request: web.Request) -> dict:
@@ -310,9 +317,16 @@ def _with_notified(err: GatewayError, notified: bool) -> GatewayError:
 def _record(ctx: Context, call: _Call, verdict: str, now: float, answer_id: str | None = None) -> None:
     """The `ha-answer` record of one call that carried the right secret (C7.7, §12.9), in the caller's transaction
     where there is one: the pseudo device, the `answer_id`, None for a refusal, the iPhone's id, what `call` holds,
-    and `verdict`, `accepted` or the refusal's code. Ids, a key, a hash and codes: no text of the call."""
+    and `verdict`, `accepted` or the refusal's code. Ids, a key, a hash and codes: no text of the call.
+
+    The iPhone's id is the one `ha_iphone` holds, whatever the verdict, where the key holds a device's id, as
+    before it could hold anything else. Where it holds a pairing's name, the record holds no name, which is text:
+    it holds the id of the device that was the phone at the call's device check (`_Call.iphone`), None for a call
+    refused before that check or by it."""
+    ha = ctx.cfg.ha
     append_audit(ctx.db, audit_body("ha-answer", now, device_id=HA_DEVICE, answer_id=answer_id,
-                                    iphone=ctx.cfg.ha.iphone, tag=call.tag, choice=call.choice,
+                                    iphone=ha.iphone if ha.phone_name is None else call.iphone,
+                                    tag=call.tag, choice=call.choice,
                                     nonce_sha256=call.nonce_sha256, ha_user_id=call.ha_user_id, via=call.via,
                                     verdict=verdict), now)
 
@@ -376,8 +390,8 @@ def _closed_by_card(ctx: Context, op: str, item_id: str, nonce: sqlite3.Row, giv
 def _record_taken(ctx: Context, nonce: sqlite3.Row, given: dict, answer_id: str, now: float) -> None:
     """The `ha-answer` record of a tap accepted as `answer_id` (`_record`), in the caller's transaction: what the
     consumed nonce's row and `given` say of the call, and the verdict `accepted`."""
-    taken = _Call(ha_user_id=given["user_id"], tag=nonce["tag"], choice=nonce["choice"], nonce_sha256=nonce["hash"],
-                  via=given["via"])
+    taken = _Call(ha_user_id=given["user_id"], iphone=given["iphone"], tag=nonce["tag"], choice=nonce["choice"],
+                  nonce_sha256=nonce["hash"], via=given["via"])
     _record(ctx, taken, "accepted", now, answer_id)
 
 
@@ -423,7 +437,7 @@ async def _answer_option(ctx: Context, item: dict, nonce: sqlite3.Row, given: di
         raise GatewayError("not_answerable")
     if item["risk"]["level"] != "routine" and not (nonce["auth"] and nonce["destructive"]):
         raise GatewayError("risky_needs_unlock")
-    ctx.switches.take_typed(cfg.ha.iphone, item["risk"]["level"] == "risky", now)
+    ctx.switches.take_typed(given["iphone"], item["risk"]["level"] == "risky", now)
     answer_id, given_at = new_uuid(), ts(arrived)
     path = "watch" if via == "watch" else "notification"
     receipt = new_receipt("accepted", None, None, now)
@@ -734,7 +748,7 @@ async def _reply(ctx: Context, item: dict, nonce: sqlite3.Row, given: dict) -> s
     chats._check_switches(ctx, route, now)
     text = chats._check_chat(ctx, chat, {"text": given["reply_text"] or "", "as_command": False, "confirm": None}, now,
                              route)
-    ctx.switches.take_typed(ctx.cfg.ha.iphone, False, now)
+    ctx.switches.take_typed(given["iphone"], False, now)
     answer_id, via, chat_id = new_uuid(), given["via"], chat["id"]
     message = blank_message(chat_id, answer_id, "john", ts(now))
     message.update(via="ha", text=text, binding=chat["chat"]["binding"] if route == "discussion" else None,

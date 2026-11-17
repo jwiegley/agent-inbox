@@ -328,6 +328,16 @@ NOTIFICATION: dict[str, tuple[str, ...]] = {
                 "1 blocking item"),
     "push_test": ("Notifications are on for this browser.",),
 }
+# C11.12, the terminal's line once it has revoked the device that is the notifier's phone, by `agent-inbox revoke`
+# or by `pair`'s offer (C3.6, C6.1), in the table's row order: the first where gateway.toml's `ha_iphone` holds that
+# device's id, and the second where it holds a pairing's name (C7.6). `{id}` is the revoked device's id and `{name}`
+# the name as the key holds it.
+PHONE_REVOKED: dict[str, str] = {
+    "id": "{id} was ha_iphone in gateway.toml: Home Assistant's notifications are off until that key names an "
+          "active device",
+    "name": "{id} was the phone, which ha_iphone names as {name}: Home Assistant's notifications are off until a "
+            "browser is paired under that name",
+}
 # C11.11's first row by the item's kind: the `{kind}` of a notification's title.
 KIND_LABELS: dict[str, str] = {"poll": "POLL", "yesno": "YES/NO", "chat": "CHAT", "notice": "NOTICE"}
 

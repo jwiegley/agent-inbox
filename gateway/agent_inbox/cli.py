@@ -28,22 +28,20 @@ from agent_inbox.launch import data_dir
 from agent_inbox.limits import Switches, make_kill_switch
 from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, confirm_pairing, issue_pair_code,
-                                 revoke_device, roster)
+                                 phone_id, revoke_device, roster)
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
 from agent_inbox.routercopy import DEV_REPO, PATHSPECS, _blob, _hashes, approve, repo_of, router_status
-from agent_inbox.sanitize import sanitize
+from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
 from agent_inbox.server import AlreadyServing, pin_of, serve, serving
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import WrongEnvironment, open_ro, open_store
-from agent_inbox.vocab import REFUSALS, REPORT_LINES, GatewayError, error_body, pair_confirm_prompt
+from agent_inbox.vocab import (PHONE_REVOKED, REFUSALS, REPORT_LINES, GatewayError, error_body,
+                               pair_confirm_prompt)
 
 Handler = Callable[[argparse.Namespace, Config | StatePaths], int]
 QRENCODE_TIMEOUT_S = 10
 # What John types to say yes, when the codes match or to approve a commit; anything else, nothing included, is no
 CONFIRMATIONS = ("y", "yes")
-# The most characters of the name that `pair --name` gives a browser (C6.1), counted as it is kept: the name rides
-# in the roster of every sync
-WEB_NAME_MOST = 64
 
 
 @dataclass(frozen=True)
@@ -216,7 +214,7 @@ def pair(args: argparse.Namespace, cfg: Config) -> int:
 def _pair(db: sqlite3.Connection, cfg: Config, name: str, rekey: str | None) -> int:
     web = cfg.listen == "loopback"
     if web:
-        name = " ".join(sanitize(name).split())  # the device's name, which the code's row keeps (C6.2)
+        name = pairing_name(name)  # the device's name, which the code's row keeps (C6.2)
         if not name:
             print("--name must hold something visible", file=sys.stderr)
             return 1
@@ -332,7 +330,12 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
     behind. On `y` or `yes` the device is revoked as `agent-inbox revoke` revokes one, with no factor, and `revoked
     <id>` is printed; where it was the device that gateway.toml's `ha_iphone` names, Home Assistant's path is off
     from then (C7.7), web push going on where a browser holds a subscription, and stderr says so
-    (`_say_ha_iphone_revoked`). Anything else, the end of input included, leaves the device as it is."""
+    (`_say_ha_iphone_revoked`). Anything else, the end of input included, leaves the device as it is.
+
+    Where `ha_iphone` holds a pairing's name and that name is `device`'s, the phone's browser paired again, the
+    older entry was the phone until `device` became active beside it, and from then neither is (`pairing.phone`):
+    its revocation here is none of the phone's, nothing is said on stderr, and `device` is the phone from it, with
+    no change of configuration."""
     ha_iphone = None if cfg.ha is None else cfg.ha.iphone
     older = [other for other in roster(db)
              if other["device_id"] != device["device_id"] and other["state"] == "active"
@@ -345,33 +348,40 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
             answer = ""
         if answer.strip().lower() not in CONFIRMATIONS:
             continue
+        named = phone_id(db, ha_iphone)
         revoke_device(db, older_id, "terminal", time.time(), ha_iphone=ha_iphone)
         print(f"revoked {older_id}")
-        _say_ha_iphone_revoked(cfg, older_id)
+        _say_ha_iphone_revoked(cfg, older_id, named)
 
 
-def _say_ha_iphone_revoked(cfg: Config, device_id: str) -> None:
+def _say_ha_iphone_revoked(cfg: Config, device_id: str, named: str | None) -> None:
     """After the terminal has revoked `device_id`, by `agent-inbox revoke` or by `pair`'s offer (C3.6, C6.1): where it
-    is the device that gateway.toml's `ha_iphone` names, stderr says `<id> was ha_iphone in gateway.toml: Home
-    Assistant's notifications are off until that key names an active device`. The line is of Home Assistant's path,
-    which is the one that device carries; one act has one answer, whichever command did it (M3 of the whole-branch
-    review). Nothing is said of any other device, or with no configuration of Home Assistant's."""
-    if cfg.ha is not None and device_id == cfg.ha.iphone:
-        print(f"{device_id} was ha_iphone in gateway.toml: Home Assistant's notifications are off until that key "
-              "names an active device", file=sys.stderr)
+    is the device that gateway.toml's `ha_iphone` named, `named` being that device's id as it was read just before
+    the revocation (`pairing.phone_id`), stderr says its row of C11.12 (`vocab.PHONE_REVOKED`). Where the key holds
+    the device's id: `<id> was ha_iphone in gateway.toml: Home Assistant's notifications are off until that key
+    names an active device`. Where it holds a pairing's name, of which that device was the one active device:
+    `<id> was the phone, which ha_iphone names as <name>: Home Assistant's notifications are off until a browser is
+    paired under that name`, which is what is true then, no change of the key being needed. The line is of Home
+    Assistant's path, which is the one that device carries; one act has one answer, whichever command did it (M3 of
+    the whole-branch review). Nothing is said of any other device, or with no configuration of Home Assistant's."""
+    if cfg.ha is not None and device_id == named:
+        name = cfg.ha.phone_name
+        print(PHONE_REVOKED["id" if name is None else "name"].format(id=device_id, name=name), file=sys.stderr)
 
 
 @command("revoke", "revoke a device at hera, which needs no factor",
          (("device",), {"metavar": "DEVICE", "help": "the device's id"}))
 def revoke(args: argparse.Namespace, cfg: Config) -> int:
     """Revoke DEVICE as the terminal (C3.6, design §13.8): print `revoked <id>` and return 0, or say that there is no
-    such device and return 1. Where gateway.toml holds the notifier's configuration, the revocation is told which
-    device is its iPhone, whose nonces and queue go with it (C7.7); and where DEVICE is that one, stderr says that
-    Home Assistant's path is off, in the line that `pair`'s offer has for the same act (`_say_ha_iphone_revoked`)."""
+    such device and return 1. Where gateway.toml holds the notifier's configuration, the revocation is told what
+    names its iPhone, the key's device id or its pairing's name, whose nonces and queue go with it (C7.7); and where
+    DEVICE is that one, stderr says that Home Assistant's path is off, in the line that `pair`'s offer has for the
+    same act (`_say_ha_iphone_revoked`)."""
     db = open_store(cfg.store_path, cfg.env)
+    ha_iphone = None if cfg.ha is None else cfg.ha.iphone
     try:
-        device = revoke_device(db, args.device, "terminal", time.time(),
-                               ha_iphone=None if cfg.ha is None else cfg.ha.iphone)
+        named = phone_id(db, ha_iphone)
+        device = revoke_device(db, args.device, "terminal", time.time(), ha_iphone=ha_iphone)
     except GatewayError as err:
         if err.code != "not_found":  # the terminal revokes any device, so nothing else can refuse it
             raise
@@ -380,7 +390,7 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     finally:
         db.close()
     print(f"revoked {device['device_id']}")
-    _say_ha_iphone_revoked(cfg, device["device_id"])
+    _say_ha_iphone_revoked(cfg, device["device_id"], named)
     return 0
 
 

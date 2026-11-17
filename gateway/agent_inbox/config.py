@@ -17,6 +17,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_inbox import ids
+from agent_inbox.sanitize import WEB_NAME_MOST, pairing_name, sanitize
 
 PORTS = {"prod": 7443, "dev": 7444}  # CC-1: defaults, which `gateway.toml` may override
 STATE_DIRS = {"prod": "agent-inbox", "dev": "agent-inbox-dev"}  # under ~/.local/share
@@ -172,9 +173,15 @@ class HaConfig:
     secret_sha256: str  # the SHA-256 of Home Assistant's secret, in lowercase hex; the secret is never hera's
     user_id: str  # John's Home Assistant user id, the `user_id` of H3
     watch_id: str  # the Watch's `sourceDeviceID`; empty where no Watch is told apart
-    iphone: str  # the device id that John's iPhone has in the roster (C7.7)
+    iphone: str  # `ha_iphone` as written: the phone's device id in the roster, or its pairing's name (C7.6, C7.7)
     webhook_pin: str | None  # the SHA-256 of the SubjectPublicKeyInfo of Home Assistant's certificate, or none
     webhook_http: bool  # true says in so many words that the webhook is called over plain http
+
+    @property
+    def phone_name(self) -> str | None:
+        """The pairing's name by which `ha_iphone` names the phone (C7.6; John's decision of 2026-11-17), or None
+        where it names it by its device id: a value in a device id's form (C0.5) is an id, and any other a name."""
+        return None if ids.DEVICE_ID.fullmatch(self.iphone) else self.iphone
 
 
 @dataclass(frozen=True)
@@ -262,9 +269,7 @@ def _ha_config(raw: dict) -> HaConfig | None:
     watch_id = _setting(raw, "ha_watch_id", str, None)
     if len(watch_id) > 64 or any(unicodedata.category(char) == "Cc" for char in watch_id):
         raise ValueError("gateway.toml: ha_watch_id must be at most 64 characters, none of them a control")
-    iphone = _setting(raw, "ha_iphone", str, None)
-    if not ids.DEVICE_ID.fullmatch(iphone):
-        raise ValueError("gateway.toml: ha_iphone must be a device id, 12 characters of lowercase hex")
+    iphone = _phone(_setting(raw, "ha_iphone", str, None))
     return HaConfig(
         host=host,
         secret_sha256=secret_sha256,
@@ -274,6 +279,29 @@ def _ha_config(raw: dict) -> HaConfig | None:
         webhook_pin=_sha256_hex(raw, "ha_webhook_pin") if "ha_webhook_pin" in raw else None,
         webhook_http=_setting(raw, "ha_webhook_http", bool, False),
     )
+
+
+def _phone(value: str) -> str:
+    """`ha_iphone`'s value, held to its form (C7.6; John's decision of 2026-11-17): a device id (C0.5), which names
+    that device, or a pairing's name, which names whichever active device carries it (`pairing.phones`). A name is
+    held to what `agent-inbox pair --name` would keep of it (`sanitize.pairing_name`, and the pairing's own second
+    pass of `sanitize`), so that it is compared with a device's name exactly as the roster keeps one: one that would
+    be kept as nothing visible, as more than WEB_NAME_MOST characters, or otherwise than it is written here, a
+    control character or a space at either end or two together in it, names no browser that `pair` can make and is
+    refused by the key's name and the reason. The value is never said: at setup the notifier's values are pasted
+    side by side, and what stands in this one's place may be any of them."""
+    if ids.DEVICE_ID.fullmatch(value):
+        return value
+    kept = pairing_name(value)
+    if not kept:
+        reason = "which holds something visible"
+    elif len(kept) > WEB_NAME_MOST:
+        reason = f"of at most {WEB_NAME_MOST} characters"
+    elif sanitize(kept) != value:
+        reason = "as agent-inbox pair --name would keep it"
+    else:
+        return value
+    raise ValueError(f"gateway.toml: ha_iphone must be a device id or a pairing's name {reason}")
 
 
 def loopback_origin(port: int) -> str:
