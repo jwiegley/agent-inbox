@@ -311,6 +311,15 @@ export class StreamModel {
     return [...itemsOf(under(this.#filter, this.#latest.blocking)), ...itemsOf(under(this.#filter, this.#latest.rest))];
   }
 
+  // The items of the newest update in the stream's true order, whatever the
+  // filter hides: what the filter's sheet offers its choices from (S5.5), so
+  // that a filter on one host still offers the others. The arrivals held
+  // behind the pill are among them, and the items being sent are not, as in
+  // `rows`.
+  get unfiltered(): Item[] {
+    return [...itemsOf(this.#latest.blocking), ...itemsOf(this.#latest.rest)];
+  }
+
   // The ids of the items shown, in display order: orderedIds without the arrivals held behind the pill.
   get displayedIds(): string[] {
     const view = this.view.get();

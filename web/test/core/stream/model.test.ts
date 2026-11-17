@@ -878,6 +878,25 @@ describe("the stream's model: this client's own", () => {
     expect([m.displayedIds, view(m).pill]).toEqual([ORDER.filter((id) => id !== notice), "1 new \u2191"]);
   });
 
+  // What a filter's sheet offers its choices from (S5.5): the items of the
+  // newest update whatever the filter hides, in the stream's true order, the
+  // held arrivals among them and the items being sent left out, as the rows are.
+  it("theUnfilteredItemsAreTheTrueOrderWhateverTheFilterHides", () => {
+    const m = modelOf();
+    expect(m.unfiltered.map((one) => one.id)).toEqual(ORDER);
+    expect(m.unfiltered).toEqual(m.rows);
+    m.setFilter(f({ host: "andoria-08" }));
+    expect(m.rows.length).toBeLessThan(ORDER.length);
+    expect(m.unfiltered.map((one) => one.id)).toEqual(ORDER);
+    m.setFilter(f({ kinds: ["no-such-kind"] }));
+    expect([m.rows, m.unfiltered.map((one) => one.id)]).toEqual([[], ORDER]);
+    // An arrival held behind the pill is among them, as it is in the true order; an item being sent is not.
+    m.setHolding(true);
+    update(m, [...basicItems(), arrival("page:0123456789abcdef0123456789abcdef", NEW_PAGE)], { local: marks({ sending: ["qna:2b3b5c56de32"] }) });
+    expect(m.unfiltered.map((one) => one.id).sort()).toEqual([...ORDER.filter((id) => id !== "qna:2b3b5c56de32"), NEW_PAGE].sort());
+    expect(new StreamModel(() => T0).unfiltered).toEqual([]);
+  });
+
   it("theIdleTimeAndTheDeparturesKeptAreTheDesignsNumbers", () => {
     expect([FILTER_IDLE_MS, DEPARTURES_KEPT]).toEqual([600_000, 100]);
   });
