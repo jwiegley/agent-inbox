@@ -505,10 +505,12 @@ class Notifier:
 
 
 def settle_unconfigured(ctx: Context, now: float) -> None:
-    """What a start does where gateway.toml holds no configuration for the notifier (C7.6; rulings-2c.md, 13; F3 and
-    F8 of the whole-branch review). There is then no Notifier and no step, so nothing would ever do what the off
-    step's upkeep does in time; and with no configuration `/v1/ha/*` answers 404, so nothing new can arise. So it is
-    done here, once and whatever the times, in one transaction:
+    """What a start does where gateway.toml holds no configuration of Home Assistant's (C7.6; rulings-2c.md, 13; F3
+    and F8 of the whole-branch review). There is then no Notifier and no step, or with web push configured a
+    notifier whose every step finds Home Assistant not on and posts nothing to it (C7.10, "Push alone"), so nothing
+    would do in time, for a failed report's 600 s or an episode's day, what is done here; and with no configuration
+    `/v1/ha/*` answers 404, so nothing new can arise. So it is done here, once and whatever the times, in one
+    transaction:
 
     - what the sender kept of Home Assistant's outage and of `ha-down` is forgotten (`meta.ha_outage`,
       `meta.ha_down`), a failed report still inside its 600 s with it, and an open `ha-down` notice is cleared,

@@ -178,8 +178,8 @@ def concerned(ctx: Context, item: dict, now: float) -> bool:
 
 def turn_off(db: sqlite3.Connection) -> None:
     """The notifier is off: the moment it was on is forgotten, in a transaction of its own, so that the next time it
-    is on it turns on afresh (C7.8). The iPhone it was on with is kept (`meta.ha_on_device`). Nothing is written
-    while that moment is forgotten already."""
+    is on it turns on afresh (C7.8). The device it was on with is kept (`meta.ha_on_device`), an iPhone's id or the
+    word `push` (`Notifier.on_device`). Nothing is written while that moment is forgotten already."""
     if meta_get(db, ON_SINCE_KEY) is not None:
         with txn(db):
             db.execute("DELETE FROM meta WHERE key = ?", (ON_SINCE_KEY,))
@@ -346,8 +346,12 @@ def note_arrivals(db: sqlite3.Connection, now: float, *, after: int = 0,
     `after` is the seq up to which a step before this one has judged the items (`newest`), 0 for none: only the
     items changed since are read, and a row of the stream that does not notify, which has no row to mark it as seen,
     is not parsed again at every step (M6 of the whole-branch review). Whether an item notifies is in its own
-    fields, so one that did not, unchanged, still does not. An item that a declaration makes arrive again needs no
-    reading here: its row waits already (`arrive_again`), and `fall_due` judges every row that waits."""
+    fields, so one that did not, unchanged, still does not; but for the notice of a carrier's own outage, which
+    notifies or not by `unsent`, the carriers that are on at the step. One that was passed over while no carrier
+    was on to carry it, unchanged, is not read again when a second carrier comes on, as a browser that subscribes
+    during the outage, until it changes or the gateway starts again: it is not sent to that carrier (M8 of the
+    whole-branch review, parked: the page itself shows health). An item that a declaration makes arrive again needs
+    no reading here: its row waits already (`arrive_again`), and `fall_due` judges every row that waits."""
     arrived = [item for item in _unseen(db, after) if level_of(item, unsent) is not None]
     if not arrived:
         return

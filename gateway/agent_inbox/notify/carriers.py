@@ -5,10 +5,13 @@ One policy decides, once for an item, that a notification is due, of what kind a
 carrier, Home Assistant and each device that holds a push subscription, delivers that decision by itself and keeps
 its own queue, its own card state and its own outage. The dispatcher's sender interface is Home Assistant's
 `Sender`'s own, every method and attribute of it read from and written to that sender and nothing added, because
-seven of the policy's ten callers and the whole of the existing suite queue with it for Home Assistant alone: a
-clear, a changed item's fresh card, an answer's line, the card behind a refused tap and what a turning on owes the
-iPhone are never another carrier's. The decisions, `unsent`, `card`, `again`, `join` and `all_out`, are the only
-places where a second carrier is queued for, and the pump the one place where its queue is sent.
+most of the policy's callers and the whole of the existing suite queue with it for Home Assistant alone: a clear, a
+changed item's fresh card, an answer's line, the card behind a refused tap and what a turning on owes the iPhone
+are never another carrier's. The decisions, `unsent`, `card`, `follows`, `again`, `join` and `all_out`, are the only
+places where the policy reaches a second carrier through the dispatcher, and the pump the one place where its queue
+is sent. A push device is queued for in four places more, each the push sender's own and none the dispatcher's: the
+line of a close (`PushSender.withdraw`), a summary that was owed (`PushSender.queue_owed`), the join of its queued
+first cards when its own outage opens (`PushSender._join_queued`), and a browser's test (`api.push`).
 
 A card, a re-page and a join are queued for Home Assistant as the policy queued them before the dispatcher stood
 here, and beside it for each device that holds a push subscription (`PushSender.devices`), in the caller's
@@ -108,7 +111,9 @@ class Dispatcher:
         return self.ha.at_start(now)
 
     def sent_today(self, now: float) -> int:
-        """`Sender.sent_today`: the bodies that Home Assistant accepted in the UTC day of `now`."""
+        """`Sender.sent_today`: the day's count for the UTC day of `now` (C7.8), as Home Assistant's sender keeps
+        it: the bodies that Home Assistant accepted while it is a carrier, and with push alone the decisions that
+        a push device accepted, each once, which the push sender counts under the same key (`push._count_one`)."""
         return self.ha.sent_today(now)
 
     def mode(self, now: float) -> str:
