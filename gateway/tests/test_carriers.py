@@ -1,10 +1,12 @@
-"""The dispatcher (the design of 2026-11-16, 10.3, "How a decision reaches the carriers"): what `ctx.notifier.sender`
-is. Its sender's interface is Home Assistant's `Sender`'s own, read and written through. With Home Assistant alone
-behind it, on `ha_ctx`, its five decisions, `unsent`, `card`, `again`, `join` and `all_out`, come to what the policy
-did before it stood there, and write nothing of web push. With push devices beside Home Assistant, on `push_ctx`, a
-due item's card, a re-page and a join reach every carrier (C7.8, "The carriers"): each device has a queue and a
-summary of its own; and a close is withdrawn by each carrier where its own card stands (C7.9, "Withdrawal"). Time is
-the context's clock."""
+"""The dispatcher (the design of 2026-11-16, 10.3, "How a decision reaches the carriers" and "A carrier's outage does
+nothing to the other"): what `ctx.notifier.sender` is. Its sender's interface is Home Assistant's `Sender`'s own, read
+and written through. With Home Assistant alone behind it, on `ha_ctx`, its five decisions, `unsent`, `card`, `again`,
+`join` and `all_out`, come to what the policy did before it stood there, and write nothing of web push. With push
+devices beside Home Assistant, on `push_ctx`, a due item's card, a re-page and a join reach every carrier (C7.8, "The
+carriers"): each device has a queue and a summary of its own; a close is withdrawn by each carrier where its own card
+stands (C7.9, "Withdrawal"); and a carrier's outage is its own, which keeps a first card from that carrier alone,
+concerns the decision only while every carrier is out, and is told of by the other carrier. Time is the context's
+clock."""
 import json
 
 import pytest
@@ -24,8 +26,10 @@ from tests.helpers import (CTX_NOW, client_for, enrol_web, ha_burst, ha_ctx, ha_
                            run)
 from tests.test_ha_intake import code_of, intake, tap
 from tests.test_notifier_replay import PUSH
-from tests.test_policy import SUMMARY_TAG, accept_into, day_count, leave, mark_still_open, queue, refuse, summaries
+from tests.test_policy import (SUMMARY_TAG, Notices, accept_into, arrivals, day_count, leave, mark_still_open, queue,
+                               refuse, summaries)
 from tests.test_policy import cards as ha_cards
+from tests.test_push_sender import any_status, cards  # noqa: F401  (`any_status` is a fixture, taken by its name)
 
 
 def push_rows(ctx):
@@ -324,3 +328,136 @@ def test_each_carrier_withdraws_its_own_card_once_and_the_device_gets_no_clear(t
     assert [kind for _, kind, _, _ in kinds(ctx)] == ["item", "replacement"]
     assert pushes(ctx)[-1][1]["body"] == posts[1]["body"]   # the same line, said by each carrier itself
     assert notification(ctx.db, item["tag"])["result"] == "cleared"
+
+
+def out_for_135_s(ctx):
+    """One time-sensitive notice falls due and goes unaccepted, by whichever carrier refuses, through 135 s: that
+    carrier's outage is open, and its queue still holds the notice."""
+    notice = Notices(ctx).once("reconcile", ctx.clock.now(), n=2)
+    ha_due(ctx)
+    for dt in (5, 10, 20, 40, 60):
+        ha_step(ctx, dt)
+    return notice
+
+
+def test_home_assistant_in_its_outage_takes_no_first_card_while_a_device_delivers(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    ctx.notifier.sender.post = refuse
+    notice = out_for_135_s(ctx)
+    assert ctx.notifier.sender.outage() and not ctx.notifier.sender.all_out(ctx.clock.now())
+    assert kinds(ctx) == [(mac, "item", notice["tag"], "time-sensitive")]                  # the device took it
+    item, down = poll(ctx), get_item(ctx.db, "pipe:ha-down:1")
+    ha_due(ctx)                                             # not every carrier is out: the item takes a place
+    assert kinds(ctx)[-2:] == [(mac, "item", item["tag"], "active"),                       # and behind it, word of
+                               (mac, "item", down["tag"], "time-sensitive")]               # Home Assistant's outage
+    assert notification(ctx.db, item["tag"])["result"] == "summarized"                     # Home Assistant's own join
+    assert [(what, tag) for what, tag, _ in queue(ctx)] == [("item", notice["tag"]), ("summary", SUMMARY_TAG)]
+    assert (mac, SUMMARY_TAG) not in cards(ctx)             # no other carrier's summary
+    ctx.notifier.sender.post = accept_into(posts)
+    ha_step(ctx, 60)                                        # its return
+    assert [post["tag"] for post in posts] == [notice["tag"], SUMMARY_TAG]
+    assert posts[1]["body"] == "1 blocking item from hera"
+    within = poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)                                             # 20 s into the 180 s of its return
+    assert notification(ctx.db, within["tag"])["result"] == "summarized" and kinds(ctx)[-1][2] == within["tag"]
+    ha_step(ctx, 200)
+    after = poll(ctx, item_id="qna:bbbbbbbbbbbb")
+    ha_due(ctx)
+    assert ha_cards(posts)[-1][0] == after["tag"] and kinds(ctx)[-1][2] == after["tag"]
+
+
+def test_a_device_in_its_outage_takes_no_first_card_while_home_assistant_delivers(tmp_path, any_status):
+    ctx, posts, (mac, pad) = push_ctx(tmp_path, ha=True, browsers=2)
+    fakepush.answer_with(ctx.cfg, 503)
+    notice = out_for_135_s(ctx)
+    assert all(ctx.notifier.push.out(device, ctx.clock.now()) for device in (mac, pad))
+    assert not ctx.notifier.sender.all_out(ctx.clock.now()) and posts[0]["tag"] == notice["tag"]
+    item, down = poll(ctx), get_item(ctx.db, "pipe:push-down:1")
+    ha_due(ctx)
+    assert ha_cards(posts)[-2:] == [(item["tag"], "active"), (down["tag"], "time-sensitive")]  # and word of push's
+    assert notification(ctx.db, item["tag"])["result"] == "sent"
+    assert [cards(ctx)[(device, item["tag"])] for device in (mac, pad)] == [("summarized", 0)] * 2
+    assert not [post for post in posts if post["tag"] == SUMMARY_TAG]                    # Home Assistant joined nothing
+    assert [row["what"] for row in ctx.notifier.push.queued(mac)] == ["item", "summary"]  # the notice, then its summary
+
+
+def test_only_with_every_carrier_out_does_an_outage_concern_the_decision(tmp_path, any_status):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    ctx.notifier.sender.post = refuse
+    fakepush.answer_with(ctx.cfg, 503)
+    out_for_135_s(ctx)
+    assert ctx.notifier.sender.all_out(ctx.clock.now())
+    item = poll(ctx)
+    ha_due(ctx)                                             # the decision's own join: one for every carrier
+    assert notification(ctx.db, item["tag"])["result"] == "summarized"
+    assert cards(ctx)[(mac, item["tag"])] == ("summarized", 0)
+    assert ("summary", SUMMARY_TAG, None) in queue(ctx)
+    assert "summary" in [row["what"] for row in ctx.notifier.push.queued(mac)]
+    assert meta_get(ctx.db, "ha_windows") is None           # no place was taken for it
+
+
+def test_each_carriers_own_outage_notice_goes_to_the_other_and_never_to_itself(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    assert ctx.notifier.sender.unsent() == ()
+    ctx.notifier.sender.post = refuse
+    out_for_135_s(ctx)                                      # the upkeep opens `ha-down`
+    down = get_item(ctx.db, "pipe:ha-down:1")
+    ha_step(ctx); ha_step(ctx, 20)
+    assert arrivals(ctx)[down["id"]] == ("settled", 0)
+    assert kinds(ctx)[-1] == (mac, "item", down["tag"], "time-sensitive")
+    assert pushes(ctx)[-1][1]["body"].startswith("Notifications down: Home Assistant unreachable since ")
+    assert down["tag"] not in [tag for _, tag, _ in queue(ctx)]                            # never queued for itself
+    alone, _ = ha_ctx(tmp_path / "alone")
+    assert alone.notifier.sender.unsent() == ("pipe:ha-down:", "pipe:push-down:")          # with one carrier, as today
+
+
+def test_push_down_reaches_the_phone_through_home_assistant(tmp_path, any_status):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    fakepush.answer_with(ctx.cfg, 503)
+    out_for_135_s(ctx)                                      # the upkeep opens `push-down`
+    down = get_item(ctx.db, "pipe:push-down:1")
+    ha_step(ctx); ha_step(ctx, 20)
+    assert posts[-1]["tag"] == down["tag"] and posts[-1]["level"] == "time-sensitive"
+    assert posts[-1]["body"].startswith("Web push down since ")
+    assert down["tag"] not in [row["tag"] for row in ctx.notifier.push.queued(mac)]
+
+
+def test_a_time_sensitive_card_and_one_that_follows_the_carriers_own_are_queued_whatever_its_outage(tmp_path):
+    ctx, posts, (mac, pad) = push_ctx(tmp_path, ha=True, browsers=2)
+    sender = ctx.notifier.sender
+    urgent, standing, first = (poll(ctx, item_id=f"qna:{n:012x}") for n in range(1, 4))
+    told = []
+    ctx.bus.notify = lambda: told.append(True)
+    with txn(ctx.db):                                       # Home Assistant and the Mac are out; the iPad delivers
+        meta_set(ctx.db, "ha_outage", json.dumps({"open": True, "failed_at": CTX_NOW - 130, "ended_at": None}))
+        ctx.db.execute("UPDATE push_subscriptions SET outage_open = 1, failed_at = ?, state = 'failing' "
+                       "WHERE device_id = ?", (CTX_NOW - 130, mac))
+        set_notified(ctx.db, standing["tag"], standing["id"], CTX_NOW, ctx.tag_key, result="sent", count=1,
+                     first_at=CTX_NOW)                      # a card of `standing` is on the phone, and on the Mac
+        ctx.db.execute("INSERT INTO push_cards VALUES (?, ?, ?, 'active', 1.0, 1.0, 1, 'sent', NULL)",
+                       (mac, standing["tag"], standing["id"]))
+        sender.card(urgent, CTX_NOW, level="time-sensitive")
+        sender.card(standing, CTX_NOW, level="passive")
+        sender.card(first, CTX_NOW, level="passive")
+    assert not sender.all_out(CTX_NOW) and told == [True]   # the bus is told of the one `notified` that changed
+    held = [("item", urgent["tag"], "time-sensitive"), ("item", standing["tag"], "passive"),
+            ("summary", SUMMARY_TAG, None)]
+    assert queue(ctx) == held and notification(ctx.db, first["tag"])["result"] == "summarized"
+    rows = {device: ctx.notifier.push.queued(device) for device in (mac, pad)}
+    assert [(row["what"], row["tag"], row["level"]) for row in rows[mac]] == held
+    assert cards(ctx) == {(mac, standing["tag"]): ("sent", 1), (mac, first["tag"]): ("summarized", 0)}
+    assert [(row["what"], row["tag"], row["level"]) for row in rows[pad]] == [
+        ("item", item["tag"], level) for item, level in ((urgent, "time-sensitive"), (standing, "passive"),
+                                                         (first, "passive"))]
+    assert [row["decision"] for row in rows[mac]] == [row["decision"] for row in rows[pad]] == [1, 2, 3]
+
+
+def test_a_carrier_that_is_not_on_is_none_of_every_carrier_and_carries_no_notice(tmp_path):
+    ctx, _, (mac,) = push_ctx(tmp_path)                     # no configuration of Home Assistant's
+    sender = ctx.notifier.sender
+    assert not ctx.notifier.ha_on() and sender.unsent() == ("pipe:push-down:",)    # `ha-down` would go by push
+    assert not sender.all_out(CTX_NOW)
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE push_subscriptions SET outage_open = 1, failed_at = ?, state = 'failing'",
+                       (CTX_NOW - 130,))
+    assert sender.all_out(CTX_NOW)                          # the one device is every carrier that is on

@@ -18,6 +18,14 @@ which is taken only where a device is queued for, and counts toward the day only
 while it is one the day's count is its own, each body that it accepts (C7.8). The pump is Home Assistant's, as it
 was, and then each device's.
 
+A carrier's outage is its own (10.3, "A carrier's outage does nothing to the other"). Home Assistant is out while
+its outage is open and for the 180 s after it ended, its return (`Sender.outage`, `Sender.outage_ended_at`), and a
+push device likewise by its own subscription's row (`PushSender.out`). An outage concerns the policy's decision only
+while every carrier that is on is out (`all_out`). While another delivers, a carrier that is out is judged by its own
+state alone where a card is queued (`card`): it takes no first card of a blocking item, which joins that carrier's
+summary and no other's. And the notice of a carrier's own outage is never queued for that carrier, and goes by the
+other where one is on (`unsent`, `card`).
+
 With Home Assistant alone behind it, no push sender given or no device subscribed, each decision comes to what the
 policy did before the dispatcher stood here, and nothing of web push is written.
 """
@@ -123,16 +131,50 @@ class Dispatcher:
     # The decisions: the only places where more than one carrier is reached, each in the caller's transaction.
 
     def unsent(self) -> tuple[str, ...]:
-        """The id prefixes of the notices that no carrier is on to carry (10.3, item 6): the notice of a carrier's
-        own outage goes by the other carrier, where one is on. With Home Assistant alone that is both of
-        OWN_NOTICES, its own and the one that no push device is there to raise."""
-        return tuple(OWN_NOTICES.values())
+        """The id prefixes of the notices that no carrier is on to carry (10.3, item 6), which then notify no
+        longer (`policy.level_of`): the notice of a carrier's own outage goes by the other carrier, where one is
+        on, and nowhere with one carrier. With no push device that is both of OWN_NOTICES, Home Assistant's own
+        and the one that no push device is there to raise. With a push device `ha-down` is carried, by push; and
+        `push-down` is carried while Home Assistant is on, and with push alone is the one that is not."""
+        if not self._devices():
+            return tuple(OWN_NOTICES.values())
+        return () if self._ha_on() else (OWN_NOTICES["push"],)
 
     def card(self, item: dict, now: float, *, level: str) -> None:
-        """A due item's own notification (10.3, item 1), queued at `level` for each carrier: for Home Assistant, an
-        `item` row under the item's tag; and for each push device an `item` row of its own queue under that tag."""
-        self.ha.enqueue(item["tag"], "item", now, level=level)
-        self._card_for(self._devices(), item, now, level)
+        """A due item's own notification (10.3, item 1), at `level`, for each carrier in turn, Home Assistant and
+        then each push device, by one rule for both kinds, each carrier judged by its own state alone:
+
+        - a carrier is given nothing of the notice of its own outage (OWN_NOTICES): Home Assistant nothing of an
+          item whose id begins `pipe:ha-down:`, and no push device anything of one that begins `pipe:push-down:`;
+        - a carrier that is out at `now`, in its outage or its return (`_ha_out`, `PushSender.out`), takes no first
+          card of a blocking item, a card whose `level` is not `time-sensitive` under a tag where that carrier has
+          had no body accepted (`_ha_carded`, `PushSender.carded`): the item joins that carrier's summary and no
+          other's, Home Assistant's by `policy.join_summary`, the bus then being told, since the item's `notified`
+          changed, and a device's by `PushSender.join`;
+        - in every other case the card is queued for the carrier: for Home Assistant an `item` row under the item's
+          tag, and for a push device an `item` row of its own queue under that tag. So a time-sensitive card, and
+          a card that follows the carrier's own, are queued whatever its outage.
+
+        What the call gives the push devices, cards and joins alike, is one decision: its number is taken once
+        (`push.next_decision`), and only where there is a device to give it to, so that Home Assistant alone writes
+        no `notify_decision`; and the first of its rows that a push service accepts counts toward the day only
+        while Home Assistant is not on, whose own count the day's otherwise is (C7.8)."""
+        tag = item["tag"]
+        if not item["id"].startswith(OWN_NOTICES["ha"]):
+            if level != "time-sensitive" and self._ha_out(now) and not self._ha_carded(tag):
+                policy.join_summary(self.ctx, self.ha, item, now)
+                self.ctx.bus.notify()
+            else:
+                self.ha.enqueue(tag, "item", now, level=level)
+        devices = [] if item["id"].startswith(OWN_NOTICES["push"]) else self._devices()
+        if not devices:
+            return
+        decision, counts = next_decision(self.ctx.db), not self._ha_on()
+        for device in devices:
+            if level != "time-sensitive" and self.push.out(device, now) and not self.push.carded(device, tag):
+                self.push.join(device, item, now, decision=decision, counts=counts)
+            else:
+                self.push.enqueue(device, tag, "item", now, level=level, decision=decision, counts=counts)
 
     def again(self, item: dict, now: float, *, level: str) -> None:
         """A re-page of `item` (10.3, item 3), queued at `level` for each carrier whose own card it is to follow:
@@ -174,9 +216,25 @@ class Dispatcher:
         for device in devices:
             self.push.enqueue(device, item["tag"], "item", now, level=level, decision=decision, counts=counts)
 
-    def all_out(self, now: float) -> bool:
-        """Whether every carrier that is on is in its outage or within 180 s of its return (10.3, "A carrier's
-        outage does nothing to the other"), which concerns every item (`policy.concerned`). With Home Assistant
-        alone that is its outage open, or ended under `policy.RETURN_S` ago."""
+    def _ha_out(self, now: float) -> bool:
+        """Whether Home Assistant is out at `now`: its outage is open (`Sender.outage`), or ended under
+        `policy.RETURN_S` ago, its return."""
         ended_at = self.ha.outage_ended_at()
         return self.ha.outage() or (ended_at is not None and now - ended_at < policy.RETURN_S)
+
+    def _ha_carded(self, tag: str) -> bool:
+        """Whether Home Assistant has had a body accepted under `tag`, the test by which the opening of its outage
+        tells a first card from one that follows its own (`policy.join_queued`): the tag's `notifications` row
+        counts one at least. A row that an item's join or a push device's acceptance made counts none."""
+        stands = notification(self.ctx.db, tag)
+        return stands is not None and stands["count"] > 0
+
+    def all_out(self, now: float) -> bool:
+        """Whether every carrier that is on is in its outage or within 180 s of its return (10.3, "A carrier's
+        outage does nothing to the other"), which alone concerns every item at the decision (`policy.concerned`):
+        Home Assistant while it is on (`_ha_out`), and each push device (`PushSender.out`). With no push device
+        that is Home Assistant's own state and nothing else is asked, as before a second carrier stood here."""
+        devices = self._devices()
+        if not devices:
+            return self._ha_out(now)
+        return (self._ha_out(now) or not self._ha_on()) and all(self.push.out(device, now) for device in devices)
