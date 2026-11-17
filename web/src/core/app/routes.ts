@@ -1,0 +1,83 @@
+// Routes, and what a browser may keep (the design, section 8: E16, D17; P9).
+// A browser's history is synced and logged, so a path names only a root or an
+// opaque tag, the title is the client's own words and a count, and
+// history.state holds the four identifiers of C0.5 and a screen's own number,
+// never a word that a session or John wrote. Nothing here touches the
+// browser: the shell hands in the path and the state it read, and writes what
+// these functions return.
+import { documentTitle, positronItem } from "../lines";
+import { isChannel, isItemId, isSessionId, isStewardName, isTag } from "../wire/ids";
+
+// A screen the path can name: a root, or an item by its notification tag (a
+// chat is an item and opens by its tag).
+export type Route = { name: "stream" } | { name: "item"; tag: string } | { name: "history" } | { name: "fleet" } | { name: "health" } | { name: "settings" } | { name: "pair" };
+
+// The roots, each at the path of its own name.
+const ROOTS: readonly Exclude<Route["name"], "item">[] = ["stream", "history", "fleet", "health", "settings", "pair"];
+
+// What stands before an item's tag in its path.
+const ITEM_PREFIX = "/item/";
+
+// The route of `pathname`, the URL's path alone, with no query and no
+// fragment: `/` is the stream, a root is `/` and its name, and an item is
+// `/item/` and a tag of the tag's form. Anything else is null, a root with a
+// slash after it and a path in other letters included.
+export function parseRoute(pathname: string): Route | null {
+  if (pathname === "/") return { name: "stream" };
+  if (pathname.startsWith(ITEM_PREFIX)) {
+    const tag = pathname.slice(ITEM_PREFIX.length);
+    return isTag(tag) ? { name: "item", tag } : null;
+  }
+  const name = ROOTS.find((root) => pathname === "/" + root);
+  return name === undefined ? null : { name };
+}
+
+// The path of `route`: the stream's own is `/stream`.
+export function routePath(route: Route): string {
+  return route.name === "item" ? ITEM_PREFIX + route.tag : "/" + route.name;
+}
+
+// What history.state holds for an entry. Its only strings are the four
+// identifiers of D17: an item's id, a session's id, a steward's name and a
+// topic's name. `scroll` is a screen's own number, its scroll offset.
+export interface HistoryState { v: 1; item_id?: string; session_id?: string; steward?: string; topic?: string; scroll?: number }
+
+// The value under the object's own `key`, or undefined for no such key: what
+// an object inherits is no part of a state.
+function own(raw: object, key: string): unknown {
+  return Object.hasOwn(raw, key) ? Reflect.get(raw, key) : undefined;
+}
+
+// The value under `key` when it is a string that passes `test`; else undefined.
+function identifier(raw: object, key: string, test: (text: string) => boolean): string | undefined {
+  const value = own(raw, key);
+  return typeof value === "string" && test(value) ? value : undefined;
+}
+
+// `raw` as a state that may be kept, and what a state read back is trusted
+// for: each identifier only when it has its form in C0.5, `scroll` only when
+// it is a safe integer of 0 or more. Every other key is dropped, and so is
+// every value out of form, so that no word reaches history.state by any key.
+// What is no object gives the state that holds nothing.
+export function cleanHistoryState(raw: unknown): HistoryState {
+  const state: HistoryState = { v: 1 };
+  if (typeof raw !== "object" || raw === null) return state;
+  const itemId = identifier(raw, "item_id", isItemId);
+  if (itemId !== undefined) state.item_id = itemId;
+  const sessionId = identifier(raw, "session_id", isSessionId);
+  if (sessionId !== undefined) state.session_id = sessionId;
+  const steward = identifier(raw, "steward", isStewardName);
+  if (steward !== undefined) state.steward = steward;
+  const topic = identifier(raw, "topic", isChannel);
+  if (topic !== undefined) state.topic = topic;
+  const scroll = own(raw, "scroll");
+  if (typeof scroll === "number" && Number.isSafeInteger(scroll) && scroll >= 0) state.scroll = scroll;
+  return state;
+}
+
+// The page's title: `Positron item` while a Positron item's screen is shown,
+// whose title would be agent text; else `Inbox`, with the unread count once
+// hera has sent one above 0.
+export function pageTitle(unread: number | null, positronOnScreen: boolean): string {
+  return positronOnScreen ? positronItem : documentTitle(unread);
+}
