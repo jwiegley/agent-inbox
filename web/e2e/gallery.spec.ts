@@ -3,11 +3,12 @@
 // look, drawn by the app's own components and sheets, measured where only a
 // browser can measure it. Text and boundaries meet their floors in both
 // themes; no state is told by colour alone; every icon is inside its box; a
-// label wraps and nothing is cut; every control is 44 by 44; the phone's
-// keyboard hides the bar and keeps the field in view; a sheet rides the foot
-// on a phone and is centred from 700; only a pane scrolls; a field keeps its
-// focus through a redraw beside it; hostile text stays text; and for a reader
-// who asked for less motion nothing moves.
+// label wraps and nothing is cut; two options side by side follow the
+// window's width; every control is 44 by 44; the phone's keyboard hides the
+// bar and keeps the field in view; a sheet rides the foot on a phone and is
+// centred from 700; only a pane scrolls; a field keeps its focus through a
+// redraw beside it; hostile text stays text; and for a reader who asked for
+// less motion nothing moves.
 //
 // The gallery is a page of the tests' own, handed to the browser under the
 // gateway's own origin and headers (e2e/support/gallery.ts). A test learns the
@@ -257,6 +258,43 @@ test("aLabelWrapsAndNothingIsCut", async ({ page }) => {
   // It wraps, and is taller for it; each short reply beside it keeps a chip's own height, and is not drawn as tall as it.
   for (const chip of whole) expect(chip.height).toBeGreaterThan(TARGET);
   expect(chips.filter((chip) => chip.text.length !== 40).map((chip) => chip.height)).toEqual([TARGET, TARGET, TARGET, TARGET, TARGET, TARGET, TARGET]);
+});
+
+// Two options side by side share the panel's width, so a label that has one
+// line in a wide window has three in a narrow one, and the button with it. A
+// window's width changes under a page that stays: a phone is turned, a window
+// is dragged. The options are laid out for the width they have now, each
+// time, and never keep the height of the width they were first drawn at.
+test("sideBySideOptionsFollowTheWindowsWidth", async ({ page }) => {
+  const whole = page.viewportSize();
+  if (whole === null) throw new Error("the project gives no viewport");
+  await openGallery(page);
+  const options = page.locator('.panel-options[data-style="sideBySide"]');
+  const laid = (): Promise<{ rows: number[]; buttons: number[]; spilt: number[] }> => options.evaluateAll((all) => {
+    const buttons = all.flatMap((one) => [...one.querySelectorAll(".btn")]);
+    return {
+      rows: all.map((one) => one.getBoundingClientRect().height), buttons: buttons.map((button) => button.getBoundingClientRect().height),
+      // How much more a button holds than it shows, down: none where its label is inside it.
+      spilt: buttons.map((button) => button.scrollHeight - button.clientHeight),
+    };
+  });
+  try {
+    for (const width of [1440, 390, 1440, 390]) {
+      const at = "at " + String(width) + " wide";
+      await page.setViewportSize({ width, height: whole.height });
+      await expect.poll(() => page.evaluate(() => window.innerWidth), at).toBe(width);
+      const found = await laid();
+      expect(found.buttons, at).toHaveLength(4);
+      expect(found.spilt, at + ": no label is outside its button").toEqual([0, 0, 0, 0]);
+      // Wide, each label is one line and each button a control's least height; narrow, the labels wrap and the buttons grow.
+      if (width === 1440) expect(found.buttons, at).toEqual([TARGET, TARGET, TARGET, TARGET]);
+      else for (const height of found.buttons) expect(height, at).toBeGreaterThan(TARGET);
+      // The two of a pair are one row, as tall as the taller of them.
+      expect(found.rows, at).toEqual([Math.max(...found.buttons.slice(0, 2)), Math.max(...found.buttons.slice(2))]);
+    }
+  } finally {
+    await page.setViewportSize(whole);
+  }
 });
 
 test("everyControlIsAtLeastFortyFourByFortyFour", async ({ page }) => {

@@ -550,7 +550,8 @@ describe("base.css", () => {
     expectDecls(base, ".panel-proposal", { "border-inline-start": "3px solid var(--line-strong)", "padding": "var(--s-3) var(--s-5)" });
     expectDecls(base, ".panel-proposal:empty", { "display": "none" });
     expectDecls(base, ".panel-proposal-text", { "max-height": "calc(4 * 1.55em)", "overflow-y": "auto", "overscroll-behavior": "contain" });
-    expectDecls(base, ".panel-options", { "display": "grid", "gap": "var(--s-3)", "grid-template-columns": "minmax(0, 1fr)" });
+    // A row of the options is as tall as what it holds at the width it has now: WebKit keeps an `auto` row's first height when the window's width changes.
+    expectDecls(base, ".panel-options", { "display": "grid", "gap": "var(--s-3)", "grid-template-columns": "minmax(0, 1fr)", "grid-auto-rows": "min-content" });
     expectDecls(base, '.panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr) minmax(0, 1fr)" });
     expectDecls(base, '.app[data-type="large"] .panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr)" });
     expectDecls(base, ".panel-options .btn", { "justify-content": "flex-start", "text-align": "start" });
