@@ -44,7 +44,8 @@
 // again, is left alone.
 //
 // The step changes at once, with what the flow is about; the key store
-// follows. No method here rejects: what fails is a step with its line.
+// follows. No method here rejects: what fails is a step with its line, and
+// what a listener of the step throws ends nothing.
 import { comparisonCode } from "../crypto/comparison";
 import { generateKey } from "../crypto/key";
 import type { KeyStore, NewKey, PendingKey, PendingRef } from "../crypto/key";
@@ -258,7 +259,7 @@ export class PairingFlow {
     if (!free) {
       this.#turn = null;
       this.#code = null;
-      this.step.set({ name: "failed", line: pairingInAnotherWindow });
+      this.#show({ name: "failed", line: pairingInAnotherWindow });
       return;
     }
     let replacing: boolean;
@@ -271,7 +272,7 @@ export class PairingFlow {
     }
     if (this.#turn !== turn) return;
     this.#turn = null;
-    this.step.set({ name: "ready", replacing });
+    this.#show({ name: "ready", replacing });
   }
 
   // Takes pasted text: a bare code, or the page's own pairing link, is
@@ -290,7 +291,7 @@ export class PairingFlow {
     before?.stop.abort();
     this.#turn = null;
     this.#code = null;
-    this.step.set({ name: "failed", line: notAPairingLink });
+    this.#show({ name: "failed", line: notAPairingLink });
     if (before !== null) await this.#leave(before);
   }
 
@@ -306,7 +307,7 @@ export class PairingFlow {
     if (this.step.get().name !== "ready" || code === null) return;
     const turn = this.#take();
     this.#code = null;
-    this.step.set({ name: "posting" });
+    this.#show({ name: "posting" });
     // The browser's one pairing is this flow's from the tap, if it is no other's.
     const locking = this.#acquire();
     try {
@@ -370,7 +371,7 @@ export class PairingFlow {
       return;
     }
     if (this.#turn !== turn) return;
-    this.step.set({ name: "confirm", code: groupCode(own), line: null });
+    this.#show({ name: "confirm", code: groupCode(own), line: null });
     void this.#wait(turn, { ...identity, deviceId }, deviceId, postedAt);
   }
 
@@ -444,7 +445,7 @@ export class PairingFlow {
     turn.own = mine;
     turn.link = pending.link;
     // Past the lapse the wait is its last look alone, and the code is not shown for it.
-    if (this.#fn.now() - postedAt < PENDING_MS) this.step.set({ name: "confirm", code: groupCode(code), line: null });
+    if (this.#fn.now() - postedAt < PENDING_MS) this.#show({ name: "confirm", code: groupCode(code), line: null });
     void this.#wait(turn, { deviceId, privateKey: pending.privateKey, point: pending.point }, deviceId, postedAt);
   }
 
@@ -458,13 +459,26 @@ export class PairingFlow {
     before?.stop.abort();
     this.#turn = null;
     this.#code = null;
-    this.step.set({ name: "idle" });
+    this.#show({ name: "idle" });
     if (before !== null) await this.#leave(before);
   }
 
   // Asks at once, as when the page comes back to the front: the wait between two polls ends now.
   wake(): void {
     this.#turn?.wake?.();
+  }
+
+  // Takes the step `next`, and tells its listeners. What a listener throws
+  // goes nowhere: the step is taken all the same (observe.ts), every listener
+  // was told, and whatever the flow does after the step is still done, the
+  // leaving of a turn above all, since a lock that is not let go holds back
+  // every later pairing of the browser.
+  #show(next: PairingStep): void {
+    try {
+      this.step.set(next);
+    } catch {
+      // A screen's own error is the screen's.
+    }
   }
 
   // Whether `turn` is still what the flow is about.
@@ -486,7 +500,7 @@ export class PairingFlow {
     if (this.#turn !== turn) return;
     this.#turn = null;
     this.#code = null;
-    this.step.set({ name: "failed", line });
+    this.#show({ name: "failed", line });
     await this.#leave(turn);
   }
 
@@ -611,7 +625,7 @@ export class PairingFlow {
           return;
         case "pending": {
           const step = this.step.get();
-          if (step.name === "confirm" && step.line !== answer.line) this.step.set({ ...step, line: answer.line });
+          if (step.name === "confirm" && step.line !== answer.line) this.#show({ ...step, line: answer.line });
           break;
         }
         case "silent":
@@ -640,7 +654,7 @@ export class PairingFlow {
     this.#turn = null;
     if (found === "other") {
       this.#code = null;
-      this.step.set({ name: "failed", line: pairingKeysUnusable });
+      this.#show({ name: "failed", line: pairingKeysUnusable });
       // A record that is still the turn's is not the device's, and goes; another attempt's stays.
       await this.#leave(turn);
       try {
@@ -651,7 +665,7 @@ export class PairingFlow {
       return;
     }
     turn.own = null;
-    this.step.set({ name: "paired" });
+    this.#show({ name: "paired" });
     // The pairing is made: the lock is free for the browser's next.
     await this.#leave(turn);
     try {

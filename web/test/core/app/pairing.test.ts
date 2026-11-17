@@ -21,7 +21,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
 import { codeFromFragment, codeFromLocation, codeFromPaste } from "../../../src/core/app/pairLink";
 import { PENDING_MS, POLL_MS, PairingFlow } from "../../../src/core/app/pairingFlow";
-import type { PairingDeps } from "../../../src/core/app/pairingFlow";
+import type { PairingDeps, PairingStep } from "../../../src/core/app/pairingFlow";
 import { KeyStore, generateKey } from "../../../src/core/crypto/key";
 import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
 import { CALL_TIMEOUT_MS, GatewayClient, GatewayError } from "../../../src/core/net/client";
@@ -1040,6 +1040,73 @@ describe("the pairing flow (5.2, 5.4)", () => {
       await next.offer(OTHER);
       expect(next.step.get(), name).toEqual({ name: "ready", replacing: false });
     }
+  });
+
+  // KR1 of the residual round: a listener of the step that throws keeps no attempt from leaving. The lock is
+  // every tab's, so a flow that stopped at its own listener's error would hold every later pairing back.
+  it("whateverAStepListenerThrowsTheFlowLeaves", async () => {
+    // A listener, as a screen's, that throws when it is told the step `at`, or whatever step it is told.
+    const throwing = (at: PairingStep["name"] | null) => (step: PairingStep): void => {
+      if (at === null || step.name === at) throw new Error("a listener of the step threw");
+    };
+    // The browser's next pairing, from any tab, is not held back.
+    const nextIsFree = async (name: string): Promise<void> => {
+      const next = makeFlow();
+      await next.offer(OTHER);
+      expect([next.step.get(), locks.held("pairing")], name).toEqual([{ name: "ready", replacing: false }, FREE]);
+    };
+
+    // An attempt that fails: the pending key goes and the lock is let go.
+    await toConfirm();
+    flow.step.subscribe(throwing("failed"));
+    f.on("GET", "/v1/sync", { status: 500, json: refusal("internal", "Gateway error: nothing sent.") });
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), await keys.pending(), locks.held("pairing")]).toEqual([{ name: "failed", line: "Gateway error: nothing sent." }, null, FREE]);
+    await nextIsFree("a failure");
+
+    // Cancel, which does not reject either.
+    await setUp();
+    await toConfirm();
+    flow.step.subscribe(throwing("idle"));
+    await flow.cancel();
+    expect([flow.step.get(), await keys.pending(), locks.held("pairing"), clock.pending]).toEqual([{ name: "idle" }, null, FREE, 0]);
+    await nextIsFree("Cancel");
+
+    // The commit: the lock is let go, and the app is told that the device is paired.
+    await setUp();
+    await toConfirm();
+    flow.step.subscribe(throwing("paired"));
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), (await keys.active())?.deviceId, await keys.pending(), paired, locks.held("pairing")]).toEqual([{ name: "paired" }, DEVICE, null, [DEVICE], FREE]);
+
+    // A commit that finds no key of the device: the lock is let go, and the app is told that nothing changed.
+    await setUp();
+    await toConfirm();
+    flow.step.subscribe(throwing("failed"));
+    const record = await keys.pending();
+    expect(await keys.dropPending({ point: record!.point, flow: record!.flow })).toBe(true);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), await keys.active(), locks.held("pairing"), log.filter((entry) => entry !== "persist"), paired]).toEqual([KEYS_UNUSABLE, null, FREE, ["beforeCommit", "uncommitted"], []]);
+    await nextIsFree("a commit that found no key");
+
+    // And a listener that throws at every step it is told keeps a pairing from nothing: no call rejects, the
+    // wait is begun, hera's proof commits, and the lock is let go.
+    await setUp();
+    flow.step.subscribe(throwing(null));
+    f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+    f.on("GET", "/v1/sync", PENDING);
+    await flow.offer(CODE);
+    expect(flow.step.get()).toEqual({ name: "ready", replacing: false });
+    await flow.pair();
+    await settle();
+    expect([flow.step.get(), locks.held("pairing"), (await keys.pending())?.deviceId]).toEqual([WAITING, HELD, DEVICE]);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), (await keys.active())?.deviceId, paired, locks.held("pairing")]).toEqual([{ name: "paired" }, DEVICE, [DEVICE], FREE]);
+    await flow.paste("hello");
+    expect(flow.step.get()).toEqual(NOT_A_LINK);
   });
 
   // PairingFlowContractTests.theSameLinkAgainIsLeftAloneAndAnotherReplacesTheAttempt, as 5.2 changes its
