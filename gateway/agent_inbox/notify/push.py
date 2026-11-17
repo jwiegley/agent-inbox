@@ -36,6 +36,13 @@ under the summary's tag says when the device last accepted one, by which its lev
 (`PushSender.queue_owed`). A device's summary is never cleared, since a clear would be a push that shows nothing: one
 whose items are all gone stands as it was until John clears it.
 
+A device deals with an item's close itself (10.3, item 4; C7.9, "Withdrawal"), once, by its own row of `push_cards`
+under the item's tag, whatever Home Assistant does with its own card: the row's `closed_at` is stamped, and a device
+whose own card stands there is sent the line that says how the item closed, a `replacement`, and never a clear, which
+would be a push that shows nothing (`PushSender.withdraw`). So the card of an item resolved elsewhere stays on the
+device as a quiet line until John clears it, and a device that only joined its summary, or that subscribed after
+the card went, is sent nothing.
+
 What a push service answers decides what becomes of a row (10.2, "Answers"; C7.10). 201 alone is an acceptance. A
 404 or a 410 says that the subscription is gone: it reads `expired`, and its queue and its cards go with it
 (`PushSender._ended`). Anything else, no answer at all among it, is an attempt not accepted: its row keeps its place
@@ -97,6 +104,9 @@ OWED_KEY = "push_summary_owed"
 
 _WHATS = ("item", "replacement", "summary", "test")  # C7.5: what a row of a device's queue is to send; never a clear
 _CARD_STANDS = ("sent", "replaced")  # a `push_cards` row's `result` while a card of the device's own stands under it
+# The `line` of the one replacement a push device is queued: the line of an item's close (C11.5), which takes nothing,
+# the item's reason being read at each attempt (`PushSender._line`).
+_WITHDRAWN = {"code": "withdrawn", "args": {}}
 _NO_NONCE = "0" * 22  # what stands where Home Assistant's body has a nonce: a push has no button, and so none
 _DOWN = "push-down"  # C11.8: the check whose episode is every push device in its outage at once (C7.10)
 # What came of an attempt that an error of its own ended, in the making of its message or in the call: no answer,
@@ -420,6 +430,53 @@ class PushSender:
         summary's tag; None while it never has."""
         stands = self._stands(device_id, summary_tag(self.ctx.tag_key))
         return None if stands is None or stands["last_at"] is None else now - stands["last_at"]
+
+    # A close (C7.9, "Withdrawal").
+
+    def withdraw(self, now: float) -> None:
+        """Each step, after Home Assistant's withdrawal (`policy.withdraw`): each device deals with a close itself,
+        by its own rows of `push_cards` (10.3, item 4).
+
+        First, each row that holds a `closed_at` while its item is back in the unread stream has it set null, so
+        that the item's next close is dealt with as its first was, as `policy.note_returns` does for Home
+        Assistant. Then each row that names an item which has closed (`policy.closed`) and has no `closed_at` is
+        dealt with once, in one transaction for the item: its `closed_at` is `now`; and where its `result` is `sent`
+        or `replaced`, a card of the device's own standing under the tag, a `replacement` is queued for that device
+        whose line is `withdrawn`, the line that says how the item closed, read at each attempt (`_line`), which
+        removes a card still queued for the tag (`enqueue`). A row that reads `summarized` is stamped and sent
+        nothing, and a device that has no row, having subscribed after the card went, is not looked at: a line
+        goes only where that device was sent the card. No clear is ever queued, since a clear would be a push that
+        shows nothing: the line stands on the device until John clears it.
+
+        What one close queues for the devices shares one decision number (`next_decision`), taken only where a
+        device is queued for, and its first acceptance counts toward the day only while Home Assistant is not on
+        (`Notifier.ha_on`), whose own count the day's otherwise is (C7.8). Items are taken in the order of their
+        last change. The summary's own row names no item and is never stamped. Nothing is written while no row is
+        back and no close waits."""
+        db = self.ctx.db
+        back = "closed_at IS NOT NULL AND item_id IN (SELECT id FROM items WHERE stream IS NOT NULL)"
+        if db.execute(f"SELECT 1 FROM push_cards WHERE {back}").fetchone() is not None:
+            with txn(db):
+                db.execute(f"UPDATE push_cards SET closed_at = NULL WHERE {back}")
+        rows = db.execute("SELECT push_cards.device_id, push_cards.tag, push_cards.result, items.data "
+                          "FROM push_cards JOIN items ON items.id = push_cards.item_id "
+                          "WHERE items.stream IS NULL AND push_cards.closed_at IS NULL "
+                          "ORDER BY items.seq, push_cards.device_id").fetchall()
+        ended: dict[str, list[sqlite3.Row]] = {}
+        for row in rows:
+            item = json.loads(row["data"])
+            if policy.closed(item):
+                ended.setdefault(item["id"], []).append(row)
+        for item_id, its in ended.items():
+            shown = [row for row in its if row["result"] in _CARD_STANDS]
+            with txn(db):
+                db.execute("UPDATE push_cards SET closed_at = ? WHERE item_id = ? AND closed_at IS NULL",
+                           (now, item_id))
+                if shown:
+                    decision, counted = next_decision(db), not self.ctx.notifier.ha_on()
+                    for row in shown:
+                        self.enqueue(row["device_id"], row["tag"], "replacement", now, line=_WITHDRAWN,
+                                     decision=decision, counts=counted)
 
     # The payload (C7.10).
 

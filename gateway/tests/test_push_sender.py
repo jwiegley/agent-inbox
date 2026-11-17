@@ -1,8 +1,9 @@
 """The push sender (C7.5, C7.9, C7.10; the design of 2026-11-16, 10.2's "Payload", "Answers" and "Outage", and
 10.3): a queue for each device that holds a subscription, the payload of one attempt, whose title and body are the
 composer's own, what an acceptance writes, and what an answer that is none does: the retries, an expiry, a device's
-own outage, the `push-down` notice and the push carrier's health. Each test stands on `push_ctx`, whose push service
-is the fixture fleet's fake with no socket, and time is the context's clock."""
+own outage, the `push-down` notice and the push carrier's health; and a close, which each device is sent the line of
+where its own card stands and never a clear. Each test stands on `push_ctx`, whose push service is the fixture
+fleet's fake with no socket, and time is the context's clock."""
 import hashlib
 import json
 import logging
@@ -14,11 +15,12 @@ from agent_inbox.api.reads import current_counts
 from agent_inbox.clock import ts
 from agent_inbox.devfleet import fakepush
 from agent_inbox.health import Notices
+from agent_inbox.lifecycle import stream_of
 from agent_inbox.model import summary_tag, tag_of
 from agent_inbox.notify import compose, push
 from agent_inbox.notify.compose import encode
 from agent_inbox.notify.pushcall import Answer
-from agent_inbox.store import get_item, meta_get, notification, set_notified, txn
+from agent_inbox.store import get_item, meta_get, notification, put_item, set_notified, txn
 from agent_inbox.vocab import NOTIFICATION, REPLACEMENTS
 from tests.helpers import CTX_NOW, contract_blocks, poll, push_ctx, pushes, run
 from tests.test_policy import leave
@@ -490,3 +492,84 @@ def test_an_address_out_of_form_ends_its_subscription_and_nothing_of_it_is_said(
     assert (said["op"], said["why"], said["host"]) == ("push-unsubscribe", "expired", "")
     logged = "".join(r.getMessage() for r in caplog.records if r.name == "agent_inbox")
     assert "push.endpoint_refused" in logged and "hunter2" not in logged + json.dumps(said)
+
+
+# A close (C7.9's Withdrawal): a device is sent the line where its own card stands, once, and never a clear.
+
+def test_a_replacement_goes_only_to_a_device_that_was_sent_the_card(tmp_path):                    # Review Focus 5
+    ctx, _, (shown, joined, late) = push_ctx(tmp_path, browsers=3)
+    item = poll(ctx)
+    send(ctx, shown, item["tag"], level="active")
+    run(ctx.notifier.push.pump(CTX_NOW))
+    with txn(ctx.db):
+        ctx.notifier.push.join(joined, item, CTX_NOW, decision=2, counts=False)
+        ctx.db.execute("DELETE FROM push_queue")            # its summary is not this test's
+    leave(ctx, item["id"])
+    ctx.clock.t += 30
+    ctx.notifier.push.withdraw(ctx.clock.now())
+    assert queue_of(ctx) == [(shown, "replacement", item["tag"], None)]
+    stamped = {row["device_id"]: row["closed_at"] for row in ctx.db.execute("SELECT * FROM push_cards")}
+    assert stamped == {shown: CTX_NOW + 30, joined: CTX_NOW + 30}                          # `late` has no row at all
+    assert run(ctx.notifier.push.pump(ctx.clock.now())) == 1
+    device, line = pushes(ctx)[-1]
+    assert (device, line["kind"], line["level"], line["path"]) == (
+        shown, "replacement", "passive", "/item/" + item["tag"])
+    assert line["body"] == compose.replacement_text(get_item(ctx.db, item["id"]), "withdrawn", ctx.cfg.tz,
+                                                    origin=ctx.cfg.origin)
+    assert cards(ctx)[(shown, item["tag"])] == ("replaced", 2)
+    ctx.notifier.push.withdraw(ctx.clock.now())             # a close is dealt with once
+    assert ctx.notifier.push.queued() == [] and len(pushes(ctx)) == 2
+    assert not [call for call in fakepush.calls(ctx.cfg) if call["payload"]["kind"] == "clear"]
+
+
+def test_an_item_that_comes_back_and_closes_again_is_withdrawn_again(tmp_path):
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    item = poll(ctx)
+    send(ctx, mac, item["tag"], level="active")
+    run(ctx.notifier.push.pump(CTX_NOW))
+    leave(ctx, item["id"]); ctx.notifier.push.withdraw(CTX_NOW); run(ctx.notifier.push.pump(CTX_NOW))
+    with txn(ctx.db):                                       # back in the unread stream, as after an Undo
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "open", "stream": "blocking", "reason": None},
+                 CTX_NOW, ctx.tag_key)
+    ctx.notifier.push.withdraw(CTX_NOW)
+    assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] is None
+    assert ctx.notifier.push.queued() == []
+    leave(ctx, item["id"]); ctx.notifier.push.withdraw(CTX_NOW)
+    assert queue_of(ctx) == [(mac, "replacement", item["tag"], None)]
+
+
+def test_one_close_is_one_decision_and_counts_only_while_home_assistant_is_not_on(tmp_path):
+    for n, ha in enumerate((False, True)):
+        ctx, _, (mac, pad) = push_ctx(tmp_path / str(n), ha=ha, browsers=2)
+        sender, item, other = ctx.notifier.push, poll(ctx), poll(ctx, item_id="qna:aaaaaaaaaaaa")
+        for device in (mac, pad):
+            send(ctx, device, item["tag"], level="active")
+        send(ctx, mac, other["tag"], level="active")
+        assert run(sender.pump(CTX_NOW)) == 3 and ctx.notifier.sender.sent_today(CTX_NOW) == 0
+        leave(ctx, item["id"]); leave(ctx, other["id"])
+        sender.withdraw(CTX_NOW)
+        queued = {(row["device_id"], row["tag"]): (row["what"], row["decision"], row["counts"], json.loads(row["line"]))
+                  for row in sender.queued()}
+        line = {"code": "withdrawn", "args": {}}
+        assert queued == {(mac, item["tag"]): ("replacement", 1, int(not ha), line),
+                          (pad, item["tag"]): ("replacement", 1, int(not ha), line),
+                          (mac, other["tag"]): ("replacement", 2, int(not ha), line)}
+        assert [row["tag"] for row in sender.queued(mac)] == [item["tag"], other["tag"]]   # in the order they closed
+        assert meta_get(ctx.db, "notify_decision") == "2"
+        assert run(sender.pump(CTX_NOW)) == 3
+        assert ctx.notifier.sender.sent_today(CTX_NOW) == (0 if ha else 2)                 # each close once
+
+
+@pytest.mark.parametrize("state", ["held", "sending", "awaiting_confirmation"])
+def test_an_item_out_of_the_stream_that_has_not_closed_is_not_withdrawn(tmp_path, state):
+    ctx, _, (mac,) = push_ctx(tmp_path)
+    item = poll(ctx)
+    send(ctx, mac, item["tag"], level="active")
+    run(ctx.notifier.push.pump(CTX_NOW))
+    with txn(ctx.db):
+        moved = {**get_item(ctx.db, item["id"]), "state": state}
+        put_item(ctx.db, {**moved, "stream": stream_of(moved)}, CTX_NOW, ctx.tag_key)
+    assert get_item(ctx.db, item["id"])["stream"] is None
+    ctx.notifier.push.withdraw(CTX_NOW)
+    assert ctx.notifier.push.queued() == [] and cards(ctx) == {(mac, item["tag"]): ("sent", 1)}
+    assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] is None

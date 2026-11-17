@@ -10,9 +10,10 @@ notification of its own or joined to the summary; the summary is queued where on
 Home Assistant's and then each push device's own (`PushSender.queue_owed`), and Home Assistant's clear where none
 of its items is left; a steward's re-page is queued, and the fresh notification of an item that changed under its
 own; an item back in the stream is one whose next close will be dealt with; the card of an item that closed is
-withdrawn, by a line and then a clear; the outcome of an answer or a reply from a card that did not end well is
-queued as its line (`policy`); the queue is pumped, and then each push device's (`sender`, the dispatcher's pump);
-and the episodes of its notices are brought up to date. While it is off a step forgets that it was on, does that
+withdrawn, Home Assistant's by a line and then a clear, and then each push device's own by the line alone
+(`PushSender.withdraw`); the outcome of an answer or a reply from a card that did not end well is queued as its
+line (`policy`); the queue is pumped, and then each push device's (`sender`, the dispatcher's pump); and the
+episodes of its notices are brought up to date. While it is off a step forgets that it was on, does that
 upkeep, and nothing else: nothing is noted, composed, queued or posted, and no nonce is issued.
 
 The episodes are `ha-down`'s, the sender's (C7.9), and two of the notifier's own (C7.4). `ha-refused`'s: the intake
@@ -155,6 +156,8 @@ class Notifier:
             policy.refresh_changed(self.ctx, self.sender, now)
             policy.note_returns(db)
             policy.withdraw(self.ctx, now)
+            if self.push is not None:
+                self.push.withdraw(now)
             policy.say_outcomes(self.ctx, now)
             self.judged = newest  # read before any of it, so that what a step itself writes is judged at the next
             await self.sender.pump(now)

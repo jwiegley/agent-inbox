@@ -3,7 +3,8 @@ is. Its sender's interface is Home Assistant's `Sender`'s own, read and written 
 behind it, on `ha_ctx`, its five decisions, `unsent`, `card`, `again`, `join` and `all_out`, come to what the policy
 did before it stood there, and write nothing of web push. With push devices beside Home Assistant, on `push_ctx`, a
 due item's card, a re-page and a join reach every carrier (C7.8, "The carriers"): each device has a queue and a
-summary of its own. Time is the context's clock."""
+summary of its own; and a close is withdrawn by each carrier where its own card stands (C7.9, "Withdrawal"). Time is
+the context's clock."""
 import json
 
 import pytest
@@ -23,7 +24,7 @@ from tests.helpers import (CTX_NOW, client_for, enrol_web, ha_burst, ha_ctx, ha_
                            run)
 from tests.test_ha_intake import code_of, intake, tap
 from tests.test_notifier_replay import PUSH
-from tests.test_policy import SUMMARY_TAG, day_count, leave, mark_still_open, queue, refuse, summaries
+from tests.test_policy import SUMMARY_TAG, accept_into, day_count, leave, mark_still_open, queue, refuse, summaries
 from tests.test_policy import cards as ha_cards
 
 
@@ -295,3 +296,31 @@ def test_a_devices_summary_queued_for_a_join_is_the_one_that_was_owed(tmp_path):
     sent = len(pushes(ctx))
     ha_step(ctx, 3600)
     assert len(pushes(ctx)) == sent                         # and none follows it when the hour ends
+
+
+def test_home_assistant_withdraws_nothing_it_never_showed(tmp_path):                              # Review Focus 5
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    ctx.notifier.sender.post = refuse                       # Home Assistant takes nothing
+    item = poll(ctx)
+    ha_due(ctx)
+    assert posts == [] and kinds(ctx) == [(mac, "item", item["tag"], "active")]
+    assert notification(ctx.db, item["tag"])["result"] == "pushed"
+    leave(ctx, item["id"])
+    ctx.notifier.sender.post = accept_into(posts)
+    ha_step(ctx, 5)                                         # its queued card's turn: dropped, the item having left
+    assert posts == [] and queue(ctx) == []                 # no line, no clear: its own card never stood
+    assert kinds(ctx)[-1] == (mac, "replacement", item["tag"], "passive")
+    stamped = ctx.db.execute("SELECT closed_at FROM ha_arrivals WHERE item_id = ?", (item["id"],)).fetchone()
+    assert stamped["closed_at"] is not None
+
+
+def test_each_carrier_withdraws_its_own_card_once_and_the_device_gets_no_clear(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    item = poll(ctx)
+    ha_due(ctx)
+    leave(ctx, item["id"]); ha_step(ctx); ha_step(ctx, 5)
+    assert [(post["op"], post.get("body")) for post in posts[1:]] == [
+        ("notify", posts[1]["body"]), ("clear", None)] and posts[1]["buttons"] == []
+    assert [kind for _, kind, _, _ in kinds(ctx)] == ["item", "replacement"]
+    assert pushes(ctx)[-1][1]["body"] == posts[1]["body"]   # the same line, said by each carrier itself
+    assert notification(ctx.db, item["tag"])["result"] == "cleared"
