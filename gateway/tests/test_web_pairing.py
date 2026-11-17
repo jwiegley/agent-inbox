@@ -3,17 +3,19 @@ import json
 
 import pytest
 
+from agent_inbox import ids
 from agent_inbox.api.app import build_app
 from agent_inbox.canonical import sha256_hex
 from agent_inbox.clock import ts
+from agent_inbox.config import load_config
 from agent_inbox.health import Health
 from agent_inbox.pairing import (awaiting_terminal, begin_pairing, build_report, comparison_code, comparison_code_v2,
                                  confirm_pairing, issue_pair_code, lookup_key, pair_url, pair_urls, roster)
 from agent_inbox.store import open_store
 from agent_inbox.vocab import GatewayError, pair_confirm_prompt
-from tests.helpers import (BUNDLE_ID, CTX_NOW, WEB_ORIGIN, as_loopback, b64url, client_for, enrol_web, make_ctx,
-                           open_ids, point_of, run, signed)
-from tests.test_pairing import PIN, ROSTER, SIG, T0, body
+from tests.helpers import (BUNDLE_ID, CTX_NOW, HA_SECRET_SHA256, WEB_ORIGIN, as_loopback, b64url, client_for, enrol_web,
+                           make_ctx, open_ids, point_of, run, signed)
+from tests.test_pairing import PIN, ROSTER, SIG, T0, FakeFactor, at_hera, body, qrencode_on_path
 
 # Every store this module opens by its own `open_store` is closed when the test ends (conftest's `stores_closed`). A
 # native context here is `make_ctx`'s, never `tests.test_pairing.setup`'s, whose store that fixture would not close.
@@ -228,3 +230,125 @@ def test_a_browser_pairs_over_http_syncs_once_confirmed_and_its_bundle_raises_no
     run(go())
     assert not [item for item in open_ids(ctx) if item.startswith("pipe:build-unapproved")]
     assert Health(ctx).snapshot(CTX_NOW)["builds"] == []
+
+
+# `agent-inbox pair` in the web mode (C6.1; the design of 2026-11-16, 5.2 and 5.3).
+
+PROD_TOML = ('listen = "loopback"\norigin = "https://inbox.vulcan.lan"\nweb_root = "/srv/inbox-web"\n'
+             'forwarders = ["192.168.1.2"]\n')
+
+
+def web_setup(tmp_path, text=PROD_TOML, env="prod"):
+    (tmp_path / "gateway.toml").write_text(text)
+    return open_store(tmp_path / "inbox.sqlite3"), load_config(env, state_dir=tmp_path)
+
+
+def browser(db, cfg, scalar=1, origin=WEB_ORIGIN):
+    """A browser that opens the link `agent-inbox pair` printed and posts its one new key (C6.2). It keeps the 202
+    body as `accepted`."""
+    def post(url, now):
+        key = b64url(point_of(scalar))
+        post.accepted = begin_pairing(db, cfg, web_body(url.partition("#")[2], key, origin), "pair:" + key, None, now)
+    return post
+
+
+def paired(tmp_path, monkeypatch, capsys, db, cfg, scalar, typed="y\n", name="Phone Safari"):
+    device = browser(db, cfg, scalar)
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", name], FakeFactor(True, True), typed,
+                               device, link="https://")
+    return device.accepted["device_id"], status, out, err
+
+
+def test_pair_prints_the_web_link_on_its_own_line_and_asks_with_no_roster_key(tmp_path, monkeypatch, capsys):
+    db, cfg = web_setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR[%s]\\n" "$*"')
+    factor, device = FakeFactor(True, True), browser(db, cfg)
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["pair", "--name", "Phone  Safari"], factor, "y\n",
+                               device, link="https://")
+    url = out.splitlines()[1]
+    code = url.partition("#")[2]
+    shown = comparison_code_v2(code, SIG, WEB_ORIGIN)
+    assert url == f"https://inbox.vulcan.lan/pair#{code}" and ids.NONCE.fullmatch(code)
+    assert out.splitlines() == [
+        f"QR[-t ANSIUTF8 -o - {url}]", url,
+        f"Confirm on Phone Safari (web, no roster key): {shown[:3]} {shown[3:]} matches? [y/N] "
+        f"paired {device.accepted['device_id']}"]
+    assert (status, err, factor.reasons) == (0, "", ["Pair Phone Safari with the agent inbox"] * 2)
+    assert roster(db)[0]["name"] == "Phone Safari" and not cfg.tls_dir.exists()
+
+
+def test_a_fronted_development_gateway_prints_both_links_stagings_first(tmp_path, monkeypatch, capsys):
+    db, cfg = web_setup(tmp_path, f'listen = "loopback"\norigin = "{STAGING}"\nforwarders = ["192.168.1.2"]\n', "dev")
+    qrencode_on_path(tmp_path, monkeypatch, 'printf "QR[%s]\\n" "$*"')
+    device = browser(db, cfg, origin="http://127.0.0.1:7444")          # the browser on hera opens the second link
+    status, out, err = at_hera(tmp_path, monkeypatch, capsys, ["--env", "dev", "pair", "--name", "pw-0"],
+                               FakeFactor(True, True), "y\n", device, link="http://127.0.0.1:7444/pair#")
+    lines = out.splitlines()
+    code = lines[1].partition("#")[2]
+    shown = comparison_code_v2(code, SIG, "http://127.0.0.1:7444")
+    assert lines == [f"QR[-t ANSIUTF8 -o - {STAGING}/pair#{code}]", f"{STAGING}/pair#{code}",
+                     f"http://127.0.0.1:7444/pair#{code}",
+                     f"Confirm on pw-0 (web, no roster key): {shown[:3]} {shown[3:]} matches? [y/N] "
+                     f"paired {device.accepted['device_id']}"]
+    assert (status, err) == (0, "")
+
+
+def test_pair_offers_to_revoke_an_active_web_device_of_the_same_name(tmp_path, monkeypatch, capsys):
+    db, cfg = web_setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf ""')
+    old, *_ = paired(tmp_path, monkeypatch, capsys, db, cfg, 1)
+    other, *_ = paired(tmp_path, monkeypatch, capsys, db, cfg, 4, name="Mac Chrome")
+    since = roster(db)[0]["paired_at"]
+    new, status, out, err = paired(tmp_path, monkeypatch, capsys, db, cfg, 5, typed="y\ny\n")
+    assert (status, err) == (0, "")
+    assert out.endswith(f"paired {new}\nRevoke the older Phone Safari ({old}, paired {since})? [y/N] revoked {old}\n")
+    assert {d["device_id"]: d["state"] for d in roster(db)} == {old: "revoked", other: "active", new: "active"}
+    # the end of input is a no; a revoked entry and another name are never offered
+    newer, status, out, err = paired(tmp_path, monkeypatch, capsys, db, cfg, 6)
+    assert status == 0 and out.count("Revoke the older") == 1 and f"({new}, paired " in out
+    assert {d["device_id"]: d["state"] for d in roster(db)}[new] == "active" and "revoked" not in out
+
+
+def test_each_older_entry_of_the_name_is_asked_about_oldest_first_and_only_a_yes_revokes(tmp_path, monkeypatch, capsys):
+    # the implementer's, beside the brief's: "for each other device", in the roster's order where they were paired at
+    # one time, as these were by the test's clock
+    db, cfg = web_setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf ""')
+    first, *_ = paired(tmp_path, monkeypatch, capsys, db, cfg, 1)
+    second, *_ = paired(tmp_path, monkeypatch, capsys, db, cfg, 4, typed="y\nn\n")          # the first is left
+    since = roster(db)[0]["paired_at"]
+    third, status, out, err = paired(tmp_path, monkeypatch, capsys, db, cfg, 5, typed="y\nno\n YES \n")
+    assert (status, err) == (0, "")
+    assert out.endswith(f"paired {third}\nRevoke the older Phone Safari ({first}, paired {since})? [y/N] "
+                        f"Revoke the older Phone Safari ({second}, paired {since})? [y/N] revoked {second}\n")
+    assert {d["device_id"]: d["state"] for d in roster(db)} == {first: "active", second: "revoked", third: "active"}
+
+
+def test_the_web_mode_refuses_a_rekey_and_a_name_with_nothing_visible_before_the_factor(tmp_path, monkeypatch, capsys):
+    web_setup(tmp_path)
+    for argv, line in ((["pair", "--name", "Phone", "--rekey", "7c1e2b9a40d3"],
+                        "a web device has no roster key: --rekey is the native app's\n"),
+                       (["pair", "--name", " \t "], "--name must hold something visible\n")):
+        factor = FakeFactor()
+        status, out, err = at_hera(tmp_path, monkeypatch, capsys, argv, factor, link="https://")
+        assert (status, out, err, factor.reasons) == (1, "", line, [])
+
+
+def test_revoking_the_older_entry_says_when_it_was_the_notifiers_device(tmp_path, monkeypatch, capsys):
+    db, cfg = web_setup(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf ""')
+    old, *_ = paired(tmp_path, monkeypatch, capsys, db, cfg, 1)
+    # gateway.toml names the first device as the notifier's, the five keys in their forms (C7.6)
+    (tmp_path / "gateway.toml").write_text(
+        PROD_TOML + f'ha_host = "192.168.1.20"\nha_secret_sha256 = "{HA_SECRET_SHA256}"\nha_user_id = "devuser"\n'
+                    f'ha_watch_id = "dev-watch"\nha_iphone = "{old}"\n')
+    db.execute("INSERT INTO ha_nonces (hash, item_id, tag, choice, kind, auth, destructive, display_digest, issued_at, "
+               "expires_at, state) VALUES ('h', 'qna:aaaaaaaaaaaa', 't', 'a', 'answer', 0, 0, 'd', ?, ?, 'unused')",
+               (T0, T0 + 600))
+    new, status, out, err = paired(tmp_path, monkeypatch, capsys, db, cfg, 4, typed="y\ny\n")
+    assert (status, err) == (0, f"{old} was ha_iphone in gateway.toml: notifications are off until that key names an "
+                                "active device\n")
+    assert out.endswith(f"revoked {old}\n")
+    assert {d["device_id"]: d["state"] for d in roster(db)} == {old: "revoked", new: "active"}
+    # the revocation was told which device is the notifier's: its nonces went with it (C7.7)
+    assert [row["state"] for row in db.execute("SELECT state FROM ha_nonces")] == ["void"]
