@@ -1,0 +1,631 @@
+// The app's wiring (the design, 5.2 to 5.4, 7.3, 7.4 and 7.6 item 5): the page
+// opens on its cache and syncs while it is visible, a browser without a key
+// is unpaired and sends nothing, a pairing hera takes ends with the stream
+// open, a pairing that replaces another stops everything of the old one
+// before the stores are wiped, and a revocation leaves nothing behind.
+//
+// Each test has an app over a database of its own, the scripted fetch at the
+// development gateway's loopback origin, and the tests' clock. No test
+// reaches a network or waits for real time. The key a tap makes is the
+// contracts' test key of scalar 1, WebCrypto's generateKey being stood in
+// for, so that its fingerprint and its comparison code are known: 734394 for
+// CODE under that key and that origin (pairing.test.ts).
+//
+// InboxAppTests.swift, InboxAppContractTests.swift and
+// PairingFlowContractTests.swift are the Swift files these tests translate
+// from; the port ledger says which Swift test each web test holds. A test
+// under a Swift test's name is that test on this app.
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { InboxApp } from "../../../src/core/app/inboxApp";
+import type { AppEnv } from "../../../src/core/app/inboxApp";
+import { POLL_MS } from "../../../src/core/app/pairingFlow";
+import { KeyStore, generateKey } from "../../../src/core/crypto/key";
+import type { NewKey } from "../../../src/core/crypto/key";
+import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
+import { Cache } from "../../../src/core/store/cache";
+import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
+import { decodeDevice } from "../../../src/core/wire/device";
+import { decodeHealth } from "../../../src/core/wire/health";
+import { fromBase64Url } from "../../../src/core/wire/hex";
+import { decodeItem } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { TestClock, settle } from "../../support/clock";
+import { GENERATOR_B64URL, GENERATOR_FINGERPRINT, T0, scalarOneKey } from "../../support/keys";
+import { fixture } from "../../support/node";
+import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
+import { ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
+import type { Answer, SentRequest } from "../../support/scriptedFetch";
+
+const ORIGIN = "http://127.0.0.1:7444";
+const BUNDLE = "a".repeat(64);
+// The one-time code of vector P1.
+const CODE = "day6-mTEWr8OgGabwfPAjg";
+// The device id hera gives a pairing here, and the one of a pairing made before it.
+const DEVICE = "7c1e2b9a40d3";
+const EARLIER = "aaaaaaaaaaaa";
+const GENERATOR = fromBase64Url(GENERATOR_B64URL)!;
+// The ids of the samples c17-poll and prose-yesno.
+const POLL = "qna:2b3b5c56de32";
+const YESNO = "qna:4a5b6c7d8e9f";
+
+const ACCEPTED = { device_id: "7c1e2b9a40d3", state: "pending", awaiting: ["terminal"], comparison_code: "734394", gateway: "hera", env: "dev" };
+const PENDING: Answer = { status: 403, json: refusal("device_pending", "Confirm the code on hera.") };
+const REVOKED: Answer = { status: 403, json: refusal("device_revoked", "This device was revoked.") };
+const WAITING = { name: "confirm", code: "734 394", line: "Confirm the code on hera." };
+
+// The counts of every page syncPage makes, and the ones a cache is planted with here.
+const COUNTS = { unread: 2, blocking: 1, rest: 1, badge: 1, check: 0, unreachable: {} };
+const KEPT = { unread: 7, blocking: 3, rest: 4, badge: 3, check: 0, unreachable: {} };
+// What the cells read while no pairing is in force.
+const NO_STATE = { name: "unpaired" };
+const NO_CONNECTION = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false };
+// The first sync of an engine whose cache is empty, and the poll of a pairing that waits.
+const FIRST_SYNC = "/v1/sync?after=0&limit=500&audit_after=0&build=" + BUNDLE;
+const POLL_SYNC = "/v1/sync?after=0&limit=1&audit_after=0&build=" + BUNDLE;
+const DAY_MS = 86_400_000;
+
+let f: ScriptedFetch;
+let clock: TestClock;
+let db: IDBDatabase;
+let keys: KeyStore;
+let cache: Cache;
+// The body of each stream that `GET /v1/stream` answered with, in order: each opening gets a body of its own.
+let streams: StreamScript[];
+// The ids onDigestMismatch was given, in order.
+let mismatches: string[];
+// Every app a test made, to be hidden when the test ends.
+let apps: InboxApp[];
+
+// A bench of its own for a test, or for a second part of one: nothing of the last is kept.
+async function setUp(): Promise<void> {
+  f = new ScriptedFetch();
+  clock = new TestClock();
+  db = await openDb(new IDBFactory());
+  keys = new KeyStore(db);
+  cache = new Cache(db);
+  streams = [];
+  f.on("GET", "/v1/stream", () => {
+    const body = new StreamScript();
+    streams.push(body);
+    return { status: 200, stream: body };
+  });
+  mismatches = [];
+}
+
+// An app over the bench, with `over` in place of its parts: the page as a browser opens it.
+function makeApp(over: Partial<AppEnv> = {}): InboxApp {
+  const app = new InboxApp({
+    db, fetch: f.fetch, origin: ORIGIN, bundle: BUNDLE, timeZone: "America/Los_Angeles",
+    now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    storage: null,
+    onDigestMismatch: (itemId) => { mismatches.push(itemId); },
+    ...over,
+  });
+  apps.push(app);
+  return app;
+}
+
+beforeEach(async () => {
+  apps = [];
+  await setUp();
+});
+afterEach(() => {
+  for (const app of apps) app.setVisible(false);
+  vi.restoreAllMocks();
+});
+
+// The contracts' test key, as a pairing makes one.
+async function testKey(): Promise<NewKey> {
+  return { privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+}
+
+// From here on a tap makes the contracts' test key: WebCrypto's generateKey
+// answers with it, and afterEach puts the real one back.
+function tapsMakeTheTestKey(): void {
+  const made = async (): Promise<CryptoKeyPair> => ({
+    privateKey: await scalarOneKey(),
+    publicKey: await crypto.subtle.importKey("raw", GENERATOR, { name: "ECDSA", namedCurve: "P-256" }, true, ["verify"]),
+  });
+  vi.spyOn(crypto.subtle, "generateKey").mockImplementation(made as unknown as typeof crypto.subtle.generateKey);
+}
+
+// The browser as a pairing hera took left it: `key` is the active key of
+// `deviceId`. The commit empties every other store, so a test plants its
+// cache after this.
+async function pairedAs(deviceId: string, key: NewKey): Promise<void> {
+  await keys.stage(key);
+  await keys.accepted(deviceId, T0 - DAY_MS, "239620");
+  await commitPairing(db);
+}
+
+// The cache as a sync that reached head at `syncedAt` left it: the sample c17-poll, the cursor 1001 and KEPT.
+async function plantCache(syncedAt: number): Promise<void> {
+  await cache.applyPage({ items: [decodeItem(parseJson(fixture("c17-poll")))], next: 1001, counts: KEPT, health: null, roster: [], syncedAt }, 0);
+}
+
+async function plant(store: string, key: string, value: unknown): Promise<void> {
+  const tx = db.transaction(store, "readwrite");
+  tx.objectStore(store).put(value, key);
+  await committed(tx);
+}
+
+// How many records each of the nine stores holds, in STORES' order.
+function recordCounts(): Promise<number[]> {
+  return Promise.all(STORES.map((store) => requested(db.transaction(store).objectStore(store).count())));
+}
+
+// A page of C2.4 as hera's answer.
+function page(p: Parameters<typeof syncPage>[0]): Answer {
+  return { status: 200, json: syncPage(p) };
+}
+
+// The page every sync is answered with unless a test says otherwise: the sample c17-poll, and the head at its seq.
+const ONE_ITEM = (): Answer => page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 });
+
+// A promise a test settles when it chooses.
+function gate<T>(): { promise: Promise<T>; open: (value: T) => void } {
+  let open: (value: T) => void = () => {};
+  const promise = new Promise<T>((resolve) => { open = resolve; });
+  return { promise, open };
+}
+
+function keyId(sent: SentRequest): string | null {
+  return /keyid="([^"]+)"/.exec(sent.headers["signature-input"] ?? "")?.[1] ?? null;
+}
+
+// hera's answer to `GET /v1/sync` by the device that signed it, each device its own.
+function syncBy(answers: { [device: string]: Answer | Promise<Answer> }): (sent: SentRequest) => Answer | Promise<Answer> {
+  return (sent) => {
+    const answer = answers[(keyId(sent) ?? "").replace(/\.sig$/, "")];
+    if (answer === undefined) throw new Error("no answer was scripted for " + String(keyId(sent)));
+    return answer;
+  };
+}
+
+// Whether what was sent verifies under the generator over C4.2's base, rebuilt from the request as it went.
+async function verifies(sent: SentRequest): Promise<boolean> {
+  const digest = sent.headers["content-digest"], input = sent.headers["signature-input"], signature = sent.headers["signature"];
+  if (digest === undefined || input === undefined || signature === undefined || !input.startsWith("inbox=")) return false;
+  if (digest !== await contentDigest(new Uint8Array(sent.body))) return false;
+  return verify(signatureBase(sent.method, sent.path, sent.query, digest, input.slice("inbox=".length)), signature, GENERATOR);
+}
+
+// Every request so far, as its path and query.
+function asked(): string[] {
+  return f.requests.map((sent) => sent.path + "?" + sent.query);
+}
+
+// The requests `deviceId` signed.
+function signedBy(deviceId: string): SentRequest[] {
+  return f.requests.filter((sent) => keyId(sent) === deviceId + ".sig");
+}
+
+// The database, but that `hears` is told of every transaction as it is opened,
+// with the stores it is over, and refuses it by throwing.
+function watched(real: IDBDatabase, hears: (stores: string[]) => void): IDBDatabase {
+  return new Proxy(real, {
+    get(target, name) {
+      if (name === "transaction") {
+        return (stores: string | string[], mode?: IDBTransactionMode): IDBTransaction => {
+          hears(Array.isArray(stores) ? stores : [stores]);
+          return target.transaction(stores, mode);
+        };
+      }
+      const value: unknown = Reflect.get(target, name, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+// Whether a transaction is over all nine stores, as a wipe's and a pairing's commit are and no other.
+function overAll(stores: string[]): boolean {
+  return stores.length === STORES.length;
+}
+
+// Brings `app` to the wait of a pairing: the link's code, the tap, hera's 202. The polls are answered by the rule in force.
+async function toConfirm(app: InboxApp): Promise<void> {
+  tapsMakeTheTestKey();
+  f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+  await app.offerCode(CODE);
+  void app.pairing.pair();
+  await settle();
+  expect(app.pairing.step.get()).toMatchObject({ name: "confirm", code: "734 394" });
+}
+
+// An app paired as EARLIER under a key of its own, visible, its stream open
+// and the sample c17-poll in its cache. Every sync EARLIER signs is answered
+// with that page, and every poll of the pairing that follows `device_pending`.
+async function liveAsEarlier(over: Partial<AppEnv> = {}): Promise<InboxApp> {
+  await pairedAs(EARLIER, await generateKey());
+  f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: PENDING }));
+  const app = makeApp(over);
+  await app.start(true);
+  await settle();
+  expect([app.phase.get(), app.syncState.get(), app.device.get()?.deviceId]).toEqual(["paired", { name: "live" }, EARLIER]);
+  return app;
+}
+
+describe("the start (7.3, 7.4)", () => {
+  // InboxAppTests.unpairedGoesToPairing, and the line of InboxAppContractTests.linksWaitForAPairing that sends nothing.
+  it("aBrowserWithoutAKeyIsUnpairedAndSendsNothing", async () => {
+    const app = makeApp();
+    expect(app.phase.get()).toBe("starting");
+    await app.start(true);
+    expect(app.phase.get()).toBe("unpaired");
+    expect([app.device.get(), app.counts.get(), app.health.get(), app.roster.get(), app.persistent.get(), app.unreadable.get()]).toEqual([null, null, null, null, null, 0]);
+    expect([app.syncState.get(), app.connection.get(), app.pairing.step.get()]).toEqual([NO_STATE, NO_CONNECTION, { name: "idle" }]);
+    // Neither the front and back nor the network's return finds anything to ask with.
+    app.setVisible(false);
+    app.setVisible(true);
+    app.online();
+    await clock.advance(60_000);
+    expect([f.requests, clock.pending, app.syncState.get()]).toEqual([[], 0, NO_STATE]);
+  });
+
+  // The first line of InboxAppTests.foregroundSyncsAndLinksFindTheirItems, and InboxAppContractTests.thisDeviceSummarisesItsKeys.
+  it("aPairedBrowserOpensOnItsCacheThenSyncs", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await plantCache(T0 - 60_000);
+    const held = gate<Answer>();
+    f.on("GET", "/v1/sync", () => held.promise);
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    // Before hera has answered anything: the cache, and a sync on its way.
+    expect([app.phase.get(), app.counts.get()!.unread, app.syncState.get()]).toEqual(["paired", 7, { name: "syncing" }]);
+    expect([app.counts.get(), app.health.get(), app.roster.get()]).toEqual([KEPT, null, []]);
+    expect(app.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: T0 - 60_000, refusalLine: null, clockOff: false });
+    expect(app.device.get()).toEqual({ deviceId: DEVICE, fingerprint: GENERATOR_FINGERPRINT, bundle: BUNDLE });
+    expect(asked()).toEqual(["/v1/sync?after=1001&limit=500&audit_after=0&build=" + BUNDLE]);
+    held.open(page({ events: [itemEvent(1002, "prose-yesno")], next: 1002, head: 1002 }));
+    await settle();
+    expect([app.syncState.get(), app.counts.get(), app.connection.get().lastSyncedMs]).toEqual([{ name: "live" }, COUNTS, T0]);
+    expect(asked().slice(1)).toEqual(["/v1/stream?after=1002"]);
+    for (const sent of f.requests) expect([keyId(sent), await verifies(sent)]).toEqual([DEVICE + ".sig", true]);
+    expect((await cache.read()).items.map((kept) => kept.id).sort()).toEqual([POLL, YESNO]);
+  });
+
+  // InboxAppContractTests.theLiveLoopStopsWhenTheAppLeavesTheFront and aForegroundOvertakenByTheBackgroundSyncsNothing are its last two parts.
+  it("aHiddenPageOpensWithoutAStream", async () => {
+    await pairedAs(DEVICE, await testKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp();
+    await app.start(false);
+    await settle();
+    expect([app.phase.get(), app.syncState.get(), f.requests, clock.pending]).toEqual(["paired", { name: "hidden" }, [], 0]);
+    app.setVisible(true);
+    await settle();
+    expect([asked(), app.syncState.get()]).toEqual([[FIRST_SYNC, "/v1/stream?after=1001"], { name: "live" }]);
+    // Back out of the front: the stream is given up, and a frame hera sends after it moves nothing.
+    app.setVisible(false);
+    expect([streams[0]!.cancelled, app.syncState.get()]).toEqual([true, { name: "hidden" }]);
+    streams[0]!.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect([await cache.cursor(), f.requests.length]).toEqual([1001, 2]);
+    // A page shown and hidden again before anything went asks nothing.
+    app.setVisible(true);
+    app.setVisible(false);
+    await settle();
+    expect([f.requests.length, app.syncState.get(), clock.pending]).toEqual([2, { name: "hidden" }, 0]);
+  });
+
+  // InboxAppContractTests.eachForegroundPrunesTheStore, at each open of the page as 7.3 has it.
+  it("aStaleCacheIsEmptiedBeforeAnythingIsShown", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await plantCache(T0 - 8 * DAY_MS);
+    expect((await cache.read()).counts).toEqual(KEPT);
+    f.on("GET", "/v1/sync", { hang: true });
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect([app.phase.get(), app.counts.get(), app.roster.get(), app.connection.get().lastSyncedMs]).toEqual(["paired", null, null, null]);
+    expect(asked()).toEqual([FIRST_SYNC]);
+    expect(await cache.read()).toEqual({ cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null });
+  });
+
+  it("aWaitInterruptedByAReloadResumesAtTheStart", async () => {
+    // A pending key posted 30 s ago with its code, and no pairing in force; then the same beside one.
+    for (const inForce of [false, true]) {
+      await setUp();
+      if (inForce) await pairedAs(EARLIER, await generateKey());
+      await keys.stage(await testKey());
+      await keys.accepted(DEVICE, T0 - 30_000, "734394");
+      f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: PENDING }));
+      const app = makeApp();
+      await app.start(true);
+      await settle();
+      expect([app.phase.get(), app.pairing.step.get()], String(inForce)).toEqual([inForce ? "paired" : "unpaired", WAITING]);
+      // Polling: at once, and every 2 s after an answer, signed by the pending key under hera's id for it.
+      expect(signedBy(DEVICE).map((sent) => sent.path + "?" + sent.query), String(inForce)).toEqual([POLL_SYNC]);
+      await clock.advance(POLL_MS);
+      expect(signedBy(DEVICE).length, String(inForce)).toBe(2);
+      for (const sent of signedBy(DEVICE)) expect(await verifies(sent), String(inForce)).toBe(true);
+      expect([(await keys.pending())?.deviceId, (await keys.active())?.deviceId ?? null], String(inForce)).toEqual([DEVICE, inForce ? EARLIER : null]);
+    }
+  });
+
+  // What stands where InboxAppContractTests.aStoreThatCannotOpenIsMovedAsideAndTheAppOpens stood: the page opens all the same.
+  it("aStoreOrAKeyThatCannotBeReadOpensUnpaired", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await plantCache(T0 - 60_000);
+    const refusing = watched(db, () => {
+      throw new DOMException("The database refused the transaction.", "UnknownError");
+    });
+    const app = makeApp({ db: refusing });
+    await app.start(true);
+    await settle();
+    expect([app.phase.get(), app.device.get(), app.counts.get(), app.pairing.step.get(), f.requests]).toEqual(["unpaired", null, null, { name: "idle" }, []]);
+
+    // So does a key whose point is not a point's: it reads as no key, and nothing is signed with it.
+    await setUp();
+    await plant("key", "active", { private_key: await scalarOneKey(), point: "not-a-point", device_id: DEVICE, posted_at: null, code: null });
+    await plantCache(T0 - 60_000);
+    const odd = makeApp();
+    await odd.start(true);
+    await settle();
+    expect([odd.phase.get(), odd.device.get(), odd.counts.get(), odd.syncState.get(), f.requests]).toEqual(["unpaired", null, null, NO_STATE, []]);
+  });
+});
+
+describe("the engine's changes (7.4, 7.6 item 5)", () => {
+  it("countsAndHealthOfAFrameReachTheCells", async () => {
+    await pairedAs(DEVICE, await testKey());
+    const phone = {
+      device_id: DEVICE, name: "Phone Safari", platform: "web", key_storage: "webcrypto", state: "active", awaiting: [], paired_at: "2026-11-07T20:00:00.000Z",
+      revoked_at: null, approved_by: "terminal", sig_key_sha256: GENERATOR_FINGERPRINT, roster_key_sha256: null, build: null,
+    };
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, roster: [phone], health: { at: "2026-11-07T22:20:05.000Z" } }));
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    // The page's own first.
+    expect([app.counts.get(), app.health.get(), app.roster.get()]).toEqual([COUNTS, decodeHealth({ at: "2026-11-07T22:20:05.000Z" }), [decodeDevice(phone)]]);
+    const none = { unread: 0, blocking: 0, rest: 0, badge: 0, check: 0, unreachable: {} };
+    streams[0]!.push('event: counts\ndata: {"unread": 0, "blocking": 0, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}\n\n');
+    await settle();
+    expect([app.counts.get(), app.health.get()?.at]).toEqual([none, "2026-11-07T22:20:05.000Z"]);
+    streams[0]!.push('event: health\ndata: {"at":"2026-11-07T22:20:20.000Z"}\n\n');
+    await settle();
+    expect([app.counts.get(), app.health.get()]).toEqual([none, decodeHealth({ at: "2026-11-07T22:20:20.000Z" })]);
+    // A change that carries neither leaves both, and the roster, as they were.
+    streams[0]!.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect([app.counts.get(), app.health.get()?.at, app.roster.get(), await cache.cursor()]).toEqual([none, "2026-11-07T22:20:20.000Z", [decodeDevice(phone)], 1002]);
+    // The engine's own cells are the app's: every frame is heard, and one that cannot be read is counted.
+    await clock.advance(5_000);
+    streams[0]!.push("id: 1003\nevent: item\ndata: {\n\n");
+    await settle();
+    expect([app.connection.get().lastHeardMs, app.unreadable.get()]).toEqual([T0 + 5_000, 1]);
+  });
+
+  it("theDigestCheckRunsOnlyAgainstADevelopmentGateway", async () => {
+    const wrong = "0".repeat(64);
+    const cases: [string | null, string | null, string[]][] = [
+      ["dev", wrong, [POLL]],
+      ["prod", wrong, []],
+      // No health at all is no development gateway; and hera's own digest differs from nothing.
+      [null, wrong, []],
+      ["dev", null, []],
+    ];
+    for (const [env, digest, found] of cases) {
+      await setUp();
+      await pairedAs(DEVICE, await testKey());
+      const event = digest === null ? itemEvent(1001, "c17-poll") : itemEvent(1001, "c17-poll", { display_digest: digest });
+      const health = env === null ? null : { gateway: { env, commit: null, started_at: null } };
+      f.on("GET", "/v1/sync", page({ events: [event], next: 1001, head: 1001, health }));
+      const app = makeApp();
+      await app.start(true);
+      await settle();
+      expect([app.syncState.get(), app.health.get()?.gateway?.env ?? null], String(env)).toEqual([{ name: "live" }, env]);
+      expect(mismatches, String(env) + " " + String(digest)).toEqual(found);
+    }
+  });
+});
+
+describe("revocation (5.3)", () => {
+  // InboxAppContractTests.aRevocationForgetsTheKeysAndShowsPairing and aRevocationTheLiveLoopMeetsShowsPairing.
+  it("revocationWipesEveryStoreEndsTheClientAndShowsUnpaired", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await plantCache(T0 - 60_000);
+    for (const store of STORES) if (store !== "key" && store !== "cache") await plant(store, "kept", 1);
+    expect((await recordCounts()).every((records) => records > 0)).toBe(true);
+    const held = gate<Answer>();
+    f.on("GET", "/v1/sync", () => held.promise);
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    expect([app.phase.get(), app.counts.get(), app.device.get()?.deviceId]).toEqual(["paired", KEPT, DEVICE]);
+    held.open(REVOKED);
+    await settle();
+    expect(await recordCounts()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect([app.phase.get(), app.device.get(), app.counts.get(), app.health.get(), app.roster.get(), app.unreadable.get()]).toEqual(["unpaired", null, null, null, null, 0]);
+    expect([app.syncState.get(), app.connection.get()]).toEqual([NO_STATE, NO_CONNECTION]);
+    // Nothing of the old pairing asks again, whatever the page does.
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    app.setVisible(false);
+    app.setVisible(true);
+    app.online();
+    await clock.advance(120_000);
+    expect([f.requests.length, clock.pending, app.syncState.get()]).toEqual([1, 0, NO_STATE]);
+  });
+
+  // SyncEngineRevocationTests.aWipeThatFailsIsNotReportedAndTheNextSyncWipesAgain, with the app's own wipe.
+  it("aWipeThatFailsIsPassedToTheEngineAndTheNextSyncWipesAgain", async () => {
+    await pairedAs(DEVICE, await testKey());
+    await plantCache(T0 - 60_000);
+    let refusals = 1;
+    const flaky = watched(db, (stores) => {
+      if (!overAll(stores) || refusals === 0) return;
+      refusals -= 1;
+      throw new DOMException("The database refused the transaction.", "UnknownError");
+    });
+    f.on("GET", "/v1/sync", REVOKED);
+    const app = makeApp({ db: flaky });
+    await app.start(true);
+    await settle();
+    // The wipe failed: the pairing is as it was, and the engine waits out its delay.
+    expect([app.phase.get(), app.device.get()?.deviceId, app.counts.get(), app.syncState.get()]).toEqual(["paired", DEVICE, KEPT, { name: "backoff", untilMs: T0 + 1_000 }]);
+    expect([(await keys.active())?.deviceId, await cache.cursor(), f.requests.length]).toEqual([DEVICE, 1001, 1]);
+    // The next sync, which hera refuses in the same way and the device still signs, wipes again.
+    await clock.advance(1_000);
+    expect([f.requests.length, keyId(f.requests[1]!), app.phase.get(), app.device.get()]).toEqual([2, DEVICE + ".sig", "unpaired", null]);
+    expect(await recordCounts()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    await clock.advance(120_000);
+    expect([f.requests.length, clock.pending]).toEqual([2, 0]);
+  });
+
+  // Where PairingFlowContractTests.aRevocationOfThePairingInForceLeavesALaterPairingToComplete stood: the wipe takes
+  // the pending key with the rest, so the attempt ends with the pairing it would have replaced.
+  it("aRevocationEndsAPairingOnItsWay", async () => {
+    const app = await liveAsEarlier();
+    await toConfirm(app);
+    expect([(await keys.pending())?.deviceId, (await keys.active())?.deviceId]).toEqual([DEVICE, EARLIER]);
+    // hera revokes the pairing in force: its stream ends, and the sync after the delay is refused.
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: REVOKED, [DEVICE]: PENDING }));
+    streams[0]!.end();
+    await clock.advance(1_000);
+    expect([app.phase.get(), app.device.get(), app.pairing.step.get()]).toEqual(["unpaired", null, { name: "idle" }]);
+    expect(await recordCounts()).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // The wait is over, so that hera's taking the device afterwards commits nothing and is asked of no more.
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const sent = f.requests.length;
+    await clock.advance(10 * POLL_MS);
+    expect([f.requests.length, clock.pending, app.phase.get(), await keys.active()]).toEqual([sent, 0, "unpaired", null]);
+  });
+});
+
+describe("a pairing hera takes (5.2, 5.4)", () => {
+  // PairingFlowContractTests.aPairingThatEndsInFrontCatchesUpAtOnce, and pairedTakesTheDeviceAsTheAppsPairingAndShowsTheStream
+  // for the page that was hidden meanwhile.
+  it("aPairingEndsWithTheStreamOpen", async () => {
+    f.on("GET", "/v1/sync", PENDING);
+    const app = makeApp();
+    await app.start(true);
+    await toConfirm(app);
+    expect([app.phase.get(), app.device.get(), app.syncState.get()]).toEqual(["unpaired", null, NO_STATE]);
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    await clock.advance(POLL_MS);
+    expect([app.phase.get(), app.pairing.step.get(), app.syncState.get()]).toEqual(["paired", { name: "paired" }, { name: "live" }]);
+    expect(app.device.get()).toEqual({ deviceId: "7c1e2b9a40d3", fingerprint: GENERATOR_FINGERPRINT, bundle: BUNDLE });
+    // After the poll hera answered: a sync from cursor 0 and a stream, signed by the new key.
+    expect(asked()).toEqual(["/v1/pair?", POLL_SYNC, POLL_SYNC, FIRST_SYNC, "/v1/stream?after=1001"]);
+    for (const sent of f.requests.slice(3)) expect([keyId(sent), await verifies(sent)]).toEqual([DEVICE + ".sig", true]);
+    expect([app.counts.get(), (await keys.active())?.deviceId, await keys.pending()]).toEqual([COUNTS, DEVICE, null]);
+
+    // The page as it last was: one that went out of the front meanwhile is paired, and syncs when it is shown again.
+    await setUp();
+    f.on("GET", "/v1/sync", PENDING);
+    const hidden = makeApp();
+    await hidden.start(true);
+    await toConfirm(hidden);
+    hidden.setVisible(false);
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    await clock.advance(POLL_MS);
+    expect([hidden.phase.get(), hidden.device.get()?.deviceId, hidden.syncState.get()]).toEqual(["paired", DEVICE, { name: "hidden" }]);
+    const polled = f.requests.length;
+    await clock.advance(60_000);
+    expect(f.requests.length).toBe(polled);
+    hidden.setVisible(true);
+    await settle();
+    expect([asked().slice(polled), hidden.syncState.get()]).toEqual([[FIRST_SYNC, "/v1/stream?after=1001"], { name: "live" }]);
+  });
+
+  // PairingFlowContractTests.aLaterPairingEndsTheConnectionOfThePairingItReplaces, and the app's half of
+  // aPairingLinkShowsPairingAndRunsTheFlow: a link on a paired browser asks before anything changes.
+  it("aReplacingPairingStopsTheOldStreamBeforeTheStoresAreWiped", async () => {
+    // What stood when the commit's transaction was opened: whether the old stream had been given up, how
+    // many records the cache still held, and how many requests had gone.
+    const atTheWipe: { cancelled: boolean; cached: Promise<number>; sent: number }[] = [];
+    const app = await liveAsEarlier({
+      db: watched(db, (stores) => {
+        if (overAll(stores)) atTheWipe.push({ cancelled: streams[0]!.cancelled, cached: requested(db.transaction("cache").objectStore("cache").count()), sent: f.requests.length });
+      }),
+    });
+    await app.offerCode(CODE);
+    expect([app.pairing.step.get(), f.requests.length, app.phase.get()]).toEqual([{ name: "ready", replacing: true }, 2, "paired"]);
+    await toConfirm(app);
+    // While hera waits the pairing in force is as it was, its stream open.
+    await clock.advance(POLL_MS);
+    expect([app.phase.get(), app.device.get()?.deviceId, app.syncState.get(), streams[0]!.cancelled, atTheWipe]).toEqual(["paired", EARLIER, { name: "live" }, false, []]);
+
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: page({ events: [itemEvent(2001, "prose-yesno")], next: 2001, head: 2001 }) }));
+    await clock.advance(POLL_MS);
+    expect(atTheWipe.length).toBe(1);
+    // At the commit the old stream had been given up, and the cache was not yet empty.
+    expect([atTheWipe[0]!.cancelled, (await atTheWipe[0]!.cached) > 0]).toEqual([true, true]);
+    expect([app.phase.get(), app.device.get(), app.syncState.get()]).toEqual(["paired", { deviceId: DEVICE, fingerprint: GENERATOR_FINGERPRINT, bundle: BUNDLE }, { name: "live" }]);
+    // The engine in force is the new pairing's, from cursor 0, over a cache that holds nothing of the old one.
+    const after = f.requests.slice(atTheWipe[0]!.sent);
+    expect(after.map((sent) => [keyId(sent), sent.path + "?" + sent.query])).toEqual([[DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=2001"]]);
+    expect([(await cache.read()).items.map((kept) => kept.id), streams.length, streams[1]!.cancelled]).toEqual([[YESNO], 2, false]);
+    // Nothing is signed as the old device again, however long the page stays open.
+    await clock.advance(120_000);
+    expect(f.requests.slice(atTheWipe[0]!.sent).filter((sent) => keyId(sent) === EARLIER + ".sig")).toEqual([]);
+  });
+
+  // PairingFlowContractTests.aLaterPairingIsKeptOnlyOnceTheConnectionItReplacesHasStopped: here what the old
+  // connection has in hand as hera takes the later pairing is a frame of its stream, read and not yet written.
+  it("aLaterPairingIsKeptOnlyOnceTheConnectionItReplacesHasStopped", async () => {
+    // Opened by the old engine's read of the cursor for the frame, so that hera's answer to the poll comes
+    // while that frame is in hand.
+    const taken = gate<Answer>();
+    let armed = false;
+    const app = await liveAsEarlier({
+      db: watched(db, (stores) => {
+        if (!armed || stores.length !== 1 || stores[0] !== "cache") return;
+        armed = false;
+        taken.open(page({ next: 0, head: 0 }));
+      }),
+    });
+    await toConfirm(app);
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: taken.promise }));
+    await clock.advance(POLL_MS);
+    expect([app.pairing.step.get().name, streams[0]!.cancelled]).toEqual(["confirm", false]);
+    const sent = f.requests.length;
+    armed = true;
+    streams[0]!.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect([armed, app.phase.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual([false, "paired", DEVICE, { name: "live" }]);
+    // The frame of the pairing that ended wrote nothing into the stores of the one hera took: its cursor is
+    // 0 and its cache empty, as the commit left them.
+    expect(f.requests.slice(sent).map((asks) => [keyId(asks), asks.path + "?" + asks.query])).toEqual([[DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=0"]]);
+    expect(await cache.read()).toMatchObject({ cursor: 0, items: [] });
+  });
+
+  it("storageSaysWhetherItPersists", async () => {
+    // The browser's storage manager, whose two functions work only as its own members.
+    const storage = {
+      granted: false,
+      asked: 0,
+      async persist(): Promise<boolean> {
+        this.asked += 1;
+        this.granted = true;
+        return true;
+      },
+      async persisted(): Promise<boolean> {
+        return this.granted;
+      },
+    };
+    f.on("GET", "/v1/sync", PENDING);
+    const app = makeApp({ storage });
+    expect(app.persistent.get()).toBeNull();
+    await app.start(true);
+    expect([app.persistent.get(), storage.asked]).toEqual([false, 0]);
+    // Nothing is asked of the browser before the tap.
+    await app.offerCode(CODE);
+    expect([app.persistent.get(), storage.asked]).toEqual([false, 0]);
+    await toConfirm(app);
+    expect([app.persistent.get(), storage.asked]).toEqual([true, 1]);
+
+    // A browser without the API: nothing is known, and the tap still pairs.
+    await setUp();
+    f.on("GET", "/v1/sync", PENDING);
+    const without = makeApp({ storage: null });
+    await without.start(true);
+    await toConfirm(without);
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    await clock.advance(POLL_MS);
+    expect([without.persistent.get(), without.phase.get(), without.device.get()?.deviceId]).toEqual([null, "paired", DEVICE]);
+  });
+});
