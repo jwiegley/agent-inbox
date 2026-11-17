@@ -1,6 +1,7 @@
 // The frame's own parts (the look-and-feel addendum, 3.2, 4.10, 4.15 and 11):
 // the root heading, each pane as a bar over its one scroller, the freshness
-// line with its dot, and the cover. Each is a function of its props that
+// line with its dot, and the cover; and the button (4.1), which every later
+// screen's controls are. Each is a function of its props that
 // calls no hook, read through `expand`; the app's root keeps the page's
 // listeners, so what it draws is read from its text. How they are laid out
 // is the sheet's, and test/policy/sheets.test.ts's.
@@ -12,6 +13,7 @@ import type { Route } from "../../src/core/app/routes";
 import { Cell } from "../../src/core/observe";
 import { Frame } from "../../src/ui/Frame";
 import { Freshness } from "../../src/ui/FreshnessLine";
+import { Button } from "../../src/ui/look/Button";
 import { RootHeading } from "../../src/ui/look/RootHeading";
 import { PairFailed } from "../../src/ui/pair/PairScreen";
 import { readText } from "../support/node";
@@ -61,6 +63,59 @@ describe("the root heading (11)", () => {
     expect(textOf(counted.children[1]!)).toBe(" 44");
     const [none] = expand(RootHeading({ name: "Inbox", rest: null })) as [El];
     expect([none.children.length, textOf(none)]).toEqual([1, "Inbox"]);
+  });
+});
+
+describe("a button (4.1)", () => {
+  it("aButtonIsOneRealButtonWithItsStateInAttributes", () => {
+    const [plain] = expand(Button({ children: "Reply" })) as [El];
+    expect([plain.tag, plain.props, textOf(plain)]).toEqual(["button", { type: "button", class: "btn" }, "Reply"]);
+    const [busy] = expand(Button({ variants: ["primary"], busy: true, testid: "send", children: "Send" })) as [El];
+    expect(busy.props).toEqual({ type: "button", class: "btn btn--primary", disabled: true, "aria-busy": "true", "data-testid": "send" });
+    const [pressed] = expand(Button({ pressed: false, children: "Dark" })) as [El];
+    expect(pressed.props["aria-pressed"]).toBe("false");
+    const [armed] = expand(Button({ variants: ["danger"], armed: true, data: { key: "1", recommended: "false" }, children: "Yes, allow once" })) as [El];
+    expect(armed.props).toEqual({ type: "button", class: "btn btn--danger", "data-armed": "true", "data-key": "1", "data-recommended": "false" });
+    const [icon] = expand(Button({ variants: ["icon", "quiet"], icon: "close", name: "Close" })) as [El];
+    expect([icon.props.class, icon.props["aria-label"], (icon.children[0] as El).props["data-icon"], icon.children.length]).toEqual(["btn btn--icon btn--quiet", "Close", "close", 1]);
+    expect(() => Button({ variants: ["icon"], icon: "close" })).toThrow("icon button without a name");
+    expect(readText("src/ui/look/Button.tsx")).not.toMatch(/useState|useEffect|useRef|style=/);
+  });
+
+  // The icon is before the label, the label is one span, and each other attribute is there only when it applies.
+  it("aButtonsIconIsBeforeItsLabelAndEachAttributeIsThereOnlyWhenItApplies", () => {
+    const press = (): void => undefined;
+    const [more] = expand(Button({ type: "submit", icon: "disclose", expanded: true, describedBy: "why", onClick: press, children: ["More", " ", "options"] })) as [El];
+    expect(more.props).toEqual({ type: "submit", class: "btn", "aria-expanded": "true", "aria-describedby": "why", onClick: press });
+    expect((more.children as El[]).map((child) => [child.tag, child.props.class, child.props["data-icon"], textOf(child)])).toEqual([
+      ["svg", "icon", "disclose", ""], ["span", "btn-label", undefined, "More options"]]);
+    const [shut] = expand(Button({ expanded: false, pressed: true, children: "More" })) as [El];
+    expect(shut.props).toEqual({ type: "button", class: "btn", "aria-expanded": "false", "aria-pressed": "true" });
+    // Disabled without a write under way is not busy; and what is given as false is as what is not given.
+    const [off] = expand(Button({ disabled: true, busy: false, armed: false, children: "Send" })) as [El];
+    expect(off.props).toEqual({ type: "button", class: "btn", disabled: true });
+    const [on] = expand(Button({ variants: [], disabled: false, children: "Send" })) as [El];
+    expect(on.props).toEqual({ type: "button", class: "btn" });
+    // A button with nothing to say has no label's span; and a name beside a label is kept.
+    expect((expand(Button({ icon: "close", name: "Close", children: null }))[0] as El).children).toHaveLength(1);
+    const [named] = expand(Button({ variants: ["icon"], name: "Close", children: "x" })) as [El];
+    expect([named.props["aria-label"], textOf(named)]).toEqual(["Close", "x"]);
+    // An empty name is no name.
+    expect(() => Button({ variants: ["quiet", "icon"], icon: "close", name: "" })).toThrow("icon button without a name");
+  });
+
+  // What `data` gives is an attribute whose name begins `data-`, whatever its
+  // key: no key of it reaches the button as an address, a handler or a state
+  // of the button's own, and the button's own state stands over a key of the same name.
+  it("everyMemberOfDataIsADataAttributeAndNothingElse", () => {
+    const [button] = expand(Button({ data: { href: "h", style: "s", onclick: "c", disabled: "d", class: "k", type: "t" }, children: "Reply" })) as [El];
+    expect(button.props).toEqual({
+      type: "button", class: "btn", "data-href": "h", "data-style": "s", "data-onclick": "c", "data-disabled": "d", "data-class": "k", "data-type": "t",
+    });
+    const [own] = expand(Button({ armed: true, testid: "option", data: { armed: "false", testid: "other" }, children: "Yes" })) as [El];
+    expect(own.props).toEqual({ type: "button", class: "btn", "data-armed": "true", "data-testid": "option" });
+    const [unarmed] = expand(Button({ data: { armed: "true" }, children: "Yes" })) as [El];
+    expect(unarmed.props).toEqual({ type: "button", class: "btn" });
   });
 });
 

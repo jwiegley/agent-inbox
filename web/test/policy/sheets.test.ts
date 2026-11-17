@@ -239,6 +239,96 @@ describe("base.css", () => {
     }
   });
 
+  // Buttons (4.1), tags and chips (4.2). A button is its fill, its boundary and
+  // its label, with five variants; its states are attributes; it answers a
+  // pointer only where the device hovers. A tag is a small label on the soft
+  // fill or, with a tone, in the state's colour on its 18% tint; a status
+  // word's dot is solid, and a ring for idle alone. A chip is a button drawn
+  // as a pill, and chips stand in a row that scrolls inside itself.
+  it("buttonsTagsAndChips", () => {
+    const HOVER = "(hover: hover)";
+    expectDecls(base, ".btn", {
+      "display": "inline-flex", "align-items": "center", "justify-content": "center", "gap": "var(--s-4)", "min-height": "2.75rem", "min-width": "2.75rem",
+      "padding": "var(--s-4) var(--s-5)", "font-size": "var(--fs-3)", "font-weight": "600", "line-height": "1.45", "border": "1px solid var(--line-strong)",
+      "border-radius": "var(--r-1)", "background-color": "var(--raised)", "color": "var(--text-strong)",
+    });
+    expectDecls(base, ".btn--primary", { "background-color": "var(--accent)", "color": "var(--on-accent)", "border-color": "transparent" });
+    expectDecls(base, ".btn--primary:focus-visible", { "outline-color": "var(--text-strong)", "outline-offset": "2px" });
+    expectDecls(base, ".btn--danger", {
+      "color": "var(--danger)", "border-color": "var(--danger)", "background-color": "color-mix(in srgb, var(--danger) 12%, var(--raised))",
+    });
+    expectDecls(base, ".btn--quiet", { "border-color": "transparent", "background-color": "transparent" });
+    expectDecls(base, ".btn--icon", { "width": "2.75rem", "height": "2.75rem", "padding": "0" });
+    expectDecls(base, ".btn--row", {
+      "width": "100%", "justify-content": "flex-start", "text-align": "start", "border-color": "transparent", "border-radius": "0", "background-color": "transparent",
+    });
+    expectDecls(base, '.btn[aria-pressed="true"]', { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 1px var(--line-strong)" });
+    expectDecls(base, ".btn:disabled", { "opacity": "0.5" });
+    expectDecls(base, '.btn[data-armed="true"]', { "background-color": "var(--danger)", "color": "var(--on-danger)", "border-color": "var(--danger)" });
+    expectDecls(base, ".btn-label", { "overflow-wrap": "anywhere" });
+    expectDecls(base, '[aria-expanded="true"] > .icon[data-icon="disclose"]', { "rotate": "90deg" });
+
+    expectDecls(base, ".tag", {
+      "display": "inline-flex", "align-items": "center", "gap": "var(--s-2)", "font-size": "var(--fs-1)", "padding": "0.0625rem var(--s-3)",
+      "border-radius": "var(--r-2)", "background-color": "var(--accent-soft)", "color": "var(--text-strong)",
+    });
+    expectDecls(base, ".tag--kind", { "font-family": "var(--font-mono)", "text-transform": "uppercase", "letter-spacing": "0.04em" });
+    for (const tone of ["ok", "attention", "danger", "working", "info"])
+      expectDecls(base, '.tag[data-tone="' + tone + '"]', { "color": "var(--" + tone + ")", "background-color": "color-mix(in srgb, var(--" + tone + ") 18%, var(--surface))" });
+    expectDecls(base, ".tag-dot", {
+      "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "border": "1px solid currentColor", "background-color": "currentColor",
+    });
+    expectDecls(base, '.tag[data-dot="idle"] .tag-dot', { "background-color": "transparent", "color": "var(--text-muted)" });
+    for (const [dot, colour] of [["running", "var(--ok)"], ["working", "var(--working)"], ["waiting", "var(--attention)"], ["error", "var(--danger)"]] as const)
+      expectDecls(base, '.tag[data-dot="' + dot + '"] .tag-dot', { "color": colour });
+    expectDecls(base, ".chip", { "border-radius": "var(--r-pill)", "padding": "0 var(--s-5)", "flex": "none" });
+    expectDecls(base, ".chips", { "display": "flex", "gap": "var(--s-3)", "overflow-x": "auto", "overscroll-behavior": "contain" });
+
+    // Where the device hovers, and nowhere else: the soft fill; the accent kept; the danger's deeper tint.
+    expectDecls(base, ".btn:hover", { "background-color": "var(--accent-soft)" }, HOVER);
+    expectDecls(base, ".btn--primary:hover", { "background-color": "var(--accent)" }, HOVER);
+    expectDecls(base, ".btn--danger:hover", { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))" }, HOVER);
+    const all = rules(base);
+    expect(all.filter((rule) => rule.selector.includes(":hover") && rule.media !== HOVER).map((rule) => rule.selector)).toEqual([]);
+    // Hover and focus take no transition.
+    for (const rule of all.filter((one) => one.selector.includes(".btn")))
+      for (const property of Object.keys(rule.decls)) expect(property.startsWith("transition"), rule.selector + " { " + property + " }").toBe(false);
+
+    // A state stands over a hover: its rule has a hover rule's weight and comes
+    // after it, so that an armed option under the pointer keeps its fill under its text.
+    const at = (selector: string, media: string | null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
+    const lastHover = Math.max(...[".btn:hover", ".btn--primary:hover", ".btn--danger:hover"].map((selector) => at(selector, HOVER)));
+    for (const state of ['.btn[aria-pressed="true"]', '.btn[data-armed="true"]']) expect(at(state, null), state).toBeGreaterThan(lastHover);
+
+    // A disabled button is its own look at half strength: no rule that reaches one gives it another fill or colour.
+    const disabled = all.filter((rule) => rule.selector.includes(":disabled") && (rule.selector.includes(".btn") || /(?<![\w.#-])button(?![\w-])/.test(rule.selector))
+      && !rule.selector.includes(":not(.btn)"));
+    expect(disabled.map((rule) => rule.selector)).toEqual([".btn:disabled"]);
+    for (const property of ["background", "background-color", "color", "border-color"]) expect(decl(base, ".btn:disabled", property), property).toBeNull();
+
+    // Each dot but the idle one is solid: no other rule takes the fill from a dot.
+    const dotFills = all.filter((rule) => rule.selector.includes(".tag-dot") && (rule.decls["background-color"] ?? rule.decls["background"]) !== undefined);
+    expect(dotFills.map((rule) => rule.selector)).toEqual([".tag-dot", '.tag[data-dot="idle"] .tag-dot']);
+
+    // A tag that can lie on a selected row or a table's row has an opaque fill:
+    // the soft fill laid over the surface. A tag with a tone has its tint
+    // instead, which is opaque already: its rules come after, and lay no fill over it.
+    for (const lying of [".row .tag", ".table .tag"])
+      expectDecls(base, lying, { "background": "linear-gradient(var(--accent-soft), var(--accent-soft)) var(--surface)" });
+    expectDecls(base, ".tag[data-tone]", { "background-image": "none" });
+    const lastLying = Math.max(at(".row .tag", null), at(".table .tag", null));
+    for (const toned of [".tag[data-tone]", ...["ok", "attention", "danger", "working", "info"].map((tone) => '.tag[data-tone="' + tone + '"]')])
+      expect(at(toned, null), toned).toBeGreaterThan(lastLying);
+  });
+
+  // A label wraps and is never cut (4.1): nothing holds a button, or its label, to one line or hides what does not fit.
+  it("aLabelIsNeverCut", () => {
+    const buttons = rules(base).filter((rule) => rule.selector.includes(".btn"));
+    expect(buttons.map((rule) => rule.selector)).toEqual(expect.arrayContaining([".btn", ".btn-label", ".btn--row"]));
+    for (const rule of buttons)
+      for (const property of ["white-space", "text-overflow", "overflow"]) expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
+  });
+
   // The widths are the media queries' (3.1): the foundation's layout rules are
   // gone with its frame, and no rule selects on the layout the script
   // computed, by a class or by the root's attribute.

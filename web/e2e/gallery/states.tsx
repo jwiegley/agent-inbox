@@ -15,6 +15,7 @@ import { Icon } from "../../src/ui/Icon";
 import { Nav } from "../../src/ui/Nav";
 import { ICON_NAMES } from "../../src/ui/icons";
 import { Badge } from "../../src/ui/look/Badge";
+import { Button } from "../../src/ui/look/Button";
 import { RootHeading } from "../../src/ui/look/RootHeading";
 
 // The mark of the gallery's page, on its main element. The production bundle is searched for it.
@@ -25,7 +26,7 @@ export const GALLERY_MARK = "inbox-look-gallery";
 export interface GalleryState { id: string; component: string; page?: true; render: () => ComponentChildren }
 
 // Every component that must have a state; each component's task adds its names.
-export const COMPONENTS: readonly string[] = ["icon", "nav", "badge", "root-heading", "frame", "freshness", "cover"];
+export const COMPONENTS: readonly string[] = ["icon", "nav", "badge", "root-heading", "frame", "freshness", "cover", "button", "tag", "chip"];
 
 // The fixture text of a pane that scrolls: sixty lines.
 const FIXTURE_LINE = "Rename the columns only.";
@@ -111,6 +112,62 @@ function freshnessWithAlarms(): VNode {
   );
 }
 
+// The id of the line that says why the disabled button is disabled.
+const REASON_ID = "gallery-button-reason";
+
+// A label of 160 characters: a sentence, and after it a run of 135 that no space breaks.
+const LONG_LABEL = FIXTURE_LINE + " " + "quarterly_summary_".repeat(7) + "table.csv";
+
+// The options of a risky item, and which of them the keyboard armed.
+const RISKY_OPTIONS: readonly string[] = ["Yes, allow once", "Yes, and do not ask again", "No"];
+const ARMED_OPTION = 1;
+
+// The five tones of a state's tag, each with a word; and the five status words of the fleet, each with its dot.
+const TONES = [["ok", "Answered"], ["attention", "Waiting"], ["danger", "Refused"], ["working", "Working"], ["info", "Notice"]] as const;
+const DOTS = [["running", "Running"], ["working", "Working"], ["waiting", "Waiting"], ["error", "Error"], ["idle", "Idle"]] as const;
+
+// Eight short answers.
+const CHIPS: readonly string[] = ["Yes", "No", "Continue", "Stop", "Go ahead", "Not now", "Show me the diff", "Later"];
+
+// A disabled button, and under it the line that says why, which the button names.
+function disabledWithReason(): VNode {
+  return (
+    <div>
+      <Button disabled describedBy={REASON_ID}>Send</Button>
+      <p class="field-status" id={REASON_ID}>Not sent yet: the first answer is still on its way.</p>
+    </div>
+  );
+}
+
+// The options of a risky item as the keyboard path draws them: each a danger button, one of them armed.
+function riskyOptions(): VNode {
+  return (
+    <div class="gallery-set">
+      {RISKY_OPTIONS.map((label, index) => (
+        <Button key={label} variants={["danger"]} armed={index === ARMED_OPTION} data={{ key: String(index + 1) }}>
+          {label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+// A row of chips in a narrow place, so that the row scrolls inside itself. A
+// chip is a button of the look with the class of a chip beside its own.
+function chips(labels: readonly string[], disabled: boolean): VNode {
+  return (
+    <div class="gallery-narrow">
+      <div class="chips">
+        {labels.map((label) => (
+          <button key={label} type="button" class="btn chip" disabled={disabled ? true : undefined}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export const STATES: readonly GalleryState[] = [
   { id: "icon-all", component: "icon", render: allIcons },
 
@@ -132,4 +189,44 @@ export const STATES: readonly GalleryState[] = [
   { id: "freshness-alarm", component: "freshness", render: freshnessWithAlarms },
 
   { id: "cover-shown", component: "cover", page: true, render: () => onePane(true) },
+
+  { id: "button-rest", component: "button", render: () => <Button>Reply</Button> },
+  { id: "button-primary", component: "button", render: () => <Button variants={["primary"]}>Send</Button> },
+  { id: "button-danger", component: "button", render: () => <Button variants={["danger"]}>Yes, allow once</Button> },
+  { id: "button-quiet", component: "button", render: () => <Button variants={["quiet"]}>Chat</Button> },
+  { id: "button-icon", component: "button", render: () => <Button variants={["icon"]} icon="close" name={L.close} /> },
+  { id: "button-row", component: "button", render: () => <Button variants={["row"]}>Rename the columns</Button> },
+  { id: "button-with-icon", component: "button", render: () => <Button icon="reply">Reply</Button> },
+  { id: "button-pressed", component: "button", render: () => <Button pressed={true}>{L.themeDark}</Button> },
+  { id: "button-disabled-with-reason", component: "button", render: disabledWithReason },
+  { id: "button-busy", component: "button", render: () => <Button variants={["primary"]} busy>Send</Button> },
+  { id: "button-armed", component: "button", render: riskyOptions },
+  { id: "button-long-label", component: "button", render: () => <div class="gallery-narrow"><Button>{LONG_LABEL}</Button></div> },
+
+  { id: "tag-plain", component: "tag", render: () => <span class="tag">Queued</span> },
+  { id: "tag-kind", component: "tag", render: () => <span class="tag tag--kind">poll</span> },
+  {
+    id: "tag-tones", component: "tag", render: () => (
+      <div class="gallery-set">
+        {TONES.map(([tone, word]) => (
+          <span key={tone} class="tag" data-tone={tone}>{word}</span>
+        ))}
+      </div>
+    ),
+  },
+  {
+    id: "tag-dots", component: "tag", render: () => (
+      <div class="gallery-set">
+        {DOTS.map(([dot, word]) => (
+          <span key={dot} class="tag" data-dot={dot}>
+            <span class="tag-dot" aria-hidden="true" />
+            {word}
+          </span>
+        ))}
+      </div>
+    ),
+  },
+
+  { id: "chip-row", component: "chip", render: () => chips(CHIPS, false) },
+  { id: "chip-disabled", component: "chip", render: () => chips(CHIPS.slice(0, 3), true) },
 ];

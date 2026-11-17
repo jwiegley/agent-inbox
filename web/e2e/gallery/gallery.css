@@ -26,3 +26,16 @@
   align-items: center;
   gap: var(--s-4);
 }
+
+/* Several things of one state, side by side, on as many lines as they need. */
+.gallery-set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-4);
+}
+
+/* A narrow place, for what must wrap or scroll inside itself. */
+.gallery-narrow {
+  width: 16rem;
+}

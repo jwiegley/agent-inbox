@@ -503,6 +503,226 @@ time {
   }
 }
 
+/* A button (4.1): every act. A fill, a boundary and a label, at least 2.75rem
+   each way; where it has an icon, the icon is before the label. A label
+   wraps and is never cut: nothing here holds one to a line. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-4);
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+  padding: var(--s-4) var(--s-5);
+  font-size: var(--fs-3);
+  font-weight: 600;
+  line-height: 1.45;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  background-color: var(--raised);
+  color: var(--text-strong);
+}
+
+.btn-label {
+  overflow-wrap: anywhere;
+}
+
+/* The recommended act: the accent's fill and no boundary. The page's focus
+   ring is the accent's too, and inside the edge, where this fill would hide
+   it: here it is the strong text's, and outside. */
+.btn--primary {
+  background-color: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+
+.btn--primary:focus-visible {
+  outline-color: var(--text-strong);
+  outline-offset: 2px;
+}
+
+/* A risky act, and every option of a risky or protected item. */
+.btn--danger {
+  color: var(--danger);
+  border-color: var(--danger);
+  background-color: color-mix(in srgb, var(--danger) 12%, var(--raised));
+}
+
+/* An act that stands back: no boundary and no fill. */
+.btn--quiet {
+  border-color: transparent;
+  background-color: transparent;
+}
+
+/* A square that holds an icon alone; its name is its aria-label. */
+.btn--icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+}
+
+/* The control of a row of a list: as wide as the list, from its start, with no frame. */
+.btn--row {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: start;
+  border-color: transparent;
+  border-radius: 0;
+  background-color: transparent;
+}
+
+/* Under a pointer, where the device has one that hovers: the soft fill; the
+   recommended act keeps its own; a risky one deepens its tint. Nothing is
+   animated. These rules stand before the states', which have their weight:
+   a pressed or an armed button under the pointer keeps the fill of its state. */
+@media (hover: hover) {
+  .btn:hover {
+    background-color: var(--accent-soft);
+  }
+
+  .btn--primary:hover {
+    background-color: var(--accent);
+  }
+
+  .btn--danger:hover {
+    background-color: color-mix(in srgb, var(--danger) 22%, var(--raised));
+  }
+}
+
+/* Pressed: the soft fill and, so that it is not told by colour alone, a ring inside the edge. */
+.btn[aria-pressed="true"] {
+  background-color: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+/* Disabled, and busy, which is disabled too: the button's own look at half
+   strength. The attribute says it, and its reason stands under it where there
+   is one. It answers no pointer, so that it takes no hover's fill. */
+.btn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+/* Armed by the keyboard (4.1): the danger's fill under its own text. The
+   confirming control beside it and the words read out are the item's own. */
+.btn[data-armed="true"] {
+  background-color: var(--danger);
+  color: var(--on-danger);
+  border-color: var(--danger);
+}
+
+/* The disclosure's icon points down while what its control opens is open. */
+[aria-expanded="true"] > .icon[data-icon="disclose"] {
+  rotate: 90deg;
+}
+
+/* A tag (4.2): a small label, and no control. */
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-1);
+  padding: 0.0625rem var(--s-3);
+  border-radius: var(--r-2);
+  background-color: var(--accent-soft);
+  color: var(--text-strong);
+}
+
+/* The kind of a row's item. Its capitals are the sheet's alone. */
+.tag--kind {
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* A tag that can lie on a selected row, or on a row of a table, has an opaque
+   fill: the soft fill laid over the surface, so that the row's own fill never
+   shows through it. */
+.row .tag,
+.table .tag {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)) var(--surface);
+}
+
+/* A state's tag: the state's colour on its own 18% tint, with its word. The
+   tint is opaque, so nothing is laid over it; these rules stand after the one
+   above, whose weight they have. */
+.tag[data-tone] {
+  background-image: none;
+}
+
+.tag[data-tone="ok"] {
+  color: var(--ok);
+  background-color: color-mix(in srgb, var(--ok) 18%, var(--surface));
+}
+
+.tag[data-tone="attention"] {
+  color: var(--attention);
+  background-color: color-mix(in srgb, var(--attention) 18%, var(--surface));
+}
+
+.tag[data-tone="danger"] {
+  color: var(--danger);
+  background-color: color-mix(in srgb, var(--danger) 18%, var(--surface));
+}
+
+.tag[data-tone="working"] {
+  color: var(--working);
+  background-color: color-mix(in srgb, var(--working) 18%, var(--surface));
+}
+
+.tag[data-tone="info"] {
+  color: var(--info);
+  background-color: color-mix(in srgb, var(--info) 18%, var(--surface));
+}
+
+/* The dot before a status word of the fleet: solid in the status's colour,
+   and a ring for idle alone. The word is always beside it. */
+.tag-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-pill);
+  border: 1px solid currentColor;
+  background-color: currentColor;
+}
+
+.tag[data-dot="running"] .tag-dot {
+  color: var(--ok);
+}
+
+.tag[data-dot="working"] .tag-dot {
+  color: var(--working);
+}
+
+.tag[data-dot="waiting"] .tag-dot {
+  color: var(--attention);
+}
+
+.tag[data-dot="error"] .tag-dot {
+  color: var(--danger);
+}
+
+.tag[data-dot="idle"] .tag-dot {
+  background-color: transparent;
+  color: var(--text-muted);
+}
+
+/* A chip (4.2): a short answer to tap. A button drawn as a pill, still
+   2.75rem tall, which keeps its width in its row. */
+.chip {
+  border-radius: var(--r-pill);
+  padding: 0 var(--s-5);
+  flex: none;
+}
+
+/* The row of chips scrolls sideways inside itself, and hands its scroll to nothing. */
+.chips {
+  display: flex;
+  gap: var(--s-3);
+  overflow-x: auto;
+  overscroll-behavior: contain;
+}
+
 /* What follows is the foundation's, kept until the tasks of the look replace
    it (the components and the pairing screens), with each of its literals now
    a token. */
@@ -532,7 +752,8 @@ button.primary {
   color: var(--on-accent);
 }
 
-button:disabled {
+/* A button of the look keeps its own look when it is disabled (.btn:disabled). */
+button:not(.btn):disabled {
   background: var(--bg);
   color: var(--text-muted);
 }
