@@ -63,15 +63,49 @@ builds nothing.
 The stamp refuses what the gateway's production start refuses (`load_bundle`
 in `gateway/agent_inbox/api/static.py`) and lists what the gateway serves: a
 file whose name is out of the gateway's form stops it, and so does a link,
-which the gateway would serve outside the id. One difference stands for now.
-A production gateway does not start without `/sw.js` and
-`/manifest.webmanifest`, and this build makes the first and not yet the
-second: the manifest is a later plan's. Until then the stamp writes
-`not yet whole: a production gateway asks also for /manifest.webmanifest`
-before its last line, and `dist` is the development gateway's alone. `OWED` in
-`scripts/stamp.mjs` names what is owed; a name leaves it in the commit that
-first builds its file, and from then on a build without that file is not
-stamped. The worker left it so: a build without `/sw.js` is not stamped.
+which the gateway would serve outside the id. A production gateway does not
+start without `/sw.js` and `/manifest.webmanifest`, and this build makes
+both, so what it stamps is a bundle that a production gateway starts on, and
+a build without either is not stamped. `OWED` in `scripts/stamp.mjs` named
+what the build did not make yet, and names nothing now: the worker left it
+when the build first made `/sw.js`, the manifest when
+`public/manifest.webmanifest` was written. While a name stood there, the
+stamp wrote `not yet whole: a production gateway asks also for <name>` before
+its last line, and `dist` was the development gateway's alone.
+
+### The manifest and the icons
+
+`public/` holds the files the build copies into `dist/` as they stand, under
+their own names, with no hash: `manifest.webmanifest` (the design's 9.1:
+seven fields and no colour, since the bar's two colours are the index's two
+`theme-color` metas) and the four icons under `icons/`, which are 192, 512, a
+maskable 512 and the 180-pixel touch icon. The index links the manifest and
+the touch icon, and nothing else; the gateway serves each by a route of its
+own, `no-cache`, and all five stand in `build.json`'s `files`, so the bundle
+id covers them.
+
+The icons are the look layer's `mark` (`src/ui/icons.ts`), drawn in the
+tokens' two page colours by a script of the project's own, which needs
+nothing but Node:
+
+```sh
+node scripts/make-icons.mjs     # writes public/icons/*.png, prints `drew 4 icons`
+```
+
+They are drawn once and committed: nothing draws them at build time. Run the
+script again only when the mark, the stroke or the two page colours change,
+and commit what it wrote. `test/icons.test.ts` holds the committed files to
+what the script draws, pixel for pixel, and the script's shapes and colours
+to the mark and the tokens, so a change of either that is not drawn again
+fails the suite. The files are compared by their pixels, since another
+version of zlib may deflate the same rows into other bytes.
+
+In a browser, `e2e/smoke.spec.ts` holds the five to the gateway in each of
+the four projects: the served page links the two, the gateway answers each
+of the five with 200, the type of its extension and `no-cache`, the manifest
+is 9.1's, the page itself decodes every icon as a picture of its size under
+the policy, and Chromium reads the manifest through the page's own link and
+finds no fault in it (WebKit's driver offers no such reading).
 
 What the page is at this point: the shell. It makes the Trusted Types policy
 first, opens its database, pairs (from the link's fragment, or from the link

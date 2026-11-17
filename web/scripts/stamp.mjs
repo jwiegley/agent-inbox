@@ -23,7 +23,7 @@
 // file stops the stamp, so that nothing is served that the id does not cover.
 // In production the gateway does not start without /index.html, /sw.js,
 // /manifest.webmanifest and /build.json: a bundle without one of the first
-// three is not stamped, but for those in OWED.
+// three is not stamped, but for those in OWED, which names none.
 //
 // As a program: node scripts/stamp.mjs [distDir], the default being dist.
 import { createHash } from "node:crypto";
@@ -33,14 +33,17 @@ import { fileURLToPath } from "node:url";
 
 const TOKEN = "__INBOX_BUNDLE_ID__";
 const AT_THE_ROOT = ["/index.html", "/sw.js", "/manifest.webmanifest"];
-// The files of AT_THE_ROOT that this build does not make yet: the manifest is
-// a later plan's. Until it is built, a production gateway refuses this bundle
-// (`manifest.webmanifest is not a file of the bundle`) and the development
-// gateway serves it. A name leaves this list in the commit that first builds
-// its file, and from then on a build without it is not stamped;
-// test/policy/bundle.test.ts fails while a file that is built is still here.
-// /sw.js left it when the build first made its worker (src/sw.ts).
-export const OWED = Object.freeze(["/manifest.webmanifest"]);
+// The files of AT_THE_ROOT that this build does not make yet: none. While a
+// name stood here, a production gateway refused the bundle (`<name> is not a
+// file of the bundle`) and the development gateway served it. A name left
+// this list in the commit that first built its file, and from then on a build
+// without it is not stamped; test/policy/bundle.test.ts fails while a file
+// that is built is still here. /sw.js left it when the build first made its
+// worker (src/sw.ts), and /manifest.webmanifest when the manifest was written
+// (public/manifest.webmanifest, which the build copies as it stands). So what
+// this build stamps is a bundle that a production gateway starts on.
+/** @type {readonly string[]} */
+export const OWED = Object.freeze([]);
 const IN_A_DIRECTORY = /^\/(?:assets|icons)\/([^/]+)$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const EXTENSION = /\.(?:html|js|css|json|webmanifest|png)$/;
@@ -130,7 +133,8 @@ export function stamp(distDir, owed = OWED) {
 const program = process.argv[1];
 if (program !== undefined && realpathSync(program) === fileURLToPath(import.meta.url)) {
   const stamped = stamp(process.argv[2] ?? "dist");
-  // Said before the id, which stays the last line: this bundle is the development gateway's alone until nothing is owed.
+  // Said before the id, which stays the last line, of a bundle that is the development gateway's alone. Nothing
+  // is owed now (OWED), so no build says it: it would be said again from the day a name entered that list.
   if (stamped.owed.length > 0) console.error("not yet whole: a production gateway asks also for " + stamped.owed.join(" and "));
   console.log("stamped " + stamped.bundle);
 }

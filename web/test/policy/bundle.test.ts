@@ -3,7 +3,7 @@
 // each other NODE_ENV to see that the build is one build. dist/ is never touched.
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { OWED, stamp } from "../../scripts/stamp.mjs";
-import { listFiles, nodePath, readText, removeDir, run, tempDir, webRoot } from "../support/node";
+import { listFiles, nodePath, readBytes, readText, removeDir, run, tempDir, webRoot } from "../support/node";
 import { scanHtml, scriptsOf } from "./scan";
 
 // A change of the Preact pin must change these three together.
@@ -135,12 +135,37 @@ describe("the built bundle (P1, 6.1)", () => {
 
   // P6 of the closing wave: stamp refuses what the gateway's production start
   // refuses, but for the root files this build does not make yet, which OWED
-  // names. The list is exactly what is missing: once the build makes the worker
-  // or the manifest, this fails until its name is taken out of OWED in
-  // scripts/stamp.mjs, and from then on stamp refuses a build without it.
+  // names. The list is exactly what is missing, and nothing is: the build
+  // makes its worker and its manifest, both names have left OWED in
+  // scripts/stamp.mjs, and stamp refuses a build without either. So the
+  // bundle is whole: the four files a production gateway's start asks for.
   it("theBuildOwesAProductionGatewayExactlyWhatStampNames", () => {
     expect(owed).toEqual([...OWED]);
     for (const path of OWED) expect(listFiles(out), path).not.toContain(path.slice(1));
+    expect([...OWED]).toEqual([]);
+    for (const file of ["index.html", "sw.js", "manifest.webmanifest", "build.json"]) expect(listFiles(out), file).toContain(file);
+  });
+
+  // 9.1: the manifest and the four icons are files of public/, which the
+  // build copies as they stand: nothing draws an icon at build time and
+  // nothing rewrites the manifest. Each is a file the worker would cache, so
+  // the bundle id covers it; and the two links of the index keep their
+  // addresses, which are the gateway's own routes and carry no hash.
+  it("theManifestAndTheIconsAreBuiltAsTheyStandUnderPublic", () => {
+    const build = JSON.parse(readText(out + "/build.json"));
+    const five = ["manifest.webmanifest", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png"];
+    expect(listFiles("public")).toEqual([...five].sort());
+    expect(listFiles(out).filter((f) => f.startsWith("icons/"))).toEqual(five.slice(1));
+    for (const file of five) {
+      expect(build.files, file).toContain("/" + file);
+      expect(Buffer.from(readBytes(out + "/" + file)).equals(Buffer.from(readBytes("public/" + file))), file).toBe(true);
+    }
+    const links = readText(out + "/index.html").match(/<link\b[^>]*>/gi) ?? [];
+    expect(links.filter((link) => !/rel="stylesheet"/.test(link))).toEqual(
+      ['<link rel="manifest" href="/manifest.webmanifest">', '<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">']);
+    // And the one more is the build's own style sheet, a file of the bundle.
+    expect(links).toHaveLength(3);
+    expect(links.filter((link) => /^<link rel="stylesheet" crossorigin href="\/assets\/[A-Za-z0-9_.-]+\.css">$/.test(link))).toHaveLength(1);
   });
 
   // P5 of the closing wave: under any NODE_ENV but "production" Vite and the

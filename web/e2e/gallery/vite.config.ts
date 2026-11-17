@@ -3,7 +3,8 @@
 // e2e/support/gallery.ts runs this configuration, into a directory the caller
 // names, and dist/ is never touched. The root is web/, so the built document
 // is <outDir>/e2e/gallery/index.html and its files lie under <outDir>/assets/.
-// There is no stamp: the gallery has no bundle id, no build.json and no worker.
+// There is no stamp: the gallery has no bundle id, no build.json, no worker,
+// and no manifest or icon of the app's.
 //
 // What draws the components is the app's: the Preact plugin's options and the
 // build's target, preload, inlining and source maps are those of the
@@ -21,6 +22,10 @@ export default defineConfig(({ command }) => {
   if (command === "build") process.env.NODE_ENV = "production";
   return {
     root: resolve(import.meta.dirname, "../.."),
+    // The root's public/ is the app's: its manifest and its icons, which the
+    // project's build copies into the bundle. The gallery is no installable
+    // app and links neither, so nothing of that directory is copied here.
+    publicDir: false,
     plugins: [preact({ devToolsEnabled: false, prefreshEnabled: false, reactAliasesEnabled: false })],
     build: {
       target: "es2022",

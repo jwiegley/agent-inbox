@@ -11,8 +11,10 @@ const INDEX = '<meta name="inbox-bundle" content="__INBOX_BUNDLE_ID__">\n';
 const FIRST_ID = "88427208094786d9e234224c94817667b63b7a045184ae3ccae23e5c28b15bfa";
 
 // What a build of three files owes a production gateway, named to stamp in
-// full: the build itself owes less (OWED), now that it makes its worker.
+// full: the build itself owes nothing (OWED), now that it makes its worker
+// and its manifest. And what a build with a worker alone owes.
 const BOTH_OWED = ["/sw.js", "/manifest.webmanifest"];
+const MANIFEST_OWED = ["/manifest.webmanifest"];
 
 const made: string[] = [];
 
@@ -45,7 +47,7 @@ describe("stamp (9.3)", () => {
   it("a worker is hashed, stamped and left out of the files", () => {
     const dir = build();
     writeText(dir + "/sw.js", 'const BUNDLE="__INBOX_BUNDLE_ID__";\n');
-    const stamped = stamp(dir);
+    const stamped = stamp(dir, MANIFEST_OWED);
     expect(stamped.bundle).toBe("ceef8323237fc0f7c916c13979c98c9e5c451b29b4163f44ac274a382ed549e9");
     expect(stamped.files).toEqual(["/assets/a.js", "/assets/b.css"]);
     expect(readText(dir + "/sw.js")).toBe('const BUNDLE="ceef8323237fc0f7c916c13979c98c9e5c451b29b4163f44ac274a382ed549e9";\n');
@@ -71,6 +73,11 @@ describe("stamp (9.3)", () => {
 
     const worker = build();
     writeText(worker + "/sw.js", "const BUNDLE=1;\n");
+    expect(() => stamp(worker, MANIFEST_OWED)).toThrow("not stamped: /sw.js does not hold the token");
+    expect(exists(worker + "/build.json")).toBe(false);
+    expect(readText(worker + "/index.html")).toBe(INDEX);
+    // The same of a whole bundle, with nothing owed.
+    writeText(worker + "/manifest.webmanifest", "{}\n");
     expect(() => stamp(worker)).toThrow("not stamped: /sw.js does not hold the token");
     expect(exists(worker + "/build.json")).toBe(false);
     expect(readText(worker + "/index.html")).toBe(INDEX);
@@ -130,14 +137,22 @@ describe("stamp (9.3)", () => {
     writeText(half + "/manifest.webmanifest", "{}\n");
     expect(stamp(half, BOTH_OWED).owed).toEqual(["/sw.js"]);
 
-    // The build owes the manifest alone, now that it makes its worker: with no
-    // list named, a bundle without the worker is not stamped, and one with it is.
-    expect(OWED).toEqual(["/manifest.webmanifest"]);
+    // The build owes nothing, now that it makes its worker and its manifest:
+    // with no list named, a bundle without the worker is not stamped, nor one
+    // without the manifest, and nothing is written of either; a whole one is.
+    expect(OWED).toEqual([]);
     const unworked = build();
     expect(() => stamp(unworked)).toThrow("not stamped: there is no /sw.js");
     expect(exists(unworked + "/build.json")).toBe(false);
     writeText(unworked + "/sw.js", 'const BUNDLE="__INBOX_BUNDLE_ID__";\n');
-    expect(stamp(unworked).owed).toEqual(["/manifest.webmanifest"]);
+    expect(() => stamp(unworked)).toThrow("not stamped: there is no /manifest.webmanifest");
+    expect(exists(unworked + "/build.json")).toBe(false);
+    expect(readText(unworked + "/index.html")).toBe(INDEX);
+    expect(readText(unworked + "/sw.js")).toContain(TOKEN);
+    writeText(unworked + "/manifest.webmanifest", "{}\n");
+    const full = stamp(unworked);
+    expect(full.owed).toEqual([]);
+    expect(full.files).toEqual(["/assets/a.js", "/assets/b.css", "/manifest.webmanifest"]);
   });
 
   it("aDirectoryThatIsNotThereIsNotStamped", () => {
