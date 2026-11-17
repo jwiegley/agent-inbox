@@ -2,9 +2,9 @@
    the reset, the type, the focus ring and the classes every screen shares.
    Every colour, size of type and radius here is a token of tokens.css, which
    main.tsx imports first; lengths are rem, but the 1px of a border and of
-   what is hidden, the focus ring's 2px and the 3px of the bar at the start
-   of a quote, of the strip and of a panel's command and proposal; nothing
-   is fetched.
+   what is hidden, the 2px of the focus ring and of the ring of a row arrived
+   at, and the 3px of the bar at the start of a quote, of the strip, of a
+   panel's command and proposal and of a blocking row; nothing is fetched.
    test/policy/look.test.ts scans this sheet, and test/policy/sheets.test.ts
    pins what each class must hold. */
 
@@ -1226,12 +1226,498 @@ time {
   color: var(--text-muted);
 }
 
+/* A row (4.3): one thing in a list. A li whose main control is a row button;
+   at least 4rem tall, a rule under it and no frame. Its parts are these
+   classes, and where each stands in the row is its screen's sheet's. A swipe
+   across a row is the row's own, and a scroll along the list the browser's. */
+.row {
+  position: relative;
+  min-height: 4rem;
+  padding: var(--s-4) var(--s-5);
+  border-bottom: 1px solid var(--line);
+  touch-action: pan-y;
+}
+
+/* The name: one line, cut with an ellipsis. */
+.row-name {
+  min-width: 0;
+  font-size: var(--fs-3);
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The host, after its middle dot. */
+.row-host {
+  color: var(--text-muted);
+}
+
+/* The age, at the far end. */
+.row-age {
+  font-size: var(--fs-1);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+/* The row's line: two lines of it, and a long word broken where it must be. */
+.row-line {
+  font-size: var(--fs-3);
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* A mark: a quiet word. A deadline is in the attention's colour, with the
+   clock before its words, and the risky mark in the danger's. */
+.row-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+}
+
+.row-mark[data-tone="attention"] {
+  color: var(--attention);
+}
+
+.row-mark[data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* The dot of a row not yet opened. It is hidden from a reader of the page:
+   the state is in the row's description. */
+.row-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-pill);
+  background-color: var(--accent);
+}
+
+/* The row's own buttons, at its end. They are hidden by their opacity alone
+   and never taken out of the page, so that Tab reaches them always; they are
+   shown while the focus is anywhere in the row and, further down, under a
+   pointer that hovers. */
+.row-actions {
+  position: absolute;
+  inset-inline-end: var(--s-5);
+  top: var(--s-4);
+  display: flex;
+  gap: var(--s-2);
+  opacity: 0;
+}
+
+.row:focus-within .row-actions {
+  opacity: 1;
+}
+
+/* A row of the blocking run: a bar at its start, besides the run's heading. */
+.row[data-run="blocking"] {
+  border-inline-start: 3px solid var(--attention);
+}
+
+/* The selected row: the soft fill; its control says that it is the current one. */
+.row[data-selected="true"] {
+  background-color: var(--accent-soft);
+}
+
+/* A dimmed row: every text of it muted, a mark in its tone among them. This
+   rule has a tone's weight and stands after the tones'. The words of why are
+   the row's own. */
+.row[data-dimmed="true"] * {
+  color: var(--text-muted);
+}
+
+/* A row that leaves fades out. */
+.row[data-departing="true"] {
+  opacity: 0;
+  transition: opacity var(--t-2) var(--ease);
+}
+
+/* The row a link arrived at (6): a ring inside its edge, for four seconds. */
+.row[data-arrived="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* The row under the finger moves by the root's --swipe, which viewport.ts
+   alone writes (3.3, 14). */
+.row[data-swiping="true"] {
+  translate: var(--swipe, 0px) 0;
+}
+
+/* A run heading (4.3), a section's head of the fleet and a day's head of the
+   history: one element of this class and the label style. It stays at the
+   top of its scroller while its run is under it. */
+.run-head {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background-color: var(--surface);
+  padding: var(--s-3) var(--s-5);
+}
+
+.run-head-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The blocking run's count is in the attention's colour; the heading's own words say which run it is. */
+.run-head[data-run="blocking"] .run-head-count {
+  color: var(--attention);
+}
+
+/* A table (4.8): a real table. As it stands its cells are laid one under
+   another, a row of the table as a row of a list; from 700 it is a table,
+   its rows at least 2.75rem tall with a rule under each. */
+.table {
+  display: block;
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table td {
+  display: block;
+  padding: var(--s-2) var(--s-5);
+  font-size: var(--fs-3);
+}
+
+/* A head cell: the label style on the surface, kept at the top of its
+   scroller. A head that sorts holds a row button, which brings its own
+   padding; one that does not takes that padding itself. */
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  padding: 0;
+  background-color: var(--surface);
+  text-align: start;
+  font-size: var(--fs-2);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  color: var(--text-muted);
+}
+
+.table th:not([aria-sort]) {
+  padding: var(--s-4) var(--s-5);
+}
+
+/* A sorting head's button reads as the head it is in, and its icon stands
+   after its label: the button draws the icon first, and the row is turned. */
+.table th .btn {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  font-size: var(--fs-2);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: inherit;
+}
+
+/* The head the table is sorted by: the stronger text, and the one part of
+   its icon that says which way. */
+.table th[aria-sort="ascending"],
+.table th[aria-sort="descending"] {
+  color: var(--text-strong);
+}
+
+.table th[aria-sort="ascending"] .icon [data-part="down"] {
+  display: none;
+}
+
+.table th[aria-sort="descending"] .icon [data-part="up"] {
+  display: none;
+}
+
+/* A head the table is not sorted by shows no icon, until the focus is in it
+   or, further down, a pointer is over it. */
+.table th[aria-sort="none"] .icon {
+  opacity: 0;
+}
+
+.table th[aria-sort="none"]:focus-within .icon {
+  opacity: 1;
+}
+
+/* The selected row; it says so in its attribute for a reader of the page. */
+.table tr[data-selected="true"] {
+  background-color: var(--accent-soft);
+}
+
+/* A grey row: one last read some time ago, which says when in its own words. */
+.table tr[data-grey="true"] td {
+  color: var(--text-muted);
+}
+
+@media (min-width: 700px) {
+  .table {
+    display: table;
+  }
+
+  .table td {
+    display: table-cell;
+    height: 2.75rem;
+    padding: var(--s-3) var(--s-5);
+    border-bottom: 1px solid var(--line);
+  }
+}
+
+/* A chat's messages (4.13): rows, not bubbles. A session's message is a row
+   as wide as the list, with no frame and no fill; John's is a tinted block
+   at the end. Entries stand 1.25rem apart. */
+.msg + .msg {
+  margin-block-start: var(--s-7);
+}
+
+.msg-name {
+  font-size: var(--fs-3);
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.msg-time {
+  font-size: var(--fs-1);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The text: prose in a column of reading, a long word broken where it must be. */
+.msg-text {
+  font-size: var(--fs-4);
+  line-height: 1.55;
+  max-width: var(--w-read);
+  overflow-wrap: anywhere;
+}
+
+/* The question a message ends with. */
+.msg-ask {
+  font-weight: 600;
+}
+
+/* Pane text in a message: the pane's colours and face. It keeps its lines
+   and scrolls sideways in itself, handing that scroll to nothing. */
+.msg pre {
+  padding: var(--s-4) var(--s-5);
+  border-radius: var(--r-2);
+  background-color: var(--pane-bg);
+  color: var(--pane-fg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+  line-height: 1.45;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+/* John's message: at the end, no wider than four fifths of the list, the
+   soft fill, plain text with its line breaks. The tint tells whose it is,
+   and so does where it stands. */
+.msg[data-from="john"] .msg-text {
+  width: fit-content;
+  max-width: 80%;
+  margin-inline-start: auto;
+  background-color: var(--accent-soft);
+  border-radius: var(--r-3) var(--r-3) var(--r-1) var(--r-3);
+  padding: var(--s-4) var(--s-5);
+  white-space: pre-wrap;
+}
+
+/* The delivery line under John's message: the gateway's own line, at the
+   end; beside it, when they are offered, Undo and Send again. Its tone is
+   beside its words: held or unconfirmed, and refused. */
+.msg-delivery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s-2) var(--s-3);
+  font-size: var(--fs-2);
+  text-align: end;
+  color: var(--text-muted);
+}
+
+.msg-delivery[data-tone="attention"] {
+  color: var(--attention);
+}
+
+.msg-delivery[data-tone="danger"] {
+  color: var(--danger);
+}
+
+/* Its buttons are small in their type and their sides, and as tall as any button. */
+.msg-delivery .btn {
+  padding: 0 var(--s-4);
+  font-size: var(--fs-2);
+}
+
+/* A divider, and a muted line: its words at the centre, a rule to each side. */
+.msg-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  font-size: var(--fs-1);
+  color: var(--text-muted);
+}
+
+.msg-divider::before,
+.msg-divider::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+
+/* The live line: the working dot, and what the session is doing, in words. */
+.msg-live {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  font-size: var(--fs-2);
+  color: var(--working);
+}
+
+/* The working dot: with the strip's bar, the one mark that moves. It moves
+   its opacity alone, and for a reader who asked for less motion not at all. */
+.working-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-pill);
+  background-color: var(--working);
+  animation: working calc(var(--t-2) * 8) var(--ease) infinite alternate;
+}
+
+@keyframes working {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0.35;
+  }
+}
+
+/* The pane as a log (4.14). The wrap takes what its column leaves and places
+   the pill; the as-of line and the box stand in it one under the other. */
+.pane-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The box: it scrolls both ways in itself and hands its scroll to nothing.
+   The browser does not move it when its text changes: where it stands is the
+   screen's own rule. It takes the focus, and the page's ring. */
+.pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  background-color: var(--pane-bg);
+  color: var(--pane-fg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  padding: var(--s-4) var(--s-5);
+}
+
+/* The one pre, with its one text: every line as the pane has it, no line folded. */
+.pane pre {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+  line-height: 1.45;
+  white-space: pre;
+  tab-size: 8;
+  user-select: text;
+}
+
+.pane ::selection {
+  background-color: var(--pane-sel);
+}
+
+/* The line over the box that says when the pane was read. */
+.pane-as-of {
+  flex: none;
+  font-size: var(--fs-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The pill: a button with this class beside its own, which floats at the
+   lower end of the wrap, over the box and never inside it, while the box is
+   not at its foot. Its rules stand after the button's, whose weight they
+   have. Under a pointer it keeps its fill, where a button takes the soft
+   one; and the focus ring is the strong text's, outside its edge, as the
+   recommended button's is, since the accent's fill would hide the page's. */
+.pill {
+  position: absolute;
+  inset-inline-end: var(--s-5);
+  bottom: var(--s-5);
+  z-index: var(--z-pill);
+  background-color: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+  border-radius: var(--r-pill);
+  box-shadow: var(--shadow-pop);
+}
+
+.pill:focus-visible {
+  outline-color: var(--text-strong);
+  outline-offset: 2px;
+}
+
+/* A key, in the key help (7). */
+kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-1);
+  padding: 0 var(--s-3);
+}
+
+/* Empty (4.15): one short sentence in the place of the content. Loading is
+   the same element with the words of the thing that loads, as a status:
+   nothing is drawn in the place of what is not there yet, and nothing turns. */
+.empty {
+  color: var(--text-muted);
+  font-size: var(--fs-3);
+  padding: var(--s-8) var(--s-6);
+}
+
+/* Under a pointer, where the device has one that hovers: a row shows its
+   own buttons, a head the table is not sorted by shows its icon, and the pill
+   keeps its fill. */
+@media (hover: hover) {
+  .row:hover .row-actions {
+    opacity: 1;
+  }
+
+  .table th[aria-sort="none"]:hover .icon {
+    opacity: 1;
+  }
+
+  .pill:hover {
+    background-color: var(--accent);
+  }
+}
+
 /* For a reader who asked for less motion (2.4): nothing is animated. A rule
    that gives something a transition says here what that transition becomes,
    a cross-fade of --t-1 or none; this block stays the sheet's last, and the
    test holds every rule in it to that. The floor is marked important so that
-   no rule above, whatever it selects by, brings an animation back. The
-   strip's countdown is motion too, and is not drawn. */
+   no rule above, whatever it selects by, brings an animation back: the
+   working dot stands still. The strip's countdown is motion too, and is not
+   drawn. A row that leaves is a cross-fade; and the row under the finger
+   does not slide, so that its buttons appear in place. */
 @media (prefers-reduced-motion: reduce) {
   *,
   ::before,
@@ -1241,5 +1727,13 @@ time {
 
   .strip progress {
     display: none;
+  }
+
+  .row[data-departing="true"] {
+    transition: opacity var(--t-1) var(--ease);
+  }
+
+  .row[data-swiping="true"] {
+    translate: none;
   }
 }

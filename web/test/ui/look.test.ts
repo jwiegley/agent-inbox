@@ -4,7 +4,8 @@
 // screen's controls are; the theme's setting (2.2, 4.7); and the pairing
 // screens and this device, drawn with the classes of the look (4.3 to 4.5);
 // the notice line (4.9), which the frame places under the freshness line;
-// and the anatomy of a sheet (4.6).
+// the anatomy of a sheet (4.6); and a time (5), which every later screen's
+// times, ages and dates are.
 // Each is a function of its props that calls no hook, read through `expand`;
 // the app's root and the pairing screens keep listeners and refs, so what
 // they draw is read from their text. How they are laid out is the sheet's,
@@ -24,6 +25,7 @@ import { Button } from "../../src/ui/look/Button";
 import { Notice } from "../../src/ui/look/Notice";
 import { RootHeading } from "../../src/ui/look/RootHeading";
 import { SheetShell } from "../../src/ui/look/SheetShell";
+import { Time } from "../../src/ui/look/Time";
 import { PairFailed } from "../../src/ui/pair/PairScreen";
 import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
 import { ThisDevice } from "../../src/ui/settings/ThisDevice";
@@ -501,6 +503,33 @@ describe("a sheet (4.6)", () => {
     expect((expand(SheetShell({ kind: "reply", title: "Reply", onClose: close, open: true }))[0] as El).props.open).toBe(true);
     expect("open" in (expand(SheetShell({ kind: "reply", title: "Reply", onClose: close }))[0] as El).props).toBe(false);
     expect(readText("src/ui/look/SheetShell.tsx")).toMatch(/<dialog class="sheet" data-testid="sheet" data-sheet=\{props\.kind\} aria-labelledby=\{titleId\} ref=\{props\.dialogRef\} open=\{props\.open\}>/);
+  });
+});
+
+describe("a time (5)", () => {
+  const AT = "2026-11-07T22:20:05.123Z";
+
+  it("aTimeIsATimeElementWithTheWireTimeAndItsExactTitle", () => {
+    const drawn = expand(Time({ at: AT, text: "14:20", timeZone: "America/Los_Angeles", testid: "row-age" }));
+    const [time] = drawn as [El];
+    expect(drawn).toHaveLength(1);
+    expect([time.tag, time.props, time.children]).toEqual([
+      "time", { "datetime": AT, "title": "Saturday 7 November 2026, 14:20:05", "data-testid": "row-age" }, ["14:20"]]);
+    // What is no wire time has no exact form: the element is there, with its text and with no title.
+    const [loose] = expand(Time({ at: "yesterday", text: "14:20", timeZone: "America/Los_Angeles", testid: "row-age" })) as [El];
+    expect([loose.tag, loose.props, textOf(loose)]).toEqual(["time", { "datetime": "yesterday", "data-testid": "row-age" }, "14:20"]);
+  });
+
+  // The title is the reader's zone's, the text is the caller's own words, and
+  // a time with no test id has none. A moment that has the wire's form and
+  // does not exist is no wire time either.
+  it("aTimesTitleIsItsZonesAndItsTextIsTheCallers", () => {
+    const [age] = expand(Time({ at: AT, text: "4 min", timeZone: "Asia/Kolkata" })) as [El];
+    expect([age.props, age.children]).toEqual([{ "datetime": AT, "title": "Sunday 8 November 2026, 03:50:05" }, ["4 min"]]);
+    for (const at of ["2026-02-30T00:00:00.000Z", "2026-11-07T22:20:05Z", "2026-11-07 22:20:05.123Z", ""])
+      expect("title" in (expand(Time({ at, text: "4 min", timeZone: "UTC" }))[0] as El).props, at).toBe(false);
+    // It is a function of its props: it keeps nothing, writes no style and holds no word of its own.
+    expect(readText("src/ui/look/Time.tsx")).not.toMatch(/useState|useEffect|useRef|useSignal|style=|new Date|Date\.now/);
   });
 });
 

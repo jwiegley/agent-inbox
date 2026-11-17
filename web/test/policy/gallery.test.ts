@@ -379,6 +379,306 @@ describe("the gallery's states", () => {
     expect(sheets).toEqual(["../../src/styles/tokens.css", "../../src/styles/base.css", "../../src/styles/chat.css", "./gallery.css"]);
   });
 
+  // The look plan's last component task: with it every component of the
+  // addendum's section 4, a time (5), a key (7), and the two fixtures the
+  // browser tests turn on (the kept focus and the hostile text) have a state.
+  it("everyComponentOfTheAddendumHasAState", () => {
+    expect([...COMPONENTS].sort()).toEqual(["badge", "button", "card", "chip", "cover", "empty", "field", "focus", "frame", "freshness", "hostile", "icon", "kbd",
+      "menu", "msg", "nav", "notice", "pane", "panel", "pill", "quote", "replies", "root-heading", "row", "run-head", "seg", "sheet", "strip", "table", "tag", "time"]);
+  });
+
+  // The states of rows and run headings (4.3), tables (4.8), messages (4.13),
+  // the pane and its pill (4.14), a key (7), the empty line and loading
+  // (4.15), a time (5), the kept focus and the hostile text, each by its id,
+  // in the order they are drawn.
+  it("theRowsTablesMessagesThePaneAndTheRestHaveTheirStates", () => {
+    const ids = (component: string): string[] => STATES.filter((s) => s.component === component).map((s) => s.id);
+    expect(ids("row")).toEqual(["row-rest", "row-blocking", "row-unopened", "row-selected", "row-dimmed", "row-arrived", "row-with-actions"]);
+    expect(ids("run-head")).toEqual(["run-head-blocking", "run-head-rest"]);
+    expect(ids("table")).toEqual(["table-sorted", "table-none-sorted"]);
+    expect(ids("msg")).toEqual(["msg-session", "msg-john", "msg-john-held", "msg-john-refused", "msg-divider", "msg-live", "msg-folded"]);
+    expect(ids("pane")).toEqual(["pane-at-foot"]);
+    expect(ids("pill")).toEqual(["pill-shown"]);
+    expect(ids("kbd")).toEqual(["kbd-row"]);
+    expect(ids("empty")).toEqual(["empty-line", "empty-loading"]);
+    expect(ids("time")).toEqual(["time-age"]);
+    expect(ids("focus")).toEqual(["focus-kept"]);
+    expect(ids("hostile")).toEqual(["hostile-text"]);
+  });
+
+  // What a state's name says of it is what it draws.
+  it("theStatesOfRowsRunHeadingsAndTablesHoldWhatTheirNamesSay", () => {
+    const classed = (nodes: Node[], name: string): El[] => all(nodes, (el) => hasClass(el, name));
+    // A row is a li of a list that carries a class, and its main control is a
+    // row button of the look: line one is the kind's tag, the name, the host
+    // and the age, which is a time; line two the row's line; then its marks.
+    const row = (id: string): El => {
+      const [list] = drawn(id) as [El];
+      expect([drawn(id).length, list.tag, typeof list.props.class, (list.children as El[]).map((child) => [child.tag, child.props.class])], id)
+        .toEqual([1, "ul", "string", [["li", "row"]]]);
+      const [li] = list.children as [El];
+      const [open] = li.children as [El];
+      expect([open.tag, open.props.class, open.props.type], id).toEqual(["button", "btn btn--row", "button"]);
+      expect(classed([open], "tag").map((tag) => tag.props.class), id).toEqual(["tag tag--kind"]);
+      for (const part of ["row-name", "row-host", "row-age", "row-line"]) expect(classed([open], part).map((el) => textOf(el).length > 0), id + " " + part).toEqual([true]);
+      const [age] = classed([open], "row-age");
+      expect((age!.children as El[]).map((child) => [child.tag, child.props.datetime, typeof child.props.title]), id).toEqual([["time", "2026-11-07T22:20:05.123Z", "string"]]);
+      expect(classed([open], "row-mark").length, id).toBeGreaterThan(0);
+      return li;
+    };
+    const STATE_ATTRIBUTES = ["data-unopened", "data-selected", "data-dimmed", "data-arrived", "data-departing", "data-swiping"];
+    const stateOf = (li: El): string[] => STATE_ATTRIBUTES.filter((name) => name in li.props);
+    const control = (li: El): El => li.children[0] as El;
+
+    const rest = row("row-rest");
+    expect([rest.props["data-run"], stateOf(rest)]).toEqual(["rest", []]);
+    expect(textOf(classed([rest], "row-line")).length).toBe(300);
+    expect(classed([rest], "row-mark").map((mark) => mark.props["data-tone"])).toEqual([undefined, "attention"]);
+    // The deadline's mark has the clock before its words.
+    expect((classed([rest], "row-mark")[1]!.children[0] as El).props["data-icon"]).toBe("clock");
+    for (const mark of classed([rest], "row-mark")) expect(textOf(mark).length).toBeGreaterThan(0);
+    // The text of a row with no state is said by nothing but itself.
+    expect([control(rest).props["aria-current"], control(rest).props["aria-describedby"], classed([rest], "row-dot"), classed([rest], "row-actions")]).toEqual([undefined, undefined, [], []]);
+
+    const blocking = row("row-blocking");
+    expect([blocking.props["data-run"], stateOf(blocking)]).toEqual(["blocking", []]);
+    expect(classed([blocking], "row-mark").map((mark) => mark.props["data-tone"])).toEqual(["attention", "danger"]);
+
+    // Not yet opened: the dot, hidden from a reader, and the state in the words the control names.
+    const unopened = row("row-unopened");
+    expect([stateOf(unopened), unopened.props["data-unopened"]]).toEqual([["data-unopened"], "true"]);
+    expect(classed([unopened], "row-dot").map((dot) => [dot.props["aria-hidden"], dot.children])).toEqual([["true", []]]);
+    const described = all([unopened], (el) => el.props.id === control(unopened).props["aria-describedby"]);
+    expect(described.map((el) => [el.props.class, textOf(el).length > 0])).toEqual([["vh", true]]);
+
+    // Selected: the row's fill, and its control says so.
+    const selected = row("row-selected");
+    expect([stateOf(selected), selected.props["data-selected"], control(selected).props["aria-current"]]).toEqual([["data-selected"], "true", "true"]);
+
+    // Dimmed: every text muted, and a mark that says why in its words.
+    const dimmed = row("row-dimmed");
+    expect([stateOf(dimmed), dimmed.props["data-dimmed"]]).toEqual([["data-dimmed"], "true"]);
+    expect(classed([dimmed], "row-mark").map((mark) => textOf(mark).length > 0)).toContain(true);
+
+    const arrived = row("row-arrived");
+    expect([stateOf(arrived), arrived.props["data-arrived"]]).toEqual([["data-arrived"], "true"]);
+
+    // The row's own buttons: after its main control, in the place the sheet
+    // reveals, each an icon button with a name; they are never taken out of the page.
+    const withActions = row("row-with-actions");
+    const [actions] = classed([withActions], "row-actions");
+    expect(withActions.children.indexOf(actions!)).toBeGreaterThan(0);
+    expect(Object.keys(actions!.props)).toEqual(["class"]);
+    const own = actions!.children as El[];
+    expect(own.length).toBeGreaterThan(1);
+    expect(own.map((button) => [button.tag, button.props.class, typeof button.props["aria-label"], textOf(button)])).toEqual(own.map(() => ["button", "btn btn--icon btn--quiet", "string", ""]));
+    // No other state of a row has them.
+    for (const s of STATES.filter((one) => one.component === "row" && one.id !== "row-with-actions")) expect(classed(drawn(s.id), "row-actions"), s.id).toEqual([]);
+
+    // A run heading: one element of the two classes, its count in its own span.
+    for (const [id, run] of [["run-head-blocking", "blocking"], ["run-head-rest", "rest"]] as const) {
+      const [head] = drawn(id) as [El];
+      expect([drawn(id).length, head.tag, head.props.class, head.props["data-run"]], id).toEqual([1, "h2", "run-head label", run]);
+      const counts = classed([head], "run-head-count");
+      expect(counts.map((count) => /^\d+$/.test(textOf(count))), id).toEqual([true]);
+      expect(textOf(head).replace(textOf(counts), "").trim().length, id).toBeGreaterThan(0);
+    }
+
+    // A table: a real one, of four columns. Three heads sort, each by a row
+    // button of the look with the sort icon in it, inside a th that says how
+    // it is sorted; the fourth is plain and says nothing of sorting.
+    const table = (id: string): El => {
+      const [only] = drawn(id) as [El];
+      expect([drawn(id).length, only.tag, only.props.class, (only.children as El[]).map((child) => child.tag)], id).toEqual([1, "table", "table", ["thead", "tbody"]]);
+      const heads = all([only], (el) => el.tag === "th");
+      expect(heads.map((head) => head.props.scope), id).toEqual(["col", "col", "col", "col"]);
+      const sorting = heads.filter((head) => "aria-sort" in head.props);
+      expect(sorting, id).toHaveLength(3);
+      for (const head of sorting) {
+        const [button] = head.children as [El];
+        expect([head.children.length, button.tag, button.props.class, button.props.type, textOf(button).length > 0], id).toEqual([1, "button", "btn btn--row", "button", true]);
+        expect(all([button], (el) => el.tag === "svg").map((icon) => icon.props["data-icon"]), id).toEqual(["sort"]);
+      }
+      for (const head of heads.filter((one) => !("aria-sort" in one.props))) expect([all([head], (el) => el.tag === "button"), textOf(head).length > 0], id).toEqual([[], true]);
+      // Every row of the body has a cell for each head, and a status word with its dot.
+      const bodyRows = all([only], (el) => el.tag === "tr").slice(1);
+      expect(bodyRows.length, id).toBeGreaterThan(2);
+      for (const tr of bodyRows) {
+        expect((tr.children as El[]).map((cell) => cell.tag), id).toEqual(["td", "td", "td", "td"]);
+        expect(classed([tr], "tag").map((tag) => [typeof tag.props["data-dot"], classed([tag], "tag-dot").length, textOf(tag).length > 0]), id).toEqual([["string", 1, true]]);
+        expect(all([tr], (el) => el.tag === "time"), id).toHaveLength(1);
+      }
+      return only;
+    };
+    const sortsOf = (el: El): unknown[] => all([el], (one) => one.tag === "th" && "aria-sort" in one.props).map((head) => head.props["aria-sort"]);
+    const bodyOf = (el: El): El[] => all([el], (one) => one.tag === "tr").slice(1);
+    const sorted = table("table-sorted");
+    expect(sortsOf(sorted)).toEqual(["ascending", "none", "none"]);
+    // One row is selected, and says so; one is grey, with the words of when it was last read.
+    expect(bodyOf(sorted).map((tr) => [tr.props["data-selected"], tr.props["aria-selected"], tr.props["data-grey"]])).toEqual([
+      [undefined, undefined, undefined], ["true", "true", undefined], [undefined, undefined, "true"]]);
+    const [grey] = bodyOf(sorted).filter((tr) => tr.props["data-grey"] === "true");
+    expect(textOf(grey!)).toMatch(/as of \d\d:\d\d/);
+    for (const tr of bodyOf(sorted).filter((one) => one !== grey)) expect(textOf(tr)).not.toContain("as of");
+    const unsorted = table("table-none-sorted");
+    expect(sortsOf(unsorted)).toEqual(["none", "none", "none"]);
+    expect(bodyOf(unsorted).flatMap((tr) => Object.keys(tr.props))).toEqual([]);
+  });
+
+  // What a state's name says of it is what it draws.
+  it("theStatesOfMessagesThePaneAndTheRestHoldWhatTheirNamesSay", () => {
+    const classed = (nodes: Node[], name: string): El[] => all(nodes, (el) => hasClass(el, name));
+    // A message is one block of the class, which says whose it is.
+    const message = (id: string, from: string): El => {
+      const [only] = drawn(id) as [El];
+      expect([drawn(id).length, only.tag, only.props.class, only.props["data-from"]], id).toEqual([1, "article", "msg", from]);
+      return only;
+    };
+    // A session's: its name and its time, which is a time; then prose, a pre of pane text, and the question it ends with.
+    const session = message("msg-session", "agent");
+    expect(classed([session], "msg-name").map((name) => textOf(name).length > 0)).toEqual([true]);
+    expect(classed([session], "msg-time").map((time) => (time.children as El[]).map((child) => [child.tag, child.props.datetime]))).toEqual([[["time", "2026-11-07T22:20:05.123Z"]]]);
+    const [text] = classed([session], "msg-text");
+    expect((text!.children as El[]).map((child) => [child.tag, child.props.class])).toEqual([["p", undefined], ["pre", undefined], ["p", "msg-ask"]]);
+    for (const part of text!.children) expect(textOf(part).length).toBeGreaterThan(0);
+    expect(textOf(text!.children[1]!)).toContain("\n");
+    expect(textOf(text!.children[2]!).endsWith("?")).toBe(true);
+
+    // John's: the block alone, plain text of two lines, and no delivery line once it is delivered.
+    const john = message("msg-john", "john");
+    expect((john.children as El[]).map((child) => child.props.class)).toEqual(["msg-text"]);
+    expect([(john.children[0] as El).children.length, textOf(john).split("\n").length]).toEqual([1, 2]);
+    // Held: under it the gateway's line in the attention tone and, beside it, two buttons of the look.
+    const held = message("msg-john-held", "john");
+    expect((held.children as El[]).map((child) => child.props.class)).toEqual(["msg-text", "msg-delivery"]);
+    const [heldLine] = classed([held], "msg-delivery");
+    expect(heldLine!.props["data-tone"]).toBe("attention");
+    expect(all([heldLine!], (el) => el.tag === "button").map((button) => [button.props.class, button.props.type, textOf(button).length > 0])).toEqual([["btn", "button", true], ["btn", "button", true]]);
+    expect(textOf(heldLine!.children[0]!).length).toBeGreaterThan(0);
+    // Refused: the line in the danger tone, and nothing to press.
+    const refused = message("msg-john-refused", "john");
+    const [refusedLine] = classed([refused], "msg-delivery");
+    expect([refusedLine!.props["data-tone"], textOf(refusedLine!).length > 0, all([refused], (el) => el.tag === "button")]).toEqual(["danger", true, []]);
+
+    // A divider: its words alone, a date as a time; the rules to its sides are the sheet's.
+    const [divider] = drawn("msg-divider") as [El];
+    expect([divider.props.class, (divider.children as El[]).map((child) => child.tag), textOf(divider).length > 0]).toEqual(["msg-divider", ["time"], true]);
+    // The live line: the working dot, hidden from a reader, and then its words.
+    const [live] = drawn("msg-live") as [El];
+    expect([live.props.class, (live.children[0] as El).props, textOf(live).length > 0]).toEqual(["msg-live", { "class": "working-dot", "aria-hidden": "true" }, true]);
+    expect(STATES.flatMap((s) => classed(expand(s.render()), "working-dot")).length).toBe(1);
+    // Folded: the preview's lines, and a quiet button that says it shows the rest and that it is shut.
+    const folded = message("msg-folded", "agent");
+    expect(folded.props["data-folded"]).toBe("true");
+    expect(all([folded], (el) => el.tag === "button").map((button) => [button.props.class, button.props["aria-expanded"], textOf(button).length > 0])).toEqual([["btn btn--quiet", "false", true]]);
+    expect(classed([folded], "msg-text").map((preview) => (preview.children as El[]).map((line) => [line.tag, textOf(line).length > 0]))).toEqual([[["p", true], ["p", true]]]);
+
+    // The pane is a page: a pane of the app's root, in which the wrap takes
+    // what the bar leaves. In the wrap: the as-of line with its time, then
+    // the box, a log that takes the focus and is not read out as it changes,
+    // holding the one pre with the one text of eighty lines of 200 characters.
+    const pane = (id: string): El => {
+      expect(STATES.find((s) => s.id === id)?.page, id).toBe(true);
+      const tree = drawn(id);
+      const [root] = tree as [El];
+      expect([tree.length, root.props.class], id).toEqual([1, "app"]);
+      const [wrap] = classed(tree, "pane-wrap");
+      const column = all(tree, (el) => el.children.includes(wrap!));
+      expect(column.map((el) => String(el.props.class).split(" ")[0]), id).toEqual(["col"]);
+      const [asOf, box] = wrap!.children as [El, El];
+      expect([asOf.props.class, all([asOf], (el) => el.tag === "time").length, textOf(asOf).length > 0], id).toEqual(["pane-as-of", 1, true]);
+      expect([box.tag, box.props.class, box.props.tabindex, box.props.role, box.props["aria-live"]], id).toEqual(["div", "pane", 0, "log", "off"]);
+      expect((box.children as El[]).map((child) => [child.tag, child.children.length]), id).toEqual([["pre", 1]]);
+      const lines = textOf(box).split("\n");
+      expect([lines.length, [...new Set(lines.map((line) => line.length))], new Set(lines).size], id).toEqual([80, [200], 80]);
+      // Nothing but the pre is inside the box that scrolls.
+      expect(all([box], (el) => el.tag === "button"), id).toEqual([]);
+      return wrap!;
+    };
+    expect(pane("pane-at-foot").children).toHaveLength(2);
+    // The pill: a button of the look with the class beside its own, in the
+    // wrap after the box and never inside it, with the down icon and the app's own word.
+    const [, , pill] = pane("pill-shown").children as [El, El, El];
+    expect(pane("pill-shown").children).toHaveLength(3);
+    expect([pill.tag, pill.props.class, pill.props.type, textOf(pill)]).toEqual(["button", "btn pill", "button", "Latest"]);
+    expect(all([pill], (el) => el.tag === "svg").map((icon) => [icon.props["data-icon"], icon.props["aria-hidden"]])).toEqual([["down", "true"]]);
+    expect(STATES.filter((s) => classed(expand(s.render()), "pill").length > 0).map((s) => s.id)).toEqual(["pill-shown"]);
+
+    // A key in a kbd, and after it what it does.
+    const [key] = drawn("kbd-row") as [El];
+    expect((key.children[0] as El).tag).toBe("kbd");
+    expect([textOf(key.children[0]!).length > 0, textOf(key.children.slice(1)).trim().length > 0]).toEqual([true, true]);
+
+    // Empty: one short sentence in the place of the content. Loading: the
+    // words of the thing that loads, as a status; there is no other mark of it.
+    expect(drawn("empty-line").map((el) => [(el as El).tag, (el as El).props, textOf(el).length > 0])).toEqual([["p", { "class": "empty" }, true]]);
+    expect(drawn("empty-loading").map((el) => [(el as El).tag, (el as El).props, textOf(el).length > 0])).toEqual([["p", { "class": "empty", "role": "status" }, true]]);
+
+    // A time as a row's age: the wire time, its exact form for a pointer, and the age's own words.
+    expect(drawn("time-age")).toEqual([
+      { tag: "time", props: { "datetime": "2026-11-07T22:20:05.123Z", "title": "Saturday 7 November 2026, 14:20:05", "data-testid": "row-age" }, children: ["4 min"] }]);
+    // Every time of every state is a time element with the wire time as it was served.
+    const times = STATES.flatMap((s) => all(expand(s.render()), (el) => el.tag === "time"));
+    expect(times.length).toBeGreaterThan(10);
+    for (const time of times) expect([time.props.datetime, typeof time.props.title]).toEqual(["2026-11-07T22:20:05.123Z", "string"]);
+  });
+
+  // The kept focus (the addendum's 10.2, `focusKept`): a field, with its
+  // label, and directly after it a sibling that shows a count. The state is
+  // marked as one that is drawn again, and the gallery's entry draws the
+  // state the query names again five times a second, each time with the next
+  // count, so that a browser test can ask whether the field kept its focus
+  // and its selection through a redraw of what stands beside it.
+  it("theKeptFocusIsAFieldBesideACountThatTheEntryDrawsAgain", () => {
+    const state = STATES.find((one) => one.id === "focus-kept")!;
+    expect(STATES.filter((one) => one.redrawn === true).map((one) => one.id)).toEqual(["focus-kept"]);
+    const at = (count?: number): El[] => expand(state.render(count)) as El[];
+    const [holder] = at();
+    expect((holder!.children as El[]).map((child) => [child.tag, child.props.class])).toEqual([["label", "field-label"], ["input", "field"], ["p", "num"]]);
+    const [label, field, sibling] = holder!.children as [El, El, El];
+    expect([label.props.for, field.props.type, typeof field.props.id]).toEqual([field.props.id, "text", "string"]);
+    // The field's text is the reader's own: the state gives it none, so that a redraw writes none over what was typed.
+    expect("value" in field.props).toBe(false);
+    expect([sibling.props["data-testid"], sibling.children]).toEqual(["focus-kept-count", ["0"]]);
+    // Drawn again with the next count, the same tree but for the count.
+    const again = at(7);
+    expect(textOf((again[0]!.children as El[])[2]!)).toBe("7");
+    expect((again[0]!.children as El[]).slice(0, 2)).toEqual((holder!.children as El[]).slice(0, 2));
+
+    const main = readText("e2e/gallery/main.tsx");
+    expect(main).toContain("const REDRAW_MS = 200;");
+    expect(main.match(/\bsetInterval\(/g)).toHaveLength(1);
+    expect(main).toMatch(/if \(named\?\.redrawn === true\) \{[^}]*setInterval\(\(\) => \{\s*count \+= 1;\s*draw\(count\);\s*\}, REDRAW_MS\);\s*\}/);
+    // The first draw is the count 0, and comes before any other.
+    expect(main.indexOf("draw(0);")).toBeGreaterThan(-1);
+    expect(main.indexOf("setInterval(")).toBeGreaterThan(main.indexOf("draw(0);"));
+    // A state is handed the count it is drawn with, and nothing else of the page.
+    expect(main.match(/state\.render\(count\)/g)).toHaveLength(2);
+  });
+
+  // The hostile text (the addendum's 10.2, `literal`): a session's text that
+  // is written as markup, held as text by a row, a quote, a message, a
+  // notice, a button, a tag and a chip. It is each one's own text, letter for
+  // letter, and nothing of it is an element.
+  it("theHostileTextIsTextInEveryThingThatHoldsIt", () => {
+    const HOSTILE = "<img src=x onerror=alert(1)><script>alert(2)</script><iframe src=//x></iframe> [x](javascript:alert(3))";
+    const tree = drawn("hostile-text");
+    const holders: [string, (el: El) => boolean][] = [["row", (el) => hasClass(el, "row-line")], ["quote", (el) => hasClass(el, "quote")], ["message", (el) => hasClass(el, "msg-text")],
+      ["notice", (el) => hasClass(el, "notice")], ["button", (el) => el.tag === "button" && el.props.class === "btn"], ["tag", (el) => el.props.class === "tag"],
+      ["chip", (el) => el.tag === "button" && hasClass(el, "chip")]];
+    for (const [name, test] of holders) expect(all(tree, test).map((el) => textOf(el)), name).toEqual([HOSTILE]);
+    // The row is a row and the message a message, as any other.
+    expect(all(tree, (el) => hasClass(el, "row")).map((el) => el.tag)).toEqual(["li"]);
+    expect(all(tree, (el) => hasClass(el, "msg")).map((el) => el.tag)).toEqual(["article"]);
+    // The text is seven runs of text, each whole: no part of it was read as a tag, an address or a handler.
+    const runs = (nodes: Node[]): string[] => nodes.flatMap((node) => typeof node === "string" ? [node] : runs(node.children));
+    expect(runs(tree).filter((run) => run.includes("<"))).toEqual(Array.from({ length: 7 }, () => HOSTILE));
+    expect(all(tree, (el) => ["img", "script", "iframe", "a", "object", "embed"].includes(el.tag))).toEqual([]);
+    expect(all(tree, (el) => Object.keys(el.props).some((name) => /^on|^href$|^src$|^srcdoc$|^style$/i.test(name)))).toEqual([]);
+    // It is given as a child, which Preact draws as text: the gallery's files name no way to make markup of a string.
+    expect(readText("e2e/gallery/states.tsx") + readText("e2e/gallery/main.tsx")).not.toMatch(/dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|DOMParser|document\.write/);
+  });
+
   // The gallery's own sheet lays its page out and nothing more: the scans of
   // the app's sheets find nothing in it, and it sets no colour, no size of
   // type and no radius at all, by a token or otherwise.

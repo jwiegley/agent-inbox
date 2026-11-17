@@ -21,18 +21,23 @@ import { Button } from "../../src/ui/look/Button";
 import { Notice } from "../../src/ui/look/Notice";
 import { RootHeading } from "../../src/ui/look/RootHeading";
 import { SheetShell } from "../../src/ui/look/SheetShell";
+import { Time } from "../../src/ui/look/Time";
 import { ThemeSetting } from "../../src/ui/settings/ThemeSetting";
 
 // The mark of the gallery's page, on its main element. The production bundle is searched for it.
 export const GALLERY_MARK = "inbox-look-gallery";
 
 // One state of one component. `id` begins with the component's name; a state
-// marked `page` needs the whole viewport, and is drawn alone.
-export interface GalleryState { id: string; component: string; page?: true; render: () => ComponentChildren }
+// marked `page` needs the whole viewport, and is drawn alone. A state marked
+// `redrawn` is one the gallery's entry draws again five times a second while
+// the page's query names it, each time with the next `count`; the first
+// draw's count is 0, and a state that is not redrawn takes no count.
+export interface GalleryState { id: string; component: string; page?: true; redrawn?: true; render: (count?: number) => ComponentChildren }
 
 // Every component that must have a state; each component's task adds its names.
 export const COMPONENTS: readonly string[] = ["icon", "nav", "badge", "root-heading", "frame", "freshness", "cover", "button", "tag", "chip",
-  "field", "seg", "menu", "card", "quote", "sheet", "notice", "strip", "panel", "replies"];
+  "field", "seg", "menu", "card", "quote", "sheet", "notice", "strip", "panel", "replies",
+  "row", "run-head", "table", "msg", "pane", "pill", "kbd", "empty", "time", "focus", "hostile"];
 
 // The dialog of the sheet that is drawn. A sheet's state is a page, drawn
 // alone, so the ref holds one dialog or none; main.tsx opens what it holds,
@@ -334,6 +339,261 @@ function replies(list: readonly string[]): VNode {
   );
 }
 
+// A moment as the gateway serves one, and the zone its exact form is read in.
+const FIXTURE_AT = "2026-11-07T22:20:05.123Z";
+const FIXTURE_ZONE = "America/Los_Angeles";
+
+// A time of the fixture's moment, with the words a screen would give it: an age, a clock time, a day.
+function time(text: string, testid?: string): VNode {
+  return <Time at={FIXTURE_AT} text={text} timeZone={FIXTURE_ZONE} testid={testid} />;
+}
+
+// A row's line of 300 characters: five of the six sentences, and one more.
+const ROW_LINE = SIX_SENTENCES.slice(0, 5).join(" ") + " Open that item again.";
+
+// A row's marks: a quiet word, a deadline, the risky mark, and the words of why a row is dimmed.
+const MARK_OPTIONS = "2 options";
+const MARK_DEADLINE = "Default by 18:34";
+const MARK_RISKY = "Risky";
+const MARK_DIMMED = "Seen on clio";
+
+// What a row's control names while its row is not yet opened.
+const ROW_UNOPENED = "Not opened yet";
+
+// One mark of a row; a deadline has the clock before its words.
+function mark(words: string, tone?: "attention" | "danger"): VNode {
+  return (
+    <span class="row-mark" data-tone={tone}>
+      {tone === "attention" && <Icon name="clock" size="tag" />}
+      {words}
+    </span>
+  );
+}
+
+// How one row of the gallery stands.
+interface RowLook { run: "blocking" | "rest"; unopened?: true; selected?: true; dimmed?: true; arrived?: true; actions?: true; line?: string }
+
+// A row in its list. Its main control is a row button of the look, written
+// out as the chips are, since it says of itself that its row is the current
+// one. Line one is the kind's tag, the name, the host after its middle dot
+// and the age; line two is the row's line; then the marks. Where the parts
+// of a line stand is the row's screen's sheet's: here the gallery's own set
+// lays a line out. The row's own buttons, where it has them, come after its
+// main control.
+function row(id: string, look: RowLook): VNode {
+  const stateId = id + "-state";
+  return (
+    <ul class="gallery-list">
+      <li
+        class="row"
+        data-run={look.run}
+        data-unopened={look.unopened === true ? "true" : undefined}
+        data-selected={look.selected === true ? "true" : undefined}
+        data-dimmed={look.dimmed === true ? "true" : undefined}
+        data-arrived={look.arrived === true ? "true" : undefined}
+      >
+        <button type="button" class="btn btn--row" aria-current={look.selected === true ? "true" : undefined} aria-describedby={look.unopened === true ? stateId : undefined}>
+          <span class="btn-label">
+            <span class="gallery-set">
+              {look.unopened === true && <span class="row-dot" aria-hidden="true" />}
+              <span class="tag tag--kind">poll</span>
+              <span class="row-name">dev-menu</span>
+              <span class="row-host">{"\u00B7 hera"}</span>
+              <span class="row-age">{time("4 min")}</span>
+            </span>
+            <span class="row-line">{look.line ?? ROW_LINE}</span>
+            <span class="gallery-set">
+              {look.run === "blocking" ? mark(MARK_DEADLINE, "attention") : mark(MARK_OPTIONS)}
+              {look.run === "blocking" ? mark(MARK_RISKY, "danger") : mark(MARK_DEADLINE, "attention")}
+              {look.dimmed === true && mark(MARK_DIMMED)}
+            </span>
+          </span>
+        </button>
+        {look.unopened === true && <span class="vh" id={stateId}>{ROW_UNOPENED}</span>}
+        {look.actions === true && (
+          <div class="row-actions">
+            <Button variants={["icon", "quiet"]} icon="reply" name="Reply" />
+            <Button variants={["icon", "quiet"]} icon="more" name="More options" />
+          </div>
+        )}
+      </li>
+    </ul>
+  );
+}
+
+// A run's heading: its words, and its count in a span of its own.
+function runHead(run: "blocking" | "rest", words: string, count: number): VNode {
+  return (
+    <h2 class="run-head label" data-run={run}>
+      {words + " "}
+      <span class="run-head-count">{count}</span>
+    </h2>
+  );
+}
+
+// The three heads of the gallery's table that sort, after the one that does not; and how a head may stand.
+const SORT_HEADS = ["Host", "Status", "Activity"] as const;
+type Sort = "ascending" | "descending" | "none";
+
+// The sessions of the gallery's table, each with its status word and that word's dot.
+const SESSIONS = [
+  { name: "dev-menu", host: "hera", dot: "working", word: "Working", age: "4 min" },
+  { name: "dev-prose", host: "hera", dot: "waiting", word: "Waiting", age: "12 min" },
+  { name: "dev-remote", host: "clio", dot: "idle", word: "Idle", age: "13:02" },
+] as const;
+
+// A table of four columns, the last three sorting as `sorts` says. With
+// `marked`, the second row is selected, and says so, and the third is grey,
+// with the words of when it was last read.
+function table(sorts: readonly [Sort, Sort, Sort], marked: boolean): VNode {
+  return (
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">Session</th>
+          {SORT_HEADS.map((label, index) => (
+            <th key={label} scope="col" aria-sort={sorts[index]}>
+              <Button variants={["row"]} icon="sort">{label}</Button>
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {SESSIONS.map((session, index) => {
+          const selected = marked && index === 1 ? "true" : undefined;
+          const grey = marked && index === 2;
+          return (
+            <tr key={session.name} data-selected={selected} aria-selected={selected} data-grey={grey ? "true" : undefined}>
+              <td>{session.name}</td>
+              <td>{session.host}</td>
+              <td>
+                <span class="tag" data-dot={session.dot}>
+                  <span class="tag-dot" aria-hidden="true" />
+                  {session.word}
+                </span>
+              </td>
+              <td class="num">
+                {grey && "as of "}
+                {time(session.age)}
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+// A session's message: prose, pane text of three lines, and the question it ends with.
+const MSG_PROSE = "The export wrote 1,204 rows. Two of the columns of the quarterly summary still carry last year's names.";
+const MSG_PANE = "$ make export\nwrote build/quarterly_summary.csv (1,204 rows)\nwarning: 2 columns keep their old names";
+
+// John's message, of two lines; and the gateway's line under one that is held, and under one that was refused.
+const JOHN_TWO_LINES = "Rename the columns only.\nLeave the sheet's name as it is.";
+const DELIVERY_HELD = "Not sent: the session is working";
+const DELIVERY_REFUSED = "Not sent: hera refused the message.";
+
+// The first lines of a long message, which is folded.
+const MSG_PREVIEW: readonly string[] = ["The export wrote 1,204 rows.", "Two of the columns of the quarterly summary still carry last year's names."];
+
+// The line a message begins with: whose it is, and when.
+function messageHead(): VNode {
+  return (
+    <p>
+      <span class="msg-name">dev-menu</span>
+      {" "}
+      <span class="msg-time">{time("14:20")}</span>
+    </p>
+  );
+}
+
+// John's message: the tinted block alone and, where the gateway said something of its delivery, that line under it.
+function johnsMessage(delivery?: VNode): VNode {
+  return (
+    <article class="msg" data-from="john">
+      <div class="msg-text">{JOHN_TWO_LINES}</div>
+      {delivery}
+    </article>
+  );
+}
+
+// The text of a pane: eighty lines, each its number and a command, of 200 characters exactly.
+const PANE_COMMAND = "$ make check-quarterly-summary && ";
+const PANE_TEXT = Array.from({ length: 80 }, (_, index) => (String(index + 1).padStart(2, "0") + " " + PANE_COMMAND.repeat(6)).slice(0, 200)).join("\n");
+
+// A session's pane as its screen draws it, in a pane of the app's root so
+// that the wrap has a height and the box scrolls in itself: the bar, then
+// the wrap with the as-of line and the box, a log that takes the focus and
+// holds the one pre with the one text. With `pill`, the pill after the box,
+// in the wrap and never in what scrolls: a button of the look with the class
+// beside its own, written out as the chips are.
+function paneScreen(pill: boolean): VNode {
+  return (
+    <div class="app">
+      <Nav current="fleet" badges={NO_BADGES} onGo={stay} />
+      <section class="col col--detail">
+        <header class="bar">
+          <h1 class="bar-title">dev-menu</h1>
+        </header>
+        <div class="pane-wrap">
+          <p class="pane-as-of">
+            {"As of "}
+            {time("14:20:05")}
+          </p>
+          <div class="pane" tabindex={0} role="log" aria-live="off" data-testid="pane-scroll">
+            <pre>{PANE_TEXT}</pre>
+          </div>
+          {pill && (
+            <button type="button" class="btn pill">
+              <Icon name="down" />
+              <span class="btn-label">{L.latest}</span>
+            </button>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// The id of the field whose focus is kept.
+const FOCUS_FIELD_ID = "gallery-focus-kept";
+
+// A field under its label and, directly after it, a sibling that shows
+// `count`. The field is given no text: what a reader types in it is its own,
+// and a redraw of the count beside it writes nothing over it.
+function focusKept(count: number): VNode {
+  return (
+    <div>
+      <label class="field-label" for={FOCUS_FIELD_ID}>Reply</label>
+      <input class="field" id={FOCUS_FIELD_ID} type="text" />
+      <p class="num" data-testid="focus-kept-count">{count}</p>
+    </div>
+  );
+}
+
+// A session's text that is written as markup, a link and a script. It is
+// fixture text, drawn as text wherever it stands.
+const HOSTILE = "<img src=x onerror=alert(1)><script>alert(2)</script><iframe src=//x></iframe> [x](javascript:alert(3))";
+
+// The hostile text as the text of a row's line, a quote, a message, a notice, a button, a tag and a chip.
+function hostileText(): VNode {
+  return (
+    <div>
+      {row("gallery-hostile-row", { run: "rest", line: HOSTILE })}
+      <p class="quote">{HOSTILE}</p>
+      <article class="msg" data-from="agent">
+        <div class="msg-text">{HOSTILE}</div>
+      </article>
+      {notice("neutral", HOSTILE)}
+      <Button>{HOSTILE}</Button>
+      <span class="tag">{HOSTILE}</span>
+      <div class="chips">
+        <button type="button" class="btn chip">{HOSTILE}</button>
+      </div>
+    </div>
+  );
+}
+
 export const STATES: readonly GalleryState[] = [
   { id: "icon-all", component: "icon", render: allIcons },
 
@@ -547,4 +807,85 @@ export const STATES: readonly GalleryState[] = [
 
   { id: "replies-row", component: "replies", render: () => <div class="gallery-narrow">{replies(QUICK_REPLIES)}</div> },
   { id: "replies-empty", component: "replies", render: () => replies([]) },
+
+  { id: "row-rest", component: "row", render: () => row("gallery-row-rest", { run: "rest" }) },
+  { id: "row-blocking", component: "row", render: () => row("gallery-row-blocking", { run: "blocking" }) },
+  { id: "row-unopened", component: "row", render: () => row("gallery-row-unopened", { run: "rest", unopened: true }) },
+  { id: "row-selected", component: "row", render: () => row("gallery-row-selected", { run: "rest", selected: true }) },
+  { id: "row-dimmed", component: "row", render: () => row("gallery-row-dimmed", { run: "rest", dimmed: true }) },
+  { id: "row-arrived", component: "row", render: () => row("gallery-row-arrived", { run: "rest", arrived: true }) },
+  { id: "row-with-actions", component: "row", render: () => row("gallery-row-with-actions", { run: "rest", actions: true }) },
+
+  { id: "run-head-blocking", component: "run-head", render: () => runHead("blocking", "Blocking", 12) },
+  { id: "run-head-rest", component: "run-head", render: () => runHead("rest", "The rest", 32) },
+
+  { id: "table-sorted", component: "table", render: () => table(["ascending", "none", "none"], true) },
+  { id: "table-none-sorted", component: "table", render: () => table(["none", "none", "none"], false) },
+
+  {
+    id: "msg-session", component: "msg", render: () => (
+      <article class="msg" data-from="agent">
+        {messageHead()}
+        <div class="msg-text">
+          <p>{MSG_PROSE}</p>
+          <pre>{MSG_PANE}</pre>
+          <p class="msg-ask">{FIXTURE_QUOTE}</p>
+        </div>
+      </article>
+    ),
+  },
+  { id: "msg-john", component: "msg", render: () => johnsMessage() },
+  {
+    id: "msg-john-held", component: "msg", render: () => johnsMessage(
+      <div class="msg-delivery" data-tone="attention">
+        <span>{DELIVERY_HELD}</span>
+        <Button icon="undo">Undo</Button>
+        <Button icon="send">Send again</Button>
+      </div>,
+    ),
+  },
+  { id: "msg-john-refused", component: "msg", render: () => johnsMessage(<p class="msg-delivery" data-tone="danger">{DELIVERY_REFUSED}</p>) },
+  { id: "msg-divider", component: "msg", render: () => <p class="msg-divider">{time("Saturday 7 November")}</p> },
+  {
+    id: "msg-live", component: "msg", render: () => (
+      <p class="msg-live">
+        <span class="working-dot" aria-hidden="true" />
+        Working: turn running
+      </p>
+    ),
+  },
+  {
+    id: "msg-folded", component: "msg", render: () => (
+      <article class="msg" data-from="agent" data-folded="true">
+        {messageHead()}
+        <div class="msg-text">
+          {MSG_PREVIEW.map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </div>
+        <Button variants={["quiet"]} icon="disclose" expanded={false}>Show the rest</Button>
+      </article>
+    ),
+  },
+
+  { id: "pane-at-foot", component: "pane", page: true, render: () => paneScreen(false) },
+  { id: "pill-shown", component: "pill", page: true, render: () => paneScreen(true) },
+
+  {
+    id: "kbd-row", component: "kbd", render: () => (
+      <p>
+        <kbd>?</kbd>
+        {" " + L.keys}
+      </p>
+    ),
+  },
+
+  { id: "empty-line", component: "empty", render: () => <p class="empty">No session matches the filter.</p> },
+  { id: "empty-loading", component: "empty", render: () => <p class="empty" role="status">Reading the pane of dev-menu.</p> },
+
+  { id: "time-age", component: "time", render: () => time("4 min", "row-age") },
+
+  { id: "focus-kept", component: "focus", redrawn: true, render: (count = 0) => focusKept(count) },
+
+  { id: "hostile-text", component: "hostile", render: hostileText },
 ];
