@@ -20,7 +20,8 @@
 // - the stream's own controls (S5.5, S5.6, S9.5; C3.3): the filter, with its
 //   bar while one is on; what each row offers without being opened, its own
 //   buttons and its menu; the review of the answers not sent; and Select,
-//   which marks the notices picked read together;
+//   which marks the notices picked read together; and, on touch, the swipe
+//   on a row (SwipeRow.tsx), whose answer is the session's swipe answer;
 // - the selected row, which the keys act on (section 8): the page's one key
 //   listener hands this screen the key map's actions while it is in front.
 //
@@ -74,6 +75,8 @@ import { ReviewRow } from "./ReviewRow";
 import { ReviewSheet } from "./ReviewSheet";
 import { Row } from "./Row";
 import type { RowControls } from "./Row";
+import { SwipeRow } from "./SwipeRow";
+import type { SwipeSlot } from "./SwipeRow";
 
 // How often the rows' ages are read again. An age is in whole minutes at its finest.
 const AGE_TICK_MS = 10_000;
@@ -151,6 +154,8 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
   const busy = useSignal<ReadonlySet<string>>(new Set<string>());
   // The control that opened what stands over the list, which takes the focus back when that closes.
   const opener = useRef<HTMLElement | null>(null);
+  // The one swipe of the list: its rows share it, so that one finger swipes one row at a time.
+  const swipes = useMemo<SwipeSlot>(() => ({ held: null }), [session]);
 
   // Runs `fn` once `ms` have passed, unless the screen has gone by then.
   const later = (fn: () => void, ms: number): void => {
@@ -391,6 +396,15 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
     if (shown !== null) void during(itemId, () => session.flow.answer(shown, key, null, path));
   };
 
+  // An answer by a swipe on the row (S5.6), on the version drawn: by a full
+  // swipe, or by a tap on a button a swipe left. It is the session's swipe
+  // answer: a held write by the path `swipe`, which the session logs, as full
+  // or not, for the rule that turns the full swipe off.
+  const swipeAnswer = (itemId: string, key: string, full: boolean): void => {
+    const shown = shownOf(itemId);
+    if (shown !== null) void during(itemId, () => session.swipeAnswer(shown, key, full));
+  };
+
   // Mark read, and Not a question, on the version drawn.
   const write = (itemId: string, op: WriteOp): void => {
     const shown = shownOf(itemId);
@@ -582,9 +596,14 @@ export function StreamScreen({ app, session, shownTag, link, now, timeZone, push
           actions: rowActions(item, local, fullSwipe, inGroup), menuOpen: row.itemId === menuId, busy: busy.value.has(row.itemId),
           picked: picked !== null && item.kind === "notice" ? picked.has(row.itemId) : null, onAct: act, onMenu: toggleMenu, onPick: pick,
         };
+        const isFading = row.type === "departing" && fading.value.has(row.itemId);
+        // A row that offers nothing, as one kept after its item left, is a plain row: nothing swipes it.
+        if (controls === undefined) return <Row key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null}
+          selected={row.itemId === shownId || row.itemId === selectedId} arrived={row.itemId === arrived.value} fading={isFading} timeZone={timeZone} onOpen={open} />;
+        // Any other is one a finger swipes; a mouse and a pen have its buttons and its menu.
         return (
-          <Row key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null} selected={row.itemId === shownId || row.itemId === selectedId}
-            arrived={row.itemId === arrived.value} fading={row.type === "departing" && fading.value.has(row.itemId)} timeZone={timeZone} onOpen={open} controls={controls} />
+          <SwipeRow key={row.key} row={row} run={run} kind={stored?.kind ?? null} since={stored?.since ?? null} selected={row.itemId === shownId || row.itemId === selectedId}
+            arrived={row.itemId === arrived.value} fading={isFading} timeZone={timeZone} onOpen={open} controls={controls} slot={swipes} onSwipeAnswer={swipeAnswer} />
         );
       }
       case "group":

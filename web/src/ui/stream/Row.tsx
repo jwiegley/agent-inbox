@@ -21,6 +21,16 @@
 // picked to be marked read together, a notice's checkbox before its control.
 // The actions and their names are core's (stream/rowActions.ts), and what
 // each does is the screen's.
+//
+// On touch a row is swiped (S5.6), and what holds the touch is the row's
+// holder (SwipeRow.tsx): this draws what it is handed of the swipe. The row
+// says that it is the one under the finger, which the look's sheet moves by
+// the offset its holder writes; while the swipe is full, the name of what
+// lifting the finger does stands at the edge the swipe came from; and after
+// a release that committed nothing, that edge's buttons stand there, in
+// place, each a tap's. The trailing edge's end with More, the row's menu:
+// the row's own buttons take no touch at a row's end, so on touch this is
+// the way to the menu.
 import type { VNode } from "preact";
 import { more, rowHost } from "../../core/lines";
 import type { Run } from "../../core/stream/local";
@@ -53,6 +63,24 @@ export interface RowControls {
   onPick: (itemId: string, picked: boolean) => void;
 }
 
+// What a row draws of a swipe on it, and the touch's own events, which its
+// holder takes (SwipeRow.tsx).
+export interface RowSwipe {
+  // A finger is swiping the row.
+  swiping: boolean;
+  // The edge the swipe came from, while something stands there; null while nothing does.
+  edge: "leading" | "trailing" | null;
+  // The name of what lifting the finger does, while the swipe is full; null
+  // with an edge named, that edge's buttons stand there.
+  label: string | null;
+  onPointerDown: (event: PointerEvent) => void;
+  onPointerMove: (event: PointerEvent) => void;
+  onPointerUp: (event: PointerEvent) => void;
+  onPointerCancel: (event: PointerEvent) => void;
+  // A tap on one of the edge's buttons.
+  onAct: (action: RowAction) => void;
+}
+
 export interface RowProps {
   row: Extract<ScreenRow, { type: "item" | "departing" }>;
   // The run the row stands in, a group's rows in their group's.
@@ -72,6 +100,8 @@ export interface RowProps {
   onOpen: (itemId: string) => void;
   // What the row offers without being opened; none for a row kept after its item left.
   controls?: RowControls;
+  // The swipe on the row, where a holder hands one in; a row with no controls takes none.
+  swipe?: RowSwipe;
 }
 
 // A state's attribute: `true` while it holds, and no attribute otherwise.
@@ -94,26 +124,29 @@ function Mark({ mark }: { mark: RowMark }): VNode {
   return <span class="row-mark" data-testid="row-mark">{markText(mark)}</span>;
 }
 
-// One of the row's own buttons. An answer shows its option's key, and is the
-// look's primary button where hera recommends it; any other act stands back,
-// as an icon of the look's alone where it has one, and under its words where
-// it has none. Each is named by core's name for its action, which for an
-// answer says the option whole.
-function ActionButton({ action, busy, onAct }: { action: RowAction; busy: boolean; onAct: (action: RowAction) => void }): VNode {
+// One of the row's own buttons, or one a swipe left at its edge. An answer
+// shows its option's key, and at a swipe's edge the title core gives a
+// swipe's button, which is the option whole for the one a full swipe
+// commits; it is the look's primary button where hera recommends it. Any
+// other act stands back, as an icon of the look's alone where it has one,
+// and under its words where it has none. Each is named by core's name for
+// its action, which for an answer says the option whole.
+function ActionButton({ action, busy, swiped, onAct }: { action: RowAction; busy: boolean; swiped?: boolean; onAct: (action: RowAction) => void }): VNode {
   const icon = actionIcon(action);
   const act = (): void => onAct(action);
   const waits = busy && startsWrite(action);
   const data = { action: actionCode(action) };
+  const testid = swiped === true ? "swipe-action" : "row-action";
   if (action.type === "answer") {
     return (
-      <Button variants={action.recommended ? ["primary"] : []} name={rowActionName(action)} testid="row-action" data={data} busy={waits} onClick={act}>
-        {action.key}
+      <Button variants={action.recommended ? ["primary"] : []} name={rowActionName(action)} testid={testid} data={data} busy={waits} onClick={act}>
+        {swiped === true ? action.title : action.key}
       </Button>
     );
   }
-  if (icon !== undefined) return <Button variants={["icon", "quiet"]} icon={icon} name={rowActionName(action)} testid="row-action" data={data} busy={waits} onClick={act} />;
+  if (icon !== undefined) return <Button variants={["icon", "quiet"]} icon={icon} name={rowActionName(action)} testid={testid} data={data} busy={waits} onClick={act} />;
   return (
-    <Button variants={["quiet"]} testid="row-action" data={data} busy={waits} onClick={act}>
+    <Button variants={["quiet"]} testid={testid} data={data} busy={waits} onClick={act}>
       {rowActionName(action)}
     </Button>
   );
@@ -128,6 +161,7 @@ export function Row(props: RowProps): VNode {
   const stateId = "row-state-" + row.itemId;
   const open = (): void => props.onOpen(row.itemId);
   const controls = props.controls;
+  const swipe = controls === undefined ? undefined : props.swipe;
   const picked = controls?.picked ?? null;
   const act = (action: RowAction): void => controls?.onAct(row.itemId, action);
   // The browser's own menu gives way to the row's.
@@ -148,7 +182,12 @@ export function Row(props: RowProps): VNode {
       data-arrived={flag(props.arrived)}
       data-departing={flag(props.fading)}
       data-picking={flag(picked !== null)}
+      data-swiping={flag(swipe?.swiping === true)}
       onContextMenu={controls === undefined ? undefined : menuAsked}
+      onPointerDown={swipe?.onPointerDown}
+      onPointerMove={swipe?.onPointerMove}
+      onPointerUp={swipe?.onPointerUp}
+      onPointerCancel={swipe?.onPointerCancel}
     >
       {controls !== undefined && picked !== null && (
         <label class="stream-pick">
@@ -195,6 +234,17 @@ export function Row(props: RowProps): VNode {
             <ActionButton key={actionCode(action)} action={action} busy={controls.busy} onAct={act} />
           ))}
           <Button variants={["icon", "quiet"]} icon="more" name={more} testid="row-more" expanded={controls.menuOpen} onClick={(event) => controls.onMenu(row.itemId, event.currentTarget)} />
+        </div>
+      )}
+      {controls !== undefined && swipe !== undefined && swipe.edge !== null && (
+        <div class="stream-swipe" data-edge={swipe.edge}>
+          {swipe.label !== null && <span class="stream-swipe-label" data-testid="swipe-label">{swipe.label}</span>}
+          {swipe.label === null && drawnActions(controls.actions[swipe.edge]).map((action) => (
+            <ActionButton key={actionCode(action)} action={action} busy={controls.busy} swiped onAct={swipe.onAct} />
+          ))}
+          {swipe.label === null && swipe.edge === "trailing" && (
+            <Button variants={["icon", "quiet"]} icon="more" name={more} testid="swipe-more" expanded={controls.menuOpen} onClick={(event) => controls.onMenu(row.itemId, event.currentTarget)} />
+          )}
         </div>
       )}
       {controls !== undefined && controls.menuOpen && <RowMenu actions={controls.actions.menu} busy={controls.busy} onAct={act} />}

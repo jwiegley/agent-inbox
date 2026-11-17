@@ -19,7 +19,7 @@ import { NO_MARKS } from "../../src/core/stream/local";
 import type { LocalState } from "../../src/core/stream/local";
 import { StreamModel } from "../../src/core/stream/model";
 import { rowActions } from "../../src/core/stream/rowActions";
-import type { RowAction } from "../../src/core/stream/rowActions";
+import type { RowAction, RowActions } from "../../src/core/stream/rowActions";
 import { streamScreen } from "../../src/core/stream/screen";
 import type { ScreenRow } from "../../src/core/stream/screen";
 import { decodeHealth } from "../../src/core/wire/health";
@@ -35,9 +35,12 @@ import { Pill } from "../../src/ui/stream/Pill";
 import { ReviewRow } from "../../src/ui/stream/ReviewRow";
 import { ReviewList } from "../../src/ui/stream/ReviewSheet";
 import { Row } from "../../src/ui/stream/Row";
-import type { RowControls } from "../../src/ui/stream/Row";
+import type { RowControls, RowSwipe } from "../../src/ui/stream/Row";
 import { actionCode, RowMenu } from "../../src/ui/stream/RowMenu";
+import { NO_SWIPE, SwipeHolder, swipeOffer } from "../../src/ui/stream/SwipeRow";
+import type { SwipeDrawn, SwipePoint, SwipeSlot } from "../../src/ui/stream/SwipeRow";
 import { T0 } from "../support/keys";
+import { rules } from "../support/css";
 import { fixture, readText } from "../support/node";
 import { all, byTestId, expand, textOf } from "../support/vnode";
 import type { El } from "../support/vnode";
@@ -375,6 +378,407 @@ describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
     // A row that is not being picked from has none, and says nothing of picking.
     const [plain] = expand(Row({ ...PLAIN, run: "rest", kind: "notice", row, controls: controlsOf(notice) })) as [El];
     expect([plain.props["data-picking"], all([plain], (el) => el.props["data-testid"] === "select-box")]).toEqual([undefined, []]);
+  });
+});
+
+// A swipe on a row, on touch (S5.6; the design, section 8): what the row
+// draws of one, which is a function of its props; the holder of the touch,
+// which is plain code over core's session and is driven here by samples as a
+// pointer gives them; and the component that hangs the holder on a row and
+// the screen that answers for it, which keep listeners and so are read from
+// their text and proved in a browser by the end-to-end tests.
+describe("a swipe on a row (S5.6)", () => {
+  const NOTICE = "page:0123456789abcdef0123456789abcdef";
+  const STAR = "1 \u00B7 File (2) only \u2605";
+
+  function controlsOf(of: Item, more: Partial<RowControls> = {}): RowControls {
+    return { actions: rowActions(of, NO_MARKS, true, false), menuOpen: false, busy: false, picked: null, onAct: () => undefined, onMenu: () => undefined,
+      onPick: () => undefined, ...more };
+  }
+
+  // What a row is handed of a swipe, where a test does not turn on it.
+  function swipeOf(more: Partial<RowSwipe> = {}): RowSwipe {
+    return { swiping: false, edge: null, label: null, onPointerDown: () => undefined, onPointerMove: () => undefined, onPointerUp: () => undefined,
+      onPointerCancel: () => undefined, onAct: () => undefined, ...more };
+  }
+
+  const strips = (li: El): El[] => all([li], (el) => el.props.class === "stream-swipe");
+  const revealed = (li: El): El[] => all([li], (el) => el.props["data-testid"] === "swipe-action");
+
+  it("aRowUnderAFullSwipeSaysWhatLiftingTheFingerDoes", () => {
+    const poll = item("c17-poll");
+    const swipe = swipeOf({ swiping: true, edge: "leading", label: STAR });
+    const [li] = expand(Row({ ...PLAIN, row: itemRow([poll], POLL), controls: controlsOf(poll), swipe })) as [El];
+    // The row says that it is the one under the finger, which the sheet moves by the root's offset; and the touch's four events are the swipe's.
+    expect(li.props["data-swiping"]).toBe("true");
+    expect([li.props.onPointerDown, li.props.onPointerMove, li.props.onPointerUp, li.props.onPointerCancel]).toEqual([
+      swipe.onPointerDown, swipe.onPointerMove, swipe.onPointerUp, swipe.onPointerCancel]);
+    // The label stands at the edge the swipe came from, after the row's own buttons, and no button stands with it.
+    const [strip] = strips(li) as [El];
+    const label = byTestId([li], "swipe-label");
+    expect([strips(li).length, strip.tag, strip.props, strip.children]).toEqual([1, "div", { "class": "stream-swipe", "data-edge": "leading" }, [label]]);
+    expect([label.tag, label.props.class, textOf(label)]).toEqual(["span", "stream-swipe-label", STAR]);
+    expect([li.children.indexOf(strip), (li.children[2] as El).props.class, revealed(li)]).toEqual([3, "row-actions", []]);
+    // A swipe that is not yet full moves the row and shows nothing.
+    const [moving] = expand(Row({ ...PLAIN, row: itemRow([poll], POLL), controls: controlsOf(poll), swipe: swipeOf({ swiping: true }) })) as [El];
+    expect([moving.props["data-swiping"], strips(moving)]).toEqual(["true", []]);
+  });
+
+  it("aReleasedSwipeLeavesItsEdgesButtonsEachNamedAndATapActs", () => {
+    const poll = item("c17-poll");
+    const acted: RowAction[] = [];
+    const swipe = swipeOf({ edge: "leading", onAct: (action) => acted.push(action) });
+    const [li] = expand(Row({ ...PLAIN, row: itemRow([poll], POLL), controls: controlsOf(poll), swipe })) as [El];
+    expect([li.props["data-swiping"], strips(li).map((strip) => strip.props["data-edge"]), all([li], (el) => el.props["data-testid"] === "swipe-label")]).toEqual([undefined, ["leading"], []]);
+    // The leading edge's answers, under the titles core gives a swipe's buttons: the full swipe's first, whole, and the others their keys.
+    expect(revealed(li).map((button) => [button.tag, button.props.type, button.props.class, button.props["data-action"], textOf(button), button.props["aria-label"]])).toEqual([
+      ["button", "button", "btn btn--primary", "answer:1", STAR, "Answer 1: File (2) only, recommended"],
+      ["button", "button", "btn", "answer:2", "2", "Answer 2: Both files \u2014 one migration"],
+      ["button", "button", "btn", "answer:3", "3", "Answer 3: Neither: leave caf\u00E9 as is"]]);
+    expect(all(strips(li), (el) => el.props["data-testid"] === "swipe-more")).toEqual([]);
+    (revealed(li)[1]!.props.onClick as (event: unknown) => void)({});
+    expect(acted).toEqual([{ type: "answer", key: "2", title: "2", label: "Both files \u2014 one migration", recommended: false }]);
+    // The row's own buttons stand as they did, under their own test id.
+    expect(all([li], (el) => el.props["data-testid"] === "row-action").map((button) => textOf(button))).toEqual(["1", "2", "3", ""]);
+  });
+
+  it("theTrailingEdgeLeavesReadChatAndTheRowsMenu", () => {
+    const steward = item("c17-steward");
+    const acted: RowAction[] = [], menus: [string, unknown][] = [];
+    const controls = controlsOf(steward, { onMenu: (id, opener) => menus.push([id, opener]) });
+    const [li] = expand(Row({ ...PLAIN, row: itemRow([steward], steward.id), controls, swipe: swipeOf({ edge: "trailing", onAct: (action) => acted.push(action) }) })) as [El];
+    const [strip] = strips(li) as [El];
+    expect(strip.props["data-edge"]).toBe("trailing");
+    expect((strip.children as El[]).map((button) => [button.props["data-testid"], button.props["data-action"], button.props.class, button.props["aria-label"]])).toEqual([
+      ["swipe-action", "read", "btn btn--icon btn--quiet", "Mark read"], ["swipe-action", "chat", "btn btn--icon btn--quiet", "Chat"],
+      ["swipe-more", undefined, "btn btn--icon btn--quiet", "More"]]);
+    (revealed(li)[0]!.props.onClick as (event: unknown) => void)({});
+    expect(acted).toEqual([{ type: "read" }]);
+    // More asks for the row's menu, with the button pressed, as the row's own More does: on touch it is the way to the menu.
+    const more = byTestId([strip], "swipe-more");
+    const pressed = { tagName: "BUTTON" };
+    expect(more.props["aria-expanded"]).toBe("false");
+    (more.props.onClick as (event: unknown) => void)({ currentTarget: pressed });
+    expect(menus).toEqual([[steward.id, pressed]]);
+    // A write under way stops the buttons that would start another, as on the row's own.
+    const [busy] = expand(Row({ ...PLAIN, row: itemRow([steward], steward.id), controls: controlsOf(steward, { busy: true }), swipe: swipeOf({ edge: "trailing" }) })) as [El];
+    expect(revealed(busy).map((button) => [button.props["data-action"], button.props.disabled, button.props["aria-busy"]])).toEqual([["read", true, "true"], ["chat", true, "true"]]);
+  });
+
+  it("aRiskyRowsEdgeLeavesOpenAloneAndAChatsNoDoneForNow", () => {
+    for (const name of ["d3-permission", "declared-poll", "c17-positron"]) {
+      const risky = item(name);
+      const [li] = expand(Row({ ...PLAIN, row: itemRow([risky], risky.id), controls: controlsOf(risky), swipe: swipeOf({ edge: "leading" }) })) as [El];
+      expect(revealed(li).map((button) => [button.props["data-action"], textOf(button)]), name).toEqual([["open", "Open"]]);
+    }
+    const chat = item("chat-discussion");
+    const [talk] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: controlsOf(chat), swipe: swipeOf({ edge: "trailing" }) })) as [El];
+    expect(all([talk], (el) => String(el.props["data-action"] ?? "").startsWith("done"))).toEqual([]);
+  });
+
+  it("aRowWithNoSwipeAndOneWithNoControlsDrawNoneOfIt", () => {
+    const poll = item("c17-poll");
+    const [plain] = expand(Row({ ...PLAIN, row: itemRow([poll], POLL), controls: controlsOf(poll) })) as [El];
+    const keys = ["data-swiping", "onPointerDown", "onPointerMove", "onPointerUp", "onPointerCancel"];
+    expect([keys.filter((key) => key in plain.props), strips(plain)]).toEqual([[], []]);
+    // A row kept after its item left offers nothing, whatever it is handed.
+    const [kept] = expand(Row({ ...PLAIN, row: itemRow([poll], POLL), swipe: swipeOf({ swiping: true, edge: "leading", label: STAR }) })) as [El];
+    expect([keys.filter((key) => key in kept.props), strips(kept)]).toEqual([[], []]);
+  });
+
+  // The holder of one row's touch, with what it asked of its host; in the list of `slot`, or alone.
+  function held(of: Item | RowActions, more: { busy?: boolean; fullSwipe?: boolean; slot?: SwipeSlot } = {}): {
+    holder: SwipeHolder; offsets: (number | null)[]; drawn: SwipeDrawn[]; answers: [string, boolean][]; acts: RowAction[]; offer: { actions: RowActions; busy: boolean } } {
+    const offer = { actions: "leading" in of ? of : rowActions(of, NO_MARKS, more.fullSwipe ?? true, false), busy: more.busy ?? false };
+    const offsets: (number | null)[] = [], drawn: SwipeDrawn[] = [], answers: [string, boolean][] = [], acts: RowAction[] = [];
+    const holder = new SwipeHolder({
+      actions: () => offer.actions, busy: () => offer.busy, draw: (next) => drawn.push(next), setOffset: (px) => offsets.push(px),
+      onAnswer: (key, full) => answers.push([key, full]), onAct: (action) => acts.push(action),
+    }, more.slot);
+    return { holder, offsets, drawn, answers, acts, offer };
+  }
+
+  // A sample of the pointer `id`, a finger unless said otherwise.
+  const at = (x: number, y = 300, id = 1, pointerType = "touch"): SwipePoint => ({ pointerType, pointerId: id, clientX: x, clientY: y });
+
+  it("aFullSwipeMovesTheRowShowsItsLabelAndAnswersAtTheRelease", () => {
+    const h = held(item("c17-poll"));
+    h.holder.down(at(100), 390);
+    expect([h.offsets, h.drawn, h.holder.drawn]).toEqual([[], [], NO_SWIPE]);
+    h.holder.move(at(105));                                                    // inside the slop: no gesture yet
+    expect([h.offsets, h.drawn]).toEqual([[], []]);
+    h.holder.move(at(200, 302));
+    expect([h.offsets, h.holder.drawn]).toEqual([[100], { swiping: true, edge: null, label: null }]);
+    h.holder.move(at(340, 302));
+    expect([h.offsets, h.holder.drawn]).toEqual([[100, 240], { swiping: true, edge: "leading", label: STAR }]);
+    // Nothing is sent before the finger lifts.
+    expect([h.answers, h.acts]).toEqual([[], []]);
+    h.holder.up(at(340, 302));
+    expect([h.offsets, h.holder.drawn, h.answers, h.acts]).toEqual([[100, 240, null], NO_SWIPE, [["1", true]], []]);
+    // Each state is drawn once: a sample that changes nothing drawn draws nothing.
+    expect(h.drawn).toEqual([{ swiping: true, edge: null, label: null }, { swiping: true, edge: "leading", label: STAR }, NO_SWIPE]);
+    // Dragged back before the release, the label goes and nothing is answered.
+    const back = held(item("c17-poll"));
+    back.holder.down(at(100), 390); back.holder.move(at(340)); back.holder.move(at(150));
+    expect(back.holder.drawn).toEqual({ swiping: true, edge: null, label: null });
+    back.holder.up(at(150));
+    expect([back.holder.drawn, back.answers, back.acts]).toEqual([NO_SWIPE, [], []]);
+  });
+
+  it("aNoticesTrailingFullSwipeMarksItReadAndItsOffsetIsNegative", () => {
+    const h = held(item("notice-stall"));
+    h.holder.down(at(300), 390); h.holder.move(at(20));
+    expect([h.offsets, h.holder.drawn]).toEqual([[-280], { swiping: true, edge: "trailing", label: "Mark read" }]);
+    h.holder.up(at(20));
+    expect([h.offsets, h.answers, h.acts]).toEqual([[-280, null], [], [{ type: "read" }]]);
+  });
+
+  it("aPartialSwipeLeavesItsEdgesButtonsAndATapOnOneActsUnderNoFullSwipe", () => {
+    const h = held(item("c17-poll"));
+    h.holder.down(at(100), 390); h.holder.move(at(190)); h.holder.up(at(190));
+    expect([h.offsets, h.holder.drawn, h.answers, h.acts]).toEqual([[90, null], { swiping: false, edge: "leading", label: null }, [], []]);
+    // A tap on a revealed answer is an answer by a swipe that was not full; the buttons then go.
+    h.holder.tap({ type: "answer", key: "2", title: "2", label: "Both files \u2014 one migration", recommended: false });
+    expect([h.holder.drawn, h.answers, h.acts]).toEqual([NO_SWIPE, [["2", false]], []]);
+    // Any other is the row's own action.
+    h.holder.down(at(100), 390); h.holder.move(at(190)); h.holder.up(at(190));
+    h.holder.tap({ type: "more" });
+    expect([h.holder.drawn, h.acts]).toEqual([NO_SWIPE, [{ type: "more" }]]);
+    // A touch anywhere else shuts the buttons, and so does the next touch on the row.
+    h.holder.down(at(100), 390); h.holder.move(at(190)); h.holder.up(at(190));
+    h.holder.shut();
+    expect(h.holder.drawn).toEqual(NO_SWIPE);
+    h.holder.down(at(100), 390); h.holder.move(at(190)); h.holder.up(at(190));
+    h.holder.down(at(100), 390);
+    expect(h.holder.drawn).toEqual(NO_SWIPE);
+    // While a touch swipes, there is nothing to shut, and the swipe goes on.
+    h.holder.move(at(200)); h.holder.shut();
+    expect(h.holder.drawn).toEqual({ swiping: true, edge: null, label: null });
+    // A release short of one button's width leaves nothing.
+    const short = held(item("c17-poll"));
+    short.holder.down(at(100), 390); short.holder.move(at(150)); short.holder.up(at(150));
+    expect([short.offsets, short.holder.drawn]).toEqual([[50, null], NO_SWIPE]);
+  });
+
+  it("aRiskyRowsSwipeShowsNoLabelAndSendsNothingHoweverFar", () => {
+    for (const name of ["d3-permission", "permission-r8", "declared-poll", "c17-positron"]) {
+      const h = held(item(name));
+      h.holder.down(at(100), 390); h.holder.move(at(389));
+      expect(h.holder.drawn, name).toEqual({ swiping: true, edge: null, label: null });
+      h.holder.up(at(389));
+      expect([h.holder.drawn, h.answers, h.acts], name).toEqual([{ swiping: false, edge: "leading", label: null }, [], []]);
+    }
+    // With the full swipe turned off, a routine row's swipe is the same.
+    const off = held(item("c17-poll"), { fullSwipe: false });
+    off.holder.down(at(100), 390); off.holder.move(at(389)); off.holder.up(at(389));
+    expect([off.holder.drawn, off.answers]).toEqual([{ swiping: false, edge: "leading", label: null }, []]);
+  });
+
+  it("onlyATouchSwipesAndOnlyTheFingerThatCameDown", () => {
+    for (const pointerType of ["mouse", "pen", ""]) {
+      const h = held(item("c17-poll"));
+      h.holder.down(at(100, 300, 1, pointerType), 390); h.holder.move(at(340, 300, 1, pointerType)); h.holder.up(at(340, 300, 1, pointerType));
+      expect([h.offsets, h.drawn, h.answers, h.acts], pointerType).toEqual([[], [], [], []]);
+    }
+    // Another pointer's samples are none of the touch's.
+    const h = held(item("c17-poll"));
+    h.holder.down(at(100), 390);
+    h.holder.move(at(340, 300, 2)); h.holder.up(at(340, 300, 2)); h.holder.cancel(at(340, 300, 2));
+    expect([h.offsets, h.drawn, h.answers]).toEqual([[], [], []]);
+    h.holder.move(at(340));
+    expect(h.holder.drawn.label).toBe(STAR);
+    // A second finger on the row ends the swipe with nothing done, and begins none: the first finger's release sends nothing.
+    h.holder.down(at(200, 300, 2), 390);
+    expect([h.offsets, h.holder.drawn]).toEqual([[240, null], NO_SWIPE]);
+    h.holder.move(at(380)); h.holder.up(at(380)); h.holder.move(at(380, 300, 2)); h.holder.up(at(380, 300, 2));
+    expect([h.offsets, h.holder.drawn, h.answers, h.acts]).toEqual([[240, null], NO_SWIPE, [], []]);
+  });
+
+  // One gesture answers one row: two fingers drawn across two rows together commit neither.
+  it("oneRowOfAListIsSwipedAtATimeAndASecondFingerOnAnotherEndsTheSwipe", () => {
+    const slot: SwipeSlot = { held: null };
+    const poll = held(item("c17-poll"), { slot }), notice = held(item("notice-stall"), { slot });
+    poll.holder.down(at(100), 390); poll.holder.move(at(340));
+    expect([slot.held, poll.holder.drawn.label]).toEqual([poll.holder, STAR]);
+    // A second finger comes down on the other row: the first row's swipe ends, and the other row begins none.
+    notice.holder.down(at(300, 400, 2), 390);
+    expect([slot.held, poll.offsets, poll.holder.drawn]).toEqual([null, [240, null], NO_SWIPE]);
+    notice.holder.move(at(20, 400, 2)); poll.holder.move(at(389));
+    notice.holder.up(at(20, 400, 2)); poll.holder.up(at(389));
+    expect([poll.answers, poll.acts, notice.acts, notice.offsets, notice.drawn]).toEqual([[], [], [], [], []]);
+    // With both lifted, the next finger swipes its row as any does; and a row that goes lets the slot go.
+    notice.holder.down(at(300, 400), 390); notice.holder.move(at(20, 400));
+    expect(slot.held).toBe(notice.holder);
+    notice.holder.up(at(20, 400));
+    expect([slot.held, notice.acts]).toEqual([null, [{ type: "read" }]]);
+    poll.holder.down(at(100), 390); poll.holder.gone();
+    expect(slot.held).toBeNull();
+    // A release, a cancel and a change of the offer each let it go as well.
+    for (const finish of [(h: SwipeHolder) => h.up(at(150)), (h: SwipeHolder) => h.cancel(at(150)), (h: SwipeHolder) => h.end()]) {
+      const one = held(item("c17-poll"), { slot });
+      one.holder.down(at(100), 390); one.holder.move(at(150));
+      expect(slot.held).toBe(one.holder);
+      finish(one.holder);
+      expect(slot.held).toBeNull();
+    }
+    // A mouse on another row is no second finger: the swipe goes on.
+    poll.holder.down(at(100), 390); poll.holder.move(at(200));
+    notice.holder.down(at(300, 400, 3, "mouse"), 390);
+    expect([slot.held === poll.holder, poll.holder.drawn.swiping]).toEqual([true, true]);
+    poll.holder.end();
+  });
+
+  it("aTouchTheBrowserTakesAndARowThatGoesDoNothing", () => {
+    // A vertical pan is the browser's: the row never moves, and the cancel the browser then sends ends the touch.
+    const pan = held(item("c17-poll"));
+    pan.holder.down(at(100), 390); pan.holder.move(at(104, 340)); pan.holder.move(at(380, 340));
+    expect([pan.offsets, pan.drawn]).toEqual([[], []]);
+    pan.holder.cancel(at(380, 340)); pan.holder.up(at(380, 340));
+    expect([pan.offsets, pan.drawn, pan.answers]).toEqual([[null], [], []]);
+    // A swipe to the right from the screen's left edge is the browser's Back.
+    const edge = held(item("c17-poll"));
+    edge.holder.down(at(10), 390); edge.holder.move(at(380)); edge.holder.up(at(380));
+    expect([edge.offsets, edge.drawn, edge.answers]).toEqual([[null], [], []]);
+    // A cancel past the threshold sends nothing, and the release that never comes after it would send nothing either.
+    const h = held(item("c17-poll"));
+    h.holder.down(at(100), 390); h.holder.move(at(340)); h.holder.cancel(at(340)); h.holder.up(at(340));
+    expect([h.offsets, h.holder.drawn, h.answers]).toEqual([[240, null], NO_SWIPE, []]);
+    // The row goes under the finger, as when its item changed: the offset is taken back, nothing is sent, and nothing more is drawn.
+    const gone = held(item("c17-poll"));
+    gone.holder.down(at(100), 390); gone.holder.move(at(340));
+    const before = gone.drawn.length;
+    gone.holder.gone(); gone.holder.up(at(340)); gone.holder.shut();
+    expect([gone.offsets, gone.drawn.length, gone.answers]).toEqual([[240, null], before, []]);
+    // A row that goes with no finger on it leaves the offset alone: it may be another row's.
+    const idle = held(item("c17-poll"));
+    idle.holder.gone();
+    expect([idle.offsets, idle.drawn]).toEqual([[], []]);
+    // What the row offers changed under the finger: the screen ends the touch, and nothing is done.
+    const changed = held(item("c17-poll"));
+    changed.holder.down(at(100), 390); changed.holder.move(at(340)); changed.holder.end(); changed.holder.up(at(340));
+    expect([changed.offsets, changed.holder.drawn, changed.answers]).toEqual([[240, null], NO_SWIPE, []]);
+    changed.holder.end();
+    expect(changed.offsets).toEqual([240, null]);
+  });
+
+  it("whatTheRowOffersIsTakenWhenTheFingerComesDownAndAWriteUnderWayIsNotJoined", () => {
+    // The actions are read at the touch's start, not when the holder is made.
+    const h = held(item("d3-permission"));
+    h.offer.actions = rowActions(item("c17-poll"), NO_MARKS, true, false);
+    h.holder.down(at(100), 390); h.holder.move(at(340));
+    expect(h.holder.drawn.label).toBe(STAR);
+    // A write of the row's is under way by the release: the swipe starts no other.
+    h.offer.busy = true;
+    h.holder.up(at(340));
+    expect([h.answers, h.acts, h.holder.drawn]).toEqual([[], [], NO_SWIPE]);
+    const read = held(item("notice-stall"), { busy: true });
+    read.holder.down(at(300), 390); read.holder.move(at(20)); read.holder.up(at(20));
+    expect(read.acts).toEqual([]);
+    // Nor does a tap on a revealed button that would start one; one that only opens still does.
+    read.holder.tap({ type: "read" }); read.holder.tap({ type: "answer", key: "1", title: "1", label: "x", recommended: false }); read.holder.tap({ type: "open" });
+    expect([read.answers, read.acts]).toEqual([[], [{ type: "open" }]]);
+    // A full swipe commits an answer or a Read and nothing else: were an edge ever to offer one over another action, its release would do nothing.
+    const odd = held({ leading: [{ type: "open" }], leadingFullSwipe: true, trailing: [{ type: "chat" }], trailingFullSwipe: true, menu: [] });
+    odd.holder.down(at(100), 390); odd.holder.move(at(340));
+    expect(odd.holder.drawn).toEqual({ swiping: true, edge: "leading", label: "Open" });
+    odd.holder.up(at(340));
+    odd.holder.down(at(300), 390); odd.holder.move(at(20)); odd.holder.up(at(20));
+    expect([odd.answers, odd.acts, odd.holder.drawn]).toEqual([[], [], NO_SWIPE]);
+    // A row that was not measured commits nothing.
+    const flat = held(item("c17-poll"));
+    flat.holder.down(at(100), 0); flat.holder.move(at(389)); flat.holder.up(at(389));
+    expect([flat.answers, flat.holder.drawn]).toEqual([[], { swiping: false, edge: "leading", label: null }]);
+  });
+
+  // A chat's Done for now is the chat's own screen's (W3): a swipe offers it
+  // nowhere, and the full swipe that would commit it is not offered, so that
+  // it never commits the action that stands after it.
+  it("aSwipeIsOfferedNoDoneForNowAndNoFullSwipeInItsPlace", () => {
+    const done = rowActions({ ...item("chat-discussion"), ask: null }, NO_MARKS, true, false);
+    expect([done.trailing[0], done.trailingFullSwipe]).toEqual([{ type: "doneForNow" }, true]);
+    const offered = swipeOffer(done);
+    expect([offered.trailing.some((action) => action.type === "doneForNow"), offered.trailingFullSwipe, offered.leading, offered.leadingFullSwipe, offered.menu]).toEqual([
+      false, false, done.leading, done.leadingFullSwipe, done.menu]);
+    const h = held(done);
+    h.holder.down(at(300), 390); h.holder.move(at(20));
+    expect(h.holder.drawn).toEqual({ swiping: true, edge: null, label: null });
+    h.holder.up(at(20));
+    expect([h.answers, h.acts]).toEqual([[], []]);
+    // Every other row's offer is its actions as they are.
+    for (const name of ["c17-poll", "notice-stall", "d3-permission", "c17-steward"]) {
+      const actions = rowActions(item(name), NO_MARKS, true, false);
+      expect(swipeOffer(actions), name).toEqual(actions);
+    }
+  });
+
+  // The component that hangs the holder on a row, and the screen behind it.
+  it("theSwipesRowHoldsATouchOnTheRowAndWritesNoStyleOfItsOwn", () => {
+    const text = readText("src/ui/stream/SwipeRow.tsx");
+    // Touch alone: the holder's first word on a pointer that comes down.
+    expect(text).toContain('if (point.pointerType !== "touch") return;');
+    // The session is made at the touch's start, from what the row offers a swipe then and the row's measured width.
+    expect(text).toContain("const session = new SwipeSession(swipeOffer(this.#host.actions()), rowWidth);");
+    // One finger swipes one row of the list: a second ends the swipe of whichever row holds the list's slot.
+    expect(text).toContain("if (this.#slot.held !== null) return this.#slot.held.end();");
+    expect(text).toContain("holder.down(event, row.getBoundingClientRect().width);");
+    // The offset is the root's --swipe, by the one module that writes a style; the row is marked by its attribute, in Row.
+    expect(text).toContain('import { setSwipe } from "../viewport";');
+    expect(text).toContain("setOffset: (px) => setSwipe(px),");
+    expect(text).toContain('this.#host.setOffset(phase.name === "leading" ? phase.offset : -phase.offset);');
+    expect(text).toContain("this.#host.setOffset(null);");
+    expect(text).not.toMatch(/\.style\b|style=|setProperty|setAttribute|matchMedia/);
+    // The row's four events go to the holder; a touch that begins on what stands over the row is not the row's.
+    expect(text).toContain("onPointerMove: (event) => holder.move(event), onPointerUp: (event) => holder.up(event), onPointerCancel: (event) => holder.cancel(event),");
+    expect(text).toContain('const OVER = ".menu, .stream-swipe, .row-actions, .stream-pick";');
+    expect(text).toContain("target.closest(OVER) !== null");
+    // The row's unmounting ends the touch; so does a change of what the row offers a swipe.
+    expect(text).toContain("useEffect(() => () => holder.gone(), [holder]);");
+    expect(text).toMatch(/useEffect\(\(\) => holder\.end\(\), \[holder, offer\]\);/);
+    // The buttons a release left showing are shut by a pointer that comes down anywhere but on them.
+    expect(text).toContain('document.addEventListener("pointerdown", away, true);');
+    expect(text).toContain('return () => document.removeEventListener("pointerdown", away, true);');
+    // A committed answer, and a revealed one's tap, are the screen's swipe answer; a committed Read the row's own action.
+    expect(text).toContain("onAnswer: (key, full) => latest.current.onSwipeAnswer(latest.current.row.itemId, key, full),");
+    expect(text).toContain("onAct: (action) => latest.current.controls.onAct(latest.current.row.itemId, action),");
+    const row = readText("src/ui/stream/Row.tsx");
+    expect(row).toContain("data-swiping={flag(swipe?.swiping === true)}");
+    expect(row).toContain('data-testid="swipe-label"');
+  });
+
+  it("theScreenAnswersASwipeThroughTheSessionOnTheVersionDrawn", () => {
+    const text = readText("src/ui/stream/StreamScreen.tsx");
+    // The hold and the measurement: a swipe's answer is the session's, by the path swipe, logged as full or not.
+    expect(text).toMatch(/const swipeAnswer = \(itemId: string, key: string, full: boolean\): void => \{\n\s+const shown = shownOf\(itemId\);\n\s+if \(shown !== null\) void during\(itemId, \(\) => session\.swipeAnswer\(shown, key, full\)\);/);
+    // An item's row is the swipe's; a row kept after its item left is a plain one.
+    expect(text).toContain("<SwipeRow key={row.key}");
+    expect(text).toContain("onSwipeAnswer={swipeAnswer}");
+    // The rows of the list share the one slot of its swipe.
+    expect(text).toContain("const swipes = useMemo<SwipeSlot>(() => ({ held: null }), [session]);");
+    expect(text).toContain("slot={swipes}");
+    expect(text).toContain("if (controls === undefined) return <Row key={row.key}");
+    // The answers by a row's button and by a key keep their own paths.
+    expect(text).toContain('case "answer": return answer(itemId, action.key, "screen");');
+    expect(text).toContain('answer(effect.id, effect.key, "keyboard");');
+  });
+
+  it("theSheetKeepsWhatStandsAtTheEdgeWhereTheRowCameFromAndCutsTheRowAtTheLists", () => {
+    const sheet = rules(readText("src/styles/stream.css"));
+    const of = (selector: string, media: string | null = null): Record<string, string> | undefined =>
+      sheet.find((rule) => rule.selector === selector && rule.media === media)?.decls;
+    expect(of(".stream-swipe")).toMatchObject({ "position": "absolute", "top": "0", "min-height": "100%", "max-width": "100%", "background-color": "var(--bg)" });
+    expect([of('.stream-swipe[data-edge="leading"]'), of('.stream-swipe[data-edge="trailing"]')]).toEqual([
+      { "inset-inline-start": "0" }, { "inset-inline-end": "0", "justify-content": "flex-end" }]);
+    // While the row moves, what stands at its edge is moved back by as much; under reduced motion the row does not move, and neither does it.
+    expect(of('.row[data-swiping="true"] > .stream-swipe')).toEqual({ translate: "calc(0px - var(--swipe, 0px)) 0" });
+    expect(of('.row[data-swiping="true"] > .stream-swipe', "(prefers-reduced-motion: reduce)")).toEqual({ translate: "none" });
+    // The label wraps and is never cut.
+    expect(of(".stream-swipe-label")).toEqual({ "font-weight": "600", "color": "var(--text-strong)", "overflow-wrap": "anywhere" });
+    // A row swiped past the list's edge makes the list no wider.
+    expect(of(".stream-rows")).toEqual({ "overflow-x": "clip" });
+    // The row's own move, and its stillness under reduced motion, are the look's.
+    const base = readText("src/styles/base.css");
+    expect(rules(base).find((rule) => rule.selector === '.row[data-swiping="true"]' && rule.media === null)?.decls).toEqual({ translate: "var(--swipe, 0px) 0" });
+    expect(rules(base).find((rule) => rule.selector === '.row[data-swiping="true"]' && rule.media === "(prefers-reduced-motion: reduce)")?.decls).toEqual({ translate: "none" });
   });
 });
 

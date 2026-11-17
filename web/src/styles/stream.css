@@ -184,6 +184,64 @@
   max-width: calc(100% - var(--s-5) - var(--s-5));
 }
 
+/* What a swipe leaves at the edge of the row it came from (S5.6): while the
+   swipe is full, the name of what lifting the finger does; and after a
+   release that committed nothing, that edge's buttons, in place. It stands
+   over the row's own parts on the page's ground, so that it reads whatever
+   is under it; it is at least as tall as the row, and goes on over the next
+   row where its buttons are more than one line holds. */
+.stream-swipe {
+  position: absolute;
+  top: 0;
+  z-index: var(--z-sticky);
+  box-sizing: border-box;
+  min-height: 100%;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-5);
+  background-color: var(--bg);
+}
+
+.stream-swipe[data-edge="leading"] {
+  inset-inline-start: 0;
+}
+
+.stream-swipe[data-edge="trailing"] {
+  inset-inline-end: 0;
+  justify-content: flex-end;
+}
+
+/* The name of what a full swipe commits: it wraps, and is never cut. */
+.stream-swipe-label {
+  font-weight: 600;
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+/* While the row moves under the finger, what stands at its edge stays at the
+   list's edge, where the row came from: it is moved back by as much as the
+   row has gone, so that the label is read in the room the row left. Under
+   reduced motion the row does not move (base.css), and neither does this:
+   the label, and the buttons after the release, appear in place. */
+.row[data-swiping="true"] > .stream-swipe {
+  translate: calc(0px - var(--swipe, 0px)) 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row[data-swiping="true"] > .stream-swipe {
+    translate: none;
+  }
+}
+
+/* A row swiped past the list's edge is cut there: the list grows no wider
+   for it, and nothing scrolls sideways. */
+.stream-rows {
+  overflow-x: clip;
+}
+
 /* A row's menu hangs under the row's own buttons, at the row's end. */
 .row > .menu {
   position: absolute;
