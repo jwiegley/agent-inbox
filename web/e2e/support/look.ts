@@ -3,9 +3,11 @@
 // spec calls on the gallery and on the app's own screens. Each takes the page
 // as it stands and reads it; none knows which page it is given, but SCREENS,
 // the table of the app's own screens, each of which a spec opens and then
-// holds to the helpers. What a helper runs in the page is a plain function of
-// this file given to page.evaluate, which has nothing of Node and nothing of
-// src in it.
+// holds to the helpers. One helper measures nothing: `shoot` draws the page
+// into pictures, for the eye. What a helper runs in the page is a plain
+// function of this file given to page.evaluate, which has nothing of Node and
+// nothing of src in it.
+import { join, resolve } from "node:path";
 import { expect } from "@playwright/test";
 import type { Locator, Page, Request } from "@playwright/test";
 import { paced, WORKER_WAIT_MS } from "../fixtures";
@@ -535,3 +537,88 @@ export async function cssomAdmitted(page: Page, guard: { violations: string[] },
   await page.evaluate(() => new Promise<void>((ran) => { setTimeout(ran, 0); }));
   expect(guard.violations, "the violations of the policy").toEqual([]);
 }
+
+// In the page: two frames drawn, so that an effect of the last drawing has run.
+export function drawn(): Promise<void> {
+  return new Promise((done) => {
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => { done(); });
+    });
+  });
+}
+
+// Whether this run makes the screenshots: only where INBOX_SHOTS is 1.
+export function shooting(): boolean {
+  return process.env.INBOX_SHOTS === "1";
+}
+
+// Where the screenshots are written: beside the table that names them and
+// says what each must show (e2e/screenshots/README.md). Git ignores them.
+export const SHOTS_DIR: string = resolve(import.meta.dirname, "../screenshots");
+// The two windows a shot is taken in, which are the projects' own
+// (playwright.config.ts), the phone's and the desktop's; and the two themes.
+export const SHOT_WINDOWS = [{ width: 390, height: 844 }, { width: 1440, height: 900 }] as const;
+export const SHOT_THEMES = ["light", "dark"] as const;
+
+// The name of a shot: small letters, digits and hyphens, so that its files are files of SHOTS_DIR and of no other place.
+const SHOT_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+// The file of the shot `name` at `width` under `theme`, in SHOTS_DIR.
+export function shotFile(name: string, width: number, theme: string): string {
+  return name + "-" + String(width) + "-" + theme + ".png";
+}
+
+// The screenshots of the page as it stands (10.2), for the eye: they are
+// never compared by pixel, and a page that is shot holds fixture text only.
+// It does nothing unless INBOX_SHOTS is 1. Else, in each window of
+// SHOT_WINDOWS and under each theme of SHOT_THEMES, the window as it is drawn
+// is written to `<name>-<width>-<theme>.png` in SHOTS_DIR: four files, over
+// whatever stood under those names. A motion of the page is drawn at its end,
+// so that a picture never holds the middle of one.
+//
+// A page of the app does not scroll, and a shot is the window. `whole` names
+// the one box whose content the shot must hold entire, where a page has one,
+// as the gallery's own box of every state is: the window is then made as much
+// taller as that box holds more than it shows.
+//
+// The page is given back the window and the theme that it had.
+//
+// In WebKit a picture leaves a mark in the guard, and the test that shoots
+// takes it out (SHOT_REFUSAL, below). In Chromium it leaves none.
+export async function shoot(page: Page, name: string, whole?: Locator): Promise<void> {
+  if (!shooting()) return;
+  if (!SHOT_NAME.test(name)) throw new Error("not a shot's name: " + name);
+  const had = page.viewportSize();
+  if (had === null) throw new Error("the page has no viewport of its own to change");
+  const theme = await page.evaluate(() => document.documentElement.getAttribute("data-theme"));
+  try {
+    for (const size of SHOT_WINDOWS) {
+      await page.setViewportSize(size);
+      await page.evaluate(drawn);
+      const more = whole === undefined ? 0 : await whole.evaluate((box) => box.scrollHeight - box.clientHeight);
+      if (more > 0) await page.setViewportSize({ width: size.width, height: size.height + more });
+      for (const one of SHOT_THEMES) {
+        await setTheme(page, one);
+        await page.evaluate(drawn);
+        await page.screenshot({ path: join(SHOTS_DIR, shotFile(name, size.width, one)), animations: "disabled" });
+      }
+    }
+  } finally {
+    await setTheme(page, theme === "light" || theme === "dark" ? theme : null);
+    await page.setViewportSize(had);
+  }
+}
+
+// What one picture leaves in the guard of a test in WebKit, and in WebKit
+// alone. Before it draws a page there, Playwright adds a style element of its
+// own to the page and takes it away again, to bring the page's animations
+// into step (its screenshotter, for every picture, whatever is asked of it).
+// The policy refuses that element, as it refuses any: the page reports the
+// refusal once, as `report`, and the engine writes `line` to the console
+// once. Nothing of the page is changed by it. A test that shoots asks the
+// guard for exactly these, one of each for each picture, with takeViolations
+// of the fixtures.
+export const SHOT_REFUSAL = {
+  report: "style-src-elem inline",
+  line: "Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy.",
+} as const;

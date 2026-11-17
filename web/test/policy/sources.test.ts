@@ -261,11 +261,21 @@ describe("the project's own sources", () => {
   // tool's output as dist/ is, and no file of the project's: a test that
   // failed leaves the page as it stood there, with whatever the page showed.
   // (Proved by a planted test-results/planted/error-context.md holding U+00B7.)
+  //
+  // The pictures of the screenshot matrix are a tool's output too (the look
+  // plan's row C9): a file of e2e/screenshots itself whose name ends `.png`,
+  // which git ignores. The table beside them is the project's, and is read.
+  // (Proved by the matrix's own pictures, which failed this test until they
+  // were left out; and by a planted e2e/screenshots/planted.txt,
+  // e2e/screenshots/more/planted.png and e2e/planted.png, each holding U+00B7
+  // and each still found.)
   it("every file this project writes is ASCII", () => {
     const notOurs = ["node_modules/", "dist/", "test-results/", "playwright-report/", "test/fixtures/"];
-    const ours = listFiles(webRoot).filter((f) => !notOurs.some((directory) => f.startsWith(directory)) && f !== "package-lock.json");
+    const shot = /^e2e\/screenshots\/[^/]+\.png$/;
+    const ours = listFiles(webRoot).filter((f) => !notOurs.some((directory) => f.startsWith(directory)) && f !== "package-lock.json" && !shot.test(f));
     expect(ours).toContain("package.json");
     expect(ours).toContain("e2e/smoke.spec.ts");
+    expect(ours).toContain("e2e/screenshots/README.md");
     expect(ours.flatMap((f) => scanAscii(f, readBytes(f)))).toEqual([]);
   });
 

@@ -10,15 +10,27 @@
 // the stores hold what the design lists; the policy admits the one write of
 // the CSSOM; the cover is opaque and over everything; the focus survives the
 // freshness line's tick; and the console holds nothing a test did not provoke.
+// And the screenshot matrix (10.2): the table of e2e/screenshots/README.md
+// names a shot for every screen of the app, for the two steps of the pairing,
+// for the gallery and for each of its page states; with INBOX_SHOTS=1 each is
+// opened and drawn into the four files that its row links to, for the eye.
 //
 // The screens are the table SCREENS of e2e/support/look.ts, to which a task
 // that adds a screen adds its row (the addendum, 12.2, rule 11). Each test
 // stands alone, on a new page of the worker's paired profile, or on the
 // unpaired screen of a profile of its own (`fresh`). What a test runs in the
 // page is a plain function given to page.evaluate, and nothing of src/.
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
-import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import { backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, fits, focusKept, idle, ring, SCREENS, setTheme, stores } from "./support/look";
+import { expect, FORBIDDEN_LINE, LIVE_WAIT_MS, paced, pairCode, takeLines, takeViolations, test } from "./fixtures";
+import type { Guard } from "./fixtures";
+import { galleryStates, openGallery } from "./support/gallery";
+import { startPair, uniqueName } from "./support/gateway";
+import {
+  backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, drawn, fits, focusKept, idle, ring, SCREENS, setTheme, shoot, shooting, shotFile,
+  SHOT_REFUSAL, SHOT_THEMES, SHOT_WINDOWS, SHOTS_DIR, stores,
+} from "./support/look";
 import type { Screen } from "./support/look";
 
 // The five entries of the one navigation, in their order: each one's test id, the path it leads to and the label it shows.
@@ -131,15 +143,6 @@ function laidOut(noted: Element): Laid {
 function scrolled(): number[] {
   const at = [document.documentElement, document.body, ...document.querySelectorAll(".scroll")];
   return at.flatMap((element) => [element.scrollTop, element.scrollLeft]);
-}
-
-// In the page: two frames drawn, so that an effect of the last drawing has run.
-function drawn(): Promise<void> {
-  return new Promise((done) => {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => { done(); });
-    });
-  });
 }
 
 // In the page: the record under `p.key` of the store `p.store` of the
@@ -585,4 +588,117 @@ test("theConsoleIsWhatTheTestProvoked", async ({ page, guard }) => {
   await page.reload();
   await live(page);
   consoleIs(guard, []);
+});
+
+// The table of the shots, e2e/screenshots/README.md, and the words of its
+// head: the shot's name, a link for each of the two widths under each of the
+// two themes, and what the shot must show.
+const SHOTS_TABLE = join(SHOTS_DIR, "README.md");
+const SHOTS_HEAD: readonly string[] = ["Shot", "390 light", "390 dark", "1440 light", "1440 dark", "Must show"];
+
+// The shots that are no state of the gallery, in the table's order: the
+// screens of the app, the pairing screen before its button is pressed and
+// while hera waits with the code, and the gallery whole.
+const PAIRING_SHOT = "pairing", CODE_SHOT = "pairing-code", GALLERY_SHOT = "gallery";
+const OWN_SHOTS: readonly string[] = [...SCREENS.map((one) => one.name), PAIRING_SHOT, CODE_SHOT, GALLERY_SHOT];
+
+// A row of the table: the shot's name, the file each of its four links names, and its sentence.
+interface ShotRow { name: string; links: string[]; sentence: string }
+
+// The table as the file has it: the cells of its head, and its rows. A line
+// of the table begins and ends with a bar; the line under the head is its
+// rule. A name is written as code, and a link as `[words](file)`.
+function shotsTable(): { head: string[]; rows: ShotRow[] } {
+  const lines = readFileSync(SHOTS_TABLE, "utf8").split("\n").filter((line) => line.startsWith("|"));
+  const [head, , ...rows] = lines.map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()));
+  if (head === undefined) throw new Error(SHOTS_TABLE + " holds no table");
+  return {
+    head,
+    rows: rows.map((cells) => ({
+      name: /^`([^`]+)`$/.exec(cells[0] ?? "")?.[1] ?? "",
+      links: cells.slice(1, -1).map((cell) => /^\[[^\]]+\]\(([^)]+)\)$/.exec(cell)?.[1] ?? ""),
+      sentence: cells.at(-1) ?? "",
+    })),
+  };
+}
+
+// The pairing screen of an unpaired profile, opened by the link of a pairing
+// of its own, and shot under `name`: as it stands before anything is sent,
+// with its one button; or, for the code's shot, once the button was pressed
+// and hera waits for the terminal, with the comparison code. The pairing is
+// never confirmed: its process is ended, and the page closed.
+async function shootPairing(fresh: BrowserContext, guard: Guard, name: string): Promise<void> {
+  const pairing = startPair(uniqueName("shot")), page = await fresh.newPage();
+  try {
+    await paced(page);
+    await page.goto(await pairing.link());
+    await expect(page.getByTestId("pair-button")).toBeVisible();
+    if (name === CODE_SHOT) {
+      await page.getByTestId("pair-button").click();
+      await pairCode(page);
+    }
+    await shoot(page, name);
+  } finally {
+    pairing.kill();
+    await page.close();
+  }
+  // The page asked hera while it waited, and the browser wrote down each refusal: they are the shot's own.
+  takeLines(guard, FORBIDDEN_LINE);
+}
+
+test("theShotsTableNamesEveryPageStateOfTheGallery", async ({ page }) => {
+  const table = shotsTable();
+  expect(table.head).toEqual(SHOTS_HEAD);
+  await openGallery(page);
+  const pages = (await galleryStates(page)).filter((state) => state.page).map((state) => state.id);
+  expect(pages.length).toBeGreaterThan(0);
+  // A row for each screen, the two of the pairing, the gallery, and then each state that is a page, in the gallery's order; and no other.
+  expect(table.rows.map((row) => row.name)).toEqual([...OWN_SHOTS, ...pages]);
+  for (const row of table.rows) {
+    // Its four links are the four files that `shoot` writes under its name, in the head's order; and it says what they must show.
+    expect(row.links, row.name).toEqual(SHOT_WINDOWS.flatMap((size) => SHOT_THEMES.map((theme) => shotFile(row.name, size.width, theme))));
+    expect(row.sentence, row.name).toMatch(/^[A-Z].*\.$/);
+  }
+});
+
+// Made only where INBOX_SHOTS is 1 (web/README.md, "The look"): the pictures
+// are for the eye, and are never compared by pixel.
+(shooting() ? test : test.skip)("theScreenshotMatrix", async ({ page, fresh, guard, browserName }) => {
+  const rows = shotsTable().rows;
+  // How many pictures the table asks for: four of each row.
+  const pictures = rows.length * SHOT_WINDOWS.length * SHOT_THEMES.length;
+  test.setTimeout(rows.length * 30_000);
+  // The pictures of an earlier run go first, so that a file found at the end is one that this run wrote.
+  for (const file of readdirSync(SHOTS_DIR)) if (file.endsWith(".png")) rmSync(join(SHOTS_DIR, file));
+  await openGallery(page);
+  const pages = (await galleryStates(page)).filter((state) => state.page).map((state) => state.id);
+  for (const { name } of rows) {
+    const own = SCREENS.find((one) => one.name === name);
+    if (own !== undefined) {
+      await own.open(page);
+      await live(page);
+      await shoot(page, name);
+    } else if (name === PAIRING_SHOT || name === CODE_SHOT) {
+      await shootPairing(fresh, guard, name);
+    } else if (name === GALLERY_SHOT) {
+      // Every state that is no page: the gallery scrolls in a box of its own, and the shot holds the whole of it.
+      await openGallery(page);
+      await shoot(page, name, page.locator("main"));
+    } else {
+      expect(pages, "the row " + name + " is no screen, no step of the pairing and no page state of the gallery").toContain(name);
+      await openGallery(page, { state: name });
+      await shoot(page, name);
+    }
+  }
+  // Every link of the table's file names a file that is there now.
+  const links = [...readFileSync(SHOTS_TABLE, "utf8").matchAll(/\]\(([^)]+)\)/g)].map((found) => found[1] ?? "");
+  expect(links).toHaveLength(pictures);
+  for (const link of links) expect(existsSync(join(SHOTS_DIR, link)), link).toBe(true);
+  // What the pictures themselves left in the guard, in WebKit alone: for each
+  // picture the one refusal of the tool's own style element and the engine's
+  // one line for it, and nothing else. In Chromium a picture leaves nothing.
+  if (browserName === "webkit") {
+    const lines = await takeViolations(guard, Array.from({ length: pictures }, () => SHOT_REFUSAL.report));
+    expect(lines).toEqual(Array.from({ length: pictures }, () => SHOT_REFUSAL.line));
+  }
 });

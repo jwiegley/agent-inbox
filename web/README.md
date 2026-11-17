@@ -323,18 +323,21 @@ it stands, the gallery's or the app's:
 | `stores(page)` | IndexedDB holds the one database `inbox` with exactly the nine stores; its store `settings` holds at most the one key `settings`, whose record's keys are among the eight; `localStorage` and `sessionStorage` are empty and no cookie is set; the cache storage holds exactly `inbox-<bundle>` |
 | `consoleIs(guard, expected)` | The guard holds no violation and no error thrown in the page, and the console's error lines are exactly `expected`, in order; the three lists are then emptied, so that the lines a test named do not fail it at its end |
 | `cssomAdmitted(page, guard, field)` | With `field` focused, `--vvh` on the root reads a whole number of pixels and the guard holds no violation: the policy admits the one write of the CSSOM |
+| `shoot(page, name, whole?)` | Nothing unless `INBOX_SHOTS` is `1`. Else the page as it stands is drawn into four files of `e2e/screenshots/`, `<name>-<width>-<theme>.png`: in a window of 390 by 844 and in one of 1,440 by 900 (`SHOT_WINDOWS`, the projects' own two), under `light` and under `dark` (`SHOT_THEMES`), a motion drawn at its end. A shot is the window; `whole` names the one box whose content the shot must hold entire, as the gallery's box of every state is, and the window is then made as much taller as that box holds more than it shows. The page is given back its window and its theme. For the eye: never compared by pixel |
 
 `e2e/gallery.spec.ts` holds the gallery to: the floors in both themes, over
 the whole gallery and each page state, and under the pointer on a risky
 button; no state told by colour alone; every icon inside its grid, in the
 colour of what holds it, at its size; a long label wrapped and a command
-whole; every control 44 by 44 or more; the phone's keyboard, emulated by a
-viewport shrunk under a focused field, hiding the bar and keeping the field
-in view; a sheet at the foot on a phone and centred from 700; only a pane
-scrolling; a field's focus and selection kept through a redraw beside it;
-hostile text staying text; nothing moving for a reader who asked for less
-motion; and a tap on the end of a row being the row's, and no hidden
-button's.
+whole, and a short quick reply's chip keeping a chip's height beside one
+whose reply wraps; two options side by side laid out anew at each width the
+window is given, their labels inside them; every control 44 by 44 or more;
+the phone's keyboard, emulated by a viewport shrunk under a focused field,
+hiding the bar and keeping the field in view; a sheet at the foot on a phone
+and centred from 700; only a pane scrolling; a field's focus and selection
+kept through a redraw beside it; hostile text staying text; nothing moving
+for a reader who asked for less motion; and a tap on the end of a row being
+the row's, and no hidden button's.
 
 `e2e/look.spec.ts` holds the app's own screens to the helpers, in the four
 projects, on the worker's paired page and on the unpaired screen of a profile
@@ -353,12 +356,18 @@ browser shows the choice at its next load; the stores hold what `stores`
 lists after every route was visited; the unpaired screen's field admits the
 CSSOM write; the cover is opaque, the window's size and over everything while
 the page is told it is hidden; the focus and its ring survive the freshness
-line's tick; and the console holds nothing after the five roots and a reload.
+line's tick; the console holds nothing after the five roots and a reload; and
+the table of the screenshot matrix (below) names every screen and every page
+state of the gallery.
 
 **A screen added to the app adds its row to `SCREENS`, in the same task**
 (the addendum's 12.2, rule 11): `look.spec.ts` then holds it to `idle`,
 `fits`, `contrast` and the console with no further line. A screen that polls
 says `quiet: false`, and its own test gives its reads to `idle` as `allowed`.
+The same task gives the screen its row in the table of
+`e2e/screenshots/README.md`, with the sentence on what its shot must show:
+`theShotsTableNamesEveryPageStateOfTheGallery` fails until it is there. A
+state of the gallery that is marked `page` needs its row in the same way.
 
 **A route of a test and the service worker.** WebKit passes the requests of
 a page that a service worker controls by a test's `page.route`, though the
@@ -369,6 +378,119 @@ holds the stream's opening, whose first frame is hera's own counts) first
 removes the worker's registration in the page and then loads it again, as
 `loadedAnew` of that spec does: the page that loads then is controlled by
 none, and its own start registers the worker anew for the load after it.
+
+### The standing rules
+
+These bind every task that draws anything, from now on (the addendum's 12.2,
+as it stands with the look built). Each is already enforced where a test is
+named.
+
+1. Use only the tokens of `tokens.css` and the classes of `base.css` and
+   `chat.css`. No colour literal, no type size, no radius and no off-scale
+   weight, line height or tracking in any sheet (`theSheetsAreClean`).
+2. A new colour, token or component enters the addendum first, then
+   `tokens.css` or `base.css` with its pinned declarations, its gallery state
+   and its contrast pairs. A screen's own sheet (`stream.css`, `item.css`,
+   `side.css`, the rest of `chat.css`) holds its layout and its own parts
+   only.
+3. State is an ARIA attribute or `data-<name>="true"`; a tone is `data-tone`.
+   No state class.
+4. No `style` attribute, prop or element; no `.style.` outside
+   `src/ui/viewport.ts` (`the sources are clean`). A theme is `data-theme`.
+5. Every word shown or spoken is a `lines.ts` member; an icon-only control is
+   a `Button` with a `name`.
+6. A field's text is its store's; its selection and focus survive a
+   re-render (`focusKept` on the screen's row of `look.spec.ts`).
+7. A control that starts a write passes `busy` to its `Button` (or sets
+   `disabled` and `aria-busy`) in the same handler, before the first await.
+8. Every time, age and date is the `Time` component.
+9. Every control is a `Button`, an anchor, a `.field` or a native control, at
+   least `2.75rem` tall, reachable by Tab; a click is on a real control.
+10. Nothing depends on colour alone, on hover alone, or on motion: a tone's
+    meaning is in its own words, and a state has a ring, a weight, a shape or
+    a word.
+11. A screen added to the app adds a row to `SCREENS` in
+    `e2e/support/look.ts` in the same task, and a new state of a component a
+    state to the gallery.
+12. The page does not scroll: a screen stands in a pane (`.col`), whose one
+    scroller is its `.scroll`; pinned parts are that scroller's siblings.
+
+### The screenshot matrix
+
+What the measurements cannot say, whether the look reads well, is said by
+eye, on pictures (the addendum's 10.2). The matrix is made by one test,
+which every other run skips:
+
+```sh
+INBOX_SHOTS=1 AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/look.spec.ts -g theScreenshotMatrix
+```
+
+`theScreenshotMatrix` removes the pictures of the run before, opens each row
+of the table of `e2e/screenshots/README.md` in turn (a screen of `SCREENS`,
+once it is live; the pairing screen of an unpaired profile, before its button
+is pressed and while hera waits with the code, by a pairing of the test's own
+that is never confirmed; the gallery whole; each `page` state of the
+gallery), calls `shoot` on it, and then holds every link of that file to
+naming a file that is there. A row is four pictures: 390 and 1,440 wide,
+light and dark. The gallery's shot is as tall as the gallery is, many
+windows at 390. No shot needs the fixture fleet yet, so `INBOX_E2E_NO_FLEET=1`
+serves in place of the commit.
+
+Each project that runs makes the same files anew, so what is left is the last
+project's, `chromium-desktop`'s; `--project=webkit-phone`, or another, after
+the test's name leaves that one engine's pictures. A phone project and a
+desktop one draw the same two windows, with and without touch.
+
+In WebKit a picture leaves a mark in the guard, and in Chromium none. Before
+it draws a page there, Playwright adds a style element of its own to the page
+and takes it away again, whatever is asked of it; the policy refuses that
+element as it refuses any, and nothing of the page is changed. So each
+picture is one report, `style-src-elem inline`, and one line of the console
+(`SHOT_REFUSAL` of `e2e/support/look.ts`), and the test asks the guard for
+exactly as many of each as it made pictures, with `takeViolations`: a
+violation of the page's own among them would still fail it.
+
+**The pictures are reviewed by eye and never compared by pixel**: open
+`e2e/screenshots/README.md`, and read each row's four pictures against its
+sentence. They hold fixture text only, and what the run's own gateway and
+its pairings gave a profile that the run removes: a device id, a key's
+fingerprint, a comparison code. **They are never committed**:
+`.gitignore` holds `e2e/screenshots/*.png`, and `every file this project
+writes is ASCII` (`test/policy/sources.test.ts`) leaves out a `.png` of that
+directory and nothing else of it. The table is committed, and
+`theShotsTableNamesEveryPageStateOfTheGallery`, which every run of the spec
+makes, holds its rows to the screens of `SCREENS`, the two of the pairing,
+the gallery and the gallery's `page` states, in that order, and each row to
+its four links and a sentence.
+
+### The look on John's devices
+
+What no headless engine shows: the true keyboard, the home indicator, the
+rubber band, the zoom on focus, the first frame of a load, and the browser's
+own bar. These rows are John's, read on the device itself, in Safari and in
+the app on the Home Screen; no test runs them, and no test opens the staging
+name.
+
+| Row | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| 1 | On the iPhone, tap a field; then close the keyboard | The keyboard comes up, the field stays above it and the bottom bar is gone; after the keyboard closes the page is whole again, with the bar at the foot and nothing left short | | |
+| 2 | On the iPhone, look at the foot of a root, and of an open sheet | The bottom bar and the sheet's foot clear the home indicator, and nothing is drawn twice the inset's height above the bar | | |
+| 3 | Pull down, and push up, on each screen | The pane moves, and never the page: the bars stay where they are | | |
+| 4 | Tap each field | The page does not zoom | | |
+| 5 | With the system light, choose Dark in Settings; then reload | No light frame of the app is shown. What is seen of the bare first frame, before the app is drawn, is written down in Result | | |
+| 6 | Look at the browser's bar, and at the installed app's, with the system light, with it dark, and with Light and with Dark chosen against it | The bar takes the page's colour in the system's scheme and in the chosen one | | |
+
+Row 5 has a limit that is the design's own: nothing synchronous may hold the
+choice, so the first frame of a load, before the script has read the store,
+is drawn in the system's scheme. The app itself is never mounted under the
+wrong theme (`aStoredThemeIsOnTheRootBeforeAnythingIsDrawn`); the row is
+there to write down what that first frame looks like on the device.
+
+At this point the app's one field is the unpaired screen's, where no bottom
+bar stands, and no screen opens a sheet. So rows 1 and 2 are read whole, and
+row 4 on every field, once the plans that draw a field on a paired screen and
+the first sheet have landed; and the installed app of row 6 once the plan
+that makes the manifest has.
 
 ## Spikes
 
@@ -455,8 +577,10 @@ These bind every later change. The plan's Global Constraints
   `inbox` made, and never with a string: that call holds the one
   `as unknown as` under `src`.
 - **ASCII only**: bytes 0x20 to 0x7E and LF in every file, no TAB and no CR. A
-  character outside ASCII is written as an escape. The fixture files copied
-  byte for byte under `test/fixtures/` are the one exception.
+  character outside ASCII is written as an escape. The exceptions are the
+  fixture files copied byte for byte under `test/fixtures/` and the pictures
+  of the screenshot matrix, `e2e/screenshots/*.png`, which are never
+  committed.
 - **Every line John reads** is a member of `src/core/lines.ts`. No task
   invents a line, and lines the gateway composed are shown as they stand. In
   `src/ui` no text with a letter stands among an element's children, and no
