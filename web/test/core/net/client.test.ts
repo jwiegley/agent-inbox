@@ -196,6 +196,21 @@ describe("the target (C4.2)", () => {
     expect(f.requests).toEqual([]);
   });
 
+  // The closing wave's S8 (the whole-branch review, bytes 7).
+  it("aQueryWithALoneSurrogateIsRefusedBeforeItIsSigned", async () => {
+    const log: string[] = [];
+    client = clientOver(logged(log));
+    for (const text of ["half \uD83D", "\uDE42 half"]) {
+      const search: Endpoint<null> = { method: "GET", path: "/v1/history", query: [["q", text]], body: null, signWith: "sig", journal: null, decode: () => null };
+      await expect(client.call(search), "call").rejects.toMatchObject({ kind: "target" });
+      const named: Endpoint<null> = { ...search, query: [[text, "1"]] };
+      await expect(client.open(named, new AbortController().signal), "open").rejects.toMatchObject({ kind: "target" });
+    }
+    // Nothing was signed, and nothing sent: hera never searches for U+FFFD in the place of what was typed.
+    expect(log.filter((entry) => entry === "sign")).toEqual([]);
+    expect(f.requests).toEqual([]);
+  });
+
   it("aTargetIsProvedBeforeItIsSignedAndForTheStreamToo", async () => {
     const log: string[] = [];
     const proving = clientOver(logged(log));

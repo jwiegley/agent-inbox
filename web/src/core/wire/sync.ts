@@ -1,6 +1,6 @@
 // The answer of `GET /v1/sync` (C2.4), with the audit page, the roster, the
 // counts (C2.6) and the health snapshot it carries. The keys are the wire's own.
-import { DecodeError, arr, asObject, bool, dict, int, json, part, parts, str, strOrNull, time, under } from "./decode";
+import { DecodeError, arr, asObject, bool, dict, int, json, nat, part, parts, str, strOrNull, time, under } from "./decode";
 import type { Read } from "./decode";
 import { decodeDevice } from "./device";
 import type { Device } from "./device";
@@ -90,7 +90,7 @@ export function decodeCounts(raw: JsonValue, path: string = ""): Counts {
 }
 
 const decodeAuditSummary: Read<AuditSummary> = (raw, at) => ({
-  seq: int(raw, "seq", at),
+  seq: nat(raw, "seq", at),
   body_sha256: str(raw, "body_sha256", at),
   hash: str(raw, "hash", at),
   op: str(raw, "op", at),
@@ -100,13 +100,13 @@ const decodeAuditSummary: Read<AuditSummary> = (raw, at) => ({
 });
 
 const decodeAuditBase: Read<AuditBase> = (raw, at) => ({
-  seq: int(raw, "seq", at),
+  seq: nat(raw, "seq", at),
   hash: str(raw, "hash", at),
 });
 
 const decodeAuditPage: Read<AuditPage> = (raw, at) => ({
   records: parts(raw, "records", at, decodeAuditSummary),
-  head: int(raw, "head", at),
+  head: nat(raw, "head", at),
   more: bool(raw, "more", at),
   base: part(raw, "base", at, decodeAuditBase),
 });
@@ -148,8 +148,8 @@ export function decodeSyncResponse(raw: JsonValue, path: string = ""): SyncRespo
   const page = asObject(raw, path);
   return {
     events: decodeEvents(page, path),
-    next: int(page, "next", path),
-    head: int(page, "head", path),
+    next: nat(page, "next", path),
+    head: nat(page, "head", path),
     more: bool(page, "more", path),
     audit: part(page, "audit", path, decodeAuditPage),
     roster: parts(page, "roster", path, decodeDevice),

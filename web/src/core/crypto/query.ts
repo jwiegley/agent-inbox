@@ -2,6 +2,7 @@
 // exactly these bytes, and the client sends the target with exactly them, so
 // the query the gateway verifies is the one the device signed.
 import { utf8 } from "../wire/hex";
+import { isWellFormed } from "../wire/json";
 
 // One name=value pair of a query, before it is encoded.
 export type QueryItem = readonly [name: string, value: string];
@@ -27,8 +28,13 @@ function percentEncode(text: string): string {
 
 // name=value for each item, in the order given, joined by "&", with no "?"
 // before it; "" for no items. A space is %20, never "+", and "+", "&", "=" and
-// "%" are encoded too. Text is encoded as it stands, never normalized (C0.4);
-// it must be well formed, since utf8 writes U+FFFD for a lone surrogate.
+// "%" are encoded too. Text is encoded as it stands, never normalized (C0.4).
+//
+// A name or a value that holds half of a surrogate pair by itself has no
+// UTF-8, and utf8 would write U+FFFD in its place: another text than the one
+// given would be signed and sent. It is refused with a RangeError, whose
+// message holds nothing of the text.
 export function encodeQuery(items: readonly QueryItem[]): string {
+  for (const [name, value] of items) if (!isWellFormed(name) || !isWellFormed(value)) throw new RangeError("a query's text must be well formed");
   return items.map(([name, value]) => percentEncode(name) + "=" + percentEncode(value)).join("&");
 }

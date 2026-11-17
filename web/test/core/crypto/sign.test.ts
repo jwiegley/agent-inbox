@@ -253,4 +253,15 @@ describe("request signing, what the cases above leave open", () => {
     expect(encodeQuery([["q", "\u007f\u0080\u07ff\u0800\uffff"]])).toBe("q=%7F%C2%80%DF%BF%E0%A0%80%EF%BF%BF");
     expect(encodeQuery([["q", "a"], ["q", "a"]])).toBe("q=a&q=a");
   });
+
+  // The closing wave's S8 (the whole-branch review, bytes 7).
+  it("aLoneSurrogateInAQueryIsRefusedNotEncodedAsUFFFD", () => {
+    // Half of a pair, as a paste cut in the middle of an emoji leaves it: utf8 would write EF BF BD, another text than the one typed.
+    for (const text of ["\uD83D", "a\uDE42", "\uDE42\uD83D", "ok \uD800 ok"]) {
+      expect(() => encodeQuery([["q", text]]), "value").toThrow(RangeError);
+      expect(() => encodeQuery([[text, "1"]]), "name").toThrow(RangeError);
+    }
+    // A whole pair is one character, and goes as its four bytes.
+    expect(encodeQuery([["q", "\uD83D\uDE42"]])).toBe("q=%F0%9F%99%82");
+  });
 });

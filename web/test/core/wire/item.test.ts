@@ -653,3 +653,83 @@ describe("withheldForm, as a copy", () => {
     expect(item).toStrictEqual(full());
   });
 });
+
+// The closing wave's S8: an id is held to its form, a seq and a rev to whole
+// numbers from 0 up, and hasUnknownValues judges every enumeration that C1.1
+// and C1.2 list.
+describe("the forms an item is held to (C0.5, C1.1, C1.2)", () => {
+  it("anIdOutOfItsFormDoesNotDecode", () => {
+    // An id goes into a request's path as it stands (C0.5), so one that is no id of a family never becomes an item.
+    for (const id of ["qna:2b3b5c56de32/answer", "qna:2b3b5c56de32?x", "qna:2B3B5C56DE32", "qna:2b3b5c56de3", "note:1", "", " qna:2b3b5c56de32",
+      "qna:2b3b5c56de32\n", "chat:48d63b54-1793914207/../x", "page:0123456789abcdef0123456789abcde\u00E9"]) {
+      const error = refusal(() => decodeItem(changed(sample("c17-poll"), "id", id), "data"), id);
+      expect([error.kind, error.path], id).toEqual(["dataCorrupted", "data.id"]);
+      expect(error.message, id).toBe("dataCorrupted at data.id");
+    }
+    // Every family of C0.5 decodes.
+    for (const id of ["qna:2b3b5c56de32", "chat:48d63b54-1793914207", "stq:nix-steward:nix-4", "page:0123456789abcdef0123456789abcdef",
+      "ask:3f2b8c1d-6a4e-4f70-9b21-5c8d7e6f0a14", "menu:48d63b54-1793914207", "pipe:scanner-silent:3"])
+      expect(decodeItem(changed(sample("c17-poll"), "id", id)).id, id).toBe(id);
+  });
+
+  it("aSeqOrARevBelowZeroDoesNotDecode", () => {
+    for (const key of ["seq", "rev"]) {
+      const error = refusal(() => decodeItem(changed(sample("c17-poll"), key, -1), "data"), key);
+      expect([error.kind, error.path], key).toEqual(["dataCorrupted", "data." + key]);
+      expect(decodeItem(changed(sample("c17-poll"), key, 0))[key as "seq" | "rev"], key).toBe(0);
+      expect(decodeItem(changed(sample("c17-poll"), key, 9007199254740991))[key as "seq" | "rev"], key).toBe(9007199254740991);
+    }
+  });
+
+  it("hasUnknownValuesJudgesEveryEnumerationTheContractsList", () => {
+    // The seven that the first ten left out (the whole-branch review, bytes 5), each with a value no list holds.
+    const mutations: [string, (i: Item) => void][] = [
+      ["shape", (i) => { i.shape = "zz-unknown"; }],
+      ["asker.tool", (i) => { i.asker.tool = "zz-unknown"; }],
+      ["blocking.how", (i) => { i.blocking.how = "zz-unknown"; }],
+      ["time_sensitive.how", (i) => { i.time_sensitive.how = "zz-unknown"; }],
+      ["notice_action", (i) => { i.notice_action = "zz-unknown"; }],
+      ["answer.via", (i) => { if (i.answer !== null) i.answer.via = "zz-unknown"; }],
+      ["answer.path", (i) => { if (i.answer !== null) i.answer.path = "zz-unknown"; }],
+    ];
+    for (const [name, mutate] of mutations) {
+      const i = full();
+      mutate(i);
+      expect(hasUnknownValues(i), name).toBe(true);
+    }
+    // Every value the contracts list for them is known.
+    const listed: [string, string[], (i: Item, value: string) => void][] = [
+      ["shape", ["derived", "declared"], (i, v) => { i.shape = v; }],
+      ["asker.tool", ["claude", "codex", "pi"], (i, v) => { i.asker.tool = v; }],
+      ["blocking.how", ["modal", "steward-items", "steward-record", "declared"], (i, v) => { i.blocking.how = v; }],
+      ["time_sensitive.how", ["declared", "steward-record", "health"], (i, v) => { i.time_sensitive.how = v; }],
+      ["notice_action", ["review-router", "review-builds"], (i, v) => { i.notice_action = v; }],
+      ["answer.via", ["iphone", "watch"], (i, v) => { if (i.answer !== null) i.answer.via = v; }],
+      ["answer.path", ["screen", "swipe", "keyboard", "text", "chat", "notification", "watch"], (i, v) => { if (i.answer !== null) i.answer.path = v; }],
+    ];
+    for (const [name, values, set] of listed) {
+      for (const value of values) {
+        const i = full();
+        set(i, value);
+        expect(hasUnknownValues(i), name + " " + value).toBe(false);
+      }
+    }
+    // A null is no value, and so not an unknown one.
+    const i = full();
+    i.asker.tool = null;
+    i.blocking.how = null;
+    i.time_sensitive.how = null;
+    i.notice_action = null;
+    if (i.answer !== null) {
+      i.answer.via = null;
+      i.answer.path = null;
+    }
+    expect(hasUnknownValues(i)).toBe(false);
+    // Every item among the samples holds listed values only, but the one whose unknown value is its point.
+    for (const name of ["answered", "c17-poll", "c17-poll-r6", "c17-positron", "c17-positron-r6", "c17-steward", "chat-dialogs", "chat-discussion",
+      "chat-handover", "clio-menu", "clio-notice", "d3-permission", "declared-chat", "declared-menu", "declared-poll", "declared-poll-routine",
+      "fleet-chat", "fleet-notice-stall", "history-decision", "history-noise", "history-read", "notice-stall", "page-held", "permission-r8",
+      "prose-chat", "prose-page", "prose-yesno", "prose-yesno-chat", "steward-nix-ready", "steward-ready", "withdrawn-pane"])
+      expect(hasUnknownValues(decoded(name)), name).toBe(false);
+  });
+});

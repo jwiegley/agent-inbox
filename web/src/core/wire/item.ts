@@ -5,11 +5,11 @@
 // string is kept as it arrived, never normalized or trimmed (C0.4). An
 // enumerated value outside the contracts' lists still decodes, as the string
 // it is; hasUnknownValues says whether an item holds one.
-import { DecodeError, asObject, bool, int, intOrNull, json, part, partOrNull, partsOrNull, str, strArr, strOrNull, time, timeOrNull,
+import { DecodeError, asObject, bool, int, intOrNull, json, nat, part, partOrNull, partsOrNull, str, strArr, strOrNull, time, timeOrNull,
   under } from "./decode";
 import type { Read } from "./decode";
 import { KNOWN, isKnown } from "./enums";
-import { isTag } from "./ids";
+import { isItemId, isTag } from "./ids";
 import type { JsonObject, JsonValue } from "./json";
 
 export interface Item {
@@ -415,18 +415,26 @@ function decodeTag(parent: JsonObject, path: string): string {
   return tag;
 }
 
+// The item's id, which must be an id of one of C0.5's families: it goes into
+// the path of every call about the item as it stands.
+function decodeId(parent: JsonObject, path: string): string {
+  const id = str(parent, "id", path);
+  if (!isItemId(id)) throw new DecodeError("dataCorrupted", under(path, "id"));
+  return id;
+}
+
 // The item that `raw` spells, `path` being the place of `raw` in its document.
 // A required key that is missing or null, a value of another type, a timestamp
-// that is none and a tag out of form each throw a DecodeError that names the
-// place and never the value. The digest and the fingerprint are kept as sent:
+// that is none, an id or a tag out of form and a seq or a rev below 0 each
+// throw a DecodeError that names the place and never the value. The digest and the fingerprint are kept as sent:
 // the page computes its own digest and compares (C5.1). A key that no type
 // here names is passed over (C0.2).
 export function decodeItem(raw: JsonValue, path: string = ""): Item {
   const item = asObject(raw, path);
   return {
-    id: str(item, "id", path),
-    seq: int(item, "seq", path),
-    rev: int(item, "rev", path),
+    id: decodeId(item, path),
+    seq: nat(item, "seq", path),
+    rev: nat(item, "rev", path),
     kind: str(item, "kind", path),
     source: str(item, "source", path),
     shape: str(item, "shape", path),
@@ -472,22 +480,31 @@ function goesOutside(escape: Escape | null, listed: ReadonlySet<string>): boolea
   return escape !== null && escape.via !== null && !listed.has(escape.via);
 }
 
-// True when kind, source, state, stream, risk.level, context_format,
-// chat.route, chat.turn, answer.by or answer.receipt.state holds a value the
-// contracts do not list (C0.2), or an escape, enabled or not, goes by a via
-// outside that escape's own list: a value this build does not know, or one
-// listed for another escape, such as a reply by the conductor. A build that
-// does not understand how an escape is carried does not understand the item.
-// The item is then shown as "needs the pane" and never guessed at. A field
-// that is null is not unknown: an item in the history has no stream, and an
-// escape may name no via.
+// Whether `value` is there and is none of `list`'s. A null is no value, and so not an unknown one.
+function outside(list: ReadonlySet<string>, value: string | null): boolean {
+  return value !== null && !isKnown(list, value);
+}
+
+// True when a field that C1.1 or C1.2 gives a list of values holds one the
+// list does not have (C0.2): kind, source, shape, state, stream, risk.level,
+// context_format, notice_action, asker.tool, blocking.how,
+// time_sensitive.how, chat.route, chat.turn, answer.by, answer.via,
+// answer.path or answer.receipt.state. Or when an escape, enabled or not,
+// goes by a via outside that escape's own list: a value this build does not
+// know, or one listed for another escape, such as a reply by the conductor. A
+// build that does not understand how an escape is carried does not understand
+// the item. The item is then shown as "needs the pane" and never guessed at.
+// A field that is null is not unknown: an item in the history has no stream,
+// and an escape may name no via.
 export function hasUnknownValues(item: Item): boolean {
   if (!isKnown(KNOWN.itemKind, item.kind) || !isKnown(KNOWN.itemSource, item.source) || !isKnown(KNOWN.itemState, item.state)
-    || !isKnown(KNOWN.riskLevel, item.risk.level)) return true;
-  if (item.stream !== null && !isKnown(KNOWN.streamRun, item.stream)) return true;
-  if (item.context_format !== null && !isKnown(KNOWN.contextFormat, item.context_format)) return true;
+    || !isKnown(KNOWN.riskLevel, item.risk.level) || !isKnown(KNOWN.itemShape, item.shape)) return true;
+  if (outside(KNOWN.streamRun, item.stream) || outside(KNOWN.contextFormat, item.context_format) || outside(KNOWN.noticeAction, item.notice_action)
+    || outside(KNOWN.askerTool, item.asker.tool) || outside(KNOWN.blockingHow, item.blocking.how)
+    || outside(KNOWN.timeSensitiveHow, item.time_sensitive.how)) return true;
   if (item.chat !== null && (!isKnown(KNOWN.chatRoute, item.chat.route) || !isKnown(KNOWN.chatTurn, item.chat.turn))) return true;
-  if (item.answer !== null && (!isKnown(KNOWN.answerBy, item.answer.by) || !isKnown(KNOWN.receiptState, item.answer.receipt.state))) return true;
+  if (item.answer !== null && (!isKnown(KNOWN.answerBy, item.answer.by) || !isKnown(KNOWN.receiptState, item.answer.receipt.state)
+    || outside(KNOWN.answerVia, item.answer.via) || outside(KNOWN.answerPath, item.answer.path))) return true;
   const escapes = item.escapes;
   return goesOutside(escapes.reply, REPLY_VIAS) || goesOutside(escapes.chat, CHAT_VIAS)
     || goesOutside(escapes.more, MORE_AND_DROP_VIAS) || goesOutside(escapes.drop, MORE_AND_DROP_VIAS);

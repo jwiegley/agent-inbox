@@ -1,7 +1,7 @@
 // The answers of the calls this plan makes besides the sync (C3): the open
 // items, read after a resync, and the pairing's 202. The answers of the other
 // calls join this file with the plans that build those calls.
-import { DecodeError, arr, asObject, int, str, strArr, strOrNull, under } from "./decode";
+import { DecodeError, arr, asObject, nat, str, strArr, strOrNull, under } from "./decode";
 import { isDeviceId } from "./ids";
 import { decodeItem } from "./item";
 import type { Item } from "./item";
@@ -49,7 +49,7 @@ export function decodeOpenItems(raw: JsonValue, path: string = ""): OpenItemsRes
   const answer = asObject(raw, path);
   return {
     items: decodeItems(answer, path),
-    head: int(answer, "head", path),
+    head: nat(answer, "head", path),
   };
 }
 

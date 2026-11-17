@@ -915,3 +915,24 @@ describe("the models' own rules", () => {
     expect(unreadableRefusal(409).error.reason).toBe("Not sent: hera refused (409)");
   });
 });
+
+// The closing wave's S8: a seq and a rev are whole numbers from 0 up wherever
+// the wire carries one, and so are the two seqs a page is read by.
+describe("a seq and a rev are never below zero (C2.1, C2.4)", () => {
+  it("anEventAMessageAndAPageRefuseANegativeSeq", () => {
+    const event = '{"seq": -1, "at": "2026-11-07T22:20:05.000Z", "type": "future", "data": {}}';
+    expect(refusal(() => decodeEvent(parseJson(event), "events[0]")).message).toBe("dataCorrupted at events[0].seq");
+    expect(decodeEvent(parseJson(event.replace("-1", "0"))).seq).toBe(0);
+    for (const key of ["seq", "rev"]) {
+      const text = MESSAGE_JSON.replace(key === "seq" ? '"seq": 1046' : '"rev": 2', '"' + key + '": -3');
+      expect(text).not.toBe(MESSAGE_JSON);
+      expect(refusal(() => decodeChatMessage(parseJson(text), "data"), key).message).toBe("dataCorrupted at data." + key);
+    }
+    const whole = '{"events": [], "next": 7, "head": 9, "more": true, "audit": {"records": [], "head": 0, "more": false, "base": {"seq": 0, "hash": "'
+      + hex("0", 64) + '"}}, "roster": [], "counts": {"unread": 0, "blocking": 0, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}, "health": null, "server_time": "2026-11-07T22:20:05.311Z"}';
+    expect(decodeSyncResponse(parseJson(whole)).next).toBe(7);
+    expect(refusal(() => decodeSyncResponse(parseJson(whole.replace('"next": 7', '"next": -5')))).message).toBe("dataCorrupted at next");
+    expect(refusal(() => decodeSyncResponse(parseJson(whole.replace('"head": 9', '"head": -1')))).message).toBe("dataCorrupted at head");
+    expect(refusal(() => decodeOpenItems(parseJson('{"items": [], "head": -1}'))).message).toBe("dataCorrupted at head");
+  });
+});

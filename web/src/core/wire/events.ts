@@ -2,7 +2,7 @@
 // the chat message (C2.2) and the hold (C2.3); the item and the device have
 // files of their own. Beside them the stream's `fleet` frame (C2.4). The keys
 // are the wire's own, in the tables' order.
-import { DecodeError, asObject, bool, int, json, partOrNull, str, strArr, strOrNull, time, timeOrNull, under } from "./decode";
+import { DecodeError, asObject, bool, int, json, nat, partOrNull, str, strArr, strOrNull, time, timeOrNull, under } from "./decode";
 import type { Read } from "./decode";
 import { decodeDevice } from "./device";
 import type { Device } from "./device";
@@ -125,8 +125,8 @@ export function decodeChatMessage(raw: JsonValue, path: string = ""): ChatMessag
   return {
     chat_id: str(message, "chat_id", path),
     message_id: str(message, "message_id", path),
-    seq: int(message, "seq", path),
-    rev: int(message, "rev", path),
+    seq: nat(message, "seq", path),
+    rev: nat(message, "rev", path),
     from: str(message, "from", path),
     via: strOrNull(message, "via", path),
     device_id: strOrNull(message, "device_id", path),
@@ -196,7 +196,7 @@ function decodePayload(event: JsonObject, type: string, path: string): EventPayl
 // (sync.ts), and the cursor still moves (C2.4).
 export function decodeEvent(raw: JsonValue, path: string = ""): WireEvent {
   const event = asObject(raw, path);
-  const seq = int(event, "seq", path);
+  const seq = nat(event, "seq", path);
   const at = time(event, "at", path);
   const type = str(event, "type", path);
   return { seq, at, type, payload: decodePayload(event, type, path) };

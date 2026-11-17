@@ -33,6 +33,20 @@ export const KNOWN = {
   // Where an answer stands, receipt.state (C1.2).
   receiptState: known("accepted", "held", "sending", "recorded", "awaiting_confirmation", "unconfirmed", "uncertain", "refused", "sent",
     "applied", "not_applied", "dropped", "cancelled"),
+  // How an item came to its form, an item's shape (C1.1).
+  itemShape: known("derived", "declared"),
+  // The asker's tool, asker.tool (C1.2).
+  askerTool: known("claude", "codex", "pi"),
+  // Why an item blocks its asker, blocking.how (C1.2).
+  blockingHow: known("modal", "steward-items", "steward-record", "declared"),
+  // Why an item is time-sensitive, time_sensitive.how (C1.2).
+  timeSensitiveHow: known("declared", "steward-record", "health"),
+  // The review a notice calls for, notice_action (C1.1).
+  noticeAction: known("review-router", "review-builds"),
+  // The device an answer from Home Assistant came by, answer.via (C1.2).
+  answerVia: known("iphone", "watch"),
+  // The gesture or the surface an answer was given by, answer.path (C1.2).
+  answerPath: known("screen", "swipe", "keyboard", "text", "chat", "notification", "watch"),
   // An event's type (C2.1).
   eventType: known("item", "message", "hold", "roster"),
   // A chat message's from (C2.2).

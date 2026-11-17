@@ -99,6 +99,13 @@ export function intOrNull(parent: JsonObject, key: string, path: string): number
   return value === null ? null : asInt(value, under(path, key));
 }
 
+// A seq, a rev or a cursor: a whole number from 0 up (C2.1). A number below 0 is of the right type and refused.
+export function nat(parent: JsonObject, key: string, path: string): number {
+  const value = int(parent, key, path);
+  if (value < 0) throw new DecodeError("dataCorrupted", under(path, key));
+  return value;
+}
+
 export function bool(parent: JsonObject, key: string, path: string): boolean {
   const value = present(parent, key, path);
   if (typeof value !== "boolean") throw new DecodeError("typeMismatch", under(path, key));

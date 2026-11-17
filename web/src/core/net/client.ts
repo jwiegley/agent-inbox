@@ -12,8 +12,8 @@
 // 3. The journal records the endpoint's id, when it names one, before
 //    anything is signed. A journal or an identity that throws sends nothing,
 //    and its error is thrown as it stands.
-// 4. The target is proved (sendsAsSigned): one the parser would rewrite is
-//    never sent.
+// 4. The target is proved (sendsAsSigned): one the parser would rewrite, and
+//    a query with half of a surrogate pair by itself, is never signed or sent.
 // 5. The body's canonical JSON is signed, with the clock's second and a new
 //    nonce, and sent.
 // 6. A call gives up after CALL_TIMEOUT_MS; the stream's opening has no time
@@ -44,8 +44,8 @@ export interface Identity { deviceId: string | null; privateKey: CryptoKey; poin
 // - notPaired: the call signs under a device id and there is none, or the
 //   client has ended.
 // - aborted: the caller's signal.
-// - target: the URL parser would send another target than the one signed;
-//   nothing was sent.
+// - target: the URL parser would send another target than the one signed, or
+//   the query has text that cannot be encoded; nothing was signed or sent.
 export type GatewayErrorKind = "refused" | "transport" | "decoding" | "notPaired" | "aborted" | "target";
 
 export class GatewayError extends Error {
@@ -127,6 +127,17 @@ function sendsAsSigned(origin: string, path: string, query: string): boolean {
     return false;
   }
   return parsed.origin === origin && parsed.pathname === path && parsed.search === (query === "" ? "" : "?" + query) && parsed.hash === "";
+}
+
+// The query of `endpoint` as it is signed and sent, or null for one that
+// cannot be: a name or a value with half of a surrogate pair by itself, which
+// has no UTF-8 (crypto/query.ts).
+function queryOf<R>(endpoint: Endpoint<R>): string | null {
+  try {
+    return encodeQuery(endpoint.query);
+  } catch {
+    return null;
+  }
 }
 
 // Whether the caller has given the call up. A function, since the compiler
@@ -269,8 +280,8 @@ export class GatewayClient {
       await this.#journal.record(endpoint.journal.id, endpoint.journal.kind, this.#fn.now());
       this.#stillPaired();
     }
-    const query = encodeQuery(endpoint.query);
-    if (!sendsAsSigned(this.#origin, endpoint.path, query)) throw new GatewayError("target");
+    const query = queryOf(endpoint);
+    if (query === null || !sendsAsSigned(this.#origin, endpoint.path, query)) throw new GatewayError("target");
     const body = endpoint.body === null ? null : canonicalBytes(endpoint.body);
     const signed = await sign({
       method: endpoint.method,
