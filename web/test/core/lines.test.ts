@@ -36,6 +36,29 @@ const constants: [string, string][] = [
   ["health", "Health"],
   ["settings", "Settings"],
   ["positronItem", "Positron item"],
+  // The look's own lines (C11.12).
+  ["theme", "Theme"],
+  ["themeSystem", "System"],
+  ["themeLight", "Light"],
+  ["themeDark", "Dark"],
+  ["brandName", "Agent Inbox"],
+  ["inboxBadgeUnit", "blocking or time-sensitive"],
+  ["close", "Close"],
+  ["latest", "Latest"],
+  ["keys", "Keys"],
+  ["keysAnywhere", "Anywhere"],
+  ["keysStream", "Stream"],
+  ["keysItem", "Item"],
+  ["keysChat", "Chat"],
+  ["keysFleet", "Fleet"],
+  ["keysPane", "Pane"],
+  ["quickReplies", "Quick replies"],
+  ["add", "Add"],
+  ["remove", "Remove"],
+  ["moveUp", "Move up"],
+  ["moveDown", "Move down"],
+  ["quickReplyRepeated", "Not added: already in the list."],
+  ["quickRepliesFull", "Not added: the list holds 12."],
 ];
 
 describe("the lines this client composes", () => {
@@ -59,6 +82,13 @@ describe("the lines this client composes", () => {
     expect(L.notSentHeraRefused(502)).toBe("Not sent: hera refused (502)");
     expect(L.itemsCouldNotBeRead(1)).toBe("1 item could not be read");
     expect(L.itemsCouldNotBeRead(3)).toBe("3 items could not be read");
+  });
+
+  it("the look's composed lines", () => {
+    expect([L.healthBadgeUnit(1), L.healthBadgeUnit(2), L.healthBadgeUnit(0)]).toEqual(["device alarm", "device alarms", "device alarms"]);
+    expect(L.armed("Yes, allow once")).toBe("Armed: Yes, allow once. Return to confirm.");
+    expect([L.quickRepliesCount(0), L.quickRepliesCount(12)]).toEqual(["0 of 12", "12 of 12"]);
+    expect(L.quickReplyTooLong(41)).toBe("Not added: at most 40 characters, this one has 41.");
   });
 
   it("clock times are 24-hour in the zone given", () => {

@@ -2851,6 +2851,25 @@ The gateway composes every notification it posts (C7.2) from these, and the comp
 
 A replacement's lines are C11.5's.
 
+### 11.12 The web client's own lines (the look and feel)
+
+These are the web client's own, composed by the page; the addendum of 2026-11-17 says where each is read.
+- `Theme`, the setting's name (A2.2);
+- `System`, `Light` and `Dark`, its three choices;
+- `Agent Inbox`, the brand, beside its mark (A3.1; the design's 9.1 `name`);
+- `blocking or time-sensitive`, the hidden unit after the Inbox entry's count (A3.1; C2.6's `badge`);
+- `device alarm` for 1, else `device alarms`, the hidden unit after the Health entry's count;
+- `Close`, a sheet's close button, and a removable thing's button (A4.6);
+- `Latest`, the pill that returns a pane to its foot (A4.14);
+- `Armed: {label}. Return to confirm.`, the announcement of an armed option (A4.1);
+- `Keys`, the key help's title (A7);
+- `Anywhere`, `Stream`, `Item`, `Chat`, `Fleet` and `Pane`, the key help's groups;
+- `Quick replies`, the strip's name and the editor's (A8);
+- `Add`, `Remove`, `Move up` and `Move down`, the editor's controls;
+- `{n} of 12`, the editor's status line;
+- `Not added: at most 40 characters, this one has {n}.`, a reply refused for its length;
+- `Not added: already in the list.` and `Not added: the list holds 12.`, a repeat and a thirteenth refused (A8).
+
 ## 12. Test vectors
 
 Swift and Python must both reproduce every value here. Each was computed in Python and reproduced by an independent Swift implementation with CryptoKit on 2026-11-07. The keys are test keys, with the private scalars 1, 2 and 3, and must never be used for anything else.

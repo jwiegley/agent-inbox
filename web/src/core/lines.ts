@@ -142,6 +142,94 @@ export function itemsCouldNotBeRead(n: number): string {
   return n === 1 ? "1 item could not be read" : n + " items could not be read";
 }
 
+// The look and feel (C11.12)
+
+// C11.12: the theme setting's name (the addendum, 2.2).
+export const theme = "Theme";
+
+// C11.12: the theme's first choice, the system's own scheme.
+export const themeSystem = "System";
+
+// C11.12: the theme's second choice.
+export const themeLight = "Light";
+
+// C11.12: the theme's third choice.
+export const themeDark = "Dark";
+
+// C11.12: the brand, beside its mark (the addendum, 3.1; the design's 9.1 `name`).
+export const brandName = "Agent Inbox";
+
+// C11.12: the hidden unit after the Inbox entry's count, which is C2.6's `badge` (the addendum, 3.1).
+export const inboxBadgeUnit = "blocking or time-sensitive";
+
+// C11.12: the hidden unit after the Health entry's count of `n` (the addendum, 3.1).
+export function healthBadgeUnit(n: number): string {
+  return n === 1 ? "device alarm" : "device alarms";
+}
+
+// C11.12: a sheet's close button, and a removable thing's button (the addendum, 4.6).
+export const close = "Close";
+
+// C11.12: the pill that returns a pane to its foot (the addendum, 4.14).
+export const latest = "Latest";
+
+// C11.12: the announcement of an armed option, `label` the option's own (the addendum, 4.1).
+export function armed(label: string): string {
+  return "Armed: " + label + ". Return to confirm.";
+}
+
+// C11.12: the key help's title (the addendum, section 7).
+export const keys = "Keys";
+
+// C11.12: the key help's group of keys that work anywhere.
+export const keysAnywhere = "Anywhere";
+
+// C11.12: the key help's group for the stream.
+export const keysStream = "Stream";
+
+// C11.12: the key help's group for an item.
+export const keysItem = "Item";
+
+// C11.12: the key help's group for a chat.
+export const keysChat = "Chat";
+
+// C11.12: the key help's group for the fleet.
+export const keysFleet = "Fleet";
+
+// C11.12: the key help's group for a pane.
+export const keysPane = "Pane";
+
+// C11.12: the quick replies' strip's name and their editor's (the addendum, section 8).
+export const quickReplies = "Quick replies";
+
+// C11.12: the quick replies' editor, its control that adds a reply.
+export const add = "Add";
+
+// C11.12: the quick replies' editor, its control that removes a reply.
+export const remove = "Remove";
+
+// C11.12: the quick replies' editor, its control that moves a reply one place up.
+export const moveUp = "Move up";
+
+// C11.12: the quick replies' editor, its control that moves a reply one place down.
+export const moveDown = "Move down";
+
+// C11.12: the quick replies' editor's status line, `n` the replies kept of the 12 the list holds.
+export function quickRepliesCount(n: number): string {
+  return n + " of 12";
+}
+
+// C11.12: a reply refused for its length, `n` the characters it has after trimming.
+export function quickReplyTooLong(n: number): string {
+  return "Not added: at most 40 characters, this one has " + n + ".";
+}
+
+// C11.12: a reply refused because the list has it already.
+export const quickReplyRepeated = "Not added: already in the list.";
+
+// C11.12: a thirteenth reply refused.
+export const quickRepliesFull = "Not added: the list holds 12.";
+
 // Clock times (C11.0)
 
 // The fields of `millis` in `timeZone`, two digits each and joined by colons.
