@@ -597,3 +597,27 @@ def test_a_subscription_of_a_device_that_is_not_active_is_never_sent_to(tmp_path
         ctx.db.execute("UPDATE devices SET state = 'revoked' WHERE device_id = ?", (mac,))
     assert sender.devices() == [] and not sender.on() and not ctx.notifier.push_on()
     assert sender.health() == {"state": "off", "devices": 0}
+
+
+def test_a_replacement_leaves_a_queued_replacement_of_its_tag_and_device_as_it_is(tmp_path, any_status):
+    """M10: an item that closes, comes back and closes again while the device's first line is unaccepted has one
+    `replacement` row, the first, with its place, its attempts and its decision; another device's is its own."""
+    ctx, _, (mac, pad) = push_ctx(tmp_path, browsers=2)
+    sender, item = ctx.notifier.push, poll(ctx)
+    for device in (mac, pad):
+        send(ctx, device, item["tag"], level="active")
+    run(sender.pump(CTX_NOW))
+    fakepush.answer_with(ctx.cfg, 503)
+    leave(ctx, item["id"]); sender.withdraw(CTX_NOW); run(sender.pump(CTX_NOW))            # the line, not accepted
+    first = [dict(row) for row in sender.queued()]
+    assert [(row["device_id"], row["what"], row["attempts"]) for row in first] == [(mac, "replacement", 1),
+                                                                                   (pad, "replacement", 1)]
+    with txn(ctx.db):                                       # back in the unread stream, as after an Undo
+        put_item(ctx.db, {**get_item(ctx.db, item["id"]), "state": "open", "stream": "blocking", "reason": None},
+                 CTX_NOW, ctx.tag_key)
+    sender.withdraw(CTX_NOW)
+    leave(ctx, item["id"]); sender.withdraw(CTX_NOW + 1)
+    assert [dict(row) for row in sender.queued()] == first
+    send(ctx, mac, item["tag"], level="passive", now=CTX_NOW + 2)                           # a card behind the line
+    send(ctx, mac, item["tag"], "replacement", now=CTX_NOW + 3, line={"code": "withdrawn", "args": {}})
+    assert [dict(row) for row in sender.queued()] == first  # the card removed, and no second line

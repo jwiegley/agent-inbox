@@ -201,11 +201,13 @@ class Dispatcher:
         """`item` joins the summary by the decision (10.3, item 2), the mode's, a full window's or an outage's that
         concerns it: its `notifications` row reads `summarized`, and each carrier's own summary is queued, Home
         Assistant's by `policy.join_summary`; and each push device takes its own row `summarized` and its own
-        summary, which counts that device's joined items (`PushSender.join`). While Home Assistant is not on the
-        item's row is written with no sender, so that nothing is queued for it or owed to it, and what the devices
-        are queued counts toward the day."""
+        summary, which counts that device's joined items (`PushSender.join`). A device whose own card stands under
+        the item's tag (`PushSender.carded`) is left as it is: its row keeps its card, which is withdrawn at the
+        close, and it joins no summary for the item (M7 of the whole-branch review); the decision's number is
+        taken only where a device joins. While Home Assistant is not on the item's row is written with no sender,
+        so that nothing is queued for it or owed to it, and what the devices are queued counts toward the day."""
         policy.join_summary(self.ctx, self.ha if self._ha_on() else None, item, now)
-        devices = self._devices()
+        devices = [device for device in self._devices() if not self.push.carded(device, item["tag"])]
         if devices:
             decision, counts = next_decision(self.ctx.db), not self._ha_on()
             for device in devices:

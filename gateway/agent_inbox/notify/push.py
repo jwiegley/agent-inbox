@@ -344,9 +344,12 @@ class PushSender:
         A device's queue keeps one card a tag, as Home Assistant's does (`Sender.enqueue`): an `item` row takes the
         place of a queued `item` row of its tag and device, which keeps its place in the order, its run of failures
         and the decision that made it, and takes the new level; and a `replacement` removes one, unposted, since
-        the line is all that is wanted of the tag now. At most one `summary` row and one `test` row stand for a
-        device: a second leaves the first as it is. Nothing is queued for a device that holds no subscription, or
-        whose subscription has expired."""
+        the line is all that is wanted of the tag now. And it keeps one line a tag: a `replacement` leaves a queued
+        `replacement` of its tag and device as it is, with its place, its attempts and its decision, since every
+        line that a device is sent says the one thing, how its item closed, read at the attempt (`_line`; M10 of
+        the whole-branch review). At most one `summary` row and one `test` row stand for a device: a second leaves
+        the first as it is. Nothing is queued for a device that holds no subscription, or whose subscription has
+        expired."""
         if what not in _WHATS:
             raise ValueError(f"a row of a push queue is an item, a replacement, a summary or a test, not {what!r}")
         db = self.ctx.db
@@ -358,6 +361,9 @@ class PushSender:
             if what == "replacement":
                 db.execute("DELETE FROM push_queue WHERE device_id = ? AND tag = ? AND what = 'item'",
                            (device_id, tag))
+                if db.execute("SELECT 1 FROM push_queue WHERE device_id = ? AND tag = ? AND what = 'replacement'",
+                              (device_id, tag)).fetchone() is not None:
+                    return
             elif what == "item":
                 if db.execute("UPDATE push_queue SET level = ?, line = ? WHERE device_id = ? AND tag = ? AND "
                               "what = 'item'", (level, line_text, device_id, tag)).rowcount:
@@ -380,9 +386,19 @@ class PushSender:
         Assistant's queue is dropped: every row of every device's queue is deleted, unsent, so that nothing wanted
         before the turning on is sent after it, and the summaries that the devices were owed are forgotten
         (OWED_KEY). The devices' rows of `push_cards` stay: a card that stands on a device is withdrawn when its
-        item closes (`withdraw`). No record is written, as none is for a message that was sent."""
+        item closes (`withdraw`).
+
+        And no close is lost with the queue (the coordinator's ruling on Task 22's parked finding): a `replacement`
+        that is dropped here is a withdrawal that was never made, so the `closed_at` of its device's row under its
+        tag is set null first, and the first withdrawal after the turning on, that step's own, takes the close
+        again and queues the line anew, as the drop of Home Assistant's queue gives a close back
+        (`policy.drop_unposted`). A row whose line was accepted keeps its stamp. No record is written, as none is
+        for a message that was sent."""
         db = self.ctx.db
         with txn(db):
+            db.execute("UPDATE push_cards SET closed_at = NULL WHERE closed_at IS NOT NULL AND EXISTS (SELECT 1 "
+                       "FROM push_queue WHERE push_queue.device_id = push_cards.device_id "
+                       "AND push_queue.tag = push_cards.tag AND push_queue.what = 'replacement')")
             db.execute("DELETE FROM push_queue")
             db.execute("DELETE FROM meta WHERE key = ?", (OWED_KEY,))
 
@@ -396,7 +412,11 @@ class PushSender:
         return stands is not None and stands["result"] in _CARD_STANDS
 
     def join(self, device_id: str, item: dict, now: float, *, decision: int, counts: bool) -> None:
-        """`item` joins the device's summary at `now` (C7.8; 10.3, item 2), in the caller's transaction. The device's
+        """`item` joins the device's summary at `now` (C7.8; 10.3, item 2), in the caller's transaction. A device
+        whose own card stands under the item's tag (`carded`) is left exactly as it is, nothing written and nothing
+        queued: its row keeps its card, by which the card is withdrawn when the item closes (`withdraw`), and the
+        item joins no summary of that device's (M7 of the whole-branch review), as an item whose card is on the
+        phone cannot join Home Assistant's at an outage's opening (`policy.join_queued`). For any other, the device's
         row of `push_cards` under the item's tag is written `summarized`: `item_id` the item's, no level, `first_at`
         the moment it joined, `last_at` null, `count` 0 and `closed_at` null, whatever the row held. And the device's
         summary is queued, a `summary` row under the summary's tag (`model.summary_tag`) with `decision` and
@@ -408,7 +428,7 @@ class PushSender:
         db = self.ctx.db
         with txn(db):
             held = subscription(db, device_id)
-            if held is None or held["state"] == "expired":
+            if held is None or held["state"] == "expired" or self.carded(device_id, item["tag"]):
                 return
             db.execute("INSERT OR REPLACE INTO push_cards (device_id, tag, item_id, level, first_at, last_at, count, "
                        "result, closed_at) VALUES (?, ?, ?, NULL, ?, NULL, 0, 'summarized', NULL)",
@@ -489,10 +509,11 @@ class PushSender:
         shows nothing: the line stands on the device until John clears it.
 
         What one close queues for the devices shares one decision number (`next_decision`), taken only where a
-        device is queued for, and its first acceptance counts toward the day only while Home Assistant is not on
-        (`Notifier.ha_on`), whose own count the day's otherwise is (C7.8). Items are taken in the order of their
-        last change. The summary's own row names no item and is never stamped. Nothing is written while no row is
-        back and no close waits."""
+        device's own card stands, and its first acceptance counts toward the day only while Home Assistant is not
+        on (`Notifier.ha_on`), whose own count the day's otherwise is (C7.8). A device that still has the line of an
+        earlier close of the item queued, unaccepted, keeps that row and takes no second (`enqueue`). Items are
+        taken in the order of their last change. The summary's own row names no item and is never stamped. Nothing
+        is written while no row is back and no close waits."""
         db = self.ctx.db
         back = "closed_at IS NOT NULL AND item_id IN (SELECT id FROM items WHERE stream IS NOT NULL)"
         if db.execute(f"SELECT 1 FROM push_cards WHERE {back}").fetchone() is not None:

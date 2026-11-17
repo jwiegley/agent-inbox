@@ -612,3 +612,56 @@ def test_while_home_assistant_is_not_on_no_decision_and_no_pump_reaches_it(tmp_p
     with txn(ctx.db):
         ctx.notifier.sender.enqueue(carded["tag"], "item", ctx.clock.now(), level="passive")
     assert run(ctx.notifier.sender.pump(ctx.clock.now())) == 0 and len(posts) == was and len(queue(ctx)) == 1
+
+
+# The fix wave of the whole-branch review: a close that a turning on or a join must not lose.
+
+def test_a_turning_on_never_loses_a_close_whose_line_was_still_queued(tmp_path, any_status):
+    """P22: the Mac's replacement waits, unaccepted, when the iPhone's revocation turns the notifier on by push
+    alone. The turning on drops the queue, and gives the close back to be taken at that step's own withdrawal."""
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    item = poll(ctx)
+    ha_due(ctx)                                             # a card on the phone and one on the Mac
+    fakepush.answer_with(ctx.cfg, 503)
+    leave(ctx, item["id"]); ha_step(ctx)                    # the Mac's line is queued, and not accepted
+    assert [row["what"] for row in ctx.notifier.push.queued(mac)] == ["replacement"]
+    assert ctx.db.execute("SELECT closed_at FROM push_cards").fetchone()["closed_at"] == ctx.clock.now()
+    revoke_device(ctx.db, ctx.cfg.ha.iphone, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    fakepush.answer_with(ctx.cfg, 201)
+    ha_step(ctx, 5)                                         # the turning on, and the close taken again
+    assert meta_get(ctx.db, "ha_on_device") == "push"
+    assert kinds(ctx) == [(mac, "item", item["tag"], "active"), (mac, "replacement", item["tag"], "passive")]
+    row = ctx.db.execute("SELECT result, count, closed_at FROM push_cards").fetchone()
+    assert tuple(row) == ("replaced", 2, ctx.clock.now()) and ctx.notifier.push.queued() == []
+    ha_step(ctx, 60); ha_step(ctx, 600)
+    assert len(pushes(ctx)) == 2                            # once: the close is dealt with
+
+
+def test_a_join_leaves_a_device_whose_own_card_stands_as_it_is(tmp_path):
+    """M7: a chat that a declaration makes arrive again (`policy.arrive_again`) while its card stands on the Mac,
+    in a mode that joins it. The Mac's row keeps its card, joins no summary for it, and is withdrawn at the close."""
+    for n, ha in enumerate((True, False)):
+        ctx, posts, (mac, pad) = push_ctx(tmp_path / str(n), ha=ha, browsers=2)
+        item = poll(ctx)
+        ha_due(ctx)                                         # a card on every carrier
+        with txn(ctx.db):                                   # the iPad's subscription replaced: it has no card now
+            ctx.db.execute("DELETE FROM push_cards WHERE device_id = ?", (pad,))
+        day_count(ctx, 450)                                 # `health_only`: whatever falls due joins the summary
+        decisions = int(meta_get(ctx.db, "notify_decision"))
+        with txn(ctx.db):
+            policy.arrive_again(ctx.db, item["id"], ctx.clock.now())
+        ha_due(ctx)
+        assert cards(ctx)[(mac, item["tag"])] == ("sent", 1) and cards(ctx)[(pad, item["tag"])] == ("summarized", 0)
+        assert [kind for _, kind, _, _ in kinds(ctx, mac)] == ["item"]                 # no summary of the Mac's
+        assert [kind for _, kind, _, _ in kinds(ctx, pad)] == ["item", "summary"]
+        assert int(meta_get(ctx.db, "notify_decision")) == decisions + 1
+        leave(ctx, item["id"]); ha_step(ctx); ha_step(ctx, 5)
+        assert kinds(ctx, mac)[-1] == (mac, "replacement", item["tag"], "passive")
+        assert [kind for _, kind, _, _ in kinds(ctx, pad)] == ["item", "summary"]      # which only joined: no line
+        with txn(ctx.db):                                   # and where every device's card stands, no decision is taken
+            ctx.notifier.sender.join(poll(ctx, item_id="qna:aaaaaaaaaaaa"), ctx.clock.now())
+            taken = int(meta_get(ctx.db, "notify_decision"))
+            ctx.db.execute("UPDATE push_cards SET result = 'sent', count = 1 WHERE tag = ?",
+                           (get_item(ctx.db, "qna:aaaaaaaaaaaa")["tag"],))
+            ctx.notifier.sender.join(get_item(ctx.db, "qna:aaaaaaaaaaaa"), ctx.clock.now())
+        assert int(meta_get(ctx.db, "notify_decision")) == taken
