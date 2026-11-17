@@ -2,7 +2,7 @@
 // npm runs no install script, and the lockfile is this package's own.
 import { describe, expect, it } from "vitest";
 import { exists, listFiles, readText } from "../support/node";
-import { RUN_TIME_IMPORTS, scanImports } from "./scan";
+import { RUN_TIME_IMPORTS, scanImports, scanKind } from "./scan";
 
 describe("the dependencies (P7)", () => {
   it("the dependency tree is the design's list, pinned exactly (P7)", () => {
@@ -65,7 +65,8 @@ describe("the dependencies (P7)", () => {
       .toEqual(Object.keys(pkg.dependencies).sort());
     const sources = listFiles("src").map((f) => "src/" + f);
     expect(sources).toContain("src/main.tsx");
-    expect(sources.flatMap((file) => scanImports(file, readText(file)))).toEqual([]);
+    // A file of a kind the scan does not read is a finding of its own (PR1 of the residual round).
+    expect(sources.flatMap((file) => [...scanKind(file), ...scanImports(file, readText(file))])).toEqual([]);
   });
 
   it("the build, the watch and the two test runs are 12.1's", () => {

@@ -134,6 +134,10 @@ These bind every later change. The plan's Global Constraints
   `src` imports `preact`, `preact/hooks`, `preact/jsx-runtime`,
   `@preact/signals` and relative paths, and nothing else: what a source file
   imports is what the bundle holds, whichever list names the package.
+- **A file under `src` is `.ts`, `.tsx` or `.css`.** The scans read those
+  kinds and no other, and the build would bundle a `.js` or `.mts` file
+  unread: a file of another kind is a finding. `allowJs` stays on for
+  `scripts/stamp.mjs` alone, which the configuration and two tests import.
 - **No HTML from strings, anywhere**: none of `innerHTML`, `outerHTML`,
   `insertAdjacentHTML`, `dangerouslySetInnerHTML`, `document.write`,
   `DOMParser`, `createContextualFragment`, `srcdoc`, `eval`, `new Function`, a

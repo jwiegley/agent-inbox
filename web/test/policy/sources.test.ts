@@ -2,7 +2,7 @@
 // each scan of scan.ts is tried on planted text first, then run on the project.
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
-import { scanAscii, scanCore, scanDigestRead, scanHref, scanSinks, scanTitleAndHistory } from "./scan";
+import { scanAscii, scanCore, scanDigestRead, scanHref, scanKind, scanSinks, scanTitleAndHistory } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -93,8 +93,31 @@ describe("the scans, on planted text", () => {
     for (const [line, rule] of cases) expect(scanSinks(file, "ok();\n" + line + "\n"), line).toEqual([{ file, line: 2, rule }]);
     for (const line of ['el.setAttribute("data-theme", theme);', 'el.setAttribute("aria-label", line);', "const s = el.getAttribute('style');",
       "if (el.style === s || el.style == t) ok();", "const styles = 1, restyle = 2;", 'root.style.setProperty("--vvh", px);',
-      "const processed = 1, subprocess = 2; // setImmediate, the process and the Buffer of Node", "const s = 'the process';"])
+      "const processed = 1, subprocess = 2; // setImmediate and the process of Node", "const s = 'the process';"])
       expect(scanSinks(file, line), line).toEqual([]);
+  });
+
+  // PR1 of the residual round: the parsed rules read a .ts or .tsx file and
+  // no other, and the build bundles more kinds than those. So the kind of a
+  // file under src is a rule of its own, and the two words of Node that the
+  // base found in every file are found in every file again.
+  it("aFileOfAnotherKindUnderSrcIsAFinding", () => {
+    for (const file of ["src/ui/x.js", "src/ui/x.jsx", "src/ui/x.mjs", "src/core/x.cjs", "src/x.mts", "src/x.cts", "src/ui/x.json", "src/ui/x.svg",
+      "src/ui/x.html", "src/styles/x.scss", "src/ui/x.TS", "src/ui/x.ts.bak", "src/ui/x.tsx~", "src/ui/ts", "src/x"])
+      expect(scanKind(file), file).toEqual([{ file, line: 1, rule: "kind" }]);
+    for (const file of ["src/main.tsx", "src/core/lines.ts", "src/core/wire/item.d.ts", "src/styles/base.css"]) expect(scanKind(file), file).toEqual([]);
+  });
+
+  it("theTwoWordsOfNodeAreFoundInEveryFileUnderSrc", () => {
+    for (const file of ["src/ui/x.js", "src/ui/x.jsx", "src/ui/x.mjs", "src/x.mts", "src/x.cts", "src/styles/x.css", "src/ui/x.ts", "src/ui/x.tsx"]) {
+      for (const line of ["const home = process.env.HOME;", "Buffer.from(x)", "const b = new Buffer(8);", "globalThis.process.exit(1);"])
+        expect(scanSinks(file, "ok();\n" + line + "\n"), file + ": " + line).toEqual([{ file, line: 2, rule: "node" }]);
+      expect(scanSinks(file, "const view = new ArrayBuffer(8); subprocess.run(); const processed = 1;"), file).toEqual([]);
+    }
+    // By word, as at the wave's base: a comment that names either is a finding too, and each word is one.
+    expect(scanSinks("src/x.ts", "ok();\n// the Buffer of Node\n")).toEqual([{ file: "src/x.ts", line: 2, rule: "node" }]);
+    expect(scanSinks("src/x.ts", "ok();\nprocess.stdout.write(Buffer.from(x));\n"))
+      .toEqual([{ file: "src/x.ts", line: 2, rule: "node" }, { file: "src/x.ts", line: 2, rule: "node" }]);
   });
 
   it("anHrefOrAStyleThroughASpreadOntoAnElementIsFound", () => {
@@ -174,12 +197,20 @@ describe("the scans, on planted text", () => {
 });
 
 describe("the project's own sources", () => {
+  // PR1 of the residual round: nothing under src is of a kind the scans below
+  // do not read. (Proved by a planted src/ui/x.js holding a bare import, which
+  // every other gate let through.)
+  it("everyFileUnderSrcIsOfAKindTheScansRead", () => {
+    expect(sources).toContain("src/styles/base.css");
+    expect(sources.flatMap((file) => scanKind(file))).toEqual([]);
+  });
+
   it("the sources are clean", () => {
     expect(sources).toContain("src/main.tsx");
     const findings: Finding[] = [];
     for (const file of sources) {
       const text = readText(file);
-      findings.push(...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
+      findings.push(...scanKind(file), ...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
         ...scanTitleAndHistory(file, text));
     }
     expect(findings).toEqual([]);

@@ -35,6 +35,17 @@ function findAll(file: string, text: string, rules: readonly Rule[]): Finding[] 
   return findings.sort((a, b) => a.line - b.line);
 }
 
+// The kinds of file there are under src: TypeScript with and without JSX,
+// which the parsed rules read, and a style sheet, which the rules by word
+// read. The build would bundle a file of another kind (.js, .jsx, .mjs, .mts
+// and more) and no parsed rule would have read it, so such a file is itself a
+// finding, on its first line (rule `kind`).
+const KINDS: readonly string[] = [".ts", ".tsx", ".css"];
+
+export function scanKind(file: string): Finding[] {
+  return KINDS.some((kind) => file.endsWith(kind)) ? [] : [{ file, line: 1, rule: "kind" }];
+}
+
 // The file as TypeScript's parser reads it: with JSX in a .tsx file, without it in any other.
 function parse(file: string, text: string): ts.SourceFile {
   return ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
@@ -58,15 +69,19 @@ const SINKS: readonly Rule[] = [
   { rule: "setAttribute", pattern: /(?<![\w$])setAttribute\s*\(\s*["'`](?:style|on\w+)["'`]/gi },
   token("cssText"),
   { rule: ".style=", pattern: /(?:\.\s*style|\[\s*["'`]style["'`]\s*\])\s*\+?=(?!=)/g },
-  // Node's types are in the program for the tests' sake; nothing under src may lean on them.
+  // Node's types are in the program for the tests' sake; nothing under src may lean on them. The two
+  // words are found in every file, of whatever kind, and in a comment; scanCode finds the names as code.
   { rule: "node", pattern: /\b(?:from|import)\s*\(?\s*["']node:/g },
+  { rule: "node", pattern: /(?<![\w$])process\./g },
+  { rule: "node", pattern: /(?<![\w$])Buffer(?![\w$])/g },
 ];
 // 6.1: classes only. The token is the plain spelling of the prop, wherever it is written;
 // scanCode finds the prop itself, however it is spaced.
 const STYLE: Rule = token("style=");
 
 // The names Node gives a program and a browser does not. Each is found as a
-// word of the code, an identifier or a quoted key, and never in a comment.
+// word of the code, an identifier or a quoted key, in a file the parser reads;
+// `process.` and `Buffer` are found by word as well (SINKS), in every file.
 const NODE_WORDS = new Set(["process", "Buffer", "setImmediate", "clearImmediate", "__dirname", "__filename"]);
 
 // Whether a JSX tag names an element of the page, and not a component. A
