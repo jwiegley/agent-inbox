@@ -45,7 +45,9 @@ record made by `tools/inbox-declare`'s own functions, written into the developme
 that asks it; `set_session`, `set_remote` and `set_mail` change the fleet while the app watches
 (`dev-fleet set`, whose words `set_words` reads): a session's row and the key withheld from it, fleet.json's `holds`,
 an object of title to reason that is absent while nothing is held; the remote's reach; or the mail pause, fleet.json
-written whole each time; and `down` kills the fleet's tmux server, and nothing else.
+written whole each time; and `down` kills the fleet's tmux server, and nothing else. One act of the fleet's is in a
+module of its own: `review.change` adds a commit to development's stand-in for the conductor's repository, on what is
+approved, for the router review to show (`dev-fleet review`; `devfleet.review`).
 
 Each tmux call is made with `launch.development_env`, `TMUX` empty beside `TMUX_TMPDIR` (the coordinator's ruling on
 Task 17), and only while `<state>/tmux` is a directory, which `write_fleet` makes first: tmux takes a `TMUX_TMPDIR` that

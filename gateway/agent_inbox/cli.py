@@ -20,7 +20,7 @@ from agent_inbox.audit import append_audit, audit_body, verify_chain
 from agent_inbox.builds import APP_PATHSPECS, RefreshUnasked, app_status, approve_build
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.config import Config, StatePaths, load_config, new_vapid_key_text, record_factor_helper_sha256
-from agent_inbox.devfleet import fakeha, fakepush, fleet
+from agent_inbox.devfleet import fakeha, fakepush, fleet, review
 from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
@@ -30,7 +30,7 @@ from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, confirm_pairing, issue_pair_code,
                                  revoke_device, roster)
 from agent_inbox.readers.routerstore import RouterUnavailable, connect_ro
-from agent_inbox.routercopy import PATHSPECS, _blob, _hashes, approve, router_status
+from agent_inbox.routercopy import PATHSPECS, _blob, _hashes, approve, repo_of, router_status
 from agent_inbox.sanitize import sanitize
 from agent_inbox.server import AlreadyServing, pin_of, serve, serving
 from agent_inbox.shape.risk import risk_report
@@ -527,8 +527,10 @@ def approve_router(args: argparse.Namespace, cfg: Config) -> int:
     and files changed since it, up to COMMIT, ask `Approve <commit>? [y/N]`, and on a yes approve it. Print `approved
     <commit>` and return 0, or say why not and return 1. The terminal may approve any commit with the six files; the
     phone only the HEAD that its review shows, while no file's diff is one the sanitizer altered, of which the review
-    here warns."""
-    return _approve_commit(cfg, args.commit, cfg.conductor_dir, "router copy", "", router_status, approve, PATHSPECS,
+    here warns. The repository is `routercopy.repo_of`'s: the conductor's, or in development the stand-in for it once
+    `dev-fleet review` has made one, which holds every commit of the conductor's by its id, and whose HEAD is then
+    the commit approved where none is given."""
+    return _approve_commit(cfg, args.commit, repo_of(cfg), "router copy", "", router_status, approve, PATHSPECS,
                            files_at=_copy_files, lacking=_lacking_r1r2)
 
 
@@ -1206,6 +1208,16 @@ def dev_fleet_push(args: argparse.Namespace, cfg: Config) -> int:
                 asyncio.run(fakepush.serve(cfg))
         return 0
     return _dev_fleet(push)
+
+
+@command("dev-fleet review", "add one commit to development's own stand-in for the conductor's repository, on the "
+         "approved commit, for the router review to show")
+def dev_fleet_review(args: argparse.Namespace, cfg: Config) -> int:
+    """A change for the router review (`devfleet.review.change`; C4.6, CC-94): one commit more in the stand-in under
+    the state directory, on what is approved, and nothing written in the conductor's repository. Print what it made,
+    `{"repo", "base", "parent", "head", "file", "line"}`, as one line of JSON and return 0, or say why not on stderr
+    and return 1."""
+    return _dev_fleet(lambda: _print_json(review.change(cfg)))
 
 
 @command("dev-fleet status", "say which of the fixture fleet's sessions run, read-only")

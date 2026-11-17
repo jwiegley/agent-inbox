@@ -33,7 +33,15 @@ with the commit it was read against, and a reading of another commit is no readi
 So an approval holds both store paths, in its own transaction, until the guard has read the stores against the new
 copy; only a store whose last reading is already of the copy's commit, as after a refresh of the approved commit,
 follows that reading at once. Each pause and each resumption is recorded in the audit as `router-drift`, with the path
-and `paused` or `resumed`, in the transaction that makes it (§12.9; the coordinator's ruling on Task 11)."""
+and `paused` or `resumed`, in the transaction that makes it (§12.9; the coordinator's ruling on Task 11).
+
+The repository that all of this reads is `repo_of`'s: the conductor's own, `cfg.conductor_dir`, and in production
+never another. In development it is the stand-in under the state directory, `<state>/review/conductor.git` (DEV_REPO),
+once `dev-fleet review` has made one (`devfleet.review`; C4.6, CC-94): a bare repository that holds the conductor's
+commits by reference and the development fleet's own, so that the development review has a change to show, and an
+approval of its head takes that change and not whatever the director has committed since. Only the git moves there:
+the copy is still run by the conductor's own interpreter (`cfg.conductor_python`) through the launcher, on the stores
+of `launch.data_dir`."""
 import asyncio
 import hashlib
 import json
@@ -72,6 +80,7 @@ SCHEMA_TIMEOUT_S = 30  # the launcher's `schema`, which makes two scratch stores
 # The store each write path writes through the copy (C8.7): C10.1's name of the path is the launcher's `schema` key.
 STORES = {"router": "discord-qna.sqlite3", "discussion": "direct-threads.sqlite3"}
 COPY_KEY = "router_copy"  # meta: the approved copy
+DEV_REPO = Path("review") / "conductor.git"  # under the state directory: development's stand-in for the conductor's
 STORES_KEY = "router_copy_stores"  # meta: each store's last reading, with the commit it was read against
 NO_COPY = {"commit": None, "approved_at": None, "commits_since": 0, "files_changed": 0, "drift": False,  # CC-3
            "capabilities": copycaps.NONE.as_json()}
@@ -95,6 +104,18 @@ def _unheld(sha256: dict[str, str]) -> tuple[str, ...]:
     of them that its head holds whole, from the empty tree, not by the commits since the approved one, which may
     show a part of it or nothing (ruling Z3)."""
     return tuple(name for name in COPY_FILES + OPTIONAL_COPY_FILES if name not in sha256)
+
+
+def repo_of(cfg: Config) -> Path:
+    """The repository whose commits the review lists and an approval takes its copy from. In production it is the
+    conductor's, `cfg.conductor_dir`, always, and nothing of the state directory is looked at. In development it is
+    the stand-in, `cfg.state_dir / DEV_REPO`, while that is a directory (`devfleet.review.change` makes it), else the
+    conductor's."""
+    if cfg.env == "dev":
+        stand_in = cfg.state_dir / DEV_REPO
+        if stand_in.is_dir():
+            return stand_in
+    return cfg.conductor_dir
 
 
 def vendor(conductor_dir: Path, commit: str, dest_root: Path) -> CopyInfo:
@@ -190,26 +211,29 @@ def router_status(db: sqlite3.Connection, cfg: Config, *, upto: str | None = Non
     sanitizer's output, since sessions write them (C0.4), each code point it removes from a diff shown in its place
     as ⟨U+XXXX⟩. Before the first
     approval nothing can be compared: `approved` is null and both lists are empty. With `upto`, a commit's full id,
-    the lists and hashes run to that commit instead of HEAD, as `agent-inbox approve-router` shows them."""
+    the lists and hashes run to that commit instead of HEAD, as `agent-inbox approve-router` shows them. Every git
+    here is run in `repo_of(cfg)`: where that is development's stand-in for the conductor's repository, the HEAD, the
+    commits and the diffs are the stand-in's."""
     if upto is not None and not ids.COMMIT.fullmatch(upto):
         raise ValueError(f"upto is a commit's full id, not {upto!r}")
-    record, tip = _record(db), head(cfg.conductor_dir)
+    repo = repo_of(cfg)
+    record, tip = _record(db), head(repo)
     if record is None:
         return {"approved": None, "head": tip, "commits": [], "files": [], "drift": {"files": False, "stores": False}}
     stores = any(_readings(db, record["commit"]).values())  # a store not read against this copy shows no drift yet
     since, target = record["commit"], tip if upto is None else upto
-    hashes = _hashes(cfg.conductor_dir, target)
+    hashes = _hashes(repo, target)
     unheld = _unheld(record["sha256"])
     files = []
     for name in COPY_FILES + OPTIONAL_COPY_FILES:
         if name in unheld and name not in hashes:
             continue
-        reviewed = diff(cfg.conductor_dir, None if name in unheld else since, target, (f"director/{name}",))
+        reviewed = diff(repo, None if name in unheld else since, target, (f"director/{name}",))
         files.append({"path": f"director/{name}", "approved_sha256": record["sha256"].get(name),
                       "head_sha256": hashes.get(name), "diff": reviewed.text, "diff_truncated": reviewed.truncated,
                       "diff_altered": reviewed.altered})
     return {"approved": {"commit": since, "approved_at": record["approved_at"], "approved_by": record["approved_by"]},
-            "head": tip, "commits": commits(cfg.conductor_dir, since, target, PATHSPECS), "files": files,
+            "head": tip, "commits": commits(repo, since, target, PATHSPECS), "files": files,
             "drift": {"files": not verify(_info(record, cfg)), "stores": stores}}
 
 
@@ -254,13 +278,15 @@ def _checked_copy(cfg: Config, approved: CopyInfo | None, commit: str, by: str, 
     taken (`vendor`), whether its files match their hashes (`verify`), and its capabilities, read by the launcher
     (`copycaps.read`) only from a copy whose files match, as the guard runs no other, else none (C8.9), and None for
     a read that failed, which the approval records as unread, for the engine to make again. It reads no
-    store, so that the phone's approval runs it, git and the launcher with it, in a thread (`approve_async`)."""
-    check_approval(cfg.conductor_dir, PATHSPECS, commit, by, None if approved is None else approved.commit,
+    store, so that the phone's approval runs it, git and the launcher with it, in a thread (`approve_async`). The
+    checks' git and `vendor`'s are run in `repo_of(cfg)`; the launcher is the conductor's own, as ever."""
+    repo = repo_of(cfg)
+    check_approval(repo, PATHSPECS, commit, by, None if approved is None else approved.commit,
                    listed_only=listed_only,
                    whole=() if approved is None else tuple(f"director/{name}" for name in _unheld(approved.sha256)))
     if approved is not None and approved.commit == commit and verify(approved):
         raise GatewayError("already_approved")
-    info = vendor(cfg.conductor_dir, commit, cfg.router_copy_dir)
+    info = vendor(repo, commit, cfg.router_copy_dir)
     intact = verify(info)
     return info, intact, copycaps.read(cfg, info.dir) if intact else copycaps.NONE
 
@@ -378,14 +404,15 @@ class CopyGuard:
         return schema
 
     async def _count(self, info: CopyInfo) -> None:
-        """Count the commits and the files changed from the copy to HEAD, in threads, unless they were counted from
-        this copy to this HEAD already. A git that fails leaves the last count."""
+        """Count the commits and the files changed from the copy to HEAD, in `repo_of(cfg)`, in threads, unless they
+        were counted from this copy to this HEAD already. A git that fails leaves the last count."""
+        repo = repo_of(self.cfg)
         try:
-            tip = await asyncio.to_thread(head, self.cfg.conductor_dir)
+            tip = await asyncio.to_thread(head, repo)
             if self._counts is not None and (self._counts["commit"], self._counts["head"]) == (info.commit, tip):
                 return
-            since = await asyncio.to_thread(commits, self.cfg.conductor_dir, info.commit, tip, PATHSPECS)
-            hashes = await asyncio.to_thread(_hashes, self.cfg.conductor_dir, tip)
+            since = await asyncio.to_thread(commits, repo, info.commit, tip, PATHSPECS)
+            hashes = await asyncio.to_thread(_hashes, repo, tip)
         except GitFailed:
             log_event("routercopy.count_failed")
             return
