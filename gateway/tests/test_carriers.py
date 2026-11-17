@@ -10,10 +10,12 @@ alone, on `push_ctx` with no configuration of Home Assistant's, the notifier is 
 (C7.10, "Push alone"), whose day counts each decision once and whose device is the word `push` (C7.8). Time is the
 context's clock."""
 import json
+from dataclasses import replace
 
 import pytest
 
 from agent_inbox.api.app import build_app
+from agent_inbox.config import HaConfig, parse_webhook
 from agent_inbox.devfleet import fakepush
 from agent_inbox.health import NOTIFIER_OFF
 from agent_inbox.notify import policy, push
@@ -24,10 +26,10 @@ from agent_inbox.notify.pushcall import usable
 from agent_inbox.notify.sender import Sender
 from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.notify.webpush import unb64u
-from agent_inbox.pairing import revoke_device
+from agent_inbox.pairing import confirm_pairing, revoke_device
 from agent_inbox.store import get_item, meta_get, meta_set, notification, set_notified, txn
-from tests.helpers import (CTX_NOW, a_vapid, client_for, enrol_web, ha_burst, ha_ctx, ha_due, ha_step, poll, push_ctx,
-                           pushes, run)
+from tests.helpers import (CTX_NOW, HA_SECRET_SHA256, a_vapid, client_for, enrol_web, ha_burst, ha_ctx, ha_due, ha_step,
+                           poll, push_ctx, pushes, run)
 from tests.test_ha_intake import code_of, intake, tap
 from tests.test_notifier_replay import BEYOND, GOLDEN, PUSH, covered, replay, replay_whole
 from tests.test_policy import (SUMMARY_TAG, Notices, accept_into, arrivals, day_count, leave, mark_still_open, queue,
@@ -77,6 +79,27 @@ def test_with_home_assistant_alone_nothing_of_push_is_written(tmp_path):        
     ha_step(ctx)
     assert [(post["tag"], post["level"]) for post in posts] == [(first["tag"], "passive"), (SUMMARY_TAG, "active")]
     assert meta_get(ctx.db, "notify_decision") is None and push_rows(ctx) == dict.fromkeys(PUSH, 0)
+
+
+def test_with_a_push_sender_and_no_device_subscribed_nothing_of_push_is_written(tmp_path):        # Review Focus 4
+    """M14 of the notifications' whole-branch review, its second rule: the Global Constraint's words are "with no
+    push device", and the test above stands on a notifier with no push sender at all. The same decisions, through a
+    dispatcher that has a push sender and no device beside Home Assistant."""
+    ctx, posts, devices = push_ctx(tmp_path, ha=True, browsers=0)
+    sender = ctx.notifier.sender
+    assert devices == [] and sender.push is ctx.notifier.push and sender.push is not None and not ctx.notifier.push_on()
+    assert sender.unsent() == ("pipe:ha-down:", "pipe:push-down:") == tuple(OWN_NOTICES.values())
+    first, second = poll(ctx), poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    with txn(ctx.db):
+        sender.card(first, CTX_NOW, level="passive")
+        sender.join(second, CTX_NOW)
+        sender.again(first, CTX_NOW, level="passive")       # no card of its own stands anywhere yet: nothing more
+    assert queue(ctx) == [("item", first["tag"], "passive"), ("summary", SUMMARY_TAG, None)]
+    assert notification(ctx.db, second["tag"])["result"] == "summarized"
+    ha_step(ctx)
+    assert [(post["tag"], post["level"]) for post in posts] == [(first["tag"], "passive"), (SUMMARY_TAG, "active")]
+    assert meta_get(ctx.db, "notify_decision") is None and push_rows(ctx) == dict.fromkeys(PUSH, 0)
+    assert meta_get(ctx.db, "push_summary_owed") is None and pushes(ctx) == []
 
 
 def test_home_assistant_with_a_push_sender_and_no_device_subscribed_is_as_it_was_recorded(tmp_path, monkeypatch,
@@ -748,3 +771,65 @@ def test_a_summary_owed_is_a_decision_of_its_own_which_counts_only_while_home_as
         assert ctx.notifier.sender.sent_today(ctx.clock.now()) == 450 + (0 if ha else 1)
         sender.queue_owed(ctx.clock.now() + 3600)           # none owed: nothing taken
         assert int(meta_get(ctx.db, "notify_decision")) == decisions + 1
+
+
+# M14 of the notifications' whole-branch review: two rules of C7.8 that no test held (its second is above, beside
+# Home Assistant alone).
+
+def test_a_turning_on_forgets_the_summaries_that_the_push_devices_were_owed(tmp_path):
+    """Decision 12; C7.8: every turning on forgets the summaries the devices were owed (`meta.push_summary_owed`),
+    so none goes, when its hour ends, for a join from before the turning on."""
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    day_count(ctx, 450)
+    ha_burst(ctx, 1); ha_due(ctx)                           # `health_only`: the Mac's summary goes at once
+    ha_burst(ctx, 1, start=0x100); ha_due(ctx)              # within its hour: owed, not queued
+    assert json.loads(meta_get(ctx.db, "push_summary_owed")) == {mac: ctx.clock.now()}
+    sent = len(pushes(ctx))
+    revoke_device(ctx.db, ctx.cfg.ha.iphone, "terminal", ctx.clock.now(), ha_iphone=ctx.cfg.ha.iphone)
+    ha_step(ctx)                                            # the turning on, by push alone
+    assert meta_get(ctx.db, "ha_on_device") == "push" and meta_get(ctx.db, "push_summary_owed") is None
+    day_count(ctx, 450)
+    ha_step(ctx, 3600)                                      # the Mac's hour has ended, and both items still wait
+    assert len(pushes(ctx)) == sent and ctx.notifier.push.queued() == []
+    joined = ctx.db.execute("SELECT result FROM push_cards WHERE tag != ?", (SUMMARY_TAG,)).fetchall()
+    assert [row["result"] for row in joined] == ["summarized"] * 2         # the rows stand: only what was owed is gone
+
+
+def test_an_iphone_made_active_beside_a_subscription_is_a_turning_on(tmp_path, any_status):
+    """C7.8: "an iPhone made active beside one" is a turning on, the direction that no test held. The notifier is on
+    by push alone while the device that `ha_iphone` names is still pending; the terminal's confirmation makes it
+    active while the gateway runs. What the Mac's queue held is dropped, what was in the stream never notifies, and
+    from then on both carry."""
+    ctx, posts, (mac,) = push_ctx(tmp_path)                 # on by push alone, as the last run left it
+    phone = enrol_web(ctx, 7, "The phone", confirm=False)   # the phone's browser paired, and not yet confirmed
+    ctx.cfg = replace(ctx.cfg, ha=HaConfig(host="127.0.0.1", secret_sha256=HA_SECRET_SHA256, user_id="devuser",
+                                           watch_id="dev-watch", iphone=phone, webhook_pin=None, webhook_http=True))
+    ctx.notifier = Notifier(ctx, parse_webhook("http://127.0.0.1:7445/api/webhook/" + "w" * 32),
+                            post=accept_into(posts), push=ctx.notifier.push)               # gateway.toml names it
+    ctx.notifier.at_start(ctx.clock.now())                  # a restart, on with `push` as before
+    stands = poll(ctx)
+    ha_due(ctx)                                             # a card on the Mac, and nothing for a phone not active
+    assert ctx.notifier.on_device() == "push" and not ctx.notifier.ha_on() and posts == [] and queue(ctx) == []
+    assert kinds(ctx) == [(mac, "item", stands["tag"], "active")]
+    fakepush.answer_with(ctx.cfg, 503)
+    unsent = poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)                                             # the Mac's next card is queued, unaccepted
+    waiting = poll(ctx, item_id="qna:bbbbbbbbbbbb")
+    ha_step(ctx)                                            # and one more is noted, its 20 s not yet run
+    assert [row["tag"] for row in ctx.notifier.push.queued(mac)] == [unsent["tag"]]
+    assert arrivals(ctx)[waiting["id"]] == ("waiting", 0)
+    confirm_pairing(ctx.db, phone, ctx.clock.now())         # confirmed at the terminal
+    fakepush.answer_with(ctx.cfg, 201)
+    ha_step(ctx)                                            # the turning on
+    assert ctx.notifier.ha_on() and ctx.notifier.on_device() == phone == meta_get(ctx.db, "ha_on_device")
+    assert meta_get(ctx.db, "ha_on_since") == repr(ctx.clock.now())
+    assert ctx.notifier.push.queued() == [] and len(pushes(ctx)) == 1                      # the queue dropped, unsent
+    assert arrivals(ctx)[waiting["id"]][0] == "settled"
+    ha_step(ctx, 20); ha_step(ctx, 3600)
+    assert posts == [] and queue(ctx) == [] and len(pushes(ctx)) == 1                      # none of them ever notifies
+    assert cards(ctx) == {(mac, stands["tag"]): ("sent", 1)}                               # the Mac's card stands
+    new = poll(ctx, item_id="qna:cccccccccccc")
+    ha_due(ctx)                                             # what arrives from then on goes by both
+    assert ha_cards(posts) == [(new["tag"], "active")] and kinds(ctx)[-1] == (mac, "item", new["tag"], "active")
+    leave(ctx, stands["id"]); ha_step(ctx)                  # and the Mac's own card is withdrawn at its close
+    assert kinds(ctx)[-1] == (mac, "replacement", stands["tag"], "passive") and len(posts) == 1
