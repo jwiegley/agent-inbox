@@ -141,7 +141,8 @@ test("aSecondLinkAsksBeforeItReplaces", async ({ fresh }) => {
 
   const second = await pairIn(fresh, uniqueName("second"));        // the question again, and Replace
   expect(second.deviceId).not.toBe(first.deviceId);
-  expect(await settingsDeviceId(second.page)).toBe(second.deviceId);
+  // Read until it holds: Settings shows the pairing before for a moment after its frame stands again.
+  await expect.poll(() => settingsDeviceId(second.page)).toBe(second.deviceId);
   await expect(second.page.getByTestId("freshness")).toHaveAttribute("data-state", "live");
 });
 

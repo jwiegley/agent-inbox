@@ -195,11 +195,16 @@ being named: it fails a test whose page broke a rule of the policy (a
 `securitypolicyviolation` event, or a console message that names
 `Content Security Policy`, `Trusted Type` or `C5.1:`), asked another origin
 for anything, or threw. A test that means to cause one of these asserts on
-the guard's list and empties it. `e2e/support/gateway.ts` holds what a spec
-needs of the gateway's processes: the tool run once (`inbox`), `pair` driven
-through its pipes (`startPair`), `revoke`, the gateway stopped and continued
-(`pauseGateway`, `resumeGateway`), hera's own check of a raw signature
-(`verifyRaw`) and a device name used once (`uniqueName`).
+the guard's list and empties it. `pairIn` pairs a profile with no one at the
+terminal and returns once the page runs as the device that the terminal
+printed: it moves the page to Settings and reads there until that device's
+id stands, and only then awaits the line's `live`, which a pairing that is
+being replaced still shows; the page is left on Settings.
+`e2e/support/gateway.ts` holds what a spec needs of the gateway's processes:
+the tool run once (`inbox`), `pair` driven through its pipes (`startPair`),
+`revoke`, the gateway stopped and continued (`pauseGateway`,
+`resumeGateway`), hera's own check of a raw signature (`verifyRaw`) and a
+device name used once (`uniqueName`).
 
 A test that fails leaves Playwright's report of it under `test-results/`,
 which git ignores and the next run clears.

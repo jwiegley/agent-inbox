@@ -126,12 +126,28 @@ export async function pairCode(page: Page): Promise<string> {
   return CONFIRM.exec((await line.textContent()) ?? "")?.[1] ?? "";
 }
 
+// The device id in Settings' block for this device, as the page shows it now; null while that block does not stand.
+export async function shownDeviceId(page: Page): Promise<string | null> {
+  const [id] = await page.getByTestId("this-device").getByTestId("device-id").allTextContents();
+  return id ?? null;
+}
+
 // Section 11's pairing with no one at the terminal: `pair --name <name>` is
 // started, and its link opened in a new page of `context`; the page's button
 // is pressed, which is Replace where the profile is paired already; the six
 // digits that the page shows and the six of the terminal's question must be
-// the same; the question is answered yes; and the page is awaited until its
-// first sync has gone live. A pairing that fails on its way ends its process.
+// the same; the question is answered yes; and the page is awaited until it
+// runs as the device that the terminal printed and that device's first sync
+// has gone live. A pairing that fails on its way ends its process.
+//
+// The line's `live` alone would not show that: where the profile was paired
+// already, the pairing before goes on working, live, under the pairing's
+// screen until the page's next question to hera, up to 2 s after the terminal
+// has printed, takes the new device. So the page is first moved to Settings,
+// whose entry stands once the pairing's screen is gone, and Settings is read
+// until it shows the terminal's device: the page sets that and the state of
+// the new device's engine in one step, so the `live` awaited after it is the
+// new pairing's. The page is left on Settings.
 export async function pairIn(context: BrowserContext, name: string): Promise<{ page: Page; deviceId: string }> {
   const pairing = startPair(name);
   try {
@@ -141,6 +157,8 @@ export async function pairIn(context: BrowserContext, name: string): Promise<{ p
     const code = await pairCode(page);
     expect(await pairing.shown(), "the terminal's comparison code is the page's").toBe(code);
     const deviceId = await pairing.confirm();
+    await page.getByTestId("nav-settings").click({ timeout: LIVE_WAIT_MS });
+    await expect.poll(() => shownDeviceId(page), { message: "the page runs as the device that the terminal printed", timeout: LIVE_WAIT_MS }).toBe(deviceId);
     await expect(page.getByTestId("freshness")).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
     return { page, deviceId };
   } catch (error) {
