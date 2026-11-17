@@ -11,6 +11,14 @@ const PREACT_VERSION = "10.29.1";
 const PREACT_INNER_HTML = 3;   // Preact's own unused dangerouslySetInnerHTML branch; measured in Step 2
 const PREACT_CSS_TEXT = 2;     // Preact's own branch for a style prop that is a string, which no source here gives it
 
+// An address of another origin in the built text (P5): a scheme with a host
+// after it, the host beginning with a letter, a digit or the `[` of an IPv6
+// literal. The one address the bundle may hold is the SVG namespace that
+// Preact names. The scheme alone is no address: the link rule tests a text
+// for its eight characters (core/markdown), and a text that only begins a
+// comparison names no place to ask.
+const FOREIGN_ADDRESS = /https?:\/\/(?!www\.w3\.org\/)[A-Za-z0-9[]/;
+
 // How many times a word stands in a text.
 const count = (text: string, word: string): number => text.split(word).length - 1;
 
@@ -84,10 +92,21 @@ describe("the built bundle (P1, 6.1)", () => {
     const css = listFiles(out).filter((f) => f.endsWith(".css")).map((f) => readText(out + "/" + f)).join("");
     for (const text of [js, css]) {
       expect(text).not.toMatch(dataUri);
-      expect(text).not.toMatch(/sourceMappingURL|https?:\/\/(?!www\.w3\.org\/)/);
+      expect(text).not.toMatch(/sourceMappingURL/);
+      expect(text).not.toMatch(FOREIGN_ADDRESS);
     }
     expect(js).not.toMatch(/\bimport\(/);
     expect(js).not.toContain("__vitePreload");
+  });
+
+  // The rule of the test above on an address, on planted text of each side.
+  it("aForeignAddressIsASchemeWithAHostAndTheSchemeAloneIsNone", () => {
+    for (const planted of ['fetch("https://example.org/x")', 'u="http://example.org"', "import'https://cdn.example/a.js'", 'a="https://127.0.0.1:7443/"',
+                           'a="https://[::1]/"', 'createElementNS("http://www.w3.org.example/2000/svg","svg")'])
+      expect(planted, planted).toMatch(FOREIGN_ADDRESS);
+    for (const clean of ['t.startsWith("https://")', "t.startsWith('https://',1)", 'e="<https://"', "p===`https://`", 'u.protocol!=="https:"',
+                         'createElementNS("http://www.w3.org/2000/svg","svg")'])
+      expect(clean, clean).not.toMatch(FOREIGN_ADDRESS);
   });
 
   it("build.json lists exactly the files a worker would cache (9.2, 9.3)", () => {
