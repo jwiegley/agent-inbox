@@ -6,6 +6,8 @@
 // and its pairing flow the phase and the step. The root is the fixed box the
 // whole page stands in (the look-and-feel addendum, 3.2): a grid of the one
 // navigation and the frame's panes, laid out by base.css from the width alone.
+// On a paired page it draws the stream of the session in force, which the
+// frame places, and pushes the screen a row opens.
 import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
@@ -13,16 +15,18 @@ import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
 import { badges, focusesHeading, rootOf, titleCount } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
-import { pageTitle, parseRoute, pushRoute } from "../core/app/routes";
+import { pageTitle, parseRoute, pushRoute, pushScreen, routePath } from "../core/app/routes";
 import type { Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
 import type { NoticeBoard } from "../core/notice";
+import type { JsonValue } from "../core/wire/json";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
 import { Icon } from "./Icon";
 import { Nav } from "./Nav";
 import { signalOf } from "./cells";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
+import { StreamScreen } from "./stream/StreamScreen";
 import { watchViewport } from "./viewport";
 
 export interface AppProps {
@@ -89,6 +93,14 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     route.value = to;
   };
 
+  // A screen pushed over the one shown, as a row's open does: a new entry at
+  // the route's path, whose state is what may be kept of `state`, the
+  // identifiers the screen is of. The path already shown gets no second entry.
+  const push = (to: Route, state: JsonValue): void => {
+    if (routePath(to) !== routePath(route.value)) pushScreen(history, to, state);
+    route.value = to;
+  };
+
   // Whether the heading of the root just gone to is owed the focus: said by a
   // click on an entry, and spent once that root's screen is drawn.
   const headingOwedFocus = useRef(false);
@@ -111,12 +123,40 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     document.getElementById("root-title")?.focus({ preventScroll: true });
   }, [shown]);
 
-  // The title carries the count the Inbox entry's badge carries, so that the two agree.
+  // The session of the pairing in force, and its stream as it now reads.
+  const session = signalOf(app.session).value;
+  const streamTitle = session === null ? null : signalOf(session.stream.view).value.title;
+  // The tag of the item the path names, and the tag the page was opened at:
+  // a link's, whose row the stream arrives at (the look's addendum, section 6).
+  const shownTag = route.value.name === "item" ? route.value.tag : null;
+  const openedAt = useRef(shownTag);
+
+  // The title carries the count the Inbox entry's badge carries, so that the
+  // two agree; and while the item on screen is a Positron item, as far as the
+  // stream's rows say, it names no count and no item (P9).
   const counts = signalOf(app.counts).value;
-  const title = pageTitle(titleCount(counts), false);
+  const positronOnScreen = shownTag !== null && session !== null && session.stream.rows.some((item) => item.tag === shownTag && item.positron);
+  const title = pageTitle(titleCount(counts), positronOnScreen);
   useEffect(() => {
     document.title = title;
   }, [title]);
+
+  // The session's passing line (D14's two, a refusal with no row to sit on)
+  // is the page's notice for as long as the session shows it.
+  useEffect(() => {
+    if (session === null) return undefined;
+    let end: (() => void) | null = null;
+    const show = (line: string | null): void => {
+      end?.();
+      end = line === null ? null : notices.showWhile(line, "warning");
+    };
+    show(session.line.get());
+    const unsubscribe = session.line.subscribe(show);
+    return () => {
+      unsubscribe();
+      end?.();
+    };
+  }, [session, notices]);
 
   const phase = signalOf(app.phase).value;
   const step = signalOf(app.pairing.step).value;
@@ -135,10 +175,15 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // the failure's line pinned in the list, where the frame places it: the
   // root's grid has no place for a line of its own.
   const failed = framed && step.name === "failed" && <PairFailed line={step.line} />;
+  // The stream of the session in force, which the frame places in the list.
+  // Under 700 a link's arrival is the item's own screen, and no row's.
+  const stream = framed && session !== null && (
+    <StreamScreen app={app} session={session} shownTag={shownTag} arrivalTag={layout.value === "one" ? null : openedAt.current} now={now} timeZone={timeZone} push={push} />
+  );
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} />}
+      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} stream={stream} streamTitle={streamTitle} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}

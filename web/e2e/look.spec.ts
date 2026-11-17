@@ -344,7 +344,8 @@ test("theCurrentRootIsNamedAndFocusGoesToTheHeadingOnlyWhenWide", async ({ page 
   const title = page.locator("#root-title");
   for (const entry of ENTRIES) {
     await page.getByTestId(entry.testid).click();
-    await expect(title).toHaveText(entry.label);
+    // The heading's name: the stream's heading carries its counts after it.
+    await expect(title.locator(".display")).toHaveText(entry.label);
     // It alone is the current one, the URL is its path, and nothing was loaded: the mark is still on the window.
     const current = await page.locator("nav [aria-current]").evaluateAll((all) => all.map((one) => [one.getAttribute("data-testid"), one.getAttribute("aria-current")]));
     expect(current, entry.testid).toEqual([[entry.testid, "page"]]);

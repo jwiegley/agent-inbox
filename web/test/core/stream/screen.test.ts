@@ -1,0 +1,178 @@
+// The stream's screen as one value (S5.1 to S5.3, S5.7; the design, 7.4):
+// the model's rows in the words the screen shows, an unreachable host's group
+// open or shut, the outbox's review row, a row kept after its item left, a
+// Positron row's text from its copy alone, and the line of an empty stream.
+// And what the screen's parts take of that value: what follows the heading's
+// name, a run's header in its two parts, and the row a link's tag names.
+//
+// The tests are this plan's own, over a real StreamModel and DrawnStream on
+// the wire samples. T0 is 2026-11-07T22:20:05Z, 14:20:05 in Los Angeles.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7" and the pill's arrow "\u2191".
+import { describe, expect, it } from "vitest";
+import { DrawnStream } from "../../../src/core/stream/drawn";
+import { NO_MARKS } from "../../../src/core/stream/local";
+import { StreamModel } from "../../../src/core/stream/model";
+import { headerParts, rowOfTag, streamScreen, titleRest } from "../../../src/core/stream/screen";
+import { decodeHealth } from "../../../src/core/wire/health";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item, ItemOption } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { formatWireTime } from "../../../src/core/wire/time";
+import { T0 } from "../../support/keys";
+import { fixture } from "../../support/node";
+
+const LA = "America/Los_Angeles";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The samples' ids and tags.
+const POLL = "qna:2b3b5c56de32", POSITRON = "qna:7d0e4b1c9a2f", CLIO_MENU = "qna:c1c2c3c4c5c6";
+const POLL_TAG = "2805c8d5d9dfcc11", CLIO_MENU_TAG = "fa0dd1e62b2a2eaa", CLIO_NOTICE_TAG = "9306ab0394cb5bd9";
+
+// clio unreachable since 13:02 in Los Angeles, as a sync serves it.
+const down = decodeHealth(parseJson('{"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T21:02:00.000Z","open_items":2,"blocking_items":1}]}'));
+const counts = { unread: 11, blocking: 7, rest: 4, badge: 6, check: 0, unreachable: { clio: 2 } };
+
+// A model and what a screen draws of it, with no finger down and nothing stored beside it.
+function drawnOf(items: Item[]): { model: StreamModel; drawn: DrawnStream } {
+  const model = new StreamModel(() => T0), drawn = new DrawnStream();
+  model.update(items, counts, null, NO_MARKS);
+  drawn.update(model, false, () => null);
+  return { model, drawn };
+}
+
+describe("the stream's screen", () => {
+  it("theScreenIsTheModelsRowsInTheirWords", () => {
+    const model = new StreamModel(() => T0), drawn = new DrawnStream();
+    model.update([item("c17-poll"), item("d3-permission"), item("clio-menu"), item("notice-stall"), item("clio-notice")], counts, down, { ...NO_MARKS, notSent: { blocking: 0, rest: 1 } });
+    drawn.update(model, false, () => null);
+    const p = { view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: "America/Los_Angeles" };
+    const screen = streamScreen(p);
+    expect([screen.title, screen.runs.map((r) => r.header)]).toEqual(["Inbox 11 \u00B7 2 on clio", ["BLOCKING 7", "THE REST 4"]]);
+    expect(screen.runs[0]!.rows.map((r) => r.key)).toEqual(["qna:2b3b5c56de32#0", "qna:9f3c0d1e2a4b#0", "unreachable-blocking-clio"]);
+    expect(screen.runs[0]!.rows[2]).toEqual({ type: "group", key: "unreachable-blocking-clio", host: "clio", line: "clio unreachable since 13:02 \u00B7 1 item", open: false, rows: [] });
+    expect(screen.runs[1]!.rows[0]).toEqual({ type: "review", key: "not-sent-rest", run: "rest", line: "Not sent (1) \u00B7 Review" });
+    expect(streamScreen({ ...p, openGroups: new Set(["unreachable-rest-clio"]) }).runs[1]!.rows.at(-1)).toMatchObject({ open: true, rows: [{ type: "item", itemId: "page:00112233445566778899aabbccddeeff" }] });
+    expect(screen.clear).toBeNull();
+  });
+
+  // An item's row whole: the row's words, the state a reader of the page hears after them, and whether it is a Positron item's.
+  it("anItemsRowIsItsPresentationWithItsStateInWords", () => {
+    const { model, drawn } = drawnOf([item("c17-poll"), item("notice-stall")]);
+    const p = { view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map<string, Item>(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA };
+    const [poll] = streamScreen(p).runs[0]!.rows;
+    expect(poll).toMatchObject({ type: "item", key: POLL + "#0", itemId: POLL, state: "unopened", positron: false,
+      row: { kindLabel: "POLL", bang: false, title: "ares-pipeline", host: "hera", age: "11m", line: "Write the migration for file (2) only, or both?", unopened: true } });
+    // Once John has opened it the row has no state to say.
+    const opened = streamScreen({ ...p, local: { ...NO_MARKS, opened: new Set([POLL]) } }).runs[0]!.rows[0];
+    expect(opened).toMatchObject({ type: "item", state: null, row: { unopened: false } });
+    // The pill and the filter's bar are the model's own, and both runs are always there, in their order.
+    expect([streamScreen(p).runs.map((r) => r.run), streamScreen(p).pill, streamScreen(p).filterBar]).toEqual([["blocking", "rest"], null, null]);
+  });
+
+  it("anEmptyStreamReadsClearOnlyAfterASync", () => {
+    const model = new StreamModel(() => T0), drawn = new DrawnStream();
+    const p = { view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map<string, Item>(), openGroups: new Set<string>(), synced: false, lastSyncedMs: T0, nowMs: T0, timeZone: LA };
+    expect(streamScreen(p).clear).toBeNull();
+    expect(streamScreen({ ...p, synced: true }).clear).toBe("Stream clear \u00B7 synced 14:20:05");
+    expect(streamScreen({ ...p, synced: true }).runs.map((r) => r.rows)).toEqual([[], []]);
+    // A sync that ended at no time the page knows says nothing.
+    expect(streamScreen({ ...p, synced: true, lastSyncedMs: null }).clear).toBeNull();
+    // The same once an update has brought no item.
+    model.update([], counts, null, NO_MARKS);
+    drawn.update(model, false, () => null);
+    expect(streamScreen({ ...p, view: model.view.get(), synced: true }).clear).toBe("Stream clear \u00B7 synced 14:20:05");
+  });
+
+  // Nothing is left only when nothing is: an arrival held behind the pill, and a filter that hides every row, are not a clear stream.
+  it("aStreamWithHeldArrivalsOrAFilterIsNotClear", () => {
+    const { model, drawn } = drawnOf([]);
+    const p = { drawn, local: NO_MARKS, rowCopies: new Map<string, Item>(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA };
+    model.setHolding(true, "touch");
+    model.update([item("c17-poll")], counts, null, NO_MARKS);
+    drawn.update(model, true, () => null);
+    const held = streamScreen({ ...p, view: model.view.get() });
+    expect([held.runs.map((r) => r.rows), held.pill, held.clear]).toEqual([[[], []], "1 new blocking \u2191", null]);
+    model.setHolding(false, "touch");
+    model.setFilter({ kinds: ["notice"], host: null, group: null, steward: null, topic: null, riskyOnly: false });
+    drawn.update(model, false, () => null);
+    const filtered = streamScreen({ ...p, view: model.view.get() });
+    expect([filtered.runs.map((r) => r.rows), filtered.filterBar, filtered.clear]).toEqual([[[], []], "Filtered: NOTICE \u00B7 1 hidden (1 blocking) \u00B7 Clear", null]);
+  });
+
+  it("aPositronRowReadsItsTextOnlyFromItsCopyAtTheSnapshotsRev", () => {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const withheld = item("c17-positron");
+    const fetched: Item = { ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } };
+    const { model, drawn } = drawnOf([withheld]);
+    const p = { view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map<string, Item>(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA };
+    expect(streamScreen(p).runs[0]!.rows[0]).toMatchObject({ type: "item", itemId: POSITRON, positron: true, row: { title: "Positron item", line: null } });
+    const copied = streamScreen({ ...p, rowCopies: new Map([[POSITRON, fetched]]) }).runs[0]!.rows[0];
+    expect(copied).toMatchObject({ type: "item", itemId: POSITRON, positron: true, row: { title: "pos-train", line: "Retry the shard on gpu-7?" } });
+    // The snapshot moved on to rev 2 and the copy is of rev 1: its text is of an item that is no longer this one.
+    const later = drawnOf([{ ...withheld, rev: 2 }]);
+    const stale = streamScreen({ ...p, view: later.model.view.get(), drawn: later.drawn, rowCopies: new Map([[POSITRON, fetched]]) }).runs[0]!.rows[0];
+    expect(stale).toMatchObject({ type: "item", positron: true, row: { title: "Positron item", line: null } });
+  });
+
+  it("aRowKeptAfterItsItemLeftReadsHerasReason", () => {
+    const poll = item("c17-poll");
+    const { model, drawn } = drawnOf([poll]);
+    const left: Item = { ...poll, stream: null, reason: { code: "answered_in_pane", text: "Answered in the pane: 2", at: formatWireTime(T0) } };
+    model.update([], counts, null, NO_MARKS);
+    const tickets = drawn.update(model, true, (id) => (id === POLL ? left : null));
+    const p = { view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map<string, Item>(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA };
+    const screen = streamScreen(p);
+    expect(screen.runs[0]!.rows).toHaveLength(1);
+    expect(screen.runs[0]!.rows[0]).toMatchObject({ type: "departing", key: "departing-qna:2b3b5c56de32", itemId: POLL, reason: "Answered in the pane: 2", row: { title: "ares-pipeline" } });
+    // A row that is kept keeps the stream from reading clear, until it goes.
+    expect(screen.clear).toBeNull();
+    drawn.expire(tickets[0]!, false);
+    expect([streamScreen(p).runs.map((r) => r.rows), streamScreen(p).clear]).toEqual([[[], []], "Stream clear \u00B7 synced 14:20:05"]);
+  });
+
+  // A row kept as it was last drawn, the store holding none of its item: it has no reason to read.
+  it("aRowKeptWithNoStoredItemHasNoReason", () => {
+    const { model, drawn } = drawnOf([item("c17-poll")]);
+    model.update([], counts, null, NO_MARKS);
+    drawn.update(model, true, () => null);
+    const screen = streamScreen({ view: model.view.get(), drawn, local: NO_MARKS, rowCopies: new Map(), openGroups: new Set<string>(), synced: true, lastSyncedMs: T0, nowMs: T0, timeZone: LA });
+    expect(screen.runs[0]!.rows[0]).toMatchObject({ type: "departing", itemId: POLL, reason: "" });
+  });
+});
+
+describe("what the screen's parts take of it", () => {
+  // The root heading draws the name in its own treatment, and what follows the name after it (the look-and-feel addendum, section 11).
+  it("theHeadingsRestIsWhatFollowsTheName", () => {
+    expect(titleRest("Inbox 44 \u00B7 11 on clio")).toBe("44 \u00B7 11 on clio");
+    expect(titleRest("Inbox 0")).toBe("0");
+    expect(titleRest("Inbox")).toBeNull();
+  });
+
+  // A run's count stands in an element of its own (4.3), and the two parts read one after the other are the header.
+  it("aRunsHeaderIsItsWordsAndItsCount", () => {
+    expect(headerParts("BLOCKING 12")).toEqual({ words: "BLOCKING", count: " 12" });
+    expect(headerParts("THE REST 32")).toEqual({ words: "THE REST", count: " 32" });
+    expect(headerParts("THE REST")).toEqual({ words: "THE REST", count: null });
+    for (const header of ["BLOCKING 12", "THE REST 0", "BLOCKING"]) {
+      const parts = headerParts(header);
+      expect(parts.words + (parts.count ?? ""), header).toBe(header);
+    }
+  });
+
+  // The row a link arrived at (the addendum, section 6): the item of that tag among the rows shown, and the group to open first when it is in one.
+  it("theRowOfATagIsItsItemAndTheGroupThatHoldsIt", () => {
+    const model = new StreamModel(() => T0);
+    model.update([item("c17-poll"), item("clio-menu"), item("clio-notice")], counts, down, NO_MARKS);
+    const view = model.view.get();
+    expect(rowOfTag(view, POLL_TAG)).toEqual({ itemId: POLL, group: null });
+    expect(rowOfTag(view, CLIO_MENU_TAG)).toEqual({ itemId: CLIO_MENU, group: "unreachable-blocking-clio" });
+    expect(rowOfTag(view, CLIO_NOTICE_TAG)).toEqual({ itemId: "page:00112233445566778899aabbccddeeff", group: "unreachable-rest-clio" });
+    expect(rowOfTag(view, "0000000000000000")).toBeNull();
+  });
+});

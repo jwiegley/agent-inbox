@@ -19,6 +19,8 @@ import type { ThemeController } from "../../src/core/app/theme";
 import { NoticeBoard } from "../../src/core/notice";
 import { Cell } from "../../src/core/observe";
 import type { Theme } from "../../src/core/store/settings";
+import { freshnessParts, freshnessText } from "../../src/core/stream/freshness";
+import type { Segment } from "../../src/core/stream/freshness";
 import { Frame } from "../../src/ui/Frame";
 import { Freshness } from "../../src/ui/FreshnessLine";
 import { Button } from "../../src/ui/look/Button";
@@ -222,7 +224,8 @@ describe("the frame (3.2)", () => {
       [{ name: "settings" }, "Settings"], [{ name: "item", tag: "t-1" }, "Inbox"]] as const) {
       for (const layout of ["one", "two", "three"] as const) {
         const drawn = frame(layout, route);
-        const heading = byTestId(drawn, "root-title");
+        // The stream's root has its heading under a test id of its own, an item's route with it; it is the same element.
+        const heading = byTestId(drawn, label === "Inbox" ? "stream-title" : "root-title");
         expect([heading.tag, heading.props.id, textOf(heading)], route.name + " " + layout).toEqual(["h1", "root-title", label]);
         // The heading is in the bar of the list, or of the one pane there is.
         const bars = all(drawn, (el) => el.props.class === "bar");
@@ -233,6 +236,53 @@ describe("the frame (3.2)", () => {
     // The pairing route is no root's: its bar holds no heading.
     for (const layout of ["one", "two", "three"] as const)
       expect(all(frame(layout, { name: "pair" }), (el) => el.tag === "h1"), layout).toEqual([]);
+  });
+
+  // The stream's heading carries the stream's counts after its name (S5.3):
+  // what follows the name in the title the app hands over, and nothing
+  // before a session stands. No other root's heading takes them.
+  it("theStreamsHeadingCarriesItsCountsAfterItsName", () => {
+    const titled = (layout: Layout, route: Route, streamTitle: string | null): El[] =>
+      expand(Frame({ app, theme, notices, layout, route, freshness: line, streamTitle })) as El[];
+    for (const layout of ["one", "two", "three"] as const) {
+      for (const route of [{ name: "stream" }, { name: "item", tag: "t-1" }] as const) {
+        const heading = byTestId(titled(layout, route, "Inbox 44 \u00B7 11 on clio"), "stream-title");
+        expect([heading.props.id, textOf(heading)], layout + " " + route.name).toEqual(["root-title", "Inbox 44 \u00B7 11 on clio"]);
+        expect((heading.children as El[]).map((part) => [part.props.class, textOf(part)]), layout).toEqual([["display", "Inbox"], ["root-title-rest", " 44 \u00B7 11 on clio"]]);
+        expect(textOf(byTestId(titled(layout, route, "Inbox"), "stream-title")), layout).toBe("Inbox");
+        expect(textOf(byTestId(titled(layout, route, null), "stream-title")), layout).toBe("Inbox");
+      }
+      expect(textOf(byTestId(titled(layout, { name: "fleet" }, "Inbox 44"), "root-title")), layout).toBe("Fleet");
+    }
+  });
+
+  // The stream is the app's to draw and the frame's to place (section 8): in
+  // the list's scroller on the routes `stream` and `item`, beside the detail;
+  // in one column on the route `stream` alone, an item's screen being the
+  // detail's there; and on no other route.
+  it("theStreamStandsInTheListsScrollerOnItsRoutes", () => {
+    const stream = h("div", { "data-testid": "stream" });
+    const placed = (layout: Layout, route: Route): El[] => expand(Frame({ app, theme, notices, layout, route, freshness: line, stream })) as El[];
+    const streams = (drawn: El[]): El[] => all(drawn, (el) => el.props["data-testid"] === "stream");
+    for (const layout of ["two", "three"] as const) {
+      for (const route of [{ name: "stream" }, { name: "item", tag: "t-1" }] as const) {
+        const drawn = placed(layout, route);
+        const [scroller] = all([byTestId(drawn, "list")], (el) => el.props.class === "scroll scroll--last");
+        expect(scroller!.children, layout + " " + route.name).toEqual(streams(drawn));
+        expect(streams(drawn), layout + " " + route.name).toHaveLength(1);
+      }
+      for (const route of [{ name: "history" }, { name: "fleet" }, { name: "health" }, { name: "settings" }, { name: "pair" }] as const)
+        expect(streams(placed(layout, route)), layout + " " + route.name).toEqual([]);
+    }
+    const one = placed("one", { name: "stream" });
+    const [scroller] = all([byTestId(one, "list")], (el) => el.props.class === "scroll scroll--last");
+    expect(scroller!.children).toEqual(streams(one));
+    expect(streams(one)).toHaveLength(1);
+    for (const route of [{ name: "item", tag: "t-1" }, { name: "fleet" }, { name: "settings" }] as const) expect(streams(placed("one", route)), route.name).toEqual([]);
+    // With no session the app hands nothing over, and the scroller is empty.
+    for (const nothing of [false, null, undefined])
+      expect(all(expand(Frame({ app, theme, notices, layout: "two", route: { name: "stream" }, freshness: line, stream: nothing })) as El[], (el) => el.props.class === "scroll scroll--last")
+        .map((el) => el.children), String(nothing)).toEqual([[], []]);
   });
 
   it("whatAPaneHoldsIsInsideItsScroller", () => {
@@ -398,10 +448,40 @@ describe("the freshness line (4.10)", () => {
     expect([off.props["data-state"], textOf(off), off.children.length]).toEqual(["offline", "Offline", 2]);
   });
 
-  // The line that ticks draws through the one above, with the words core/ gives it.
+  // The line whole (C10.2): each segment after the first in an element of its
+  // own, after the first's, with the joint core/ put before its words, so that
+  // the line reads as core/ joins it; and the alarms' segment says what it is.
+  it("eachLaterSegmentIsAnElementOfItsOwnAndTheLineReadsJoined", () => {
+    const segments: Segment[] = [{ kind: "connection", text: "Live \u00B7 synced 4 s ago" }, { kind: "alarms", text: "1 alarm" },
+      { kind: "hostUnreachable", text: "clio unreachable 2h" }, { kind: "toCheck", text: "1 to check" }];
+    const [first, ...rest] = freshnessParts(segments);
+    const [whole] = expand(Freshness({ state: "live", line: first!.text, rest })) as [El];
+    expect(textOf(whole)).toBe("Live \u00B7 synced 4 s ago \u00B7 1 alarm \u00B7 clio unreachable 2h \u00B7 1 to check");
+    expect(textOf(whole)).toBe(freshnessText(segments));
+    expect((whole.children as El[]).map((child) => [child.props.class, child.props["data-kind"], textOf(child)])).toEqual([
+      ["freshness-dot", undefined, ""], ["freshness-seg", undefined, "Live \u00B7 synced 4 s ago"], ["freshness-seg", "alarm", " \u00B7 1 alarm"],
+      ["freshness-seg", undefined, " \u00B7 clio unreachable 2h"], ["freshness-seg", undefined, " \u00B7 1 to check"]]);
+    // No later segment, given as none or as an empty list, is no further element.
+    expect((expand(Freshness({ state: "live", line: "Live", rest: [] }))[0] as El).children).toHaveLength(2);
+  });
+
+  // The coordinator's ruling A1: with no pairing in force the line says that
+  // the browser is not paired and has no dot, which is a fault's sign or a
+  // live line's; its state is the sheet's to mute it by.
+  it("anUnpairedLineHasItsWordsAndNoDot", () => {
+    const [unpaired] = expand(Freshness({ state: "unpaired", line: "This browser is not paired." })) as [El];
+    expect([unpaired.props["data-state"], textOf(unpaired)]).toEqual(["unpaired", "This browser is not paired."]);
+    expect((unpaired.children as El[]).map((child) => child.props.class)).toEqual(["freshness-seg"]);
+    expect(all([unpaired], (el) => el.props.class === "freshness-dot")).toEqual([]);
+  });
+
+  // The line that ticks draws through the one above, with the words core/
+  // gives it: the first segment's, and after it every other segment the
+  // gateway's health and counts give, the device's alarms being none yet.
   it("theTickingLineDrawsTheSameParts", () => {
     const text = readText("src/ui/FreshnessLine.tsx");
-    expect(text).toContain("<Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} />");
+    expect(text).toContain("<Freshness state={state} line={connectionSegment(state, connection, at.value, timeZone)} rest={freshnessParts(segments).slice(1)} />");
+    expect(text).toMatch(/const segments = freshnessSegments\(\{\n\s+state, connection, alarms: 0, health: signalOf\(app\.health\)\.value, counts: signalOf\(app\.counts\)\.value, nowMs: at\.value, timeZone,\n\s+\}\);/);
   });
 });
 
@@ -572,7 +652,7 @@ describe("the app's root (3.2, 4.15)", () => {
   // The freshness line is the frame's on a paired page, and the pairing
   // screen's otherwise, which places it at its top: once, wherever it is.
   it("theFreshnessLineIsHandedToTheFrameAndToThePairingScreen", () => {
-    expect(shell).toContain("<Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} />");
+    expect(shell).toContain("<Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} stream={stream} streamTitle={streamTitle} />");
     expect(shell).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
     expect(shell.match(/freshness=\{freshness\}/g)).toHaveLength(2);
     expect(shell.match(/<FreshnessLine /g)).toHaveLength(1);

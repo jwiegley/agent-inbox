@@ -342,7 +342,9 @@ export async function literal(page: Page, holders: string): Promise<void> {
 export interface Screen { name: string; open(page: Page): Promise<void>; quiet: boolean }
 
 // A root of the app: opened by its path, one load of the many a spec makes in
-// a row, and ready once the root's heading reads its label.
+// a row, and ready once the root's heading names it. The heading is found by
+// its id and read by its name alone: the stream's has a test id of its own,
+// and carries the stream's counts after its name.
 function root(name: string, path: string, label: string): Screen {
   return {
     name,
@@ -350,7 +352,7 @@ function root(name: string, path: string, label: string): Screen {
     open: async (page) => {
       await paced(page);
       await page.goto(path);
-      await expect(page.getByTestId("root-title")).toHaveText(label);
+      await expect(page.locator("#root-title .display")).toHaveText(label);
     },
   };
 }

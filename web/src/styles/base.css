@@ -450,6 +450,13 @@ time {
   color: var(--attention);
 }
 
+/* With no pairing in force nothing is wrong: the line keeps its own muted
+   colour, says in its own words that the browser is not paired, and is drawn
+   no dot. This rule has the weight of the one above and stands after it. */
+.freshness[data-state="unpaired"] {
+  color: var(--text-muted);
+}
+
 /* The alarms' segment. */
 .freshness-seg[data-kind="alarm"] {
   color: var(--danger);

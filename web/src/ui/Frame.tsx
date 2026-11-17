@@ -5,14 +5,17 @@
 // A pane is a bar, then its pinned parts, then the one child that scrolls,
 // which holds what the pane shows: so a pane scrolls by itself, and the page
 // never does. The list's bar, and the one pane's under 700, holds the
-// heading of the route's root, and the freshness line stands under it;
+// heading of the route's root, which on the stream's root carries the
+// stream's counts, and the freshness line stands under it;
 // directly under that, the notice line (4.9), which is there from the start
 // and takes no room while it is empty; and under that, the line of a pairing
 // that failed on this paired page, while there is one. The roots' entries
 // are not here: they are the one navigation's (Nav.tsx), which the app draws
 // beside the frame, so the sidebar holds only what a root puts there, which
-// is nothing yet. The scrollers are empty but for Settings' own: the theme's
-// setting, and under it this device. The screens are the later plans'.
+// is nothing yet. The list's scroller holds the stream on the routes
+// `stream` and `item`; in one column the stream is the route `stream`'s
+// pane. The detail's holds Settings' own: the theme's setting, and under it
+// this device. The other screens are the later plans'.
 import type { ComponentChildren, VNode } from "preact";
 import type { InboxApp } from "../core/app/inboxApp";
 import type { Layout } from "../core/app/layout";
@@ -21,6 +24,7 @@ import type { Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
 import type { NoticeBoard } from "../core/notice";
 import type { Theme } from "../core/store/settings";
+import { titleRest } from "../core/stream/screen";
 import { signalOf } from "./cells";
 import { Notice } from "./look/Notice";
 import { RootHeading } from "./look/RootHeading";
@@ -42,6 +46,13 @@ export interface FrameProps {
   // the list, and in the one pane under 700, over the scroller: the root's
   // grid has no place for it, and would put it under the navigation at the foot.
   failed?: ComponentChildren;
+  // The stream's screen, which the app draws and the frame places in the
+  // list's scroller; nothing while no pairing's session stands. It keeps
+  // listeners and timers, and nothing else here does.
+  stream?: ComponentChildren;
+  // The stream's title, inboxTitle's line, whose counts the stream's heading
+  // carries after its name; null before a session stands.
+  streamTitle?: string | null;
 }
 
 // The routes whose screen stands in the detail (section 8's table); every other route's stands in the list.
@@ -60,11 +71,17 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, theme, notices, layout, route, freshness, failed }: FrameProps): VNode {
-  // The heading of the route's root, by the label its entry in the navigation shows. The pairing route is no root's, and has none.
+export function Frame({ app, theme, notices, layout, route, freshness, failed, stream, streamTitle }: FrameProps): VNode {
+  // The heading of the route's root, by the label its entry in the navigation
+  // shows. The pairing route is no root's, and has none. The stream's root
+  // has its own test id, and after its name what follows the name in the
+  // stream's title: the unread count, and each unreachable host's.
   const root = rootOf(route.name);
   const label = NAV.find((entry) => entry.root === root)?.label;
-  const heading = label === undefined ? null : <RootHeading name={label} />;
+  const rest = typeof streamTitle === "string" ? titleRest(streamTitle) : null;
+  const heading = label === undefined ? null
+    : root === "stream" ? <RootHeading name={label} rest={rest} testid="stream-title" />
+    : <RootHeading name={label} />;
   // A choice of theme. The controller puts it on the page at once and then
   // keeps it; where the settings cannot be read or written it rejects, and
   // the rejection is dropped: the page stays as chosen, and the next load
@@ -92,14 +109,18 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed }:
     const inDetail = IN_DETAIL.includes(route.name);
     return (
       <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={pinned}>
-        {inDetail ? detail : null}
+        {inDetail ? detail : route.name === "stream" ? stream : null}
       </Pane>
     );
   }
+  // Beside the detail the list keeps the stream while an item is open in it.
+  const listed = route.name === "stream" || route.name === "item" ? stream : null;
   return (
     <>
       {layout === "three" && <Pane which="side" testid="sidebar" />}
-      <Pane which="list" testid="list" head={heading} pinned={pinned} />
+      <Pane which="list" testid="list" head={heading} pinned={pinned}>
+        {listed}
+      </Pane>
       <Pane which="detail" testid="detail">
         {detail}
       </Pane>

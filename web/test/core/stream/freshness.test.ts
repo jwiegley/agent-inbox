@@ -20,7 +20,7 @@
 import { describe, expect, it } from "vitest";
 import * as L from "../../../src/core/lines";
 import type { Connection, SyncState } from "../../../src/core/net/sync";
-import { connectionSegment, freshnessSegments, freshnessText } from "../../../src/core/stream/freshness";
+import { connectionSegment, freshnessParts, freshnessSegments, freshnessText } from "../../../src/core/stream/freshness";
 import type { Segment } from "../../../src/core/stream/freshness";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
@@ -120,9 +120,26 @@ describe("the first segment", () => {
   it("only the state live reads live (7.4)", () => {
     expect(connectionSegment("live", c, T0 + 14_999, "UTC")).toBe("Live \u00B7 synced 14 s ago");
     expect(connectionSegment("live", c, T0 - 5_000, "UTC")).toBe("Live \u00B7 synced 0 s ago");
-    for (const state of ["hidden", "syncing", "resyncing", "connecting", "backoff", "unpaired"] as const)
+    for (const state of ["hidden", "syncing", "resyncing", "connecting", "backoff"] as const)
       expect(connectionSegment(state, c, T0 + 60_000, "America/Los_Angeles"), state).toBe("Offline \u00B7 last synced 14:20");
     expect(connectionSegment("syncing", { ...c, lastSyncedMs: null }, T0, "UTC")).toBe("Offline");
+  });
+
+  // The coordinator's ruling of 2026-11-17 (A1): with no pairing in force
+  // nothing is wrong and nothing is offline, so the line says that the
+  // browser is not paired, in the pairing screen's own words. `Offline` is
+  // for a paired browser that cannot reach hera.
+  it("anUnpairedBrowserSaysSoAndIsNotOffline", () => {
+    const none: Connection = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null };
+    expect(connectionSegment("unpaired", none, T0, LA)).toBe("This browser is not paired.");
+    expect(connectionSegment("unpaired", none, T0, LA)).toBe(L.notPaired);
+    // Whatever was synced under a pairing that has ended, the line names no sync.
+    expect(connectionSegment("unpaired", c, T0 + 60_000, LA)).toBe("This browser is not paired.");
+    // It is the whole line: no health and no counts stand without a pairing.
+    expect(freshnessSegments({ state: "unpaired", connection: none, alarms: 0, health: null, counts: null, nowMs: T0, timeZone: LA }))
+      .toEqual([{ kind: "connection", text: "This browser is not paired." }]);
+    // A fault still stands in its place: a page whose database another tab took says to reload it.
+    expect(connectionSegment("unpaired", { ...none, fault: "internal" }, T0, LA)).toBe("This page stopped on an error. Reload it.");
   });
 
   it("a refusal replaces the segment, and the clock line comes before it", () => {
@@ -168,6 +185,23 @@ describe("the line's segments (C10.2)", () => {
   it("whatHeraHasNotSentAddsNothing", () => {
     expect(freshnessSegments({ state: "syncing", connection: { ...c, lastSyncedMs: null }, alarms: 0, health: null, counts: null, nowMs: T0, timeZone: "UTC" }))
       .toEqual([{ kind: "connection", text: "Offline" }]);
+  });
+
+  // The line's elements (the look-and-feel addendum, 4.10): each segment is
+  // drawn in an element of its own, and the elements' texts read one after
+  // another are the line as freshnessText joins it.
+  it("theLinesPartsReadTogetherAreTheLine", () => {
+    const health = healthOf(writes(false), hosts(["clio", false, T0 - 7_200_000]));
+    const segments = segmentsOf({ alarms: 1, health, counts: countsOf(1) });
+    const parts = freshnessParts(segments);
+    expect(parts).toEqual([
+      { kind: "connection", text: "Live \u00B7 synced 4 s ago" }, { kind: "alarms", text: " \u00B7 1 alarm" },
+      { kind: "answersPaused", text: " \u00B7 Answers paused on hera" }, { kind: "hostUnreachable", text: " \u00B7 clio unreachable 2h" },
+      { kind: "toCheck", text: " \u00B7 1 to check" }]);
+    expect(parts.map((part) => part.text).join("")).toBe(freshnessText(segments));
+    // One segment is one part, as it stands; and no segment is no part.
+    expect(freshnessParts(plain("Offline"))).toEqual(plain("Offline"));
+    expect(freshnessParts([])).toEqual([]);
   });
 
   // The coordinator's ruling on the closing wave's fault: the first segment is

@@ -637,6 +637,7 @@ export const STATES: readonly GalleryState[] = [
 
   { id: "freshness-live", component: "freshness", render: () => <Freshness state="live" line={LIVE_LINE} /> },
   { id: "freshness-offline", component: "freshness", render: () => <Freshness state="backoff" line={OFFLINE_LINE} /> },
+  { id: "freshness-unpaired", component: "freshness", render: () => <Freshness state="unpaired" line={L.notPaired} /> },
   { id: "freshness-alarm", component: "freshness", render: freshnessWithAlarms },
 
   { id: "cover-shown", component: "cover", page: true, render: () => onePane(true) },

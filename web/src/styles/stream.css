@@ -1,0 +1,97 @@
+/* The stream's own sheet (S5.1, S5.2; the look-and-feel addendum, 4.3 and
+   12.2): where the parts of the stream's screen stand. How a row, a tag, a
+   mark, a run heading, the pill and the empty line look is base.css's, on the
+   tokens; nothing here names a colour, a size of type or a corner, and
+   nothing is fetched. A row's least height of 4rem, its touch action, the two
+   lines its line is cut to and the least size of a control are base.css's
+   too (.row, .row-line, .btn), and so is a run heading's keeping to the top
+   of its scroller (.run-head). */
+
+/* The pill's place: at the top of what scrolls, and it stays there. It takes
+   no room, so that the pill's coming moves no row under a finger. */
+.stream-pill {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: var(--z-pill);
+}
+
+/* The pill hangs under its place, at the middle of the list, over the rows. */
+.stream-pill > .pill {
+  top: var(--s-4);
+  bottom: auto;
+  inset-inline-end: 50%;
+  translate: 50% 0;
+  white-space: nowrap;
+}
+
+/* An unreachable host's row and the outbox's: a row of the list, with the rule under it. */
+.stream-group {
+  border-bottom: 1px solid var(--line);
+}
+
+/* The label of a row's control: the kind's column, of one width on every
+   row, and beside it the row's lines, one under another. */
+.stream-row {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  column-gap: var(--s-4);
+  row-gap: var(--s-2);
+  align-items: baseline;
+}
+
+/* The kind's column: the unopened dot's place, the kind's tag, and the mark
+   of a risky item after it. */
+.stream-row-kind {
+  grid-column: 1;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+/* The dot's place is kept on a row that has none, so that the tag stands at
+   the same place on every row. */
+.stream-row-dot {
+  flex: none;
+  align-self: center;
+  display: flex;
+  width: 0.5rem;
+}
+
+/* Line one: the title, the host, and the age at the far end. */
+.stream-row-head {
+  grid-column: 2;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+/* The host keeps to its line and gives way with the title, each cut with an
+   ellipsis, so that a narrow row never grows wider than its list. */
+.stream-row-head > .row-host {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stream-row-head > .row-age {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/* Line two, and under it the marks, each a word that wraps with the others. */
+.stream-row > .row-line,
+.stream-row-marks {
+  grid-column: 2;
+}
+
+.stream-row-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-5);
+}

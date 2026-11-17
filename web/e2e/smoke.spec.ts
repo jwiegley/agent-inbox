@@ -61,7 +61,8 @@ test("an unpaired browser sees the unpaired screen, laid out for its width", asy
   await expect(page.getByTestId("unpaired")).toHaveText("This browser is not paired.");
   await expect(page.getByTestId("app")).toHaveAttribute("data-phase", "unpaired");
   await expect(page.getByTestId("app")).toHaveAttribute("data-layout", info.project.name.endsWith("phone") ? "one" : "three");
-  await expect(page.getByTestId("freshness")).toHaveText("Offline");
+  // With no pairing in force nothing is offline: the line says that the browser is not paired.
+  await expect(page.getByTestId("freshness")).toHaveText("This browser is not paired.");
   expect(await page.evaluate(() => [window.isSecureContext, typeof crypto.subtle.generateKey])).toEqual([true, "function"]);
 });
 

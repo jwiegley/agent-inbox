@@ -9,7 +9,7 @@
 // gateway's `health` and `counts` or from the page's own connection; nothing
 // here is counted from rows (C1.1).
 import {
-  answersPaused, clockDiffers, herasAnswerCouldNotBeRead, hm, hostUnreachable, live, notificationsDown, notificationsLimited, offline,
+  answersPaused, clockDiffers, herasAnswerCouldNotBeRead, hm, hostUnreachable, live, notPaired, notificationsDown, notificationsLimited, offline,
   pageStoppedOnAnError, scannerSilent, standingAlarms, storeCouldNotBeRead, toCheck,
 } from "../lines";
 import type { Connection, FaultKind, SyncState } from "../net/sync";
@@ -35,9 +35,12 @@ function faultLine(kind: FaultKind): string {
 // the state `live` and in no other, `Live`, with the whole seconds since hera
 // was last heard, rounded down and never negative, so that a clock set back
 // reads 0. Else, while a fault stands, the fault's line: the page is not
-// offline, and the line says what is wrong instead. Else `Offline`, with the
-// time of the last sync that reached hera's head, or alone when the page has
-// never synced.
+// offline, and the line says what is wrong instead. Else, in the state
+// `unpaired`, with no pairing in force, the pairing screens' own line that
+// the browser is not paired: nothing is wrong there, and nothing is offline.
+// Else `Offline`, which is for a paired browser that cannot reach hera, with
+// the time of the last sync that reached hera's head, or alone when the page
+// has never synced.
 export function connectionSegment(state: SyncState["name"], connection: Connection, nowMs: number, timeZone: string): string {
   if (connection.clockOff) return clockDiffers;
   if (connection.refusalLine !== null) return connection.refusalLine;
@@ -46,6 +49,7 @@ export function connectionSegment(state: SyncState["name"], connection: Connecti
     return live(heard === null ? 0 : Math.max(0, Math.floor((nowMs - heard) / 1000)));
   }
   if (connection.fault !== null) return faultLine(connection.fault);
+  if (state === "unpaired") return notPaired;
   return offline(connection.lastSyncedMs === null ? null : hm(connection.lastSyncedMs, timeZone));
 }
 
@@ -112,7 +116,18 @@ export function freshnessSegments(p: {
   return segments;
 }
 
+// What joins two segments of the line: a middle dot between spaces (C10.2).
+const JOINT = " \u00B7 ";
+
 // The segments as one line, joined by a middle dot between spaces (C10.2).
 export function freshnessText(segments: readonly Segment[]): string {
-  return segments.map((segment) => segment.text).join(" \u00B7 ");
+  return segments.map((segment) => segment.text).join(JOINT);
+}
+
+// The line as its elements draw it (the look-and-feel addendum, 4.10), one
+// part for each segment and of its kind: the first segment's text as it
+// stands, and each later one's after the joint that stands before it, so
+// that the parts' texts read one after another are freshnessText's line.
+export function freshnessParts(segments: readonly Segment[]): Segment[] {
+  return segments.map((segment, index) => (index === 0 ? segment : { kind: segment.kind, text: JOINT + segment.text }));
 }

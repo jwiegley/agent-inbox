@@ -273,6 +273,10 @@ describe("base.css", () => {
     expectDecls(base, ".freshness-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "border": "1px solid var(--attention)" });
     expectDecls(base, '.freshness[data-state="live"] .freshness-dot', { "background-color": "var(--ok)", "border-color": "var(--ok)" });
     expectDecls(base, '.freshness:not([data-state="live"])', { "color": "var(--attention)" });
+    // With no pairing in force nothing is wrong (the coordinator's ruling A1): the line is muted, in a rule of the same weight that stands after the one above.
+    expectDecls(base, '.freshness[data-state="unpaired"]', { "color": "var(--text-muted)" });
+    const selectors = rules(base).map((rule) => rule.selector);
+    expect(selectors.indexOf('.freshness[data-state="unpaired"]')).toBeGreaterThan(selectors.indexOf('.freshness:not([data-state="live"])'));
     expectDecls(base, '.freshness-seg[data-kind="alarm"]', { "color": "var(--danger)" });
     expectDecls(base, ".cover", {
       "display": "none", "position": "fixed", "inset": "0", "z-index": "var(--z-cover)", "background-color": "var(--bg)", "color": "var(--line-strong)",
@@ -587,9 +591,9 @@ describe("base.css", () => {
     // Whatever scrolls in the chat's sheet keeps its scroll to itself, as in the base.
     for (const rule of rules(chat).filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
       expect(decl(chat, rule.selector, "overscroll-behavior"), rule.selector).toBe("contain");
-    // The chat's sheet stands on the tokens and the base: it is imported after them, and before the app.
+    // The chat's sheet and the stream's stand on the tokens and the base: each is imported after them, and before the app.
     const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
-    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css"]);
+    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css", "./styles/stream.css"]);
   });
 
   // The countdown bar is motion (4.11): for a reader who asked for less it is

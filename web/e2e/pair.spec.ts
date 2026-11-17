@@ -30,7 +30,8 @@ test("aBrowserPairsAndItsFirstSyncGoesLive", async ({ page, profile }) => {
   await page.goto("/stream");
   const freshness = page.getByTestId("freshness");
   await expect(freshness).toHaveAttribute("data-state", "live");
-  await expect(freshness).toHaveText(/^Live \u00B7 synced \d+ s ago$/);
+  // The line begins with what the page hears of hera; what hera's health and counts report amiss follows it.
+  await expect(freshness).toHaveText(/^Live \u00B7 synced \d+ s ago/);
   await expect(page).toHaveTitle(/^Inbox( \(\d+\))?$/);
   await page.getByTestId("nav-settings").click();
   await expect(page).toHaveURL(/\/settings$/);
@@ -45,6 +46,11 @@ test("theFragmentIsGoneBeforeAnythingIsSent", async ({ fresh }) => {
   page.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/v1/")) api.push(r.url()); });
   await page.goto(await pairing.link());
   await expect(page.getByTestId("pair-button")).toHaveText("Pair this browser");
+  // On a pairing screen nothing is wrong and nothing is offline: the freshness line says that the browser is not paired, with no dot of a fault.
+  const freshness = page.getByTestId("freshness");
+  await expect(freshness).toHaveText("This browser is not paired.");
+  await expect(freshness).toHaveAttribute("data-state", "unpaired");
+  await expect(freshness.locator(".freshness-dot")).toHaveCount(0);
   expect(new URL(page.url()).hash).toBe("");
   expect(new URL(page.url()).pathname).toBe("/pair");
   expect(api).toEqual([]);                                          // nothing before the tap (5.2 step 3)

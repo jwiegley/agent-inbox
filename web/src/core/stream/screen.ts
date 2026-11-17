@@ -1,0 +1,119 @@
+// The stream's screen as one value (S5.1 to S5.3, S5.7; the design, 7.4 and
+// section 8): what StreamScreen.tsx draws, row for row, in the words it
+// shows. The model says which rows there are (model.ts), the drawn stream
+// under which identity each is drawn and which are kept after their items
+// left (drawn.ts), and the row what an item's row reads (row.ts); this file
+// puts them together and composes nothing of its own but through lines.ts.
+//
+// A row presents the copy mergeDisplay picks of the stored snapshot and the
+// copy in memory, so a Positron item's row reads `Positron item` until its
+// copy comes, and again once the snapshot has moved past the copy (C1.6).
+import { hm, hms, inbox, notSentReview, rowState, streamClear, unreachableSince } from "../lines";
+import { mergeDisplay } from "../positron/merge";
+import type { Item } from "../wire/item";
+import { parseWireTime } from "../wire/time";
+import type { DrawnRow, DrawnStream } from "./drawn";
+import type { LocalState, Run } from "./local";
+import { rowId } from "./model";
+import type { StreamView } from "./model";
+import { presentRow } from "./row";
+import type { RowPresentation } from "./row";
+
+// A row as the screen draws it. `key` is its identity in the list (drawn.ts).
+//
+// - item: an item's row. `state` is what a reader of the page hears after the
+//   row's label, why it is dimmed and `unopened`, or null for neither.
+// - departing: a row kept where it was after its item left the stream while a
+//   finger was down. `reason` is the item's `reason.text` as hera sent it,
+//   and empty where the item left with none.
+// - group: an unreachable host's row at the end of its run. `rows` are its
+//   items' rows while the group is open, and none while it is shut.
+// - review: the outbox's answers too old to go by themselves.
+export type ScreenRow =
+  | { type: "item"; key: string; itemId: string; row: RowPresentation; state: string | null; positron: boolean }
+  | { type: "departing"; key: string; itemId: string; row: RowPresentation; reason: string }
+  | { type: "group"; key: string; host: string; line: string; open: boolean; rows: ScreenRow[] }
+  | { type: "review"; key: string; run: Run; line: string };
+
+// The screen. Both runs are always there, the blocking one first, each with
+// its header's line and its rows; the screen draws no header over a run with
+// no row. `clear` is the line of an empty stream, or null.
+export interface StreamScreenModel { title: string; runs: { run: Run; header: string; rows: ScreenRow[] }[]; pill: string | null; filterBar: string | null; clear: string | null }
+
+// How long the row a link arrived at keeps its ring (the look-and-feel addendum, section 6).
+export const ARRIVED_FOR_MS = 4_000;
+
+// The screen of `view`, the model's, as `drawn` draws its rows, at `nowMs`
+// with clock times in `timeZone`. `local` is the device's own marks,
+// `rowCopies` the Positron copies with their text by item id, and
+// `openGroups` the ids of the unreachable hosts' rows John has opened.
+//
+// `clear` is `Stream clear` with the second of the last sync, and only when
+// nothing is left: a sync has ended on what the stream shows (`synced`), at a
+// time the page knows; neither run has a row, a kept one and the outbox's
+// among them; no arrival waits behind the pill; and no filter is on, since a
+// filter that hides every row hides rows. Before the first sync it is always
+// null: a stream never synced is not known to be clear (7.4).
+export function streamScreen(p: { view: StreamView; drawn: DrawnStream; local: LocalState; rowCopies: ReadonlyMap<string, Item>; openGroups: ReadonlySet<string>;
+  synced: boolean; lastSyncedMs: number | null; nowMs: number; timeZone: string }): StreamScreenModel {
+  const present = (item: Item): RowPresentation => presentRow(mergeDisplay(item, p.rowCopies.get(item.id) ?? null), p.local, p.nowMs, p.timeZone);
+  const itemRow = (item: Item): ScreenRow => {
+    const row = present(item);
+    return { type: "item", key: p.drawn.keyOf(item.id), itemId: item.id, row, state: rowState(row.dimmed, row.unopened), positron: item.positron };
+  };
+  const screenRow = ({ id, content }: DrawnRow): ScreenRow => {
+    switch (content.type) {
+      case "item": return itemRow(content.item);
+      case "departing": return { type: "departing", key: id, itemId: content.item.id, row: present(content.item), reason: content.item.reason?.text ?? "" };
+      case "unreachable": {
+        const since = content.since === null ? null : parseWireTime(content.since);
+        const open = p.openGroups.has(id);
+        return { type: "group", key: id, host: content.host, line: unreachableSince(content.host, since === null ? null : hm(since, p.timeZone), content.items.length),
+          open, rows: open ? content.items.map(itemRow) : [] };
+      }
+      case "notSent": return { type: "review", key: id, run: content.run, line: notSentReview(content.count) };
+    }
+  };
+  const blocking = p.drawn.rows("blocking", p.view.blocking).map(screenRow);
+  const rest = p.drawn.rows("rest", p.view.rest).map(screenRow);
+  const nothingLeft = blocking.length === 0 && rest.length === 0 && p.view.pill === null && p.view.filter === null && !p.drawn.isKeeping;
+  return {
+    title: p.view.title,
+    runs: [{ run: "blocking", header: p.view.blockingHeader, rows: blocking }, { run: "rest", header: p.view.restHeader, rows: rest }],
+    pill: p.view.pill,
+    filterBar: p.view.filterBar,
+    clear: p.synced && p.lastSyncedMs !== null && nothingLeft ? streamClear(hms(p.lastSyncedMs, p.timeZone)) : null,
+  };
+}
+
+// What follows the heading's name in the stream's title, `44 \u00B7 11 on
+// clio` of inboxTitle's line: the root heading draws the name in its own
+// treatment and the rest after it (the look-and-feel addendum, section 11).
+// null for a title that is the name alone, as before the first sync.
+export function titleRest(title: string): string | null {
+  const rest = title.startsWith(inbox) ? title.slice(inbox.length).trimStart() : title;
+  return rest === "" ? null : rest;
+}
+
+// A run's header as its heading draws it (the look-and-feel addendum, 4.3):
+// its words, and its count with the space before it, which stands in an
+// element of its own; null for a header with no count, as before the first
+// sync. The two read one after the other are the header as lines.ts gave it.
+export function headerParts(header: string): { words: string; count: string | null } {
+  const found = /^(.*)( \d+)$/.exec(header);
+  return found === null ? { words: header, count: null } : { words: found[1] ?? "", count: found[2] ?? null };
+}
+
+// The row a link's tag names among the rows `view` shows (the look-and-feel
+// addendum, section 6): its item's id, and the id of the unreachable host's
+// group that holds it, which is opened first; null while no row shown is that
+// item's.
+export function rowOfTag(view: StreamView, tag: string): { itemId: string; group: string | null } | null {
+  for (const row of [...view.blocking, ...view.rest]) {
+    if (row.type === "item" && row.item.tag === tag) return { itemId: row.item.id, group: null };
+    if (row.type !== "unreachable") continue;
+    const held = row.items.find((item) => item.tag === tag);
+    if (held !== undefined) return { itemId: held.id, group: rowId(row) };
+  }
+  return null;
+}

@@ -26,6 +26,7 @@ import type { TrustedTypesLike } from "./policy";
 import { browserChannel, browserLocks, registerWorker } from "./ports";
 import "./styles/base.css";
 import "./styles/chat.css";
+import "./styles/stream.css";
 import { App } from "./ui/App";
 import { browserThemePort } from "./ui/theme";
 
