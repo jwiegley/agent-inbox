@@ -1,0 +1,461 @@
+// The pairing flow (the design, 5.2 and 5.4): from a pairing code to a key
+// hera has taken. It ports the native app's PairingFlow as 5.2 changes it: one
+// key, no probe, no roster key and no rekey, a tap before anything is sent,
+// and a wait that a reload takes up again.
+//
+// 1. A code is offered, from the page's fragment or from pasted text. Nothing
+//    is sent: the step is `ready`, and says whether a pairing would replace
+//    the key the page keeps.
+// 2. The tap. Persistent storage is asked for (5.4); a key is made and staged
+//    as the pending one; `POST /v1/pair` goes, signed by that key under
+//    `pair:` (C4.4).
+// 3. hera's 202 carries the comparison code, which the page computes for
+//    itself from the code, the key and its own origin. Codes that differ end
+//    the attempt. Codes that match name the pending key: the device id, the
+//    time of the POST and the six digits, from which a reloaded page resumes.
+// 4. The wait. John compares the code and confirms at hera's terminal;
+//    meanwhile the page asks `GET /v1/sync` every 2 s, signed by the pending
+//    key under the device's id, which hera answers 403 `device_pending`.
+// 5. An answer hera gives only to a device it has taken, a 200 or a 410
+//    `resync`, is the proof. Then, and only then, the pending key becomes the
+//    active one, in one transaction with the wipe a new pairing brings
+//    (commitPairing of store/db.ts).
+//
+// So the key of a working pairing, and its stores, stay as they were through
+// every way an attempt can fail, and a key hera may never confirm is never
+// the page's own (the plan's Review Focus 3). Every way an attempt ends
+// unpaired drops its pending key.
+//
+// The step changes at once, with what the flow is about; the key store
+// follows. No method here rejects: what fails is a step with its line.
+import { comparisonCode } from "../crypto/comparison";
+import { generateKey } from "../crypto/key";
+import type { KeyStore, NewKey, PendingKey } from "../crypto/key";
+import { groupCode, notAPairingLink, pairingCodesDiffer, pairingHeraDidNotAnswer, pairingKeysUnusable, pairingLapsed } from "../lines";
+import { GatewayError } from "../net/client";
+import type { GatewayClient, Identity } from "../net/client";
+import { pair, sync } from "../net/endpoints";
+import { Cell } from "../observe";
+import { commitPairing } from "../store/db";
+import { codeFromPaste } from "./pairLink";
+
+// Where a pairing is.
+// - idle: no code, nothing in flight.
+// - ready: a code waits for the tap; `replacing` when the page keeps an
+//   active key, which the pairing would replace (`Replace this browser's
+//   pairing?`).
+// - posting: from the tap to hera's answer to the POST.
+// - confirm: the wait. `code` is the comparison code as shown, `239 620`;
+//   `line` is hera's own while it answers `device_pending`, null before its
+//   first such answer.
+// - paired: hera took the device and the key is the active one.
+// - failed: `line` says why, hera's own or one of lines.ts.
+export type PairingStep =
+  | { name: "idle" }
+  | { name: "ready"; replacing: boolean }
+  | { name: "posting" }
+  | { name: "confirm"; code: string; line: string | null }
+  | { name: "paired" }
+  | { name: "failed"; line: string };
+
+// How often the wait asks, after the last answer (C6.3).
+export const POLL_MS = 2_000;
+// How long hera keeps a pending device after its POST (C6.3; the design, 5.2).
+export const PENDING_MS = 600_000;
+
+export interface PairingDeps {
+  // The page's database, which the commit writes: the nine stores in one transaction.
+  db: IDBDatabase;
+  keys: KeyStore;
+  // The page's own origin, as `location.origin` spells it: it goes in the pairing body and into the comparison code.
+  origin: string;
+  // The bundle id, 64 hex, which the pairing body and every poll report.
+  bundle: string;
+  // A client that signs as `identity`: the attempt's own key, under `pair:`
+  // and then under the device id of hera's 202. It is never the page's
+  // client, whose key is the active one.
+  clientFor: (identity: Identity) => Pick<GatewayClient, "call">;
+  // The time, in milliseconds since 1970.
+  now: () => number;
+  // Resolves once `ms` have passed; rejects, and leaves nothing behind, when `signal` aborts first.
+  sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+  // Asks the browser for persistent storage (5.4). It is called within the tap; what it answers is read elsewhere.
+  persist: () => Promise<boolean>;
+  // hera has taken the device, and the stores are about to change: whatever
+  // works for the pairing in force ends here. Nothing is committed before it
+  // has resolved.
+  beforeCommit: () => Promise<void>;
+  // The key of `deviceId` is the active one, and the stores are a new pairing's.
+  onPaired: (deviceId: string) => Promise<void>;
+  // Makes a pairing's key; crypto/key.ts's generateKey unless given.
+  generateKey?: () => Promise<NewKey>;
+}
+
+// The functions of PairingDeps, each to be called with no receiver.
+type Functions = Required<Pick<PairingDeps, "clientFor" | "now" | "sleep" | "persist" | "beforeCommit" | "onPaired" | "generateKey">>;
+
+// The page's own functions refuse to run as members of another object, the
+// one that holds them here included. So each function is taken out of `deps`
+// once and called by its own name, as client.ts does.
+function detached(deps: PairingDeps): Functions {
+  const { clientFor, now, sleep, persist, beforeCommit, onPaired, generateKey: makeKey = generateKey } = deps;
+  return {
+    clientFor: (identity) => clientFor(identity),
+    now: () => now(),
+    sleep: (ms, signal) => sleep(ms, signal),
+    persist: () => persist(),
+    beforeCommit: () => beforeCommit(),
+    onPaired: (deviceId) => onPaired(deviceId),
+    generateKey: () => makeKey(),
+  };
+}
+
+// One thing the flow is about: an offer being read, or an attempt, from its
+// tap or from a resume to the way it ends. There is one at a time; the next
+// ends it, and work that was begun for it sees, after each wait, that it is
+// the flow's no more.
+interface Turn {
+  // Ends the turn's call or its wait.
+  readonly stop: AbortController;
+  // True once hera has taken the device: nothing ends the turn then.
+  committing: boolean;
+  // Ends the wait between two polls, or two commits, at once; null while none is waited.
+  wake: (() => void) | null;
+}
+
+// hera's own refusal, or null: no answer, an answer that cannot be read, or
+// an answer outside 2xx that brought no body of C0.6's. That last one came
+// from something between the page and hera, and is no word of hera's.
+function refusalOf(error: unknown): { status: number | null; code: string; reason: string } | null {
+  if (!(error instanceof GatewayError) || error.refusal === null || error.refusal.error.code === "") return null;
+  return { status: error.status, code: error.refusal.error.code, reason: error.refusal.error.reason };
+}
+
+// The line for a POST that failed: hera's refusal as it stands (C11.1); no
+// answer of hera's, or one that cannot be read; and anything else, which the
+// key threw before a request was made.
+function lineForPost(error: unknown): string {
+  const refusal = refusalOf(error);
+  if (refusal !== null) return refusal.reason;
+  return error instanceof GatewayError ? pairingHeraDidNotAnswer : pairingKeysUnusable;
+}
+
+// What a poll that was not answered 2xx says of the pending device.
+// - pending: hera keeps it, and `line` is hera's.
+// - taken: a 410 `resync` is an answer hera gives only to a device it has taken.
+// - lapsed: hera no longer knows the key, or has revoked the device.
+// - refused: any other refusal of hera's, with its line.
+// - silent: no answer of hera's. Nothing is known, and the poll is made again.
+type Poll = { is: "pending"; line: string } | { is: "taken" } | { is: "lapsed" } | { is: "refused"; line: string } | { is: "silent" };
+
+function pollOf(error: unknown): Poll {
+  const refusal = refusalOf(error);
+  if (refusal === null) return { is: "silent" };
+  const { status, code, reason } = refusal;
+  if (status === 403 && code === "device_pending") return { is: "pending", line: reason };
+  if (status === 410 && code === "resync") return { is: "taken" };
+  if ((status === 401 && code === "unknown_key") || (status === 403 && code === "device_revoked")) return { is: "lapsed" };
+  return { is: "refused", line: reason };
+}
+
+export class PairingFlow {
+  // Where the pairing is. A listener is told each step as it is taken.
+  readonly step: Cell<PairingStep> = new Cell<PairingStep>({ name: "idle" });
+
+  readonly #db: IDBDatabase;
+  readonly #keys: KeyStore;
+  readonly #origin: string;
+  readonly #bundle: string;
+  readonly #fn: Functions;
+  // The one-time code that waits for its tap; null once an attempt has taken it, or it is forgotten.
+  #code: string | null = null;
+  // What the flow is about now; null while nothing is in flight.
+  #turn: Turn | null = null;
+
+  constructor(deps: PairingDeps) {
+    this.#db = deps.db;
+    this.#keys = deps.keys;
+    this.#origin = deps.origin;
+    this.#bundle = deps.bundle;
+    this.#fn = detached(deps);
+  }
+
+  // Takes a pairing code, from the page's fragment or from pasted text.
+  // Nothing is sent: the step becomes `ready`, and waits for the tap.
+  //
+  // While `posting`, and once hera has taken the device, the offer is
+  // ignored. While `confirm` it replaces the wait: the poll stops, the
+  // pending key is dropped, and the step is `ready` for the new code.
+  async offer(code: string): Promise<void> {
+    const step = this.step.get().name;
+    if (step === "posting" || this.#turn?.committing === true) return;
+    const turn = this.#take();
+    this.#code = code;
+    if (step === "confirm") await this.#dropPending();
+    let replacing: boolean;
+    try {
+      replacing = (await this.#keys.active()) !== null;
+    } catch {
+      // Whether a key would be replaced cannot be read, and John is not asked to pair on a guess.
+      await this.#fail(turn, pairingKeysUnusable);
+      return;
+    }
+    if (this.#turn !== turn) return;
+    this.#turn = null;
+    this.step.set({ name: "ready", replacing });
+  }
+
+  // Takes pasted text: a bare code, or the page's own pairing link, is
+  // offered as a code from the fragment is. Any other text is
+  // `Not a pairing link.` while no attempt runs, and leaves an attempt that
+  // runs as it is.
+  async paste(text: string): Promise<void> {
+    const code = codeFromPaste(text, this.#origin);
+    if (code !== null) {
+      await this.offer(code);
+      return;
+    }
+    const step = this.step.get().name;
+    if (step === "posting" || step === "confirm") return;
+    this.#turn?.stop.abort();
+    this.#turn = null;
+    this.#code = null;
+    this.step.set({ name: "failed", line: notAPairingLink });
+  }
+
+  // The tap, from `ready` only: asks for persistent storage, makes the key
+  // and stages it as the pending one, posts the pairing, and checks hera's
+  // comparison code against the page's own. It resolves when the wait has
+  // begun, in `confirm`, or the attempt has failed; the wait goes on by
+  // itself.
+  async pair(): Promise<void> {
+    const code = this.#code;
+    if (this.step.get().name !== "ready" || code === null) return;
+    const turn = this.#take();
+    this.#code = null;
+    this.step.set({ name: "posting" });
+    try {
+      // Asked first, within the tap, which is the user's gesture (5.4).
+      await this.#fn.persist();
+    } catch {
+      // Whatever the browser answers, the pairing goes on; Settings says which holds.
+    }
+    if (this.#turn !== turn) return;
+    let key: NewKey;
+    let own: string;
+    try {
+      key = await this.#fn.generateKey();
+      own = await comparisonCode(code, key.point, this.#origin);
+      if (this.#turn !== turn) return;
+      await this.#keys.stage(key);
+    } catch {
+      await this.#fail(turn, pairingKeysUnusable);
+      return;
+    }
+    if (this.#turn !== turn) return;
+    const identity: Identity = { deviceId: null, privateKey: key.privateKey, point: key.point };
+    const postedAt = this.#fn.now();
+    let deviceId: string;
+    let heras: string;
+    try {
+      const request = pair({ code, sigKey: key.point, origin: this.#origin, bundle: this.#bundle });
+      const accepted = await this.#fn.clientFor(identity).call(request, turn.stop.signal);
+      deviceId = accepted.device_id;
+      heras = accepted.comparison_code;
+    } catch (error) {
+      await this.#fail(turn, lineForPost(error));
+      return;
+    }
+    if (this.#turn !== turn) return;
+    if (heras !== own) {
+      // Another key was enrolled under this code, or the page is served under another name than hera knows.
+      await this.#fail(turn, pairingCodesDiffer);
+      return;
+    }
+    try {
+      await this.#keys.accepted(deviceId, postedAt, own);
+    } catch {
+      // A pending key without its device id could never be committed.
+      await this.#fail(turn, pairingKeysUnusable);
+      return;
+    }
+    if (this.#turn !== turn) return;
+    this.step.set({ name: "confirm", code: groupCode(own), line: null });
+    void this.#wait(turn, { ...identity, deviceId }, postedAt);
+  }
+
+  // At each open of the page: takes up a wait that a reload interrupted. A
+  // pending key that hera named less than 600 s ago resumes its wait, in
+  // `confirm` with the code it kept; one named longer ago is dropped, with
+  // the lapse's line; one hera never named is dropped, and the step stays
+  // `idle`. It does nothing unless the step is `idle` with nothing in flight.
+  async resume(): Promise<void> {
+    if (this.step.get().name !== "idle" || this.#turn !== null) return;
+    const turn = this.#take();
+    let pending: PendingKey | null;
+    try {
+      pending = await this.#keys.pending();
+    } catch {
+      pending = null;
+    }
+    if (this.#turn !== turn) return;
+    if (pending === null) {
+      this.#turn = null;
+      return;
+    }
+    const { deviceId, postedAt, code } = pending;
+    if (deviceId === null || postedAt === null || code === null) {
+      this.#turn = null;
+      await this.#dropPending();
+      return;
+    }
+    if (this.#fn.now() - postedAt >= PENDING_MS) {
+      await this.#fail(turn, pairingLapsed);
+      return;
+    }
+    this.step.set({ name: "confirm", code: groupCode(code), line: null });
+    void this.#wait(turn, { deviceId, privateKey: pending.privateKey, point: pending.point }, postedAt);
+  }
+
+  // Ends whatever is in flight: the wait stops, a pending key is dropped, the
+  // code is forgotten, and the step is `idle`. Once hera has taken the device
+  // it does nothing: the commit is never given up.
+  async cancel(): Promise<void> {
+    if (this.#turn?.committing === true) return;
+    this.#turn?.stop.abort();
+    this.#turn = null;
+    this.#code = null;
+    this.step.set({ name: "idle" });
+    await this.#dropPending();
+  }
+
+  // Asks at once, as when the page comes back to the front: the wait between two polls ends now.
+  wake(): void {
+    this.#turn?.wake?.();
+  }
+
+  // A new turn in place of the one before it, which is ended.
+  #take(): Turn {
+    this.#turn?.stop.abort();
+    const turn: Turn = { stop: new AbortController(), committing: false, wake: null };
+    this.#turn = turn;
+    return turn;
+  }
+
+  // Ends `turn` unpaired with `line`, unless it is the flow's no more: the
+  // step first, then the pending key it may have staged.
+  async #fail(turn: Turn, line: string): Promise<void> {
+    if (this.#turn !== turn) return;
+    this.#turn = null;
+    this.#code = null;
+    this.step.set({ name: "failed", line });
+    await this.#dropPending();
+  }
+
+  // Deletes the pending key, if there is one.
+  async #dropPending(): Promise<void> {
+    try {
+      await this.#keys.dropPending();
+    } catch {
+      // A key that could not be dropped is met again at the next open, by resume, or gives way to the next key staged.
+    }
+  }
+
+  // Step 4: asks hera whether it has taken the device, at once and then
+  // every POLL_MS after the last answer, until hera's proof, a refusal that
+  // ends the attempt, or 600 s after the POST by the page's clock. A poll no
+  // one answers changes nothing and is made again, so that a blip of the
+  // network neither ends the wait nor drops a key hera may be taking. The
+  // 600 s are looked at between two polls: one on its way at that moment is
+  // heard out first, and hera's proof in it still counts.
+  async #wait(turn: Turn, identity: Identity, postedAt: number): Promise<void> {
+    // Nothing of the log is wanted, only whether hera answers the device.
+    const poll = sync({ after: 0, limit: 1, auditAfter: 0, build: this.#bundle });
+    // When hera drops the pending device, by the page's clock.
+    const lapsesAt = postedAt + PENDING_MS;
+    while (this.#turn === turn) {
+      if (this.#fn.now() >= lapsesAt) {
+        await this.#fail(turn, pairingLapsed);
+        return;
+      }
+      let answer: Poll;
+      try {
+        await this.#fn.clientFor(identity).call(poll, turn.stop.signal);
+        answer = { is: "taken" };
+      } catch (error) {
+        answer = pollOf(error);
+      }
+      if (this.#turn !== turn) return;
+      switch (answer.is) {
+        case "taken":
+          await this.#commit(turn);
+          return;
+        case "lapsed":
+          await this.#fail(turn, pairingLapsed);
+          return;
+        case "refused":
+          // hera's fault, or anything else it refuses for, is not its word that the device is active.
+          await this.#fail(turn, answer.line);
+          return;
+        case "pending": {
+          const step = this.step.get();
+          if (step.name === "confirm" && step.line !== answer.line) this.step.set({ ...step, line: answer.line });
+          break;
+        }
+        case "silent":
+          break;
+      }
+      // Never past the moment the pairing lapses.
+      await this.#nap(turn, Math.min(POLL_MS, lapsesAt - this.#fn.now()), turn.stop.signal);
+    }
+  }
+
+  // Step 5: hera has taken the device. From here nothing ends the turn.
+  // beforeCommit is awaited, then the pending key is made the active one and
+  // the other stores are emptied, in one transaction; while either rejects it
+  // is tried again every POLL_MS, and never given up, since hera holds the
+  // key. Until the commit resolves the active key is whatever it was.
+  async #commit(turn: Turn): Promise<void> {
+    turn.committing = true;
+    const deviceId = await this.#committed(turn);
+    this.#turn = null;
+    this.step.set({ name: "paired" });
+    try {
+      await this.#fn.onPaired(deviceId);
+    } catch {
+      // The pairing stands whatever the app could not do after it.
+    }
+  }
+
+  // The device id of the key once it is the active one.
+  async #committed(turn: Turn): Promise<string> {
+    let prepared = false;
+    for (;;) {
+      try {
+        if (!prepared) await this.#fn.beforeCommit();
+        prepared = true;
+        return await commitPairing(this.#db);
+      } catch {
+        // Only wake() cuts this wait short: the end of a turn does not reach a commit.
+        await this.#nap(turn, POLL_MS, null);
+      }
+    }
+  }
+
+  // Waits `ms`, or until wake(), or until `until` aborts, whichever is first.
+  async #nap(turn: Turn, ms: number, until: AbortSignal | null): Promise<void> {
+    if (until?.aborted === true) return;
+    const napping = new AbortController();
+    const end = (): void => napping.abort();
+    until?.addEventListener("abort", end, { once: true });
+    turn.wake = end;
+    try {
+      await this.#fn.sleep(Math.max(0, ms), napping.signal);
+    } catch {
+      // Cut short, by wake() or by the turn's end: whoever waited looks again.
+    } finally {
+      turn.wake = null;
+      until?.removeEventListener("abort", end);
+    }
+  }
+}

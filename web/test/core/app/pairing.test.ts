@@ -1,0 +1,834 @@
+// The pairing link and the pairing flow (the design, 5.2 and 5.4; the plan's
+// Review Focus 3): nothing is sent before the tap, the new key stays pending
+// through every answer but hera's own proof that the device is active, a
+// reload resumes the wait with the same code, and the key of a working pairing
+// stays, with its stores, until its successor is taken.
+//
+// Each test has a flow over a real KeyStore on a database of its own, a real
+// GatewayClient over the scripted fetch at the development gateway's loopback
+// origin, the tests' clock, and the contracts' test key of scalar 1 as the key
+// a pairing makes. One test, of the whole ten minutes, has a stand-in answer
+// its 300 polls, and says so. No test reaches a network or waits for real
+// time. The comparison codes were computed in Python (hashlib) from
+// the design's formula, never by the code under test: 734394 for CODE and
+// 435884 for OTHER, under that key and that origin.
+//
+// PairingFlowTests.swift, PairingFlowContractTests.swift and
+// MacPairingTests.swift are the Swift files these tests translate from; the
+// port ledger says which Swift test each web test holds. A test under a Swift
+// test's name is that test on this flow.
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it } from "vitest";
+import { codeFromFragment, codeFromPaste } from "../../../src/core/app/pairLink";
+import { PENDING_MS, POLL_MS, PairingFlow } from "../../../src/core/app/pairingFlow";
+import type { PairingDeps } from "../../../src/core/app/pairingFlow";
+import { KeyStore, generateKey } from "../../../src/core/crypto/key";
+import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
+import { CALL_TIMEOUT_MS, GatewayClient, GatewayError } from "../../../src/core/net/client";
+import type { Identity } from "../../../src/core/net/client";
+import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
+import { fromBase64Url } from "../../../src/core/wire/hex";
+import { TestClock, settle } from "../../support/clock";
+import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { refusal, syncPage } from "../../support/pages";
+import { ScriptedFetch } from "../../support/scriptedFetch";
+import type { Answer, SentRequest } from "../../support/scriptedFetch";
+
+const ORIGIN = "http://127.0.0.1:7444";
+const BUNDLE = "a".repeat(64);
+// The one-time code of vector P1, and another, PairingFlowContractTests' second link's.
+const CODE = "day6-mTEWr8OgGabwfPAjg";
+const OTHER = "AAAAAAAAAAAAAAAAAAAAAA";
+// The device id hera gives the pairing, and the one of a pairing made before it.
+const DEVICE = "7c1e2b9a40d3";
+const EARLIER = "aaaaaaaaaaaa";
+const GENERATOR = fromBase64Url(GENERATOR_B64URL)!;
+
+const ACCEPTED = { device_id: "7c1e2b9a40d3", state: "pending", awaiting: ["terminal"], comparison_code: "734394", gateway: "hera", env: "dev" };
+const PENDING: Answer = { status: 403, json: refusal("device_pending", "Confirm the code on hera.") };
+const TAKEN: Answer = { status: 200, json: syncPage({ next: 0, head: 0 }) };
+
+// The lines, as Appendix A of the foundation plan has them.
+const WAITING = { name: "confirm", code: "734 394", line: "Confirm the code on hera." };
+const LAPSED = { name: "failed", line: "Pairing lapsed: run agent-inbox pair again." };
+const CODES_DIFFER = { name: "failed", line: "Pairing failed: codes differ" };
+const NO_ANSWER = { name: "failed", line: "Pairing failed: hera did not answer" };
+const KEYS_UNUSABLE = { name: "failed", line: "Pairing failed: this device's keys could not be used" };
+const NOT_A_LINK = { name: "failed", line: "Not a pairing link." };
+
+// Task 14's canonical text of the pairing body for CODE, the test key, ORIGIN and BUNDLE (client.test.ts, everyCallOfC31).
+const PAIR_BODY = '{"build":{"commit":"' + BUNDLE + '","profile_expires_at":null},"code":"day6-mTEWr8OgGabwfPAjg",'
+  + '"key_storage":"webcrypto","model":null,"name":null,"origin":"http://127.0.0.1:7444","os":null,"platform":"web","rekey":null,'
+  + '"roster_guard":"none","roster_key":null,"sig_key":"' + GENERATOR_B64URL + '"}';
+// The poll's query: nothing of the log is asked for but the proof that hera answers the device.
+const POLL_QUERY = "after=0&limit=1&audit_after=0&build=" + BUNDLE;
+
+let f: ScriptedFetch;
+let clock: TestClock;
+let db: IDBDatabase;
+let keys: KeyStore;
+let flow: PairingFlow;
+// How many times persist was called, and how many keys were made.
+let persistCalls: number;
+let made: number;
+// The device ids onPaired was given, in order.
+let paired: string[];
+// What the page's hooks were asked, in order: "persist" and "beforeCommit", and what a test adds.
+let log: string[];
+// Every wait a flow asked the clock for, in milliseconds, in order.
+let sleeps: number[];
+// How long the page was suspended, in milliseconds: its clock went on, and its timers did not.
+let slept: number;
+
+// A bench of its own for a test, or for a second part of one: nothing of the last is kept.
+async function setUp(): Promise<void> {
+  f = new ScriptedFetch();
+  clock = new TestClock();
+  db = await openDb(new IDBFactory());
+  keys = new KeyStore(db);
+  persistCalls = 0;
+  made = 0;
+  paired = [];
+  log = [];
+  sleeps = [];
+  slept = 0;
+  flow = makeFlow();
+}
+
+// The real client, signing as `identity`, over the scripted fetch.
+function clientFor(identity: Identity): GatewayClient {
+  return new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+}
+
+// A flow over the bench, with `over` in place of its parts: a second one is a second opening of the page.
+function makeFlow(over: Partial<PairingDeps> = {}): PairingFlow {
+  return new PairingFlow({
+    db, keys, origin: ORIGIN, bundle: BUNDLE,
+    clientFor,
+    now: () => clock.now() + slept,
+    sleep: (ms, signal) => {
+      sleeps.push(ms);
+      return clock.sleep(ms, signal);
+    },
+    persist: async () => {
+      persistCalls += 1;
+      log.push("persist");
+      return true;
+    },
+    beforeCommit: async () => { log.push("beforeCommit"); },
+    onPaired: async (deviceId) => { paired.push(deviceId); },
+    generateKey: async () => {
+      made += 1;
+      return { privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+    },
+    ...over,
+  });
+}
+
+beforeEach(setUp);
+
+// Brings `of` to the wait: hera takes the POST and answers every poll device_pending.
+async function toConfirm(of: PairingFlow = flow): Promise<void> {
+  f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+  f.on("GET", "/v1/sync", PENDING);
+  await of.offer(CODE);
+  void of.pair();
+  await settle();
+  expect(of.step.get()).toEqual(WAITING);
+}
+
+function posts(): SentRequest[] {
+  return f.requests.filter((sent) => sent.method === "POST" && sent.path === "/v1/pair");
+}
+
+function polls(): SentRequest[] {
+  return f.requests.filter((sent) => sent.method === "GET" && sent.path === "/v1/sync");
+}
+
+function keyId(sent: SentRequest): string | null {
+  return /keyid="([^"]+)"/.exec(sent.headers["signature-input"] ?? "")?.[1] ?? null;
+}
+
+// Whether what was sent verifies under the generator over C4.2's base, rebuilt from the request as it went.
+async function verifies(sent: SentRequest): Promise<boolean> {
+  const digest = sent.headers["content-digest"], input = sent.headers["signature-input"], signature = sent.headers["signature"];
+  if (digest === undefined || input === undefined || signature === undefined || !input.startsWith("inbox=")) return false;
+  if (digest !== await contentDigest(new Uint8Array(sent.body))) return false;
+  return verify(signatureBase(sent.method, sent.path, sent.query, digest, input.slice("inbox=".length)), signature, GENERATOR);
+}
+
+function text(body: Uint8Array): string {
+  return new TextDecoder().decode(body);
+}
+
+// The code a pairing body carries.
+function codeOf(sent: SentRequest): unknown {
+  const body: unknown = JSON.parse(text(sent.body));
+  return typeof body === "object" && body !== null && "code" in body ? body.code : null;
+}
+
+async function plant(store: string, key: string, value: unknown): Promise<void> {
+  const tx = db.transaction(store, "readwrite");
+  tx.objectStore(store).put(value, key);
+  await committed(tx);
+}
+
+function count(store: string): Promise<number> {
+  return requested(db.transaction(store).objectStore(store).count());
+}
+
+// A promise a test settles when it chooses.
+function gate<T>(): { promise: Promise<T>; open: (value: T) => void } {
+  let open: (value: T) => void = () => {};
+  const promise = new Promise<T>((resolve) => { open = resolve; });
+  return { promise, open };
+}
+
+// The database, but that the first `times` transactions over all nine stores,
+// which commitPairing alone opens, are refused.
+function refusingCommits(real: IDBDatabase, times: number): IDBDatabase {
+  let left = times;
+  return new Proxy(real, {
+    get(target, name) {
+      if (name === "transaction") {
+        return (stores: string | string[], mode?: IDBTransactionMode): IDBTransaction => {
+          if (Array.isArray(stores) && stores.length === STORES.length && left > 0) {
+            left -= 1;
+            throw new DOMException("The database refused the transaction.", "UnknownError");
+          }
+          return target.transaction(stores, mode);
+        };
+      }
+      const value: unknown = Reflect.get(target, name, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+describe("the pairing link (5.2)", () => {
+  it("aFragmentIsACodeOrNothing", () => {
+    expect(codeFromFragment("#day6-mTEWr8OgGabwfPAjg")).toBe("day6-mTEWr8OgGabwfPAjg");
+    for (const none of ["", "#", "#day6", "#day6-mTEWr8OgGabwfPAjg&x=1", "day6-mTEWr8OgGabwfPAjg", "##day6-mTEWr8OgGabwfPAjg", "#day6-mTEWr8OgGabwfPAjg\n"])
+      expect(codeFromFragment(none), JSON.stringify(none)).toBeNull();
+  });
+
+  // MacPairingTests.aPastedLinkIsTrimmedAndOtherTextIsNoPairingLink, its two lines that give a link.
+  it("aPastedLinkOrBareCodeGivesItsCode", () => {
+    const link = "http://127.0.0.1:7444/pair#" + CODE;
+    for (const pasted of [CODE, "  " + CODE + " \n", link, "  " + link + "\n", "\t" + link + "\r\n"])
+      expect(codeFromPaste(pasted, ORIGIN), JSON.stringify(pasted)).toBe(CODE);
+    // The page's own origin is whatever serves it: the design's name as well.
+    expect(codeFromPaste("https://inbox.vulcan.lan/pair#" + CODE, "https://inbox.vulcan.lan")).toBe(CODE);
+  });
+
+  // MacPairingTests.aPastedLinkIsTrimmedAndOtherTextIsNoPairingLink, its four lines that give none.
+  it("anotherOriginsLinkIsNoPairingLink", () => {
+    const link = "http://127.0.0.1:7444/pair#" + CODE;
+    const none = [
+      "https://inbox.vulcan.lan/pair#" + CODE,                          // another origin's link
+      "agentinbox://pair?code=" + CODE,                                 // the native app's
+      "http://127.0.0.1:7444/pair",
+      "http://127.0.0.1:7444/stream#" + CODE,
+      "Paste the pairing link from agent-inbox pair on hera.",          // prose
+      "",
+      "agentinbox://stream",
+      "hera% agent-inbox --env dev pair --name Mac\n" + link,           // a prompt line before it
+      link.slice(0, 30) + "\n" + link.slice(30),                        // broken by a line end inside it
+      "http://127.0.0.1:7444/pair#" + CODE + "&x=1",
+      "http://127.0.0.1:7444/pair?x=1#" + CODE,
+      "http://127.0.0.1:7444/pair/#" + CODE,
+      "http://127.0.0.1:7445/pair#" + CODE,                             // another port is another origin
+      "HTTP://127.0.0.1:7444/pair#" + CODE,
+      "#" + CODE,
+      CODE + " " + CODE,
+      CODE.slice(0, 21),
+    ];
+    for (const pasted of none) expect(codeFromPaste(pasted, ORIGIN), JSON.stringify(pasted)).toBeNull();
+  });
+});
+
+describe("the pairing flow (5.2, 5.4)", () => {
+  it("nothingIsSentBeforeTheTap", async () => {
+    expect(flow.step.get()).toEqual({ name: "idle" });
+    await flow.offer(CODE);
+    expect(flow.step.get()).toEqual({ name: "ready", replacing: false });
+    expect([f.requests.length, persistCalls, await keys.pending()]).toEqual([0, 0, null]);
+    // Nor is a key made, nor anything asked of the clock.
+    expect([made, sleeps, clock.pending]).toEqual([0, [], 0]);
+  });
+
+  it("theTapPairsWithTheCodeOfferedLast", async () => {
+    f.on("POST", "/v1/pair", { status: 202, json: { ...ACCEPTED, comparison_code: "435884" } });
+    f.on("GET", "/v1/sync", PENDING);
+    // The flow keeps one code until the tap: a second offer takes the first one's place, and still nothing is sent.
+    await flow.offer(CODE);
+    await flow.offer(OTHER);
+    expect([flow.step.get(), f.requests.length, persistCalls]).toEqual([{ name: "ready", replacing: false }, 0, 0]);
+    void flow.pair(); await settle();
+    expect([flow.step.get(), posts().length, codeOf(posts()[0]!)]).toEqual([{ name: "confirm", code: "435 884", line: "Confirm the code on hera." }, 1, OTHER]);
+  });
+
+  it("theTapAsksForPersistenceMakesAPendingKeyAndPosts", async () => {
+    let stagedAtThePost: unknown = "not read";
+    f.on("POST", "/v1/pair", async () => {
+      log.push("post");
+      stagedAtThePost = await keys.pending();
+      return { status: 202, json: ACCEPTED };
+    });
+    f.on("GET", "/v1/sync", PENDING);
+    // A tap with nothing offered does nothing.
+    await flow.pair();
+    expect([flow.step.get(), persistCalls]).toEqual([{ name: "idle" }, 0]);
+    await flow.offer(CODE);
+    void flow.pair();
+    // Persistence is asked within the tap itself, a user gesture (5.4), before anything else.
+    expect([persistCalls, made, flow.step.get()]).toEqual([1, 0, { name: "posting" }]);
+    await settle();
+    expect(log).toEqual(["persist", "post"]);
+    expect([persistCalls, made, posts().length]).toEqual([1, 1, 1]);
+    // The key was the pending one, unnamed, before the request left.
+    expect(stagedAtThePost).toMatchObject({ point: GENERATOR_B64URL, deviceId: null, postedAt: null, code: null });
+    const post = posts()[0]!;
+    expect(f.requests[0]).toBe(post);
+    expect([post.url, post.query, text(post.body)]).toEqual([ORIGIN + "/v1/pair", "", PAIR_BODY]);
+    expect([keyId(post), await verifies(post)]).toEqual(["pair:" + GENERATOR_B64URL, true]);
+    // The 202 that matches names the pending key: the device, the time of the POST and the six digits.
+    expect(flow.step.get()).toEqual(WAITING);
+    expect(await keys.pending()).toMatchObject({ point: GENERATOR_B64URL, deviceId: DEVICE, postedAt: T0, code: "734394" });
+    // A second tap while it waits does nothing.
+    await flow.pair();
+    expect([persistCalls, posts().length]).toEqual([1, 1]);
+
+    // What persist answers changes nothing here, nor does a browser that cannot be asked.
+    const answers: (() => Promise<boolean>)[] = [async () => false, async () => { throw new TypeError("no storage manager"); }];
+    for (const persist of answers) {
+      await setUp();
+      await toConfirm(makeFlow({ persist }));
+      expect(posts().length).toBe(1);
+    }
+  });
+
+  // PairingFlowTests.pairsThenWaitsForHera and PairingFlowContractTests.theWaitShowsHerasLineBesideTheCode.
+  it("theKeyStaysPendingUntilHeraTakesTheDevice", async () => {
+    f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+    f.on("GET", "/v1/sync", PENDING);
+    await flow.offer(CODE); void flow.pair(); await settle();
+    expect(flow.step.get()).toEqual({ name: "confirm", code: "734 394", line: "Confirm the code on hera." });
+    expect(await keys.active()).toBeNull();
+    expect((await keys.pending())!.deviceId).toBe("7c1e2b9a40d3");
+    f.on("GET", "/v1/sync", { fail: true });                         // a blip: still pending, still asking
+    for (let i = 0; i < 5; i++) await clock.advance(POLL_MS);
+    expect([await keys.active(), flow.step.get().name]).toEqual([null, "confirm"]);
+    // hera's line is shown as it stands, whichever it sends (the Swift test's own).
+    f.on("GET", "/v1/sync", { status: 403, json: refusal("device_pending", "Approve this device from an enrolled one.") });
+    await clock.advance(POLL_MS);
+    expect(flow.step.get()).toEqual({ name: "confirm", code: "734 394", line: "Approve this device from an enrolled one." });
+    expect([await keys.active(), paired]).toEqual([null, []]);
+    f.on("GET", "/v1/sync", { status: 200, json: syncPage({ next: 0, head: 0 }) });
+    await clock.advance(POLL_MS);
+    expect((await keys.active())!.deviceId).toBe("7c1e2b9a40d3");    // only hera's own answer to the device makes it active
+    expect([await keys.pending(), flow.step.get().name, paired]).toEqual([null, "paired", ["7c1e2b9a40d3"]]);
+    expect(flow.step.get()).toEqual({ name: "paired" });
+    // Every poll asked for the same page, under the device's id, signed by the key that was pending.
+    expect(polls().length).toBe(8);
+    for (const poll of polls()) expect([poll.query, keyId(poll), await verifies(poll)]).toEqual([POLL_QUERY, "7c1e2b9a40d3.sig", true]);
+    // And the wait is over: nothing more is asked.
+    await clock.advance(10 * POLL_MS);
+    expect([polls().length, clock.pending]).toEqual([8, 0]);
+  });
+
+  // PairingFlowTests.codesThatDifferStop, whose 000000 is the second code here.
+  it("theCodeIsComputedHereAndCheckedAgainstHeras", async () => {
+    for (const heras of ["734395", "000000"]) {
+      await setUp();
+      f.on("POST", "/v1/pair", { status: 202, json: { ...ACCEPTED, comparison_code: heras } });
+      f.on("GET", "/v1/sync", TAKEN);
+      await flow.offer(CODE); void flow.pair(); await settle();
+      expect(flow.step.get(), heras).toEqual({ name: "failed", line: "Pairing failed: codes differ" });
+      await clock.advance(10 * POLL_MS);
+      expect([await keys.pending(), await keys.active(), polls().length, paired], heras).toEqual([null, null, 0, []]);
+    }
+  });
+
+  it("anyOtherRefusalEndsTheWaitWithHerasLineAndNoKey", async () => {
+    await toConfirm();
+    f.on("GET", "/v1/sync", { status: 500, json: refusal("internal", "Gateway error: nothing sent.") });
+    await clock.advance(POLL_MS);
+    expect(flow.step.get()).toEqual({ name: "failed", line: "Gateway error: nothing sent." });
+    // hera's fault is not hera's word that the device is active.
+    expect([await keys.pending(), await keys.active(), paired, log]).toEqual([null, null, [], ["persist"]]);
+    const asked = f.requests.length;
+    await clock.advance(10 * POLL_MS);
+    expect([f.requests.length, asked, clock.pending]).toEqual([3, 3, 0]);
+  });
+
+  // PairingFlowContractTests.aPollNoListenerAnswersIsAskedAgainUntilTenMinutesAfterThePost, its first half.
+  it("aPollNoOneAnswersIsAskedAgain", async () => {
+    await toConfirm();
+    expect(polls().length).toBe(1);
+    // No answer at all; an answer of something between the page and hera, which is no refusal of hera's; a 200 that is no page.
+    const silences: Answer[] = [{ fail: true }, { status: 502, text: "<html>502 Bad Gateway</html>" }, { status: 200, text: "<html>" }, { status: 200 }];
+    let asked = 1;
+    for (const silence of silences) {
+      f.on("GET", "/v1/sync", silence);
+      for (let i = 0; i < 2; i++) {
+        await clock.advance(POLL_MS - 1);
+        expect(polls().length, JSON.stringify(silence)).toBe(asked);
+        await clock.advance(1);
+        asked += 1;
+        expect(polls().length, JSON.stringify(silence)).toBe(asked);
+      }
+      // Nothing changed: the code and hera's last line are shown, and the key is still the pending one.
+      expect([flow.step.get(), (await keys.pending())?.deviceId, await keys.active()], JSON.stringify(silence)).toEqual([WAITING, DEVICE, null]);
+    }
+    // A poll that hangs is given up after the call's own time, and the next is asked 2 s after that.
+    f.on("GET", "/v1/sync", { hang: true });
+    await clock.advance(POLL_MS);
+    asked += 1;
+    await clock.advance(CALL_TIMEOUT_MS + POLL_MS - 1);
+    expect(polls().length).toBe(asked);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(1);
+    expect([polls().length, flow.step.get(), (await keys.active())?.point, paired]).toEqual([asked + 1, { name: "paired" }, GENERATOR_B64URL, [DEVICE]]);
+  });
+
+  // PairingFlowContractTests.aPollNoListenerAnswersIsAskedAgainUntilTenMinutesAfterThePost, its second half:
+  // the line is the design's (5.2), where the Swift shows pair_code_invalid's.
+  it("tenMinutesAfterThePostThePairingLapses", async () => {
+    // Ten minutes of polls are 300 signatures. Here a stand-in for the client answers each poll as hera
+    // answers a pending device, signs nothing, and counts them; the POST goes by the real client.
+    let asked = 0;
+    const pending = new GatewayError("refused", 403, { error: { code: "device_pending", reason: "Confirm the code on hera.", args: {}, retry_after_s: null }, winner: null, receipt: null });
+    const counting = (): PairingFlow => makeFlow({
+      clientFor: (identity) => (identity.deviceId === null ? clientFor(identity) : {
+        call: async () => {
+          asked += 1;
+          throw pending;
+        },
+      }),
+    });
+    f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+    flow = counting();
+    await flow.offer(CODE); void flow.pair(); await settle();
+    expect([flow.step.get(), asked]).toEqual([WAITING, 1]);
+    await clock.advance(PENDING_MS - 1);
+    // At 599,999 ms it waits still: one poll at the POST and one every 2 s since.
+    expect([clock.now() - T0, flow.step.get(), (await keys.pending())?.deviceId, asked]).toEqual([599_999, WAITING, DEVICE, 300]);
+    await clock.advance(1);
+    expect(flow.step.get()).toEqual({ name: "failed", line: "Pairing lapsed: run agent-inbox pair again." });
+    expect([await keys.pending(), await keys.active(), paired]).toEqual([null, null, []]);
+    await clock.advance(10 * POLL_MS);
+    expect([asked, f.requests.length, clock.pending]).toEqual([300, 1, 0]);
+
+    // The 600 s run from the POST, wherever the polls fall: one woken out of step lapses at the same millisecond.
+    await setUp();
+    asked = 0;
+    f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+    flow = counting();
+    await flow.offer(CODE); void flow.pair(); await settle();
+    await clock.advance(PENDING_MS - 500);
+    flow.wake();
+    await clock.advance(499);
+    expect([flow.step.get(), asked]).toEqual([WAITING, 301]);
+    await clock.advance(1);
+    expect([flow.step.get(), await keys.pending(), asked]).toEqual([LAPSED, null, 301]);
+
+    // A page that was suspended past the 600 s, whose timers stood still while its clock went on, lapses
+    // at its first look and asks nothing.
+    await setUp();
+    await toConfirm();
+    slept = PENDING_MS - 1_000;
+    await clock.advance(POLL_MS - 1);
+    expect(flow.step.get()).toEqual(WAITING);
+    await clock.advance(1);
+    expect([flow.step.get(), await keys.pending(), f.requests.length]).toEqual([LAPSED, null, 2]);
+  });
+
+  it("aKeyHeraNoLongerKnowsLapses", async () => {
+    const gone: Answer[] = [
+      { status: 401, json: refusal("unknown_key", "Request refused: unknown key.") },
+      { status: 403, json: refusal("device_revoked", "This device was revoked.") },
+    ];
+    for (const answer of gone) {
+      await setUp();
+      await toConfirm();
+      f.on("GET", "/v1/sync", answer);
+      await clock.advance(POLL_MS);
+      expect(flow.step.get(), JSON.stringify(answer)).toEqual({ name: "failed", line: "Pairing lapsed: run agent-inbox pair again." });
+      await clock.advance(10 * POLL_MS);
+      expect([await keys.pending(), await keys.active(), polls().length, paired], JSON.stringify(answer)).toEqual([null, null, 2, []]);
+    }
+  });
+
+  // PairingFlowContractTests.herasRefusalIsShownAsItStandsAndTheStagedKeysGo, its line the first here.
+  it("herasRefusalIsShownAsItStandsAndThePendingKeyGoes", async () => {
+    const refusals: [number, string, string][] = [
+      [401, "pair_code_invalid", "Pairing code invalid or expired: run agent-inbox pair again."],
+      [409, "key_reused", "This key is already enrolled: reset the app's keys and pair again."],
+      [400, "malformed", "Malformed request."],
+    ];
+    for (const [status, code, line] of refusals) {
+      await setUp();
+      f.on("POST", "/v1/pair", { status, json: refusal(code, line) });
+      await flow.offer(CODE); void flow.pair(); await settle();
+      expect(flow.step.get(), code).toEqual({ name: "failed", line });
+      await clock.advance(10 * POLL_MS);
+      expect([await keys.pending(), await keys.active(), f.requests.length, made], code).toEqual([null, null, 1, 1]);
+      // The code went with the attempt: a tap now does nothing.
+      await flow.pair();
+      expect([f.requests.length, persistCalls], code).toEqual([1, 1]);
+    }
+  });
+
+  it("noAnswerToThePostSaysHeraDidNotAnswer", async () => {
+    const silences: Answer[] = [
+      { fail: true },
+      { status: 202, text: "<html>" },                                         // no JSON
+      { status: 202 },
+      { status: 202, json: { ...ACCEPTED, comparison_code: "73439" } },        // five digits: no answer of C6.3's
+      { status: 202, json: { ...ACCEPTED, device_id: "7C1E2B9A40D3" } },
+      { status: 502, text: "<html>502 Bad Gateway</html>" },                   // an answer, and none of hera's
+    ];
+    for (const silence of silences) {
+      await setUp();
+      f.on("POST", "/v1/pair", silence);
+      await flow.offer(CODE); void flow.pair(); await settle();
+      expect(flow.step.get(), JSON.stringify(silence)).toEqual({ name: "failed", line: "Pairing failed: hera did not answer" });
+      expect([await keys.pending(), await keys.active(), f.requests.length], JSON.stringify(silence)).toEqual([null, null, 1]);
+    }
+    // A POST that hangs is given up after the call's own time.
+    await setUp();
+    f.on("POST", "/v1/pair", { hang: true });
+    await flow.offer(CODE); void flow.pair(); await settle();
+    expect([flow.step.get(), (await keys.pending())?.point]).toEqual([{ name: "posting" }, GENERATOR_B64URL]);
+    await clock.advance(CALL_TIMEOUT_MS);
+    expect([flow.step.get(), await keys.pending(), f.requests.length]).toEqual([NO_ANSWER, null, 1]);
+  });
+
+  it("aKeyThatCannotBeMadeSaysSo", async () => {
+    const unmade = makeFlow({ generateKey: async () => { throw new DOMException("The key could not be made.", "OperationError"); } });
+    await unmade.offer(CODE);
+    await unmade.pair();
+    expect(unmade.step.get()).toEqual({ name: "failed", line: "Pairing failed: this device's keys could not be used" });
+    expect([await keys.pending(), f.requests.length, persistCalls]).toEqual([null, 0, 1]);
+
+    // Nor is anything sent for a key that cannot be staged: the database closed under the page.
+    const closed = await openDb(new IDBFactory());
+    const unstaged = makeFlow({ db: closed, keys: new KeyStore(closed) });
+    await unstaged.offer(CODE);
+    closed.close();
+    await unstaged.pair();
+    expect([unstaged.step.get(), f.requests.length, made]).toEqual([KEYS_UNUSABLE, 0, 1]);
+  });
+
+  it("aResyncAnswerAlsoProvesTheDeviceActive", async () => {
+    await toConfirm();
+    f.on("GET", "/v1/sync", { status: 410, json: { error: { code: "resync", reason: "Too far behind: reloading.", args: { oldest: 900, head: 3000 }, retry_after_s: null } } });
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), (await keys.active())?.deviceId, await keys.pending(), paired, log]).toEqual([{ name: "paired" }, DEVICE, null, [DEVICE], ["persist", "beforeCommit"]]);
+  });
+
+  // PairingFlowContractTests.aCommitThatThrowsIsRetriedNeverDropped, and
+  // aLinkWhileTheKeysHeraTookAreKeptIsLeftAlone for the link that comes meanwhile.
+  it("theCommitIsRetriedNeverDropped", async () => {
+    const flaky = makeFlow({ db: refusingCommits(db, 2) });
+    f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+    f.on("GET", "/v1/sync", TAKEN);
+    await flaky.offer(CODE); void flaky.pair(); await settle();
+    // hera took the device and the commit was refused: the key is still pending, and is tried again 2 s on.
+    expect([flaky.step.get(), await keys.active(), (await keys.pending())?.deviceId, sleeps]).toEqual([{ name: "confirm", code: "734 394", line: null }, null, DEVICE, [2_000]]);
+    // Once a commit has begun neither a link nor Cancel stops it: hera holds the key.
+    await flaky.offer(OTHER);
+    await flaky.paste("http://127.0.0.1:7444/pair#" + OTHER);
+    await flaky.cancel();
+    expect([flaky.step.get(), (await keys.pending())?.deviceId, sleeps]).toEqual([{ name: "confirm", code: "734 394", line: null }, DEVICE, [2_000]]);
+    await clock.advance(POLL_MS);
+    expect([flaky.step.get().name, await keys.active(), (await keys.pending())?.deviceId, sleeps, paired]).toEqual(["confirm", null, DEVICE, [2_000, 2_000], []]);
+    await clock.advance(POLL_MS);
+    // Two commits were refused, each followed by a wait of 2 s; the third took the key hera holds.
+    expect([flaky.step.get(), (await keys.active())?.deviceId, (await keys.active())?.point, await keys.pending()]).toEqual([{ name: "paired" }, DEVICE, GENERATOR_B64URL, null]);
+    expect([sleeps, paired, log, polls().length, posts().length]).toEqual([[2_000, 2_000], [DEVICE], ["persist", "beforeCommit"], 1, 1]);
+  });
+
+  it("aReloadWhileHeraWaitsResumesWithTheSameCode", async () => {
+    // The first page waits on a clock that never moves, as a tab that was discarded: it is let go without cancel.
+    const first = makeFlow({ sleep: new TestClock().sleep });
+    await toConfirm(first);
+    await clock.advance(90_000);
+    expect(f.requests.length).toBe(2);
+    const second = makeFlow();
+    await second.resume();
+    expect(second.step.get()).toMatchObject({ name: "confirm", code: "734 394" });
+    await settle();
+    expect(second.step.get()).toEqual(WAITING);
+    // It asks under the device's id, signed by the key the first page made: no key is made and nothing is posted again.
+    const poll = f.requests[2]!;
+    expect([f.requests.length, poll.path, poll.query, keyId(poll), await verifies(poll)]).toEqual([3, "/v1/sync", POLL_QUERY, "7c1e2b9a40d3.sig", true]);
+    expect([made, persistCalls, posts().length, await keys.active()]).toEqual([1, 1, 1, null]);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([second.step.get(), (await keys.active())?.deviceId, (await keys.active())?.point, await keys.pending(), paired])
+      .toEqual([{ name: "paired" }, DEVICE, GENERATOR_B64URL, null, [DEVICE]]);
+
+    // Resumed a millisecond short of the 600 s it waits that millisecond, and lapses.
+    await setUp();
+    await toConfirm(makeFlow({ sleep: new TestClock().sleep }));
+    await clock.advance(PENDING_MS - 1);
+    const late = makeFlow();
+    await late.resume();
+    await settle();
+    expect([late.step.get(), f.requests.length]).toEqual([WAITING, 3]);
+    await clock.advance(1);
+    expect([late.step.get(), await keys.pending(), f.requests.length]).toEqual([LAPSED, null, 3]);
+
+    // Resumed 600 s or more after the POST, the pending key is dropped and nothing is asked.
+    await setUp();
+    await toConfirm(makeFlow({ sleep: new TestClock().sleep }));
+    await clock.advance(PENDING_MS);
+    const lapsed = makeFlow();
+    const steps: string[] = [];
+    lapsed.step.subscribe((step) => { steps.push(step.name); });
+    await lapsed.resume();
+    expect(lapsed.step.get()).toEqual({ name: "failed", line: "Pairing lapsed: run agent-inbox pair again." });
+    // The code is not shown again, not for a moment.
+    expect(steps).toEqual(["failed"]);
+    await clock.advance(10 * POLL_MS);
+    expect([await keys.pending(), await keys.active(), f.requests.length, paired]).toEqual([null, null, 2, []]);
+  });
+
+  it("aPendingKeyHeraNeverNamedIsDroppedAtOpen", async () => {
+    // With nothing kept, an open changes nothing.
+    await flow.resume();
+    expect([flow.step.get(), await keys.pending(), f.requests.length]).toEqual([{ name: "idle" }, null, 0]);
+    // A key staged at a tap whose POST hera never answered before the page went.
+    await keys.stage({ privateKey: await scalarOneKey(), point: GENERATOR_B64URL });
+    const opened = makeFlow();
+    await opened.resume();
+    await clock.advance(10 * POLL_MS);
+    expect([opened.step.get(), await keys.pending(), f.requests.length, sleeps]).toEqual([{ name: "idle" }, null, 0, []]);
+    // An active key is no business of an open's.
+    await keys.stage({ privateKey: await scalarOneKey(), point: GENERATOR_B64URL });
+    await keys.accepted(DEVICE, T0, "734394");
+    await commitPairing(db);
+    const again = makeFlow();
+    await again.resume();
+    expect([again.step.get(), (await keys.active())?.deviceId, f.requests.length]).toEqual([{ name: "idle" }, DEVICE, 0]);
+  });
+
+  // PairingFlowContractTests.aLaterPairingStagesFreshKeysAndKeepsThePairingInForceUntilHeraTakesThem,
+  // aLaterPairingThatFailsLeavesThePairingInForce and aPairingLinkWhileAPairingIsKeptAsksBeforeAnythingChanges.
+  it("aReplacingPairingKeepsTheOldKeyUntilTheNewOneIsTaken", async () => {
+    // The store has an active key A and one record in the cache store.
+    const a = await generateKey();
+    await keys.stage(a);
+    await keys.accepted(EARLIER, T0 - 86_400_000, "239620");
+    await commitPairing(db);
+    await plant("cache", "cursor", 41);
+    const inForce = async (): Promise<unknown[]> => [(await keys.active())?.point, (await keys.active())?.deviceId, await count("cache")];
+    const A = [a.point, EARLIER, 1];
+    // What beforeCommit found, and the gate it waits at.
+    let atCommit: unknown[] = [];
+    const held = gate<void>();
+    flow = makeFlow({
+      beforeCommit: async () => {
+        log.push("beforeCommit");
+        atCommit = await inForce();
+        await held.promise;
+      },
+    });
+
+    // The link asks first: nothing goes, and nothing changes, before John answers and taps.
+    await flow.offer(CODE);
+    expect(flow.step.get()).toEqual({ name: "ready", replacing: true });
+    expect([f.requests.length, persistCalls, await keys.pending(), await inForce()]).toEqual([0, 0, null, A]);
+
+    // A refusal of the POST leaves A and the cache as they were.
+    f.on("POST", "/v1/pair", { status: 401, json: refusal("pair_code_invalid", "Pairing code invalid or expired: run agent-inbox pair again.") });
+    void flow.pair(); await settle();
+    expect([flow.step.get(), await keys.pending(), await inForce()]).toEqual([{ name: "failed", line: "Pairing code invalid or expired: run agent-inbox pair again." }, null, A]);
+
+    // So do codes that differ.
+    f.on("POST", "/v1/pair", { status: 202, json: { ...ACCEPTED, comparison_code: "734395" } });
+    await flow.offer(CODE); void flow.pair(); await settle();
+    expect([flow.step.get(), await keys.pending(), await inForce()]).toEqual([CODES_DIFFER, null, A]);
+
+    // To the wait: a fresh key is the pending one, and the pairing in force is as it was.
+    await toConfirm();
+    expect([codeOf(posts()[2]!), text(posts()[2]!.body).includes(a.point), (await keys.pending())?.point]).toEqual([CODE, false, GENERATOR_B64URL]);
+    expect([await inForce(), log.includes("beforeCommit")]).toEqual([A, false]);
+    // A key hera no longer knows: the wait lapses, and no commit can take what went.
+    f.on("GET", "/v1/sync", { status: 401, json: refusal("unknown_key", "Request refused: unknown key.") });
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), await keys.pending(), await inForce()]).toEqual([LAPSED, null, A]);
+    await expect(commitPairing(db)).rejects.toThrow("no pending key that hera has named");
+    expect(await inForce()).toEqual(A);
+
+    // A lapse, 600 s after the POST, leaves them too: the page was suspended meanwhile, and looks when it wakes.
+    await toConfirm();
+    slept += PENDING_MS;
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), await keys.pending(), await inForce(), log.includes("beforeCommit")]).toEqual([LAPSED, null, A, false]);
+
+    // hera takes the device: beforeCommit is awaited before the stores change.
+    const asked = polls().length;
+    await toConfirm();
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([log.filter((entry) => entry === "beforeCommit").length, atCommit, flow.step.get()]).toEqual([1, A, WAITING]);
+    expect([await inForce(), (await keys.pending())?.deviceId, paired]).toEqual([A, DEVICE, []]);
+    held.open();
+    await settle();
+    // Then the new key is the active one, and the old pairing's stores are empty (E4).
+    expect([flow.step.get(), await inForce(), await keys.pending(), paired]).toEqual([{ name: "paired" }, [GENERATOR_B64URL, DEVICE, 0], null, [DEVICE]]);
+    // The last attempt's polls went under the new device's id, signed by the new key.
+    const last = polls().slice(asked);
+    expect(last.length).toBe(2);
+    for (const poll of last) expect([keyId(poll), await verifies(poll)]).toEqual([DEVICE + ".sig", true]);
+    expect([posts().length, made, persistCalls]).toEqual([5, 5, 5]);
+  });
+
+  // PairingFlowContractTests.theSameLinkAgainIsLeftAloneAndAnotherReplacesTheAttempt, its second half, as
+  // 5.2 changes it: the new link waits for its own tap.
+  it("aNewLinkReplacesAWaitThatHeraHasNotTaken", async () => {
+    await toConfirm();
+    await flow.offer(OTHER);
+    // The poll stops, the pending key is dropped, and nothing is sent for the new code before its tap.
+    expect([flow.step.get(), await keys.pending(), f.requests.length]).toEqual([{ name: "ready", replacing: false }, null, 2]);
+    await clock.advance(10 * POLL_MS);
+    expect([f.requests.length, clock.pending, persistCalls]).toEqual([2, 0, 1]);
+    f.on("POST", "/v1/pair", { status: 202, json: { ...ACCEPTED, comparison_code: "435884" } });
+    void flow.pair(); await settle();
+    expect(flow.step.get()).toEqual({ name: "confirm", code: "435 884", line: "Confirm the code on hera." });
+    expect([posts().length, codeOf(posts()[1]!), made, persistCalls]).toEqual([2, OTHER, 2, 2]);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), (await keys.active())?.deviceId, paired]).toEqual([{ name: "paired" }, DEVICE, [DEVICE]]);
+    // A link once the pairing stands is a pairing that replaces it.
+    await flow.offer(CODE);
+    expect(flow.step.get()).toEqual({ name: "ready", replacing: true });
+  });
+
+  it("anOfferWhilePostingIsIgnored", async () => {
+    const answer = gate<Answer>();
+    f.on("POST", "/v1/pair", () => answer.promise);
+    f.on("GET", "/v1/sync", PENDING);
+    await flow.offer(CODE); void flow.pair(); await settle();
+    expect(flow.step.get()).toEqual({ name: "posting" });
+    await flow.offer(OTHER);
+    await flow.paste("http://127.0.0.1:7444/pair#" + OTHER);
+    await flow.paste("hello");
+    await flow.resume();
+    await flow.pair();
+    expect([flow.step.get(), posts().length, made, persistCalls]).toEqual([{ name: "posting" }, 1, 1, 1]);
+    answer.open({ status: 202, json: ACCEPTED });
+    await settle();
+    // The attempt went on with its own code.
+    expect([flow.step.get(), posts().length, codeOf(posts()[0]!), (await keys.pending())?.code]).toEqual([WAITING, 1, CODE, "734394"]);
+  });
+
+  it("cancelDropsTheCodeAndThePendingKey", async () => {
+    // Before the tap: the code is forgotten, and a tap then does nothing.
+    await flow.offer(CODE);
+    await flow.cancel();
+    await flow.pair();
+    expect([flow.step.get(), f.requests.length, persistCalls, made]).toEqual([{ name: "idle" }, 0, 0, 0]);
+
+    // While hera waits: the wait stops and the pending key is dropped.
+    await toConfirm();
+    await flow.cancel();
+    expect([flow.step.get(), await keys.pending(), f.requests.length]).toEqual([{ name: "idle" }, null, 2]);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(10 * POLL_MS);
+    expect([flow.step.get(), f.requests.length, clock.pending, await keys.active(), paired]).toEqual([{ name: "idle" }, 2, 0, null, []]);
+    await flow.pair();
+    expect(f.requests.length).toBe(2);
+
+    // While the POST is on its way: it is given up, and whatever hera answers goes nowhere.
+    await setUp();
+    const answer = gate<Answer>();
+    f.on("POST", "/v1/pair", () => answer.promise);
+    f.on("GET", "/v1/sync", TAKEN);
+    await flow.offer(CODE); void flow.pair(); await settle();
+    expect([flow.step.get(), (await keys.pending())?.point]).toEqual([{ name: "posting" }, GENERATOR_B64URL]);
+    await flow.cancel();
+    expect([flow.step.get(), await keys.pending(), posts()[0]!.init.signal?.aborted]).toEqual([{ name: "idle" }, null, true]);
+    answer.open({ status: 202, json: ACCEPTED });
+    await clock.advance(10 * POLL_MS);
+    expect([flow.step.get(), await keys.pending(), await keys.active(), f.requests.length]).toEqual([{ name: "idle" }, null, null, 1]);
+  });
+
+  it("wakeAsksAtOnce", async () => {
+    // With no wait there is nothing to ask.
+    flow.wake();
+    await toConfirm();
+    await clock.advance(500);
+    expect(polls().length).toBe(1);
+    flow.wake();
+    await settle();
+    expect([polls().length, clock.now() - T0]).toEqual([2, 500]);
+    // The next poll is 2 s after that answer, not 2 s after the one before it.
+    await clock.advance(POLL_MS - 1);
+    expect(polls().length).toBe(2);
+    await clock.advance(1);
+    expect([polls().length, clock.now() - T0, flow.step.get()]).toEqual([3, 2_500, WAITING]);
+    // Woken as John comes back from hera, it finds the device taken at once.
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(700);
+    flow.wake();
+    await settle();
+    expect([polls().length, flow.step.get(), paired]).toEqual([4, { name: "paired" }, [DEVICE]]);
+    flow.wake();
+    await clock.advance(10 * POLL_MS);
+    expect(polls().length).toBe(4);
+  });
+});
+
+describe("a pasted link (5.2)", () => {
+  // MacPairingTests.pastedTextThatIsNoLinkSaysSo.
+  it("pastedTextThatIsNoLinkSaysSo", async () => {
+    await flow.paste("hello");
+    expect(flow.step.get()).toEqual({ name: "failed", line: "Not a pairing link." });
+    // Another origin's link is none, and takes the code that waited for its tap with it.
+    await flow.offer(CODE);
+    await flow.paste("https://inbox.vulcan.lan/pair#" + CODE);
+    expect(flow.step.get()).toEqual(NOT_A_LINK);
+    await flow.pair();
+    expect([flow.step.get(), f.requests.length, persistCalls, await keys.pending()]).toEqual([NOT_A_LINK, 0, 0, null]);
+  });
+
+  // MacPairingTests.aPastedLinkPairsAsAnOpenedOneDoes: as an opened one, it waits for the tap.
+  it("aPastedLinkPairsAsAnOpenedOneDoes", async () => {
+    f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+    f.on("GET", "/v1/sync", PENDING);
+    await flow.paste(" http://127.0.0.1:7444/pair#" + CODE + "\n");
+    expect([flow.step.get(), f.requests.length, persistCalls]).toEqual([{ name: "ready", replacing: false }, 0, 0]);
+    void flow.pair(); await settle();
+    expect([flow.step.get(), codeOf(posts()[0]!)]).toEqual([{ name: "confirm", code: "734 394", line: "Confirm the code on hera." }, CODE]);
+    // A bare code pasted while that one waits replaces it, as a link does.
+    await flow.paste(OTHER + "\n");
+    expect([flow.step.get(), await keys.pending()]).toEqual([{ name: "ready", replacing: false }, null]);
+  });
+
+  // MacPairingTests.pastedTextWhileAPairingRunsLeavesIt.
+  it("pastedTextWhileAPairingRunsLeavesIt", async () => {
+    await toConfirm();
+    const step = flow.step.get();
+    await flow.paste("hello");
+    expect(flow.step.get()).toBe(step);
+    expect([(await keys.pending())?.deviceId, f.requests.length]).toEqual([DEVICE, 2]);
+  });
+
+  // PairingFlowContractTests.aLinkThatDoesNotParseLeavesTheAttemptInFlight: a malformed code and a link
+  // that is not this page's, where the Swift has an expired one (a web link carries no expiry).
+  it("aLinkThatDoesNotParseLeavesTheAttemptInFlight", async () => {
+    await toConfirm();
+    const step = flow.step.get();
+    await flow.paste("http://127.0.0.1:7444/pair#short");
+    await flow.paste("https://inbox.vulcan.lan/pair#" + OTHER);
+    expect(flow.step.get()).toBe(step);
+    expect([posts().length, (await keys.pending())?.deviceId]).toEqual([1, DEVICE]);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), (await keys.active())?.point, (await keys.active())?.deviceId, posts().length]).toEqual([{ name: "paired" }, GENERATOR_B64URL, DEVICE, 1]);
+  });
+});
