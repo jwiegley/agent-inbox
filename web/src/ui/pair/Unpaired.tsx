@@ -2,7 +2,8 @@
 // browser is not paired, and the field that takes the pairing link, or its
 // bare code, pasted from hera's terminal: an installed app cannot be reached
 // by the camera. The text goes to the pairing flow as it stands; whether it
-// is a pairing link is the flow's to say.
+// is a pairing link is the flow's to say. The field is a field of the look
+// (the look-and-feel addendum, 4.5), under its hint, which is its label.
 import { useRef } from "preact/hooks";
 import type { InboxApp } from "../../core/app/inboxApp";
 import * as L from "../../core/lines";
@@ -20,16 +21,16 @@ export function Unpaired({ app }: UnpairedProps) {
     <>
       <p data-testid="unpaired">{L.notPaired}</p>
       <form
-        class="pair-form"
         onSubmit={(event) => {
           // Return in the field: the form is never sent anywhere.
           event.preventDefault();
           void app.pairing.paste(field.current?.value ?? "");
         }}
       >
-        <label for={FIELD_ID}>{L.pasteHint}</label>
+        <label class="field-label" for={FIELD_ID}>{L.pasteHint}</label>
         <input
           ref={field}
+          class="field"
           id={FIELD_ID}
           data-testid="pair-paste"
           type="text"

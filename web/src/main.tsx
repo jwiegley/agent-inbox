@@ -1,21 +1,31 @@
 // The page's start, in the one order that holds (the design, 5.2, 6.1 and
 // 7.3): the Trusted Types policy before anything else; the build's stamp;
-// the database; the app over the browser's own network, clock and storage;
-// the pairing code out of the URL; the mount; then the app's start; and only
-// then the worker, registered through the policy.
+// the database; the theme John chose, on the root before anything of the app
+// is drawn (the look's addendum, 2.2); the app over the browser's own network,
+// clock and storage; the page's one notice board over the browser's timers
+// (the look's addendum, 4.9); the pairing code out of the URL; the mount; then
+// the app's start; and only then the worker, registered through the policy.
+
+// The tokens come before every other sheet: the others are written on them (the look-and-feel addendum, 2).
+import "./styles/tokens.css";
 import { render } from "preact";
 import { InboxApp } from "./core/app/inboxApp";
 import { codeFromLocation } from "./core/app/pairLink";
 import { parseRoute, replaceWithPath } from "./core/app/routes";
+import { ThemeController } from "./core/app/theme";
 import { storeCouldNotBeRead } from "./core/lines";
 import { faultReport } from "./core/net/sync";
+import { NoticeBoard } from "./core/notice";
 import { openDb } from "./core/store/db";
+import { SettingsStore } from "./core/store/settings";
 import { isBundleId } from "./core/wire/ids";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
 import { browserLocks, registerWorker } from "./ports";
 import "./styles/base.css";
+import "./styles/chat.css";
 import { App } from "./ui/App";
+import { browserThemePort } from "./ui/theme";
 
 // Whether `value` is a policy factory, as far as this page uses one.
 function isPolicyFactory(value: unknown): value is TrustedTypesLike {
@@ -54,6 +64,15 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+// The browser's timers, as core/ takes them: a timer's id is whatever setTimer gave.
+function setTimer(fn: () => void, ms: number): unknown {
+  return window.setTimeout(fn, ms);
+}
+
+function clearTimer(id: unknown): void {
+  if (typeof id === "number") window.clearTimeout(id);
+}
+
 // Everything after the policy and the stamp. `bundle` is the build's id, and
 // `policy` the one policy, which alone makes the worker's URL.
 async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<void> {
@@ -62,10 +81,17 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   try {
     db = await openDb();
   } catch {
-    // A browser that gives the page no storage: the one line, and nothing is started.
+    // A browser that gives the page no storage: the one line, and nothing is
+    // started. No choice of theme can be read, so the page keeps the system's scheme.
     render(<p data-testid="storage-failed">{storeCouldNotBeRead}</p>, root);
     return;
   }
+  // The stored choice is on the root, and the two theme-color metas with it,
+  // before the mount: nothing of the app is drawn in another scheme. Until the
+  // database has answered the page shows its bare background in the system's
+  // scheme, since nothing synchronous may hold the choice (7.3, 6.1).
+  const theme = new ThemeController(browserThemePort(document), new SettingsStore(db));
+  await theme.start();
   const now = (): number => Date.now();
   const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
   const app = new InboxApp({
@@ -76,10 +102,8 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
     timeZone,
     now,
     sleep,
-    setTimeout: (fn, ms) => window.setTimeout(fn, ms),
-    clearTimeout: (id) => {
-      if (typeof id === "number") window.clearTimeout(id);
-    },
+    setTimeout: setTimer,
+    clearTimeout: clearTimer,
     storage: storageOf(navigator),
     // One pairing at a time for the browser, across its tabs and windows (7.8).
     locks: browserLocks(),
@@ -99,8 +123,20 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   const code = codeFromLocation(location.pathname, fragment);
   if (hadFragment) replaceWithPath(history, location.pathname);
 
-  render(<App app={app} now={now} timeZone={timeZone} />, root);
+  // The one notice board of the page: the frame draws its line, and a screen shows on it what has no home of its own.
+  const notices = new NoticeBoard({ setTimeout: setTimer, clearTimeout: clearTimer });
+  render(<App app={app} theme={theme} notices={notices} now={now} timeZone={timeZone} />, root);
   document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));
+  // A page restored from the back-forward cache was frozen with its stream,
+  // and that stream is not to be trusted: the app is told the page was
+  // hidden, and then what it is now, so that a page shown again syncs again
+  // (the look's addendum, 12.1 row 3). A first load's `pageshow` is not
+  // persisted, and is the start's own business below.
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    app.setVisible(false);
+    app.setVisible(document.visibilityState === "visible");
+  });
   window.addEventListener("online", () => app.online());
   await app.start(document.visibilityState === "visible");
 

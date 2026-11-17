@@ -1,6 +1,8 @@
 // P10 and P5, read from the index as it is written: no translation invited,
-// one module script, nothing inline and nothing from another origin.
+// one module script, nothing inline and nothing from another origin; and the
+// two theme-color metas of 9.1, which hold the tokens' two page colours.
 import { describe, expect, it } from "vitest";
+import { parseTokens } from "../support/css";
 import { readText } from "../support/node";
 import { scanHtml, scriptsOf } from "./scan";
 
@@ -16,6 +18,14 @@ describe("index.html (P10, P5)", () => {
     expect(html).toContain("<title>Inbox</title>");
     expect(scanHtml("index.html", html)).toEqual([]);
     expect(html).not.toMatch(/<link\b/i);
+  });
+
+  it("the two theme-color metas are the tokens' page colours (9.1, A2.2)", () => {
+    const html = readText("index.html");
+    const t = parseTokens(readText("src/styles/tokens.css"));
+    expect(html).toContain('<meta name="theme-color" media="(prefers-color-scheme: light)" content="' + t.light["--bg"] + '">');
+    expect(html).toContain('<meta name="theme-color" media="(prefers-color-scheme: dark)" content="' + t.dark["--bg"] + '">');
+    expect(html.match(/name="theme-color"/g)).toHaveLength(2);
   });
 
   // HTML reads the names of its elements and attributes without regard to
@@ -35,7 +45,7 @@ describe("index.html (P10, P5)", () => {
     ];
     // Each is found on the line it was planted at; a name on a line of its own is found from the white space before it.
     for (const [line, rule] of cases)
-      expect(scanHtml("index.html", planted(line)), line).toEqual([{ file: "index.html", line: 11, rule }]);
+      expect(scanHtml("index.html", planted(line)), line).toEqual([{ file: "index.html", line: 13, rule }]);
     expect(scanHtml("index.html", planted('<iframe SrcDoc="x">')).map((f) => f.rule)).toEqual(["iframe", "srcdoc"]);
     for (const line of ["<script>window.x = 1;</script>", "<SCRIPT>window.x = 1;</SCRIPT>", '<Script src="/x.js"></Script>'])
       expect(scriptsOf(planted(line)), line).toHaveLength(2);

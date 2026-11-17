@@ -1,12 +1,15 @@
 // The settings (the design, 7.3 and section 8): the hold, the full swipe with
-// the trip that turned it off, and E17's switch to double the hold, kept as
+// the trip that turned it off, E17's switch to double the hold, the theme
+// (the look's addendum, 2.2) and John's quick replies (its section 8), kept as
 // the one record `settings` of the store `settings`. A test under a Swift
 // test's name is that test translated, from MeasureContractTests.swift; the
 // others are this client's own.
 import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { committed, openDb, requested } from "../../../src/core/store/db";
-import { DEFAULT_SETTINGS, SettingsStore, readSettings } from "../../../src/core/store/settings";
+import {
+  DEFAULT_SETTINGS, QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS, SettingsStore, THEMES, quickReplyRefusal, readSettings,
+} from "../../../src/core/store/settings";
 import type { Settings } from "../../../src/core/store/settings";
 import { parseWireTime } from "../../../src/core/wire/time";
 import { T0 } from "../../support/keys";
@@ -15,6 +18,7 @@ import { T0 } from "../../support/keys";
 const UNCHANGED: Settings = {
   hold_seconds: 3, full_swipe: "automatic", double_hold: false,
   full_swipe_tripped_at: null, full_swipe_trip_corrected: null, full_swipe_trip_answers: null,
+  theme: "system", quick_replies: [],
 };
 
 // The record under the key `settings` of the store `settings`, as it is kept.
@@ -108,6 +112,86 @@ describe("the settings as they are read", () => {
   });
 });
 
+describe("the theme and the quick replies as they are read (the look's addendum, 2.2 and section 8)", () => {
+  it("theThemeIsSystemUntilChosenAndOnlyThreeWordsAreRead", () => {
+    expect(DEFAULT_SETTINGS.theme).toBe("system");
+    expect(readSettings({}).theme).toBe("system");
+    for (const theme of ["system", "light", "dark"]) expect(readSettings({ theme }).theme).toBe(theme);
+    for (const bad of ["Dark", "auto", "", 1, null]) expect(() => readSettings({ theme: bad }), String(bad)).toThrow();
+  });
+
+  it("the three themes are listed in the order they are offered", () => {
+    expect(THEMES).toEqual(["system", "light", "dark"]);
+    expect(Object.isFrozen(THEMES)).toBe(true);
+  });
+
+  it("theQuickRepliesAreAtMostTwelveShortDistinctLines", () => {
+    expect(readSettings({}).quick_replies).toEqual([]);
+    expect(readSettings({ quick_replies: ["Go ahead", "caf\u00e9 \u{1F642}"] }).quick_replies).toEqual(["Go ahead", "caf\u00e9 \u{1F642}"]);
+    const twelve = Array.from({ length: 12 }, (_, i) => "r" + i);
+    expect(readSettings({ quick_replies: twelve }).quick_replies).toHaveLength(12);
+    expect(readSettings({ quick_replies: ["\u{1F642}".repeat(40)] }).quick_replies).toHaveLength(1);        // 40 code points, 80 code units
+    for (const bad of [[...twelve, "r12"], [""], [" x"], ["x "], ["a\nb"], ["a\u2028b"], ["x".repeat(41)], ["same", "same"], "Go ahead", [7]])
+      expect(() => readSettings({ quick_replies: bad }), JSON.stringify(bad)).toThrow();
+  });
+
+  it("the two limits are twelve replies of forty characters, and each of the four line breaks is refused", () => {
+    expect([QUICK_REPLIES_MAX, QUICK_REPLY_MAX_CHARS]).toEqual([12, 40]);
+    expect(readSettings({ quick_replies: ["x".repeat(40)] }).quick_replies).toEqual(["x".repeat(40)]);
+    for (const bad of [["a\rb"], ["a\u2029b"], ["\u{1F642}".repeat(41)], ["Yes", " "], ["Yes", "No", "Yes"], [null], [["Yes"]], { 0: "Yes", length: 1 }])
+      expect(() => readSettings({ quick_replies: bad }), JSON.stringify(bad)).toThrow();
+    // A list with a place that holds nothing is no list of strings.
+    const holed: unknown[] = ["Yes"];
+    holed.length = 2;
+    expect(() => readSettings({ quick_replies: holed })).toThrow();
+    // Replies that differ by case, or by an accent, are two replies.
+    expect(readSettings({ quick_replies: ["Yes", "yes", "caf\u00e9", "cafe"] }).quick_replies).toHaveLength(4);
+  });
+
+  it("a theme or a list kept with no value reads as missing, and kept as null is not read", () => {
+    expect(readSettings({ theme: undefined, quick_replies: undefined })).toEqual(UNCHANGED);
+    expect(() => readSettings({ quick_replies: null })).toThrow();
+    // One of the two that cannot be read is not made good by the other, nor by the six.
+    expect(() => readSettings({ ...UNCHANGED, theme: "dark", quick_replies: ["x "] })).toThrow();
+    expect(() => readSettings({ ...UNCHANGED, theme: "Dark", quick_replies: ["x"] })).toThrow();
+  });
+
+  it("the list that is read is its own, and the list John has not changed cannot be changed in place", () => {
+    const stored = { quick_replies: ["Go ahead"] };
+    const read = readSettings(stored);
+    read.quick_replies.push("No");
+    expect(stored.quick_replies).toEqual(["Go ahead"]);
+    readSettings({}).quick_replies.push("No");
+    expect(readSettings({}).quick_replies).toEqual([]);
+    expect(() => { DEFAULT_SETTINGS.quick_replies.push("No"); }).toThrow(TypeError);
+    expect(DEFAULT_SETTINGS.quick_replies).toEqual([]);
+  });
+
+  it("aCandidateIsJudgedAfterTrimmingInAFixedOrder", () => {
+    expect(quickReplyRefusal(["Yes"], "  ")).toBe("empty");
+    expect(quickReplyRefusal(["Yes"], "x".repeat(41))).toBe("tooLong");
+    expect(quickReplyRefusal(["Yes"], "a\nb")).toBe("tooLong");
+    expect(quickReplyRefusal(["Yes"], " Yes ")).toBe("repeated");
+    expect(quickReplyRefusal(Array.from({ length: 12 }, (_, i) => "r" + i), "new")).toBe("full");
+    expect(quickReplyRefusal(["Yes"], " No ")).toBeNull();
+  });
+
+  it("a candidate's length is counted by code point after trimming, and an earlier refusal hides a later one", () => {
+    const full = Array.from({ length: 12 }, (_, i) => "r" + i);
+    expect(quickReplyRefusal([], "")).toBe("empty");
+    expect(quickReplyRefusal(full, " \n ")).toBe("empty");
+    expect(quickReplyRefusal([], "  " + "x".repeat(40) + "  ")).toBeNull();
+    expect(quickReplyRefusal([], "\u{1F642}".repeat(40))).toBeNull();
+    expect(quickReplyRefusal([], "\u{1F642}".repeat(41))).toBe("tooLong");
+    for (const broken of ["a\rb", "a\u2028b", "a\u2029b"]) expect(quickReplyRefusal([], broken), JSON.stringify(broken)).toBe("tooLong");
+    expect(quickReplyRefusal(full, "x".repeat(41))).toBe("tooLong");
+    expect(quickReplyRefusal(full, "r3")).toBe("repeated");
+    expect(quickReplyRefusal(full.slice(0, 11), "new")).toBeNull();
+    // What is not refused makes, trimmed and added, a list that reads.
+    expect(readSettings({ quick_replies: [...full.slice(0, 11), "new"] }).quick_replies).toHaveLength(12);
+  });
+});
+
 describe("the settings in their store (7.3)", () => {
   it("theSettingsAreKeptInTheStoresSettingsKey", async () => {
     const db = await openDb(new IDBFactory());
@@ -132,20 +216,52 @@ describe("the settings in their store (7.3)", () => {
     const store = new SettingsStore(db);
     const tripped: Settings = {
       hold_seconds: 5, full_swipe: "automatic", double_hold: true, full_swipe_tripped_at: "2026-11-07T22:20:05.000Z",
-      full_swipe_trip_corrected: 2, full_swipe_trip_answers: 60,
+      full_swipe_trip_corrected: 2, full_swipe_trip_answers: 60, theme: "system", quick_replies: [],
     };
     await store.write(tripped);
     expect(await store.read()).toEqual(tripped);
     expect(await kept(db)).toEqual(tripped);
   });
 
-  it("the record holds the six settings and nothing else", async () => {
+  it("the record holds the eight settings and nothing else", async () => {
     const db = await openDb(new IDBFactory());
     const store = new SettingsStore(db);
     const more = { ...UNCHANGED, hold_seconds: 1, ask: "Write the migration?" };
     await store.write(more);
-    expect(Object.keys((await kept(db)) as object).sort()).toEqual(
-      ["double_hold", "full_swipe", "full_swipe_trip_answers", "full_swipe_trip_corrected", "full_swipe_tripped_at", "hold_seconds"]);
+    expect(Object.keys((await kept(db)) as object).sort()).toEqual([
+      "double_hold", "full_swipe", "full_swipe_trip_answers", "full_swipe_trip_corrected", "full_swipe_tripped_at", "hold_seconds",
+      "quick_replies", "theme",
+    ]);
+  });
+
+  it("theTwoFieldsAreKeptInTheOneRecord", async () => {
+    const db = await openDb(new IDBFactory());
+    const store = new SettingsStore(db);
+    const chosen: Settings = { ...DEFAULT_SETTINGS, theme: "dark", quick_replies: ["Go ahead"] };
+    await store.write(chosen);
+    expect(await store.read()).toEqual({ ...UNCHANGED, theme: "dark", quick_replies: ["Go ahead"] });
+    expect(await requested(db.transaction("settings").objectStore("settings").getAllKeys())).toEqual(["settings"]);
+    expect(Object.keys((await kept(db)) as object).sort()).toEqual([
+      "double_hold", "full_swipe", "full_swipe_trip_answers", "full_swipe_trip_corrected", "full_swipe_tripped_at", "hold_seconds",
+      "quick_replies", "theme",
+    ]);
+    expect(await kept(db)).toEqual({ ...UNCHANGED, theme: "dark", quick_replies: ["Go ahead"] });
+  });
+
+  it("settings John has not changed, read from the store, are their own each time", async () => {
+    const store = new SettingsStore(await openDb(new IDBFactory()));
+    (await store.read()).quick_replies.push("No");
+    expect(await store.read()).toEqual(UNCHANGED);
+  });
+
+  it("a theme or a list that could not be read back is not written", async () => {
+    const db = await openDb(new IDBFactory());
+    const store = new SettingsStore(db);
+    await store.write({ ...UNCHANGED, theme: "light", quick_replies: ["Yes"] });
+    await expect(store.write({ ...UNCHANGED, theme: "auto" } as unknown as Settings)).rejects.toThrow();
+    await expect(store.write({ ...UNCHANGED, quick_replies: ["Yes", "Yes"] })).rejects.toThrow();
+    await expect(store.write({ ...UNCHANGED, quick_replies: ["Yes "] })).rejects.toThrow();
+    expect(await store.read()).toEqual({ ...UNCHANGED, theme: "light", quick_replies: ["Yes"] });
   });
 
   it("settings that could not be read back are not written", async () => {

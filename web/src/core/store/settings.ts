@@ -1,7 +1,9 @@
-// What John sets in the page (the design, 7.3 and section 8): the hold, the
-// full swipe with the trip that turned it off, and whether the hold is
-// doubled. It is one record, under the key `settings` of the store `settings`,
-// with the keys below. It holds nothing secret and no text of an item.
+// What John sets in the page (the design, 7.3 and section 8; the look's
+// addendum, 2.2 and section 8): the hold, the full swipe with the trip that
+// turned it off, whether the hold is doubled, the theme, and his own quick
+// replies. It is one record, under the key `settings` of the store `settings`,
+// with the keys below. It holds nothing secret and no text of an item: the
+// quick replies are John's own words, the one text of his a store keeps.
 //
 // A record kept without one of its keys, as by a build before that key was
 // added, reads with that key at its default, so that John's settings survive a
@@ -9,6 +11,16 @@
 import { DecodeError } from "../wire/decode";
 import { parseWireTime } from "../wire/time";
 import { committed, requested } from "./db";
+
+// Which scheme the page takes: the system's, or one John fixed.
+export type Theme = "system" | "light" | "dark";
+
+// The three, in the order the setting offers them.
+export const THEMES: readonly Theme[] = Object.freeze(["system", "light", "dark"]);
+
+// How many quick replies the list holds at most, and how long one is at most, in code points.
+export const QUICK_REPLIES_MAX = 12;
+export const QUICK_REPLY_MAX_CHARS = 40;
 
 export interface Settings {
   // How long hera holds each write before it takes effect, in seconds.
@@ -25,9 +37,21 @@ export interface Settings {
   // the verdict that tripped read; null while no trip stands, and for a trip kept without them.
   full_swipe_trip_corrected: number | null;
   full_swipe_trip_answers: number | null;
+  // The scheme John chose; `system` follows the device.
+  theme: Theme;
+  // John's own short replies, in his order, offered above a chat's composer:
+  // at most QUICK_REPLIES_MAX of them, each one trimmed line of 1 to
+  // QUICK_REPLY_MAX_CHARS code points, no two the same.
+  quick_replies: string[];
 }
 
-// The settings John has not changed: a hold of 3 s, the full swipe on automatic, the hold not doubled, and no trip.
+// The quick replies of the settings John has not changed: none. The list is
+// frozen, as those settings are, and readSettings gives each reader a list of its own.
+const NO_QUICK_REPLIES: string[] = [];
+Object.freeze(NO_QUICK_REPLIES);
+
+// The settings John has not changed: a hold of 3 s, the full swipe on
+// automatic, the hold not doubled, no trip, the system's theme and no quick reply.
 export const DEFAULT_SETTINGS: Settings = Object.freeze({
   hold_seconds: 3,
   full_swipe: "automatic",
@@ -35,6 +59,8 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   full_swipe_tripped_at: null,
   full_swipe_trip_corrected: null,
   full_swipe_trip_answers: null,
+  theme: "system",
+  quick_replies: NO_QUICK_REPLIES,
 });
 
 // The store, and its one record's key.
@@ -50,15 +76,60 @@ function isInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value);
 }
 
-// The settings that a kept record spells. A key that is missing, or kept as
-// null or with no value, takes its default; a key kept with a value it cannot
-// read throws a DecodeError, and so does anything that is no record. A key the
-// settings do not have is passed over. The result is a new object each time.
+function isTheme(value: unknown): value is Theme {
+  return THEMES.some((theme) => theme === value);
+}
+
+// The four characters that end a line. A quick reply is one line, and holds none.
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
+
+// Whether a trimmed text is too long for a quick reply, or is more than one line.
+function tooLong(trimmed: string): boolean {
+  return Array.from(trimmed).length > QUICK_REPLY_MAX_CHARS || LINE_BREAK.test(trimmed);
+}
+
+// Whether a kept value is a list of quick replies as the settings hold one:
+// an array of at most QUICK_REPLIES_MAX strings, each trimmed, not empty and
+// not too long, no two equal. A place of the array that holds nothing is no string.
+function isQuickReplies(value: unknown): value is string[] {
+  if (!Array.isArray(value) || value.length > QUICK_REPLIES_MAX) return false;
+  const list: unknown[] = value;
+  for (let at = 0; at < list.length; at += 1) {
+    const reply = list[at];
+    if (typeof reply !== "string" || reply === "" || reply !== reply.trim() || tooLong(reply)) return false;
+    if (list.indexOf(reply) !== at) return false;
+  }
+  return true;
+}
+
+// Why `text` cannot join the quick replies of `list`, or null when it can. It
+// is judged trimmed, as it would be added, and the first reason that holds is
+// the one given: nothing left of it, more than QUICK_REPLY_MAX_CHARS code
+// points or more than one line, a reply the list holds already, a list that is full.
+export function quickReplyRefusal(list: readonly string[], text: string): "empty" | "tooLong" | "repeated" | "full" | null {
+  const trimmed = text.trim();
+  if (trimmed === "") return "empty";
+  if (tooLong(trimmed)) return "tooLong";
+  if (list.includes(trimmed)) return "repeated";
+  if (list.length >= QUICK_REPLIES_MAX) return "full";
+  return null;
+}
+
+// The settings that a kept record spells. A key that is missing, or kept with
+// no value, takes its default, and so does one of the first six kept as null;
+// the theme and the quick replies kept as null are not read. A key kept with a
+// value it cannot read throws a DecodeError, and so does anything that is no
+// record. A key the settings do not have is passed over. The result is a new
+// object each time, and its list of quick replies a new list.
 export function readSettings(stored: unknown): Settings {
   if (typeof stored !== "object" || stored === null || Array.isArray(stored)) throw new DecodeError("typeMismatch", "");
   const kept: { [K in keyof Settings]?: unknown } = stored;
-  // The value under the record's own key, or the default for a key that is missing or null.
-  const under = (key: keyof Settings): unknown => (Object.hasOwn(kept, key) ? kept[key] : null) ?? DEFAULT_SETTINGS[key];
+  // The value under the record's own key, with no value for a key that is missing.
+  const own = (key: keyof Settings): unknown => (Object.hasOwn(kept, key) ? kept[key] : undefined);
+  // That value, or the default for a key that is missing or null.
+  const under = (key: keyof Settings): unknown => own(key) ?? DEFAULT_SETTINGS[key];
+  // That value, or the default for a key that is missing: a null stays, and is then not read.
+  const unlessMissing = (key: keyof Settings): unknown => (own(key) === undefined ? DEFAULT_SETTINGS[key] : own(key));
 
   const hold = under("hold_seconds");
   if (!isInteger(hold)) throw unreadable("hold_seconds");
@@ -72,6 +143,10 @@ export function readSettings(stored: unknown): Settings {
   if (corrected !== null && !isInteger(corrected)) throw unreadable("full_swipe_trip_corrected");
   const answers = under("full_swipe_trip_answers");
   if (answers !== null && !isInteger(answers)) throw unreadable("full_swipe_trip_answers");
+  const theme = unlessMissing("theme");
+  if (!isTheme(theme)) throw unreadable("theme");
+  const replies = unlessMissing("quick_replies");
+  if (!isQuickReplies(replies)) throw unreadable("quick_replies");
 
   return {
     hold_seconds: hold,
@@ -80,6 +155,8 @@ export function readSettings(stored: unknown): Settings {
     full_swipe_tripped_at: trippedAt,
     full_swipe_trip_corrected: corrected,
     full_swipe_trip_answers: answers,
+    theme,
+    quick_replies: [...replies],
   };
 }
 
@@ -94,10 +171,10 @@ export class SettingsStore {
   // The settings kept, or the ones John has not changed when none are. It rejects for a record that cannot be read.
   async read(): Promise<Settings> {
     const kept: unknown = await requested(this.#db.transaction(STORE).objectStore(STORE).get(KEY));
-    return kept === undefined ? { ...DEFAULT_SETTINGS } : readSettings(kept);
+    return readSettings(kept === undefined ? {} : kept);
   }
 
-  // Keeps the settings, in place of the ones kept before: their six keys and
+  // Keeps the settings, in place of the ones kept before: their eight keys and
   // nothing else. Settings that could not be read back are not written, and reject.
   async write(settings: Settings): Promise<void> {
     const record = readSettings(settings);

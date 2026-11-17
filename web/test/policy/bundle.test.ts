@@ -160,4 +160,16 @@ describe("the built bundle (P1, 6.1)", () => {
     expect(kept.status, kept.stderr).toBe(0);
     expect(stamp(kept.dir).bundle).toBe(id);
   }, 120000);
+
+  // The look plan's Review Focus 5: the gallery is a test's entry, built by
+  // its own configuration (e2e/gallery), and nothing of it is in what John
+  // is served: not its mark, not its attribute, not a file, and neither the
+  // project's configuration nor its page names it.
+  it("theBundleHoldsNothingOfTheGallery", () => {
+    expect(count(js, "inbox-look-gallery")).toBe(0);
+    expect(count(js, "data-gallery")).toBe(0);
+    expect(listFiles(out).filter((f) => f.includes("gallery"))).toEqual([]);
+    expect(readText("vite.config.ts")).not.toContain("gallery");
+    expect(readText("index.html")).not.toContain("gallery");
+  });
 });

@@ -11,6 +11,10 @@ const desktop = { viewport: { width: 1440, height: 900 }, hasTouch: false };
 
 export default defineConfig({
   testDir: "e2e",
+  // Spike S5 has a configuration of its own (e2e/spikes/engines.config.ts, by
+  // `sh scripts/engines.sh`), with no gateway, and the gallery under
+  // e2e/gallery is a test's entry and no spec: this run collects neither.
+  testIgnore: ["**/e2e/spikes/s5-css.spec.ts", "**/e2e/gallery/**"],
   globalSetup: "./e2e/global-setup.ts",
   globalTeardown: "./e2e/global-teardown.ts",
   fullyParallel: false,

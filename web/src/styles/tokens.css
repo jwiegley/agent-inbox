@@ -1,0 +1,121 @@
+/* The tokens of the look (the look-and-feel addendum, section 2, with the
+   additions of its section 14): every colour, face, size, space, radius,
+   shadow, layer, width and time the other sheets use, as custom properties of
+   the root. This is the one sheet that holds a colour. A colour is written
+   once, as light-dark(<light>, <dark>), which follows the root's
+   color-scheme: the system's, until the attribute data-theme names one (spike
+   S5 proved the form in both engines). Nothing is fetched, and the root's own
+   size of type is never set, so that 1rem is the reader's. The values are
+   measured: test/policy/tokens.test.ts holds text to 4.5:1 and a control's
+   boundary to 3:1 in both themes. */
+:root {
+  color-scheme: light dark;
+
+  /* Colour (2.1). The three surfaces, from the page up. */
+  --bg: light-dark(#f5f1e8, #0a0b0e);
+  --surface: light-dark(#fbf8f2, #101319);
+  --raised: light-dark(#ffffff, #171c25);
+
+  /* Text. */
+  --text: light-dark(#3a3225, #e7dcc4);
+  --text-strong: light-dark(#1e180d, #fff5df);
+  --text-muted: light-dark(#63563f, #ad9d80);
+
+  /* Lines: a hairline, which is decoration, and the boundary of a control.
+     The dark ones keep their alpha: they are composited where they are drawn. */
+  --line: light-dark(#d8cdb7, rgb(246 181 69 / 0.22));
+  --line-strong: light-dark(#8b7a5b, rgb(246 181 69 / 0.55));
+
+  /* The accent, its soft fill (translucent in dark, as the lines are), and the text on a fill of it. */
+  --accent: light-dark(#7a4a05, #f6b545);
+  --accent-soft: light-dark(#e7dcc9, rgb(246 181 69 / 0.14));
+  --on-accent: light-dark(#ffffff, #0a0b0e);
+
+  /* The states. A tint of one is mixed in place, with color-mix, and is no token. */
+  --attention: light-dark(#9a3c0a, #ff8f5a);
+  --danger: light-dark(#a51f30, #ff7480);
+  --on-danger: light-dark(#ffffff, #0a0b0e);
+  --ok: light-dark(#0b6350, #62dcae);
+  --info: light-dark(#1b5796, #6cb9ff);
+  --working: light-dark(#62409b, #c7a4ff);
+
+  /* The pane and every pre of pane text. */
+  --pane-bg: light-dark(#f3f6f8, #0b0d10);
+  --pane-fg: light-dark(#1e180d, #f1dfb8);
+  --pane-sel: light-dark(#e7dcc9, #4a3612);
+
+  /* Behind a sheet, and under what floats: the same in both themes. */
+  --scrim: rgb(0 0 0 / 0.45);
+  --shadow: rgb(0 0 0 / 0.3);
+
+  /* Type (2.3). The display face is the system's own, in tracked capitals (section 11). */
+  --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, Menlo, Consolas, monospace;
+  --font-display: var(--font-ui);
+  --fs-1: 0.75rem;
+  --fs-2: 0.8125rem;
+  --fs-3: 0.9375rem;
+  --fs-4: 1rem;
+  --fs-5: 1.125rem;
+  --fs-6: 1.1875rem;
+
+  /* Space (2.4). */
+  --s-1: 0.125rem;
+  --s-2: 0.25rem;
+  --s-3: 0.375rem;
+  --s-4: 0.5rem;
+  --s-5: 0.75rem;
+  --s-6: 1rem;
+  --s-7: 1.25rem;
+  --s-8: 1.5rem;
+
+  /* Shape: controls and fields; navigation entries, menus and the pane;
+     cards and dialogs; a sheet's top; pills. */
+  --r-1: 0.375rem;
+  --r-2: 0.5rem;
+  --r-3: 0.75rem;
+  --r-4: 1rem;
+  --r-pill: 62rem;
+
+  /* Depth: what pops up (menus, dialogs, pills), and a sheet from the bottom. Nothing else has a shadow. */
+  --shadow-pop: 0 0.5rem 1.5rem var(--shadow);
+  --shadow-sheet: 0 -0.5rem 1.5rem var(--shadow);
+
+  /* Layers, from the lowest. */
+  --z-sticky: 10;
+  --z-bar: 20;
+  --z-pill: 30;
+  --z-menu: 40;
+  --z-scrim: 50;
+  --z-sheet: 51;
+  --z-notice: 60;
+  --z-cover: 100;
+
+  /* Widths: the rail, the sidebar, the list, a column of reading, the inspector. */
+  --w-rail: 4.75rem;
+  --w-side: 13.75rem;
+  --w-list: clamp(20rem, 32vw, 26rem);
+  --w-read: 46rem;
+  --w-inspector: 22rem;
+
+  /* Motion: a cross-fade; a row leaving, a sheet or a pushed screen arriving; and their easing. */
+  --t-1: 100ms;
+  --t-2: 180ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* The root heading is larger from the width of two columns. */
+@media (min-width: 700px) {
+  :root {
+    --fs-6: 1.375rem;
+  }
+}
+
+/* A theme chosen in the settings is the attribute; it changes the scheme and nothing else. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

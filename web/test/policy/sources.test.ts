@@ -1,8 +1,11 @@
 // P1, P3, 6.1, 7.1, 7.3, 7.6 item 5, E28 and the ASCII rule, read from the sources:
 // each scan of scan.ts is tried on planted text first, then run on the project.
+// The look's two scans of the sources (style written from script, and an
+// import that leaves src) are tried on planted text in look.test.ts and run
+// on the project here, with the rest.
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
-import { scanAscii, scanCore, scanDigestRead, scanHref, scanKind, scanSinks, scanTitleAndHistory, scanWorker } from "./scan";
+import { scanAscii, scanCore, scanDigestRead, scanHref, scanKind, scanOutsideImport, scanSinks, scanStyleWrite, scanTitleAndHistory, scanWorker } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -75,12 +78,13 @@ describe("the scans, on planted text", () => {
 
   // P4 of the closing wave: the sinks the design's list did not name, the two
   // attributes by the ways a scan of `x=` does not see, and the storage and
-  // Node rules by word.
+  // Node rules by word. (`cssText` is the look's rule now, with the other ways
+  // to a sheet from script: scanStyleWrite's `style-element`, in look.test.ts.)
   it("theSinksOfTheClosingWaveAreFound", () => {
     const file = "src/ui/x.ts";
     const cases: [string, string][] = [
       ["el.setHTMLUnsafe(s)", "setHTMLUnsafe"], ["shadow.setHTMLUnsafe(s)", "setHTMLUnsafe"], ["Document.parseHTMLUnsafe(s)", "parseHTMLUnsafe"],
-      ['document.execCommand("insertHTML", false, s)', "execCommand"], ["el.style.cssText = s", "cssText"], ['el.style["cssText"] = s', "cssText"],
+      ['document.execCommand("insertHTML", false, s)', "execCommand"],
       ['el.setAttribute("style", s)', "setAttribute"], ["el.setAttribute('onclick', s)", "setAttribute"], ['el.setAttribute( "onLoad" , s)', "setAttribute"],
       ["el.setAttribute(`STYLE`, s)", "setAttribute"], ['el?.setAttribute("onpointerdown", s)', "setAttribute"], ['el.setAttribute("srcdoc", s)', "srcdoc"],
       ["el.style = s", ".style="], ['el["style"] = s', ".style="], ["el.style += s", ".style="], ["el . style=s", ".style="],
@@ -239,7 +243,7 @@ describe("the project's own sources", () => {
     for (const file of sources) {
       const text = readText(file);
       findings.push(...scanKind(file), ...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
-        ...scanTitleAndHistory(file, text), ...scanWorker(file, text));
+        ...scanTitleAndHistory(file, text), ...scanWorker(file, text), ...scanStyleWrite(file, text), ...scanOutsideImport(file, text));
     }
     expect(findings).toEqual([]);
   });

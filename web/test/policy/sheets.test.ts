@@ -1,0 +1,831 @@
+// The pinned declarations of the sheets (the look-and-feel addendum, sections
+// 2 to 5, 7, 8 and 11): what each shared class must hold, value for value, read
+// from the sheet itself, base.css or chat.css, by test/support/css.ts. A task
+// that adds a class adds its rows here; the rest of a rule is the sheet's own.
+import { describe, expect, it } from "vitest";
+import { decl, expectDecls, rules } from "../support/css";
+import { readText } from "../support/node";
+
+const base = readText("src/styles/base.css");
+// The chat's own sheet, which main.tsx imports after the base: the quick replies' strip, for now.
+const chat = readText("src/styles/chat.css");
+
+// The condition of the block that holds what changes for a reader who asked for less motion (2.4).
+const REDUCED = "(prefers-reduced-motion: reduce)";
+
+// A value without its `!important`, which is the declaration's weight and no part of its value.
+function plain(value: string): string {
+  return value.replace(/\s*!important$/, "");
+}
+
+// Whether a `transition` written whole keeps to the one duration: `none`, or
+// `var(--t-1)` with no other time beside it.
+function isCrossFade(value: string): boolean {
+  if (value === "none") return true;
+  return value.includes("var(--t-1)") && !/var\(--t-(?!1\))|(?<![\w.-])\d*\.?\d+m?s(?![\w-])/.test(value);
+}
+
+// What the sheet's reduced-motion blocks hold against 2.4, each as the rule
+// and the declaration at fault: an animation that is not `none`, and a
+// transition whose duration is not `var(--t-1)`.
+function motionFaults(css: string): string[] {
+  const faults: string[] = [];
+  for (const rule of rules(css)) {
+    if (rule.media !== REDUCED) continue;
+    for (const [property, written] of Object.entries(rule.decls)) {
+      const value = plain(written);
+      const held = property === "animation" || property.startsWith("animation-") ? value === "none"
+        : property === "transition-duration" ? value === "var(--t-1)"
+        : property === "transition" ? isCrossFade(value)
+        : true;
+      if (!held) faults.push(rule.selector + " { " + property + ": " + written + " }");
+    }
+  }
+  return faults;
+}
+
+// Whether a selector is the root element's own: `:root` or `html`, with whatever it carries, and nothing under it.
+function isTheRoot(selector: string): boolean {
+  return /^(?::root|html)(?![\w-])[^\s>+~]*$/.test(selector);
+}
+
+// A selector that names the class `field` itself, and not a class that begins with its name (`.field-label`).
+function namesTheField(selector: string): boolean {
+  return /\.field(?![\w-])/.test(selector);
+}
+
+// A selector that names one of the three elements that take text, as an element and not as a part of another name.
+function namesATextControl(selector: string): boolean {
+  return /(?<![\w.#:-])(?:textarea|input|select)(?![\w-])/.test(selector);
+}
+
+// The rules that would set a field in type smaller than 1rem (2.3, 4.5),
+// each as its selector, its media and its declaration: a rule of the class
+// `field` whose size of type is not `var(--fs-4)`, and a rule of an element
+// that takes text whose size is under it. At 1rem iOS does not zoom on focus.
+function smallFields(css: string): string[] {
+  const faults: string[] = [];
+  for (const rule of rules(css)) {
+    const size = rule.decls["font-size"];
+    if (size === undefined) continue;
+    const held = namesTheField(rule.selector) ? size === "var(--fs-4)" : namesATextControl(rule.selector) ? /^var\(--fs-[456]\)$/.test(size) : true;
+    if (!held) faults.push(rule.selector + (rule.media === null ? "" : " " + rule.media) + " { font-size: " + size + " }");
+  }
+  return faults;
+}
+
+describe("the readers of this file, on planted text", () => {
+  it("anAnimationOrALongTransitionUnderReducedMotionIsAFault", () => {
+    const block = (body: string): string => ".a { transition: transform var(--t-2) var(--ease); }\n@media " + REDUCED + " {\n" + body + "\n}\n";
+    for (const ok of ["* { animation: none; }", "* { animation: none !important; }", ".a { transition-duration: var(--t-1); }", ".a { transition: none; }",
+      ".a { transition: opacity var(--t-1) var(--ease); }", ".a { animation-name: none; }", ".a { transform: none; opacity: 1; }"])
+      expect(motionFaults(block(ok)), ok).toEqual([]);
+    for (const [bad, fault] of [
+      [".a { animation: spin 1s infinite; }", ".a { animation: spin 1s infinite }"],
+      [".a { animation: fade var(--t-1); }", ".a { animation: fade var(--t-1) }"],
+      [".a { animation-duration: var(--t-1); }", ".a { animation-duration: var(--t-1) }"],
+      [".a { transition-duration: var(--t-2); }", ".a { transition-duration: var(--t-2) }"],
+      [".a { transition-duration: 0s; }", ".a { transition-duration: 0s }"],
+      [".a { transition: opacity var(--t-2); }", ".a { transition: opacity var(--t-2) }"],
+      [".a { transition: opacity var(--t-1), transform var(--t-2); }", ".a { transition: opacity var(--t-1), transform var(--t-2) }"],
+      [".a { transition: opacity 180ms; }", ".a { transition: opacity 180ms }"],
+      [".a { transition: opacity var(--t-1) 0.2s; }", ".a { transition: opacity var(--t-1) 0.2s }"],
+    ] as const)
+      expect(motionFaults(block(bad)), bad).toEqual([fault]);
+    // Outside the block the same declarations are the sheet's own business.
+    expect(motionFaults(".a { animation: spin 1s infinite; transition-duration: var(--t-2); }")).toEqual([]);
+    expect(motionFaults("@media (min-width: 700px) { .a { animation: spin 1s infinite; } }")).toEqual([]);
+  });
+
+  it("aFieldInSmallerTypeIsAFaultAtAnyWidth", () => {
+    for (const ok of [".field { font-size: var(--fs-4); }", ".field { color: var(--text); }", ".field-label { font-size: var(--fs-2); }", ".field-status { font-size: var(--fs-2); }",
+      "@media (min-width: 700px) { .field { font-size: var(--fs-4); } }", "input { font-size: var(--fs-4); }", "textarea { font-size: var(--fs-5); }", "input { font: inherit; }",
+      ".input-like { font-size: var(--fs-1); }", "#select { font-size: var(--fs-1); }", ".btn { font-size: var(--fs-3); }"])
+      expect(smallFields(ok), ok).toEqual([]);
+    for (const [bad, fault] of [
+      [".field { font-size: var(--fs-3); }", ".field { font-size: var(--fs-3) }"],
+      [".field { font-size: var(--fs-5); }", ".field { font-size: var(--fs-5) }"],
+      [".field { font-size: inherit; }", ".field { font-size: inherit }"],
+      [".edit-row > .field { font-size: var(--fs-2); }", ".edit-row > .field { font-size: var(--fs-2) }"],
+      ["textarea.field { font-size: var(--fs-3); }", "textarea.field { font-size: var(--fs-3) }"],
+      ["@media (min-width: 700px) { .field { font-size: var(--fs-3); } }", ".field (min-width: 700px) { font-size: var(--fs-3) }"],
+      ["@media (min-width: 1100px) { .pair .field:disabled { font-size: var(--fs-1); } }", ".pair .field:disabled (min-width: 1100px) { font-size: var(--fs-1) }"],
+      ["input { font-size: var(--fs-3); }", "input { font-size: var(--fs-3) }"],
+      ["textarea { font-size: var(--fs-2); }", "textarea { font-size: var(--fs-2) }"],
+      ["select { font-size: inherit; }", "select { font-size: inherit }"],
+      ['.pair input[type="text"] { font-size: var(--fs-1); }', '.pair input[type="text"] { font-size: var(--fs-1) }'],
+      ["@media (min-width: 700px) { button, input { font-size: var(--fs-3); } }", "input (min-width: 700px) { font-size: var(--fs-3) }"],
+    ] as const)
+      expect(smallFields(bad), bad).toEqual([fault]);
+  });
+
+  it("theRootIsNamedByItsTwoSelectorsAndWhatTheyCarry", () => {
+    for (const root of [":root", "html", ':root[data-theme="dark"]', "html:focus-within", "html.layout-one"]) expect(isTheRoot(root), root).toBe(true);
+    for (const other of ["body", "html body", ":root .app", "html > body", ".html", "htmlish", ":root-like"]) expect(isTheRoot(other), other).toBe(false);
+  });
+});
+
+describe("base.css", () => {
+  // The base (2.3, 2.4, 3.2, 11): the page that never scrolls, the type, the focus ring and the five classes.
+  it("theBaseOfTheSheet", () => {
+    expectDecls(base, "html", { "height": "100%", "overflow": "hidden", "background-color": "var(--bg)" });
+    expectDecls(base, "body", {
+      "height": "100%", "overflow": "hidden", "margin": "0", "background-color": "var(--bg)", "color": "var(--text)",
+      "font-family": "var(--font-ui)", "font-size": "var(--fs-3)", "line-height": "1.45", "font-weight": "400",
+    });
+    expectDecls(base, ":focus-visible", { "outline": "2px solid var(--accent)", "outline-offset": "-2px" });
+    expectDecls(base, ".label", {
+      "font-size": "var(--fs-2)", "font-weight": "600", "letter-spacing": "0.04em", "text-transform": "uppercase",
+      "color": "var(--text-muted)", "line-height": "1.3",
+    });
+    expectDecls(base, ".display", {
+      "font-family": "var(--font-display)", "font-weight": "700", "text-transform": "uppercase", "letter-spacing": "0.08em",
+      "line-height": "1.3", "color": "var(--text-strong)",
+    });
+    expectDecls(base, ".num", { "font-variant-numeric": "tabular-nums", "text-align": "end" });
+    expectDecls(base, ".mono", { "font-family": "var(--font-mono)", "font-size": "var(--fs-2)" });
+    expectDecls(base, "time", { "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".vh", {
+      "position": "absolute", "width": "1px", "height": "1px", "overflow": "hidden", "clip-path": "inset(50%)", "white-space": "nowrap",
+    });
+
+    // The sheet holds the reduced-motion block, in which every animation is none and every transition's duration is var(--t-1).
+    expect(base).toContain("@media " + REDUCED);
+    expect(rules(base).filter((rule) => rule.media === REDUCED).length).toBeGreaterThan(0);
+    for (const everything of ["*", "::before", "::after"]) expect(plain(decl(base, everything, "animation", REDUCED) ?? ""), everything).toBe("none");
+    expect(motionFaults(base)).toEqual([]);
+
+    // No rule sets the root's size of type, so that 1rem is the reader's.
+    const roots = rules(base).filter((rule) => isTheRoot(rule.selector));
+    expect(roots.map((rule) => rule.selector)).toContain("html");
+    for (const rule of roots) {
+      expect(rule.decls["font-size"], rule.selector).toBeUndefined();
+      expect(rule.decls["font"], rule.selector).toBeUndefined();
+    }
+  });
+
+  // The reset the base stands on: every box by its border, no margin of the
+  // browser's on the blocks of text, a list that carries a class drawn without
+  // markers, and the controls in the page's own type.
+  it("theResetOfTheSheet", () => {
+    for (const everything of ["*", "::before", "::after"]) expectDecls(base, everything, { "box-sizing": "border-box" });
+    for (const block of ["body", "h1", "h2", "h3", "h4", "h5", "h6", "p", "ul", "ol", "pre", "figure"]) expectDecls(base, block, { "margin": "0" });
+    for (const list of ["ul[class]", "ol[class]"]) expectDecls(base, list, { "padding": "0", "list-style": "none" });
+    for (const control of ["button", "input", "textarea", "select"]) expectDecls(base, control, { "font": "inherit" });
+  });
+
+  // An icon's size is a class (9): 1.25rem as it stands, 1rem inside a tag,
+  // 1.5rem in the navigation; and a row never squeezes one.
+  it("theIconsSizesAreClasses", () => {
+    expectDecls(base, ".icon", { "width": "1.25rem", "height": "1.25rem", "flex": "none" });
+    expectDecls(base, ".icon--tag", { "width": "1rem", "height": "1rem" });
+    expectDecls(base, ".icon--nav", { "width": "1.5rem", "height": "1.5rem" });
+  });
+
+  // The one navigation (3.1) and its badges (4.2): a bottom bar as it stands,
+  // which an open keyboard takes away (3.3); a rail from 700, which a keyboard
+  // leaves; the head of the sidebar from 1,100. The current entry has a ring
+  // besides its fill, and the glow in dark alone.
+  it("theNavigationInItsThreeLayouts", () => {
+    const RAIL = "(min-width: 700px)", SIDE = "(min-width: 1100px)";
+    expectDecls(base, ".badge", {
+      "display": "inline-flex", "align-items": "center", "justify-content": "center", "min-width": "1.25rem", "height": "1.25rem",
+      "padding": "0 var(--s-3)", "border-radius": "var(--r-pill)", "font-size": "var(--fs-1)", "font-weight": "600", "line-height": "1",
+      "font-variant-numeric": "tabular-nums",
+    });
+    expectDecls(base, '.badge[data-tone="attention"]', { "background-color": "var(--attention)", "color": "var(--on-accent)" });
+    expectDecls(base, '.badge[data-tone="danger"]', { "background-color": "var(--danger)", "color": "var(--on-danger)" });
+    expectDecls(base, ".nav", {
+      "grid-area": "nav", "display": "flex", "background-color": "var(--surface)", "border-top": "1px solid var(--line)",
+      "padding-bottom": "env(safe-area-inset-bottom)", "z-index": "var(--z-bar)",
+    });
+    expectDecls(base, ':root[data-keyboard="open"] .nav', { "display": "none" });
+    expectDecls(base, ".nav-brand", { "display": "none" });
+    expectDecls(base, ".nav-brand-name", { "display": "none", "font-size": "var(--fs-3)" });
+    expectDecls(base, ".nav-list", { "display": "flex", "flex": "1", "margin": "0", "padding": "0", "list-style": "none" });
+    expectDecls(base, ".nav-item", { "flex": "1", "position": "relative" });
+    expectDecls(base, ".nav-entry", {
+      "display": "flex", "flex-direction": "column", "align-items": "center", "justify-content": "center", "min-height": "3.25rem",
+      "font-size": "var(--fs-1)", "text-decoration": "none", "border-radius": "var(--r-2)", "color": "var(--text)",
+    });
+    expectDecls(base, ".nav-entry .icon", { "color": "var(--accent)" });
+    expectDecls(base, '.nav-entry[aria-current="page"]', {
+      "background-color": "var(--accent-soft)", "color": "var(--text-strong)",
+      "box-shadow": "inset 0 0 0 1px var(--line-strong), 0 0 0.875rem -0.375rem light-dark(transparent, var(--accent))",
+    });
+    expectDecls(base, ".nav .badge", { "position": "absolute", "top": "var(--s-2)", "inset-inline-start": "calc(50% + var(--s-3))", "pointer-events": "none" });
+
+    expectDecls(base, ".nav", { "flex-direction": "column", "border-top": "0", "border-inline-end": "1px solid var(--line)", "padding-bottom": "0" }, RAIL);
+    expectDecls(base, ':root[data-keyboard="open"] .nav', { "display": "flex" }, RAIL);
+    expectDecls(base, ".nav-brand", { "display": "flex" }, RAIL);
+    expectDecls(base, ".nav-list", { "flex-direction": "column", "flex": "none", "gap": "var(--s-2)" }, RAIL);
+    expectDecls(base, ".nav-item", { "flex": "none" }, RAIL);
+    expectDecls(base, ".nav-entry", { "min-height": "3.5rem" }, RAIL);
+
+    expectDecls(base, ".nav-brand-name", { "display": "inline" }, SIDE);
+    expectDecls(base, ".nav-entry", {
+      "flex-direction": "row", "justify-content": "flex-start", "gap": "var(--s-4)", "min-height": "2.75rem", "padding": "0 var(--s-5)", "font-size": "var(--fs-3)",
+    }, SIDE);
+    expectDecls(base, ".nav .badge", { "top": "50%", "inset-inline-start": "auto", "inset-inline-end": "var(--s-5)", "translate": "0 -50%" }, SIDE);
+
+    // The foundation's entries are gone from the sheet with their anchors.
+    expect(rules(base).filter((rule) => rule.selector.includes(".entries")).map((rule) => rule.selector)).toEqual([]);
+  });
+
+  // The frame (3.2, 4.10, 4.15, 11): a fixed root that ends at the keyboard, a
+  // grid of the navigation and the panes; a pane as a column whose one child
+  // scrolls; a bar; the root heading; the freshness line and its dot; the cover.
+  it("theFrameAndItsPanes", () => {
+    const TWO = "(min-width: 700px)", THREE = "(min-width: 1100px)";
+    expectDecls(base, ".app", {
+      "position": "fixed", "inset-inline": "0", "top": "var(--vvt, 0px)", "height": "var(--vvh, 100dvh)", "overflow": "hidden", "display": "grid",
+      "grid-template": '"main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr)', "--inset-b": "0px",
+    });
+    expectDecls(base, ".app", {
+      "grid-template": '"nav list detail" minmax(0, 1fr) / var(--w-rail) var(--w-list) minmax(0, 1fr)', "--inset-b": "env(safe-area-inset-bottom)",
+    }, TWO);
+    expectDecls(base, ".app", {
+      "grid-template": '"nav list detail" auto "side list detail" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr)',
+    }, THREE);
+    expectDecls(base, ".col", { "grid-area": "main", "display": "flex", "flex-direction": "column", "min-width": "0", "min-height": "0" });
+    expectDecls(base, ".col--list", { "grid-area": "list", "background-color": "var(--surface)", "border-inline-end": "1px solid var(--line)" }, TWO);
+    expectDecls(base, ".col--detail", { "grid-area": "detail" }, TWO);
+    expectDecls(base, ".col--side", { "grid-area": "side", "background-color": "var(--surface)", "border-inline-end": "1px solid var(--line)" }, THREE);
+    expectDecls(base, ".scroll", { "flex": "1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
+    expectDecls(base, ".bar", {
+      "flex": "none", "display": "flex", "align-items": "center", "min-height": "3rem", "background-color": "var(--surface)",
+      "border-bottom": "1px solid var(--line)", "padding-top": "env(safe-area-inset-top)",
+      "padding-inline": "max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right))", "z-index": "var(--z-bar)",
+    });
+    expectDecls(base, ".bar-title", {
+      "font-size": "var(--fs-5)", "font-weight": "600", "color": "var(--text-strong)", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
+    });
+    expectDecls(base, ".root-title", { "flex": "1", "min-width": "0" });
+    expectDecls(base, ".root-title .display", {
+      "font-size": "var(--fs-6)", "text-shadow": "0 0 0.625rem light-dark(transparent, color-mix(in srgb, var(--accent) 45%, transparent))",
+    });
+    expectDecls(base, ".root-title-rest", { "font-size": "var(--fs-3)", "font-weight": "400", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".freshness", { "flex": "none", "font-size": "var(--fs-2)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".freshness-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "border": "1px solid var(--attention)" });
+    expectDecls(base, '.freshness[data-state="live"] .freshness-dot', { "background-color": "var(--ok)", "border-color": "var(--ok)" });
+    expectDecls(base, '.freshness:not([data-state="live"])', { "color": "var(--attention)" });
+    expectDecls(base, '.freshness-seg[data-kind="alarm"]', { "color": "var(--danger)" });
+    expectDecls(base, ".cover", {
+      "display": "none", "position": "fixed", "inset": "0", "z-index": "var(--z-cover)", "background-color": "var(--bg)", "color": "var(--line-strong)",
+    });
+    expectDecls(base, '.app[data-covered="true"] .cover', { "display": "grid", "place-items": "center" });
+
+    // Every state but live is a ring: no other rule fills the dot, so that the state is a shape and a word and not a colour alone.
+    const fills = rules(base).filter((rule) => rule.selector.includes(".freshness-dot") && (rule.decls["background-color"] ?? rule.decls["background"]) !== undefined);
+    expect(fills.map((rule) => rule.selector)).toEqual(['.freshness[data-state="live"] .freshness-dot']);
+
+    // The root heading wraps and never shrinks (11): nothing holds it, or a span of it, to one line.
+    const heading = rules(base).filter((rule) => rule.selector.includes(".root-title"));
+    expect(heading.length).toBeGreaterThan(0);
+    for (const rule of heading) {
+      for (const property of ["white-space", "text-overflow", "overflow"]) expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
+    }
+  });
+
+  // Buttons (4.1), tags and chips (4.2). A button is its fill, its boundary and
+  // its label, with five variants; its states are attributes; it answers a
+  // pointer only where the device hovers. A tag is a small label on the soft
+  // fill or, with a tone, in the state's colour on its 18% tint; a status
+  // word's dot is solid, and a ring for idle alone. A chip is a button drawn
+  // as a pill, and chips stand in a row that scrolls inside itself.
+  it("buttonsTagsAndChips", () => {
+    const HOVER = "(hover: hover)";
+    expectDecls(base, ".btn", {
+      "display": "inline-flex", "align-items": "center", "justify-content": "center", "gap": "var(--s-4)", "min-height": "2.75rem", "min-width": "2.75rem",
+      "padding": "var(--s-4) var(--s-5)", "font-size": "var(--fs-3)", "font-weight": "600", "line-height": "1.45", "border": "1px solid var(--line-strong)",
+      "border-radius": "var(--r-1)", "background-color": "var(--raised)", "color": "var(--text-strong)",
+    });
+    expectDecls(base, ".btn--primary", { "background-color": "var(--accent)", "color": "var(--on-accent)", "border-color": "transparent" });
+    expectDecls(base, ".btn--primary:focus-visible", { "outline-color": "var(--text-strong)", "outline-offset": "2px" });
+    expectDecls(base, ".btn--danger", {
+      "color": "var(--danger)", "border-color": "var(--danger)", "background-color": "color-mix(in srgb, var(--danger) 12%, var(--raised))",
+    });
+    expectDecls(base, ".btn--quiet", { "border-color": "transparent", "background-color": "transparent" });
+    expectDecls(base, ".btn--icon", { "width": "2.75rem", "height": "2.75rem", "padding": "0" });
+    expectDecls(base, ".btn--row", {
+      "width": "100%", "justify-content": "flex-start", "text-align": "start", "border-color": "transparent", "border-radius": "0", "background-color": "transparent",
+    });
+    expectDecls(base, '.btn[aria-pressed="true"]', { "background-color": "var(--accent-soft)", "box-shadow": "inset 0 0 0 1px var(--line-strong)" });
+    expectDecls(base, ".btn:disabled", { "opacity": "0.5" });
+    expectDecls(base, '.btn[data-armed="true"]', { "background-color": "var(--danger)", "color": "var(--on-danger)", "border-color": "var(--danger)" });
+    expectDecls(base, ".btn-label", { "overflow-wrap": "anywhere" });
+    expectDecls(base, '[aria-expanded="true"] > .icon[data-icon="disclose"]', { "rotate": "90deg" });
+
+    expectDecls(base, ".tag", {
+      "display": "inline-flex", "align-items": "center", "gap": "var(--s-2)", "font-size": "var(--fs-1)", "padding": "0.0625rem var(--s-3)",
+      "border-radius": "var(--r-2)", "background-color": "var(--accent-soft)", "color": "var(--text-strong)",
+    });
+    expectDecls(base, ".tag--kind", { "font-family": "var(--font-mono)", "text-transform": "uppercase", "letter-spacing": "0.04em" });
+    for (const tone of ["ok", "attention", "danger", "working", "info"])
+      expectDecls(base, '.tag[data-tone="' + tone + '"]', { "color": "var(--" + tone + ")", "background-color": "color-mix(in srgb, var(--" + tone + ") 18%, var(--surface))" });
+    expectDecls(base, ".tag-dot", {
+      "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "border": "1px solid currentColor", "background-color": "currentColor",
+    });
+    expectDecls(base, '.tag[data-dot="idle"] .tag-dot', { "background-color": "transparent", "color": "var(--text-muted)" });
+    for (const [dot, colour] of [["running", "var(--ok)"], ["working", "var(--working)"], ["waiting", "var(--attention)"], ["error", "var(--danger)"]] as const)
+      expectDecls(base, '.tag[data-dot="' + dot + '"] .tag-dot', { "color": colour });
+    expectDecls(base, ".chip", { "border-radius": "var(--r-pill)", "padding": "0 var(--s-5)", "flex": "none" });
+    expectDecls(base, ".chips", { "display": "flex", "gap": "var(--s-3)", "overflow-x": "auto", "overscroll-behavior": "contain" });
+
+    // Where the device hovers, and nowhere else: the soft fill; the accent kept; the danger's deeper tint.
+    expectDecls(base, ".btn:hover", { "background-color": "var(--accent-soft)" }, HOVER);
+    expectDecls(base, ".btn--primary:hover", { "background-color": "var(--accent)" }, HOVER);
+    expectDecls(base, ".btn--danger:hover", { "background-color": "color-mix(in srgb, var(--danger) 22%, var(--raised))" }, HOVER);
+    const all = rules(base);
+    expect(all.filter((rule) => rule.selector.includes(":hover") && rule.media !== HOVER).map((rule) => rule.selector)).toEqual([]);
+    // Hover and focus take no transition.
+    for (const rule of all.filter((one) => one.selector.includes(".btn")))
+      for (const property of Object.keys(rule.decls)) expect(property.startsWith("transition"), rule.selector + " { " + property + " }").toBe(false);
+
+    // A state stands over a hover: its rule has a hover rule's weight and comes
+    // after it, so that an armed option under the pointer keeps its fill under its text.
+    const at = (selector: string, media: string | null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
+    const lastHover = Math.max(...[".btn:hover", ".btn--primary:hover", ".btn--danger:hover"].map((selector) => at(selector, HOVER)));
+    for (const state of ['.btn[aria-pressed="true"]', '.btn[data-armed="true"]']) expect(at(state, null), state).toBeGreaterThan(lastHover);
+
+    // A disabled button is its own look at half strength: no rule that reaches one gives it another fill or colour.
+    const disabled = all.filter((rule) => rule.selector.includes(":disabled") && (rule.selector.includes(".btn") || /(?<![\w.#-])button(?![\w-])/.test(rule.selector))
+      && !rule.selector.includes(":not(.btn)"));
+    expect(disabled.map((rule) => rule.selector)).toEqual([".btn:disabled"]);
+    for (const property of ["background", "background-color", "color", "border-color"]) expect(decl(base, ".btn:disabled", property), property).toBeNull();
+
+    // Each dot but the idle one is solid: no other rule takes the fill from a dot.
+    const dotFills = all.filter((rule) => rule.selector.includes(".tag-dot") && (rule.decls["background-color"] ?? rule.decls["background"]) !== undefined);
+    expect(dotFills.map((rule) => rule.selector)).toEqual([".tag-dot", '.tag[data-dot="idle"] .tag-dot']);
+
+    // A tag that can lie on a selected row or a table's row has an opaque fill:
+    // the soft fill laid over the surface. A tag with a tone has its tint
+    // instead, which is opaque already: its rules come after, and lay no fill over it.
+    for (const lying of [".row .tag", ".table .tag"])
+      expectDecls(base, lying, { "background": "linear-gradient(var(--accent-soft), var(--accent-soft)) var(--surface)" });
+    expectDecls(base, ".tag[data-tone]", { "background-image": "none" });
+    const lastLying = Math.max(at(".row .tag", null), at(".table .tag", null));
+    for (const toned of [".tag[data-tone]", ...["ok", "attention", "danger", "working", "info"].map((tone) => '.tag[data-tone="' + tone + '"]')])
+      expect(at(toned, null), toned).toBeGreaterThan(lastLying);
+  });
+
+  // Fields (4.5), the segmented control and menus (4.7), cards (4.3) and
+  // quotes (4.4); a row of the quick replies' editor; and the pairing screen
+  // with its code. A field is a well where a button is raised, with its label
+  // over it and its status under it; a segmented control is buttons joined
+  // under one edge, the pressed one in the heavier weight besides its fill and
+  // its ring; a menu is a raised panel of rows; a card is a thing that stands
+  // alone; a quote is a bar at its start, in the colour of its tone.
+  it("fieldsSegmentsMenusCardsAndQuotes", () => {
+    expectDecls(base, ".field", {
+      "width": "100%", "min-height": "2.75rem", "padding": "var(--s-4) var(--s-5)", "font-size": "var(--fs-4)", "line-height": "1.45",
+      "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "background-color": "var(--bg)", "color": "var(--text-strong)",
+    });
+    expectDecls(base, ".field:disabled", { "opacity": "0.5" });
+    expectDecls(base, ".field-label", { "display": "block", "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    expectDecls(base, ".field-status", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    expectDecls(base, '.field-status[data-tone="danger"]', { "color": "var(--danger)" });
+    expectDecls(base, ".seg", { "display": "inline-flex", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "overflow": "hidden" });
+    expectDecls(base, ".seg > .btn", { "border": "0", "border-radius": "0", "border-inline-start": "1px solid var(--line-strong)", "font-weight": "400" });
+    expectDecls(base, ".seg > .btn:first-child", { "border-inline-start": "0" });
+    expectDecls(base, '.seg > .btn[aria-pressed="true"]', { "font-weight": "600" });
+    expectDecls(base, ".menu", {
+      "min-width": "13.75rem", "background-color": "var(--raised)", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-2)",
+      "box-shadow": "var(--shadow-pop)", "z-index": "var(--z-menu)",
+    });
+    expectDecls(base, '.menu [data-tone="danger"]', { "color": "var(--danger)" });
+    expectDecls(base, ".card", { "border": "1px solid var(--line)", "border-radius": "var(--r-3)", "background-color": "var(--raised)", "padding": "var(--s-5) var(--s-6)" });
+    expectDecls(base, ".quote", { "border-inline-start": "3px solid var(--line-strong)", "padding": "var(--s-3) var(--s-5)" });
+    for (const tone of ["attention", "danger", "ok"]) expectDecls(base, '.quote[data-tone="' + tone + '"]', { "border-inline-start-color": "var(--" + tone + ")" });
+    expectDecls(base, ".quote--raised", { "background-color": "var(--raised)", "border-radius": "var(--r-1)" });
+    expectDecls(base, ".edit-row", { "display": "flex", "align-items": "center", "gap": "var(--s-3)" });
+    expectDecls(base, ".pair", {
+      "grid-column": "1 / -1", "grid-row": "1 / -1", "overflow-y": "auto", "overscroll-behavior": "contain", "padding-bottom": "env(safe-area-inset-bottom)",
+    });
+    expectDecls(base, ".pair-code", { "font-size": "var(--fs-5)", "font-weight": "600", "color": "var(--text-strong)", "font-variant-numeric": "tabular-nums" });
+
+    const all = rules(base);
+    const at = (selector: string): number => all.findIndex((rule) => rule.selector === selector && rule.media === null);
+    // A field's focus is the focus ring alone: no rule of the field's turns on focus, and none sets or takes away an outline.
+    const fields = all.filter((rule) => namesTheField(rule.selector));
+    expect(fields.map((rule) => rule.selector)).toEqual(expect.arrayContaining([".field", ".field:disabled"]));
+    for (const rule of fields) {
+      expect(rule.selector).not.toMatch(/:focus/);
+      for (const property of Object.keys(rule.decls)) expect(property.startsWith("outline"), rule.selector + " { " + property + " }").toBe(false);
+    }
+    // A disabled field is its own look at half strength, as a disabled button is.
+    expect(all.filter((rule) => namesTheField(rule.selector) && rule.selector.includes(":disabled")).map((rule) => [rule.selector, rule.decls])).toEqual([[".field:disabled", { "opacity": "0.5" }]]);
+    // The first button of a joined group has no divider before it: its rule stands after the one that draws the dividers, whose weight it outdoes besides.
+    expect(at(".seg > .btn:first-child")).toBeGreaterThan(at(".seg > .btn"));
+    // The pressed one is told by its weight besides its fill and its ring; the rule stands after the one that makes the others lighter.
+    expect(at('.seg > .btn[aria-pressed="true"]')).toBeGreaterThan(at(".seg > .btn"));
+    // A tone's bar stands after the quote's own, which has the same weight less the attribute.
+    for (const tone of ["attention", "danger", "ok"]) expect(at('.quote[data-tone="' + tone + '"]'), tone).toBeGreaterThan(at(".quote"));
+    // The foundation's rules are gone with its markup: of a heading, a button
+    // and an input the sheet holds the reset alone, and none of the
+    // foundation's classes is left.
+    expect(all.filter((rule) => ["h2", "button", "input"].includes(rule.selector)).map((rule) => [rule.selector, rule.decls])).toEqual([
+      ["h2", { "margin": "0" }], ["button", { "font": "inherit" }], ["input", { "font": "inherit" }]]);
+    // The foundation's own `.row` went with them; the class is now the row of a list (4.3), and none of its rules is the foundation's `.row .label`.
+    expect(all.map((rule) => rule.selector).filter((selector) => /^(?:button|input)[.:[]|\.(?:this-device|choices|pair-form|code|value)(?![\w-])|^\.row \.label$/.test(selector))).toEqual([]);
+  });
+
+  // A field is 1rem at every width (2.3): the class says so itself, no rule
+  // of it says less in any media block, and no rule of an element that takes
+  // text sets it in smaller type. Under 1rem iOS zooms the page on focus.
+  it("aFieldIsSixteenPixelsAtEveryWidth", () => {
+    expect(decl(base, ".field", "font-size")).toBe("var(--fs-4)");
+    expect(smallFields(base)).toEqual([]);
+    // The reset gives a control the type of what holds it, by `font` alone; the size is the class's.
+    for (const control of ["input", "textarea", "select"]) expect(rules(base).filter((rule) => rule.selector === control).map((rule) => rule.decls), control).toEqual([{ "font": "inherit" }]);
+  });
+
+  // A disabled or busy button is still what a tap lands on (4.1: "disabled: 50%
+  // opacity", and nothing more). It takes the tap and does nothing with it, as
+  // a disabled button does by itself; were it no target, the tap would fall to
+  // what lies behind it, and a second tap on a row's busy button would open the row.
+  it("aDisabledButtonIsStillWhatATapLandsOn", () => {
+    const all = rules(base);
+    expect(all.filter((rule) => rule.selector === ".btn:disabled").map((rule) => [rule.media, rule.decls])).toEqual([[null, { "opacity": "0.5" }]]);
+    const buttons = all.filter((rule) => rule.selector.includes(".btn"));
+    expect(buttons.map((rule) => rule.selector)).toEqual(expect.arrayContaining([".btn", ".btn:disabled", ".btn:hover"]));
+    for (const rule of buttons) expect(rule.decls["pointer-events"], rule.selector + " { pointer-events }").toBeUndefined();
+  });
+
+  // A label wraps and is never cut (4.1): nothing holds a button, or its label, to one line or hides what does not fit.
+  it("aLabelIsNeverCut", () => {
+    const buttons = rules(base).filter((rule) => rule.selector.includes(".btn"));
+    expect(buttons.map((rule) => rule.selector)).toEqual(expect.arrayContaining([".btn", ".btn-label", ".btn--row"]));
+    for (const rule of buttons)
+      for (const property of ["white-space", "text-overflow", "overflow"]) expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
+  });
+
+  // The widths are the media queries' (3.1): the foundation's layout rules are
+  // gone with its frame, and no rule selects on the layout the script
+  // computed, by a class or by the root's attribute.
+  it("noRuleSelectsOnTheLayout", () => {
+    expect(rules(base).filter((rule) => /layout|\.frame(?![\w-])/.test(rule.selector)).map((rule) => rule.selector)).toEqual([]);
+  });
+
+  // The root's grid has a place for the navigation and for each pane, and
+  // for nothing else: a child with no place would be put in a row of its own
+  // under the navigation, at the foot of the fixed root, where no inset
+  // reaches. The one other child with a place is the pairing screen, which
+  // takes the whole grid and is its own scroller. So a failed pairing's line
+  // on a paired page is a pinned part of a pane, which keeps its height over
+  // the pane's scroller.
+  it("noChildOfTheRootIsLeftToARowOfItsOwn", () => {
+    expect(rules(base).map((rule) => rule.selector).filter((selector) => selector.startsWith(".app > "))).toEqual([]);
+    expectDecls(base, ".pair", { "grid-column": "1 / -1", "grid-row": "1 / -1" });
+    expectDecls(base, ".col > .failed", {
+      "flex": "none", "margin": "0", "padding-block": "var(--s-2)",
+      "padding-inline": "max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right))",
+    });
+  });
+
+  // Sheets (4.6), the notice line (4.9), the undo strip (4.11), the pinned
+  // answer panel with its reserved slot (4.12) and the quick replies' strip
+  // (8). A sheet is a native dialog: fixed to the foot of what the keyboard
+  // leaves and at most 85% of it, a centred dialog from 700, the scrim its own
+  // backdrop. A notice, a strip, a proposal slot and a replies strip take no
+  // room while they are empty. A tone is a colour beside its words.
+  it("sheetsNoticesTheStripThePanelAndTheReplies", () => {
+    const WIDE = "(min-width: 700px)";
+    expectDecls(base, ".sheet", {
+      "position": "fixed", "margin": "0", "inset-inline": "0", "top": "calc(var(--vvt, 0px) + var(--vvh, 100dvh))", "bottom": "auto", "translate": "0 -100%",
+      "width": "100%", "max-width": "none", "max-height": "calc(var(--vvh, 100dvh) * 0.85)", "overflow-y": "auto", "overscroll-behavior": "contain",
+      "background-color": "var(--raised)", "color": "var(--text)", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-4) var(--r-4) 0 0",
+      "box-shadow": "var(--shadow-sheet)", "padding": "var(--s-5) var(--s-6) calc(var(--s-5) + env(safe-area-inset-bottom))", "z-index": "var(--z-sheet)",
+    });
+    expectDecls(base, ':root[data-keyboard="open"] .sheet', { "padding-bottom": "var(--s-5)" });
+    expectDecls(base, ".sheet", {
+      "inset-inline": "auto", "left": "50%", "top": "12%", "translate": "-50% 0", "width": "min(35rem, 92vw)", "max-height": "76%",
+      "border-radius": "var(--r-3)", "box-shadow": "var(--shadow-pop)", "padding-bottom": "var(--s-5)",
+    }, WIDE);
+    expectDecls(base, ".sheet::backdrop", { "background-color": "var(--scrim)" });
+    expectDecls(base, ".sheet-head", { "display": "flex", "align-items": "center", "justify-content": "space-between" });
+    expectDecls(base, ".sheet-title", { "font-size": "var(--fs-5)", "font-weight": "600", "color": "var(--text-strong)" });
+    expectDecls(base, ".sheet-actions", { "display": "flex", "flex-direction": "column", "gap": "var(--s-3)" });
+    expectDecls(base, ".sheet-actions", { "flex-direction": "row", "justify-content": "flex-end" }, WIDE);
+
+    expectDecls(base, ".notice", {
+      "flex": "none", "font-size": "var(--fs-2)", "padding": "var(--s-3) var(--s-6)", "max-height": "calc(4 * 1.45em)", "overflow-y": "auto",
+      "overscroll-behavior": "contain", "color": "var(--text)",
+    });
+    expectDecls(base, ".notice:empty", { "display": "none" });
+    expectDecls(base, '.notice[data-tone="success"]', { "color": "var(--ok)" });
+    expectDecls(base, '.notice[data-tone="warning"]', { "color": "var(--attention)" });
+
+    expectDecls(base, ".strip", {
+      "flex": "none", "border-inline-start": "3px solid var(--line-strong)", "border-radius": "var(--r-1)", "background-color": "var(--raised)",
+      "padding": "var(--s-3) var(--s-5)",
+    });
+    expectDecls(base, ".strip:empty", { "display": "none" });
+    expectDecls(base, '.strip[data-tone="success"]', { "border-inline-start-color": "var(--ok)" });
+    expectDecls(base, '.strip[data-tone="warning"]', { "border-inline-start-color": "var(--attention)" });
+    expectDecls(base, ".strip-line", {
+      "font-size": "var(--fs-3)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
+    });
+    expectDecls(base, ".strip progress", { "display": "block", "width": "100%", "height": "0.25rem", "accent-color": "var(--accent)" });
+
+    expectDecls(base, ".panel", {
+      "flex": "none", "background-color": "var(--surface)", "border-top": "1px solid var(--line)",
+      "padding": "var(--s-5) var(--s-6) calc(var(--s-5) + var(--inset-b))",
+    });
+    expectDecls(base, ".panel > *", { "max-width": "var(--w-read)" });
+    expectDecls(base, ".panel-question", {
+      "font-size": "var(--fs-5)", "font-weight": "600", "line-height": "1.3", "color": "var(--text-strong)", "max-height": "calc(6 * 1.3em)",
+      "overflow-y": "auto", "overscroll-behavior": "contain",
+    });
+    expectDecls(base, ".panel-command", {
+      "font-family": "var(--font-mono)", "font-size": "var(--fs-2)", "white-space": "pre-wrap", "overflow-wrap": "anywhere",
+      "border-inline-start": "3px solid var(--danger)", "padding": "var(--s-3) var(--s-5)",
+    });
+    expectDecls(base, ".panel-default", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    expectDecls(base, '.panel-default[data-tone="attention"]', { "color": "var(--attention)" });
+    expectDecls(base, ".panel-proposal", { "border-inline-start": "3px solid var(--line-strong)", "padding": "var(--s-3) var(--s-5)" });
+    expectDecls(base, ".panel-proposal:empty", { "display": "none" });
+    expectDecls(base, ".panel-proposal-text", { "max-height": "calc(4 * 1.55em)", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    expectDecls(base, ".panel-options", { "display": "grid", "gap": "var(--s-3)", "grid-template-columns": "minmax(0, 1fr)" });
+    expectDecls(base, '.panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr) minmax(0, 1fr)" });
+    expectDecls(base, '.app[data-type="large"] .panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr)" });
+    expectDecls(base, ".panel-options .btn", { "justify-content": "flex-start", "text-align": "start" });
+    expectDecls(base, ".option-reason", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+
+    expectDecls(chat, ".replies", {
+      "flex": "none", "display": "flex", "gap": "var(--s-3)", "overflow-x": "auto", "overscroll-behavior": "contain", "padding": "var(--s-3) var(--s-6)",
+    });
+    expectDecls(chat, ".replies:empty", { "display": "none" });
+    expectDecls(chat, '.app[data-type="large"] .replies', { "flex-wrap": "wrap", "overflow-x": "visible" });
+    // A chip of the replies' strip shows its reply whole (8): it grows with its text, which wraps inside it.
+    expectDecls(chat, ".replies .chip", { "height": "auto", "white-space": "normal", "max-width": "80%" });
+
+    const all = rules(base);
+    const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
+    // A sheet is the dialog's own box: no rule gives it a display, which would draw a dialog that is not open.
+    for (const rule of [...all, ...rules(chat)].filter((one) => /\.sheet(?![\w-])/.test(one.selector)))
+      expect(rule.decls["display"], rule.selector + " { display }").toBeUndefined();
+    // What changes at 700 stands after the rule it changes, whose weight it has.
+    for (const selector of [".sheet", ".sheet-actions"]) expect(at(selector, WIDE), selector).toBeGreaterThan(at(selector));
+    // The large type's one column stands after the two it undoes; and a tone's rule after the rule whose colour it changes.
+    expect(at('.app[data-type="large"] .panel-options[data-style="sideBySide"]')).toBeGreaterThan(at('.panel-options[data-style="sideBySide"]'));
+    for (const [toned, plainRule] of [['.notice[data-tone="success"]', ".notice"], ['.notice[data-tone="warning"]', ".notice"], ['.strip[data-tone="success"]', ".strip"],
+      ['.strip[data-tone="warning"]', ".strip"], ['.panel-default[data-tone="attention"]', ".panel-default"]] as const)
+      expect(at(toned), toned).toBeGreaterThan(at(plainRule));
+    // The four lines of a notice are its text's: its box is measured without its padding.
+    expect(decl(base, ".notice", "box-sizing")).toBe("content-box");
+    // The proposal's bar is the strong line's and never the accent's (4.12): no rule of the slot names the accent.
+    for (const rule of all.filter((one) => one.selector.includes(".panel-proposal")))
+      for (const value of Object.values(rule.decls)) expect(value, rule.selector).not.toContain("--accent");
+    // Whatever scrolls in the chat's sheet keeps its scroll to itself, as in the base.
+    for (const rule of rules(chat).filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
+      expect(decl(chat, rule.selector, "overscroll-behavior"), rule.selector).toBe("contain");
+    // The chat's sheet stands on the tokens and the base: it is imported after them, and before the app.
+    const imports = [...readText("src/main.tsx").matchAll(/^import\s[^;]*?"([^"]+)";$/gm)].map((match) => match[1]);
+    expect(imports.filter((path) => path?.endsWith(".css"))).toEqual(["./styles/tokens.css", "./styles/base.css", "./styles/chat.css"]);
+  });
+
+  // The countdown bar is motion (4.11): for a reader who asked for less it is
+  // not drawn. It is never the only sign of the hold: the Undo button stands beside it.
+  it("theCountdownBarIsNotDrawnUnderReducedMotion", () => {
+    expectDecls(base, ".strip progress", { "display": "none" }, REDUCED);
+    // The block that says so is the one at the sheet's end, after the rule that draws the bar.
+    const all = rules(base);
+    const drawn = all.findIndex((rule) => rule.selector === ".strip progress" && rule.media === null);
+    const hidden = all.findIndex((rule) => rule.selector === ".strip progress" && rule.media === REDUCED);
+    expect(drawn).toBeGreaterThan(-1);
+    expect(hidden).toBeGreaterThan(drawn);
+    expect(motionFaults(base)).toEqual([]);
+    // The bar moves by its value, which script sets as a property: no rule animates or moves it.
+    for (const rule of [...all, ...rules(chat)].filter((one) => /(?<![\w.#-])progress(?![\w-])/.test(one.selector)))
+      for (const property of Object.keys(rule.decls)) expect(/^(?:animation|transition)/.test(property), rule.selector + " { " + property + " }").toBe(false);
+  });
+
+  // A command, or a protected action, is whole on the panel (4.12): both its
+  // ends are on screen, and no rule that reaches it cuts it or hides what
+  // does not fit. It wraps, and the panel grows with it.
+  it("aCommandIsNeverClipped", () => {
+    const reaching = [...rules(base), ...rules(chat)].filter((rule) => rule.selector.includes(".panel-command"));
+    expect(reaching.map((rule) => rule.selector)).toContain(".panel-command");
+    for (const rule of reaching)
+      for (const property of ["overflow", "overflow-x", "overflow-y", "max-height", "height", "text-overflow", "-webkit-line-clamp", "line-clamp"])
+        expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
+    // It keeps its own line breaks and breaks a long word where it must.
+    expectDecls(base, ".panel-command", { "white-space": "pre-wrap", "overflow-wrap": "anywhere" });
+    // The panel that holds it sets no height on what it holds, and hides nothing of it.
+    for (const holder of [".panel", ".panel > *"])
+      for (const property of ["overflow", "overflow-x", "overflow-y", "max-height", "height"]) expect(decl(base, holder, property), holder + " { " + property + " }").toBeNull();
+  });
+
+  // Rows and run headings (4.3), tables (4.8), chat messages (4.13), the pane
+  // as a log with its pill (4.14), a key (7) and the empty line (4.15). A row
+  // is one thing in a list, with its states in attributes; a table is a real
+  // table from 700 and stacked rows under it; a session's message is a row
+  // with no frame and John's a tinted block; the pane is a box that scrolls
+  // in itself, and its pill floats beside it, never inside it.
+  it("rowsTablesMessagesAndThePane", () => {
+    const WIDE = "(min-width: 700px)", HOVER = "(hover: hover)";
+    expectDecls(base, ".row", {
+      "position": "relative", "min-height": "4rem", "padding": "var(--s-4) var(--s-5)", "border-bottom": "1px solid var(--line)", "touch-action": "pan-y",
+    });
+    expectDecls(base, '.row[data-run="blocking"]', { "border-inline-start": "3px solid var(--attention)" });
+    expectDecls(base, '.row[data-selected="true"]', { "background-color": "var(--accent-soft)" });
+    expectDecls(base, '.row[data-dimmed="true"] *', { "color": "var(--text-muted)" });
+    expectDecls(base, '.row[data-departing="true"]', { "opacity": "0", "transition": "opacity var(--t-2) var(--ease)" });
+    expectDecls(base, '.row[data-arrived="true"]', { "outline": "2px solid var(--accent)", "outline-offset": "-2px" });
+    expectDecls(base, '.row[data-swiping="true"]', { "translate": "var(--swipe, 0px) 0" });
+    expectDecls(base, ".row-name", {
+      "font-size": "var(--fs-3)", "font-weight": "600", "color": "var(--text-strong)", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
+    });
+    expectDecls(base, ".row-host", { "color": "var(--text-muted)" });
+    expectDecls(base, ".row-age", { "font-size": "var(--fs-1)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums", "text-align": "end" });
+    expectDecls(base, ".row-line", {
+      "font-size": "var(--fs-3)", "color": "var(--text)", "display": "-webkit-box", "-webkit-line-clamp": "2", "-webkit-box-orient": "vertical", "overflow": "hidden",
+    });
+    expectDecls(base, ".row-mark", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
+    // A row's parts stand inside the row's control, a button, whose weight is
+    // 600 and which the row variant leaves as it is. The name alone keeps
+    // that weight (4.3); the host, the age, the line and the marks each say
+    // their own, so that the name is told from the line by its weight.
+    expect(decl(base, ".btn", "font-weight")).toBe("600");
+    expect(decl(base, ".btn--row", "font-weight")).toBeNull();
+    for (const quiet of [".row-host", ".row-age", ".row-line", ".row-mark"]) expectDecls(base, quiet, { "font-weight": "400" });
+    expectDecls(base, '.row-mark[data-tone="attention"]', { "color": "var(--attention)" });
+    expectDecls(base, '.row-mark[data-tone="danger"]', { "color": "var(--danger)" });
+    expectDecls(base, ".row-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--accent)" });
+    expectDecls(base, ".row-actions", { "position": "absolute", "inset-inline-end": "var(--s-5)", "top": "var(--s-4)", "opacity": "0" });
+    expectDecls(base, ".row:focus-within .row-actions", { "opacity": "1" });
+    expectDecls(base, ".run-head", {
+      "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--surface)", "padding": "var(--s-3) var(--s-5)",
+    });
+    expectDecls(base, ".run-head-count", { "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, '.run-head[data-run="blocking"] .run-head-count', { "color": "var(--attention)" });
+
+    expectDecls(base, ".table", { "display": "block", "width": "100%", "border-collapse": "collapse" });
+    expectDecls(base, ".table", { "display": "table" }, WIDE);
+    expectDecls(base, ".table td", { "display": "block", "font-size": "var(--fs-3)" });
+    expectDecls(base, ".table td", { "display": "table-cell", "height": "2.75rem", "border-bottom": "1px solid var(--line)" }, WIDE);
+    expectDecls(base, ".table th", {
+      "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--surface)", "text-align": "start", "font-size": "var(--fs-2)",
+      "font-weight": "600", "letter-spacing": "0.04em", "text-transform": "uppercase", "color": "var(--text-muted)",
+    });
+    for (const sorted of ['.table th[aria-sort="ascending"]', '.table th[aria-sort="descending"]']) expectDecls(base, sorted, { "color": "var(--text-strong)" });
+    expectDecls(base, '.table th[aria-sort="ascending"] .icon [data-part="down"]', { "display": "none" });
+    expectDecls(base, '.table th[aria-sort="descending"] .icon [data-part="up"]', { "display": "none" });
+    expectDecls(base, '.table th[aria-sort="none"] .icon', { "opacity": "0" });
+    expectDecls(base, '.table tr[data-selected="true"]', { "background-color": "var(--accent-soft)" });
+    expectDecls(base, '.table tr[data-grey="true"] td', { "color": "var(--text-muted)" });
+
+    expectDecls(base, ".msg + .msg", { "margin-block-start": "var(--s-7)" });
+    expectDecls(base, ".msg-name", { "font-size": "var(--fs-3)", "font-weight": "600", "color": "var(--text-strong)" });
+    expectDecls(base, ".msg-time", { "font-size": "var(--fs-1)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".msg-text", { "font-size": "var(--fs-4)", "line-height": "1.55", "max-width": "var(--w-read)", "overflow-wrap": "anywhere" });
+    expectDecls(base, ".msg-ask", { "font-weight": "600" });
+    expectDecls(base, ".msg pre", {
+      "background-color": "var(--pane-bg)", "color": "var(--pane-fg)", "font-family": "var(--font-mono)", "font-size": "var(--fs-2)", "overflow-x": "auto",
+    });
+    expectDecls(base, '.msg[data-from="john"] .msg-text', {
+      "width": "fit-content", "max-width": "80%", "margin-inline-start": "auto", "background-color": "var(--accent-soft)",
+      "border-radius": "var(--r-3) var(--r-3) var(--r-1) var(--r-3)", "padding": "var(--s-4) var(--s-5)", "white-space": "pre-wrap",
+    });
+    expectDecls(base, ".msg-delivery", { "font-size": "var(--fs-2)", "text-align": "end", "color": "var(--text-muted)" });
+    expectDecls(base, '.msg-delivery[data-tone="attention"]', { "color": "var(--attention)" });
+    expectDecls(base, '.msg-delivery[data-tone="danger"]', { "color": "var(--danger)" });
+    expectDecls(base, ".msg-divider", { "display": "flex", "align-items": "center", "gap": "var(--s-4)", "font-size": "var(--fs-1)", "color": "var(--text-muted)" });
+    expectDecls(base, ".msg-live", { "font-size": "var(--fs-2)", "color": "var(--working)" });
+    expectDecls(base, ".working-dot", {
+      "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--working)",
+      "animation": "working calc(var(--t-2) * 8) var(--ease) infinite alternate",
+    });
+
+    expectDecls(base, ".pane-wrap", { "position": "relative", "flex": "1", "min-height": "0", "display": "flex", "flex-direction": "column" });
+    expectDecls(base, ".pane", {
+      "flex": "1", "min-height": "0", "overflow": "auto", "overscroll-behavior": "contain", "overflow-anchor": "none", "background-color": "var(--pane-bg)",
+      "color": "var(--pane-fg)", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-2)", "padding": "var(--s-4) var(--s-5)",
+    });
+    expectDecls(base, ".pane pre", {
+      "margin": "0", "font-family": "var(--font-mono)", "font-size": "var(--fs-2)", "line-height": "1.45", "white-space": "pre", "tab-size": "8", "user-select": "text",
+    });
+    expectDecls(base, ".pane ::selection", { "background-color": "var(--pane-sel)" });
+    expectDecls(base, ".pane-as-of", { "font-size": "var(--fs-2)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".pill", {
+      "position": "absolute", "inset-inline-end": "var(--s-5)", "bottom": "var(--s-5)", "z-index": "var(--z-pill)", "background-color": "var(--accent)",
+      "color": "var(--on-accent)", "border-color": "transparent", "border-radius": "var(--r-pill)", "box-shadow": "var(--shadow-pop)",
+    });
+    expectDecls(base, "kbd", { "font-family": "var(--font-mono)", "font-size": "var(--fs-2)", "border": "1px solid var(--line-strong)", "border-radius": "var(--r-1)", "padding": "0 var(--s-3)" });
+    expectDecls(base, ".empty", { "color": "var(--text-muted)", "font-size": "var(--fs-3)", "padding": "var(--s-8) var(--s-6)" });
+
+    const all = rules(base);
+    const at = (selector: string, media: string | null = null): number => all.findIndex((rule) => rule.selector === selector && rule.media === media);
+
+    // The row being swiped moves by the root's --swipe; for a reader who asked
+    // for less motion it does not slide, and a row that leaves is a cross-fade.
+    expectDecls(base, '.row[data-swiping="true"]', { "translate": "none" }, REDUCED);
+    expectDecls(base, '.row[data-departing="true"]', { "transition": "opacity var(--t-1) var(--ease)" }, REDUCED);
+    // Every rule that gives something a transition says in that block what the transition becomes.
+    const moving = all.filter((rule) => rule.media !== REDUCED && Object.keys(rule.decls).some((property) => property.startsWith("transition")));
+    expect(moving.map((rule) => rule.selector)).toEqual(['.row[data-departing="true"]']);
+    for (const rule of moving) expect(at(rule.selector, REDUCED), rule.selector).toBeGreaterThan(-1);
+    expect(motionFaults(base)).toEqual([]);
+
+    // A row's own buttons are shown under a pointer that hovers and while the
+    // focus is in the row. They are hidden by opacity alone, never taken out
+    // of the page, so that Tab reaches them always.
+    expectDecls(base, ".row:hover .row-actions", { "opacity": "1" }, HOVER);
+    for (const rule of all.filter((one) => one.selector.includes(".row-actions"))) {
+      expect(rule.decls["display"], rule.selector + " { display }").not.toBe("none");
+      expect(rule.decls["visibility"], rule.selector + " { visibility }").toBeUndefined();
+    }
+    // A dimmed row dims every text of it, a mark in its tone among them: its
+    // rule has a tone's weight and stands after the tones'. A tone's rule
+    // stands after the rule whose colour it changes.
+    for (const part of [".row-name", ".row-line", ".row-mark", '.row-mark[data-tone="attention"]', '.row-mark[data-tone="danger"]'])
+      expect(at('.row[data-dimmed="true"] *'), part).toBeGreaterThan(at(part));
+    for (const [toned, plainRule] of [['.row-mark[data-tone="attention"]', ".row-mark"], ['.row-mark[data-tone="danger"]', ".row-mark"],
+      ['.msg-delivery[data-tone="attention"]', ".msg-delivery"], ['.msg-delivery[data-tone="danger"]', ".msg-delivery"]] as const)
+      expect(at(toned), toned).toBeGreaterThan(at(plainRule));
+    // What changes at 700 stands after the rule it changes, whose weight it has.
+    for (const selector of [".table", ".table td"]) expect(at(selector, WIDE), selector).toBeGreaterThan(at(selector));
+    // The head that is sorted by shows one of its icon's two parts, and one that is not shows its icon under a pointer or with the focus in it.
+    expectDecls(base, '.table th[aria-sort="none"]:focus-within .icon', { "opacity": "1" });
+    expectDecls(base, '.table th[aria-sort="none"]:hover .icon', { "opacity": "1" }, HOVER);
+
+    // A message's divider has a rule to each side of its words.
+    for (const side of [".msg-divider::before", ".msg-divider::after"]) expectDecls(base, side, { "flex": "1", "border-top": "1px solid var(--line)" });
+    // A session's message has no frame and no fill: John's tinted block and a pre of pane text are the only fills a message has.
+    const framed = all.filter((rule) => /\.msg(?![\w-])|\.msg-(?:name|time|text|ask|live)(?![\w-])/.test(rule.selector)
+      && Object.keys(rule.decls).some((property) => /^(?:background|border|box-shadow|outline)/.test(property)));
+    expect(framed.map((rule) => rule.selector)).toEqual([".msg pre", '.msg[data-from="john"] .msg-text']);
+
+    // The one animation of the sheet is the working dot's, and it moves the
+    // dot's opacity alone; under reduced motion the floor at the sheet's end stops it.
+    const keyframes = [...base.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)];
+    expect(keyframes.map((match) => match[1])).toEqual(["working"]);
+    expect([...new Set([...(keyframes[0]?.[2] ?? "").matchAll(/([a-z-]+)\s*:/g)].map((match) => match[1]))]).toEqual(["opacity"]);
+    expect(all.filter((rule) => rule.media !== REDUCED && Object.keys(rule.decls).some((property) => property.startsWith("animation"))).map((rule) => rule.selector))
+      .toEqual([".working-dot"]);
+    expect(decl(base, "*", "animation", REDUCED)).toBe("none !important");
+
+    // The pill is a button with a class beside its own: its rule stands after
+    // the button's, whose weight it has, and it keeps the accent's fill under
+    // a pointer, where a button takes the soft one. Its fill would hide the
+    // page's focus ring, as the recommended button's would.
+    expect(at(".pill")).toBeGreaterThan(at(".btn"));
+    expectDecls(base, ".pill:hover", { "background-color": "var(--accent)" }, HOVER);
+    expect(at(".pill:hover", HOVER)).toBeGreaterThan(at(".btn:hover", HOVER));
+    expectDecls(base, ".pill:focus-visible", { "outline-color": "var(--text-strong)", "outline-offset": "2px" });
+    // The pill floats over the pane's box and is no part of what scrolls: the box it is placed in is the wrap.
+    expect(decl(base, ".pane-wrap", "overflow")).toBeNull();
+
+    // Loading is the thing's own words (4.15): no sheet holds a skeleton or a spinner.
+    expect([...all, ...rules(chat)].map((rule) => rule.selector).filter((selector) => /skeleton|spinner|shimmer|loading/i.test(selector))).toEqual([]);
+  });
+
+  // The look plan's Review Focus 2: a state is never told by colour alone.
+  // Each state's rule holds a ring, a weight, a shape or an opacity besides
+  // its fill; and a tone, which is a colour, changes nothing else.
+  it("everyStateRuleHasASignBesidesColour", () => {
+    const SIGNS: [string, string][] = [['.btn[aria-pressed="true"]', "box-shadow"], ['.nav-entry[aria-current="page"]', "box-shadow"], ['.seg > .btn[aria-pressed="true"]', "font-weight"],
+      [".btn:disabled", "opacity"], [".field:disabled", "opacity"], ['.row[data-run="blocking"]', "border-inline-start"], ['.row[data-arrived="true"]', "outline"],
+      ['.tag[data-dot="idle"] .tag-dot', "background-color"], ['.freshness[data-state="live"] .freshness-dot', "background-color"], ['.table th[aria-sort="none"] .icon', "opacity"]];
+    for (const [selector, property] of SIGNS) expect(decl(base, selector, property), selector).not.toBeNull();
+    expect(decl(base, '.tag[data-dot="idle"] .tag-dot', "background-color")).toBe("transparent");          // a ring where the others are solid
+    // And every rule of base.css and chat.css whose selector holds [data-tone= declares nothing but a colour, a background colour or a border colour:
+    // a tone never moves, hides or resizes what carries it, and its own words say what the colour says (the look plan's "What the later plans gain"
+    // lists where each word is).
+    const toned = [...rules(base), ...rules(chat)].filter((rule) => rule.selector.includes("[data-tone="));
+    expect(toned.length).toBeGreaterThan(10);
+    for (const rule of toned)
+      for (const property of Object.keys(rule.decls))
+        expect(property, rule.selector + " { " + property + " }").toMatch(/^(?:color|background-color|border(?:-[a-z]+)*-color)$/);
+  });
+
+  it("theSheetsCarryWhatW2sTestReads", () => {
+    for (const needed of ["@media (prefers-reduced-motion: reduce)", "touch-action: pan-y", "min-height: 2.75rem", "@media (min-width: 700px)", "@media (min-width: 1100px)"])
+      expect(base, needed).toContain(needed);
+  });
+
+  it("everyControlClassIsAtLeastFortyFourPixels", () => {
+    expect(decl(base, ".btn", "min-height")).toBe("2.75rem"); expect(decl(base, ".btn", "min-width")).toBe("2.75rem"); expect(decl(base, ".field", "min-height")).toBe("2.75rem");
+    for (const r of rules(base).filter((r) => /\.btn|\.chip|\.field|\.nav-entry/.test(r.selector)))
+      for (const p of ["height", "min-height"]) if (r.decls[p] !== undefined && r.decls[p] !== "auto") expect(parseFloat(r.decls[p]!), r.selector + " " + p).toBeGreaterThanOrEqual(2.75);
+  });
+
+  it("theBottomInsetIsAddedOnce", () => {
+    const users = rules(base).filter((r) => Object.values(r.decls).some((v) => v.includes("env(safe-area-inset-bottom)"))).map((r) => r.selector + (r.media ? " " + r.media : ""));
+    // The pairing screen has no navigation under it, so it adds the inset itself.
+    for (const user of users) expect([".nav", ".app (min-width: 700px)", ".sheet", ".pair"], user).toContain(user);
+    expect(users).toEqual(expect.arrayContaining([".nav", ".app (min-width: 700px)", ".pair"]));
+    // It is the root's own scroller, and stands in none that would add the inset again.
+    expect(decl(base, ".pair", "padding-bottom")).toBe("env(safe-area-inset-bottom)");
+    expect(readText("src/ui/App.tsx")).toContain("{pairing && <PairScreen app={app} freshness={freshness} />}");
+  });
+
+  it("neitherTheDocumentNorTheBodyScrollsAndEachPaneHasOneScroller", () => {
+    for (const selector of ["html", "body", ".app"]) expect(decl(base, selector, "overflow"), selector).toBe("hidden");
+    const scrollers = rules(base).filter((r) => ["auto", "scroll"].includes(r.decls["overflow-y"] ?? r.decls.overflow ?? "")).map((r) => r.selector);
+    for (const selector of scrollers) expect(decl(base, selector, "overscroll-behavior"), selector).toBe("contain");   // whatever scrolls keeps its scroll to itself
+    expect(base).not.toMatch(/scroll-behavior:\s*smooth/);
+  });
+});
