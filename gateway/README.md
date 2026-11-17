@@ -8,7 +8,7 @@ From this directory:
 
 ```sh
 python3 -m venv .venv
-.venv/bin/pip install aiohttp cryptography pytest jinja2 pyyaml
+.venv/bin/pip install "aiohttp>=3.14.5" cryptography pytest jinja2 pyyaml
 .venv/bin/python -m pytest
 ```
 
