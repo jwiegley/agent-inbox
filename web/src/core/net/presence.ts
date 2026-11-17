@@ -11,7 +11,8 @@
 // exclusively, without waiting: granted, no tab is visible and it reports the
 // leaving; refused, another tab is in front and it reports nothing. A touch
 // is reported by the tab it happened in, which tells the channel, so that the
-// others begin their 10 s again from it.
+// others begin their 10 s again from it. A tab that comes to the front begins
+// its 10 s anew: the device may have left meanwhile, by another tab's report.
 import { LOCK_FRONT } from "../ports";
 import type { ChannelPort, LockPort } from "../ports";
 import type { JsonValue } from "../wire/json";
@@ -78,7 +79,8 @@ export interface VoiceDeps {
 // otherwise, and a tab that never was visible has nothing to say.
 export class PresenceVoice {
   readonly #deps: VoiceDeps;
-  readonly #throttle = new PresenceThrottle();
+  // Begun anew each time the tab comes to the front.
+  #throttle = new PresenceThrottle();
   readonly #unsubscribe: () => void;
   // The page's last word on the tab.
   #visible = false;
@@ -149,6 +151,10 @@ export class PresenceVoice {
         .request(LOCK_FRONT, { mode: "shared" }, (granted) => {
           // A voice stopped while it waited was let go already: `kept` has resolved, and the lock goes at once.
           this.#inFront = granted && !this.#stopped;
+          // While this tab was hidden the device may have left the foreground, by a report of another
+          // tab's that this one cannot know of, and the first touch after a leaving is reported whenever
+          // it comes: so the tab's 10 s begin anew, whatever it reported or heard of before.
+          this.#throttle = new PresenceThrottle();
           shown();
           return kept;
         })

@@ -279,6 +279,37 @@ describe("one voice for the tabs of a browser (7.8)", () => {
     expect([sent.slice(4), locks.held("front")]).toEqual([[["b", { foreground: true, touched_at: "2026-11-07T22:20:05.000Z" }]], { exclusive: 0, shared: 1 }]);
   });
 
+  it("theFirstTouchAfterATabComesToTheFrontIsReportedAtOnce", async () => {
+    // leavingTheForegroundLetsTheNextTouchThroughAtOnce, for a device of several tabs: the leaving is
+    // reported by the last tab to hide, and the next touch may come in any of them.
+    const a = tab("a"), b = tab("b");
+    await a.setVisible(true); await b.setVisible(true);
+    a.touched(); await settle();
+    await clock.advance(3_000);
+    await a.setVisible(false); await b.setVisible(false); await settle();
+    expect(sent).toEqual([["a", { foreground: true, touched_at: "2026-11-07T22:20:05.000Z" }], ["b", LEFT]]);
+    // hera heard the device leave. a's own report is 4 s old when John touches it again, and the touch is
+    // reported all the same: its 10 s ended with the device's leaving, though another tab said so.
+    await a.setVisible(true); await b.setVisible(true);
+    await clock.advance(1_000); a.touched(); await settle();
+    expect(sent.slice(2)).toEqual([["a", { foreground: true, touched_at: "2026-11-07T22:20:09.000Z" }]]);
+    // One report for the device: b, in front as well, heard of it, and its 10 s run from it.
+    await clock.advance(2_000); b.touched(); await settle();
+    expect(sent.length).toBe(3);
+    await clock.advance(8_000); b.touched(); await settle();
+    expect(sent.slice(3)).toEqual([["b", { foreground: true, touched_at: "2026-11-07T22:20:19.000Z" }]]);
+    // A tab cannot know whether the device left while it was hidden, so it begins anew whenever it comes
+    // to the front: c, hidden through all of the above, reports its first touch 1 s after b's report.
+    const c = tab("c");
+    await clock.advance(1_000);
+    await c.setVisible(true);
+    c.touched(); await settle();
+    expect(sent.slice(4)).toEqual([["c", { foreground: true, touched_at: "2026-11-07T22:20:20.000Z" }]]);
+    // And the tabs in front go on from that one: a and b heard of it.
+    await clock.advance(9_999); a.touched(); b.touched(); await settle();
+    expect(sent.length).toBe(5);
+  });
+
   it("aMessageOfAnyOtherShapeIsIgnored", async () => {
     const b = tab("b"), other = channel.port();
     await b.setVisible(true);
