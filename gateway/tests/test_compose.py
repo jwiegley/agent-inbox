@@ -3,6 +3,7 @@ buttons, the fit rule and its fallback, the replacement and its lines, the summa
 against C7.2's vector or the Home Assistant package's own `problems` template."""
 import json
 import sys
+from functools import partial
 
 import pytest
 
@@ -10,10 +11,17 @@ from agent_inbox import ids
 from agent_inbox.devfleet import hapackage
 from agent_inbox.model import option
 from agent_inbox.notify import compose
-from agent_inbox.notify.compose import (buttons_served, carries_nonce, compose_clear, compose_item,
-                                        compose_replacement, compose_summary, encode, fits, line_or_not_sent,
-                                        replacement_text)
+from agent_inbox.notify.compose import buttons_served, carries_nonce, compose_clear, encode, fits
 from tests.helpers import contract_blocks, make_ctx, poll
+
+ORIGIN = "https://inbox.vulcan.lan"
+
+# The composer as this module calls it: for production's origin, whose links the package's own pattern takes (C7.2).
+compose_item = partial(compose.compose_item, origin=ORIGIN)
+compose_replacement = partial(compose.compose_replacement, origin=ORIGIN)
+compose_summary = partial(compose.compose_summary, origin=ORIGIN)
+replacement_text = partial(compose.replacement_text, origin=ORIGIN)
+line_or_not_sent = partial(compose.line_or_not_sent, origin=ORIGIN)
 
 KEY = bytes(range(32))
 TZ = "America/Los_Angeles"
@@ -64,7 +72,7 @@ def test_c7_2s_example_is_composed_from_d1(monkeypatch):
     monkeypatch.setattr(compose, "group_of", lambda session, key: "5d792aa5e3315692")   # H1: its group is given
     made = compose_item(D1(), level="active", key=KEY, tz=TZ, issue=lambda *button: next(given))
     assert made == json.loads(contract_blocks("7.2")[0]) and list(made) == list(json.loads(contract_blocks("7.2")[0]))
-    assert len(made["body"]) == 157 and len(encode(made)) == 1003 and fits(made)
+    assert len(made["body"]) == 157 and len(encode(made)) == 1027 and fits(made)
     assert buttons_served(made) == ["1", "2", "3", "open"] and carries_nonce(buttons_served(made))
     assert compose_clear("2805c8d5d9dfcc11") == json.loads(contract_blocks("7.2")[1])
 
@@ -179,7 +187,7 @@ def test_every_button_id_carries_the_items_tag_its_choice_and_a_nonce_of_its_own
     assert ids_ == [f"AINBOX:2805c8d5d9dfcc11:{n}:{n:022d}" for n in (1, 2, 3)]
     assert issue.calls == [("1", "answer", False, False), ("2", "answer", False, False), ("3", "answer", False, False)]
     assert made["buttons"][-1] == {"kind": "open", "id": None, "title": "Open", "auth": False, "destructive": False,
-                                   "placeholder": None, "uri": "agentinbox://item/2805c8d5d9dfcc11"}
+                                   "placeholder": None, "uri": "https://inbox.vulcan.lan/item/2805c8d5d9dfcc11"}
     assert made["level"] == "passive" and made["action_data"] == {"tag": "2805c8d5d9dfcc11"}
     later = body(ask(4))["buttons"][0]
     assert later == {"kind": "later", "id": "AINBOX:2805c8d5d9dfcc11:later:" + "L" * 22, "title": "Later", "auth": False,
@@ -208,7 +216,7 @@ def test_reply_mark_read_and_done_for_now_carry_their_choices_and_a_risky_answer
 @pytest.mark.parametrize("over", [
     {"ask": "x" * 1500},                                                          # the body passes 1,500 characters
     {"command": {"text": "printf 'a\tb'", "warning": None, "clipped": False}},     # a tab, which the script refuses
-    {"ask": "é" * 1380},                                    # a body of 1,490 characters, a webhook body of 3,716 bytes
+    {"ask": "é" * 1380},                                    # a body of 1,490 characters, a webhook body of 3,740 bytes
     {"command": {"text": "c" * 4096, "warning": None, "clipped": False}}])
 def test_an_item_that_does_not_fit_keeps_its_title_and_takes_later_and_open(over):
     issue = counter()
@@ -246,7 +254,7 @@ def test_a_replacement_keeps_the_tag_and_drops_the_buttons():
         "passive", [], text, "POLL · ares-pipeline · hera", "2805c8d5d9dfcc11")
     assert list(made) == list(json.loads(contract_blocks("7.2")[0]))
     assert (made["group"], made["url"], made["action_data"]) == (
-        "f10774211135067e", "agentinbox://item/2805c8d5d9dfcc11", {"tag": "2805c8d5d9dfcc11"})
+        "f10774211135067e", "https://inbox.vulcan.lan/item/2805c8d5d9dfcc11", {"tag": "2805c8d5d9dfcc11"})
     done = D1(kind="chat", reason={"code": "done_for_now", "text": "Done for now 14:21", "at": "2026-11-07T22:21:00.000Z"})
     assert replacement_text(done, "withdrawn", TZ) == "Done for now 14:21"          # it carries its own time
     quoted = D1(reason={"code": "default_applied", "text": "Default applied: a\tb, 17:00Z", "at": "2026-11-08T01:00:00.000Z"})
@@ -304,7 +312,7 @@ def unheld(item, text):
     return {**compose_replacement(item, "x", key=KEY), "body": text}
 
 
-@pytest.mark.parametrize("char, size", [("é", 3203), ("€", 4673), ("😀", 6143)], ids=["2 bytes", "3 bytes", "4 bytes"])
+@pytest.mark.parametrize("char, size", [("é", 3215), ("€", 4685), ("😀", 6155)], ids=["2 bytes", "3 bytes", "4 bytes"])
 def test_a_line_within_the_characters_and_past_the_bytes_takes_its_positron_form_or_not_sent(char, size):
     at = "2026-11-08T01:00:30.000Z"
     text = "Default applied: " + char * 1470 + ", 17:00Z"
@@ -348,10 +356,11 @@ def test_line_or_not_sent_is_the_one_rule_for_a_replacements_line():
 def test_the_summary():
     made = compose_summary(KEY, n=12, host="andoria-08", level="active")
     assert made == {"v": 1, "op": "notify", "title": "Agent inbox", "body": "12 blocking items from andoria-08",
-                    "level": "active", "tag": "52594a91128aeb51", "group": "8db04248183744a8", "url": "agentinbox://stream",
+                    "level": "active", "tag": "52594a91128aeb51", "group": "8db04248183744a8",
+                    "url": "https://inbox.vulcan.lan/stream",
                     "action_data": {"tag": "52594a91128aeb51"},
                     "buttons": [{"kind": "open", "id": None, "title": "Open", "auth": False, "destructive": False,
-                                 "placeholder": None, "uri": "agentinbox://stream"}]}
+                                 "placeholder": None, "uri": "https://inbox.vulcan.lan/stream"}]}
     assert compose_summary(KEY, n=1, host="hera", level="passive")["body"] == "1 blocking item from hera"
     assert compose_summary(KEY, n=2, host=None, level="passive")["body"] == "2 blocking items"
     assert compose_summary(KEY, n=1, host=None, level="passive")["body"] == "1 blocking item"
@@ -451,7 +460,6 @@ def test_the_package_is_unavailable_without_its_file_or_its_two_libraries(monkey
     assert hapackage.problems(compose_clear("2805c8d5d9dfcc11")) == []    # and with all three it renders again
 
 
-ORIGIN = "https://inbox.vulcan.lan"
 E_ACUTE = "\u00e9"                      # two bytes of UTF-8 and one character
 
 

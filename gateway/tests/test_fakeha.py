@@ -43,7 +43,7 @@ from agent_inbox.notify import webhook
 from agent_inbox.notify.compose import encode
 from agent_inbox.store import get_item, notification
 from agent_inbox.tlsid import ensure_tls, server_context
-from tests.helpers import CTX_NOW, client_for, contract_blocks, ha_ctx, ha_due, make_ctx, run, until
+from tests.helpers import CTX_NOW, WEB_ORIGIN, client_for, contract_blocks, ha_ctx, ha_due, make_ctx, run, until
 
 # C12's test secret, H1's, whose SHA-256 is `helpers.HA_SECRET_SHA256`: never used for anything but tests.
 HA_SECRET = "dGVzdC1zZWNyZXQtbm90LWZvci1hbnktcmVhbC11c2U"
@@ -59,8 +59,10 @@ JSON = {"Content-Type": "application/json"}  # the header of the gateway's own p
 
 
 def dev(tmp_path):
-    """A development configuration over `tmp_path`, with a store and nothing of the fleet."""
-    return make_ctx(tmp_path, "dev").cfg
+    """A development configuration over `tmp_path`, with a store and nothing of the fleet, whose `origin` is
+    production's: the fake reads a body's link by its configuration's origin (`fakeha.link_re`), and these tests post
+    C7.2's example, whose links are production's."""
+    return replace(make_ctx(tmp_path, "dev").cfg, origin=WEB_ORIGIN)
 
 
 def button(kind, name=None, title=None, **over):
@@ -235,7 +237,7 @@ def test_the_phone_is_read_from_the_record(tmp_path):
     show(cfg, EXAMPLE)
     assert fakeha.standing(cfg) == {TAG: EXAMPLE}                           # a notify stands under its tag
     other = {**EXAMPLE, "tag": "0123456789abcdef", "action_data": {"tag": "0123456789abcdef"}, "buttons": [],
-             "url": "agentinbox://stream"}
+             "url": WEB_ORIGIN + "/stream"}
     show(cfg, other)
     show(cfg, RISKY)
     assert fakeha.standing(cfg) == {TAG: RISKY, other["tag"]: other}        # a newer notify under the tag replaces it
@@ -510,6 +512,55 @@ def test_the_packages_payloads_are_rendered_as_home_assistant_hands_them_over(tm
                    lambda: hapackage.refusal_payload(None)):
         with pytest.raises(hapackage.Unavailable, match="no package file at .*agent_inbox.yaml"):
             render()
+
+
+def test_the_packages_literal_is_the_production_link_and_the_fake_supplies_every_other_origins(tmp_path):
+    literal = r"^https://inbox\.vulcan\.lan/(?:item/[0-9a-f]{16}|stream)\Z"
+    assert f"link_re: '{literal}'" in hapackage.PACKAGE.read_text(encoding="utf-8")
+    assert hapackage.link_re_for(WEB_ORIGIN) == literal
+    assert hapackage.link_re_for(None) == hapackage.NATIVE_LINK_RE == r"^agentinbox://(?:item/[0-9a-f]{16}|stream)\Z"
+    assert hapackage.link_re_for("http://127.0.0.1:7444") == r"^http://127\.0\.0\.1:7444/(?:item/[0-9a-f]{16}|stream)\Z"
+
+    def taken(url, **kw):
+        return hapackage.problems({**EXAMPLE, "url": url, "buttons": [{**EXAMPLE["buttons"][-1], "uri": url}]}, **kw)
+
+    assert taken(WEB_ORIGIN + "/item/2805c8d5d9dfcc11") == [] and taken(WEB_ORIGIN + "/stream") == []
+    for url in ("http://inbox.vulcan.lan/stream", "https://inbox.vulcan.lan.example.com/stream",
+                "https://inboxxvulcan.lan/stream", "https://inbox-dev.vulcan.lan/stream", "agentinbox://stream",
+                "https://inbox.vulcan.lan/stream\n", "https://inbox.vulcan.lan/item/2805c8d5d9dfcc11?x=1",
+                "https://john@inbox.vulcan.lan/stream", "https://inbox.vulcan.lan:8443/stream",
+                "https://INBOX.vulcan.lan/stream"):
+        assert taken(url) == ["url", "button 1"], url
+    dev = hapackage.link_re_for("http://127.0.0.1:7444")
+    assert taken("http://127.0.0.1:7444/stream", link_re=dev) == []
+    assert taken(WEB_ORIGIN + "/stream", link_re=dev) == ["url", "button 1"]
+    assert taken("agentinbox://stream", link_re=hapackage.NATIVE_LINK_RE) == []
+    assert json.loads(hapackage.refusal_payload({**EXAMPLE, "url": "agentinbox://stream"}))["detail"] == "refused: url"
+    assert hapackage.refusal_payload({**EXAMPLE, "url": "agentinbox://stream",
+                                      "buttons": EXAMPLE["buttons"][:3]}, hapackage.NATIVE_LINK_RE) is None
+
+
+def test_the_served_fake_reads_a_link_by_its_own_configurations_origin(tmp_path):
+    native = make_ctx(tmp_path / "native", "dev").cfg                       # no origin: the native app's links
+    staged = replace(make_ctx(tmp_path / "staged", "dev").cfg, origin="http://127.0.0.1:7444")
+    assert fakeha.link_re(native) == hapackage.NATIVE_LINK_RE
+    assert fakeha.link_re(staged) == hapackage.link_re_for("http://127.0.0.1:7444")
+
+    def linked(base):
+        url = base + "/item/" + TAG
+        return {**EXAMPLE, "url": url, "buttons": [*EXAMPLE["buttons"][:3], {**EXAMPLE["buttons"][3], "uri": url}]}
+
+    async def go(cfg, base):
+        reports = []
+        async with client_for(fakeha.app(cfg, report=reports.append)) as c:
+            path = urlsplit(fakeha.prepare(cfg)[1]).path
+            assert (await c.post(path, data=encode(linked(base)), headers=JSON)).status == 200
+        return fakeha.calls(cfg)[-1]["problems"], [report["detail"] for report in reports]
+
+    assert run(go(native, "agentinbox:/")) == ([], [])
+    assert run(go(native, WEB_ORIGIN)) == (["url", "button 4"], ["refused: url, button 4"])
+    assert run(go(staged, "http://127.0.0.1:7444")) == ([], [])
+    assert run(go(staged, WEB_ORIGIN)) == (["url", "button 4"], ["refused: url, button 4"])
 
 
 def test_a_key_renamed_in_the_packages_yaml_changes_what_the_fake_posts(tmp_path, monkeypatch):
@@ -839,7 +890,7 @@ def test_the_tap_command_lists_what_stands_and_runs_the_buttons_that_post_nothin
                     {"button": "open", "title": "Open", "auth": False}]}]
     assert LATER["id"] not in said.out                                      # the list shows no nonce
     assert main([*command, TAG, "open"]) == 0
-    assert capsys.readouterr().out == "agentinbox://item/2805c8d5d9dfcc11\n"
+    assert capsys.readouterr().out == "https://inbox.vulcan.lan/item/2805c8d5d9dfcc11\n"
     assert main([*command, TAG, "1"]) == 1                                  # the first step of a risky answer
     said = capsys.readouterr()
     assert (said.out, said.err) == ("", "needs unlock\n")

@@ -9,9 +9,12 @@ or the keychain.
 - **Its webhook** (`app`, `serve`), `http://127.0.0.1:7445/api/webhook/<id>`, POST only, takes a body as the
   package's script takes it (`hapackage.problems`), answers 200 whatever the result, as Home Assistant's webhook
   does, and for a body with problems posts the script's own `invalid_call` report (`hapackage.refusal_payload`) and
-  shows nothing. A body is read as JSON only where the request's Content-Type holds `json`, as the webhook's
-  trigger gives the script `trigger.json` only then: under any other type it is no call (C7.2). The served fake
-  answers first and reports afterwards, as the webhook answers at once and the script runs from there (`serve`).
+  shows nothing. A body's link is read by the configuration's origin (`link_re`), `<origin>/item/<tag>` or
+  `<origin>/stream`, and with no origin as the native app's, since the package's own pattern takes production's
+  origin alone (C7.2); every other pattern is the package's own. A body is read as JSON only where the request's
+  Content-Type holds `json`, as the webhook's trigger gives the script `trigger.json` only then: under any other
+  type it is no call (C7.2). The served fake answers first and reports afterwards, as the webhook answers at once
+  and the script runs from there (`serve`).
 - **Its record**, `<state>/fleet/ha/calls.jsonl` (`record`, `calls`), one line for each call
   (`{"at", "call", "problems"}`), each tap (`{"at", "tap": {"tag", "button", "action", "watch"}, "status", "response",
   "fallback"}`) and each report (`{"at", "report": {"kind", "detail"}, "status", "response"}`). It holds nonces, as
@@ -106,6 +109,13 @@ def _rendered(render: Callable, *given: object):
         return render(*given)
     except hapackage.Unavailable as err:
         raise FleetError(f"the fake Home Assistant cannot run: {err}") from err
+
+
+def link_re(cfg: Config) -> str:
+    """The pattern the fake reads a body's link by (C4.6): that of the links which a gateway of this configuration
+    composes, under its `origin`, or the native app's where it has none (`hapackage.link_re_for`). It stands in the
+    place of the package's own, which takes production's origin alone (C7.2)."""
+    return hapackage.link_re_for(cfg.origin)
 
 
 def ready(cfg: Config) -> None:
@@ -332,19 +342,21 @@ async def report(cfg: Config, kind: str, detail: str = "", post=None) -> int:
 
 def app(cfg: Config, report: Report) -> web.Application:
     """The fake's webhook, at the path of the address in `ha-webhook-url` (`prepare`), POST only. A body is read as
-    the script reads it (`hapackage.problems`), recorded, and answered 200 whatever the result; one with problems is
-    reported, `report` given the script's own `invalid_call` body, and shows nothing. A body that is not a JSON
-    object, and any body of a request whose Content-Type does not hold `json`, which Home Assistant's webhook does
-    not read as JSON, is recorded with `call` null and the problem `call`, and reported as any other. A POST to any
-    other id is answered 200 and not recorded, as Home Assistant answers one. `report` may be a coroutine function
-    or a plain one, and has returned, a coroutine's work done, before the 200 goes: a `report` whose work is to
-    follow the answer, as the script's follows the webhook's, starts it and returns (`serve`)."""
+    the script reads it (`hapackage.problems`), its link by this configuration's origin (`link_re`), recorded, and
+    answered 200 whatever the result; one with problems is reported, `report` given the script's own `invalid_call`
+    body, made with the same pattern, and shows nothing. A body that is not a JSON object, and any body of a request
+    whose Content-Type does not hold `json`, which Home Assistant's webhook does not read as JSON, is recorded with
+    `call` null and the problem `call`, and reported as any other. A POST to any other id is answered 200 and not
+    recorded, as Home Assistant answers one. `report` may be a coroutine function or a plain one, and has returned, a
+    coroutine's work done, before the 200 goes: a `report` whose work is to follow the answer, as the script's
+    follows the webhook's, starts it and returns (`serve`)."""
     fleet._development(cfg)
     _, address = prepare(cfg)
     try:
         path = parse_webhook(address).path
     except ValueError as err:
         raise FleetError(f"{cfg.state_dir / WEBHOOK_FILE}: {err}; remove it and dev-fleet ha makes it again") from None
+    pattern = link_re(cfg)
 
     async def webhook(request: web.Request) -> web.Response:
         if not secrets.compare_digest(request.path.encode(), path.encode()):
@@ -353,10 +365,10 @@ def app(cfg: Config, report: Report) -> web.Application:
         if "json" in request.headers.get("Content-Type", ""):
             with suppress(ValueError, RecursionError):
                 call = json.loads(await request.read())
-        problems = hapackage.problems(call)
+        problems = hapackage.problems(call, pattern)
         record(cfg, {"at": ts(time.time()), "call": call if isinstance(call, dict) else None, "problems": problems})
         if problems:
-            told = report(json.loads(hapackage.refusal_payload(call)))
+            told = report(json.loads(hapackage.refusal_payload(call, pattern)))
             if inspect.isawaitable(told):
                 await told
         return web.Response()
