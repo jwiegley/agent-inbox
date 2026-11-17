@@ -46,18 +46,69 @@ const QUOTES = ['"', "'", "`"];
 const SINKS: readonly Rule[] = [
   ...["innerHTML", "outerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML", "document.write", "DOMParser",
     "createContextualFragment", "srcdoc", "eval(", "new Function"].map(token),
+  // The ways to markup from a string that the design's list did not name.
+  ...["setHTMLUnsafe", "parseHTMLUnsafe", "execCommand"].map(token),
   ...["setTimeout(", "setInterval("].flatMap((timer) => QUOTES.map((quote) => token(timer + quote))),
   token("import("),                                                     // E28: no part of the build loads later
-  ...["localStorage", "sessionStorage", "document.cookie"].map(token),  // 7.3: nothing is stored but in IndexedDB
+  // 7.3: nothing is stored but in IndexedDB. Each is a word wherever it stands, so that a quoted key,
+  // an alias of window or of the document, and the cookie store are found as the plain spelling is.
+  ...["localStorage", "sessionStorage", "cookie"].map(token),
+  // 6.1: classes only. The style attribute and the handlers by setAttribute (`srcdoc` is found by its
+  // own token, and `href` by scanHref), the whole of an element's style as text, and its style assigned.
+  { rule: "setAttribute", pattern: /(?<![\w$])setAttribute\s*\(\s*["'`](?:style|on\w+)["'`]/gi },
+  token("cssText"),
+  { rule: ".style=", pattern: /(?:\.\s*style|\[\s*["'`]style["'`]\s*\])\s*\+?=(?!=)/g },
   // Node's types are in the program for the tests' sake; nothing under src may lean on them.
   { rule: "node", pattern: /\b(?:from|import)\s*\(?\s*["']node:/g },
-  { rule: "node", pattern: /(?<![\w$])process\./g },
-  { rule: "node", pattern: /(?<![\w$])Buffer(?![\w$])/g },
 ];
 const STYLE: Rule = token("style=");                                    // 6.1: classes only
 
+// The names Node gives a program and a browser does not. Each is found as a
+// word of the code, an identifier or a quoted key, and never in a comment.
+const NODE_WORDS = new Set(["process", "Buffer", "setImmediate", "clearImmediate", "__dirname", "__filename"]);
+
+// Whether a JSX tag names an element of the page, and not a component: as
+// TypeScript and Preact read it, a name that begins in lower case or holds a dash.
+function isIntrinsic(tag: ts.JsxTagNameExpression): boolean {
+  return ts.isIdentifier(tag) && (/^[a-z]/.test(tag.text) || tag.text.includes("-"));
+}
+
+// Whether an object spread onto an element could give it an href or a style:
+// any object that is not written out there, and one written out that holds
+// either name, a spread of its own, or a key that is computed.
+function couldCarryHrefOrStyle(spread: ts.Expression): boolean {
+  if (!ts.isObjectLiteralExpression(spread)) return true;
+  return spread.properties.some((member) => {
+    if (ts.isSpreadAssignment(member) || member.name === undefined || ts.isComputedPropertyName(member.name)) return true;
+    const name = ts.isIdentifier(member.name) || ts.isStringLiteralLike(member.name) ? member.name.text : null;
+    return name === null || name === "href" || name === "style";
+  });
+}
+
+// What only the parsed code shows, in a .ts or .tsx file: a name of Node's
+// (rule `node`), and a spread onto an element of the page that could carry an
+// href or a style past the rules that look for `href=` and `style=` (rule
+// `spread`; a spread onto a component is that component's props, and what it
+// gives an element stands in its own file).
+function scanCode(file: string, text: string): Finding[] {
+  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  const at = (node: ts.Node, rule: string): void => {
+    findings.push({ file, line: lineAt(text, node.getStart(source)), rule });
+  };
+  const visit = (node: ts.Node): void => {
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && NODE_WORDS.has(node.text)) at(node, "node");
+    else if (ts.isJsxSpreadAttribute(node) && isIntrinsic(node.parent.parent.tagName) && couldCarryHrefOrStyle(node.expression)) at(node, "spread");
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return findings;
+}
+
 export function scanSinks(file: string, text: string): Finding[] {
-  return findAll(file, text, file.endsWith(".tsx") ? [...SINKS, STYLE] : SINKS);
+  const found = [...findAll(file, text, file.endsWith(".tsx") ? [...SINKS, STYLE] : SINKS), ...scanCode(file, text)];
+  return found.sort((a, b) => a.line - b.line);
 }
 
 // The words after which a "/" begins a regular expression and does not divide.
@@ -213,11 +264,30 @@ export function scanImports(file: string, text: string): Finding[] {
   return findings;
 }
 
-// P3: an href is assigned in one file, where the link rule is.
-const HREF: readonly Rule[] = [{ rule: "href", pattern: /(?:\.\s*href|\[\s*["'`]href["'`]\s*\])\s*=(?!=)/g }];
+// P3: an href is assigned in one file, where the link rule is: as a member, or by setAttribute.
+const HREF: readonly Rule[] = [
+  { rule: "href", pattern: /(?:\.\s*href|\[\s*["'`]href["'`]\s*\])\s*=(?!=)/g },
+  { rule: "href", pattern: /(?<![\w$])setAttribute\s*\(\s*["'`]href["'`]/gi },
+];
 
 export function scanHref(file: string, text: string): Finding[] {
   return file === "src/core/markdown/links.ts" ? [] : findAll(file, text, HREF);
+}
+
+// P9: nothing a session or John wrote reaches the title, a URL or
+// history.state. The title is assigned in one module, where it is pageTitle's
+// value; an entry of the history is written in the routes' module alone, whose
+// two functions give it a route's path and a state that cleanHistoryState made.
+// `title` is the document's alone, a session's title being a member of many
+// objects; pushState and replaceState are found as members of anything, so
+// that an alias of the history is found and a function of the name is not.
+const TITLE_FILE = "src/ui/App.tsx";
+const HISTORY_FILE = "src/core/app/routes.ts";
+const TITLE: Rule = { rule: "title", pattern: /(?<![\w$])document\s*(?:\.\s*title|\[\s*["'`]title["'`]\s*\])\s*(?:[-+*\/%&|^]|\?\?|\|\||&&)?=(?!=)/g };
+const HISTORY: Rule = { rule: "history", pattern: /\.\s*(?:pushState|replaceState)(?![\w$])|\[\s*["'`](?:pushState|replaceState)["'`]\s*\]/g };
+
+export function scanTitleAndHistory(file: string, text: string): Finding[] {
+  return findAll(file, text, [...(file === TITLE_FILE ? [] : [TITLE]), ...(file === HISTORY_FILE ? [] : [HISTORY])]);
 }
 
 // 7.6 item 5: the served digest is read in one place, to be compared with the

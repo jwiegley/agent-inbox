@@ -8,7 +8,7 @@ import { useEffect } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
 import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
-import { cleanHistoryState, pageTitle, parseRoute, routePath } from "../core/app/routes";
+import { pageTitle, parseRoute, pushRoute } from "../core/app/routes";
 import type { Route } from "../core/app/routes";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
@@ -51,7 +51,7 @@ export function App({ app, now, timeZone }: AppProps) {
   // holds nothing yet, and no load of the page. The root already shown gets
   // no second entry.
   const navigate = (to: Route): void => {
-    if (to.name !== route.value.name) history.pushState(cleanHistoryState(null), "", routePath(to));
+    if (to.name !== route.value.name) pushRoute(history, to);
     route.value = to;
   };
 

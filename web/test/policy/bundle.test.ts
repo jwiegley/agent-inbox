@@ -4,9 +4,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { stamp } from "../../scripts/stamp.mjs";
 import { listFiles, nodePath, readText, removeDir, run, tempDir, webRoot } from "../support/node";
 
-// A change of the Preact pin must change these two together.
+// A change of the Preact pin must change these three together.
 const PREACT_VERSION = "10.29.1";
 const PREACT_INNER_HTML = 3;   // Preact's own unused dangerouslySetInnerHTML branch; measured in Step 2
+const PREACT_CSS_TEXT = 2;     // Preact's own branch for a style prop that is a string, which no source here gives it
 
 // How many times a word stands in a text.
 const count = (text: string, word: string): number => text.split(word).length - 1;
@@ -47,7 +48,12 @@ describe("the built bundle (P1, 6.1)", () => {
 
   it("no other string sink reaches the bundle (P1)", () => {
     for (const word of ["outerHTML", "insertAdjacentHTML", "document.write", "DOMParser", "createContextualFragment", "srcdoc",
-                        "eval(", "new Function"]) expect(count(js, word), word).toBe(0);
+                        "eval(", "new Function", "setHTMLUnsafe", "parseHTMLUnsafe", "execCommand"]) expect(count(js, word), word).toBe(0);
+  });
+
+  it("the bundle holds cssText exactly as often as the pinned Preact does (6.1)", () => {
+    expect(count(readText("node_modules/preact/dist/preact.module.js"), "cssText")).toBe(PREACT_CSS_TEXT);
+    expect(count(js, "cssText")).toBe(PREACT_CSS_TEXT);
   });
 
   it("the build emits no inline script, no data: asset, no source map and no lazy part (6.1, E28)", () => {

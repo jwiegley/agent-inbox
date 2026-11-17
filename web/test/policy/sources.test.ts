@@ -2,7 +2,7 @@
 // each scan of scan.ts is tried on planted text first, then run on the project.
 import { describe, expect, it } from "vitest";
 import { listFiles, nodePath, readBytes, readText, run, webRoot } from "../support/node";
-import { scanAscii, scanCore, scanDigestRead, scanHref, scanSinks } from "./scan";
+import { scanAscii, scanCore, scanDigestRead, scanHref, scanSinks, scanTitleAndHistory } from "./scan";
 import type { Finding } from "./scan";
 
 // Every file under src, named from web/ as the scans expect.
@@ -73,6 +73,68 @@ describe("the scans, on planted text", () => {
     expect(scanDigestRead("src/core/x.ts", "ok();\nsend(item?.display_digest)")).toEqual([{ file: "src/core/x.ts", line: 2, rule: "digest-read" }]);
   });
 
+  // P4 of the closing wave: the sinks the design's list did not name, the two
+  // attributes by the ways a scan of `x=` does not see, and the storage and
+  // Node rules by word.
+  it("theSinksOfTheClosingWaveAreFound", () => {
+    const file = "src/ui/x.ts";
+    const cases: [string, string][] = [
+      ["el.setHTMLUnsafe(s)", "setHTMLUnsafe"], ["shadow.setHTMLUnsafe(s)", "setHTMLUnsafe"], ["Document.parseHTMLUnsafe(s)", "parseHTMLUnsafe"],
+      ['document.execCommand("insertHTML", false, s)', "execCommand"], ["el.style.cssText = s", "cssText"], ['el.style["cssText"] = s', "cssText"],
+      ['el.setAttribute("style", s)', "setAttribute"], ["el.setAttribute('onclick', s)", "setAttribute"], ['el.setAttribute( "onLoad" , s)', "setAttribute"],
+      ["el.setAttribute(`STYLE`, s)", "setAttribute"], ['el?.setAttribute("onpointerdown", s)', "setAttribute"], ['el.setAttribute("srcdoc", s)', "srcdoc"],
+      ["el.style = s", ".style="], ['el["style"] = s', ".style="], ["el.style += s", ".style="], ["el . style=s", ".style="],
+      ['document["cookie"] = s', "cookie"], ["const jar = d.cookie;", "cookie"], ["cookieStore.set(name, value)", "cookie"],
+      ["w.localStorage.setItem(k, v)", "localStorage"], ['w["sessionStorage"].getItem(k)', "sessionStorage"],
+      ["const env = globalThis.process?.env;", "node"], ['const p = globalThis["process"];', "node"], ["const { env } = process;", "node"],
+      ["const { Buffer } = globalThis;", "node"], ["setImmediate(f);", "node"], ["clearImmediate(t);", "node"], ["const here = __dirname;", "node"],
+      ["const self = __filename;", "node"],
+    ];
+    for (const [line, rule] of cases) expect(scanSinks(file, "ok();\n" + line + "\n"), line).toEqual([{ file, line: 2, rule }]);
+    for (const line of ['el.setAttribute("data-theme", theme);', 'el.setAttribute("aria-label", line);', "const s = el.getAttribute('style');",
+      "if (el.style === s || el.style == t) ok();", "const styles = 1, restyle = 2;", 'root.style.setProperty("--vvh", px);',
+      "const processed = 1, subprocess = 2; // setImmediate, the process and the Buffer of Node", "const s = 'the process';"])
+      expect(scanSinks(file, line), line).toEqual([]);
+  });
+
+  it("anHrefOrAStyleThroughASpreadOntoAnElementIsFound", () => {
+    const ui = "src/ui/x.tsx";
+    const found = [{ file: ui, line: 2, rule: "spread" }];
+    for (const line of ["<a {...props}>{L.open}</a>", "<a {...{ href: u }} />", "<p {...{ style: s }} />", '<a {...{ "href": u }} />', "<a {...{ href }} />",
+      "<p {...{ ...rest }} />", "<p {...{ [name]: value }} />", "<a {...(ok ? one : other)} />", "<my-link {...props} />", "<p class={L.row} {...rest} />",
+      "<a {...{ get href() { return u; } }} />"])
+      expect(scanSinks(ui, "ok();\n" + line + "\n"), line).toEqual(found);
+    for (const line of ["<Row {...props} />", "<L.Row {...props} />", '<p {...{ class: "row", id: FIELD_ID }} />', "const next = { ...now, ...part };",
+      "<p>{rows.map((row) => <Row {...row} />)}</p>"])
+      expect(scanSinks(ui, line), line).toEqual([]);
+    expect(scanSinks("src/ui/x.ts", "const view = <T,>(x: T) => ({ ...x });")).toEqual([]);
+  });
+
+  it("setAttributeWithAnHrefIsAnHrefAssigned", () => {
+    const ui = "src/ui/a.tsx";
+    for (const line of ['a.setAttribute("href", u)', "a.setAttribute('href', u)", "a.setAttribute(`href`, u)", 'a.setAttribute( "HREF" , u)', 'a?.setAttribute("href", u)'])
+      expect(scanHref(ui, "ok();\n" + line + "\n"), line).toEqual([{ file: ui, line: 2, rule: "href" }]);
+    expect(scanHref("src/core/markdown/links.ts", 'a.setAttribute("href", u)')).toEqual([]);
+    for (const line of ['a.getAttribute("href")', 'a.setAttribute("hreflang", l)', 'a.setAttribute("data-href", u)']) expect(scanHref(ui, line), line).toEqual([]);
+  });
+
+  // P9: the title is the client's own words and a count, and an entry of the
+  // history holds a route's path and a cleaned state, each written in one place.
+  it("theTitleIsAssignedInOneModuleAndTheHistoryWrittenInOne", () => {
+    const ui = "src/ui/a.tsx";
+    for (const line of ["document.title = s;", "document . title=s;", 'document["title"] = s;', "document.title += s;", "document.title ??= s;",
+      "window.document.title = item.ask;"])
+      expect(scanTitleAndHistory(ui, "ok();\n" + line + "\n"), line).toEqual([{ file: ui, line: 2, rule: "title" }]);
+    expect(scanTitleAndHistory("src/ui/App.tsx", "document.title = title;")).toEqual([]);
+    for (const line of ['history.pushState({ ask }, "", "/stream?q=" + ask);', 'history.replaceState(state, "", path);', "window.history.pushState(s, t, u);",
+      'history["pushState"](s, t, u);', "h?.replaceState(s, t, u);", "const push = history . pushState;"])
+      expect(scanTitleAndHistory(ui, "ok();\n" + line + "\n"), line).toEqual([{ file: ui, line: 2, rule: "history" }]);
+    expect(scanTitleAndHistory("src/core/app/routes.ts", 'history.pushState(cleanHistoryState(null), "", routePath(route));')).toEqual([]);
+    for (const line of ["if (document.title === s) ok();", "const t = document.title;", "copy.asker.title = null;", "history.back();",
+      "const kept = cleanHistoryState(history.state);", "client.send(pushState());", "export function pushState(): Endpoint<PushState> {}"])
+      expect(scanTitleAndHistory(ui, line), line).toEqual([]);
+  });
+
   // The one-read rule (7.6 item 5; P3 of the closing wave): the name is found in
   // any form, and the two files that may hold it hold it no oftener than they do.
   it("theServedDigestsNameIsFoundInEveryFormOutsideItsTwoFiles", () => {
@@ -113,7 +175,8 @@ describe("the project's own sources", () => {
     const findings: Finding[] = [];
     for (const file of sources) {
       const text = readText(file);
-      findings.push(...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text));
+      findings.push(...scanSinks(file, text), ...scanHref(file, text), ...scanDigestRead(file, text), ...scanCore(file, text),
+        ...scanTitleAndHistory(file, text));
     }
     expect(findings).toEqual([]);
   });

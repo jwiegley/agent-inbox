@@ -7,7 +7,21 @@
 // John might have written: none of them may come back.
 import { describe, expect, it } from "vitest";
 import { layoutFor } from "../../../src/core/app/layout";
-import { cleanHistoryState, pageTitle, parseRoute, routePath } from "../../../src/core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, replaceWithPath, routePath } from "../../../src/core/app/routes";
+import type { HistoryPort } from "../../../src/core/app/routes";
+
+// A history that records what is written to it, each call as [how, state, unused, url].
+function recordedHistory(state: unknown): { history: HistoryPort; calls: unknown[][] } {
+  const calls: unknown[][] = [];
+  return {
+    calls,
+    history: {
+      state,
+      pushState: (...args) => void calls.push(["push", ...args]),
+      replaceState: (...args) => void calls.push(["replace", ...args]),
+    },
+  };
+}
 
 describe("routes", () => {
   it("a path names a root or an opaque tag, and nothing else (E16)", () => {
@@ -49,6 +63,29 @@ describe("what history.state keeps", () => {
   it("an identifier is read from the object's own keys, never from what it inherits", () => {
     const inherited: unknown = Object.create({ item_id: "qna:2b3b5c56de32", scroll: 120 });
     expect(cleanHistoryState(inherited)).toStrictEqual({ v: 1 });
+  });
+});
+
+// The only two callers of pushState and replaceState under src (the policy
+// tests' scanTitleAndHistory): the page's shell hands in the browser's history.
+describe("what the page writes to the browser's history", () => {
+  it("aNewEntryIsARoutesPathAndAStateThatHoldsNothing (P9)", () => {
+    const { history, calls } = recordedHistory({ v: 1, item_id: "qna:2b3b5c56de32", ask: "Shall I?" });
+    pushRoute(history, { name: "fleet" });
+    pushRoute(history, { name: "item", tag: "4eb450bb3e22b520" });
+    expect(calls).toStrictEqual([["push", { v: 1 }, "", "/fleet"], ["push", { v: 1 }, "", "/item/4eb450bb3e22b520"]]);
+  });
+
+  it("theEntryInPlaceKeepsItsPathAndOnlyWhatAStateMayKeep (P9)", () => {
+    const { history, calls } = recordedHistory({ item_id: "qna:2b3b5c56de32", ask: "Shall I?", scroll: 120, q: "search words" });
+    replaceWithPath(history, "/pair");
+    expect(calls).toStrictEqual([["replace", { v: 1, item_id: "qna:2b3b5c56de32", scroll: 120 }, "", "/pair"]]);
+    const fresh = recordedHistory(null);
+    for (const [given, written] of [["/stream", "/stream"], ["/", "/"], ["/pair#day6-mTEWr8OgGabwfPAjg", "/pair"], ["/stream?q=search%20words", "/stream"],
+      ["/history?q=a#b", "/history"], ["/item/4eb450bb3e22b520#x?y", "/item/4eb450bb3e22b520"]] as const) {
+      replaceWithPath(fresh.history, given);
+      expect(fresh.calls.at(-1), given).toStrictEqual(["replace", { v: 1 }, "", written]);
+    }
   });
 });
 

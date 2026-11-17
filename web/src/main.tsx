@@ -5,7 +5,7 @@
 import { render } from "preact";
 import { InboxApp } from "./core/app/inboxApp";
 import { codeFromFragment } from "./core/app/pairLink";
-import { cleanHistoryState, parseRoute } from "./core/app/routes";
+import { parseRoute, replaceWithPath } from "./core/app/routes";
 import { storeCouldNotBeRead } from "./core/lines";
 import { faultReport } from "./core/net/sync";
 import { openDb } from "./core/store/db";
@@ -92,7 +92,7 @@ async function boot(bundle: string): Promise<void> {
   const fragment = location.hash;
   const hadFragment = location.href.includes("#");
   const code = codeFromFragment(fragment);
-  if (hadFragment) history.replaceState(cleanHistoryState(history.state), "", location.pathname);
+  if (hadFragment) replaceWithPath(history, location.pathname);
 
   render(<App app={app} now={now} timeZone={timeZone} />, root);
   document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));

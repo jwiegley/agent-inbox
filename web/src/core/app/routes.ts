@@ -2,9 +2,10 @@
 // A browser's history is synced and logged, so a path names only a root or an
 // opaque tag, the title is the client's own words and a count, and
 // history.state holds the four identifiers of C0.5 and a screen's own number,
-// never a word that a session or John wrote. Nothing here touches the
-// browser: the shell hands in the path and the state it read, and writes what
-// these functions return.
+// never a word that a session or John wrote. Nothing here names the browser:
+// the shell hands in the path and the state it read and writes the title
+// these functions return, and an entry of the history is written here,
+// through the history the shell hands in.
 import { documentTitle, positronItem } from "../lines";
 import { isChannel, isItemId, isSessionId, isStewardName, isTag } from "../wire/ids";
 
@@ -73,6 +74,31 @@ export function cleanHistoryState(raw: unknown): HistoryState {
   const scroll = own(raw, "scroll");
   if (typeof scroll === "number" && Number.isSafeInteger(scroll) && scroll >= 0) state.scroll = scroll;
   return state;
+}
+
+// The part of the browser's history that the page writes through. The shell
+// hands in the browser's own, and the two functions below are the only
+// callers of pushState and replaceState under src (the policy tests' scan),
+// so that no state reaches an entry but through cleanHistoryState, and no URL
+// but a path.
+export interface HistoryPort {
+  readonly state: unknown;
+  pushState(state: HistoryState, unused: string, url: string): void;
+  replaceState(state: HistoryState, unused: string, url: string): void;
+}
+
+// A new entry for `route`, at its path, whose state holds nothing yet.
+export function pushRoute(history: HistoryPort, route: Route): void {
+  history.pushState(cleanHistoryState(null), "", routePath(route));
+}
+
+// The entry in place at `pathname` alone: a query or a fragment, the page's
+// own or one given with the path, is gone from the URL and so from the
+// browser's history, and the entry's state is what may be kept of the state
+// it had.
+export function replaceWithPath(history: HistoryPort, pathname: string): void {
+  const end = pathname.search(/[?#]/);
+  history.replaceState(cleanHistoryState(history.state), "", end === -1 ? pathname : pathname.slice(0, end));
 }
 
 // The page's title: `Positron item` while a Positron item's screen is shown,
