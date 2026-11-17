@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { DrawnStream } from "../../../src/core/stream/drawn";
 import { NO_MARKS } from "../../../src/core/stream/local";
 import { StreamModel } from "../../../src/core/stream/model";
-import { headerParts, rowOfTag, streamScreen, titleRest } from "../../../src/core/stream/screen";
+import { headerParts, LinkArrival, rowOfTag, streamScreen, titleRest } from "../../../src/core/stream/screen";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
 import type { Item, ItemOption } from "../../../src/core/wire/item";
@@ -174,5 +174,56 @@ describe("what the screen's parts take of it", () => {
     expect(rowOfTag(view, CLIO_MENU_TAG)).toEqual({ itemId: CLIO_MENU, group: "unreachable-blocking-clio" });
     expect(rowOfTag(view, CLIO_NOTICE_TAG)).toEqual({ itemId: "page:00112233445566778899aabbccddeeff", group: "unreachable-rest-clio" });
     expect(rowOfTag(view, "0000000000000000")).toBeNull();
+  });
+
+  // The arrival a link is owed is the page's, and is made once (the addendum,
+  // section 6). The list's screen is drawn anew at each return to the Inbox;
+  // the one drawn after the arrival was made is owed nothing, though the page
+  // shows the same item beside it.
+  it("aLinksArrivalIsOwedUntilItIsMadeAndToNoScreenAfter", () => {
+    const link = new LinkArrival(POLL_TAG);
+    expect(link.tag).toBe(POLL_TAG);
+    // Beside its list, on the item it was opened at: owed for as long as the row has yet to be shown.
+    link.shows(false, POLL_TAG);
+    link.shows(false, POLL_TAG);
+    expect(link.tag).toBe(POLL_TAG);
+    link.made();
+    expect(link.tag).toBeNull();
+    // Fleet and back, a row opened and this one opened again: nothing brings it back.
+    link.shows(false, null);
+    link.shows(false, POLL_TAG);
+    expect(link.tag).toBeNull();
+    link.made();
+    expect(link.tag).toBeNull();
+  });
+
+  // Under 700 the item's own screen is the arrival, so a window widened later
+  // owes the row nothing; and a page that went on to another item, or to
+  // none, before the row was shown has left the link.
+  it("aLinksArrivalLapsesInOneColumnAndOnceThePageShowsAnotherItemOrNone", () => {
+    const narrow = new LinkArrival(POLL_TAG);
+    narrow.shows(true, POLL_TAG);
+    expect(narrow.tag).toBeNull();
+    narrow.shows(false, POLL_TAG);                                        // widened to two columns, the item still shown
+    expect(narrow.tag).toBeNull();
+
+    const another = new LinkArrival(POLL_TAG);
+    another.shows(false, CLIO_MENU_TAG);
+    expect(another.tag).toBeNull();
+    another.shows(false, POLL_TAG);                                       // and back to the first
+    expect(another.tag).toBeNull();
+
+    const none = new LinkArrival(POLL_TAG);
+    none.shows(false, null);                                              // Fleet, Health, Settings, Read, or the Inbox with no item open
+    expect(none.tag).toBeNull();
+    none.shows(false, POLL_TAG);
+    expect(none.tag).toBeNull();
+
+    // A page opened at no item owes no row anything, whatever it shows.
+    const plain = new LinkArrival(null);
+    plain.shows(false, null);
+    expect(plain.tag).toBeNull();
+    plain.shows(false, POLL_TAG);
+    expect(plain.tag).toBeNull();
   });
 });

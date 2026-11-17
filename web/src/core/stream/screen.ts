@@ -43,6 +43,41 @@ export interface StreamScreenModel { title: string; runs: { run: Run; header: st
 // How long the row a link arrived at keeps its ring (the look-and-feel addendum, section 6).
 export const ARRIVED_FOR_MS = 4_000;
 
+// The arrival a link is owed (the look-and-feel addendum, section 6): the row
+// of the item the page was opened at is centred in the list and ringed, once.
+// It is the page's and no one screen's. The stream's screen is drawn anew at
+// each return to the Inbox, and when a window of one column is widened, and
+// none of those is the link's arrival: so the tag is owed until the arrival
+// is made, or until what the page shows says that it will not be, and to no
+// screen after.
+export class LinkArrival {
+  #tag: string | null;
+
+  // `tag` is the tag of the item the page was opened at; null for a page opened at no item.
+  constructor(tag: string | null) {
+    this.#tag = tag;
+  }
+
+  // The tag whose row is still owed the arrival; null once it is made or has lapsed.
+  get tag(): string | null {
+    return this.#tag;
+  }
+
+  // What the page shows now: one column or a list beside its detail, and the
+  // item of `shownTag` or none. Under 700 the item's own screen is the
+  // arrival, and no row's; and a page that has gone on to another item, or to
+  // none, has left the link. Either way the row is owed nothing from then on,
+  // whatever the page shows later.
+  shows(oneColumn: boolean, shownTag: string | null): void {
+    if (oneColumn || shownTag !== this.#tag) this.#tag = null;
+  }
+
+  // The arrival is made: the row was centred and ringed.
+  made(): void {
+    this.#tag = null;
+  }
+}
+
 // The screen of `view`, the model's, as `drawn` draws its rows, at `nowMs`
 // with clock times in `timeZone`. `local` is the device's own marks,
 // `rowCopies` the Positron copies with their text by item id, and

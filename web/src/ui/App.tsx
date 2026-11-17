@@ -9,7 +9,7 @@
 // On a paired page it draws the stream of the session in force, which the
 // frame places, and pushes the screen a row opens.
 import { useSignal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
 import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
@@ -19,6 +19,7 @@ import { pageTitle, parseRoute, pushRoute, pushScreen, routePath } from "../core
 import type { Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
 import type { NoticeBoard } from "../core/notice";
+import { LinkArrival } from "../core/stream/screen";
 import type { JsonValue } from "../core/wire/json";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
@@ -126,10 +127,13 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // The session of the pairing in force, and its stream as it now reads.
   const session = signalOf(app.session).value;
   const streamTitle = session === null ? null : signalOf(session.stream.view).value.title;
-  // The tag of the item the path names, and the tag the page was opened at:
-  // a link's, whose row the stream arrives at (the look's addendum, section 6).
+  // The tag of the item the path names, and the arrival owed to the tag the
+  // page was opened at: a link's, whose row the stream arrives at, once (the
+  // look's addendum, section 6). It is kept for the page's life, here and not
+  // in the stream's screen, which the frame draws anew at each return to the
+  // Inbox and when one column becomes two.
   const shownTag = route.value.name === "item" ? route.value.tag : null;
-  const openedAt = useRef(shownTag);
+  const link = useMemo(() => new LinkArrival(shownTag), []);
 
   // The title carries the count the Inbox entry's badge carries, so that the
   // two agree; and while the item on screen is a Positron item, as far as the
@@ -175,10 +179,13 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // the failure's line pinned in the list, where the frame places it: the
   // root's grid has no place for a line of its own.
   const failed = framed && step.name === "failed" && <PairFailed line={step.line} />;
+  // The link's arrival is told what the paired page shows, before the stream
+  // is drawn from it: under 700 its arrival is the item's own screen, and no
+  // row's, and a page that shows another item, or none, has left the link.
+  if (framed && session !== null) link.shows(layout.value === "one", shownTag);
   // The stream of the session in force, which the frame places in the list.
-  // Under 700 a link's arrival is the item's own screen, and no row's.
   const stream = framed && session !== null && (
-    <StreamScreen app={app} session={session} shownTag={shownTag} arrivalTag={layout.value === "one" ? null : openedAt.current} now={now} timeZone={timeZone} push={push} />
+    <StreamScreen app={app} session={session} shownTag={shownTag} link={link} now={now} timeZone={timeZone} push={push} />
   );
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined}>

@@ -265,11 +265,32 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     const shell = readText("src/ui/App.tsx");
     expect(shell.match(/<StreamScreen /g)).toHaveLength(1);
     expect(shell).toContain("const stream = framed && session !== null && (");
-    expect(shell).toContain('arrivalTag={layout.value === "one" ? null : openedAt.current}');
+    // The link's arrival is the page's, made once: the root keeps it for the
+    // page's life, tells it what the page shows before each drawing of the
+    // stream, and hands the one value to every screen of the stream it draws.
+    expect(shell).toContain("const link = useMemo(() => new LinkArrival(shownTag), []);");
+    expect(shell).toMatch(/if \(framed && session !== null\) link\.shows\(layout\.value === "one", shownTag\);\n(\s*\/\/[^\n]*\n)*\s*const stream = framed && session !== null && \(/);
+    expect(shell).toContain("link={link}");
+    expect(shell.match(/new LinkArrival\(/g)).toHaveLength(1);
+    expect(shell).not.toContain("openedAt");
     expect(shell).toContain('end = line === null ? null : notices.showWhile(line, "warning");');
     expect(shell).toContain("const unsubscribe = session.line.subscribe(show);");
     expect(shell).toContain("const title = pageTitle(titleCount(counts), positronOnScreen);");
     expect(shell).toContain("session.stream.rows.some((item) => item.tag === shownTag && item.positron)");
+  });
+
+  // The row a link brought the page to (the addendum, section 6): the screen
+  // keeps no tag of its own, since it is drawn anew at each return to the
+  // Inbox; it reads the page's, and says the arrival is made before it
+  // centres the row and rings it, so that no later screen does either again.
+  it("theScreenReadsThePagesLinkAndMakesItsArrivalOnce", () => {
+    expect(text).toContain("const tag = link.tag;");
+    expect(text).toMatch(/if \(row === undefined\) return;\n\s+link\.made\(\);\n\s+row\.scrollIntoView\(\{ block: "center" \}\);\n\s+arrived\.value = found\.itemId;/);
+    expect(text.match(/scrollIntoView\(/g)).toHaveLength(1);
+    expect(text).toContain("}, ARRIVED_FOR_MS);");
+    // No tag is kept by the screen, and none is taken as a prop: only the page's own value.
+    expect(text).not.toMatch(/arrivalTag|useRef\(link|useRef\(arrival/);
+    expect(text).not.toContain("new LinkArrival(");
   });
 
   it("theScreenDrawsTheOneValueWithItsTestIds", () => {

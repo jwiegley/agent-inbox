@@ -13,7 +13,10 @@
 //   while the list is scrolled away from its top; the pill shows what waits,
 //   and a press on it shows them at the top;
 // - which rows are on screen, whose Positron text the session then fetches;
-// - the row a link brought the page to, centred once and ringed for 4 s.
+// - the row a link brought the page to, centred once and ringed for 4 s. The
+//   once is the page's (LinkArrival), since this screen is drawn anew at each
+//   return to the Inbox: the screen reads the page's value and says when the
+//   arrival is made.
 //
 // The list stands inside its pane's one scroller, which is the frame's: the
 // scroll it listens to, and the box rows are on screen in, are that element's.
@@ -27,7 +30,7 @@ import { DrawnStream, KEPT_FOR_MS } from "../../core/stream/drawn";
 import type { Run } from "../../core/stream/local";
 import type { StreamView } from "../../core/stream/model";
 import { ARRIVED_FOR_MS, headerParts, rowOfTag, streamScreen } from "../../core/stream/screen";
-import type { ScreenRow } from "../../core/stream/screen";
+import type { LinkArrival, ScreenRow } from "../../core/stream/screen";
 import type { JsonValue } from "../../core/wire/json";
 import { signalOf } from "../cells";
 import { EndLine } from "./EndLine";
@@ -53,10 +56,11 @@ export interface StreamScreenProps {
   session: InboxSession;
   // The tag of the item the detail shows, whose row is the selected one; null while it shows none.
   shownTag: string | null;
-  // The tag of the link the page was opened at, whose row is centred once and
-  // ringed (the addendum, section 6); null for none, and under 700, where the
-  // item's own screen is the arrival.
-  arrivalTag: string | null;
+  // The arrival the link the page was opened at is owed (the addendum,
+  // section 6), the page's own: the row of its tag is centred once and
+  // ringed, by whichever screen of the stream first shows it, and that screen
+  // says so.
+  link: LinkArrival;
   // The page's clock, in milliseconds since 1970.
   now: () => number;
   // The zone the screen shows its times in.
@@ -65,7 +69,7 @@ export interface StreamScreenProps {
   push: (route: Route, state: JsonValue) => void;
 }
 
-export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone, push }: StreamScreenProps): VNode {
+export function StreamScreen({ app, session, shownTag, link, now, timeZone, push }: StreamScreenProps): VNode {
   const stream = session.stream;
   // What this screen draws of the model's rows. A session's own: another pairing's stream is another's.
   const drawn = useMemo(() => new DrawnStream(), [session]);
@@ -78,8 +82,6 @@ export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone
   const taken = useRef<{ drawn: DrawnStream; view: StreamView } | null>(null);
   // The rows on screen: the observer, and the item each watched element is a row of.
   const watching = useRef<{ observer: IntersectionObserver; ids: Map<Element, string> } | null>(null);
-  // The link's tag while its row has yet to be arrived at.
-  const arrival = useRef(arrivalTag);
   const openGroups = useSignal<ReadonlySet<string>>(new Set<string>());
   const holding = useSignal(false);
   // The kept rows that fade, by item id: only a kept row reads it, so that an
@@ -227,9 +229,12 @@ export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone
   // The row a link brought the page to (the addendum, section 6), once its
   // item's row is among those shown: the group that holds it is opened first,
   // which draws the screen again; then the row is scrolled to the centre,
-  // once, and ringed for 4 s.
+  // once, and ringed for 4 s. The tag is read off the page's value at each
+  // drawing, and the arrival is said to be made before the row moves, so that
+  // no drawing after this one, and no screen drawn after this one has gone,
+  // centres or rings it again.
   useEffect(() => {
-    const tag = arrival.current;
+    const tag = link.tag;
     if (tag === null || list.current === null) return;
     const found = rowOfTag(view, tag);
     if (found === null) return;
@@ -239,7 +244,7 @@ export function StreamScreen({ app, session, shownTag, arrivalTag, now, timeZone
     }
     const row = [...list.current.querySelectorAll("li[data-item]")].find((one) => one.getAttribute("data-item") === found.itemId);
     if (row === undefined) return;
-    arrival.current = null;
+    link.made();
     row.scrollIntoView({ block: "center" });
     arrived.value = found.itemId;
     later(() => {
