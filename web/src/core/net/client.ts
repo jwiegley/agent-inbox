@@ -205,6 +205,11 @@ export class GatewayClient {
   // sent.
   async call<R>(endpoint: Endpoint<R>, signal?: AbortSignal): Promise<R> {
     const request = await this.#signed(endpoint, signal);
+    // The signed request comes back a tick after the signing last looked at
+    // the caller's signal. An abort in that tick fires no listener that is
+    // added from here on, so the signal is read once more, and from this line
+    // to the fetch nothing waits.
+    if (gaveUp(signal)) throw new GatewayError("aborted");
     // One signal for the request: the caller's, and the time.
     const sending = new AbortController();
     let timedOut = false;
@@ -241,6 +246,8 @@ export class GatewayClient {
   // reader then sees the abort.
   async open(endpoint: Endpoint<null>, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
     const request = await this.#signed(endpoint, signal);
+    // As in call: an abort in the tick since the signing's last look sends nothing.
+    if (gaveUp(signal)) throw new GatewayError("aborted");
     let response: Response;
     let refused: string | null = null;
     let body: ReadableStream<Uint8Array> | null = null;

@@ -1298,12 +1298,13 @@ describe("refusals and failures (7.4)", () => {
     await settle();
     expect(engine.connection.get()).toEqual({ ...never, refusalLine: null, clockOff: true, fault: null });
     await clock.advance(1_000);
-    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true, fault: null });
+    // hera's line takes the clock mark's place: the last refusal is the one shown.
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: false, fault: null });
     await clock.advance(2_000);
-    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true, fault: null });
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: false, fault: null });
     await clock.advance(4_000);
-    // The answer that cannot be read is a fault, which leaves hera's line and the mark as they were.
-    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true, fault: "decode" });
+    // The answer that cannot be read is a fault, which leaves hera's line as it was.
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: false, fault: "decode" });
     expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 15_000 });
     await clock.advance(8_000);
     const synced = clock.now();
@@ -1533,6 +1534,111 @@ describe("faults (7.4)", () => {
     expect(faultReport("internal", new TypeError("Positron text that no log may hold"))).toBe("sync fault (internal): TypeError");
     expect(faultReport("internal", "Positron text that no log may hold")).toBe("sync fault (internal): string");
     expect(faultReport("store", null)).toBe("sync fault (store): object");
+  });
+});
+
+// The closing wave's S7 (the whole-branch review, engine 6, 9 and 10).
+describe("what the review left open in the engine (7.3, 7.4)", () => {
+  it("theClockLineAndARefusalsLineClearEachOther", async () => {
+    const limited: Answer = { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 5 s.", args: {}, retry_after_s: 5 } } };
+    f.on("GET", "/v1/sync", inTurn(STALE, limited, STALE, NOT_FOUND));
+    engine.setVisible(true);
+    await settle();
+    expect([engine.connection.get().clockOff, engine.connection.get().refusalLine]).toEqual([true, null]);
+    // The clock is corrected, and the next sync is refused for its rate: the clock's line must not stand beside hera's.
+    await clock.advance(1_000);
+    expect([engine.connection.get().clockOff, engine.connection.get().refusalLine]).toEqual([false, "Too many requests: wait 5 s."]);
+    // And the other way.
+    await clock.advance(2_000);
+    expect([engine.connection.get().clockOff, engine.connection.get().refusalLine]).toEqual([true, null]);
+    await clock.advance(4_000);
+    expect([engine.connection.get().clockOff, engine.connection.get().refusalLine]).toEqual([false, "Item not found."]);
+  });
+
+  // Puts a record into the store `cache` as no call of the cache would.
+  async function plant(key: string, value: unknown): Promise<void> {
+    const tx = db.transaction("cache", "readwrite");
+    tx.objectStore("cache").put(value, key);
+    await new Promise<void>((resolve) => { tx.addEventListener("complete", () => resolve()); });
+  }
+
+  it("aCacheRecordThatCannotBeReadEmptiesTheCacheAndTheEngineBuildsItAgain", async () => {
+    // What an earlier open left: the poll at cursor 1001, and beside it the key of the pairing, which is no part of the cache.
+    await stored(1001, { item: item("c17-poll") });
+    const keys = db.transaction("key", "readwrite");
+    keys.objectStore("key").put({ device_id: OWN }, "active");
+    for (const [key, value] of [["cursor", "1001"], ["cursor", -1], ["epoch", 7]] as const) {
+      await plant(key, value);
+      makeEngine();
+      f.requests.length = 0;
+      f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll"), itemEvent(1002, "prose-yesno")], next: 1002, head: 1002 }));
+      engine.setVisible(true);
+      await settle();
+      // The cache was emptied, which the engine says as a resync's change, and built again from 0 with no delay and no fault.
+      expect(states, key).toEqual(["syncing", "connecting", "live"]);
+      expect(syncsAfter(), key).toEqual(["after=0"]);
+      expect(changes, key).toEqual([change({ resynced: true }), pageChange({ items: [POLL, YESNO], serverTime: "2026-11-07T22:20:05.311Z" })]);
+      expect([await cache.cursor(), await cachedIds(), faults], key).toEqual([1002, [POLL, YESNO], []]);
+      // The key is never the cache's to empty.
+      const kept: unknown = await requested(db.transaction("key").objectStore("key").get("active"));
+      expect(kept, key).toEqual({ device_id: OWN });
+    }
+  });
+
+  it("aRosterThatCannotBeReadUnderTheStreamEmptiesTheCacheToo", async () => {
+    await goLive();
+    await plant("roster", { not: "a roster" });
+    f.on("GET", "/v1/sync", (sent) => page({ events: sent.query.startsWith("after=0&") ? [itemEvent(1001, "c17-poll")] : [], next: 1002, head: 1002, roster: [device("bbbbbbbbbbbb", "iPad")] }));
+    const first = s;
+    s.push(sseOf(event(1002, "roster", device("bbbbbbbbbbbb", "iPad"))));
+    await settle();
+    // The stream is given up, the cache emptied and read again from 0, and the roster is the page's.
+    expect(first.cancelled).toBe(true);
+    expect(states.slice(-3)).toEqual(["syncing", "connecting", "live"]);
+    expect(syncsAfter()).toEqual(["after=0", "after=0"]);
+    expect([(await cache.read()).roster?.map((entry) => entry.device_id), await cachedIds(), faults]).toEqual([["bbbbbbbbbbbb"], [POLL], []]);
+  });
+
+  it("anItemRecordThatCannotBeReadDoesNotEndTheStreamAtARosterEvent", async () => {
+    // The roster's path reads the roster alone: a snapshot a later build cannot read costs a roster event nothing.
+    await goLive();
+    await plant("item:" + POLL, { id: 7 });
+    s.push(sseOf(event(1002, "roster", device("bbbbbbbbbbbb", "iPad"))));
+    await settle();
+    expect([engine.state.get().name, await cache.cursor()]).toEqual(["live", 1002]);
+    expect(changes.at(-1)).toEqual(change({ roster: [decodeDevice(device("bbbbbbbbbbbb", "iPad"))] }));
+  });
+
+  it("aCacheThatStaysUnreadableIsTheStoreFault", async () => {
+    // A cache whose stand can never be read, and whose emptying changes nothing.
+    class Unreadable extends Cache {
+      emptied = 0;
+      override stand(): Promise<Stand> {
+        return Promise.reject(new DecodeError("dataCorrupted", "cursor"));
+      }
+      override async empty(): Promise<void> {
+        this.emptied += 1;
+      }
+    }
+    const unreadable = new Unreadable(db);
+    makeEngine({ cache: unreadable });
+    engine.setVisible(true);
+    await settle();
+    // Emptied once, read again at once, and then the fault and the delay: no round turns in place.
+    expect([unreadable.emptied, engine.state.get(), engine.connection.get().fault, f.requests.length]).toEqual([1, { name: "backoff", untilMs: T0 + 1_000 }, "store", 0]);
+    expect(faults).toEqual([["store", "sync fault (store): DecodeError: dataCorrupted at cursor"]]);
+  });
+
+  it("everyPageOfACatchUpKeepsTheTimeItWasRead", async () => {
+    // A page short of head carries the time it was read, by which the cache of a catch-up that never reached head is aged (cache.ts).
+    f.on("GET", "/v1/sync", inTurn(page({ events: [itemEvent(500, "c17-poll")], next: 500, head: 1012 }), { hang: true }));
+    engine.setVisible(true);
+    await settle();
+    expect([await cache.cursor(), (await cache.read()).syncedAt]).toEqual([500, null]);
+    // The page is closed before the catch-up reaches head, and opened the next day: the page it applied is kept.
+    engine.stop();
+    expect(await cache.pruneStale(T0 + 86_400_000)).toBe(false);
+    expect([await cache.cursor(), await cachedIds()]).toEqual([500, [POLL]]);
   });
 });
 

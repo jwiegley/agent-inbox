@@ -460,6 +460,38 @@ describe("the fifteen seconds and the caller's signal", () => {
   });
 });
 
+// The closing wave's S7 (the whole-branch review, engine 8).
+describe("the caller's abort between the signature and the sending", () => {
+  it("anAbortInTheTickBetweenSigningAndSendingIsHonoured", async () => {
+    // A signal that reads unaborted while the request is made ready, and aborted from then on, with no event: the
+    // abort fell in the tick after the last look of the signing, before the call's listener was added.
+    function abortedAfter(reads: number): { signal: AbortSignal; looks: () => number } {
+      let looked = 0;
+      const signal = {
+        get aborted(): boolean {
+          looked += 1;
+          return looked > reads;
+        },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      };
+      return { signal: signal as unknown as AbortSignal, looks: () => looked };
+    }
+    f.on("POST", S1.path, { status: 202, json: {} });
+    // The signing looks at the signal twice, before it begins and after the signature.
+    const late = abortedAfter(2);
+    const error = await refused(client.call(answer, late.signal));
+    expect([error.kind, late.looks()]).toEqual(["aborted", 3]);
+    // Nothing was handed to fetch, and no timer was left.
+    expect([f.requests.length, clock.pending]).toEqual([0, 0]);
+    // The stream's opening the same.
+    f.on("GET", "/v1/stream", { status: 200, stream: new StreamScript() });
+    const opening = abortedAfter(2);
+    expect((await refused(client.open(stream(0), opening.signal))).kind).toBe("aborted");
+    expect(f.requests.length).toBe(0);
+  });
+});
+
 describe("PairingTests.swift", () => {
   // The web body's form: the Swift's is a native device's, with its name, model, system, roster key and guard,
   // where a web device sends null for each but the guard, `none`, and its origin beside them (the design, 5.2, 5.6 row 8).

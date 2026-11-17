@@ -24,8 +24,10 @@
 // cache that was replaced under it.
 //
 // A record is read back through the wire's own decoders. One that no call here
-// wrote fails the read with a DecodeError and is never passed over, since an
-// item dropped under a cursor that stands would be missing for good.
+// wrote, or that a later build's decoder refuses, fails the read with a
+// DecodeError and is never passed over, since an item dropped under a cursor
+// that stands would be missing for good. The way out is `empty`: the whole
+// cache is given up, cursor and all, and the next sync builds it again.
 import { DecodeError } from "../wire/decode";
 import { decodeDevice } from "../wire/device";
 import type { Device } from "../wire/device";
@@ -42,7 +44,8 @@ import { committed, requested } from "./db";
 // 7.3: an entry that no sync has confirmed for 7 days is deleted at the next open.
 export const CACHE_MAX_AGE_MS = 7 * 86_400_000;
 
-// The store, and its keys: the epoch, five of the last sync, and one for each snapshot, `item:` and the item's id.
+// The store, and its keys: the epoch, five of the last sync, the time the
+// first page was read, and one for each snapshot, `item:` and the item's id.
 const STORE = "cache";
 const EPOCH = "epoch";
 const CURSOR = "cursor";
@@ -50,6 +53,7 @@ const COUNTS = "counts";
 const HEALTH = "health";
 const ROSTER = "roster";
 const SYNCED_AT = "synced_at";
+const STARTED_AT = "started_at";
 const ITEM = "item:";
 
 // What the cache holds, as one read gives it.
@@ -102,6 +106,11 @@ export interface PageWrite {
   roster: Device[];
   // Set only for the page that reached `head`.
   syncedAt: number | null;
+  // When the page was read, by the page's clock. The first page a cache
+  // takes keeps it as the time its catch-up began, by which a cache that no
+  // sync has yet confirmed is aged (pruneStale). Left out, the page keeps no
+  // such time.
+  at?: number;
 }
 
 // What the cache keeps of a served item: null when the item is in no run of
@@ -232,7 +241,7 @@ export class Cache {
   // the page reached head. Where another writer has moved the cursor
   // meanwhile (7.8), nothing is written, and what was found says how far.
   applyPage(page: PageWrite, at: Stand): Promise<Found> {
-    return this.#change((store) => [store.get(EPOCH), store.get(CURSOR)], (store, [epoch, cursor]) => {
+    return this.#change((store) => [store.get(EPOCH), store.get(CURSOR), store.get(STARTED_AT)], (store, [epoch, cursor, startedAt]) => {
       const found = { written: false, epoch: epochOf(epoch), cursor: cursorOf(cursor) };
       if (found.epoch !== at.epoch || found.cursor !== at.cursor || page.next < found.cursor) return found;
       for (const item of page.items) keep(store, item);
@@ -240,6 +249,7 @@ export class Cache {
       store.put(page.roster, ROSTER);
       if (page.health !== null) store.put(page.health, HEALTH);
       if (page.syncedAt !== null) store.put(page.syncedAt, SYNCED_AT);
+      if (page.at !== undefined && startedAt === undefined) store.put(page.at, STARTED_AT);
       store.put(page.next, CURSOR);
       return { ...found, written: true };
     });
@@ -302,17 +312,39 @@ export class Cache {
   }
 
   // The 7 days of 7.3, at each open. A sync that reaches head confirms the
-  // whole cache. When none has, or the last one is more than CACHE_MAX_AGE_MS
-  // before `now`, every key of the store is deleted, so that the cursor reads
-  // 0, no epoch is left and the next sync builds the cache again, and it
-  // resolves true. Else it resolves false, and nothing is changed. A time
-  // that cannot be read confirms nothing, and counts as none.
+  // whole cache, and the cache is aged from the last one. Where none has
+  // reached head yet, it is aged from the time its first page was read: a
+  // first catch-up that the page was closed on keeps the pages it applied,
+  // and goes on from the cursor at the next open. When that time is more
+  // than CACHE_MAX_AGE_MS before `now`, or the cache keeps neither time,
+  // every key of the store is deleted, so that the cursor reads 0, no epoch
+  // is left and the next sync builds the cache again, and it resolves true.
+  // Else it resolves false, and nothing is changed. A time that cannot be
+  // read confirms nothing, and counts as none.
   pruneStale(now: number): Promise<boolean> {
-    return this.#change((store) => [store.get(SYNCED_AT)], (store, [syncedAt]) => {
-      if (isMoment(syncedAt) && now - syncedAt <= CACHE_MAX_AGE_MS) return false;
+    return this.#change((store) => [store.get(SYNCED_AT), store.get(STARTED_AT)], (store, [syncedAt, startedAt]) => {
+      const since = syncedAt === undefined ? startedAt : syncedAt;
+      if (isMoment(since) && now - since <= CACHE_MAX_AGE_MS) return false;
       store.clear();
       return true;
     });
+  }
+
+  // Gives the whole cache up: every key of the store `cache` is deleted, its
+  // cursor and its epoch among them, and no other store is touched, the key
+  // least of all. It is the way out of a record that cannot be read: the
+  // next writer to take a stand finds a new, empty cache, and its sync
+  // builds it again from hera.
+  async empty(): Promise<void> {
+    const tx = this.#db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).clear();
+    await committed(tx);
+  }
+
+  // The roster as the cache holds it, read by itself; null when none is kept.
+  async roster(): Promise<Device[] | null> {
+    const kept: unknown = await requested(this.#db.transaction(STORE).objectStore(STORE).get(ROSTER));
+    return rosterOf(kept);
   }
 
   // The cached item of that notification tag (C7.1), or null when the cache holds none.

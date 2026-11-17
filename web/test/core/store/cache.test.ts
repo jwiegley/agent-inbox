@@ -450,13 +450,44 @@ describe("a resync, a search by tag, and the seven days", () => {
     expect(await cache.read()).toEqual(before);
   });
 
-  it("a cache no sync has confirmed is emptied at the next open", async () => {
-    // A first page that did not reach head: no time of a sync is kept.
+  it("a cache that keeps no time of a sync, and none of its first page, is emptied at the next open", async () => {
+    // A page that did not reach head and brought no time of its own: nothing says how old the cache is.
     await applyPage(page([item("c17-poll")], 1043), 0);
     expect((await cache.read()).syncedAt).toBeNull();
     expect(await cache.pruneStale(T0)).toBe(true);
     expect(await cache.read()).toEqual(EMPTY);
     expect((await records(db)).size).toBe(0);
+  });
+
+  // The closing wave's S7 (the whole-branch review, engine 10).
+  it("aFirstCatchUpThatDidNotReachHeadKeepsThePagesItApplied", async () => {
+    // Two pages short of head, read at T0 and a minute later: no sync has reached head, and the catch-up began at T0.
+    await applyPage(page([poll("a")], 500, { at: T0 }), 0);
+    await applyPage(page([poll("b")], 1000, { at: T0 + 60_000 }), 500);
+    expect((await cache.read()).syncedAt).toBeNull();
+    expect((await records(db)).get("started_at")).toBe(T0);
+    // The next open, a day later, keeps them, and the catch-up goes on from the cursor.
+    expect(await cache.pruneStale(T0 + 86_400_000)).toBe(false);
+    expect([(await cache.read()).cursor, (await cache.read()).items.map((kept) => kept.id)]).toEqual([1000, ["qna:aaaaaaaaaaaa", "qna:bbbbbbbbbbbb"]]);
+    // The seven days run from when the catch-up began, and end it like any cache no sync has confirmed.
+    expect(await cache.pruneStale(T0 + CACHE_MAX_AGE_MS)).toBe(false);
+    expect(await cache.pruneStale(T0 + CACHE_MAX_AGE_MS + 1)).toBe(true);
+    expect((await records(db)).size).toBe(0);
+  });
+
+  it("onceASyncHasReachedHeadItsTimeAloneAgesTheCache", async () => {
+    await applyPage(page([poll("a")], 500, { at: T0 }), 0);
+    await applyPage(page([poll("b")], 1000, { at: T0 + 1, syncedAt: T0 + 1 }), 500);
+    // Six days on, a page short of head: the time the catch-up began is still the first one's, and the sync's time decides.
+    const sixDays = T0 + 6 * 86_400_000;
+    await applyPage(page([poll("c")], 1500, { at: sixDays }), 1000);
+    expect([(await records(db)).get("started_at"), (await records(db)).get("synced_at")]).toEqual([T0, T0 + 1]);
+    expect(await cache.pruneStale(T0 + 1 + CACHE_MAX_AGE_MS)).toBe(false);
+    expect(await cache.pruneStale(T0 + 2 + CACHE_MAX_AGE_MS)).toBe(true);
+    // A time of the catch-up's beginning that cannot be read confirms nothing either.
+    await applyPage(page([poll("a")], 500, { at: T0 }), 0);
+    await plant(db, "started_at", "then");
+    expect(await cache.pruneStale(T0)).toBe(true);
   });
 
   it("a time of the last sync that cannot be read confirms nothing", async () => {
@@ -627,5 +658,45 @@ describe("writers and where they stand (7.8)", () => {
     expect(found).toEqual({ written: false, epoch: writer.epoch, cursor: 4 });
     expect(movedUnder({ ...writer, cursor: 10 }, found)).toBe(true);
     expect(await cache.cursor()).toBe(4);
+  });
+});
+
+// The closing wave's S7 (the whole-branch review, engine 6).
+describe("a cache that cannot be read (7.3)", () => {
+  it("emptyClearsTheCacheAndNoOtherStore", async () => {
+    await applyPage(page([item("c17-poll")], 1043, { health: HEALTH, syncedAt: T0 }), 0);
+    // A record in each of the other eight stores, the key's among them.
+    for (const name of STORES) {
+      if (name === "cache") continue;
+      const tx = db.transaction(name, "readwrite");
+      tx.objectStore(name).put({ kept: name }, name === "key" ? "active" : "x");
+      await committed(tx);
+    }
+    // Every record of the eight, as one text.
+    const others = async (): Promise<string> => {
+      const names = STORES.filter((name) => name !== "cache");
+      const tx = db.transaction(names);
+      return JSON.stringify(await Promise.all(names.map((name) => requested(tx.objectStore(name).getAll()))));
+    };
+    const before = await others();
+    await plant(db, "item:qna:2b3b5c56de32", { id: 7 });
+    await expect(cache.read()).rejects.toBeInstanceOf(DecodeError);
+    await cache.empty();
+    // Nothing of the cache is left, its epoch neither, and the key and every other store are as they were.
+    expect((await records(db)).size).toBe(0);
+    expect(await cache.read()).toEqual(EMPTY);
+    expect(await others()).toBe(before);
+    expect(before).toContain('{"kept":"key"}');
+  });
+
+  it("theRosterIsReadByItself", async () => {
+    const phone = device("7c1e2b9a40d3", "iPhone");
+    expect(await cache.roster()).toBeNull();
+    await applyPage(page([item("c17-poll")], 1043, { roster: [phone] }), 0);
+    // An item that cannot be read costs the roster's reader nothing.
+    await plant(db, "item:qna:2b3b5c56de32", { id: 7 });
+    expect(await cache.roster()).toEqual([phone]);
+    await plant(db, "roster", {});
+    await expect(cache.roster()).rejects.toBeInstanceOf(DecodeError);
   });
 });

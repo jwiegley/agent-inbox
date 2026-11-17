@@ -42,6 +42,7 @@ import type { LockPort } from "../ports";
 import { Cache } from "../store/cache";
 import type { CacheSnapshot, Found, PageWrite, Stand } from "../store/cache";
 import { wipeRevoked } from "../store/db";
+import { DecodeError } from "../wire/decode";
 import type { Device } from "../wire/device";
 import type { Health } from "../wire/health";
 import type { Item } from "../wire/item";
@@ -94,6 +95,8 @@ export interface DeviceSummary {
 // What the two cells of the engine read while no pairing is in force.
 const NO_STATE: SyncState = { name: "unpaired" };
 const NO_CONNECTION: Connection = { lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null };
+// What the connection reads once a later build has taken the database: the fault whose line says to reload.
+const TAKEN: Connection = { ...NO_CONNECTION, fault: "internal" };
 
 // The functions of AppEnv, each to be called with no receiver.
 type Functions = Pick<AppEnv, "fetch" | "now" | "sleep" | "setTimeout" | "clearTimeout" | "onDigestMismatch" | "onFault">;
@@ -142,6 +145,10 @@ class PairingCache extends Cache {
 
   override replaceAll(open: Item[], head: number, syncedAt: number, at: Stand): Promise<Stand | null> {
     return this.#ended ? this.#refused() : super.replaceAll(open, head, syncedAt, at);
+  }
+
+  override empty(): Promise<void> {
+    return this.#ended ? this.#refused() : super.empty();
   }
 
   #refused(): Promise<never> {
@@ -196,6 +203,10 @@ export class InboxApp {
   // found nothing to make: the stores are about to become that pairing's,
   // and nothing is opened on the key they hold until then.
   #committing = false;
+  // True once another tab has opened the database at a newer version, which
+  // closed this page's connection for good (store/db.ts): nothing more is
+  // opened on it, and the connection says to reload.
+  #closed = false;
 
   constructor(env: AppEnv) {
     this.#db = env.db;
@@ -204,6 +215,7 @@ export class InboxApp {
     this.#storage = env.storage;
     this.#fn = detached(env);
     this.#keys = new KeyStore(env.db);
+    env.db.addEventListener("versionchange", () => this.#taken());
     this.pairing = new PairingFlow({
       db: env.db,
       keys: this.#keys,
@@ -234,7 +246,7 @@ export class InboxApp {
   //
   // It never rejects. A store that cannot be read is no reason to show
   // nothing: a key that cannot be read is no key, and a cache that cannot be
-  // read is an empty one.
+  // read is an empty one, and is emptied (#open).
   async start(visible: boolean): Promise<void> {
     this.#visible = visible;
     await this.#readPersistent();
@@ -288,12 +300,12 @@ export class InboxApp {
   // under the old key would sign as a device hera may have revoked, and
   // write a replaced pairing's events into the stores of its successor.
   //
-  // It does nothing before start() has read the key, and nothing while a
-  // pairing of this page commits. A key store that cannot be read says
+  // It does nothing before start() has read the key, nothing while a
+  // pairing of this page commits, and nothing once the database is closed. A key store that cannot be read says
   // nothing either way, and the page goes on as it was. It never rejects.
   #follow(): Promise<void> {
     return this.#oneAtATime(async () => {
-      if (this.phase.get() === "starting" || this.#committing) return;
+      if (this.phase.get() === "starting" || this.#committing || this.#closed) return;
       let key: ActiveKey | null;
       try {
         key = await this.#keys.active();
@@ -321,6 +333,7 @@ export class InboxApp {
   // key the page is `unpaired`.
   async #open(): Promise<void> {
     if (this.#inForce !== null) this.#end(this.#inForce);
+    if (this.#closed) return;
     const paired = await this.#activeDevice();
     if (paired === null) {
       this.#unpaired();
@@ -331,8 +344,13 @@ export class InboxApp {
     let kept: CacheSnapshot | null;
     try {
       kept = await cache.read();
-    } catch {
+    } catch (error) {
       kept = null;
+      // A record that cannot be read, as one an older build kept, has no
+      // other way out: the cache is emptied, never the key, and the engine's
+      // first sync builds it again from 0 (7.3). A store that cannot be
+      // emptied either is the engine's to meet, and to show.
+      if (error instanceof DecodeError) await cache.empty().catch(() => undefined);
     }
     const client = this.#clientFor({ deviceId: key.deviceId, privateKey: key.privateKey, point: key.point });
     const engine = new SyncEngine({
@@ -445,8 +463,28 @@ export class InboxApp {
     inForce.cache.end();
     this.#inForce = null;
     this.syncState.set(NO_STATE);
-    this.connection.set(NO_CONNECTION);
+    this.connection.set(this.#closed ? TAKEN : NO_CONNECTION);
     this.unreadable.set(0);
+  }
+
+  // The database's `versionchange`: another tab runs a later build, whose
+  // database is a newer version, and this page's connection has closed for
+  // it (store/db.ts). No transaction can be opened here again, so what works
+  // for the pairing in force ends, nothing is opened after it, and the
+  // connection carries the `internal` fault, whose line tells John to reload
+  // the page, which then runs the later build too. The fault is told once.
+  #taken(): void {
+    if (this.#closed) return;
+    this.#closed = true;
+    try {
+      this.#fn.onFault("internal", new DOMException("The database was opened at a newer version.", "VersionError"));
+    } catch {
+      // The fault is set all the same.
+    }
+    void this.#oneAtATime(async () => {
+      if (this.#inForce !== null) this.#end(this.#inForce);
+      this.connection.set(TAKEN);
+    });
   }
 
   // The tap's request for persistent storage (5.4): what the browser

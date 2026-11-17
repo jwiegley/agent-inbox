@@ -46,7 +46,9 @@ export function committed(tx: IDBTransaction): Promise<void> {
 // The database, made at its first opening: the nine stores and nothing else.
 // The global indexedDB unless a factory is given, as a test gives its own. The
 // connection closes itself when another asks for a newer version, so that a
-// tab left open never holds a later build's upgrade back.
+// tab left open never holds a later build's upgrade back. It is closed for
+// good then: the app hears the same event, ends what it runs and tells John
+// to reload (app/inboxApp.ts).
 export function openDb(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
   const request = factory.open(DB_NAME, DB_VERSION);
   request.addEventListener("upgradeneeded", () => {

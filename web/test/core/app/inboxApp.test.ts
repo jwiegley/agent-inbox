@@ -27,6 +27,8 @@ import type { NewKey } from "../../../src/core/crypto/key";
 import { contentDigest, signatureBase, verify } from "../../../src/core/crypto/sign";
 import { Cache } from "../../../src/core/store/cache";
 import { STORES, commitPairing, committed, openDb, requested } from "../../../src/core/store/db";
+import { connectionSegment } from "../../../src/core/stream/freshness";
+import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
 import { decodeHealth } from "../../../src/core/wire/health";
 import { fromBase64Url } from "../../../src/core/wire/hex";
@@ -952,5 +954,52 @@ describe("a fault of the engine (7.4)", () => {
     expect([app.connection.get().fault, faults]).toEqual(["decode", ["decode"]]);
     await clock.advance(2_000);
     expect([app.syncState.get().name, app.connection.get().fault, faults]).toEqual(["live", null, ["decode"]]);
+  });
+});
+
+// The closing wave's S7 (the whole-branch review, engine 6 and 11).
+describe("a cache that cannot be read, and a database a later build has taken (7.3)", () => {
+  it("aCacheThatCannotBeReadAtTheOpenIsEmptiedAndBuiltAgain", async () => {
+    await pairedAs(EARLIER, await generateKey());
+    await plantCache(T0 - 60_000);
+    // A snapshot as an older build kept it, which this build's decoder refuses.
+    await plant("cache", "item:qna:2b3b5c56de32", { id: "qna:2b3b5c56de32", seq: 1001 });
+    await expect(cache.read()).rejects.toBeInstanceOf(DecodeError);
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp();
+    await app.start(true);
+    await settle();
+    // The page opens with nothing, as on an empty cache, and the first sync, from 0, brings the item again.
+    expect([app.phase.get(), app.syncState.get().name, app.connection.get().fault]).toEqual(["paired", "live", null]);
+    expect(asked()[0]).toBe(FIRST_SYNC);
+    expect((await cache.read()).items.map((kept) => kept.id)).toEqual(["qna:2b3b5c56de32"]);
+    // The key was no part of what was emptied.
+    expect((await keys.active())?.deviceId).toBe(EARLIER);
+    expect(faults).toEqual([]);
+  });
+
+  it("aDatabaseTakenByALaterBuildClosesThePageAndTellsItToReload", async () => {
+    const app = await liveAsEarlier();
+    const before = f.requests.length;
+    // Another tab opens with a later build, whose database is version 2: this page's connection closes for it (db.ts).
+    const later = factory.open("inbox", 2);
+    await new Promise<void>((resolve, reject) => {
+      later.addEventListener("success", () => resolve());
+      later.addEventListener("error", () => reject(later.error));
+    });
+    await settle();
+    // Nothing of the engine runs on a closed database: the pairing in force is ended, and the line says to reload.
+    expect(() => db.transaction("cache")).toThrow();
+    expect([app.syncState.get(), app.connection.get()]).toEqual([NO_STATE, { ...NO_CONNECTION, fault: "internal" }]);
+    expect(connectionSegment(app.syncState.get().name, app.connection.get(), clock.now(), "UTC")).toBe("This page stopped on an error. Reload it.");
+    expect(faults).toEqual(["internal"]);
+    expect(openStreams(EARLIER)).toEqual([]);
+    // It stays so: the page shown again, or the network back, asks nothing and opens nothing on the closed database.
+    app.setVisible(false);
+    app.setVisible(true);
+    app.online();
+    await clock.advance(60_000);
+    expect([f.requests.length, app.connection.get().fault, faults]).toEqual([before, "internal", ["internal"]]);
+    later.result.close();
   });
 });

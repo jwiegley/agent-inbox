@@ -21,9 +21,10 @@
 // - `syncing`, `resyncing` or `connecting`, on 403 `device_revoked`:
 //   onRevoked is awaited, a change with `revoked` is reported, and the state
 //   is `unpaired`, for good.
-// - The same three, on 401 `signature_stale`: the clock mark is set;
-//   `backoff`.
-// - The same three, on any other refusal: hera's line is kept; `backoff`.
+// - The same three, on 401 `signature_stale`: the clock mark is set, in the
+//   place of any line of hera's; `backoff`.
+// - The same three, on any other refusal: hera's line is kept, in the place
+//   of the clock mark; `backoff`.
 // - The same three, on no answer or no pairing: `backoff`.
 // - The same three, and `live`, on a fault: the fault is set on the
 //   connection; `backoff`.
@@ -61,6 +62,12 @@
 //   or the store was emptied. The engine writes nothing: it takes its place
 //   from the cache again, reports everything the cache holds as a resync's
 //   change, and goes on from the stored cursor, once without a delay.
+//
+// A record of the cache that cannot be read, one that no call of the cache
+// wrote or that this build's decoders refuse, has the same way out: the
+// engine empties the cache, never the key, takes its place in the empty
+// cache and builds it again from hera, once without a delay. A cache that
+// cannot be read after that is the `store` fault.
 //
 // The gateway decides every state and every number (C1.1, C2.6): the engine
 // stores what hera sends, as cache.ts keeps it, and reports each thing it
@@ -118,10 +125,12 @@ export interface Connection {
   lastSyncedMs: number | null;
   // hera's `error.reason` for the last refusal that was neither the clock's,
   // nor a revocation, nor the 410 a resync answers, as it stands (C11.0);
-  // null again once a sync reaches head.
+  // null again once a sync reaches head, and once the clock's refusal takes
+  // its place.
   refusalLine: string | null;
-  // True from a 401 signature_stale until a sync reaches head: the device's
-  // clock differs from hera's by more than a minute (7.4).
+  // True from a 401 signature_stale until a sync reaches head or hera refuses
+  // for another reason: the device's clock differs from hera's by more than a
+  // minute (7.4).
   clockOff: boolean;
   // The fault that stands, from the failure that set it until a sync reaches head; null while there is none.
   fault: FaultKind | null;
@@ -203,14 +212,14 @@ class StoreFailure extends Error {
 
 // What is told of a failure of the store: the store's own error, not the wrapping that marks it.
 function causeOf(error: unknown): unknown {
-  return error instanceof StoreFailure ? error.cause : error;
+  return error instanceof StoreFailure || error instanceof CacheUnreadable ? error.cause : error;
 }
 
 // The fault that `error` is, when a round or its stream failed with it; null
 // for a failure that is none: hera's refusal, no answer, no pairing, the
 // caller's abort.
 function faultOf(error: unknown): FaultKind | null {
-  if (error instanceof StoreFailure) return "store";
+  if (error instanceof StoreFailure || error instanceof CacheUnreadable) return "store";
   if (error instanceof SyncStalled) return "decode";
   if (error instanceof GatewayError) {
     if (error.kind === "decoding") return "decode";
@@ -222,6 +231,13 @@ function faultOf(error: unknown): FaultKind | null {
 
 // The cache is no longer the one the engine stands in: another tab replaced it, or the store was emptied (7.8).
 class CacheMoved extends Error {}
+
+// A record of the cache could not be read: `cause` is the DecodeError that says which.
+class CacheUnreadable extends Error {
+  constructor(cause: DecodeError) {
+    super("a record of the cache could not be read", { cause });
+  }
+}
 
 // What follows a failure: the cache is replaced and the round goes on, the
 // engine takes its place from the cache again and the round goes on, the
@@ -402,7 +418,7 @@ export class SyncEngine {
         try {
           lived = await this.#round(signal, resyncFirst);
         } catch (error) {
-          step = await this.#failed(error, signal, resyncs === 0);
+          step = await this.#failed(error, signal, resyncs === 0, reloads === 0);
         }
       } catch (error) {
         this.#fault("internal", error);
@@ -432,7 +448,8 @@ export class SyncEngine {
   // Resolves with how long the stream was open. Throws whatever failed before
   // a stream opened, which is the signal's reason when the loop was aborted
   // before one did, and what ended the stream when that was a cache replaced
-  // under it. A stream that ended because a frame of it could not be applied
+  // under it or one that could not be read. A stream that ended because a
+  // frame of it could not be applied
   // for any other reason leaves its fault set, unless the loop was aborted
   // meanwhile.
   async #round(signal: AbortSignal, resyncFirst: boolean): Promise<number> {
@@ -445,7 +462,7 @@ export class SyncEngine {
     const end = await followStream(this.#streamDeps, after, () => this.#enter({ name: "live" }), (output) => this.#output(output, signal), signal);
     if (!end.opened) throw end.error;
     if (end.reason === "handler" && !signal.aborted) {
-      if (end.error instanceof CacheMoved) throw end.error;
+      if (end.error instanceof CacheMoved || end.error instanceof CacheUnreadable) throw end.error;
       const kind = faultOf(end.error);
       if (kind !== null) this.#fault(kind, causeOf(end.error));
     }
@@ -473,20 +490,36 @@ export class SyncEngine {
 
   // What follows the failure `error`, with what it shows set: the clock mark
   // for a signature refused for its time, hera's line for any other refusal,
+  // each in the other's place, so that the last refusal is the one shown;
   // and the fault for a failure that is one. A failure of a loop that was
   // aborted is no news of hera, and no fault.
-  async #failed(error: unknown, signal: AbortSignal, mayResync: boolean): Promise<Step> {
+  //
+  // A cache that was replaced under the engine is read again by the next
+  // round. One with a record that cannot be read is emptied first, when the
+  // round may still reload without a delay; when it may not, the cache was
+  // emptied a moment ago and still cannot be read, which is the fault.
+  async #failed(error: unknown, signal: AbortSignal, mayResync: boolean, mayReload: boolean): Promise<Step> {
     if (signal.aborted) return "over";
     if (error instanceof CacheMoved) {
       this.#moved = true;
       return "reload";
     }
+    if (error instanceof CacheUnreadable && mayReload) {
+      try {
+        await this.#cache.empty();
+        this.#moved = true;
+        return "reload";
+      } catch (failure) {
+        this.#fault("store", failure);
+        return "backoff";
+      }
+    }
     if (error instanceof GatewayError && error.kind === "refused" && error.refusal !== null) {
       const { code, reason } = error.refusal.error;
       if (error.status === 410 && code === "resync" && mayResync) return "resync";
       if (error.status === 403 && code === "device_revoked") return this.#revoked();
-      if (error.status === 401 && code === "signature_stale") this.#connect({ clockOff: true });
-      else this.#connect({ refusalLine: reason });
+      if (error.status === 401 && code === "signature_stale") this.#connect({ clockOff: true, refusalLine: null });
+      else this.#connect({ refusalLine: reason, clockOff: false });
       return "backoff";
     }
     const kind = faultOf(error);
@@ -557,7 +590,7 @@ export class SyncEngine {
       const { items: brought, messages, holds, unreadable } = readEvents(page.events);
       const items = brought.map((entry) => entry.item);
       const now = this.#fn.now();
-      await this.#keep(brought, { next: page.next, counts: page.counts, health: page.health, roster: page.roster, syncedAt: atHead ? now : null }, at);
+      await this.#keep(brought, { next: page.next, counts: page.counts, health: page.health, roster: page.roster, syncedAt: atHead ? now : null, at: now }, at);
       this.#at = { epoch: at.epoch, cursor: Math.max(at.cursor, page.next) };
       this.#count(unreadable);
       this.#report({ items: idsOf(items), messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit, serverTime: atHead ? page.server_time : null });
@@ -677,7 +710,7 @@ export class SyncEngine {
         return;
       case "roster":
         await this.#take(seq, { device: payload.device });
-        this.#report({ roster: (await this.#kept(this.#cache.read())).roster });
+        this.#report({ roster: await this.#kept(this.#cache.roster()) });
         return;
       case "message":
         await this.#take(seq, {});
@@ -727,12 +760,14 @@ export class SyncEngine {
     }
   }
 
-  // What the cache resolves `work` with. A cache that rejects is a failure of the store, and is marked as one.
+  // What the cache resolves `work` with. A cache that rejects is a failure
+  // of the store, and is marked as one; one that rejects because a record of
+  // it cannot be read is marked as that, since it has a way out.
   async #kept<T>(work: Promise<T>): Promise<T> {
     try {
       return await work;
     } catch (error) {
-      throw new StoreFailure(error);
+      throw error instanceof DecodeError ? new CacheUnreadable(error) : new StoreFailure(error);
     }
   }
 
