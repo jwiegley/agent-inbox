@@ -1,8 +1,16 @@
 """Home Assistant alone, held to what it did before the dispatcher stood in front of it (the web notifications plan,
 Task 15; the design's 10.3). `replay` runs one scripted life of the notifier on `ha_ctx` and reads everything of it
 after each act; `fixtures/notifier_replay.json` is that outcome as recorded at the commit before `notify/carriers.py`
-existed. No later change may alter the file: a difference is a change to Home Assistant's own behaviour."""
+existed. No later change may alter the file: a difference is a change to Home Assistant's own behaviour.
+
+`seen` reads the posts, the notifier's tables and what an item says of its notification. What it leaves unread of the
+same life, `beyond` reads: the log's lines, every audit record, each item's rev, the events and the names of the meta
+keys (M25 of the notifications' whole-branch review). `fixtures/notifier_replay_beyond.json` is that reading as the
+code at 29542d0 gave it, the commit this branch began from, which has no dispatcher and no table of web push: made
+there once, in a scratch copy of that commit's tree, and never from a later tree's output. `replay_whole` gives both
+readings of one run, and the second test holds the second file as the first holds the first."""
 import json
+import logging
 import os
 import re
 from datetime import UTC, datetime
@@ -14,6 +22,7 @@ from tests.helpers import ha_burst, ha_ctx, ha_step
 from tests.test_policy import SUMMARY_TAG, accept_into, leave, mark_still_open, new_iphone, refuse, restart, reword
 
 GOLDEN = Path(__file__).parent / "fixtures" / "notifier_replay.json"
+BEYOND = Path(__file__).parent / "fixtures" / "notifier_replay_beyond.json"   # `beyond`'s reading, made at 29542d0
 RECORD = "AGENT_INBOX_RECORD_REPLAY"     # set, the run is written to GOLDEN: used once, in this task
 NONCE = re.compile(r'(AINBOX:[0-9a-f]{16}:[^:"]+:)[A-Za-z0-9_-]{22}')
 TABLES = ("ha_queue", "notifications", "ha_arrivals", "checks")
@@ -130,3 +139,58 @@ def test_home_assistant_alone_behaves_as_it_was_recorded_before_the_dispatcher(t
     if os.environ.get(RECORD):
         GOLDEN.write_text(json.dumps(marks, indent=1, sort_keys=True) + "\n", encoding="ascii")
     assert json.loads(GOLDEN.read_text(encoding="ascii")) == marks
+
+
+def beyond(ctx, lines, names):
+    """What `seen` leaves unread at the same moment, made the same from one run to the next as `seen` makes its own:
+    `log`, the log's lines so far, `lines`, each its event and its fields without `at`, which is the wall clock's;
+    `audit`, every record's body in the order written, whole but for the hashes of the nonces it names, which are
+    counted; `revs`, each item's rev; `events`, each event's type and target in the order written; and `meta`, the
+    name of every key that the store's `meta` holds."""
+    db = ctx.db
+
+    def record(body):
+        return {**body, "nonces": len(body["nonces"])} if "nonces" in body else body
+
+    whole = {
+        "log": [{name: value for name, value in line.items() if name != "at"} for line in lines],
+        "audit": [record(json.loads(row["body"])) for row in db.execute("SELECT body FROM audit ORDER BY seq")],
+        "revs": {row["id"]: json.loads(row["data"])["rev"]
+                 for row in db.execute("SELECT id, data FROM items ORDER BY id")},
+        "events": [[row["type"], row["target"]] for row in db.execute("SELECT type, target FROM events ORDER BY seq")],
+        "meta": [row["key"] for row in db.execute("SELECT key FROM meta ORDER BY key")]}
+    text = json.dumps(whole, sort_keys=True)
+    for device, name in names.items():
+        text = text.replace(device, name)
+    return json.loads(text)
+
+
+def replay_whole(tmp_path, monkeypatch, caplog):
+    """`replay` under `tmp_path`, read twice over at each act: its marks, and what `beyond` reads at the same act,
+    under the act's name. `replay` is left as it is: while it runs, a `seen` that reads both stands in for its own.
+    The log is the test's own (`caplog`), taken from the run's start."""
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    caplog.clear()
+    rest, read = [], seen
+
+    def both(ctx, posts, names):
+        lines = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+        rest.append(beyond(ctx, lines, names))
+        return read(ctx, posts, names)
+
+    with monkeypatch.context() as patched:
+        patched.setitem(replay.__globals__, "seen", both)
+        marks = replay(tmp_path)
+    return marks, dict(zip(marks, rest, strict=True))
+
+
+def test_home_assistant_alone_logs_audits_and_writes_what_it_did_at_the_branchs_base(tmp_path, monkeypatch, caplog):
+    marks, rest = replay_whole(tmp_path / "a", monkeypatch, caplog)                              # Review Focus 4
+    last = list(rest.values())[-1]
+    assert {line["event"] for line in last["log"]} == {"ha.post_failed"}       # the reading reads something of each
+    assert {"ha-notify", "pair-begin", "pair-confirm", "device-revoke"} == {body["op"] for body in last["audit"]}
+    assert max(last["revs"].values()) > 1 and len(last["events"]) > len(last["revs"]) and "ha_day" in last["meta"]
+    again = replay_whole(tmp_path / "b", monkeypatch, caplog)
+    assert (marks, rest) == again                           # nothing of one run is its own
+    assert json.loads(GOLDEN.read_text(encoding="ascii")) == marks
+    assert json.loads(BEYOND.read_text(encoding="ascii")) == rest
