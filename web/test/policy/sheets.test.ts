@@ -182,4 +182,80 @@ describe("base.css", () => {
     // The foundation's entries are gone from the sheet with their anchors.
     expect(rules(base).filter((rule) => rule.selector.includes(".entries")).map((rule) => rule.selector)).toEqual([]);
   });
+
+  // The frame (3.2, 4.10, 4.15, 11): a fixed root that ends at the keyboard, a
+  // grid of the navigation and the panes; a pane as a column whose one child
+  // scrolls; a bar; the root heading; the freshness line and its dot; the cover.
+  it("theFrameAndItsPanes", () => {
+    const TWO = "(min-width: 700px)", THREE = "(min-width: 1100px)";
+    expectDecls(base, ".app", {
+      "position": "fixed", "inset-inline": "0", "top": "var(--vvt, 0px)", "height": "var(--vvh, 100dvh)", "overflow": "hidden", "display": "grid",
+      "grid-template": '"main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr)', "--inset-b": "0px",
+    });
+    expectDecls(base, ".app", {
+      "grid-template": '"nav list detail" minmax(0, 1fr) / var(--w-rail) var(--w-list) minmax(0, 1fr)', "--inset-b": "env(safe-area-inset-bottom)",
+    }, TWO);
+    expectDecls(base, ".app", {
+      "grid-template": '"nav list detail" auto "side list detail" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr)',
+    }, THREE);
+    expectDecls(base, ".col", { "grid-area": "main", "display": "flex", "flex-direction": "column", "min-width": "0", "min-height": "0" });
+    expectDecls(base, ".col--list", { "grid-area": "list", "background-color": "var(--surface)", "border-inline-end": "1px solid var(--line)" }, TWO);
+    expectDecls(base, ".col--detail", { "grid-area": "detail" }, TWO);
+    expectDecls(base, ".col--side", { "grid-area": "side", "background-color": "var(--surface)", "border-inline-end": "1px solid var(--line)" }, THREE);
+    expectDecls(base, ".scroll", { "flex": "1", "min-height": "0", "overflow-y": "auto", "overscroll-behavior": "contain" });
+    expectDecls(base, ".scroll--last", { "padding-bottom": "var(--inset-b)" });
+    expectDecls(base, ".bar", {
+      "flex": "none", "display": "flex", "align-items": "center", "min-height": "3rem", "background-color": "var(--surface)",
+      "border-bottom": "1px solid var(--line)", "padding-top": "env(safe-area-inset-top)",
+      "padding-inline": "max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right))", "z-index": "var(--z-bar)",
+    });
+    expectDecls(base, ".bar-title", {
+      "font-size": "var(--fs-5)", "font-weight": "600", "color": "var(--text-strong)", "white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis",
+    });
+    expectDecls(base, ".root-title", { "flex": "1", "min-width": "0" });
+    expectDecls(base, ".root-title .display", {
+      "font-size": "var(--fs-6)", "text-shadow": "0 0 0.625rem light-dark(transparent, color-mix(in srgb, var(--accent) 45%, transparent))",
+    });
+    expectDecls(base, ".root-title-rest", { "font-size": "var(--fs-3)", "font-weight": "400", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".freshness", { "flex": "none", "font-size": "var(--fs-2)", "color": "var(--text-muted)", "font-variant-numeric": "tabular-nums" });
+    expectDecls(base, ".freshness-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "border": "1px solid var(--attention)" });
+    expectDecls(base, '.freshness[data-state="live"] .freshness-dot', { "background-color": "var(--ok)", "border-color": "var(--ok)" });
+    expectDecls(base, '.freshness:not([data-state="live"])', { "color": "var(--attention)" });
+    expectDecls(base, '.freshness-seg[data-kind="alarm"]', { "color": "var(--danger)" });
+    expectDecls(base, ".cover", {
+      "display": "none", "position": "fixed", "inset": "0", "z-index": "var(--z-cover)", "background-color": "var(--bg)", "color": "var(--line-strong)",
+    });
+    expectDecls(base, '.app[data-covered="true"] .cover', { "display": "grid", "place-items": "center" });
+
+    // Every state but live is a ring: no other rule fills the dot, so that the state is a shape and a word and not a colour alone.
+    const fills = rules(base).filter((rule) => rule.selector.includes(".freshness-dot") && (rule.decls["background-color"] ?? rule.decls["background"]) !== undefined);
+    expect(fills.map((rule) => rule.selector)).toEqual(['.freshness[data-state="live"] .freshness-dot']);
+
+    // The root heading wraps and never shrinks (11): nothing holds it, or a span of it, to one line.
+    const heading = rules(base).filter((rule) => rule.selector.includes(".root-title"));
+    expect(heading.length).toBeGreaterThan(0);
+    for (const rule of heading) {
+      for (const property of ["white-space", "text-overflow", "overflow"]) expect(rule.decls[property], rule.selector + " { " + property + " }").toBeUndefined();
+    }
+  });
+
+  // The widths are the media queries' (3.1): the foundation's layout rules are
+  // gone with its frame, and no rule selects on the layout the script
+  // computed, by a class or by the root's attribute.
+  it("noRuleSelectsOnTheLayout", () => {
+    expect(rules(base).filter((rule) => /layout|\.frame(?![\w-])/.test(rule.selector)).map((rule) => rule.selector)).toEqual([]);
+  });
+
+  it("theBottomInsetIsAddedOnce", () => {
+    const users = rules(base).filter((r) => Object.values(r.decls).some((v) => v.includes("env(safe-area-inset-bottom)"))).map((r) => r.selector + (r.media ? " " + r.media : ""));
+    for (const user of users) expect([".nav", ".app (min-width: 700px)", ".sheet"], user).toContain(user);
+    expect(users).toEqual(expect.arrayContaining([".nav", ".app (min-width: 700px)"]));
+  });
+
+  it("neitherTheDocumentNorTheBodyScrollsAndEachPaneHasOneScroller", () => {
+    for (const selector of ["html", "body", ".app"]) expect(decl(base, selector, "overflow"), selector).toBe("hidden");
+    const scrollers = rules(base).filter((r) => ["auto", "scroll"].includes(r.decls["overflow-y"] ?? r.decls.overflow ?? "")).map((r) => r.selector);
+    for (const selector of scrollers) expect(decl(base, selector, "overscroll-behavior"), selector).toBe("contain");   // whatever scrolls keeps its scroll to itself
+    expect(base).not.toMatch(/scroll-behavior:\s*smooth/);
+  });
 });

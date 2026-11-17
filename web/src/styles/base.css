@@ -306,9 +306,206 @@ time {
   }
 }
 
+/* The frame (3.2). The app's root is the one box the page stands in: fixed,
+   as tall as what the phone's keyboard leaves (3.3; the whole window where
+   viewport.ts has set nothing), and never scrolling. It is a grid of the
+   navigation and the panes; as it stands, one pane over the bar at the foot.
+   --inset-b is the bottom inset that a pinned part and a screen's last
+   scroller add. It is nothing here, where the navigation at the foot takes
+   the inset itself and an open keyboard covers the home indicator; so the
+   inset is added once. */
+.app {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--vvt, 0px);
+  height: var(--vvh, 100dvh);
+  overflow: hidden;
+  display: grid;
+  grid-template: "main" minmax(0, 1fr) "nav" auto / minmax(0, 1fr);
+  --inset-b: 0px;
+}
+
+/* A pane: a column whose bar and pinned parts keep their height, and whose
+   one scroller takes the rest. */
+.col {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* The one child of a pane that scrolls. Its scroll is its own: none is handed
+   on to the page, so nothing pulls to refresh and the page has no rubber band. */
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The last scroller of a screen with no pinned part under it. */
+.scroll--last {
+  padding-bottom: var(--inset-b);
+}
+
+/* A screen with no pane, as a pairing screen is, stands in a scroller that is
+   the root's own child: the whole of the grid, at every width. */
+.app > .scroll {
+  grid-area: 1 / 1 / -1 / -1;
+}
+
+/* A bar: Back where the screen was pushed, the heading or the title, then
+   the actions. Its 3rem is its content's, and the top inset is added to it. */
+.bar {
+  flex: none;
+  box-sizing: content-box;
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 3rem;
+  background-color: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding-top: env(safe-area-inset-top);
+  padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
+  z-index: var(--z-bar);
+}
+
+/* The title of a pushed screen: one line, cut with an ellipsis. */
+.bar-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-5);
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A bar's actions: icon buttons, at its end. */
+.bar-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-inline-start: auto;
+}
+
+/* The root heading (11): the root's name in the display treatment, and the
+   rest of a heading that carries counts in its own case. It wraps and never
+   shrinks: nothing here holds it to one line. Its own size is the name's, so
+   that its line is no taller than the name. */
+.root-title {
+  flex: 1;
+  min-width: 0;
+  padding-block: var(--s-3);
+  font-size: var(--fs-6);
+  line-height: 1.3;
+}
+
+/* The glow is behind the name, and in dark alone. */
+.root-title .display {
+  font-size: var(--fs-6);
+  text-shadow: 0 0 0.625rem light-dark(transparent, color-mix(in srgb, var(--accent) 45%, transparent));
+}
+
+.root-title-rest {
+  font-size: var(--fs-3);
+  font-weight: 400;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The freshness line (4.10): one line under the list's bar, its words after
+   a dot. The dot is solid while the state is live; in every other state it
+   is a ring, and the line is in the attention colour with its own words: a
+   shape and a word, and not a colour alone. */
+.freshness {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding-block: var(--s-2);
+  padding-inline: max(var(--s-5), env(safe-area-inset-left)) max(var(--s-5), env(safe-area-inset-right));
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.freshness-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--attention);
+}
+
+.freshness[data-state="live"] .freshness-dot {
+  background-color: var(--ok);
+  border-color: var(--ok);
+}
+
+.freshness:not([data-state="live"]) {
+  color: var(--attention);
+}
+
+/* The alarms' segment. */
+.freshness-seg[data-kind="alarm"] {
+  color: var(--danger);
+}
+
+/* The cover (4.15): one opaque element over everything, with the mark at its
+   centre, drawn only while the root says the page is hidden. */
+.cover {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-cover);
+  background-color: var(--bg);
+  color: var(--line-strong);
+}
+
+.app[data-covered="true"] .cover {
+  display: grid;
+  place-items: center;
+}
+
+/* From 700: the rail, the list and the detail, side by side. A rail takes
+   nothing of the foot, so what is pinned there adds the inset. */
+@media (min-width: 700px) {
+  .app {
+    grid-template: "nav list detail" minmax(0, 1fr) / var(--w-rail) var(--w-list) minmax(0, 1fr);
+    --inset-b: env(safe-area-inset-bottom);
+  }
+
+  .col--list {
+    grid-area: list;
+    background-color: var(--surface);
+    border-inline-end: 1px solid var(--line);
+  }
+
+  .col--detail {
+    grid-area: detail;
+  }
+}
+
+/* From 1,100: the sidebar's column is the navigation over the pane sidebar. */
+@media (min-width: 1100px) {
+  .app {
+    grid-template: "nav list detail" auto "side list detail" minmax(0, 1fr) / var(--w-side) var(--w-list) minmax(0, 1fr);
+  }
+
+  .col--side {
+    grid-area: side;
+    background-color: var(--surface);
+    border-inline-end: 1px solid var(--line);
+  }
+}
+
 /* What follows is the foundation's, kept until the tasks of the look replace
-   it (the frame, then the components and the pairing screens), with each of
-   its literals now a token. */
+   it (the components and the pairing screens), with each of its literals now
+   a token. */
 
 h2 {
   font-size: var(--fs-5);
@@ -340,49 +537,24 @@ button:disabled {
   color: var(--text-muted);
 }
 
-/* The freshness line, over every screen. */
-.freshness {
-  padding: var(--s-2) var(--s-6);
-  border-bottom: 1px solid var(--line);
-  font-size: var(--fs-2);
-}
-
-/* The frame: one pane under 700 pixels; the list and the detail from 700; the sidebar beside them from 1,100. */
-.frame {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.layout-two .frame {
-  grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr);
-}
-
-.layout-three .frame {
-  grid-template-columns: 12rem minmax(18rem, 24rem) minmax(0, 1fr);
-}
-
-.pane {
-  min-width: 0;
-  padding: var(--s-6);
-}
-
-.layout-two .pane + .pane,
-.layout-three .pane + .pane {
-  border-left: 1px solid var(--line);
-}
-
-/* The pairing screens: a full page in one column, a centred card otherwise. */
+/* The pairing screens: a full page under 700, a centred card from there. */
 .pair {
   padding: var(--s-6);
 }
 
-.layout-two .pair,
-.layout-three .pair {
-  max-width: 28rem;
-  margin: 4rem auto;
-  padding: var(--s-8);
-  border: 1px solid var(--line);
-  border-radius: var(--r-3);
+@media (min-width: 700px) {
+  .pair {
+    max-width: 28rem;
+    margin: 4rem auto;
+    padding: var(--s-8);
+    border: 1px solid var(--line);
+    border-radius: var(--r-3);
+  }
+}
+
+/* This device keeps the space around it that the foundation's pane gave it. */
+.this-device {
+  padding: var(--s-6);
 }
 
 /* The space under a line of the card, and under this device's heading, which every paragraph and heading had. */
@@ -410,7 +582,9 @@ button:disabled {
   margin: var(--s-4) 0 0;
 }
 
+/* A failed pairing's line on a paired page: a row of its own under the page, across every column. */
 .app > .failed {
+  grid-column: 1 / -1;
   padding: 0 var(--s-6);
 }
 

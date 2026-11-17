@@ -114,6 +114,16 @@ async function boot(bundle: string): Promise<void> {
 
   render(<App app={app} theme={theme} now={now} timeZone={timeZone} />, root);
   document.addEventListener("visibilitychange", () => app.setVisible(document.visibilityState === "visible"));
+  // A page restored from the back-forward cache was frozen with its stream,
+  // and that stream is not to be trusted: the app is told the page was
+  // hidden, and then what it is now, so that a page shown again syncs again
+  // (the look's addendum, 12.1 row 3). A first load's `pageshow` is not
+  // persisted, and is the start's own business below.
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    app.setVisible(false);
+    app.setVisible(document.visibilityState === "visible");
+  });
   window.addEventListener("online", () => app.online());
   await app.start(document.visibilityState === "visible");
 

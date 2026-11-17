@@ -1,8 +1,11 @@
 // The root of the page: which screen stands, by the app's phase and the
 // pairing's step; the route, from the path; the layout, from the window's
-// width; and the title. What each of these is, core/ decides: routes.ts the
-// paths, the state an entry may keep and the title, layout.ts the widths, and
-// the app and its pairing flow the phase and the step.
+// width; the title; and the cover, drawn over everything while the page is
+// hidden. What each of these is, core/ decides: routes.ts the paths, the
+// state an entry may keep and the title, layout.ts the widths, and the app
+// and its pairing flow the phase and the step. The root is the fixed box the
+// whole page stands in (the look-and-feel addendum, 3.2): a grid of the one
+// navigation and the frame's panes, laid out by base.css from the width alone.
 import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
@@ -15,6 +18,7 @@ import type { Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
+import { Icon } from "./Icon";
 import { Nav } from "./Nav";
 import { signalOf } from "./cells";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
@@ -53,6 +57,18 @@ export function App({ app, now, timeZone }: AppProps) {
       window.removeEventListener("resize", resized);
     };
   }, [route, layout]);
+
+  // The cover (the look's addendum, 4.15): while the page is hidden the root
+  // says so, and the sheet draws the cover over everything, so that a picture
+  // the system takes of a page in the background holds nothing of an item.
+  const covered = useSignal(document.visibilityState === "hidden");
+  useEffect(() => {
+    const seen = (): void => {
+      covered.value = document.visibilityState === "hidden";
+    };
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, [covered]);
 
   // The phone keyboard rule, for every screen, while the app is mounted (the
   // look's addendum, 3.3). It is kept on the document's root, the element that
@@ -104,14 +120,26 @@ export function App({ app, now, timeZone }: AppProps) {
   // the one navigation with it, as the root's first child. The alarms' count
   // is 0 until the device alarms are built and hand their own.
   const framed = !pairing && phase === "paired";
+  // The freshness line stands once the page has started: under the list's
+  // bar on a paired page, where the frame places it, and over a pairing screen.
+  const freshness = phase !== "starting" && <FreshnessLine app={app} now={now} timeZone={timeZone} />;
   return (
-    <div class={"app layout-" + layout.value} data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown}>
+    <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {phase !== "starting" && <FreshnessLine app={app} now={now} timeZone={timeZone} />}
-      {pairing && <PairScreen app={app} />}
-      {framed && <Frame app={app} layout={layout.value} route={route.value} />}
+      {framed && <Frame app={app} layout={layout.value} route={route.value} freshness={freshness} />}
       {/* A pairing that failed on a paired page leaves the page as it was, with the failure's line under it. */}
       {framed && step.name === "failed" && <PairFailed line={step.line} />}
+      {/* A pairing screen has no pane: it stands in a scroller of its own, which is the whole of the root. */}
+      {pairing && (
+        <div class="scroll scroll--last">
+          {freshness}
+          <PairScreen app={app} />
+        </div>
+      )}
+      {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}
+      <div class="cover" data-testid="cover" aria-hidden="true">
+        <Icon name="mark" size="nav" />
+      </div>
     </div>
   );
 }

@@ -5,7 +5,8 @@
 // rules); script writes style in one file, for three properties; and no file
 // under src imports from outside src. Each scan is tried on planted text
 // first, then run on the project. Last, the order of the page's start: the
-// stored theme is on the root before the mount (2.2).
+// stored theme is on the root before the mount (2.2); and a page restored
+// from the back-forward cache syncs again (12.1).
 import { describe, expect, it } from "vitest";
 import { listFiles, readText } from "../support/node";
 import { scanCss, scanOutsideImport, scanSinks, scanStyleWrite, STYLE_PROPERTIES, STYLE_WRITE_FILE } from "./scan";
@@ -231,5 +232,23 @@ describe("the theme at the page's start (the look's addendum, 2.2)", () => {
     expect(drawnBefore).toEqual(['render(<p data-testid="storage-failed">{storeCouldNotBeRead}</p>, root);']);
     expect(main).not.toContain("localStorage");
     expect(main).not.toContain("matchMedia");
+  });
+});
+
+describe("a page restored from the back-forward cache (the look's addendum, 12.1 row 3)", () => {
+  // Read from the text of main.tsx: a `pageshow` whose `persisted` is true
+  // tells the app it was hidden and then what the page is now, so that the
+  // stream the page was frozen with is not trusted.
+  it("aRestoredPageSyncsAgain", () => {
+    const main = readText("src/main.tsx");
+    expect(main).toContain('"pageshow"');
+    expect(main).toContain("persisted");
+    const heard = main.indexOf('window.addEventListener("pageshow"');
+    const hidden = main.indexOf("app.setVisible(false);", heard);
+    const shown = main.indexOf('app.setVisible(document.visibilityState === "visible");', hidden);
+    expect(heard).toBeGreaterThan(-1);
+    expect(hidden).toBeGreaterThan(heard);
+    expect(shown).toBeGreaterThan(hidden);
+    expect(main.slice(heard, hidden)).toContain("if (!event.persisted) return;");
   });
 });
