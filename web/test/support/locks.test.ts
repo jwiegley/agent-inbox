@@ -1,8 +1,9 @@
-// The tests' own lock manager (locks.ts), held to the Web Locks' rule before
-// anything is tested over it.
+// The tests' own lock manager and channel (locks.ts), held to the Web Locks'
+// rule and to a BroadcastChannel's before anything is tested over them.
 import { describe, expect, it } from "vitest";
+import type { JsonValue } from "../../src/core/wire/json";
 import { settle } from "./clock";
-import { TestLocks, closableTab } from "./locks";
+import { TestChannel, TestLocks, closableTab } from "./locks";
 
 // A promise a test settles when it chooses.
 function gate(): { promise: Promise<void>; open: () => void } {
@@ -86,5 +87,42 @@ describe("the tests' locks", () => {
     await kept;
     expect(locks.held("pairing")).toEqual({ exclusive: 0, shared: 0 });
     expect(await locks.port().request("pairing", { mode: "exclusive", ifAvailable: true }, async (granted) => granted)).toBe(true);
+  });
+});
+
+describe("the tests' channel", () => {
+  it("aTabDoesNotHearItself", async () => {
+    const channel = new TestChannel();
+    const a = channel.port(), b = channel.port(), c = channel.port();
+    const heard: [string, JsonValue][] = [];
+    a.subscribe((message) => { heard.push(["a", message]); });
+    const endB = b.subscribe((message) => { heard.push(["b", message]); });
+    c.subscribe((message) => { heard.push(["c", message]); });
+    const touch = { t: "touch", at: 1794090005000 };
+    a.post(touch);
+    // After a microtask, as a browser delivers in a task of its own: nothing is heard within the post.
+    expect(heard).toEqual([]);
+    await settle();
+    expect(heard).toEqual([["b", { t: "touch", at: 1794090005000 }], ["c", { t: "touch", at: 1794090005000 }]]);
+    // Each tab hears a copy of its own, as a browser clones what is posted.
+    expect([heard[0]?.[1] === touch, heard[1]?.[1] === touch, heard[0]?.[1] === heard[1]?.[1]]).toEqual([false, false, false]);
+    // What the poster does to its value after the post reaches nobody.
+    b.post(touch);
+    touch.at = 0;
+    await settle();
+    expect(heard.slice(2)).toEqual([["a", { t: "touch", at: 1794090005000 }], ["c", { t: "touch", at: 1794090005000 }]]);
+    // A subscription that has ended hears nothing more; its tab still posts.
+    endB();
+    c.post("to a alone");
+    b.post(null);
+    await settle();
+    expect(heard.slice(4)).toEqual([["a", "to a alone"], ["a", null], ["c", null]]);
+    // A second listener of one tab hears what the first hears, and neither their own tab's post.
+    const twice: JsonValue[] = [];
+    a.subscribe((message) => { twice.push(message); });
+    a.post([1]);
+    c.post([2]);
+    await settle();
+    expect([heard.slice(7), twice]).toEqual([[["c", [1]], ["a", [2]]], [[2]]]);
   });
 });

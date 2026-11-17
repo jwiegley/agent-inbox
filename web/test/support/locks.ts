@@ -4,7 +4,11 @@
 // excludes all, and waiting requests are granted in the order asked. A
 // request with ifAvailable never waits: where the lock is not free at once,
 // its callback is called with false, and holds nothing.
-import type { LockPort } from "../../src/core/ports";
+//
+// And the BroadcastChannel between those tabs: each tab's port hears what the
+// others post, and never what it posted itself.
+import type { ChannelPort, LockPort } from "../../src/core/ports";
+import type { JsonValue } from "../../src/core/wire/json";
 
 type Mode = "exclusive" | "shared";
 
@@ -86,4 +90,40 @@ export function closableTab(locks: TestLocks): { port: LockPort; close: () => vo
       inner.request(name, options, (granted) => Promise.race([held(granted), closed.then(() => undefined as T)])),
   };
   return { port, close };
+}
+
+// The channel of a browser's tabs, for the tests: one for the tabs of a
+// test, each tab with a port of its own (core/ports.ts). What a tab posts
+// reaches every listener of every other tab, after a microtask and never
+// within the post, each with a copy of its own, as a browser clones what is
+// posted; the tab that posted hears nothing of it.
+export class TestChannel {
+  // Each tab's listeners, in the order they subscribed.
+  readonly #tabs: Set<(message: JsonValue) => void>[] = [];
+
+  // A tab's port.
+  port(): ChannelPort {
+    const own = new Set<(message: JsonValue) => void>();
+    this.#tabs.push(own);
+    return {
+      post: (message) => {
+        // Taken as it is now: what the poster does to its value afterwards reaches nobody.
+        const posted = JSON.stringify(message);
+        queueMicrotask(() => {
+          for (const tab of this.#tabs) {
+            if (tab === own) continue;
+            for (const listener of [...tab]) listener(JSON.parse(posted) as JsonValue);
+          }
+        });
+      },
+      subscribe: (listener) => {
+        // A listener of its own for each subscription, so that one function subscribed twice ends once for each.
+        const heard = (message: JsonValue): void => listener(message);
+        own.add(heard);
+        return () => {
+          own.delete(heard);
+        };
+      },
+    };
+  }
 }
