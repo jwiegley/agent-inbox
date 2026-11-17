@@ -61,6 +61,37 @@ npm test                      # the whole suite, in Node
 npm test -- <path>            # one file
 ```
 
+### The gateway's bytes, as fixtures
+
+Two files under `test/fixtures/` hold what the gateway's own Python writes,
+so that the suite compares the client with the gateway and not with itself:
+
+- `canonical_differential.json`: about three hundred stress values, each with
+  the bytes of the gateway's `canonical_json` (C5.2) in hex, or its refusal.
+  `test/core/canonical.test.ts` holds `canonicalBytes` to them.
+- `digest_differential.json`: every wire sample that is an item, and about
+  three hundred changes to them, each with the bytes of the gateway's
+  `display_doc` (C5.1) and their digest, or its refusal.
+  `test/core/digest.test.ts` holds `digestDocument` and `digestOfItem` to
+  them. The gateway is the judge of what a digest covers: where a row and the
+  client differ, the client is wrong.
+
+Each is made by a script beside the tests' other helpers, run by hand from the
+repository's root with the gateway's own interpreter, and committed:
+
+```sh
+PYTHONPATH=gateway gateway/.venv/bin/python web/test/support/canonical_differential.py
+PYTHONPATH=gateway gateway/.venv/bin/python web/test/support/digest_differential.py
+```
+
+Run the first again when `gateway/agent_inbox/canonical.py` changes, and the
+second when `display_doc` in `gateway/agent_inbox/model.py`, `canonical.py` or
+a wire sample changes. A run that changes nothing writes the same file. The
+scripts are test tooling: they are no part of the bundle, nothing under `src`
+knows of them, the first reads no file, and the second reads the samples of
+`test/fixtures/wire` and nothing else. `npm test` runs neither, and needs no
+Python.
+
 ## End-to-end tests
 
 Task 22 fills this section.

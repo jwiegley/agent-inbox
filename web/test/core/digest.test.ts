@@ -2,8 +2,10 @@
 // covers, its hash, and the one comparison with the digest the gateway served.
 // A test under a Swift test's name is that test translated, from the file its
 // block names; the others are this client's own. Every expected value is C12's,
-// the Swift test's own, a published SHA value or a sample's served digest,
-// never made by the code under test.
+// the Swift test's own, a published SHA value, a sample's served digest, or
+// one the gateway's own display_doc gave (the fixture digest_differential.json
+// and the values beside "as the gateway computes it"), never made by the code
+// under test.
 import { describe, expect, it } from "vitest";
 import { canonicalBytes } from "../../src/core/canonical";
 import { digestDocument, digestOf, digestOfItem, servedDigestDiffers } from "../../src/core/digest";
@@ -12,7 +14,7 @@ import { decodeItem } from "../../src/core/wire/item";
 import type { ChatInfo, Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../src/core/wire/json";
-import { fixture, readText } from "../support/node";
+import { fixture, listFiles, readText } from "../support/node";
 
 // C12's three digests.
 const D1 = "3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a";
@@ -108,16 +110,24 @@ describe("DisplayDigestTests.swift", () => {
     expect(await digestOfItem(item("d3-permission"))).toBe(D3);
   });
 
-  it("commandOnlyForPermissionDialogs", () => {
+  // commandOnlyForPermissionDialogs, corrected to the gateway's display_doc, which is the judge of the document
+  // (the closing wave's S9): the command is covered by the command alone, whatever the item's source.
+  it("theCommandIsCoveredWhateverTheItemsSource", async () => {
     const i = item("d3-permission");
     i.source = "prose-yesno";
-    expect(documentOf(i).command).toBeNull();
+    expect(documentOf(i).command).toEqual({ text: i.command?.text, warning: "Runs as root on andoria-08" });
+    // The source is no part of the document, so this is D3 still, as the gateway computes it.
+    expect(await digestOfItem(i)).toBe(D3);
   });
 
-  it("routerCardWithoutFingerprintCannotBeAnswered", () => {
+  // routerCardWithoutFingerprintCannotBeAnswered, corrected likewise: the gateway has a document for such a card,
+  // with a null fingerprint in its router, and so has the client.
+  it("aRouterCardWithoutFingerprintHasANullOneInItsRouter", async () => {
     const i = item("c17-poll");
     i.fingerprint = null;
-    expect(digestDocument(i)).toBeNull();
+    expect(documentOf(i).router).toEqual({ row_id: "2b3b5c56de32", question_index: 0, fingerprint: null });
+    // As the gateway computes it.
+    expect(await digestOfItem(i)).toBe("f47b7de00498d254cbab586d7296df1f1e8fbb3211d6f88a0431af9e298820a1");
   });
 
   it("withheldCannotBeAnswered", () => {
@@ -190,34 +200,44 @@ describe("DisplayDigestContractTests.swift", () => {
     expect(await digestOfItem(fetched)).toBe("e3ec6e04df440eb6e363e644d3fb8717365b14a0cd4b360da8c6cebfd45931d7");
   });
 
-  it("aRouterCardWithoutItsRowCannotBeAnswered", async () => {
+  // aRouterCardWithoutItsRowCannotBeAnswered, corrected to the gateway's display_doc (the closing wave's S9): the
+  // router is there by native.router_id alone, so a card without its row has a document, whose router is null.
+  it("aRouterCardWithoutItsRowHasNoRouter", async () => {
     const noRow = item("c17-poll");
     noRow.native.router_id = null;
     const neither = structuredClone(noRow);
     neither.fingerprint = null;
     for (const card of [noRow, neither]) {
-      expect(digestDocument(card)).toBeNull();
-      expect(await digestOfItem(card)).toBeNull();
+      expect(documentOf(card).router).toBeNull();
+      // As the gateway computes it: the fingerprint is covered only inside the router.
+      expect(await digestOfItem(card)).toBe("212582e8727c23fcab19d4f64c745e06e6e11ba6892c3a6b490850588a4c113a");
     }
   });
 
   // C5.1's table, row by row
 
-  it("onlyARouterCardHasARouter", async () => {
-    // `router` is `null` unless the item is a router card, whatever router ids it carries: this steward question
-    // still digests to D2.
+  // onlyARouterCardHasARouter, corrected likewise: the gateway does not ask what family the id is of.
+  it("theRouterIsThereByTheRouterIdAlone", async () => {
+    // A steward question that carried a router id would have a router in its document, and no longer digest to D2.
     const steward = item("c17-steward");
     steward.native.router_id = "2b3b5c56de32";
     steward.native.question_index = 1;
     steward.fingerprint = "99d8d7b10cd725c95e3cd3f80421c948bb29418ccb9204daae140c10f1fc04c5";
-    expect(await digestOfItem(steward)).toBe(D2);
-    // A menu the scanner missed is no card either.
+    const router = { row_id: "2b3b5c56de32", question_index: 1, fingerprint: "99d8d7b10cd725c95e3cd3f80421c948bb29418ccb9204daae140c10f1fc04c5" };
+    expect(documentOf(steward).router).toEqual(router);
+    expect(await digestOfItem(steward)).toBe("426e348571c01d7cf057a39c8d9aa4b8da04fcbce8ba51008ceff25036a2c925");
+    // And so would a menu the scanner missed. Both digests are the gateway's.
     const missedMenu = item("c17-poll");
     missedMenu.id = "menu:0a1b2c3d-1794000000";
-    expect(documentOf(missedMenu).router).toBeNull();
+    expect(documentOf(missedMenu).router).toEqual({ ...router, question_index: 0 });
+    expect(await digestOfItem(missedMenu)).toBe("a5a48ffc9cc17e4ce796f42f3d0db28803d4c9589b8eac1ce9f070b2005f6cda");
+    // An item without a router id has none, whatever its family: this is the steward question's own D2.
+    expect(documentOf(item("c17-steward")).router).toBeNull();
+    expect(await digestOfItem(item("c17-steward"))).toBe(D2);
   });
 
-  it("theQuestionIndexIsTheCurrentStepsAndZeroWhenUnset", async () => {
+  // theQuestionIndexIsTheCurrentStepsAndZeroWhenUnset, corrected likewise: the index is covered as it stands.
+  it("theQuestionIndexIsTheCurrentStepsAsItStands", async () => {
     // A form's third question.
     const step = item("c17-poll");
     step.native.question_index = 2;
@@ -225,10 +245,15 @@ describe("DisplayDigestContractTests.swift", () => {
       row_id: "2b3b5c56de32", question_index: 2,
       fingerprint: "99d8d7b10cd725c95e3cd3f80421c948bb29418ccb9204daae140c10f1fc04c5",
     });
-    // An unset index is 0, as for a card that is no form (C1.2), so this is D1 again.
+    expect(await digestOfItem(step)).toBe("c4b22418500e65f9b2c470c56c026ca53f3aecfc46ce2b0eb4c3c635abef4740");
+    // An unset index is null in the document, as the gateway writes it, and so not D1.
     const unset = item("c17-poll");
     unset.native.question_index = null;
-    expect(await digestOfItem(unset)).toBe(D1);
+    expect(documentOf(unset).router).toEqual({
+      row_id: "2b3b5c56de32", question_index: null,
+      fingerprint: "99d8d7b10cd725c95e3cd3f80421c948bb29418ccb9204daae140c10f1fc04c5",
+    });
+    expect(await digestOfItem(unset)).toBe("09937cdc81dc73d9b79f9d5a25985c370f104095aeb6fc2d65e6ee30cfcbcf12");
   });
 
   it("theCommandIsItsTextAndWarningOnly", async () => {
@@ -269,8 +294,13 @@ describe("DisplayDigestContractTests.swift", () => {
     if (first !== undefined) first.label = null;
     expect(optionsOf(unlabeled)[0]).toEqual({ key: "1", label: null });
     const none = item("c17-poll");
-    none.options = null;
+    none.options = [];
     expect(documentOf(none).options).toEqual([]);
+    // Options that are null are a withheld item's (C1.1). The gateway has no document for an item that is not
+    // withheld and has none, and neither has the client (the closing wave's S9).
+    none.options = null;
+    expect(digestDocument(none)).toBeNull();
+    expect(await digestOfItem(none)).toBeNull();
   });
 
   it("aGatewayNoticeHasNullForWhatItLacks", async () => {
@@ -368,5 +398,80 @@ describe("the digest and what the gateway served", () => {
     const item = decodeItem(parseJson(fixture("c17-poll")));
     const composed = await digestOfItem({ ...item, ask: "caf\u00e9" }), decomposed = await digestOfItem({ ...item, ask: "cafe\u0301" });
     expect(composed).not.toBe(decomposed);
+  });
+});
+
+// The closing wave's S9 (the whole-branch review, bytes 3): the document is
+// the gateway's display_doc on every shape, those its shapers do not make
+// today included. test/support/digest_differential.py made the fixture with
+// the gateway's own Python (web/README.md says how).
+describe("the gateway's own documents (digest_differential.json)", () => {
+  type Op = ["set", (string | number)[], JsonValue] | ["delete", (string | number)[]] | ["replace", JsonValue];
+  interface Row { sample: string; change: string; ops: Op[]; doc: string | null; digest: string | null; refused: string | null }
+
+  // The sample after the row's steps, as the script applied them.
+  function changedBy(sample: JsonValue, ops: Op[]): JsonValue {
+    let result = structuredClone(sample);
+    for (const op of ops) {
+      if (op[0] === "replace") {
+        result = structuredClone(op[1]);
+        continue;
+      }
+      const path = op[1];
+      let holder = result as { [key: string | number]: JsonValue };
+      for (const key of path.slice(0, -1)) holder = holder[key] as { [key: string | number]: JsonValue };
+      const last = path.at(-1) ?? "";
+      if (op[0] === "set") holder[last] = structuredClone(op[2]);
+      else delete holder[last];
+    }
+    return result;
+  }
+
+  const rows = JSON.parse(readText("test/fixtures/digest_differential.json")) as Row[];
+
+  it("theDocumentIsTheGatewaysOnEveryShape", async () => {
+    expect(rows.length).toBeGreaterThanOrEqual(300);
+    let same = 0, none = 0;
+    for (const row of rows) {
+      const label = row.sample + ": " + row.change;
+      const subject = decodeItem(changedBy(JSON.parse(fixture(row.sample)) as JsonValue, row.ops));
+      const covered = digestDocument(subject);
+      if (row.doc === null) {
+        // Where the gateway has no document, the client has none, and the item cannot be answered.
+        expect(covered, label).toBeNull();
+        expect(await digestOfItem(subject), label).toBeNull();
+        none += 1;
+      } else {
+        expect(covered, label).not.toBeNull();
+        expect(toHex(canonicalBytes(covered)), label).toBe(row.doc);
+        expect(await digestOfItem(subject), label).toBe(row.digest);
+        same += 1;
+      }
+    }
+    expect([same, none]).toEqual([300, 38]);
+  });
+
+  it("theFixtureHoldsEverySampleAndTheShapesTheGatewayDoesNotMakeToday", () => {
+    // Every wire sample that is an item is there as served, by the directory and not by a list.
+    const items = listFiles("test/fixtures/wire").map((file) => file.replace(/\.json$/, "")).filter((name) => {
+      const sample = JSON.parse(fixture(name)) as JsonValue;
+      return typeof sample === "object" && sample !== null && !Array.isArray(sample) && "display_digest" in sample && "asker" in sample;
+    });
+    const served = rows.filter((row) => row.change === "as served");
+    expect(served.map((row) => row.sample)).toEqual(items);
+    expect(items.length).toBe(31);
+    // Each one that is not withheld carries the digest of the gateway's document.
+    for (const row of served) {
+      const sample = JSON.parse(fixture(row.sample)) as { withheld: boolean; display_digest: string };
+      if (sample.withheld) expect([row.doc, row.refused], row.sample).toEqual([null, "ValueError"]);
+      else expect(row.digest, row.sample).toBe(sample.display_digest);
+    }
+    // The three shapes of the review's finding, and the two where the gateway has no document.
+    const changes = new Set(rows.map((row) => row.change));
+    for (const change of ["a command on an item of another source", "a command on an item that had none", "the question index null",
+      "a router id on an item that is no card", "a router id alone on an item that is no card", "the router id null", "the fingerprint null",
+      "the options null on an item that is not withheld", "the withheld flag alone", "the gateway's own withheld form"])
+      expect(changes.has(change), change).toBe(true);
+    expect(rows.filter((row) => row.refused === "TypeError").every((row) => row.change === "the options null on an item that is not withheld")).toBe(true);
   });
 });

@@ -1,6 +1,10 @@
 // The copied files of test/fixtures: the fifty wire samples of the native
 // app's fixtures, and the gateway's two digest fixtures. Each is its source
-// byte for byte for as long as the source is in the checkout.
+// byte for byte for as long as the source is in the checkout. The two files
+// beside them, canonical_differential.json and digest_differential.json, are
+// not copies: the scripts of their names under test/support made them with
+// the gateway's own Python (web/README.md), and canonical.test.ts and
+// digest.test.ts read them.
 import { describe, expect, it } from "vitest";
 import { exists, listFiles, readBytes, repoRoot, sha256Hex } from "./support/node";
 

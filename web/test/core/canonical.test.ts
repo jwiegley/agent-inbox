@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { CanonicalError, canonicalBytes } from "../../src/core/canonical";
 import { DecodeError } from "../../src/core/wire/decode";
+import { toHex } from "../../src/core/wire/hex";
 import { parseJson } from "../../src/core/wire/json";
 import type { JsonValue } from "../../src/core/wire/json";
 import { readText, sha256Hex } from "../support/node";
@@ -241,6 +242,45 @@ describe("canonical JSON, this client's own", () => {
       const error = refusal as CanonicalError;
       expect(error.name).toBe("CanonicalError");
       expect(/the ask|the key|123456/.test(error.message), error.message).toBe(false);
+    }
+  });
+});
+
+// The closing wave's S9: the agreement with the gateway's own canonical_json,
+// which the whole-branch review found on three thousand inputs, pinned on
+// about three hundred of them. test/support/canonical_differential.py made
+// the fixture with the gateway's Python (web/README.md says how).
+describe("the gateway's own bytes (canonical_differential.json)", () => {
+  interface Row { note: string; input: string; hex: string | null; refused: string | null; safe: boolean }
+
+  it("canonicalBytesAreTheGatewaysOnEveryStressInput", () => {
+    const rows = JSON.parse(readText("test/fixtures/canonical_differential.json")) as Row[];
+    expect(rows.length).toBeGreaterThanOrEqual(290);
+    let same = 0, bothRefuse = 0, clientAlone = 0;
+    for (const [index, row] of rows.entries()) {
+      const label = String(index) + ": " + row.note;
+      // The value as JSON.parse gives it, a lone surrogate and a number the wire does not carry included.
+      const value = planted(JSON.parse(row.input));
+      if (row.hex !== null && row.safe) {
+        expect(toHex(canonicalBytes(value)), label).toBe(row.hex);
+        same += 1;
+      } else {
+        // What the gateway refuses, a float and a lone surrogate, the client refuses; and an integer beyond
+        // 2^53 - 1, which the gateway's Python writes, is no number of the wire (C5.2's rule 1).
+        expect(() => canonicalBytes(value), label).toThrow(CanonicalError);
+        if (row.hex === null) bothRefuse += 1;
+        else clientAlone += 1;
+      }
+    }
+    expect([same, bothRefuse, clientAlone]).toEqual([284, 6, 6]);
+    // The rows are what their notes say: both sides refuse the lone surrogates and the floats, by the gateway's own errors.
+    expect(rows.filter((row) => row.hex === null).map((row) => row.refused).sort()).toEqual(
+      ["TypeError", "TypeError", "UnicodeEncodeError", "UnicodeEncodeError", "UnicodeEncodeError", "UnicodeEncodeError"]);
+    // And what parseJson takes, canonicalBytes writes: no row is read from the wire and then refused.
+    for (const row of rows) {
+      let read = true;
+      try { parseJson(row.input); } catch { read = false; }
+      expect(read, row.note).toBe(row.hex !== null && row.safe);
     }
   });
 });

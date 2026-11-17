@@ -5,48 +5,47 @@
 // tap is bound to the text John read and to the session he means to answer.
 import { canonicalBytes } from "./canonical";
 import { toHex } from "./wire/hex";
-import { isRouterCard } from "./wire/item";
 import type { Item } from "./wire/item";
 import type { JsonValue } from "./wire/json";
 
-// C5.1's object for `item`, every key present:
+// C5.1's object for `item`, every key present. It is the gateway's
+// display_doc (gateway/agent_inbox/model.py) on every shape of an item, those
+// the gateway's own shapers do not make today included: the gateway computes
+// its digest from the item as it stands and is the judge of an answer's, so
+// the client decides nothing here that the gateway does not.
 //
 // - v: 1.
 // - id, kind and ask.
 // - options: {key, label} for every option, enabled or not, in the order the
 //   item lists them; [] when there are none. Descriptions and stars are left
 //   out, as C5.1 lists only keys and labels.
-// - command: {text, warning} for a permission dialog that has one, else null.
+// - command: {text, warning} when the item has a command, whatever its
+//   source, else null.
 // - asker: {session_id, title, host}.
-// - router: {row_id, question_index, fingerprint} for a router card, else
-//   null. An unset question_index is 0, as for a card that is no form (C1.2).
+// - router: {row_id, question_index, fingerprint} when the item has a
+//   native.router_id, whatever the family of its id, else null. The index
+//   and the fingerprint go in as they stand, a null as null.
 // - binding: the chat's discussion binding, else null.
 //
 // Each string goes in as the item holds it, which is as it arrived (C5.2's
 // rule 5): nothing here normalizes or trims one.
 //
-// null means the item cannot be answered from what the page holds: it is
-// withheld (a Positron item before its text is fetched, C1.6), or it is a
-// router card without the native.router_id or the fingerprint that its router
-// member needs.
+// null means the item cannot be answered from what the page holds, which is
+// where the gateway has no document either: the item is withheld (a Positron
+// item before its text is fetched, C1.6), or it is not withheld and has no
+// options at all, which C1.1 gives to a withheld item alone.
 export function digestDocument(item: Item): JsonValue | null {
-  if (item.withheld) return null;
-  let router: JsonValue = null;
-  if (isRouterCard(item)) {
-    if (item.native.router_id === null || item.fingerprint === null) return null;
-    router = { row_id: item.native.router_id, question_index: item.native.question_index ?? 0, fingerprint: item.fingerprint };
-  }
-  let command: JsonValue = null;
-  if (item.source === "permission" && item.command !== null) command = { text: item.command.text, warning: item.command.warning };
+  if (item.withheld || item.options === null) return null;
+  const native = item.native;
   return {
     v: 1,
     id: item.id,
     kind: item.kind,
     ask: item.ask,
-    options: (item.options ?? []).map((option) => ({ key: option.key, label: option.label })),
-    command,
+    options: item.options.map((option) => ({ key: option.key, label: option.label })),
+    command: item.command === null ? null : { text: item.command.text, warning: item.command.warning },
     asker: { session_id: item.asker.session_id, title: item.asker.title, host: item.asker.host },
-    router,
+    router: native.router_id === null ? null : { row_id: native.router_id, question_index: native.question_index, fingerprint: item.fingerprint },
     binding: item.chat === null ? null : item.chat.binding,
   };
 }
