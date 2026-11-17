@@ -36,7 +36,10 @@
 // error of the engine's own or of one of its listeners (`internal`). It is
 // told once to onFault, for the page's console, when it is set, and stands
 // in the offline line's place (stream/freshness.ts). The engine keeps its
-// delays and tries again, and a sync that reaches head clears the fault.
+// delays and tries again. A sync that reaches head clears a fault of the
+// sync's own half of a round; one that the stream's half set, its opening
+// or a frame, stands until a stream next opens, so that a stream that fails
+// round after round is told once and shown throughout.
 // Nothing a listener throws ends the loop while the page is visible.
 //
 // A round is one sync and the stream that follows it, from `syncing` to the
@@ -132,7 +135,13 @@ export interface Connection {
   // for another reason: the device's clock differs from hera's by more than a
   // minute (7.4).
   clockOff: boolean;
-  // The fault that stands, from the failure that set it until a sync reaches head; null while there is none.
+  // The fault that stands; null while there is none. One that the sync's
+  // half of a round set stands until a sync reaches head. One that the
+  // stream's half set, the stream's opening or a frame, stands until a
+  // stream next opens, whatever the syncs between reach, and until the engine
+  // is stopped or hera revokes the device: so a stream that fails round
+  // after round is told once, and the line keeps the fault across the
+  // retries. While both halves have one, this is the sync's.
   fault: FaultKind | null;
 }
 
@@ -375,6 +384,13 @@ export class SyncEngine {
   #at: Stand | null;
   // True from a write that found the cache replaced or emptied until the engine has taken its place again.
   #moved = false;
+  // True from a round's sync having reached head until the next round
+  // begins: what fails meanwhile is of the stream's half of the round.
+  #streaming = false;
+  // The fault each half of a round has set and nothing has ended yet: the
+  // sync's until a sync reaches head, the stream's until a stream opens. The
+  // connection's fault is the sync's, or else the stream's.
+  readonly #faults: { sync: FaultKind | null; stream: FaultKind | null } = { sync: null, stream: null };
 
   constructor(deps: SyncDeps) {
     const { client, cache, build, lastSyncedMs, now, setTimeout, clearTimeout } = deps;
@@ -420,11 +436,20 @@ export class SyncEngine {
     this.#skipDelay?.();
   }
 
-  // Aborts everything and leaves the state as it is. The engine does nothing more.
+  // Aborts everything and leaves the state as it is. The engine does nothing
+  // more: it asks for no stream again, so a fault of the stream's half that
+  // stands is cleared here, whatever a listener of the connection throws.
   stop(): void {
     this.#stopped = true;
     this.#visible?.abort();
     this.#visible = null;
+    if (this.#faults.stream === null) return;
+    this.#faults.stream = null;
+    try {
+      this.#connect({ fault: this.#faults.sync });
+    } catch {
+      // The connection has it already: a cell takes its value before it tells its listeners.
+    }
   }
 
   // Whether the engine has nothing more to do, whatever the page does: it was stopped, or hera revoked the device.
@@ -487,21 +512,36 @@ export class SyncEngine {
   // under it or one that could not be read. A stream that ended because a
   // frame of it could not be applied for any other reason leaves its fault
   // set, unless the loop was aborted meanwhile.
+  //
+  // The round has two halves: the sync's, until a sync has reached head, and
+  // the stream's after it. A fault is of the half in which the round failed
+  // (#streaming), since each half ends its own (#fault).
   async #round(signal: AbortSignal, resyncFirst: boolean): Promise<number> {
+    this.#streaming = false;
     if (this.#moved) await this.#reload();
     if (resyncFirst) await this.#resync(signal);
     this.#enter({ name: "syncing" });
     await this.#catchUp(signal);
+    this.#streaming = true;
     this.#enter({ name: "connecting" });
     const after = (await this.#place()).cursor;
-    const end = await followStream(this.#streamDeps, after, () => this.#enter({ name: "live" }), (output) => this.#output(output, signal), signal);
+    const end = await followStream(this.#streamDeps, after, () => this.#opened(), (output) => this.#output(output, signal), signal);
     if (!end.opened) throw end.error;
     if (end.reason === "handler" && !signal.aborted) {
       if (end.error instanceof CacheMoved || end.error instanceof CacheUnreadable) throw end.error;
       const kind = faultOf(end.error);
-      if (kind !== null) this.#fault(kind, causeOf(end.error));
+      if (kind !== null) this.#fault(kind, causeOf(end.error), true);
     }
     return end.livedMs;
+  }
+
+  // A stream has opened: a fault that the stream's half set is over, and the state is `live`.
+  #opened(): void {
+    if (this.#faults.stream !== null) {
+      this.#faults.stream = null;
+      this.#connect({ fault: this.#faults.sync });
+    }
+    this.#enter({ name: "live" });
   }
 
   // The engine's place in the cache: the one it keeps, or, where it was given
@@ -546,7 +586,7 @@ export class SyncEngine {
         this.#moved = true;
         return "reload";
       } catch (failure) {
-        this.#fault("store", failure);
+        this.#fault("store", failure, this.#streaming);
         return "backoff";
       }
     }
@@ -559,7 +599,7 @@ export class SyncEngine {
       return "backoff";
     }
     const kind = faultOf(error);
-    if (kind !== null) this.#fault(kind, causeOf(error));
+    if (kind !== null) this.#fault(kind, causeOf(error), this.#streaming);
     return "backoff";
   }
 
@@ -573,10 +613,12 @@ export class SyncEngine {
     try {
       await this.#fn.onRevoked();
     } catch (error) {
-      this.#fault("store", error);
+      this.#fault("store", error, this.#streaming);
       return "backoff";
     }
     if (this.#stopped) return "over";
+    this.#faults.sync = null;
+    this.#faults.stream = null;
     this.#guarded(() => this.unreadable.set(0));
     this.#guarded(() => this.connection.set({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false, fault: null }));
     this.#guarded(() => this.state.set({ name: "unpaired" }));
@@ -631,7 +673,11 @@ export class SyncEngine {
       this.#count(unreadable);
       this.#report({ items: idsOf(brought), messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit, serverTime: atHead ? page.server_time : null });
       signal.throwIfAborted();
-      if (atHead) this.#connect({ lastHeardMs: now, lastSyncedMs: now, refusalLine: null, clockOff: false, fault: null });
+      if (atHead) {
+        // A fault of the sync's own half is over; one of the stream's half stands until a stream opens (#opened).
+        this.#faults.sync = null;
+        this.#connect({ lastHeardMs: now, lastSyncedMs: now, refusalLine: null, clockOff: false, fault: this.#faults.stream });
+      }
       await this.#checkDigests(items, signal);
       signal.throwIfAborted();
       if (atHead) return;
@@ -825,17 +871,24 @@ export class SyncEngine {
   }
 
   // Sets the fault `kind`, and tells onFault of it with `error`, unless that
-  // fault stands already or the engine has stopped. It never throws: what
-  // onFault or a listener of the connection throws has nowhere further to go.
-  #fault(kind: FaultKind, error: unknown): void {
+  // fault stands already, for either half, or the engine has stopped. It
+  // never throws: what onFault or a listener of the connection throws has
+  // nowhere further to go.
+  //
+  // `ofStream` says which half of a round set it, and so what ends it: a
+  // fault of the stream's half, its opening or a frame, stands until a stream
+  // next opens, and any other until a sync reaches head.
+  #fault(kind: FaultKind, error: unknown, ofStream: boolean = false): void {
     if (this.#stopped) return;
+    const stood = this.#faults.sync === kind || this.#faults.stream === kind;
+    this.#faults[ofStream ? "stream" : "sync"] = kind;
     try {
-      if (this.connection.get().fault !== kind) this.#fn.onFault(kind, error);
+      if (!stood) this.#fn.onFault(kind, error);
     } catch {
       // The fault is set all the same.
     }
     try {
-      this.#connect({ fault: kind });
+      this.#connect({ fault: this.#faults.sync ?? kind });
     } catch {
       // The connection holds the fault already: a cell takes its value before it tells its listeners.
     }

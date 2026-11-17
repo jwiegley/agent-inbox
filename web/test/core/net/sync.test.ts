@@ -23,6 +23,7 @@ import type { FaultKind, SyncChange, SyncDeps } from "../../../src/core/net/sync
 import { Cache } from "../../../src/core/store/cache";
 import type { Found, PageWrite, Stand } from "../../../src/core/store/cache";
 import { openDb, requested, wipeAll } from "../../../src/core/store/db";
+import { connectionSegment } from "../../../src/core/stream/freshness";
 import { DecodeError } from "../../../src/core/wire/decode";
 import { decodeDevice } from "../../../src/core/wire/device";
 import type { Device } from "../../../src/core/wire/device";
@@ -1496,6 +1497,148 @@ describe("faults (7.4)", () => {
     expect(faults.map(([, text]) => text)).toEqual(["sync fault (decode): GatewayError: GET /v1/sync: keyNotFound at next", "sync fault (decode): GatewayError: GET /v1/stream: not an event stream"]);
     await clock.advance(8_000);
     expect([engine.state.get().name, engine.connection.get().fault]).toEqual(["live", null]);
+  });
+
+  // What a proxy answers `GET /v1/stream` with: 200, and a page of its own.
+  function proxied(): Answer {
+    const body = new StreamScript();
+    body.push("<html>It works</html>");
+    body.end();
+    return { status: 200, stream: body, type: "text/html" };
+  }
+
+  // SR3 of the residual round (S1), the re-reviewer's probe: a proxy answers /v1/stream with a page of its
+  // own, round after round, while every sync reaches head. The sync cleared the fault each round, so it
+  // was written to the console at every retry and the line read Offline during each attempt.
+  it("aStandingFaultOfTheStreamIsToldOnceAndStandsAcrossTheRetries", async () => {
+    f.on("GET", "/v1/sync", page({ next: 1000, head: 1000 }));
+    f.on("GET", "/v1/stream", proxied);
+    // The fault as the connection held it at each change of the connection or of the state, from the first
+    // time it was set, and the freshness line's first segment as it then read.
+    const seen: (FaultKind | null)[] = [];
+    const lines = new Set<string>();
+    const look = (): void => {
+      const fault = engine.connection.get().fault;
+      if (fault === null && seen.length === 0) return;
+      seen.push(fault);
+      lines.add(connectionSegment(engine.state.get().name, engine.connection.get(), clock.now(), "America/Los_Angeles"));
+    };
+    engine.connection.subscribe(look);
+    engine.state.subscribe(look);
+    engine.setVisible(true);
+    await settle();
+    // Ten rounds: the first, and one after each of nine delays.
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000]) await clock.advance(delay);
+    expect([f.requests.filter((r) => r.path === "/v1/stream").length, syncsAfter().length, states.filter((name) => name === "live")]).toEqual([10, 10, []]);
+    expect(faults).toEqual([["decode", "sync fault (decode): GatewayError: GET /v1/stream: not an event stream"]]);
+    expect([seen.length > 20, [...new Set(seen)], [...lines]]).toEqual([true, ["decode"], ["hera's answer could not be read."]]);
+    // Each sync reached head all the same, and says when.
+    expect(engine.connection.get()).toEqual({ lastHeardMs: clock.now(), lastSyncedMs: clock.now(), refusalLine: null, clockOff: false, fault: "decode" });
+
+    // A stream that opens ends the fault, on entering `live`.
+    f.on("GET", "/v1/stream", () => {
+      s = new StreamScript();
+      return { status: 200, stream: s };
+    });
+    await clock.advance(30_000);
+    expect([engine.state.get().name, engine.connection.get().fault, faults.length]).toEqual(["live", null, 1]);
+    // One that comes back is told again, once.
+    f.on("GET", "/v1/stream", proxied);
+    s.end();
+    await clock.advance(30_000);
+    await clock.advance(30_000);
+    expect([engine.connection.get().fault, faults.map(([kind]) => kind)]).toEqual(["decode", ["decode", "decode"]]);
+
+    // A fault of the sync's own half beside it is cleared by a sync that reaches head, as before; the
+    // stream's stands under it all the while, and neither is told again while it is the same.
+    seen.length = 0;
+    f.on("GET", "/v1/sync", inTurn({ status: 200, text: "<html>" }, page({ next: 1000, head: 1000 })));
+    await clock.advance(30_000);
+    expect([engine.connection.get().fault, faults.length]).toEqual(["decode", 2]);
+    await clock.advance(30_000);
+    expect([engine.connection.get().fault, faults.length, [...new Set(seen)]]).toEqual(["decode", 2, ["decode"]]);
+    f.on("GET", "/v1/stream", () => {
+      s = new StreamScript();
+      return { status: 200, stream: s };
+    });
+    await clock.advance(30_000);
+    expect([engine.state.get().name, engine.connection.get().fault, faults.length]).toEqual(["live", null, 2]);
+  });
+
+  // SR3: what else ends a fault of the stream's half, and what does not.
+  it("aFaultOfTheStreamStandsUnderAnotherAndEndsWithTheEngine", async () => {
+    // A fault of another kind that the sync's half sets over it is told, and shown while it stands; the sync
+    // that reaches head ends that one alone, and the stream's fault under it is not told a second time.
+    let throws = false;
+    makeEngine({
+      onChange: () => {
+        if (throws) throw new Error("a listener of the changes threw");
+      },
+    });
+    f.on("GET", "/v1/sync", page({ next: 1000, head: 1000 }));
+    f.on("GET", "/v1/stream", proxied);
+    engine.setVisible(true);
+    await settle();
+    expect([engine.connection.get().fault, faults.map(([kind]) => kind)]).toEqual(["decode", ["decode"]]);
+    throws = true;
+    await clock.advance(1_000);
+    expect([engine.connection.get().fault, faults.map(([kind]) => kind)]).toEqual(["internal", ["decode", "internal"]]);
+    throws = false;
+    await clock.advance(2_000);
+    expect([engine.state.get().name, engine.connection.get().fault, faults.map(([kind]) => kind)]).toEqual(["backoff", "decode", ["decode", "internal"]]);
+
+    // An engine that is stopped keeps no fault of a stream it will not ask for again; nor does one hera revoked.
+    await setUp();
+    f.on("GET", "/v1/sync", page({ next: 1000, head: 1000 }));
+    f.on("GET", "/v1/stream", proxied);
+    engine.setVisible(true);
+    await settle();
+    await clock.advance(1_000);
+    expect(engine.connection.get().fault).toBe("decode");
+    engine.stop();
+    expect(engine.connection.get().fault).toBeNull();
+    await setUp();
+    f.on("GET", "/v1/sync", inTurn(page({ next: 1000, head: 1000 }), page({ next: 1000, head: 1000 }), REVOKED));
+    f.on("GET", "/v1/stream", proxied);
+    engine.setVisible(true);
+    await settle();
+    await clock.advance(1_000);
+    expect([engine.connection.get().fault, faults.length]).toEqual(["decode", 1]);
+    await clock.advance(2_000);
+    expect([engine.state.get().name, engine.connection.get().fault, wipes]).toEqual(["unpaired", null, 1]);
+  });
+
+  // SR3: the same for a fault a frame set, the store failing under the stream: the next round's sync does not clear it.
+  it("aFaultAFrameSetStandsUntilAStreamOpensAgain", async () => {
+    class FailingCache extends Cache {
+      failNext = false;
+      override applyEvent(seq: number, write: { item?: Item; device?: Device }, at: Stand): Promise<Found> {
+        if (!this.failNext) return super.applyEvent(seq, write, at);
+        this.failNext = false;
+        return Promise.reject(new DOMException("The quota has been exceeded.", "QuotaExceededError"));
+      }
+    }
+    const failing = new FailingCache(db);
+    cache = failing;
+    makeEngine({ cache });
+    await goLive();
+    failing.failNext = true;
+    s.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect([engine.state.get().name, engine.connection.get().fault]).toEqual(["backoff", "store"]);
+    // The next round's sync reaches head, and its stream is slow to open: the fault stands until it has.
+    let open = (): void => {};
+    const opening = new Promise<void>((resolve) => { open = resolve; });
+    f.on("GET", "/v1/stream", async () => {
+      await opening;
+      s = new StreamScript();
+      return { status: 200, stream: s };
+    });
+    await clock.advance(1_000);
+    expect([engine.state.get().name, engine.connection.get().lastSyncedMs, engine.connection.get().fault]).toEqual(["connecting", T0 + 1_000, "store"]);
+    open();
+    await settle();
+    expect([engine.state.get().name, engine.connection.get().fault, faults.length]).toEqual(["live", null, 1]);
   });
 
   it("aRefusalAndNoAnswerAreNoFault", async () => {
