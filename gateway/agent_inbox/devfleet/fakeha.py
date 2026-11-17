@@ -23,7 +23,8 @@ or the keychain.
   `rest_command` does, as JSON only where its content type is `application/json` (`_body`); **a report** (`report`)
   posts C7.4's body as the package would (`hapackage.report_payload`). Both carry the header secret and go to the
   gateway's LAN listener, its certificate verified against the development `ca.pem` as `rest_command` verifies it
-  (CC-2), or through the `post` a test gives.
+  (CC-2); to a gateway in `loopback` mode, which has no certificate, in plain HTTP to its one listener,
+  `http://127.0.0.1:<port>` (C4.6, CC-82); or through the `post` a test gives.
 - **What is written here by hand**, from C7.3, and not rendered from the package: which taps the automation keeps
   (`tap`: every button's but Later's and Open's, where the automation asks its condition), its reading of the
   response (`_fallback`) and the tag of its line (`standing`). `tests/test_fakeha.py` holds these to C7.3, and the
@@ -50,7 +51,7 @@ import aiohttp
 from aiohttp import web
 
 from agent_inbox.clock import ts
-from agent_inbox.config import WEBHOOK_FILE, Config, parse_webhook, replace_file
+from agent_inbox.config import LOOPBACK, WEBHOOK_FILE, Config, parse_webhook, replace_file
 from agent_inbox.devfleet import fleet, hapackage
 from agent_inbox.devfleet.fleet import FleetError
 from agent_inbox.vocab import AUTOMATION_LINES
@@ -211,9 +212,12 @@ def _secret(cfg: Config) -> str:
 
 async def _post(cfg: Config, path: str, payload: str, secret: str, post) -> Reply:
     """Post `payload`, a `rest_command`'s rendered payload, to the gateway's `path` as the package's `rest_command`
-    does: as JSON, with the header secret, to the LAN listener, its certificate verified against the development
-    `ca.pem`, 20 s at most; or through `post`, a test's client (`TestClient.post`). The status and the body, None
-    where it is no JSON object served as JSON (`_body`); `(None, None)` where no response came."""
+    does: as JSON, with the header secret, 20 s at most. In `addresses` mode to the LAN listener over TLS, its
+    certificate verified against the development `ca.pem`, a FleetError where there is none yet; in `loopback` mode
+    to the one listener, `http://127.0.0.1:<port>`, in plain HTTP, since that gateway makes no certificate: no
+    `ca.pem` is read and none verified (C4.6, CC-82); or through `post`, a test's client (`TestClient.post`). The
+    status and the body, None where it is no JSON object served as JSON (`_body`); `(None, None)` where no response
+    came."""
     data, headers = payload.encode("utf-8"), {SECRET_HEADER: secret, "Content-Type": "application/json"}
     if post is not None:
         try:
@@ -221,14 +225,16 @@ async def _post(cfg: Config, path: str, payload: str, secret: str, post) -> Repl
             return reply.status, await _body(reply)
         except (aiohttp.ClientError, OSError, TimeoutError):
             return None, None
-    ca = cfg.tls_dir / "ca.pem"
-    if not ca.is_file():
-        raise FleetError(f"no {ca}: the development gateway makes its certificate at its first start")
-    verified = ssl.create_default_context(cafile=ca)
+    if cfg.listen == "loopback":
+        address, tls = f"http://{LOOPBACK}:{cfg.port}{path}", {}  # plain HTTP: no context is given, and none is made
+    else:
+        ca = cfg.tls_dir / "ca.pem"
+        if not ca.is_file():
+            raise FleetError(f"no {ca}: the development gateway makes its certificate at its first start")
+        address, tls = f"https://{cfg.lan}:{cfg.port}{path}", {"ssl": ssl.create_default_context(cafile=ca)}
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=TIMEOUT_S)) as session:
-            async with session.post(f"https://{cfg.lan}:{cfg.port}{path}", data=data, headers=headers,
-                                    ssl=verified) as reply:
+            async with session.post(address, data=data, headers=headers, **tls) as reply:
                 return reply.status, await _body(reply)
     except (aiohttp.ClientError, OSError, TimeoutError):
         return None, None
@@ -363,7 +369,8 @@ def app(cfg: Config, report: Report) -> web.Application:
 async def serve(cfg: Config) -> None:
     """Serve the fake's webhook on 127.0.0.1's `PORT` until cancelled, as `dev-fleet ha` does until Ctrl-C. Its
     reports go to the gateway's `/v1/ha/report` as the package's do (`_post`), and one that gets no answer, or that
-    finds no certificate because no gateway has started yet, is let go, as the script lets it (`continue_on_error`).
+    finds no certificate because no gateway in `addresses` mode has started yet, is let go, as the script lets it
+    (`continue_on_error`).
 
     A report goes after the webhook has answered the call it is about, as Home Assistant's webhook answers at once
     and the script runs from there: the handler starts the report as a task of its own and answers without waiting

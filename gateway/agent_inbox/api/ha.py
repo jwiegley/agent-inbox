@@ -4,11 +4,18 @@ which the package's script says that a notification did not go (`_report`, at th
 
 Home Assistant holds no key of the app's, so the intake is authenticated by what its call carries and where it
 comes from, and its checks run in C7.3's order, the first failure its refusal:
-- H0, the caps, and the listener: the middleware's (`api.app`), which answers 404 with no configuration for the
-  notifier and through any listener but the LAN's, before the body is read;
+- H0, the caps, and the listener: the middleware's (`api.app`), which answers 404 before the body is read: with
+  no configuration for the notifier, in either mode, and in `addresses` mode through any listener but the LAN's. In
+  the web mode the one listener serves the calls, and the 404 is for no configuration alone (CC-1, CC-82);
 - H1, the secret: exactly one `X-Agent-Inbox-Secret` header, whose value's SHA-256 is the one gateway.toml keeps,
   compared in constant time, `ha_secret`;
-- H2, the source: the peer's address is `ha_host`, `ha_source`;
+- H2, the source: the client's address (`api.app.client_of`) is `ha_host`, `ha_source`. In `addresses` mode that
+  address is the peer's, and where `ha_host` is another machine's, as in production, the check cannot be passed from
+  hera itself, whose processes connect from hera's own address. In the web mode it is the one read from the end of
+  the forwarded header (`proxy`; C0.7, CC-77), Home Assistant's as Vulcan's nginx saw it. Behind a loopback listener
+  any process on hera is a loopback peer and can write that header: H2 then stops other machines of the LAN, and no
+  longer a process on hera; H1 still stops both, since hera holds only the hash of Home Assistant's secret (C7.6;
+  CC-82; the web app's design, 5.6);
 - the body's shape, `malformed`;
 - H3, the user: `user_id` is `ha_user_id`, `ha_user`;
 - the iPhone: the device that `ha_iphone` names is an active one (`Notifier.on`), `ha_device`;
@@ -80,7 +87,7 @@ from dataclasses import dataclass
 from aiohttp import web
 
 from agent_inbox.api import chats, writes
-from agent_inbox.api.app import json_body, json_response, listener_of
+from agent_inbox.api.app import client_of, json_body, json_response, listener_of
 from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.context import Context
@@ -187,9 +194,11 @@ def check_secret(ctx: Context, request: web.Request, now: float, *, strikes: boo
 
 
 def check_source(ctx: Context, request: web.Request, now: float, *, strikes: bool) -> None:
-    """H2: the peer's address is Home Assistant's, `ha_host` (C7.6); else `ha_source`, which raises `ha-refused`
-    with `host` and, with `strikes`, counts toward the breaker."""
-    if request.remote == ctx.cfg.ha.host:
+    """H2: the client's address (`api.app.client_of`) is Home Assistant's, `ha_host` (C7.6); else `ha_source`,
+    which raises `ha-refused` with `host` and, with `strikes`, counts toward the breaker. In `addresses` mode the
+    client's address is the peer's; in `loopback` mode it is the one the caps read from the end of the forwarded
+    header (C0.7, CC-77), so that a list a client wrote never reads as Home Assistant's host."""
+    if client_of(request) == ctx.cfg.ha.host:
         return
     _forged(ctx, "host", now, strikes)
     raise GatewayError("ha_source")

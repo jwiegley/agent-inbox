@@ -11,11 +11,12 @@ Every request passes three middlewares, outermost first, and the first refusal e
   them with a body still being read (`rate_limited`), the source address being the peer's in `addresses` mode and in
   `loopback` mode the client's, read from the end of the forwarded header (`proxy`; C0.7, CC-77); `/v1/ha/*`, Home
   Assistant's calls, `not_found` before the body is read while gateway.toml holds no configuration for the notifier,
-  and through any listener but the LAN's (CC-1; C7.3, C7.6); and the body read within PRE_AUTH_READ_S, or the
-  connection closed with no answer, as aiohttp closes one whose head has not come whole within as long of its opening
-  or of its last response (M38 of the whole-branch review, ruled by the coordinator). While there is such a
-  configuration, a cap's own refusal of `/v1/ha/answer` carries `"notified": false` beside its error, as every refusal
-  of the intake does (C7.3);
+  and in `addresses` mode through any listener but the LAN's, the one listener of `loopback` mode serving them
+  (`_ha_served`; CC-1, CC-82; C7.3, C7.6); and the body read within PRE_AUTH_READ_S, or the connection closed with no
+  answer, as aiohttp closes one whose head has not come whole within as long of its opening or of its last response
+  (M38 of the whole-branch review, ruled by the coordinator). While there is such a configuration, a cap's own
+  refusal of `/v1/ha/answer` carries `"notified": false` beside its error, as every refusal of the intake does
+  (C7.3);
 - authentication, in C4.3's order (checks 1 and 2): the signature headers' grammar, `created`, the key and the state
   of its device, the key's type for the call (CC-26), the body's digest, the signature, and last the nonce, so that
   only a verified request takes a place in the nonce cache; and in `loopback` mode, once the nonce is fresh, the
@@ -23,7 +24,7 @@ Every request passes three middlewares, outermost first, and the first refusal e
   whatever address each came by, one beyond `rate_limited`: a request refused before its nonce spends none of them,
   and a pairing's `pair:` key, which is no device's, is not counted. A call of `/v1/ha/*` that the caps let through
   carries no signature and passes unsigned: Home Assistant holds no key of the app's, and its calls are
-  authenticated by their handler, by the secret's hash and the source address (`api.ha`, H1 and H2). A GET that one
+  authenticated by their handler, by the secret's hash and the client's address (`api.ha`, H1 and H2). A GET that one
   of the static routes took passes unsigned too (`_static_call`; C0.7, CC-78): the thirteen that serve the web
   client's bundle in `loopback` mode (`api.static`), each by its route's canonical path, so that a browser can load
   the page that holds its key before it can sign anything. The caps count such a request by its client's address as
@@ -407,10 +408,11 @@ def _caps(ctx: Context):
         """The head's size and a stated length first, so that nothing is read of a request too large already; then
         the client's address (`_client`), kept as `CLIENT`, and that address's requests in flight, whose bodies are
         being read, and its rate, each `rate_limited`, the first spending no request of the rate; then `/v1/ha/*`,
-        `not_found` with no configuration for the notifier or through a listener other than the LAN's (CC-1); then
-        the body, read only up to its cap, since one sent in chunks states no length, and within PRE_AUTH_READ_S, or
-        the connection is closed with no answer: a body that trickles is an attack or a network gone, and there is
-        nothing to tell either. A size's or a rate's refusal of the answer intake carries `beside` (`_beside_caps`)."""
+        `not_found` where this gateway does not serve it to the request (`_ha_served`; CC-1), with no configuration
+        for the notifier or, in `addresses` mode, through a listener other than the LAN's; then the body, read only
+        up to its cap, since one sent in chunks states no length, and within PRE_AUTH_READ_S, or the connection is
+        closed with no answer: a body that trickles is an attack or a network gone, and there is nothing to tell
+        either. A size's or a rate's refusal of the answer intake carries `beside` (`_beside_caps`)."""
         cap = PAIR_BODY_MAX if ROUTE_KEYS.get(_call_of(request)) == "pair" else BODY_MAX
         beside = _beside_caps(ctx, request)
         if _head_size(request) > HEADERS_MAX or (request.content_length or 0) > cap:
@@ -422,7 +424,7 @@ def _caps(ctx: Context):
         if not ctx.addresses.take(address, ctx.clock.now()):
             wait = math.ceil(60 / ctx.addresses.per_minute)  # at most this long until the address earns a request
             raise GatewayError("rate_limited", beside, retry_after_s=wait, n=wait)
-        if _ha_call(request) and (ctx.cfg.ha is None or listener_of(request) != "lan"):
+        if _ha_call(request) and not _ha_served(ctx, request):
             raise GatewayError("not_found")
         in_flight[address] += 1
         try:
@@ -494,6 +496,16 @@ def _ha_call(request: web.Request) -> bool:
     (`_call_of`): the canonical path of the route that takes it, so that no path, however it is spelt, passes
     unsigned to a route of the app's; or its own path when no route takes it, which ends `not_found`."""
     return _call_of(request)[1].startswith("/v1/ha/")
+
+
+def _ha_served(ctx: Context, request: web.Request) -> bool:
+    """Whether this gateway serves Home Assistant's calls to `request` (H0; CC-1, CC-82; C7.3, C7.6): never while
+    gateway.toml holds no configuration for the notifier, in either mode; in `addresses` mode through the LAN's
+    listener alone, so not through WireGuard's; and in `loopback` mode through the one listener there is, by which
+    Home Assistant's calls come as every other request does, through the two proxies (C0.7)."""
+    if ctx.cfg.ha is None:
+        return False
+    return ctx.cfg.listen == "loopback" or listener_of(request) == "lan"
 
 
 def _static_call(request: web.Request) -> bool:

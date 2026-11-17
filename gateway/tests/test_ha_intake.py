@@ -3,8 +3,10 @@
 status, its code and its `notified`; what a call leaves in the audit; the `ha-refused` episode and the breaker's
 count of forged calls; and Mark read and Done for now from a card. Each test stands on `ha_ctx`, the app served
 through `client_for` on 127.0.0.1, which is the configuration's `ha_host` and the `lan` listener; time is the
-context's clock."""
+context's clock. The two tests of the `loopback` mode (CC-82) turn their context to it (`as_loopback`): the one
+listener serves the intake, and H2 reads the client's address from the forwarded header's end."""
 import json
+import logging
 import re
 from dataclasses import replace
 
@@ -18,10 +20,11 @@ from agent_inbox.lifecycle import close
 from agent_inbox.clock import ts
 from agent_inbox.limits import AddressLimiter
 from agent_inbox.notify import nonces
+from agent_inbox.proxy import FORWARDED
 from agent_inbox.store import get_item, meta_get, put_item, txn
 from agent_inbox.vocab import GatewayError
-from tests.helpers import (CONTRACTS, blocking_chat, client_for, contract_blocks, ha_ctx, ha_due, ha_step, make_ctx,
-                           run)
+from tests.helpers import (CONTRACTS, FORWARDER, as_loopback, blocking_chat, client_for, contract_blocks, ha_ctx,
+                           ha_due, ha_step, make_ctx, run)
 
 # C12's test secret, H1's, whose SHA-256 is `helpers.HA_SECRET_SHA256`: never used for anything but tests.
 HA_SECRET = "dGVzdC1zZWNyZXQtbm90LWZvci1hbnktcmVhbC11c2U"
@@ -132,6 +135,37 @@ def test_through_wireguard_a_body_past_its_cap_that_states_no_length_is_404_and_
             assert run(go(path)) == (404, "not_found"), (path, wg)
         ctx.cfg = served
         assert run(go(path)) == (413, "too_large")                          # through the LAN's, the body is read
+
+
+def test_in_the_loopback_mode_h2_reads_the_clients_address_and_no_forged_list_passes(tmp_path):   # Review Focus 2
+    ctx, posts, item, button = intake(tmp_path, host="192.168.1.9")          # Home Assistant's host, as Vulcan sees it
+    as_loopback(ctx, forwarders=(FORWARDER,))
+    def by(chain):
+        return {SECRET_HEADER: HA_SECRET, FORWARDED: chain}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for chain in (f"192.168.1.77, {FORWARDER}",                      # another LAN machine, through Vulcan
+                          f"192.168.1.9, {FORWARDER}, 192.168.1.77"):        # a peer of hera's route, forging the list
+                assert await code_of(tap(c, button, headers=by(chain))) == (403, "ha_source", False)
+            reply = await tap(c, button, headers=by(f"192.168.1.9, {FORWARDER}"))
+            assert reply.status == 202                                       # two strikes are no trip (C7.7)
+    run(go())
+
+
+def test_in_the_loopback_mode_the_intake_is_served_on_the_one_listener_and_404_only_with_no_configuration(tmp_path,
+                                                                                                         caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    async def go(ctx, secret=HA_SECRET):
+        async with client_for(build_app(ctx)) as c:
+            reply = await c.post("/v1/ha/answer", data=b"\xff not json", headers={SECRET_HEADER: secret})
+            return reply.status, (await reply.json())["error"]["code"]
+    ctx, _ = ha_ctx(tmp_path / "ha")                 # development, reached directly: the peer is 127.0.0.1, its ha_host
+    as_loopback(ctx)
+    assert run(go(ctx)) == (400, "malformed")                                # its checks begin
+    assert run(go(ctx, "wrong")) == (401, "ha_secret")
+    refused = [json.loads(r.getMessage()) for r in caplog.records if r.name == "agent_inbox"]
+    assert [e["listener"] for e in refused if e["event"] == "ha.refused"] == ["loopback"]
+    assert run(go(as_loopback(make_ctx(tmp_path / "plain")))) == (404, "not_found")
 
 
 def test_h1_the_secret(tmp_path):

@@ -8,10 +8,12 @@ Each test stands on a development configuration of its own under `tmp_path` (`ma
 reads nothing of production and takes no commit from the live conductor. The fake is served through `client_for` on
 127.0.0.1, and what it posts goes to a stand-in of the test's own (`Gateway`) or to the gateway's own app
 (`build_app`); where no `post` is given, to a stand-in that presents the test's own development certificate on a
-port the test's configuration names, never the development gateway's 7444. Nothing here binds 7445 either:
-`serve` is run on a free port that the test finds."""
+port the test's configuration names, or for a configuration in `loopback` mode to one in plain HTTP on such a port,
+never the development gateway's 7444. Nothing here binds 7445 either: `serve` is run on a free port that the test
+finds."""
 import ast
 import asyncio
+import dataclasses
 import functools
 import hashlib
 import json
@@ -599,6 +601,18 @@ def test_with_no_post_given_a_tap_and_a_report_reach_the_gateway_through_its_own
             await server.close()
             await other.close()
     run(go())
+
+
+def test_in_the_loopback_mode_the_fake_posts_plain_http_to_the_loopback_listener(tmp_path):
+    cfg = dev(tmp_path)
+    fakeha.prepare(cfg)
+    gateway = Gateway(200, {})
+    async def go():
+        async with TestServer(gateway.app()) as served:                      # plain HTTP on 127.0.0.1, a free port
+            loop = dataclasses.replace(cfg, listen="loopback", port=served.port)
+            return await fakeha.report(loop, "notify_failed")
+    assert run(go()) == 200
+    assert [posted[0] for posted in gateway.posted] == ["/v1/ha/report"] and not cfg.tls_dir.exists()
 
 
 def test_serving_answers_on_the_fakes_port_and_reports_to_the_gateway_once_it_has_a_certificate(tmp_path, monkeypatch):
