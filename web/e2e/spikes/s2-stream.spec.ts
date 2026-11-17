@@ -9,7 +9,7 @@
 // the client's own 45 s against a gateway that is stopped where it stands. A
 // failure here is the spike's finding: README.md, "Spikes".
 import type { BrowserContext, Page } from "@playwright/test";
-import { expect, pairCode, test } from "../fixtures";
+import { expect, FORBIDDEN_LINE, pairCode, takeLines, test } from "../fixtures";
 import { pauseGateway, resumeGateway, startPair, uniqueName } from "../support/gateway";
 
 // The name on `window` under which the page keeps what its reader read.
@@ -201,7 +201,7 @@ async function pairNotingTheTimes(context: BrowserContext, name: string): Promis
   }
 }
 
-test("framesArriveOneByOneWithinASecond", async ({ page, profile, fresh }) => {
+test("framesArriveOneByOneWithinASecond", async ({ page, profile, fresh, guard }) => {
   test.setTimeout(LONG_TEST_MS);
   noteEngine(profile.context);
   await page.goto("/stream");
@@ -210,6 +210,8 @@ test("framesArriveOneByOneWithinASecond", async ({ page, profile, fresh }) => {
 
   // A second browser pairs: hera writes a `roster` event as it posts, and another as the terminal confirms it.
   const { deviceId, postedAt, pairedAt } = await pairNotingTheTimes(fresh, uniqueName("s2"));
+  // The second browser asked hera while hera waited, and the browser wrote down each refusal: now that it is live, they are taken out.
+  takeLines(guard, FORBIDDEN_LINE);
   let chunks: Chunk[] = [];
   await expect(async () => {
     chunks = (await readingOf(page)).chunks;

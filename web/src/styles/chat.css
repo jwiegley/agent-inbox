@@ -7,10 +7,13 @@
 
 /* The quick replies' strip (8): John's own short replies, a row of chips
    directly above the composer. It scrolls sideways inside itself and hands
-   its scroll to nothing; with no reply it is empty, and takes no room. */
+   its scroll to nothing; with no reply it is empty, and takes no room. Each
+   chip keeps its own height, at the middle of the row: a short reply's is
+   not stretched to the height of one whose reply wraps beside it. */
 .replies {
   flex: none;
   display: flex;
+  align-items: center;
   gap: var(--s-3);
   overflow-x: auto;
   overscroll-behavior: contain;

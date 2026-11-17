@@ -2,17 +2,17 @@
 // the stamped bundle under 6.1's headers, an unpaired browser sees the unpaired
 // screen laid out for its width, and the client's routes and no other path
 // answer the page (G1, G2, G3 and G8). And the proof of the guard that is on
-// every test (fixtures.ts): a request to another origin and an error thrown in
-// the page are each planted here, found in the guard's list, and taken out of
-// it; left there, either fails its test, as what is left in a list fails any.
-// The third list, `violations`, is proved in the same way by policy.spec.ts
-// and by the spike S4.
+// every test (fixtures.ts): a request to another origin, an error thrown in
+// the page and an error written to the console are each planted here, found
+// in the guard's list, and taken out of it; left there, each fails its test,
+// as what is left in a list fails any. The fourth list, `violations`, is
+// proved in the same way by policy.spec.ts and by the spike S4.
 import { createServer } from "node:http";
 import { expect, paced, test } from "./fixtures";
 import type { Guard } from "./fixtures";
 import { readEnv } from "./support/env";
 
-const CLEAN: Guard = { violations: [], foreign: [], errors: [] };
+const CLEAN: Guard = { violations: [], foreign: [], errors: [], console: [] };
 
 // What the planted error says, and the one word that the other origin answers.
 const PLANTED = "planted by the smoke test";
@@ -91,7 +91,7 @@ test("the guard holds a request to another origin, and no request to the gateway
   }
   // The one request to the other origin, and none of the page's own to the gateway; the policy had nothing to
   // report of either. The entry is then taken out: left in the list, it fails this test as it fails any.
-  expect(guard).toEqual({ violations: [], foreign: [other.origin + "/"], errors: [] });
+  expect(guard).toEqual({ violations: [], foreign: [other.origin + "/"], errors: [], console: [] });
   guard.foreign.length = 0;
   expect(guard).toEqual(CLEAN);
 });
@@ -108,7 +108,26 @@ test("the guard holds an error thrown in a timer of the page", async ({ fresh, g
   // The error reaches the guard a moment after its task ran, so it is awaited; the policy had nothing to
   // report of it. The entry is then taken out: left in the list, it fails this test as it fails any.
   await expect.poll(() => guard.errors, "the error as the guard holds it").toEqual(["Error: " + PLANTED]);
-  expect(guard).toEqual({ violations: [], foreign: [], errors: ["Error: " + PLANTED] });
+  expect(guard).toEqual({ violations: [], foreign: [], errors: ["Error: " + PLANTED], console: [] });
   guard.errors.length = 0;
+  expect(guard).toEqual(CLEAN);
+});
+
+test("the guard holds an error written to the console, and nothing that is no error", async ({ fresh, guard }) => {
+  const page = await fresh.newPage();
+  await paced(page);
+  await page.goto("/");
+  await expect(page.getByTestId("unpaired")).toBeVisible();
+  // The plant: the page writes a warning, which is no error, and then an error, twice.
+  await page.evaluate((said) => {
+    console.warn(said);
+    console.error(said + ", once");
+    console.error(said + ", twice");
+  }, PLANTED);
+  // The two errors, in their order, and no warning; the policy had nothing to report of them. The entries
+  // are then taken out: left in the list, they fail this test as they fail any.
+  await expect.poll(() => guard.console, "the errors as the guard holds them").toEqual([PLANTED + ", once", PLANTED + ", twice"]);
+  expect(guard).toEqual({ violations: [], foreign: [], errors: [], console: [PLANTED + ", once", PLANTED + ", twice"] });
+  guard.console.length = 0;
   expect(guard).toEqual(CLEAN);
 });

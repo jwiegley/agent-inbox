@@ -213,7 +213,10 @@ describe("base.css", () => {
       "background-color": "var(--accent-soft)", "color": "var(--text-strong)",
       "box-shadow": "inset 0 0 0 1px var(--line-strong), 0 0 0.875rem -0.375rem light-dark(transparent, var(--accent))",
     });
-    expectDecls(base, ".nav .badge", { "position": "absolute", "top": "var(--s-2)", "inset-inline-start": "calc(50% + var(--s-3))", "pointer-events": "none" });
+    // A count stays inside its entry however many digits it has: it is no wider than what is left of the entry after its start.
+    expectDecls(base, ".nav .badge", {
+      "position": "absolute", "top": "var(--s-2)", "inset-inline-start": "calc(50% + var(--s-3))", "max-width": "calc(50% - var(--s-3))", "pointer-events": "none",
+    });
 
     expectDecls(base, ".nav", { "flex-direction": "column", "border-top": "0", "border-inline-end": "1px solid var(--line)", "padding-bottom": "0" }, RAIL);
     expectDecls(base, ':root[data-keyboard="open"] .nav', { "display": "flex" }, RAIL);
@@ -547,14 +550,17 @@ describe("base.css", () => {
     expectDecls(base, ".panel-proposal", { "border-inline-start": "3px solid var(--line-strong)", "padding": "var(--s-3) var(--s-5)" });
     expectDecls(base, ".panel-proposal:empty", { "display": "none" });
     expectDecls(base, ".panel-proposal-text", { "max-height": "calc(4 * 1.55em)", "overflow-y": "auto", "overscroll-behavior": "contain" });
-    expectDecls(base, ".panel-options", { "display": "grid", "gap": "var(--s-3)", "grid-template-columns": "minmax(0, 1fr)" });
+    // A row of the options is as tall as what it holds at the width it has now: WebKit keeps an `auto` row's first height when the window's width changes.
+    expectDecls(base, ".panel-options", { "display": "grid", "gap": "var(--s-3)", "grid-template-columns": "minmax(0, 1fr)", "grid-auto-rows": "min-content" });
     expectDecls(base, '.panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr) minmax(0, 1fr)" });
     expectDecls(base, '.app[data-type="large"] .panel-options[data-style="sideBySide"]', { "grid-template-columns": "minmax(0, 1fr)" });
     expectDecls(base, ".panel-options .btn", { "justify-content": "flex-start", "text-align": "start" });
     expectDecls(base, ".option-reason", { "font-size": "var(--fs-2)", "color": "var(--text-muted)" });
 
+    // The strip's chips keep their own heights: a short reply's chip is not drawn as tall as the one beside it whose reply wraps.
     expectDecls(chat, ".replies", {
-      "flex": "none", "display": "flex", "gap": "var(--s-3)", "overflow-x": "auto", "overscroll-behavior": "contain", "padding": "var(--s-3) var(--s-6)",
+      "flex": "none", "display": "flex", "align-items": "center", "gap": "var(--s-3)", "overflow-x": "auto", "overscroll-behavior": "contain",
+      "padding": "var(--s-3) var(--s-6)",
     });
     expectDecls(chat, ".replies:empty", { "display": "none" });
     expectDecls(chat, '.app[data-type="large"] .replies', { "flex-wrap": "wrap", "overflow-x": "visible" });
@@ -654,8 +660,10 @@ describe("base.css", () => {
     expectDecls(base, '.row-mark[data-tone="attention"]', { "color": "var(--attention)" });
     expectDecls(base, '.row-mark[data-tone="danger"]', { "color": "var(--danger)" });
     expectDecls(base, ".row-dot", { "width": "0.5rem", "height": "0.5rem", "border-radius": "var(--r-pill)", "background-color": "var(--accent)" });
-    expectDecls(base, ".row-actions", { "position": "absolute", "inset-inline-end": "var(--s-5)", "top": "var(--s-4)", "opacity": "0" });
-    expectDecls(base, ".row:focus-within .row-actions", { "opacity": "1" });
+    // A row's own buttons take no pointer while they are not shown: a tap on
+    // the end of a row, where they stand unseen, is the row's.
+    expectDecls(base, ".row-actions", { "position": "absolute", "inset-inline-end": "var(--s-5)", "top": "var(--s-4)", "opacity": "0", "pointer-events": "none" });
+    expectDecls(base, ".row:focus-within .row-actions", { "opacity": "1", "pointer-events": "auto" });
     expectDecls(base, ".run-head", {
       "position": "sticky", "top": "0", "z-index": "var(--z-sticky)", "background-color": "var(--surface)", "padding": "var(--s-3) var(--s-5)",
     });
@@ -732,7 +740,11 @@ describe("base.css", () => {
     // A row's own buttons are shown under a pointer that hovers and while the
     // focus is in the row. They are hidden by opacity alone, never taken out
     // of the page, so that Tab reaches them always.
-    expectDecls(base, ".row:hover .row-actions", { "opacity": "1" }, HOVER);
+    // They take a pointer where they are shown, and nowhere else: every rule
+    // that shows them gives the pointer back, and no other rule does.
+    expectDecls(base, ".row:hover .row-actions", { "opacity": "1", "pointer-events": "auto" }, HOVER);
+    expect(all.filter((one) => one.selector.includes(".row-actions")).map((rule) => [rule.selector, rule.media, rule.decls["opacity"], rule.decls["pointer-events"]])).toEqual([
+      [".row-actions", null, "0", "none"], [".row:focus-within .row-actions", null, "1", "auto"], [".row:hover .row-actions", HOVER, "1", "auto"]]);
     for (const rule of all.filter((one) => one.selector.includes(".row-actions"))) {
       expect(rule.decls["display"], rule.selector + " { display }").not.toBe("none");
       expect(rule.decls["visibility"], rule.selector + " { visibility }").toBeUndefined();

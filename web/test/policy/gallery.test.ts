@@ -725,13 +725,25 @@ describe("the gallery's build", () => {
     }
   }, 120000);
 
-  // The build's own function: a build that fails is thrown, with its status.
-  // The directory asked for here is a file, so nothing can be written under it.
+  // The build's own function: a build that fails is thrown, with its status
+  // and with what Vite said of the failure, so that the setup of a run that
+  // could not build the gallery names the cause. The directory asked for here
+  // is a file, so nothing can be written under it, and Vite says so by the
+  // system's own word for that and the path.
   it("aGalleryBuildThatFailsIsThrown", () => {
     const dir = tempDir("inbox-gallery-");
     try {
       writeText(dir + "/taken", "a file, where the build wants a directory\n");
-      expect(() => buildGallery(dir + "/taken")).toThrow(/^the gallery's build ended with status [1-9]/);
+      let thrown = "";
+      try {
+        buildGallery(dir + "/taken");
+      } catch (error) {
+        thrown = error instanceof Error ? error.message : String(error);
+      }
+      expect(thrown).toMatch(/^the gallery's build ended with status [1-9]/);
+      expect(thrown).toMatch(/ENOTDIR|EEXIST|not a directory/);
+      expect(thrown).toContain(dir + "/taken");
+      expect(galleryBuildArgs(dir).slice(-2)).toEqual(["--logLevel", "error"]);
       expect(listFiles(dir)).toEqual(["taken"]);
     } finally {
       removeDir(dir);

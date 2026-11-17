@@ -28,7 +28,7 @@ const ONE_POLICY = "trusted-types inbox";
 // The title: the client's own word, and the count of what is unread once hera has sent one above 0.
 const TITLE = /^Inbox( \(\d+\))?$/;
 
-const CLEAN: Guard = { violations: [], foreign: [], errors: [] };
+const CLEAN: Guard = { violations: [], foreign: [], errors: [], console: [] };
 
 // The paired page at `path`, once it shows that route and its line reads live.
 // These tests load the page route after route, so every load of theirs is

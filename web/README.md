@@ -200,14 +200,24 @@ profile's IndexedDB and in no saved state. `guard` is on every test without
 being named: it fails a test whose page broke a rule of the policy (a
 `securitypolicyviolation` event, or a console message that names
 `Content Security Policy`, `Trusted Type` or `C5.1:`), asked another origin
-for anything, or threw. A test that means to cause one of these asserts on
-the guard's list and empties it. That each list holds what was planted, and
-so fails a test that leaves it there, is proved in every project:
-`e2e/smoke.spec.ts` plants a request to another origin (a second page of the
-profile, sent to the test's own loopback server; a load that the page's
-policy refuses would not serve, since WebKit reports no request for one) and
-an error thrown in a timer of the page, and `e2e/policy.spec.ts` a string
-given to a markup sink. `pairIn` pairs a profile with no one at the
+for anything, threw, or wrote an error to the console. Its four lists are
+`violations`, `foreign`, `errors` and `console`, the last holding every
+console message of the type `error`, in order: the page's own, and the
+browser's line for an answer that refuses (401, 403) or for a rule of the
+policy that it enforced. A test that means to cause one of these asserts on
+the guard's list and empties it: `takeViolations` takes the reports of the
+policy and the engine's own lines for them, and `takeLines(guard, line)`
+takes one named line out of `console` and says how many there were
+(`FORBIDDEN_LINE` for hera's 403, `UNAUTHORIZED_LINE` for its 401). A page
+that waits for the terminal is refused every 2 s until hera confirms it, so
+`pairIn` takes its own page's refusals out again. That each list holds what
+was planted, and so fails a test that leaves it there, is proved in every
+project: `e2e/smoke.spec.ts` plants a request to another origin (a second
+page of the profile, sent to the test's own loopback server; a load that the
+page's policy refuses would not serve, since WebKit reports no request for
+one), an error thrown in a timer of the page and an error written to the
+console, and `e2e/policy.spec.ts` a string given to a markup sink. `pairIn`
+pairs a profile with no one at the
 terminal and returns once the page runs as the device that the terminal
 printed: it moves the page to Settings and reads there until that device's
 id stands, and only then awaits the line's `live`, which a pairing that is
@@ -238,6 +248,249 @@ fixtures also hold what more than one spec needs of the policy's trials: the
 waits (`LIVE_WAIT_MS`, `WORKER_WAIT_MS`), the markup sink given a string
 (`assignMarkup`), and the guard's reports awaited and taken out
 (`takeViolations`, `SINK_REFUSED`).
+
+## The look
+
+The look of the client (`docs/superpowers/specs/2026-11-17-agent-inbox-web-look-and-feel.md`)
+is the tokens of `src/styles/tokens.css`, the classes of `src/styles/base.css`
+and `chat.css`, and the components under `src/ui/look`. What can be said of
+it without a browser is said by the unit tests under `test/policy` (the
+tokens' contrast from a declared table, the sheets' pinned declarations, the
+scans). What only a browser can say is measured on the gallery, in WebKit and
+in Chromium, by `e2e/gallery.spec.ts`, and on the app's own screens by
+`e2e/look.spec.ts`.
+
+**The gallery** (`e2e/gallery/`) is a page of the tests' own: one entry of
+`states.tsx` for each state of each component, drawn by the app's own
+components over the app's own sheets, with fixture text and no word of a real
+session. With no query the page draws a section for every state that is not
+marked `page`; with `?state=<id>` it draws that state alone, a `page` state
+as the whole viewport (the frame, the navigation, a sheet, the pane);
+`?theme=light` or `dark` sets the theme as the app does. After its main
+element the page always draws its index, a hidden list of every state's id,
+component and whether it is a page, so that a spec learns the states from
+the page and imports nothing of the gallery.
+
+**It is no part of the bundle.** `npm run build` never makes it and
+`vite.config.ts` does not name it. It has a configuration of its own
+(`e2e/gallery/vite.config.ts`), which `buildGallery` of
+`e2e/support/gallery.ts` runs into a directory the caller names: the global
+setup of an end-to-end run builds it into `<state directory>/gallery`, which
+the teardown removes, and `readEnv().galleryDir` names it. A build that
+fails stops the run with what Vite said. `test/policy/bundle.test.ts` holds
+the production bundle to holding nothing of the gallery, and
+`test/policy/sources.test.ts` holds every file under `src` to importing
+nothing from outside `src`.
+
+**How one state is opened in a test.** No server serves the gallery.
+`openGallery` hands its files to the page by interception, under the
+gateway's own origin and with the five headers the gateway sent with its own
+page (the policy among them, read once from `GET /`), so the gallery runs
+under the policy the app runs under and asks the gateway for nothing:
+
+```ts
+import { expect, test } from "./fixtures";
+import { galleryStates, openGallery } from "./support/gallery";
+
+test("aSheetIsDrawn", async ({ page }) => {
+  await openGallery(page, { state: "sheet-foot", theme: "dark" });   // one state, alone
+  await expect(page.getByTestId("sheet")).toBeVisible();
+  await openGallery(page);                                           // the whole gallery
+  const states = await galleryStates(page);                          // { id, component, page } of each
+});
+```
+
+In the whole gallery a state is the section `[data-state="<id>"]`. The path
+is `/__gallery/index.html` of the gateway's origin, which the gateway itself
+does not answer; `/assets/<name>` is answered from the gallery's build for
+the files that build emitted and for no other.
+
+**The helpers** of `e2e/support/look.ts` (the addendum's 10.2) take a page as
+it stands, the gallery's or the app's:
+
+| Helper | What it does |
+|---|---|
+| `contrast(page)` | In one synchronous pass in the page: every visible text that matches `TEXT_SELECTORS`, its colour over the backgrounds from the root down to it, must be 4.5:1 or more; every boundary that matches `BOUNDARY_SELECTORS`, its border over what lies outside it (or its fill, where it draws no border), must be 3:1 or more. A disabled control and what is faded are left out. It gives `{ measured, failures }`, each failure named by its element's test id or class and its text |
+| `ring(page, target)` | The focus ring of the element `target` as the page draws it now, read by the same in-page function as `contrast`, which holds the one copy of the colour arithmetic: `{ visible, style, width, ratio }`, whether the element matches `:focus-visible`, its outline's style and width, and the ratio of the outline's colour, laid over the backgrounds from the root down to the element (the look draws the ring inside the element's edge), to those backgrounds. A caller holds the ratio to `BOUNDARY_FLOOR`, 3 |
+| `backgroundAlpha(page, target)` | The alpha of the computed background colour of `target`, read by that same function: 1 where the element's own fill lets nothing through |
+| `setTheme(page, theme)` | Sets `data-theme` on the root, as the app does; `null` takes it away |
+| `focusKept(page, act)` | The element that has the focus before `act` is the same node after it, still in the document and focused, with its selection range |
+| `literal(page, holders)` | With the hostile fixture on screen (`HOSTILE`): every element that `holders` selects has it as text; the body holds no `img`, `iframe` or `script`; no link leaves the origin without `rel="noopener noreferrer"` and `target="_blank"`; and a real click on each such link opens a page with no opener while this page stays where it is |
+| `WIDTHS` | The widths a screen is tried at: 320, 390, 700, 1,100 and 1,440 |
+| `SCREENS` | The table of the app's own screens, each a `Screen`: its `name`, `open(page)`, which brings a page to it by a paced load and returns once it is ready to be read, and `quiet`. The five roots are its rows: `stream`, `history`, `fleet`, `health` and `settings`, each opened by its path and ready once `root-title` reads its label, all quiet |
+| `idle(page, seconds, allowed?)` | With no input for that time the page began no request whose path no expression of `allowed` matches: none at all by default, since the stream is open already and its keepalives are bytes of that one answer. **Counted in the browser alone**: the development gateway's `gateway.log` holds no line for a request it answers (its lines are the server's and the engine's own events, and aiohttp's access log is off), so there is nothing of them to count there |
+| `fits(page)` | At each of `WIDTHS`, the window's height kept: the app's root names that width's layout (`one` at 320 and 390, `two` at 700, `three` at 1,100 and 1,440); neither the document nor the body holds more than the window shows, across or down; every label of the navigation fits its entry; no visible control is under 44 by 44. The window is given back its size |
+| `stores(page)` | IndexedDB holds the one database `inbox` with exactly the nine stores; its store `settings` holds at most the one key `settings`, whose record's keys are among the eight; `localStorage` and `sessionStorage` are empty and no cookie is set; the cache storage holds exactly `inbox-<bundle>` |
+| `consoleIs(guard, expected)` | The guard holds no violation and no error thrown in the page, and the console's error lines are exactly `expected`, in order; the three lists are then emptied, so that the lines a test named do not fail it at its end |
+| `cssomAdmitted(page, guard, field)` | With `field` focused, `--vvh` on the root reads a whole number of pixels and the guard holds no violation: the policy admits the one write of the CSSOM |
+| `shoot(page, name, whole?)` | Nothing unless `INBOX_SHOTS` is `1`. Else the page as it stands is drawn into four files of `e2e/screenshots/`, `<name>-<width>-<theme>.png`: in a window of 390 by 844 and in one of 1,440 by 900 (`SHOT_WINDOWS`, the projects' own two), under `light` and under `dark` (`SHOT_THEMES`), a motion drawn at its end. A shot is the window; `whole` names the one box whose content the shot must hold entire, as the gallery's box of every state is, and the window is then made as much taller as that box holds more than it shows. The page is given back its window and its theme. For the eye: never compared by pixel |
+
+`e2e/gallery.spec.ts` holds the gallery to: the floors in both themes, over
+the whole gallery and each page state, and under the pointer on a risky
+button; no state told by colour alone; every icon inside its grid, in the
+colour of what holds it, at its size; a long label wrapped and a command
+whole, and a short quick reply's chip keeping a chip's height beside one
+whose reply wraps; two options side by side laid out anew at each width the
+window is given, their labels inside them; every control 44 by 44 or more;
+the phone's keyboard, emulated by a viewport shrunk under a focused field,
+hiding the bar and keeping the field in view; a sheet at the foot on a phone
+and centred from 700; only a pane scrolling; a field's focus and selection
+kept through a redraw beside it; hostile text staying text; nothing moving
+for a reader who asked for less motion; and a tap on the end of a row being
+the row's, and no hidden button's.
+
+`e2e/look.spec.ts` holds the app's own screens to the helpers, in the four
+projects, on the worker's paired page and on the unpaired screen of a profile
+of its own: each quiet screen left alone for 30 s asks for nothing; every
+screen and the pairing screen fit at the five widths; the one navigation is a
+bar at the foot at 390, a rail of 76 pixels at 800 and the head of the
+sidebar, 220 wide, at 1,200, and is the same node throughout, the first child
+of the app's root; a click on an entry names it alone the current one and
+loads nothing, and the focus goes to the root's heading at 700 or wider and
+not under it; the title and the Inbox entry's badge carry the counts' `badge`,
+the badge is read with its unit, and one of three digits stays inside its
+entry; every screen and the pairing screen meet the floors in both themes; a
+stored theme is on the root before the app is drawn, the two `theme-color`
+metas follow a fixed choice and come back on System, and another page of the
+browser shows the choice at its next load; the stores hold what `stores`
+lists after every route was visited; the unpaired screen's field admits the
+CSSOM write; the cover is opaque, the window's size and over everything while
+the page is told it is hidden; the focus and its ring survive the freshness
+line's tick; the console holds nothing after the five roots and a reload; and
+the table of the screenshot matrix (below) names every screen and every page
+state of the gallery.
+
+**A screen added to the app adds its row to `SCREENS`, in the same task**
+(the addendum's 12.2, rule 11): `look.spec.ts` then holds it to `idle`,
+`fits`, `contrast` and the console with no further line. A screen that polls
+says `quiet: false`, and its own test gives its reads to `idle` as `allowed`.
+The same task gives the screen its row in the table of
+`e2e/screenshots/README.md`, with the sentence on what its shot must show:
+`theShotsTableNamesEveryPageStateOfTheGallery` fails until it is there. A
+state of the gallery that is marked `page` needs its row in the same way.
+
+**A route of a test and the service worker.** WebKit passes the requests of
+a page that a service worker controls by a test's `page.route`, though the
+worker listens for no request; Chromium does not. A paired page of the
+worker's profile is controlled from its second load on. So a test that
+answers the page's own requests (`look.spec.ts` replaces a sync's counts and
+holds the stream's opening, whose first frame is hera's own counts) first
+removes the worker's registration in the page and then loads it again, as
+`loadedAnew` of that spec does: the page that loads then is controlled by
+none, and its own start registers the worker anew for the load after it.
+
+### The standing rules
+
+These bind every task that draws anything, from now on (the addendum's 12.2,
+as it stands with the look built). Each is already enforced where a test is
+named.
+
+1. Use only the tokens of `tokens.css` and the classes of `base.css` and
+   `chat.css`. No colour literal, no type size, no radius and no off-scale
+   weight, line height or tracking in any sheet (`theSheetsAreClean`).
+2. A new colour, token or component enters the addendum first, then
+   `tokens.css` or `base.css` with its pinned declarations, its gallery state
+   and its contrast pairs. A screen's own sheet (`stream.css`, `item.css`,
+   `side.css`, the rest of `chat.css`) holds its layout and its own parts
+   only.
+3. State is an ARIA attribute or `data-<name>="true"`; a tone is `data-tone`.
+   No state class.
+4. No `style` attribute, prop or element; no `.style.` outside
+   `src/ui/viewport.ts` (`the sources are clean`). A theme is `data-theme`.
+5. Every word shown or spoken is a `lines.ts` member; an icon-only control is
+   a `Button` with a `name`.
+6. A field's text is its store's; its selection and focus survive a
+   re-render (`focusKept` on the screen's row of `look.spec.ts`).
+7. A control that starts a write passes `busy` to its `Button` (or sets
+   `disabled` and `aria-busy`) in the same handler, before the first await.
+8. Every time, age and date is the `Time` component.
+9. Every control is a `Button`, an anchor, a `.field` or a native control, at
+   least `2.75rem` tall, reachable by Tab; a click is on a real control.
+10. Nothing depends on colour alone, on hover alone, or on motion: a tone's
+    meaning is in its own words, and a state has a ring, a weight, a shape or
+    a word.
+11. A screen added to the app adds a row to `SCREENS` in
+    `e2e/support/look.ts` in the same task, and a new state of a component a
+    state to the gallery.
+12. The page does not scroll: a screen stands in a pane (`.col`), whose one
+    scroller is its `.scroll`; pinned parts are that scroller's siblings.
+
+### The screenshot matrix
+
+What the measurements cannot say, whether the look reads well, is said by
+eye, on pictures (the addendum's 10.2). The matrix is made by one test,
+which every other run skips:
+
+```sh
+INBOX_SHOTS=1 AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- e2e/look.spec.ts -g theScreenshotMatrix
+```
+
+`theScreenshotMatrix` removes the pictures of the run before, opens each row
+of the table of `e2e/screenshots/README.md` in turn (a screen of `SCREENS`,
+once it is live; the pairing screen of an unpaired profile, before its button
+is pressed and while hera waits with the code, by a pairing of the test's own
+that is never confirmed; the gallery whole; each `page` state of the
+gallery), calls `shoot` on it, and then holds every link of that file to
+naming a file that is there. A row is four pictures: 390 and 1,440 wide,
+light and dark. The gallery's shot is as tall as the gallery is, many
+windows at 390. No shot needs the fixture fleet yet, so `INBOX_E2E_NO_FLEET=1`
+serves in place of the commit.
+
+Each project that runs makes the same files anew, so what is left is the last
+project's, `chromium-desktop`'s; `--project=webkit-phone`, or another, after
+the test's name leaves that one engine's pictures. A phone project and a
+desktop one draw the same two windows, with and without touch.
+
+In WebKit a picture leaves a mark in the guard, and in Chromium none. Before
+it draws a page there, Playwright adds a style element of its own to the page
+and takes it away again, whatever is asked of it; the policy refuses that
+element as it refuses any, and nothing of the page is changed. So each
+picture is one report, `style-src-elem inline`, and one line of the console
+(`SHOT_REFUSAL` of `e2e/support/look.ts`), and the test asks the guard for
+exactly as many of each as it made pictures, with `takeViolations`: a
+violation of the page's own among them would still fail it.
+
+**The pictures are reviewed by eye and never compared by pixel**: open
+`e2e/screenshots/README.md`, and read each row's four pictures against its
+sentence. They hold fixture text only, and what the run's own gateway and
+its pairings gave a profile that the run removes: a device id, a key's
+fingerprint, a comparison code. **They are never committed**:
+`.gitignore` holds `e2e/screenshots/*.png`, and `every file this project
+writes is ASCII` (`test/policy/sources.test.ts`) leaves out a `.png` of that
+directory and nothing else of it. The table is committed, and
+`theShotsTableNamesEveryPageStateOfTheGallery`, which every run of the spec
+makes, holds its rows to the screens of `SCREENS`, the two of the pairing,
+the gallery and the gallery's `page` states, in that order, and each row to
+its four links and a sentence.
+
+### The look on John's devices
+
+What no headless engine shows: the true keyboard, the home indicator, the
+rubber band, the zoom on focus, the first frame of a load, and the browser's
+own bar. These rows are John's, read on the device itself, in Safari and in
+the app on the Home Screen; no test runs them, and no test opens the staging
+name.
+
+| Row | Do | Must show | Result | Date |
+|---|---|---|---|---|
+| 1 | On the iPhone, tap a field; then close the keyboard | The keyboard comes up, the field stays above it and the bottom bar is gone; after the keyboard closes the page is whole again, with the bar at the foot and nothing left short | | |
+| 2 | On the iPhone, look at the foot of a root, and of an open sheet | The bottom bar and the sheet's foot clear the home indicator, and nothing is drawn twice the inset's height above the bar | | |
+| 3 | Pull down, and push up, on each screen | The pane moves, and never the page: the bars stay where they are | | |
+| 4 | Tap each field | The page does not zoom | | |
+| 5 | With the system light, choose Dark in Settings; then reload | No light frame of the app is shown. What is seen of the bare first frame, before the app is drawn, is written down in Result | | |
+| 6 | Look at the browser's bar, and at the installed app's, with the system light, with it dark, and with Light and with Dark chosen against it | The bar takes the page's colour in the system's scheme and in the chosen one | | |
+
+Row 5 has a limit that is the design's own: nothing synchronous may hold the
+choice, so the first frame of a load, before the script has read the store,
+is drawn in the system's scheme. The app itself is never mounted under the
+wrong theme (`aStoredThemeIsOnTheRootBeforeAnythingIsDrawn`); the row is
+there to write down what that first frame looks like on the device.
+
+At this point the app's one field is the unpaired screen's, where no bottom
+bar stands, and no screen opens a sheet. So rows 1 and 2 are read whole, and
+row 4 on every field, once the plans that draw a field on a paired screen and
+the first sheet have landed; and the installed app of row 6 once the plan
+that makes the manifest has.
 
 ## Spikes
 
@@ -326,8 +579,10 @@ These bind every later change. The plan's Global Constraints
   `inbox` made, and never with a string: that call holds the one
   `as unknown as` under `src`.
 - **ASCII only**: bytes 0x20 to 0x7E and LF in every file, no TAB and no CR. A
-  character outside ASCII is written as an escape. The fixture files copied
-  byte for byte under `test/fixtures/` are the one exception.
+  character outside ASCII is written as an escape. The exceptions are the
+  fixture files copied byte for byte under `test/fixtures/` and the pictures
+  of the screenshot matrix, `e2e/screenshots/*.png`, which are never
+  committed.
 - **Every line John reads** is a member of `src/core/lines.ts`. No task
   invents a line, and lines the gateway composed are shown as they stand. In
   `src/ui` no text with a letter stands among an element's children, and no

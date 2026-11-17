@@ -147,7 +147,7 @@ test("theRealBundleMountsWithNoViolation", async ({ page, profile, guard }) => {
   await expect(page.getByTestId("device-bundle")).toHaveText(readEnv().bundle);
   const freshness = page.getByTestId("freshness");
   await expect(freshness).toHaveAttribute("data-state", "live", { timeout: LIVE_WAIT_MS });
-  expect(guard).toEqual({ violations: [], foreign: [], errors: [] });
+  expect(guard).toEqual({ violations: [], foreign: [], errors: [], console: [] });
   expect(await freshness.getAttribute("data-state")).toBe("live");
 });
 
@@ -206,7 +206,7 @@ test("theWorkerRegistersThroughTheOnePolicy", async ({ page, profile, guard }) =
   expect(registered, "the worker's registration, its scope and the origin's caches").toEqual({
     script: env.origin + "/sw.js", scope: env.origin + "/", caches: ["inbox-" + env.bundle],
   });
-  expect(guard).toEqual({ violations: [], foreign: [], errors: [] });
+  expect(guard).toEqual({ violations: [], foreign: [], errors: [], console: [] });
 
   // The header allows one name, the page made that policy first, and the sink
   // is guarded: so the registration above went through the policy `inbox`.

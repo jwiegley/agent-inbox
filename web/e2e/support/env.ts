@@ -10,6 +10,7 @@ export interface E2eEnv {
   stateDir: string;   // the gateway's state directory, the run's own
   repoRoot: string;
   bundle: string;     // the id of dist/build.json as the run began
+  galleryDir: string; // the gallery, built by the setup into the state directory (support/gallery.ts)
   servePid: number;
   fleet: boolean;     // whether the fixture fleet is up
 }
@@ -28,7 +29,7 @@ export function readEnv(): E2eEnv {
 function isEnv(value: unknown): value is E2eEnv {
   if (typeof value !== "object" || value === null) return false;
   const kinds: Record<keyof E2eEnv, string> = {
-    origin: "string", port: "number", stateDir: "string", repoRoot: "string", bundle: "string", servePid: "number", fleet: "boolean",
+    origin: "string", port: "number", stateDir: "string", repoRoot: "string", bundle: "string", galleryDir: "string", servePid: "number", fleet: "boolean",
   };
   return Object.entries(kinds).every(([key, kind]) => typeof Reflect.get(value, key) === kind);
 }
