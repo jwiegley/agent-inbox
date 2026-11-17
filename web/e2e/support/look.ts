@@ -26,9 +26,10 @@ export const TEXT_SELECTORS: readonly string[] = [
 // Every class of the look that draws a control's boundary, and the key.
 export const BOUNDARY_SELECTORS: readonly string[] = [".btn", ".field", ".chip", ".seg", ".table th button", ".pane", "kbd"];
 
-// The floors (10.1): text against what it is drawn on, and a control's boundary against what lies outside it.
+// The floors (10.1): text against what it is drawn on, and a control's
+// boundary against what lies outside it, which is a focus ring's floor too.
 const TEXT_FLOOR = 4.5;
-const BOUNDARY_FLOOR = 3;
+export const BOUNDARY_FLOOR = 3;
 
 // The hostile fixture: a session's text written as markup, a script, a frame
 // and a link that runs code. It is the gallery's own (e2e/gallery/states.tsx),
@@ -41,9 +42,32 @@ const OUTWARD_TARGET = "_blank";
 
 export interface Contrast { measured: number; failures: { what: string; ratio: number; floor: number }[] }
 
-// In the page: every text and every boundary of the page measured, in one
-// pass with no await in it, since a redraw between two steps would leave a
-// box that is no longer there.
+// A focus ring as an element draws it: whether the element shows one now,
+// its outline's style and width, and the contrast of the outline's colour
+// with what it is drawn on.
+export interface Ring { visible: boolean; style: string; width: string; ratio: number }
+
+// What `measure` is asked: the selectors of the page's texts and boundaries
+// with their floors, the one element whose focus ring is read, and the one
+// element whose background's alpha is read. An empty list selects nothing,
+// and null is no element.
+interface Asked {
+  text: readonly string[];
+  boundary: readonly string[];
+  textFloor: number;
+  boundaryFloor: number;
+  ringed: Element | null;
+  filled: Element | null;
+}
+
+// What `measure` gives: the page's contrast, and what it read of each of the two elements, null where none was named.
+interface Measured { contrast: Contrast; ring: Ring | null; alpha: number | null }
+
+// In the page: every measurement of colour that this file makes, in the one
+// function that holds its arithmetic: how a computed colour is read, how one
+// is laid over another, and WCAG's ratio of two. It is one pass with no await
+// in it, since a redraw between two steps would leave a box that is no longer
+// there.
 //
 // A text is an element that matches a selector of `text`, is seen, holds a
 // text node of its own that is not white space (a field: a value that is
@@ -64,7 +88,13 @@ export interface Contrast { measured: number; failures: { what: string; ratio: n
 // A background is an element's background colour and, over it, a background
 // image that is a linear gradient of one colour. A colour is read in the
 // three forms the engines write one: rgb(), rgba() and color(srgb).
-function measure(p: { text: readonly string[]; boundary: readonly string[]; textFloor: number; boundaryFloor: number }): Contrast {
+//
+// The focus ring of `ringed` is its outline. The look draws it inside the
+// element's own edge, so what it is drawn on is the backgrounds from the root
+// down to the element, its own among them; the outline's colour, laid over
+// them, is held against them. The alpha of `filled` is that of its own
+// background colour, as it is computed.
+function measure(p: Asked): Measured {
   type Rgba = readonly [number, number, number, number];
   const COLOUR = /rgba?\([^)]*\)|color\(srgb [^)]*\)/g;
 
@@ -151,18 +181,21 @@ function measure(p: { text: readonly string[]; boundary: readonly string[]; text
     return (element.getAttribute("data-testid") ?? element.getAttribute("class") ?? element.tagName.toLowerCase()) + ": " + text.trim().slice(0, 40);
   };
 
+  // What the selectors select of the page; nothing where there is none of them.
+  const all = (selectors: readonly string[]): Element[] => (selectors.length > 0 ? [...document.querySelectorAll(selectors.join(", "))] : []);
+
   const result: Contrast = { measured: 0, failures: [] };
   const note = (element: Element, measured: number, floor: number): void => {
     result.measured += 1;
     if (!(measured >= floor)) result.failures.push({ what: named(element), ratio: Math.round(measured * 100) / 100, floor });
   };
 
-  for (const element of document.querySelectorAll(p.text.join(", "))) {
+  for (const element of all(p.text)) {
     if (!seen(element) || faded(element) || words(element) === "") continue;
     const stack = stackOf(element, true);
     note(element, ratio(over(parse(getComputedStyle(element).color), stack), stack), p.textFloor);
   }
-  const bounded = new Set(document.querySelectorAll(p.boundary.join(", ")));
+  const bounded = new Set(all(p.boundary));
   for (const element of bounded) {
     if (!seen(element) || faded(element)) continue;
     const outside = stackOf(element, false), drawn = edges(element);
@@ -175,7 +208,16 @@ function measure(p: { text: readonly string[]; boundary: readonly string[]; text
     if (group !== null && bounded.has(group) && edges(group).length > 0) continue;
     note(element, ratio(laid(element, outside), outside), p.boundaryFloor);
   }
-  return result;
+
+  const ringOf = (element: Element): Ring => {
+    const style = getComputedStyle(element), behind = stackOf(element, true);
+    return { visible: element.matches(":focus-visible"), style: style.outlineStyle, width: style.outlineWidth, ratio: ratio(over(parse(style.outlineColor), behind), behind) };
+  };
+  return {
+    contrast: result,
+    ring: p.ringed === null ? null : ringOf(p.ringed),
+    alpha: p.filled === null ? null : parse(getComputedStyle(p.filled).backgroundColor)[3],
+  };
 }
 
 // The contrast of the page as it stands (10.1): every text against 4.5 and
@@ -183,7 +225,43 @@ function measure(p: { text: readonly string[]; boundary: readonly string[]; text
 // elements were held to a floor; a failure names its element by its test id
 // or its class and the first 40 characters of its text.
 export async function contrast(page: Page): Promise<Contrast> {
-  return page.evaluate(measure, { text: TEXT_SELECTORS, boundary: BOUNDARY_SELECTORS, textFloor: TEXT_FLOOR, boundaryFloor: BOUNDARY_FLOOR });
+  const found = await page.evaluate(measure, {
+    text: TEXT_SELECTORS, boundary: BOUNDARY_SELECTORS, textFloor: TEXT_FLOOR, boundaryFloor: BOUNDARY_FLOOR, ringed: null, filled: null,
+  });
+  return found.contrast;
+}
+
+// `measure` asked of the one element `target` alone, for its ring or for its
+// fill: no text and no boundary of the page is measured with it.
+async function measuredOf(page: Page, target: Locator, what: "ring" | "fill"): Promise<Measured> {
+  const element = await target.elementHandle();
+  try {
+    return await page.evaluate(measure, {
+      text: [], boundary: [], textFloor: TEXT_FLOOR, boundaryFloor: BOUNDARY_FLOOR,
+      ringed: what === "ring" ? element : null, filled: what === "fill" ? element : null,
+    });
+  } finally {
+    await element.dispose();
+  }
+}
+
+// The focus ring of `target` as the page draws it now (2.4; 10.1), by
+// `measure` above: whether the element shows one, the outline's style and
+// width, and the ratio of the outline's colour, laid over the backgrounds
+// from the root down to the element, to those backgrounds. A caller holds
+// the ratio to its floor.
+export async function ring(page: Page, target: Locator): Promise<Ring> {
+  const found = (await measuredOf(page, target, "ring")).ring;
+  if (found === null) throw new Error("no ring was read");
+  return found;
+}
+
+// The alpha of the computed background colour of `target`, by `measure`
+// above: 1 where the element's own fill lets nothing through.
+export async function backgroundAlpha(page: Page, target: Locator): Promise<number> {
+  const found = (await measuredOf(page, target, "fill")).alpha;
+  if (found === null) throw new Error("no background was read");
+  return found;
 }
 
 // The theme, as the app sets it: the attribute on the root; null takes it away, and the page follows the system.

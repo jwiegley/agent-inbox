@@ -18,7 +18,7 @@
 // page is a plain function given to page.evaluate, and nothing of src/.
 import type { BrowserContext, Page } from "@playwright/test";
 import { expect, LIVE_WAIT_MS, paced, test } from "./fixtures";
-import { consoleIs, contrast, cssomAdmitted, fits, focusKept, idle, SCREENS, setTheme, stores } from "./support/look";
+import { backgroundAlpha, BOUNDARY_FLOOR, consoleIs, contrast, cssomAdmitted, fits, focusKept, idle, ring, SCREENS, setTheme, stores } from "./support/look";
 import type { Screen } from "./support/look";
 
 // The five entries of the one navigation, in their order: each one's test id, the path it leads to and the label it shows.
@@ -46,9 +46,6 @@ const BADGE_UNIT = "blocking or time-sensitive";
 // What a test plants on the window: a mark that a load of the page would lose, and the theme the root had at the mount.
 const MARK = "inboxLookMark";
 const AT_MOUNT = "inboxLookThemeAtMount";
-
-// The floor of a boundary against what it is drawn on (10.1).
-const BOUNDARY_FLOOR = 3;
 
 // The sync and the stream, among the requests of a page.
 const SYNC = (url: URL): boolean => url.pathname === "/v1/sync";
@@ -253,57 +250,6 @@ async function unheld(page: Page): Promise<void> {
   await paced(page);
   await page.reload();
   await live(page);
-}
-
-// The alpha of a computed colour, in any of the three forms an engine writes one.
-function alpha(colour: string): number {
-  const inner = /^(?:rgba?\(|color\(srgb )([^)]*)\)$/.exec(colour)?.[1];
-  if (inner === undefined) throw new Error("not a colour this spec reads: " + colour);
-  const parts = inner.split(/[\s,/]+/).filter((part) => part !== "").map(Number);
-  if (parts.length < 3 || parts.length > 4 || parts.some((part) => Number.isNaN(part))) throw new Error("not a colour this spec reads: " + colour);
-  return parts[3] ?? 1;
-}
-
-interface Ring { visible: boolean; style: string; width: string; ratio: number }
-
-// In the page: the focus ring of `element`: whether the element shows one,
-// the outline's style and width, and the contrast of the outline's colour
-// with what it is drawn on. The ring is inside the element's edge, so that is
-// the backgrounds from the root down to the element, its own among them,
-// over the white of a page with none. The ratio is WCAG's, of the outline
-// laid over those backgrounds against them.
-function ring(element: Element): Ring {
-  type Rgba = readonly [number, number, number, number];
-  const parse = (text: string): Rgba => {
-    const legacy = /^rgba?\(([^)]*)\)$/.exec(text), modern = /^color\(srgb ([^)]*)\)$/.exec(text);
-    const scale = legacy !== null ? 1 : 255;
-    const [r, g, b, a] = ((legacy ?? modern)?.[1] ?? "").split(/[\s,/]+/).filter((part) => part !== "").map(Number);
-    if (r === undefined || g === undefined || b === undefined || [r, g, b, a ?? 1].some((n) => Number.isNaN(n))) throw new Error("not a colour this spec reads: " + text);
-    return [r * scale, g * scale, b * scale, a ?? 1];
-  };
-  const over = (top: Rgba, under: Rgba): Rgba => {
-    const whole = top[3] + under[3] * (1 - top[3]);
-    if (whole === 0) return [0, 0, 0, 0];
-    const channel = (i: 0 | 1 | 2): number => (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / whole;
-    return [channel(0), channel(1), channel(2), whole];
-  };
-  const luminance = (colour: Rgba): number => {
-    const linear = (value: number): number => {
-      const s = value / 255;
-      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-    };
-    return 0.2126 * linear(colour[0]) + 0.7152 * linear(colour[1]) + 0.0722 * linear(colour[2]);
-  };
-  const line: Element[] = [];
-  for (let at: Element | null = element; at !== null; at = at.parentElement) line.unshift(at);
-  let behind: Rgba = [255, 255, 255, 1];
-  for (const at of line) behind = over(parse(getComputedStyle(at).backgroundColor), behind);
-  const style = getComputedStyle(element);
-  const one = luminance(over(parse(style.outlineColor), behind)), other = luminance(behind);
-  return {
-    visible: element.matches(":focus-visible"), style: style.outlineStyle, width: style.outlineWidth,
-    ratio: (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05),
-  };
 }
 
 // The focus moved by the keyboard until `testid` has it. Tab moves it; where
@@ -596,11 +542,11 @@ test("theCoverIsOpaqueAndOverEverything", async ({ page }) => {
     const rect = element.getBoundingClientRect(), centre = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2);
     return {
       box: [rect.left, rect.top, rect.width, rect.height], window: [0, 0, window.innerWidth, window.innerHeight],
-      background: getComputedStyle(element).backgroundColor, holdsTheCentre: centre !== null && element.contains(centre),
+      holdsTheCentre: centre !== null && element.contains(centre),
     };
   });
   expect(over.box).toEqual(over.window);
-  expect(alpha(over.background)).toBe(1);
+  expect(await backgroundAlpha(page, cover)).toBe(1);
   expect(over.holdsTheCentre).toBe(true);
 
   // Told that it is visible again, it draws no cover and goes live again.
@@ -625,7 +571,7 @@ test("focusSurvivesTheFreshnessLinesTick", async ({ page }) => {
     await expect(line).not.toHaveText(before);
   });
   // The ring that the keyboard's focus draws, against the bar behind it.
-  const drawnRing = await entry.evaluate(ring);
+  const drawnRing = await ring(page, entry);
   expect([drawnRing.visible, drawnRing.style, drawnRing.width]).toEqual([true, "solid", "2px"]);
   expect(drawnRing.ratio).toBeGreaterThanOrEqual(BOUNDARY_FLOOR);
 });
