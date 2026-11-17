@@ -1,23 +1,120 @@
-// The freshness line's first segment (C10.2; the design, 7.4): what the page
-// hears of hera. Only the state live reads live; every other state reads
+// The freshness line (C10.2; the design, 7.4). Its first segment is what the
+// page hears of hera: only the state live reads live; every other state reads
 // offline with the time of the last sync; hera's refusal stands in the
 // segment's place as it was sent, and the clock line comes before it. The
-// segments after the first are the health's and the counts', and no part of
-// this module.
+// segments after the first are the device's alarms, then what the gateway's
+// health and counts report amiss, in C10.2's order, and the line joins them
+// with a middle dot between spaces.
 //
-// The tests under a Swift file's name are that file's tests on this segment:
-// the Swift's ConnectionState.live is the state live, and its offline is any
-// other state, here backoff. A moment is a number of milliseconds where the
-// Swift has a Date, so its 4.999 s is 4,999 ms.
+// The tests under a Swift file's name are that file's tests: the Swift's
+// ConnectionState.live is the state live, and its offline is any other state,
+// here backoff; its `refusal` is the connection's refusalLine. A moment is a
+// number of milliseconds where the Swift has a Date, so its 4.999 s is
+// 4,999 ms. The Swift's `buildDaysLeft` and its `Build expires` segment have
+// no counterpart, a web client having no build expiry (the port ledger), so
+// an expected line is the Swift's without that segment. Every Health is read
+// by decodeHealth, never built as a value.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7".
 import { describe, expect, it } from "vitest";
+import * as L from "../../../src/core/lines";
 import type { Connection, SyncState } from "../../../src/core/net/sync";
-import { connectionSegment } from "../../../src/core/stream/freshness";
-import { parseWireTime } from "../../../src/core/wire/time";
+import { connectionSegment, freshnessSegments, freshnessText } from "../../../src/core/stream/freshness";
+import type { Segment } from "../../../src/core/stream/freshness";
+import { decodeHealth } from "../../../src/core/wire/health";
+import type { Health } from "../../../src/core/wire/health";
+import { parseJson } from "../../../src/core/wire/json";
+import type { JsonValue } from "../../../src/core/wire/json";
+import { decodeCounts } from "../../../src/core/wire/sync";
+import type { Counts } from "../../../src/core/wire/sync";
+import { formatWireTime, parseWireTime } from "../../../src/core/wire/time";
 import { T0 } from "../../support/keys";
+import { fixture } from "../../support/node";
 
 // T0 is 2026-11-07T22:20:05Z, 14:20:05 in Los Angeles.
 const c: Connection = { lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null };
 const LA = "America/Los_Angeles";
+
+// The Swift's connections: live, hera last heard at `heardMs`; and offline, the last sync at `syncedMs` or none.
+function liveSince(heardMs: number): [SyncState["name"], Connection] {
+  return ["live", { ...c, lastHeardMs: heardMs }];
+}
+
+function offlineSince(syncedMs: number | null): [SyncState["name"], Connection] {
+  return ["backoff", { ...c, lastSyncedMs: syncedMs }];
+}
+
+// What a translated test gives the line: a connection, live and heard 4 s ago
+// when none is given, hera's refusal, the alarms that stand, the health and
+// the counts, and the zone, Los Angeles when none is given. The clock is T0.
+interface Given { connection?: [SyncState["name"], Connection]; refusal?: string; alarms?: number; health?: Health | null; counts?: Counts | null; zone?: string }
+
+function segmentsOf(given: Given = {}): Segment[] {
+  const [state, connection] = given.connection ?? liveSince(T0 - 4_000);
+  return freshnessSegments({
+    state, connection: { ...connection, refusalLine: given.refusal ?? null }, alarms: given.alarms ?? 0, health: given.health ?? null,
+    counts: given.counts ?? null, nowMs: T0, timeZone: given.zone ?? LA,
+  });
+}
+
+// The segments' texts (the Swift's `segments`).
+function texts(given: Given = {}): string[] {
+  return segmentsOf(given).map((segment) => segment.text);
+}
+
+// The texts after the first, which is the connection's or the refusal's.
+function others(given: Given = {}): string[] {
+  return texts(given).slice(1);
+}
+
+// A health snapshot holding only the sections given, each a `"key": value` fragment of C10.1's JSON.
+function healthOf(...sections: string[]): Health {
+  return decodeHealth(parseJson("{" + sections.join(", ") + "}"));
+}
+
+// `text` as a JSON string, or `null` for none.
+function quoted(text: string | null): string {
+  return text === null ? "null" : JSON.stringify(text);
+}
+
+function scanner(silent: number): string {
+  return '"scanner": {"last_pass_at": null, "last_pass_ok": true, "silent_s": ' + silent + ', "hosts_ok": [], "hosts_failed": []}';
+}
+
+// `hosts[]`, one entry for each [name, reachable, since], `since` a moment or none.
+function hosts(...entries: [string, boolean, number | null][]): string {
+  const objects = entries.map(([name, reachable, sinceMs]) =>
+    '{"host": "' + name + '", "reachable": ' + reachable + ', "since": ' + quoted(sinceMs === null ? null : formatWireTime(sinceMs))
+    + ', "open_items": 1, "blocking_items": 0}');
+  return '"hosts": [' + objects.join(", ") + "]";
+}
+
+function writes(enabled: boolean, killSwitch: boolean = false): string {
+  return '"writes": {"enabled": ' + enabled + ', "kill_switch": ' + killSwitch + ', "breaker": {"tripped": ' + killSwitch
+    + ', "since": null, "cause": null}, "paused": [{"path": "router", "cause": "router_drift", "since": null}]}';
+}
+
+function notifier(state: string, since: string | null = null): string {
+  return '"notifier": {"state": ' + quoted(state) + ', "since": ' + quoted(since) + ', "sent_today": 0, "limit": 500, "mode": "normal"}';
+}
+
+// A notifier in `mode`, with `sent` notifications of its day's `limit` sent.
+function limited(state: string, mode: string, sent: number = 312, limit: number = 500): string {
+  return '"notifier": {"state": ' + quoted(state) + ', "since": null, "sent_today": ' + sent + ', "limit": ' + limit + ', "mode": ' + quoted(mode) + "}";
+}
+
+function countsOf(check: number, unreachable: { [host: string]: number } = {}): Counts {
+  return { unread: 3, blocking: 1, rest: 2, badge: 1, check, unreachable };
+}
+
+// Segments of these texts, for the line that joins them: the kinds are not read by it.
+function plain(...words: string[]): Segment[] {
+  return words.map((text) => ({ kind: "connection", text }));
+}
+
+// The sample stream-basic's health and counts, as every sync serves them.
+const BASIC = parseJson(fixture("stream-basic")) as { counts: JsonValue; health: JsonValue };
 
 describe("the first segment", () => {
   it("only the state live reads live (7.4)", () => {
@@ -55,6 +152,61 @@ describe("a fault (7.4)", () => {
   });
 });
 
+// The plan's own cases on the segments after the first.
+describe("the line's segments (C10.2)", () => {
+  it("everySegmentInOrder", () => {
+    const health = decodeHealth(parseJson('{"writes":{"enabled":false,"kill_switch":true,"breaker":{"tripped":false,"since":null,"cause":null},"paused":[]},' +
+      '"scanner":{"last_pass_at":"2026-11-07T22:08:00.000Z","last_pass_ok":true,"silent_s":720,"hosts_ok":["hera"],"hosts_failed":["clio"]},' +
+      '"hosts":[{"host":"clio","reachable":false,"since":"2026-11-07T20:20:05.000Z","open_items":11,"blocking_items":9}],' +
+      '"notifier":{"state":"down","since":"2026-11-07T22:02:00.000Z","sent_today":0,"limit":500,"mode":"normal"}}'));
+    const counts = { unread: 44, blocking: 12, rest: 32, badge: 9, check: 1, unreachable: { clio: 11 } };
+    const segments = freshnessSegments({ state: "live", connection: c, alarms: 1, health, counts, nowMs: T0 + 4_000, timeZone: "America/Los_Angeles" });
+    expect(freshnessText(segments)).toBe("Live \u00B7 synced 4 s ago \u00B7 1 alarm \u00B7 Answers paused on hera \u00B7 Scanner silent 12 min: the stream may be incomplete \u00B7 clio unreachable 2h \u00B7 Notifications down since 14:02 \u00B7 1 to check");
+    expect(segments.map((s) => s.kind)).toEqual(["connection", "alarms", "answersPaused", "scannerSilent", "hostUnreachable", "notificationsDown", "toCheck"]);
+  });
+
+  it("whatHeraHasNotSentAddsNothing", () => {
+    expect(freshnessSegments({ state: "syncing", connection: { ...c, lastSyncedMs: null }, alarms: 0, health: null, counts: null, nowMs: T0, timeZone: "UTC" }))
+      .toEqual([{ kind: "connection", text: "Offline" }]);
+  });
+
+  // The coordinator's ruling on the closing wave's fault: the first segment is
+  // connectionSegment's text whatever it reads, so a fault's line stands
+  // there, and the segments after it follow as they do after any other.
+  it("aFaultsLineIsTheFirstSegmentAndTheOthersFollowAsBefore", () => {
+    const amiss = healthOf(writes(false), scanner(720), hosts(["clio", false, T0 - 7_200_000]), notifier("down", "2026-11-07T22:02:00.000Z"));
+    const after = ["2 alarms", "Answers paused on hera", "Scanner silent 12 min: the stream may be incomplete", "clio unreachable 2h",
+      "Notifications down since 14:02", "1 to check"];
+    const lines: [Connection["fault"], string][] = [["store", "Store could not be read."], ["decode", "hera's answer could not be read."],
+      ["internal", "This page stopped on an error. Reload it."]];
+    for (const [fault, line] of lines) {
+      const segments = segmentsOf({ connection: ["backoff", { ...c, fault }], alarms: 2, health: amiss, counts: countsOf(1) });
+      expect(segments.map((segment) => segment.text), line).toEqual([line, ...after]);
+      expect(segments[0], line).toEqual({ kind: "connection", text: line });
+    }
+    // The same segments follow a connection with no fault, and the line that is live.
+    expect(others({ connection: offlineSince(T0), alarms: 2, health: amiss, counts: countsOf(1) })).toEqual(after);
+    expect(texts({ connection: ["live", { ...c, lastHeardMs: T0 - 4_000, fault: "store" }], alarms: 2, health: amiss, counts: countsOf(1) }))
+      .toEqual(["Live \u00B7 synced 4 s ago", ...after]);
+  });
+
+  // A caller finds a segment by what it is, never by its text: each segment
+  // says its kind, a limited notifier's and each unreachable host's among them.
+  it("eachSegmentSaysWhatItIs", () => {
+    const limitedDay = healthOf(writes(false), scanner(300), hosts(["clio", false, null], ["hera", true, null], ["vulcan", false, T0 - 60_000]),
+      limited("ok", "summaries"));
+    expect(segmentsOf({ alarms: 3, health: limitedDay, counts: countsOf(2) })).toEqual([
+      { kind: "connection", text: "Live \u00B7 synced 4 s ago" }, { kind: "alarms", text: "3 alarms" },
+      { kind: "answersPaused", text: "Answers paused on hera" },
+      { kind: "scannerSilent", text: "Scanner silent 5 min: the stream may be incomplete" },
+      { kind: "hostUnreachable", text: "clio unreachable" }, { kind: "hostUnreachable", text: "vulcan unreachable 1m" },
+      { kind: "notificationsLimited", text: "Notifications limited to summaries: 312 of 500 today" }, { kind: "toCheck", text: "2 to check" },
+    ]);
+    // hera's refusal is the connection's segment too.
+    expect(segmentsOf({ refusal: "Not sent: hera refused (500)" })).toEqual([{ kind: "connection", text: "Not sent: hera refused (500)" }]);
+  });
+});
+
 describe("FreshnessAndBuildContractTests.swift", () => {
   it("liveCountsWholeSecondsRoundedDownAndNeverNegative", () => {
     const cases: [number, string][] = [
@@ -76,24 +228,177 @@ describe("FreshnessAndBuildContractTests.swift", () => {
     expect(connectionSegment("backoff", { ...c, lastSyncedMs: null }, T0, LA)).toBe("Offline");
   });
 
-  // The first half: hera's line stands in the first segment's place as it was
-  // sent, whatever the connection. The half on the segments that follow it is
-  // owed with those segments (the port ledger).
+  // hera's line stands in the first segment's place as it was sent, whatever
+  // the connection, and the segments after it are what they would be after
+  // any other first segment.
   it("aRefusalReplacesTheFirstSegmentAndOnlyIt", () => {
     const line = "  Request refused: **this** device's clock\u2028is off [by](more) than a minute. ";
     const connections: [SyncState["name"], Connection][] = [["backoff", { ...c, lastSyncedMs: T0 }], ["backoff", { ...c, lastSyncedMs: null }], ["live", { ...c, lastHeardMs: T0 }]];
     for (const [state, connection] of connections)
       expect(connectionSegment(state, { ...connection, refusalLine: line }, T0, LA), state + " " + connection.lastSyncedMs).toBe(line);
+    const paused = healthOf(writes(false));
+    for (const connection of [offlineSince(T0), offlineSince(null), liveSince(T0)])
+      expect(texts({ connection, refusal: line, health: paused, counts: countsOf(2) }), connection[0] + " " + connection[1].lastSyncedMs)
+        .toEqual([line, "Answers paused on hera", "2 to check"]);
+  });
+
+  // The segments that follow
+
+  it("answersPausedFollowsWritesEnabledAlone", () => {
+    expect(others({ health: healthOf(writes(false)) })).toEqual(["Answers paused on hera"]);
+    expect(others({ health: healthOf(writes(false, true)) })).toEqual(["Answers paused on hera"]);
+    // A kill switch, a tripped breaker and a paused path say nothing here while `enabled` is true.
+    expect(others({ health: healthOf(writes(true, true)) })).toEqual([]);
+    expect(others({ health: healthOf(writes(true)) })).toEqual([]);
+  });
+
+  it("scannerSilentFromFiveMinutesInWholeMinutes", () => {
+    const silent: [number, number][] = [[300, 5], [359, 5], [360, 6], [720, 12], [3_600, 60], [86_400, 1_440]];
+    for (const [seconds, minutes] of silent)
+      expect(others({ health: healthOf(scanner(seconds)) }), seconds + " s").toEqual(["Scanner silent " + minutes + " min: the stream may be incomplete"]);
+    for (const seconds of [0, 40, 299]) expect(others({ health: healthOf(scanner(seconds)) }), seconds + " s").toEqual([]);
+  });
+
+  // F19 of the native plan: before the scanner's first pass hera sends
+  // `silent_s` and `last_pass_ok` null; the snapshot is read, and the silence
+  // gives no segment, while the rest of the snapshot still speaks.
+  it("aScannerBeforeItsFirstPassGivesNoSilenceSegment", () => {
+    const before = '"scanner": {"last_pass_at": null, "last_pass_ok": null, "silent_s": null, "hosts_ok": [], "hosts_failed": []}';
+    expect(others({ health: healthOf(before) })).toEqual([]);
+    expect(others({ health: healthOf(before, writes(false)) })).toEqual(["Answers paused on hera"]);
+  });
+
+  it("eachUnreachableHostNamesItsAgeInTheGatewaysOrder", () => {
+    const snapshot = healthOf(hosts(
+      ["hera", true, null],
+      ["clio", false, T0 - (2 * 3600 + 59) * 1000],
+      ["andoria-08", false, T0 - 11 * 60 * 1000],
+      ["vulcan", false, T0 - 3 * 86_400 * 1000],
+      ["nyx", true, T0 - 3_600_000]));   // reachable: its `since` is not an outage
+    expect(others({ health: snapshot })).toEqual(["clio unreachable 2h", "andoria-08 unreachable 11m", "vulcan unreachable 3d"]);
+  });
+
+  it("anUnreachableHostsAgeReadsAsTheRowsDoes", () => {
+    const ages: [number, string][] = [
+      [T0 - 30_000, "now"], [T0 - 59_999, "now"], [T0 - 60_000, "1m"], [T0 - 3_599_000, "59m"], [T0 - 3_600_000, "1h"], [T0 - 86_400_000, "1d"],
+      [T0 + 90_000, "now"],      // a `since` after the device's clock counts as no time
+    ];
+    for (const [since, age] of ages)
+      expect(others({ health: healthOf(hosts(["clio", false, since])) }), age + " " + since).toEqual(["clio unreachable " + age]);
+    // A snapshot with no `since` for a host that is not reachable: the segment names no age, and the host still shows.
+    expect(others({ health: healthOf(hosts(["clio", false, null])) })).toEqual(["clio unreachable"]);
+  });
+
+  it("notificationsDownOnlyWhileDownAndAtTheTimeInTheZone", () => {
+    const since = "2026-11-07T22:02:00.000Z";
+    expect(others({ health: healthOf(notifier("down", since)) })).toEqual(["Notifications down since 14:02"]);
+    expect(others({ health: healthOf(notifier("down", since)), zone: "UTC" })).toEqual(["Notifications down since 22:02"]);
+    for (const state of ["off", "ok", "Down", "down "]) expect(others({ health: healthOf(notifier(state, since)) }), JSON.stringify(state)).toEqual([]);
+    // A notifier that is down with no time given: the segment shows, with no time.
+    expect(others({ health: healthOf(notifier("down")) })).toEqual(["Notifications down"]);
+  });
+
+  it("notificationsLimitedOnlyWhileOkAndInALimitedMode", () => {
+    expect(others({ health: healthOf(limited("ok", "summaries")) })).toEqual(["Notifications limited to summaries: 312 of 500 today"]);
+    expect(others({ health: healthOf(limited("ok", "health_only", 451)) })).toEqual(["Notifications limited to health notices: 451 of 500 today"]);
+    expect(others({ health: healthOf(limited("ok", "summaries", 300, 480)) }))
+      .toEqual(["Notifications limited to summaries: 300 of 480 today"]);                    // {limit} is notifier.limit
+    const none: [string, string][] = [["ok", "normal"], ["off", "summaries"], ["down", "health_only"], ["ok", "Summaries"], ["ok", ""]];
+    for (const [state, mode] of none) {
+      const found = others({ health: healthOf(limited(state, mode)) });
+      expect(found.some((text) => text.startsWith("Notifications limited")), state + " " + mode).toBe(false);
+    }
+    expect(L.notificationsLimited("summaries", 312, 500)).toBe("Notifications limited to summaries: 312 of 500 today");
+    expect(L.notificationsLimited("normal", 0, 500)).toBeNull();
+    // Its place in C10.2's order: where the notifier's segment stands, after the hosts' and before `{n} to check`. The
+    // Swift's line holds `Build expires in 1 day` between the two, which has no counterpart.
+    const placed = healthOf(limited("ok", "health_only", 451), hosts(["clio", false, T0 - 7_200_000]));
+    expect(others({ health: placed, counts: countsOf(2) }))
+      .toEqual(["clio unreachable 2h", "Notifications limited to health notices: 451 of 500 today", "2 to check"]);
+  });
+
+  it("toCheckIsTheGatewaysCount", () => {
+    expect(others({ counts: countsOf(1) })).toEqual(["1 to check"]);
+    expect(others({ counts: countsOf(12) })).toEqual(["12 to check"]);
+    expect(others({ counts: countsOf(0) })).toEqual([]);
+    // The rows on unreachable hosts are the title's, not the line's: the hosts come from the health snapshot.
+    expect(others({ counts: countsOf(0, { clio: 2 }) })).toEqual([]);
+    expect(others({ counts: null })).toEqual([]);
+  });
+
+  it("whatHeraHasNotSentAddsNothing", () => {
+    expect(texts()).toEqual(["Live \u00B7 synced 4 s ago"]);
+    expect(texts({ health: healthOf(), counts: null })).toEqual(["Live \u00B7 synced 4 s ago"]);
+    const quiet = healthOf(scanner(40), hosts(["clio", true, null]), writes(true), notifier("ok"));
+    expect(texts({ health: quiet, counts: countsOf(0) })).toEqual(["Live \u00B7 synced 4 s ago"]);
+  });
+
+  it("everySegmentAfterARefusalInTheOrderOfTheDesign", () => {
+    const snapshot = healthOf(
+      notifier("down", "2026-11-07T22:02:00.000Z"), writes(false), scanner(720),
+      hosts(["clio", false, T0 - 7_200_000]));   // the keys' order in the JSON does not matter
+    const all = segmentsOf({ connection: offlineSince(T0), refusal: "Not sent: hera refused (500)", health: snapshot, counts: countsOf(1) });
+    expect(all.map((segment) => segment.text)).toEqual(["Not sent: hera refused (500)", "Answers paused on hera",
+      "Scanner silent 12 min: the stream may be incomplete", "clio unreachable 2h",
+      "Notifications down since 14:02", "1 to check"]);
+    expect(freshnessText(all)).toBe("Not sent: hera refused (500) \u00B7 Answers paused on hera"
+      + " \u00B7 Scanner silent 12 min: the stream may be incomplete \u00B7 clio unreachable 2h"
+      + " \u00B7 Notifications down since 14:02 \u00B7 1 to check");
+  });
+
+  // F2 of the native plan: the device's standing alarms are the line's second
+  // segment, right after the connection or hera's refusal, so that a line cut
+  // short keeps them: `1 alarm`, `{n} alarms`, and nothing while none stands.
+  it("theStandingAlarmsAreTheSecondSegment", () => {
+    expect(texts({ alarms: 0 })).toEqual(["Live \u00B7 synced 4 s ago"]);
+    expect(texts({ alarms: 1 })).toEqual(["Live \u00B7 synced 4 s ago", "1 alarm"]);
+    expect(texts({ alarms: 3 })).toEqual(["Live \u00B7 synced 4 s ago", "3 alarms"]);
+    const paused = healthOf(writes(false));
+    expect(texts({ connection: offlineSince(null), refusal: "Not sent: hera refused (500)", alarms: 2, health: paused, counts: countsOf(1) }))
+      .toEqual(["Not sent: hera refused (500)", "2 alarms", "Answers paused on hera", "1 to check"]);
+    expect(L.standingAlarms(1)).toBe("1 alarm");
+    expect(L.standingAlarms(2)).toBe("2 alarms");
+  });
+
+  it("theLineJoinsWithAMiddleDotBetweenSpaces", () => {
+    expect(freshnessText(plain("a", "b", "c"))).toBe("a\u0020\u00B7\u0020b\u0020\u00B7\u0020c");
+    expect(freshnessText(plain("Offline"))).toBe("Offline");
+    expect(freshnessText([])).toBe("");
+  });
+
+  // The Swift's second line, on the day's reconciliation, is owed with the
+  // health view (the port ledger).
+  it("theFixtureReadsAsTheDesignShowsIt", () => {
+    const line = freshnessText(segmentsOf({ health: decodeHealth(BASIC.health), counts: decodeCounts(BASIC.counts) }));
+    expect(line).toBe("Live \u00B7 synced 4 s ago \u00B7 clio unreachable 1h");
   });
 });
 
 describe("FreshnessAndBuildTests.swift", () => {
+  // The Swift's line holds `Build expires in 2 days` before `1 to check`: a
+  // web client has no build expiry (the port ledger).
+  it("everySegmentInOrder", () => {
+    const h = decodeHealth(parseJson('{"scanner": {"last_pass_at": null, "last_pass_ok": false, "silent_s": 720, "hosts_ok": [], "hosts_failed": ["clio"]}, '
+      + '"hosts": [{"host": "clio", "reachable": false, "since": "2026-11-07T20:20:05.000Z", "open_items": 2, "blocking_items": 1}], '
+      + '"writes": {"enabled": false, "kill_switch": true, "breaker": {"tripped": false, "since": null, "cause": null}, "paused": []}, '
+      + '"notifier": {"state": "down", "since": "2026-11-07T22:02:00.000Z", "sent_today": 0, "limit": 500, "mode": "normal"}}'));
+    const counts: Counts = { unread: 3, blocking: 1, rest: 2, badge: 1, check: 1, unreachable: { clio: 2 } };
+    expect(texts({ connection: liveSince(T0 - 4_000), health: h, counts }))
+      .toEqual(["Live \u00B7 synced 4 s ago", "Answers paused on hera", "Scanner silent 12 min: the stream may be incomplete",
+        "clio unreachable 2h", "Notifications down since 14:02", "1 to check"]);
+  });
+
   // The Swift's first line also says that a build with five days left adds no
-  // segment: a web client has no build expiry (the port ledger).
+  // segment: a web client has no build expiry (the port ledger). Each line is
+  // held on the first segment and on the segments whole.
   it("offlineAndRefusal", () => {
     expect(connectionSegment("backoff", { ...c, lastSyncedMs: T0 - 3_600_000 }, T0, LA)).toBe("Offline \u00B7 last synced 13:20");
     expect(connectionSegment("backoff", { ...c, lastSyncedMs: null }, T0, LA)).toBe("Offline");
     expect(connectionSegment("backoff", { ...c, refusalLine: "Request refused: this device's clock is off by more than a minute." }, T0, LA))
+      .toBe("Request refused: this device's clock is off by more than a minute.");
+    expect(texts({ connection: offlineSince(T0 - 3_600_000) })).toEqual(["Offline \u00B7 last synced 13:20"]);
+    expect(texts({ connection: offlineSince(null) })).toEqual(["Offline"]);
+    expect(texts({ connection: offlineSince(T0), refusal: "Request refused: this device's clock is off by more than a minute." })[0])
       .toBe("Request refused: this device's clock is off by more than a minute.");
   });
 });

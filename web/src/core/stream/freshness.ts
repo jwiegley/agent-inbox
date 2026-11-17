@@ -1,8 +1,22 @@
-// The freshness line's first segment (C10.2; the design, 7.4): what the page
-// hears of hera. The segments after it, which the health and the counts give,
-// are no part of this module.
-import { clockDiffers, herasAnswerCouldNotBeRead, hm, live, offline, pageStoppedOnAnError, storeCouldNotBeRead } from "../lines";
+// The freshness line (S5.3, C10.2; the design, 7.4): the line under the
+// stream's title that says whether the stream can be trusted. Its first
+// segment is what the page hears of hera; then the device's own alarms that
+// stand; then what the gateway's health and counts report amiss.
+// Freshness.swift, carried, less its build's segment: a web client has no
+// build expiry (the design, 9.3).
+//
+// Every word is a member of lines.ts and every number comes from the
+// gateway's `health` and `counts` or from the page's own connection; nothing
+// here is counted from rows (C1.1).
+import {
+  answersPaused, clockDiffers, herasAnswerCouldNotBeRead, hm, hostUnreachable, live, notificationsDown, notificationsLimited, offline,
+  pageStoppedOnAnError, scannerSilent, standingAlarms, storeCouldNotBeRead, toCheck,
+} from "../lines";
 import type { Connection, FaultKind, SyncState } from "../net/sync";
+import type { Health } from "../wire/health";
+import type { Counts } from "../wire/sync";
+import { parseWireTime } from "../wire/time";
+import { ageShort } from "./ages";
 
 // The line of each fault.
 function faultLine(kind: FaultKind): string {
@@ -33,4 +47,72 @@ export function connectionSegment(state: SyncState["name"], connection: Connecti
   }
   if (connection.fault !== null) return faultLine(connection.fault);
   return offline(connection.lastSyncedMs === null ? null : hm(connection.lastSyncedMs, timeZone));
+}
+
+// `scanner.silent_s` from which the line says the scanner is silent: 5 min (C10.2).
+const SCANNER_SILENT_S = 300;
+
+// What a segment says, so that a caller finds a segment by what it is, never
+// by its text.
+export type SegmentKind = "connection" | "alarms" | "answersPaused" | "scannerSilent" | "hostUnreachable" | "notificationsDown" | "notificationsLimited"
+  | "toCheck";
+
+// A segment of the line and what it says.
+export interface Segment { kind: SegmentKind; text: string }
+
+// The moment a wire time of the snapshot names; null for none, and for a text
+// that is no wire time, so that it reads as a time the snapshot did not give.
+function momentOf(wireTime: string | null): number | null {
+  return wireTime === null ? null : parseWireTime(wireTime);
+}
+
+// The segments that apply, in C10.2's order, at `nowMs` by the page's clock,
+// with clock times as HH:MM in `timeZone`.
+//
+// The first is always there: connectionSegment's line for `state` and
+// `connection`, whatever it reads, hera's refusal and a fault's line among
+// them; its kind is `connection`. Then `1 alarm` or `{n} alarms` while
+// `alarms`, the device's own alarms John has not acknowledged, stand, second
+// so that a line cut short keeps it. Then: `Answers paused on hera` when
+// `writes.enabled` is false; `Scanner silent {n} min: the stream may be
+// incomplete` from a `scanner.silent_s` of 300, in whole minutes; `{host}
+// unreachable {age}` for each `hosts[]` entry that is not reachable, in the
+// gateway's order, the age read as a row's is and left out when the snapshot
+// gives no `since`; `Notifications down since {HH:MM}` when `notifier.state`
+// is `down`; `Notifications limited to summaries: {n} of {limit} today`, or
+// `to health notices`, when `notifier.state` is `ok` and `notifier.mode` is
+// `summaries` or `health_only` (CC-66); and `{n} to check` when
+// `counts.check` is above 0.
+//
+// A `health` or `counts` the page has not received yet adds nothing, and
+// neither does a section the gateway left out: it says nothing about itself.
+export function freshnessSegments(p: {
+  state: SyncState["name"]; connection: Connection; alarms: number; health: Health | null; counts: Counts | null; nowMs: number; timeZone: string;
+}): Segment[] {
+  const segments: Segment[] = [{ kind: "connection", text: connectionSegment(p.state, p.connection, p.nowMs, p.timeZone) }];
+  if (p.alarms > 0) segments.push({ kind: "alarms", text: standingAlarms(p.alarms) });
+  if (p.health?.writes?.enabled === false) segments.push({ kind: "answersPaused", text: answersPaused });
+  const silent = p.health?.scanner?.silent_s ?? null;
+  if (silent !== null && silent >= SCANNER_SILENT_S) segments.push({ kind: "scannerSilent", text: scannerSilent(Math.floor(silent / 60)) });
+  for (const host of p.health?.hosts ?? []) {
+    if (host.reachable) continue;
+    const since = momentOf(host.since);
+    segments.push({ kind: "hostUnreachable", text: hostUnreachable(host.host, since === null ? null : ageShort(since, p.nowMs)) });
+  }
+  const notifier = p.health?.notifier ?? null;
+  if (notifier !== null && notifier.state === "down") {
+    const since = momentOf(notifier.since);
+    segments.push({ kind: "notificationsDown", text: notificationsDown(since === null ? null : hm(since, p.timeZone)) });
+  }
+  if (notifier !== null && notifier.state === "ok") {
+    const text = notificationsLimited(notifier.mode, notifier.sent_today, notifier.limit);
+    if (text !== null) segments.push({ kind: "notificationsLimited", text });
+  }
+  if (p.counts !== null && p.counts.check > 0) segments.push({ kind: "toCheck", text: toCheck(p.counts.check) });
+  return segments;
+}
+
+// The segments as one line, joined by a middle dot between spaces (C10.2).
+export function freshnessText(segments: readonly Segment[]): string {
+  return segments.map((segment) => segment.text).join(" \u00B7 ");
 }
