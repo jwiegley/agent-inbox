@@ -113,7 +113,82 @@ Python.
 
 ## End-to-end tests
 
-Task 22 fills this section.
+```sh
+AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e                           # all four projects
+AGENT_INBOX_DIALOG_COMMIT=<id> npm run e2e -- --project=webkit-phone # one project
+INBOX_E2E_NO_FLEET=1 npm run e2e                                     # without the fixture fleet
+```
+
+Playwright drives the built client, under the gateway's real headers, in
+WebKit and in Chromium, headless always: the projects `webkit-phone` and
+`chromium-phone` (390 by 844, with touch) and `webkit-desktop` and
+`chromium-desktop` (1,440 by 900, without). Whatever follows `--` goes to
+Playwright as it stands: a project, a file, `-g <words of a test's name>`.
+One worker runs the tests one after another, since one gateway serves them
+all.
+
+**What a run starts, and removes.** `npm run e2e` is `scripts/e2e.sh`: it
+builds the client (`npm run build`) and runs Playwright with `TMUX` removed.
+The global setup (`e2e/global-setup.ts`) then makes a development gateway of
+the run's own, as the gateway's README has it ("The web mode in development"):
+a new state directory `/tmp/aiw-<random>`, whose `gateway.toml` says
+`listen = "loopback"` and a port found free; the fixture fleet, on the commit
+of the conductor's repository that `AGENT_INBOX_DIALOG_COMMIT` names by its
+full id (`approve-router <id>`, `dev-fleet up`, then `dev-fleet run` left
+running), the same variable and the same commit as the gateway's own tests
+marked `hera` take (`gateway/README.md`, "Set up and test"); and
+`agent-inbox --env dev --state-dir <dir> serve`, awaited until
+`/build.json` answers with the bundle just built. The approval reads the
+conductor repository's git objects and writes nothing there. Without the
+variable the setup refuses, naming it and `INBOX_E2E_NO_FLEET`; with
+`INBOX_E2E_NO_FLEET=1` no fleet is started and no commit is asked for, which
+serves the tests that need no fleet. The teardown stops `serve` and the fleet's loop (SIGTERM, then
+SIGKILL after 10 s), brings the fleet's tmux server down and removes the
+state directory, the browsers' profiles under it included. After a run no
+process of it is left and no `/tmp/aiw-*`: `pgrep -f 'aiw-'` prints nothing.
+
+Every page a test opens is `http://127.0.0.1:<port>` of that gateway, which
+answers under no other name, and no test reaches anything else.
+`playwright.config.ts` holds no port; a spec reads the origin from
+`readEnv()` (`e2e/support/env.ts`). **Staging is never a test's target** (the
+design's section 11): it is for John's own devices, which no headless engine
+replaces. Nor does a run touch the day-to-day development gateway, its port
+or its state directory.
+
+**What the script takes from nix.** The browsers are nixpkgs' own builds,
+`nix build nixpkgs#playwright-driver.browsers`, named to Playwright by
+`PLAYWRIGHT_BROWSERS_PATH`, with `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`:
+Playwright downloads nothing, and no `playwright install` is ever run. The
+first `nix build` may fetch the browsers from nixpkgs' binary cache, which is
+the one use of the network. Where that path holds no WebKit build the script
+says so and exits 3; `INBOX_E2E_NO_WEBKIT=1` lets it go on, for the two
+Chromium projects named with `--project`.
+
+**The version rule** (the design's 12.4). A build of a browser serves one
+version of Playwright. The script reads nixpkgs' `playwright-driver.version`
+and the setup compares it with the installed `@playwright/test`: where they
+differ nothing is started, and the run ends with
+`Playwright versions differ: @playwright/test <a>, nixpkgs' playwright-driver <b>`.
+The cure is the pin in `package.json`, which is the coordinator's to change,
+or the nixpkgs that `nix` resolves; never a download.
+
+**The fixtures** (`e2e/fixtures.ts`). A spec imports `test` and `expect` from
+there. `fresh` is a browser profile of the test's own, unpaired; `profile` is
+the worker's own, kept for the worker's life, and `page` a new page of it.
+Each is a persistent context, since a key that cannot be extracted lives in a
+profile's IndexedDB and in no saved state. `guard` is on every test without
+being named: it fails a test whose page broke a rule of the policy (a
+`securitypolicyviolation` event, or a console message that names
+`Content Security Policy`, `Trusted Type` or `C5.1:`), asked another origin
+for anything, or threw. A test that means to cause one of these asserts on
+the guard's list and empties it. `e2e/support/gateway.ts` holds what a spec
+needs of the gateway's processes: the tool run once (`inbox`), `pair` driven
+through its pipes (`startPair`), `revoke`, the gateway stopped and continued
+(`pauseGateway`, `resumeGateway`), hera's own check of a raw signature
+(`verifyRaw`) and a device name used once (`uniqueName`).
+
+A test that fails leaves Playwright's report of it under `test-results/`,
+which git ignores and the next run clears.
 
 ## Spikes
 

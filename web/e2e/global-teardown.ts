@@ -1,0 +1,17 @@
+// After the last test: SIGTERM to serve and to the fleet's loop, SIGKILL after
+// 10 s, the fleet's tmux server down, and the state directory removed. The
+// directory is the run's own, so nothing is left for a `dev-fleet reset` to
+// reset. A setup that failed has cleaned up after itself and named no file.
+import { rmSync } from "node:fs";
+import { ENV_VARIABLE, readEnv } from "./support/env";
+import { stopGateway } from "./support/gateway";
+
+export default async function globalTeardown(): Promise<void> {
+  if ((process.env[ENV_VARIABLE] ?? "") === "") return;
+  const env = readEnv();
+  try {
+    await stopGateway(env.stateDir, env.fleet);
+  } finally {
+    rmSync(env.stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+}
