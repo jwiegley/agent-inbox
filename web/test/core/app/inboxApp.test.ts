@@ -369,6 +369,32 @@ describe("the start (7.3, 7.4)", () => {
     }
   });
 
+  // K5 of the closing wave: the tab was discarded while John was at hera, and is opened again after the 600 s.
+  it("aTabReopenedAfterTheLapseIsPairedWhereHeraTookTheDevice", async () => {
+    await keys.stage(await testKey(), GONE);
+    await keys.accepted({ point: GENERATOR_B64URL, flow: GONE }, DEVICE, T0 - 660_000, "734394");
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const app = makeApp();
+    const steps: string[] = [];
+    app.pairing.step.subscribe((step) => { steps.push(step.name); });
+    await app.start(true);
+    await settle();
+    // hera was asked once, as the pending device, and had taken it: the key is committed and the stream opens.
+    expect([steps, app.phase.get(), app.device.get()?.deviceId, app.syncState.get()]).toEqual([["paired"], "paired", DEVICE, { name: "live" }]);
+    expect(asked()).toEqual([POLL_SYNC, FIRST_SYNC, "/v1/stream?after=1001"]);
+    expect([(await keys.active())?.deviceId, await keys.pending()]).toEqual([DEVICE, null]);
+
+    // Where hera still holds the device pending, the key is dropped with the lapse's line, after that one question.
+    await setUp();
+    await keys.stage(await testKey(), GONE);
+    await keys.accepted({ point: GENERATOR_B64URL, flow: GONE }, DEVICE, T0 - 660_000, "734394");
+    f.on("GET", "/v1/sync", PENDING);
+    const lapsed = makeApp();
+    await lapsed.start(true);
+    await settle();
+    expect([lapsed.phase.get(), lapsed.pairing.step.get(), asked(), await keys.pending()]).toEqual(["unpaired", { name: "failed", line: "Pairing lapsed: run agent-inbox pair again." }, [POLL_SYNC], null]);
+  });
+
   // What stands where InboxAppContractTests.aStoreThatCannotOpenIsMovedAsideAndTheAppOpens stood: the page opens all the same.
   it("aStoreOrAKeyThatCannotBeReadOpensUnpaired", async () => {
     await pairedAs(DEVICE, await testKey());

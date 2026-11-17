@@ -412,6 +412,63 @@ describe("the pairing flow (5.2, 5.4)", () => {
     expect([polls().length, flow.step.get(), (await keys.active())?.point, paired]).toEqual([asked + 1, { name: "paired" }, GENERATOR_B64URL, [DEVICE]]);
   });
 
+  // K5 of the closing wave: hera drops only a device that is still pending, so the lapse asks it once.
+  it("theLapseAsksHeraOnceBeforeItDropsTheKey", async () => {
+    // John taps Pair, the phone locks, and he confirms at hera a minute later. He looks at the phone eleven
+    // minutes after the tap: the page's timers stood still while its clock went on, and hera has the device.
+    await toConfirm();
+    slept = 660_000;
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), (await keys.active())?.deviceId, await keys.pending(), paired, polls().length]).toEqual([{ name: "paired" }, DEVICE, null, [DEVICE], 2]);
+    expect([keyId(polls()[1]!), await verifies(polls()[1]!), locks.held("pairing")]).toEqual([DEVICE + ".sig", true, FREE]);
+
+    // The same when the tab was discarded meanwhile and is opened again: the page was never shown the code
+    // again, asked once, and is paired.
+    await setUp();
+    const first = leavingPage();
+    await toConfirm(first.flow);
+    await clock.advance(PENDING_MS + 60_000);
+    first.gone();
+    f.on("GET", "/v1/sync", TAKEN);
+    const reopened = makeFlow();
+    const steps: string[] = [];
+    reopened.step.subscribe((step) => { steps.push(step.name); });
+    await reopened.resume();
+    await settle();
+    expect([steps, (await keys.active())?.deviceId, await keys.pending(), paired, polls().length]).toEqual([["paired"], DEVICE, null, [DEVICE], 2]);
+
+    // A 410 `resync` at the last look is hera's proof as at any other.
+    await setUp();
+    await toConfirm();
+    slept = PENDING_MS;
+    f.on("GET", "/v1/sync", { status: 410, json: { error: { code: "resync", reason: "Too far behind: reloading.", args: { oldest: 900, head: 3000 }, retry_after_s: null } } });
+    await clock.advance(POLL_MS);
+    expect([flow.step.get(), (await keys.active())?.deviceId, paired]).toEqual([{ name: "paired" }, DEVICE, [DEVICE]]);
+
+    // Anything else at the last look drops the key with the lapse's line, and hera is asked that once:
+    // a device still pending, a device hera no longer knows, another refusal, and no answer at all.
+    const others: Answer[] = [
+      PENDING,
+      { status: 401, json: refusal("unknown_key", "Request refused: unknown key.") },
+      { status: 403, json: refusal("device_revoked", "This device was revoked.") },
+      { status: 500, json: refusal("internal", "Gateway error: nothing sent.") },
+      { status: 502, text: "<html>502 Bad Gateway</html>" },
+      { fail: true },
+    ];
+    for (const answer of others) {
+      await setUp();
+      await toConfirm();
+      slept = PENDING_MS;
+      f.on("GET", "/v1/sync", answer);
+      await clock.advance(POLL_MS);
+      expect([flow.step.get(), await keys.pending(), await keys.active(), polls().length, paired], JSON.stringify(answer)).toEqual([LAPSED, null, null, 2, []]);
+      f.on("GET", "/v1/sync", TAKEN);
+      await clock.advance(10 * POLL_MS);
+      expect([polls().length, clock.pending, flow.step.get(), locks.held("pairing")], JSON.stringify(answer)).toEqual([2, 0, LAPSED, FREE]);
+    }
+  });
+
   // PairingFlowContractTests.aPollNoListenerAnswersIsAskedAgainUntilTenMinutesAfterThePost, its second half:
   // the line is the design's (5.2), where the Swift shows pair_code_invalid's.
   it("tenMinutesAfterThePostThePairingLapses", async () => {
@@ -435,10 +492,11 @@ describe("the pairing flow (5.2, 5.4)", () => {
     // At 599,999 ms it waits still: one poll at the POST and one every 2 s since.
     expect([clock.now() - T0, flow.step.get(), (await keys.pending())?.deviceId, asked]).toEqual([599_999, WAITING, DEVICE, 300]);
     await clock.advance(1);
+    // At 600 s hera is asked once more, and still holds the device pending: the lapse.
     expect(flow.step.get()).toEqual({ name: "failed", line: "Pairing lapsed: run agent-inbox pair again." });
-    expect([await keys.pending(), await keys.active(), paired]).toEqual([null, null, []]);
+    expect([await keys.pending(), await keys.active(), paired, asked]).toEqual([null, null, [], 301]);
     await clock.advance(10 * POLL_MS);
-    expect([asked, f.requests.length, clock.pending]).toEqual([300, 1, 0]);
+    expect([asked, f.requests.length, clock.pending]).toEqual([301, 1, 0]);
 
     // The 600 s run from the POST, wherever the polls fall: one woken out of step lapses at the same millisecond.
     await setUp();
@@ -451,17 +509,17 @@ describe("the pairing flow (5.2, 5.4)", () => {
     await clock.advance(499);
     expect([flow.step.get(), asked]).toEqual([WAITING, 301]);
     await clock.advance(1);
-    expect([flow.step.get(), await keys.pending(), asked]).toEqual([LAPSED, null, 301]);
+    expect([flow.step.get(), await keys.pending(), asked]).toEqual([LAPSED, null, 302]);
 
-    // A page that was suspended past the 600 s, whose timers stood still while its clock went on, lapses
-    // at its first look and asks nothing.
+    // A page that was suspended past the 600 s, whose timers stood still while its clock went on, asks
+    // hera once at its first look, and lapses on a device still pending.
     await setUp();
     await toConfirm();
     slept = PENDING_MS - 1_000;
     await clock.advance(POLL_MS - 1);
     expect(flow.step.get()).toEqual(WAITING);
     await clock.advance(1);
-    expect([flow.step.get(), await keys.pending(), f.requests.length]).toEqual([LAPSED, null, 2]);
+    expect([flow.step.get(), await keys.pending(), f.requests.length]).toEqual([LAPSED, null, 3]);
   });
 
   it("aKeyHeraNoLongerKnowsLapses", async () => {
@@ -654,9 +712,10 @@ describe("the pairing flow (5.2, 5.4)", () => {
     await settle();
     expect([late.step.get(), f.requests.length]).toEqual([WAITING, 3]);
     await clock.advance(1);
-    expect([late.step.get(), await keys.pending(), f.requests.length]).toEqual([LAPSED, null, 3]);
+    expect([late.step.get(), await keys.pending(), f.requests.length]).toEqual([LAPSED, null, 4]);
 
-    // Resumed 600 s or more after the POST, the pending key is dropped and nothing is asked.
+    // Resumed 600 s or more after the POST, hera is asked once, and the pending key of a device it still
+    // holds pending is dropped.
     await setUp();
     const old = leavingPage();
     await toConfirm(old.flow);
@@ -666,11 +725,14 @@ describe("the pairing flow (5.2, 5.4)", () => {
     const steps: string[] = [];
     lapsed.step.subscribe((step) => { steps.push(step.name); });
     await lapsed.resume();
+    // Text that is no link, pasted while hera is asked, leaves the last look as it is.
+    await lapsed.paste("hello");
+    await settle();
     expect(lapsed.step.get()).toEqual({ name: "failed", line: "Pairing lapsed: run agent-inbox pair again." });
     // The code is not shown again, not for a moment.
     expect(steps).toEqual(["failed"]);
     await clock.advance(10 * POLL_MS);
-    expect([await keys.pending(), await keys.active(), f.requests.length, paired]).toEqual([null, null, 2, []]);
+    expect([await keys.pending(), await keys.active(), f.requests.length, paired]).toEqual([null, null, 3, []]);
   });
 
   // K1 of the closing wave: the pending record is its flow's, and every tab's flow reads the one store.

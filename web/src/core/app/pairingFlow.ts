@@ -16,6 +16,9 @@
 // 4. The wait. John compares the code and confirms at hera's terminal;
 //    meanwhile the page asks `GET /v1/sync` every 2 s, signed by the pending
 //    key under the device's id, which hera answers 403 `device_pending`.
+//    600 s after the POST hera drops a device that is still pending, and
+//    only such a one: so at the lapse the page asks once more before it
+//    drops the key, and a device hera took while the page slept is committed.
 // 5. An answer hera gives only to a device it has taken, a 200 or a 410
 //    `resync`, is the proof. Then, and only then, the pending key becomes the
 //    active one, in one transaction with the wipe a new pairing brings
@@ -274,16 +277,16 @@ export class PairingFlow {
   // Takes pasted text: a bare code, or the page's own pairing link, is
   // offered as a code from the fragment is. Any other text is
   // `Not a pairing link.` while no attempt runs, and leaves an attempt that
-  // runs as it is.
+  // runs as it is: one that is posted, and one that holds a pending key,
+  // whether its code is shown or hera is asked a last time at an open.
   async paste(text: string): Promise<void> {
     const code = codeFromPaste(text, this.#origin);
     if (code !== null) {
       await this.offer(code);
       return;
     }
-    const step = this.step.get().name;
-    if (step === "posting" || step === "confirm") return;
     const before = this.#turn;
+    if (this.step.get().name === "posting" || (before !== null && before.own !== null)) return;
     before?.stop.abort();
     this.#turn = null;
     this.#code = null;
@@ -374,9 +377,11 @@ export class PairingFlow {
   // At each open of the page: takes up a wait that a reload interrupted, and
   // holds its pending record, and the lock, from then on. A pending key that
   // hera named less than 600 s ago resumes its wait, in `confirm` with the
-  // code it kept; one named longer ago is dropped, with the lapse's line; one
-  // hera never named is dropped, and the step stays `idle`. It does nothing
-  // unless the step is `idle` with nothing in flight.
+  // code it kept. For one named longer ago hera is asked once, the code not
+  // shown again: a device hera took meanwhile is committed, and any other
+  // answer drops the key, with the lapse's line. That last look goes on after
+  // this has resolved. A key hera never named is dropped, and the step stays
+  // `idle`. It does nothing unless the step is `idle` with nothing in flight.
   //
   // A pending key whose lock another tab or window holds is that tab's
   // pairing, on its way: this open touches nothing.
@@ -438,11 +443,8 @@ export class PairingFlow {
     }
     turn.own = mine;
     turn.link = pending.link;
-    if (this.#fn.now() - postedAt >= PENDING_MS) {
-      await this.#fail(turn, pairingLapsed);
-      return;
-    }
-    this.step.set({ name: "confirm", code: groupCode(code), line: null });
+    // Past the lapse the wait is its last look alone, and the code is not shown for it.
+    if (this.#fn.now() - postedAt < PENDING_MS) this.step.set({ name: "confirm", code: groupCode(code), line: null });
     void this.#wait(turn, { deviceId, privateKey: pending.privateKey, point: pending.point }, deviceId, postedAt);
   }
 
@@ -569,16 +571,20 @@ export class PairingFlow {
   // network neither ends the wait nor drops a key hera may be taking. The
   // 600 s are looked at between two polls: one on its way at that moment is
   // heard out first, and hera's proof in it still counts.
+  //
+  // The lapse asks hera once. The page's 600 s may have passed while it was
+  // suspended or discarded, its timers standing still, and hera may have
+  // taken the device meanwhile; hera drops only a device still pending. So
+  // the poll made at or after the 600 s is the last: hera's proof in it
+  // commits the key, and every other answer, or none, drops it with the
+  // lapse's line.
   async #wait(turn: Turn, identity: Identity, deviceId: string, postedAt: number): Promise<void> {
     // Nothing of the log is wanted, only whether hera answers the device.
     const poll = sync({ after: 0, limit: 1, auditAfter: 0, build: this.#bundle });
     // When hera drops the pending device, by the page's clock.
     const lapsesAt = postedAt + PENDING_MS;
     while (this.#turn === turn) {
-      if (this.#fn.now() >= lapsesAt) {
-        await this.#fail(turn, pairingLapsed);
-        return;
-      }
+      const last = this.#fn.now() >= lapsesAt;
       let answer: Poll;
       try {
         await this.#fn.clientFor(identity).call(poll, turn.stop.signal);
@@ -587,6 +593,10 @@ export class PairingFlow {
         answer = pollOf(error);
       }
       if (this.#turn !== turn) return;
+      if (answer.is !== "taken" && last) {
+        await this.#fail(turn, pairingLapsed);
+        return;
+      }
       switch (answer.is) {
         case "taken":
           await this.#commit(turn, deviceId);
