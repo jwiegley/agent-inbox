@@ -25,13 +25,16 @@ where the outcome sends no line.
 
 The rest of what it remembers is under keys of `meta`. The moment the notifier last turned on is `ha_on_since`,
 absent while it is off: whatever was in the stream at that moment, with a row or without one, is settled then and
-never falls due, and whatever the time off left to be acted on is settled with it (`turn_on`). The iPhone it was
-last on with is `ha_on_device`, kept while it is off, by which a turning on tells the phone that has the cards
-already sent from one that never had them. The windows still open are `ha_windows`. `ha_summary_owed` is there
+never falls due, and whatever the time off left to be acted on is settled with it (`turn_on`). The device it was
+last on with is `ha_on_device`, the iPhone's id or, while web push was its one carrier, the word `push`
+(`Notifier.on_device`), kept while it is off, by which a turning on tells the phone that has the cards already sent
+from one that never had them. The windows still open are `ha_windows`. `ha_summary_owed` is there
 while the mode `health_only` has held a summary back. `ha_hosts_down` names the hosts the notifier has seen
 unreachable, which the catalog alone cannot tell from the hosts it has only just tried for the first time. And
 `ha_cards_owed` names the tags of the standing cards that a drop of the queue left with no button that works, until
-the next turning on has dealt with them.
+the next turning on has dealt with them. And `ha_phone_cards` holds what a turning on by push alone ended of the
+cards of a phone that `ha_iphone` names by its pairing's name, until the turning on that finds a phone again: the
+same name is the same phone, and its cards are then given back (`turn_on`).
 
 An item that joins the summary is told from the others by its `notifications` row, whose `result` is `summarized`:
 the summary counts those of them that are still in the unread stream, each time its body is made. The summary's own
@@ -53,6 +56,7 @@ from agent_inbox.store import get_item, meta_get, meta_set, notification, set_no
 
 if TYPE_CHECKING:  # the context names the notifier, and the notifier's sender is what a due item is queued with
     from agent_inbox.context import Context
+    from agent_inbox.notify.carriers import Dispatcher
     from agent_inbox.notify.sender import Sender
 
 DEBOUNCE_S = 20.0  # C7.8: an item's notification falls due this long after its arrival
@@ -64,8 +68,8 @@ HEALTH_ONLY_GAP_S = 3600.0  # C7.8: in the mode `health_only` the summary is pos
 RETURN_S = 180.0  # C7.8: after an outage ends, the items it concerned still join the summary for this long
 
 ON_SINCE_KEY = "ha_on_since"  # meta: the moment the notifier last turned on (C7.8), absent while it is off
-# meta: the device id of the iPhone the notifier was last on with (C7.7), kept while it is off and absent only in a
-# store it has never been on in.
+# meta: the device the notifier was last on with (C7.7, C7.8; `Notifier.on_device`), the id of the iPhone or the
+# word `push` where web push was alone, kept while it is off and absent only in a store it has never been on in.
 ON_DEVICE_KEY = "ha_on_device"
 # meta: the windows still open (C7.8), `{"<group>": {"opened_at": <the moment it opened>, "taken": <its places
 # taken>}}`.
@@ -82,6 +86,13 @@ HOSTS_DOWN_KEY = "ha_hosts_down"
 # sorted JSON list, absent while there is none: the next turning on queues each on the iPhone that has it, or ends
 # it on another, and forgets the list (`_queue_owed_cards`). A start without the keys leaves it for that turning on.
 CARDS_OWED_KEY = "ha_cards_owed"
+# meta: the cards that stood on the phone when Home Assistant's path went off under a pairing's name while web push
+# stayed on (C7.8; `_keep_phone_cards`): `{"name": <the name `ha_iphone` held>, "at": <the moment of that turning
+# on>, "cards": {"<tag>": <the row's `result` then, `sent` or `replaced`>}}`. It is kept while the notifier is on by
+# push alone, or off, and through a restart, and forgotten at the next turning on with a phone, which gives the rows
+# back where the key holds that name still (`_stand_again`). Absent otherwise.
+PHONE_CARDS_KEY = "ha_phone_cards"
+_PUSH = "push"  # the word the notifier is on with while web push is its one carrier (`Notifier.on_device`)
 _BLOCKING_KINDS = ("poll", "yesno", "chat")  # C7.8: the kinds that notify for being blocking
 _HA_DOWN = "pipe:ha-down:"  # the one health notice that is never sent: Home Assistant cannot carry word of its failure
 _SCANNER_SILENT = "scanner-silent"  # C11.8: the check whose open episode is the scanner's outage
@@ -105,11 +116,12 @@ _REPLY_LINES = {"held_unsent": "delivery", "held_uncertain": "delivery", "held_n
 _OF_ONE_WRITE = ("receipt", "delivery")  # the lines whose text is one write's own, read by its id at each attempt
 
 
-def level_of(item: dict) -> str | None:
+def level_of(item: dict, unsent: tuple[str, ...] = (_HA_DOWN,)) -> str | None:
     """Whether `item` notifies, and as what, by C7.8's table: `time-sensitive` while its `time_sensitive.value` is
     true; else `blocking` while its `blocking.value` is true and it is a `poll`, a `yesno` or a `chat`; else None.
-    None too for an item out of the unread stream, and for an `ha-down` notice."""
-    if item["stream"] is None or item["id"].startswith(_HA_DOWN):
+    None too for an item out of the unread stream, and for one whose id begins with one of `unsent`, the notices
+    that no carrier is on to carry (`Dispatcher.unsent`): an `ha-down` notice alone, unless given."""
+    if item["stream"] is None or item["id"].startswith(unsent):
         return None
     if item["time_sensitive"]["value"]:
         return "time-sensitive"
@@ -150,15 +162,16 @@ def present(ctx: Context, item: dict, now: float) -> bool:
 
 def concerned(ctx: Context, item: dict, now: float) -> bool:
     """Whether an outage concerns `item` at `now` (C7.8): one that is open, or one that ended under 180 s ago, a
-    return. The outages are three. Home Assistant's, open from its opening by unaccepted posts or by a start that
-    found notifications unsent until a post is accepted (`Sender.outage`), concerns every item. A host's, while the
-    catalog has the host unreachable, concerns the items whose `asker.host` it is; its return is the 180 s from the
-    `since` of a host the notifier has seen unreachable (`note_hosts_down`), and a host the catalog has not tried
-    concerns nothing. The scanner's, while a `scanner-silent` episode is open and for the 180 s after it is cleared,
-    concerns every item but a steward's question, which is read from the steward's own files."""
-    db, sender = ctx.db, ctx.notifier.sender
-    ended_at = sender.outage_ended_at()
-    if sender.outage() or (ended_at is not None and now - ended_at < RETURN_S):
+    return. The outages are three. The carriers', while every carrier that is on is in its outage or its return
+    (`Dispatcher.all_out`), concerns every item: with Home Assistant alone that is Home Assistant's, open from its
+    opening by unaccepted posts or by a start that found notifications unsent until a post is accepted
+    (`Sender.outage`). A host's, while the catalog has the host unreachable, concerns the items whose `asker.host`
+    it is; its return is the 180 s from the `since` of a host the notifier has seen unreachable (`note_hosts_down`),
+    and a host the catalog has not tried concerns nothing. The scanner's, while a `scanner-silent` episode is open
+    and for the 180 s after it is cleared, concerns every item but a steward's question, which is read from the
+    steward's own files."""
+    db = ctx.db
+    if ctx.notifier.sender.all_out(now):
         return True
     host = item["asker"]["host"]
     state = None if ctx.catalog is None else ctx.catalog.hosts().get(host)
@@ -174,8 +187,8 @@ def concerned(ctx: Context, item: dict, now: float) -> bool:
 
 def turn_off(db: sqlite3.Connection) -> None:
     """The notifier is off: the moment it was on is forgotten, in a transaction of its own, so that the next time it
-    is on it turns on afresh (C7.8). The iPhone it was on with is kept (`meta.ha_on_device`). Nothing is written
-    while that moment is forgotten already."""
+    is on it turns on afresh (C7.8). The device it was on with is kept (`meta.ha_on_device`), an iPhone's id or the
+    word `push` (`Notifier.on_device`). Nothing is written while that moment is forgotten already."""
     if meta_get(db, ON_SINCE_KEY) is not None:
         with txn(db):
             db.execute("DELETE FROM meta WHERE key = ?", (ON_SINCE_KEY,))
@@ -183,21 +196,27 @@ def turn_off(db: sqlite3.Connection) -> None:
 
 def on_with(db: sqlite3.Connection, iphone: str) -> bool:
     """Whether the store has the notifier on, and on with `iphone`: it was on when it last stepped, with the device
-    that gateway.toml now names. Where it does not, the notifier's next step that is on is a turning on."""
+    that gateway.toml now names, or with the word `push` where that is what it is on with now
+    (`Notifier.on_device`). Where it does not, the notifier's next step that is on is a turning on."""
     return meta_get(db, ON_SINCE_KEY) is not None and meta_get(db, ON_DEVICE_KEY) == iphone
 
 
 def turn_on(ctx: Context, now: float) -> None:
-    """The notifier is on at `now`, with the iPhone that gateway.toml names. Nothing is written while it was on
-    already, with that iPhone (`on_with`). Where it was off before, or on with another device, this is a turning on:
-    the moment and the iPhone are kept and, in the same transaction, everything that the time off left to be acted
-    on is settled, so that the first step posts nothing for it (C7.8, §12.11; rulings-2c.md, 16; F4 of the
-    whole-branch review). One rule, whatever the notifier was off for:
+    """The notifier is on at `now`, with the device it is on with (`Notifier.on_device`): the iPhone that
+    gateway.toml names while Home Assistant is a carrier, and the word `push` while web push is alone. Nothing is
+    written while it was on already, with that device (`on_with`). Where it was off before, or on with another
+    device, a change between an iPhone and `push` among them, this is a turning on: the moment and the device are
+    kept and, in the same transaction, everything that the time off left to be acted on is settled, so that the
+    first step posts nothing for it (C7.8, §12.11; rulings-2c.md, 16; F4 of the whole-branch review). One rule,
+    whatever the notifier was off for:
 
     - every row still `waiting` is `settled`, and every item now in the unread stream that has no row takes one
       that is `settled`: none of them falls due;
     - what the queue holds is dropped unposted, each row a `dropped` record (`drop_unposted`): nothing wanted before
       the turning on is posted after it, but what a card that stands is owed, below;
+    - where there is a push sender, what the push devices' queues hold is dropped too and the summaries they were
+      owed are forgotten (`PushSender.turned_on`); the devices' own cards stand, each withdrawn when its item
+      closes;
     - each row's `still_open` is brought up to its item's mark, so that a mark that turned meanwhile is no re-page;
     - a summary that was owed, and the windows, are forgotten;
     - each answer and each reply from a card whose outcome has not been dealt with is marked as sending no line
@@ -211,8 +230,34 @@ def turn_on(ctx: Context, now: float) -> None:
     the first of them, and refresh one whose item changed, as they would have. On another iPhone, which never had
     them, every one of those rows is ended with no body sent, before the closes are stamped: its `result` is
     `cleared` and its `cleared_at` this moment, its item's `notified` with it, and every unused nonce is voided, so
-    that nothing is withdrawn from, refreshed on or cleared from a phone that shows none of it. A store that has
-    never had the notifier on names no last iPhone, and no card stands in it.
+    that nothing is withdrawn from, refreshed on or cleared from a phone that shows none of it. The word `push` is
+    another device than any iPhone, so a change between the two ends them likewise: with push alone Home Assistant
+    can send no line to the phone that had them. A store that has never had the notifier on names no last device,
+    and no card stands in it.
+
+    One other device is the same phone (M1 of the whole-branch review, as ruled and as `_same_phone` narrows it): in
+    the web mode the device is the pairing of the phone's browser, and where that pairing was revoked and the phone
+    paired again under its name, `ha_iphone` names a new id for the phone that still shows the cards. The rows then
+    stand as on the iPhone the notifier was last on with: the steps withdraw each when its item closes, and each
+    card whose buttons the revocation voided, for an item still in the stream, is owed a card again
+    (`_owe_voided_cards`), so that a question that still waits has buttons that work.
+
+    Where `ha_iphone` holds a pairing's name the same name is the same phone (John's decision of 2026-11-17, which
+    takes the place of that narrower rule there): the device the notifier was last on with carried the name, and
+    the one it is on with now does. That holds across a time by push alone too. Where Home Assistant's path goes
+    off under the name while a device holds a push subscription, by the revocation of the last active pairing of
+    the name, that is a turning on by push alone, which ends the cards as on another iPhone since
+    nothing can reach the phone; but what it ended is kept (`meta.ha_phone_cards`, `_keep_phone_cards`), and the
+    turning on that finds a phone of that name again gives the rows back as they stood (`_stand_again`), so that
+    they go by the rule above: a card whose item still waits is posted again with buttons that work, and one whose
+    item closed meanwhile is withdrawn at the first step, by its line and its clear. Under another name, or a
+    device's id, what was kept is forgotten and nothing is sent: those cards were never that phone's.
+
+    And where the phone only moves from one pairing of its name to another while the notifier is on, a newer
+    pairing confirmed beside the older, or the newer of two revoked, there is no turning on at all
+    (`phone_moved`): the same phone was reached before and is reached now, so nothing that waits is settled and no
+    queue is dropped. The store's device follows, and each card whose buttons a revocation voided is owed a card
+    again, as above.
 
     So the drop of the queue takes nothing from a card on the same iPhone that its item is still owed (round R of
     the fix wave, R1; `drop_unposted`). A withdrawal that the queue held, of an item that closed before the time
@@ -220,10 +265,17 @@ def turn_on(ctx: Context, now: float) -> None:
     without the keys before this. And a card that the drop left with no button that works, for an item still in the
     stream, is queued again (`_queue_owed_cards`): the one behind a re-page's row that had an attempt, or behind a
     line that the queue held with the card that was to follow it."""
-    db, iphone = ctx.db, ctx.cfg.ha.iphone
+    db, iphone = ctx.db, ctx.notifier.on_device()
     if on_with(db, iphone):
         return
+    if phone_moved(ctx, iphone):
+        with txn(db):
+            meta_set(db, ON_DEVICE_KEY, iphone)
+            _owe_voided_cards(db)
+            _queue_owed_cards(ctx, now)
+        return
     last = meta_get(db, ON_DEVICE_KEY)
+    name = None if ctx.cfg.ha is None else ctx.cfg.ha.phone_name
     with txn(db):
         meta_set(db, ON_SINCE_KEY, repr(now))
         meta_set(db, ON_DEVICE_KEY, iphone)
@@ -231,6 +283,8 @@ def turn_on(ctx: Context, now: float) -> None:
         for item in _unseen(db):
             _note(db, item, now, "settled")
         drop_unposted(db, now)
+        if ctx.notifier.push is not None:
+            ctx.notifier.push.turned_on(now)
         db.execute("UPDATE ha_arrivals SET still_open = (SELECT COALESCE(json_extract(items.data, "
                    "'$.marks.still_open'), 0) FROM items WHERE items.id = ha_arrivals.item_id) "
                    "WHERE item_id IN (SELECT id FROM items)")
@@ -239,9 +293,18 @@ def turn_on(ctx: Context, now: float) -> None:
                    "AND op IN ('answer', 'message') AND json_extract(payload, '$.lined') IS NULL",
                    (NO_LINE, HA_DEVICE))
         if last is not None and last != iphone:
-            for row in db.execute("SELECT tag FROM notifications WHERE result IN (?, ?)", _CARD_MAY_STAND).fetchall():
-                set_notified(db, row["tag"], None, now, ctx.tag_key, result="cleared", cleared_at=now)
-            nonces.void_all(db)
+            if _same_phone(db, last, iphone, name):
+                _stand_again(ctx, now)
+                _owe_voided_cards(db)
+            else:
+                stood = db.execute("SELECT tag, result FROM notifications WHERE result IN (?, ?)",
+                                   _CARD_MAY_STAND).fetchall()
+                for row in stood:
+                    set_notified(db, row["tag"], None, now, ctx.tag_key, result="cleared", cleared_at=now)
+                nonces.void_all(db)
+                _keep_phone_cards(db, last, iphone, name, stood, now)
+        if iphone != _PUSH:  # on with a phone: what a time by push alone kept of one is used by now, or not its own
+            db.execute("DELETE FROM meta WHERE key = ?", (PHONE_CARDS_KEY,))
         _queue_owed_cards(ctx, now)  # after the rows of another iPhone are ended: none of them is `sent` by now
         unstamped = db.execute(
             "SELECT items.data FROM ha_arrivals JOIN items ON items.id = ha_arrivals.item_id "
@@ -251,6 +314,26 @@ def turn_on(ctx: Context, now: float) -> None:
             if closed(item):
                 nonces.void_item(db, item["id"])
                 db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item["id"]))
+
+
+def phone_moved(ctx: Context, iphone: str | None) -> bool:
+    """Whether the notifier, on with `iphone` now, was on at its last step with another pairing of the same phone
+    (John's decision of 2026-11-17: under a pairing's name the newest active device of the name is the phone, and
+    the same name is the same phone): the store has it on (`meta.ha_on_since`), with a device other than `iphone`;
+    `ha_iphone` holds a pairing's name; and both are devices of the roster that carry that name, `iphone` by being
+    the phone and the other by its entry, whatever its state (`_carried`). So it is when a browser is paired again
+    under the name while the older entry is still active, the phone moving to the newer at its confirmation, and
+    when the newer of two is revoked, the phone moving back to the older.
+
+    That is no turning on (`turn_on`): Home Assistant reached this phone before the move and reaches it after, and
+    no time off lies between. The word `push` on either side, a device of another name, a key that holds an id,
+    and a store that has the notifier off are no move, and go by the turning on's own rule."""
+    db = ctx.db
+    name = None if ctx.cfg.ha is None else ctx.cfg.ha.phone_name
+    last = meta_get(db, ON_DEVICE_KEY)
+    if name is None or iphone is None or last is None or last == iphone or _PUSH in (last, iphone):
+        return False
+    return meta_get(db, ON_SINCE_KEY) is not None and _carried(db, last, name)
 
 
 def drop_unposted(db: sqlite3.Connection, now: float) -> None:
@@ -312,16 +395,22 @@ def newest(db: sqlite3.Connection) -> int:
     return db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
 
 
-def note_arrivals(db: sqlite3.Connection, now: float, *, after: int = 0) -> None:
-    """Each item in the unread stream that notifies (`level_of`) and has no row yet takes one, `waiting`, its 20 s
-    running from `now` (C7.8). Nothing is written while there is none.
+def note_arrivals(db: sqlite3.Connection, now: float, *, after: int = 0,
+                  unsent: tuple[str, ...] = (_HA_DOWN,)) -> None:
+    """Each item in the unread stream that notifies (`level_of`, with `unsent` the notices that no carrier is on to
+    carry) and has no row yet takes one, `waiting`, its 20 s running from `now` (C7.8). Nothing is written while
+    there is none.
 
     `after` is the seq up to which a step before this one has judged the items (`newest`), 0 for none: only the
     items changed since are read, and a row of the stream that does not notify, which has no row to mark it as seen,
     is not parsed again at every step (M6 of the whole-branch review). Whether an item notifies is in its own
-    fields, so one that did not, unchanged, still does not. An item that a declaration makes arrive again needs no
-    reading here: its row waits already (`arrive_again`), and `fall_due` judges every row that waits."""
-    arrived = [item for item in _unseen(db, after) if level_of(item) is not None]
+    fields, so one that did not, unchanged, still does not; but for the notice of a carrier's own outage, which
+    notifies or not by `unsent`, the carriers that are on at the step. One that was passed over while no carrier
+    was on to carry it, unchanged, is not read again when a second carrier comes on, as a browser that subscribes
+    during the outage, until it changes or the gateway starts again: it is not sent to that carrier (M8 of the
+    whole-branch review, parked: the page itself shows health). An item that a declaration makes arrive again needs
+    no reading here: its row waits already (`arrive_again`), and `fall_due` judges every row that waits."""
+    arrived = [item for item in _unseen(db, after) if level_of(item, unsent) is not None]
     if not arrived:
         return
     with txn(db):
@@ -351,21 +440,23 @@ def arrive_again(db: sqlite3.Connection, item_id: str, now: float) -> None:
             _note(db, item, now, "waiting")
 
 
-def fall_due(ctx: Context, sender: Sender, now: float) -> None:
+def fall_due(ctx: Context, sender: Dispatcher, now: float) -> None:
     """Judge each `waiting` row at `now` (C7.8). An item that is gone, out of the stream or notifies no longer is
     `settled`, with nothing sent. One whose 20 s have not passed waits. A blocking one that John is present for
     (`present`) is marked `held` and waits; a time-sensitive one is never held back. Any other falls due: its row is
     `settled` and, in the same transaction, a time-sensitive item's own notification is queued with `sender`,
     `time-sensitive` whatever the mode and whatever outage, and a blocking item either takes a place, its own
     notification queued at the place's level, or joins the summary (`_place`, `join_summary`), by the mode, then the
-    outages that concern it, then its group's window. Those that fall due together are taken in the order of their
+    outages that concern it, then its group's window. Both are the dispatcher's decisions, a card and a join
+    (`Dispatcher.card`, `Dispatcher.join`), and the notice of a carrier's own outage that no other carrier is on
+    to carry notifies no longer (`Dispatcher.unsent`). Those that fall due together are taken in the order of their
     `since`, ties by id. Nothing is written while nothing changes, and the bus is told when an item joined, since
     its `notified` changed."""
     db = ctx.db
     over, held, due = [], [], []
     for row in db.execute("SELECT item_id, seen_at, held FROM ha_arrivals WHERE state = 'waiting'").fetchall():
         item = get_item(db, row["item_id"])
-        level = None if item is None else level_of(item)
+        level = None if item is None else level_of(item, sender.unsent())
         if level is None:
             over.append(row["item_id"])
         elif now - row["seen_at"] < DEBOUNCE_S:
@@ -387,10 +478,10 @@ def fall_due(ctx: Context, sender: Sender, now: float) -> None:
         for item, level in due:
             place = "time-sensitive" if level == "time-sensitive" else _place(ctx, item, now, mode)
             if place is None:
-                join_summary(ctx, item, now)
+                sender.join(item, now)
                 joined = True
             else:
-                sender.enqueue(item["tag"], "item", now, level=place)
+                sender.card(item, now, level=place)
     if joined:
         ctx.bus.notify()
 
@@ -417,16 +508,19 @@ def take_place(db: sqlite3.Connection, group: str, now: float, *, mode: str) -> 
         return "active" if window["taken"] == 1 else "passive"
 
 
-def join_summary(ctx: Context, item: dict, now: float) -> None:
+def join_summary(ctx: Context, sender: Sender | None, item: dict, now: float) -> None:
     """`item` joins the summary at `now` (C7.8), in the caller's transaction: its `notifications` row, and so its
     `notified`, is C7.5's for an item with no notification of its own, the result `summarized`, `first_at` the
-    moment it joined, no level, no button, nothing counted. The summary's row is queued with the notifier's sender,
-    so that it is posted for this join, but in the mode `health_only` while Home Assistant accepted a summary under
-    3,600 s ago: nothing is posted then, and one is owed from the first such join (`queue_owed_summary`)."""
-    db, sender, tag = ctx.db, ctx.notifier.sender, summary_tag(ctx.tag_key)
+    moment it joined, no level, no button, nothing counted. The summary's row is queued with `sender`, Home
+    Assistant's, whose mode is asked, so that it is posted for this join, but in the mode `health_only` while Home
+    Assistant accepted a summary under 3,600 s ago: nothing is posted then, and one is owed from the first such join
+    (`queue_owed_summary`). With no `sender` the item's row is written and nothing is queued or owed."""
+    db, tag = ctx.db, summary_tag(ctx.tag_key)
     with txn(db):
         set_notified(db, item["tag"], item["id"], now, ctx.tag_key, level=None, buttons=[], first_at=now, last_at=None,
                      count=0, result="summarized", cleared_at=None)
+        if sender is None:
+            return
         age = _summary_age(db, tag, now)
         if sender.mode(now) == "health_only" and age is not None and age < HEALTH_ONLY_GAP_S:
             if meta_get(db, OWED_KEY) is None:
@@ -463,7 +557,7 @@ def join_queued(ctx: Context, sender: Sender, now: float) -> None:
         sender.drop(tag=row["tag"], what="item")
         stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (row["tag"],)).fetchone()
         if stored is not None:
-            join_summary(ctx, json.loads(stored["data"]), now)
+            join_summary(ctx, sender, json.loads(stored["data"]), now)
             joined = True
         else:
             nonces.void_tag(db, row["tag"])
@@ -503,15 +597,19 @@ def clear_summary(ctx: Context, sender: Sender, now: float) -> None:
         sender.enqueue(tag, "clear", now)
 
 
-def repage(ctx: Context, sender: Sender, now: float, *, after: int = 0) -> None:
+def repage(ctx: Context, sender: Dispatcher, now: float, *, after: int = 0) -> None:
     """Each step, after the summary's clear: the steward's re-page (C7.8). Each row of `ha_arrivals` whose
     `still_open` is not its item's `marks.still_open` is brought up to it, so that a turn of the mark is dealt with
-    once. Where the mark turned true on an item in the unread stream that has had a notification of its own, its
-    `notifications` row's `result` other than `summarized`, that notification is queued again under its tag, at
-    the level of the place it takes at `now` (`_place`), with no debounce and no hold for presence; its body, and
-    its new nonces, are made when it is posted. With no place left, in the mode `health_only` and during an outage
-    that concerns the item, nothing is queued and the card stands. Items whose marks turned together take places in
-    the order of their `since`, ties by id, as arrivals do. Nothing is written while no mark has turned.
+    once. Where the mark turned true on an item in the unread stream that has had a notification of its own, from
+    any carrier (`_carded`), that notification is queued again under its tag for each carrier whose own card it
+    follows (`Dispatcher.again`), at the level of the place it takes at `now` (`_place`), with no debounce and no
+    hold for presence; its body, and its new nonces, are made when it is posted. With no place left, in the mode
+    `health_only` and during an outage that concerns the item, nothing is queued and the card stands. And a
+    re-page takes its place only where a carrier would carry it: the dispatcher is asked first which carriers it
+    would follow (`Dispatcher.follows`), and where there is none, as where the one device that had the card has
+    subscribed anew and the row reads `pushed`, no place is taken and no window opened (M12 of the whole-branch
+    review). Items whose marks turned together take places in the order of their `since`, ties by id, as arrivals
+    do. Nothing is written while no mark has turned.
 
     `after` is the seq up to which a step before this one has judged the items (`newest`), 0 for none: a mark turns
     only by a change to its item, so only the items changed since are compared, and the JSON of every item the
@@ -529,12 +627,13 @@ def repage(ctx: Context, sender: Sender, now: float, *, after: int = 0) -> None:
         for item in turned:
             marked = bool(item["marks"]["still_open"])
             db.execute("UPDATE ha_arrivals SET still_open = ? WHERE item_id = ?", (int(marked), item["id"]))
-            had = notification(db, item["tag"])
-            if not marked or item["stream"] is None or had is None or had["result"] == "summarized":
+            if not marked or item["stream"] is None or not _carded(db, item["tag"]):
+                continue
+            if not any(sender.follows(item)):  # Home Assistant's yes or no, and the devices: no carrier, no place
                 continue
             level = _place(ctx, item, now, mode)
             if level is not None:
-                sender.enqueue(item["tag"], "item", now, level=level)
+                sender.again(item, now, level=level)
 
 
 def refresh_changed(ctx: Context, sender: Sender, now: float) -> None:
@@ -743,7 +842,8 @@ def summary(ctx: Context, now: float) -> dict | None:
     host = next(iter(hosts)) if len(hosts) == 1 and not any(row["positron"] for row in rows) else None
     stands = notification(db, summary_tag(ctx.tag_key))
     quiet = stands is not None and stands["result"] == "sent" and now - stands["last_at"] < SUMMARY_GAP_S
-    return compose_summary(ctx.tag_key, n=len(rows), host=host, level="passive" if quiet else "active")
+    return compose_summary(ctx.tag_key, n=len(rows), host=host, level="passive" if quiet else "active",
+                           origin=ctx.cfg.origin)
 
 
 def summarized(db: sqlite3.Connection) -> list[sqlite3.Row]:
@@ -752,6 +852,18 @@ def summarized(db: sqlite3.Connection) -> list[sqlite3.Row]:
     return db.execute("SELECT items.host, items.positron, notifications.first_at AS joined_at FROM notifications "
                       "JOIN items ON items.id = notifications.item_id "
                       "WHERE notifications.result = 'summarized' AND items.stream IS NOT NULL").fetchall()
+
+
+def _carded(db: sqlite3.Connection, tag: str) -> bool:
+    """Whether any carrier has given the item of `tag` a card of its own (C7.8, the re-page's test; the design of
+    2026-11-16, 10.3 item 3): the tag's `notifications` row exists with a `result` other than `summarized`, Home
+    Assistant's card or the row a push device's acceptance made, or a row of `push_cards` under the tag reads `sent`
+    or `replaced`, a device's own card."""
+    had = notification(db, tag)
+    if had is not None and had["result"] != "summarized":
+        return True
+    return db.execute("SELECT 1 FROM push_cards WHERE tag = ? AND result IN (?, ?)",
+                      (tag, *_CARD_MAY_STAND)).fetchone() is not None
 
 
 def _place(ctx: Context, item: dict, now: float, mode: str) -> str | None:
@@ -781,6 +893,113 @@ def _queue_owed_cards(ctx: Context, now: float) -> None:
                       "WHERE notifications.tag = ? AND notifications.result = 'sent' "
                       "AND items.stream IS NOT NULL", (tag,)).fetchone() is not None:
             ctx.notifier.sender.enqueue(tag, "item", now, level="passive")
+
+
+def _same_phone(db: sqlite3.Connection, last: str, iphone: str, name: str | None = None) -> bool:
+    """Whether `iphone`, the device the notifier is on with now, is the phone that `last` was, the one it was last
+    on with, under another pairing; `name` is the pairing's name that `ha_iphone` holds, None where it holds a
+    device's id.
+
+    Under an id (M1 of the whole-branch review): `last` is a device of the roster that is `revoked` and of platform
+    `web`, and `iphone` a `web` device of the same name. That is the entry which `agent-inbox pair` offers to revoke
+    as the older one of its name, and its successor (C6.1): a browser's pairing lost and made again on the phone
+    that Home Assistant's notify action still reaches, which gateway.toml was then changed to name. Anything else is
+    another phone, as it was before, so that the rule fails closed, its cards ended with nothing sent: a device
+    named last that is still active, pending or unknown to the roster; another name; the word `push`, which is no
+    device's id; and a native pairing on either side, which is the phone's own and whose revocation is a lost
+    phone's (C7.7). The coordinator's ruling asked only that the device named last be revoked; the platform and the
+    name are asked too because a lost iPhone revoked and a new one named is exactly that case with native devices,
+    which `tests/test_notifier_replay.py` records as another iPhone and which must stay byte for byte as it is.
+
+    Under a name (John's decision of 2026-11-17): the same name is the same phone, whatever the platform of either
+    pairing and whatever became of the earlier one. `iphone` carries the name, being the phone by it
+    (`pairing.phone`). So it is the same phone where `last` is a device of the roster that carries the name too,
+    the notifier having been off between the two, since a move between them while it is on is no turning on
+    (`phone_moved`);
+    and where `last` is the word `push`, where what a turning on by push alone kept of the phone's cards was kept
+    under this name (`meta.ha_phone_cards`). A device of another name, as after the key was changed, the word
+    `push` with nothing kept or with another name's cards, and the word `push` as what the notifier is on with now
+    are another phone: the rule fails closed there as well."""
+    if name is None:
+        rows = {row["device_id"]: row for row in db.execute(
+            "SELECT device_id, name, platform, state FROM devices WHERE device_id IN (?, ?)", (last, iphone))}
+        was, named = rows.get(last), rows.get(iphone)
+        return (was is not None and named is not None and was["state"] == "revoked"
+                and was["platform"] == named["platform"] == "web" and was["name"] == named["name"])
+    if iphone == _PUSH:
+        return False
+    if last == _PUSH:
+        kept = _phone_cards(db)
+        return kept is not None and kept["name"] == name
+    return _carried(db, last, name)
+
+
+def _carried(db: sqlite3.Connection, device_id: str, name: str) -> bool:
+    """Whether the roster holds the device `device_id` under the name `name`, whatever its state: compared exactly,
+    as the key is with an active device's name (`pairing.phones`)."""
+    row = db.execute("SELECT name FROM devices WHERE device_id = ?", (device_id,)).fetchone()
+    return row is not None and row["name"] == name
+
+
+def _phone_cards(db: sqlite3.Connection) -> dict | None:
+    """`meta.ha_phone_cards`, decoded: what a turning on by push alone kept of the phone's cards; None while there
+    is none."""
+    kept = meta_get(db, PHONE_CARDS_KEY)
+    return None if kept is None else json.loads(kept)
+
+
+def _keep_phone_cards(db: sqlite3.Connection, last: str, iphone: str, name: str | None, stood: list[sqlite3.Row],
+                      now: float) -> None:
+    """In the turning on's transaction, once the cards of another device have been ended at `now` (`turn_on`):
+    where this is the turning on by push alone that follows the phone under the pairing's name `name`, `iphone`
+    the word `push` and `last` a device that carried the name, what stood is kept (`meta.ha_phone_cards`): the
+    name, the moment, and each ended row's tag with the `result` it had, `stood`. The phone still shows those
+    cards, Home Assistant having been sent nothing, and a pairing made again under the name is that phone
+    (`_stand_again`). In every other case nothing is kept, and what an earlier time kept is forgotten: under a
+    device's id the successor is named by a change of gateway.toml, as it was."""
+    if name is not None and iphone == _PUSH and _carried(db, last, name):
+        meta_set(db, PHONE_CARDS_KEY, json.dumps({"name": name, "at": now,
+                                                  "cards": {row["tag"]: row["result"] for row in stood}}))
+    else:
+        db.execute("DELETE FROM meta WHERE key = ?", (PHONE_CARDS_KEY,))
+
+
+def _stand_again(ctx: Context, now: float) -> None:
+    """In the turning on's transaction, on the same phone (`_same_phone`), before the cards that are owed are
+    reckoned: what a turning on by push alone ended of this phone's cards and kept (`meta.ha_phone_cards`) is given
+    back. Each kept tag whose `notifications` row is still as that turning on left it, `cleared` at its moment,
+    takes the `result` it had, `sent` or `replaced`, with no clear standing, and its item's `notified` with it: the
+    card is on the phone, and the store says so again. A row that anything has written since is left as it is.
+    And where the item of a row given back has closed, with its close stamped at that moment or after it, by that
+    turning on or by a step while nothing could reach the phone, the stamp is taken off, so that the first step
+    deals with the close as it would have (`withdraw`): its line and its clear, or nothing where the close was the
+    card's own. A close stamped before that moment was dealt with while the card could be reached, and stays so.
+    Nothing is written while nothing was kept, which is every such turning on but the one after a time by push
+    alone; the turning on then forgets what was kept."""
+    db, kept = ctx.db, _phone_cards(ctx.db)
+    if kept is None:
+        return
+    for tag, result in kept["cards"].items():
+        row = notification(db, tag)
+        if row is None or row["result"] != "cleared" or row["cleared_at"] != kept["at"]:
+            continue
+        set_notified(db, tag, None, now, ctx.tag_key, result=result, cleared_at=None)
+        db.execute("UPDATE ha_arrivals SET closed_at = NULL WHERE item_id = ? AND closed_at >= ? "
+                   "AND item_id IN (SELECT id FROM items WHERE stream IS NULL)", (row["item_id"], kept["at"]))
+
+
+def _owe_voided_cards(db: sqlite3.Connection) -> None:
+    """In the turning on's transaction, on the same phone paired again (`_same_phone`): each card that stands with
+    buttons that carry a nonce (`carries_nonce`), its `notifications` row `sent`, and with no unused nonce kept
+    under its tag, the revocation of the earlier pairing, or a turning on by push alone between the two, having
+    voided them all (C7.5), is owed a card again
+    (`meta.ha_cards_owed`), which `_queue_owed_cards` then queues for each whose item is still in the stream:
+    `passive`, taking no place, as the card that a dropped queue left with no button is."""
+    owed = [row["tag"] for row in db.execute("SELECT tag, buttons FROM notifications WHERE result = 'sent' "
+                                             "AND item_id IS NOT NULL ORDER BY tag").fetchall()
+            if carries_nonce(json.loads(row["buttons"])) and not _unused_under(db, row["tag"])]
+    if owed:
+        meta_set(db, CARDS_OWED_KEY, json.dumps(sorted({*_cards_owed(db), *owed})))
 
 
 def _cards_owed(db: sqlite3.Connection) -> list[str]:

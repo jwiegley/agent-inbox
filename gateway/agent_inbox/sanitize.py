@@ -318,6 +318,20 @@ def sanitize(text: str) -> str:
     return mask_credentials(text.translate(_CLEAN))
 
 
+# The most characters of the name that `pair --name` gives a browser (C6.1), counted as it is kept: the name rides
+# in the roster of every sync
+WEB_NAME_MOST = 64
+
+
+def pairing_name(text: str) -> str:
+    """The name that `agent-inbox pair --name` keeps of `text` for a browser (C6.1, C6.2): what `sanitize` leaves of
+    it, each run of white space one space and none at either end. It is what the code's row holds, and the roster
+    after it, the pairing's own second pass of `sanitize` changing nothing of a name that this one left whole; and
+    it is what gateway.toml's `ha_iphone` is held to where it names the phone by its pairing's name (C7.6;
+    `config`), so that the key can name every browser that `pair` can make and no other text."""
+    return " ".join(sanitize(text).split())
+
+
 def cut(text: str, most: int) -> str:
     """`text` held to `most` characters (CC-24's caps on a line): as it stands when it has no more, else its first
     `most - 1` and `…`. Cut what `sanitize` returned, so that a mask is counted as it is shown."""

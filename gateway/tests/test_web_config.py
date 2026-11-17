@@ -71,9 +71,9 @@ def test_development_defaults_the_three_and_accepts_its_loopback_origin_beside_a
             cfg_of(tmp_path, f'listen = "loopback"\norigin = "{origin}"\n', "dev")
 
 
-def test_the_web_keys_are_listed_and_push_contact_is_not():
+def test_the_web_keys_and_push_contact_are_listed():
     assert WEB_KEYS == ("origin", "web_root", "forwarders")
-    assert {"listen", *WEB_KEYS} <= KEYS and "push_contact" not in KEYS
+    assert {"listen", *WEB_KEYS, "push_contact"} <= KEYS
 
 
 def test_each_refusal_of_a_value_out_of_its_form_says_its_rule_whole(tmp_path):

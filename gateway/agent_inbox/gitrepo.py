@@ -39,12 +39,29 @@ def run_git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     """`git -C <repo> <args>`, its output captured as bytes. Git's own environment variables are left out, so that
     `-C` alone names the repository, even under a hook that set GIT_DIR. One that cannot be started, or runs past
     GIT_TIMEOUT_S, is GitFailed."""
+    return _git(("-C", str(repo)), args)
+
+
+def _git(where: tuple[str, ...], args: tuple[str, ...]) -> subprocess.CompletedProcess:
+    """`git <where> <args>`, as `run_git` runs it: `where` names the repository, by `-C` or by `--git-dir`."""
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     try:
-        return subprocess.run(["git", "-C", str(repo), *args], stdin=subprocess.DEVNULL, capture_output=True,
+        return subprocess.run(["git", *where, *args], stdin=subprocess.DEVNULL, capture_output=True,
                               env=env, timeout=GIT_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError) as error:
         raise GitFailed(f"git {args[0]}: {type(error).__name__}") from error
+
+
+def stands(git_dir: Path) -> bool:
+    """Whether `git_dir` is itself a repository, a bare one's top level, whose HEAD names a commit. Git is given the
+    directory by `--git-dir`, so that it looks for no repository above it: under `-C`, in a directory that is no
+    repository, it would read whichever one encloses the directory. A path that is no directory, a directory that
+    is no repository and a repository whose HEAD names no commit yet are all not one; a git that cannot be started,
+    or runs past GIT_TIMEOUT_S, is GitFailed, since then nothing is known of it."""
+    if not git_dir.is_dir():
+        return False
+    done = _git((f"--git-dir={git_dir}",), ("rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD^{commit}"))
+    return done.returncode == 0 and ids.COMMIT.fullmatch(done.stdout.decode("utf-8", "replace").strip()) is not None
 
 
 def git_text(repo: Path, *args: str) -> str:

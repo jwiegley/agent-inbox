@@ -381,8 +381,8 @@ def test_revoking_the_older_entry_says_when_it_was_the_notifiers_device(tmp_path
                "expires_at, state) VALUES ('h', 'qna:aaaaaaaaaaaa', 't', 'a', 'answer', 0, 0, 'd', ?, ?, 'unused')",
                (T0, T0 + 600))
     new, status, out, err = paired(tmp_path, monkeypatch, capsys, db, cfg, 4, typed="y\ny\n")
-    assert (status, err) == (0, f"{old} was ha_iphone in gateway.toml: notifications are off until that key names an "
-                                "active device\n")
+    assert (status, err) == (0, f"{old} was ha_iphone in gateway.toml: Home Assistant's notifications are off until "
+                                "that key names an active device\n")
     assert out.endswith(f"revoked {old}\n")
     assert {d["device_id"]: d["state"] for d in roster(db)} == {old: "revoked", new: "active"}
     # the revocation was told which device is the notifier's: its nonces went with it (C7.7)

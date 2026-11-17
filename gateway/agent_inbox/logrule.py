@@ -23,11 +23,26 @@ _CODE = re.compile(r"[a-z][a-z0-9_.-]{0,39}")
 # so that `handover.held` names its turn's discussion (C8.4).
 _LOGGABLE = (_CODE, *(pattern for pattern in ids.PATTERNS if pattern not in (ids.NONCE, ids.CHANNEL)),
              re.compile(r"[0-9a-f]{24}"))
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+class Sha256(str):
+    """A SHA-256 that the gateway made itself, in lowercase hex, which its caller hands to `log_event` so declared: a
+    hash, which a line holds as it stands (the design's section 12.9: the logs hold ids and hashes), so that the line
+    names a thing by the text that an audit record and a response name it by. It is the caller's word that passes it
+    and never the shape: 64 hex characters that nobody declared are a word like any other, a channel's shape among
+    them, and are written by their length and SHA-256 (SEC-11). A value so declared that is not 64 characters of
+    lowercase hex is held to the rule as if it were not declared. A caller declares only a hash that may be said: the
+    hash of a secret is the caller's to keep out of the log, as the secret is."""
+
+    __slots__ = ()
 
 
 def safe_value(value: object) -> bool:
     """True for a value that may be logged as it stands."""
     if value is None or isinstance(value, (bool, int)):
+        return True
+    if isinstance(value, Sha256) and _SHA256.fullmatch(value):
         return True
     return isinstance(value, str) and any(pattern.fullmatch(value) for pattern in _LOGGABLE)
 

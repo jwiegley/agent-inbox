@@ -1233,3 +1233,21 @@ def test_the_api_and_the_cli_revoke_pass_the_iphone(tmp_path, capsys):
     assert nonce_states(ctx.db) == {"unused"}                               # no other device's revocation
     assert main(["--env", "dev", "--state-dir", str(state), "revoke", iphone]) == 0
     assert nonce_states(ctx.db) == {"void"} and capsys.readouterr().out == f"revoked {ipad}\nrevoked {iphone}\n"
+
+
+def test_revoke_says_what_pairs_offer_says_when_the_device_is_the_one_ha_iphone_names(tmp_path, capsys):
+    # M3 of the notifications' whole-branch review: one act, revoking the notifier's device at the terminal, had two
+    # answers, `pair`'s offer saying that Home Assistant's path is off and `revoke` saying nothing.
+    ctx, posts = ha_ctx(tmp_path)
+    iphone, ipad = ctx.cfg.ha.iphone, enrol(ctx, 3, 4)
+    with (tmp_path / "gateway.toml").open("a") as toml:                     # the five keys, as gateway.toml has them
+        toml.write(f'ha_host = "127.0.0.1"\nha_secret_sha256 = "{HA_SECRET_SHA256}"\nha_user_id = "devuser"\n'
+                   f'ha_watch_id = "dev-watch"\nha_iphone = "{iphone}"\n')
+    capsys.readouterr()
+    assert main(["--env", "dev", "--state-dir", str(tmp_path), "revoke", ipad]) == 0
+    assert capsys.readouterr() == (f"revoked {ipad}\n", "")                # any other device: the one line, on stdout
+    assert main(["--env", "dev", "--state-dir", str(tmp_path), "revoke", iphone]) == 0
+    assert capsys.readouterr() == (f"revoked {iphone}\n", f"{iphone} was ha_iphone in gateway.toml: Home Assistant's "
+                                   "notifications are off until that key names an active device\n")
+    assert main(["--env", "dev", "--state-dir", str(tmp_path), "revoke", "ffffffffffff"]) == 1
+    assert capsys.readouterr() == ("", "no device ffffffffffff\n")

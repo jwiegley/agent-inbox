@@ -58,6 +58,7 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "nonce_invalid": (409, "That button no longer works."),
     "nonce_used": (409, "That button was already used."),
     "nonce_expired": (409, "That button has expired."),
+    "push_off": (409, "Web push is not set up on hera."),  # C7.10: a call of web push while it is not configured
     "resync": (410, "Too far behind: reloading."),
     "too_large": (413, "Request too large."),
     "idempotency_mismatch": (422, "That answer was already sent with different content."),
@@ -86,6 +87,10 @@ REFUSALS: dict[str, tuple[int, str]] = {
     "unknown_commit": (422, "Unknown commit."),
     "review_altered": (422, "Masked or invisible content in the diff: approve it at hera's terminal."),
     "invalid_hold": (422, "The hold must be 0 to 10 seconds."),
+    # C7.10: a subscription whose endpoint's host is outside the allow-list, and a test asked of a device that holds
+    # no subscription.
+    "push_host_refused": (422, "This browser's push service is not one hera sends to."),
+    "no_subscription": (422, "Web push is not on for this browser."),
     "rate_limited": (429, "Too many requests: wait {n} s."),
     "device_rate": (429, "Too many answers in a minute: wait a moment."),
     "refresh_too_soon": (429, "A refresh was asked for in the last 6 hours."),
@@ -260,6 +265,7 @@ NOTICE_ASKS: dict[str, str] = {
     "ha-limit": "Home Assistant's limit: {n} of 500 today",
     "ha-refused": "Notification answer refused: {what}",
     "ha-unsent": "Gateway restarted with {n} unsent notifications",
+    "push-down": "Web push down since {time}",  # C7.10: every device that holds a push subscription is in its outage
 }
 # C11.8: the ask of a notice whose `{n}` is 1, for each check whose row gives that form.
 NOTICE_ASKS_ONE: dict[str, str] = {
@@ -304,8 +310,9 @@ AUTOMATION_LINES: tuple[str, str] = ("Not sent: hera did not answer", "Not sent:
 # row's own order: the title's kind label; the title, with and without the asker's title, the second and the fourth
 # for a risky or protected item; an option of the body's options line, the second for the recommended one; the body's
 # default line; a Positron item's body; the body of an item that does not fit; an answer button, the third and the
-# fourth for the recommended option; the other buttons; the summary's title; and the summary's body, the first two
-# when all its items are on one host and none is Positron's.
+# fourth for the recommended option; the other buttons; the summary's title; the summary's body, the first two when
+# all its items are on one host and none is Positron's; and the body of a web push test (C7.10), whose title is the
+# summary's.
 NOTIFICATION: dict[str, tuple[str, ...]] = {
     "kind": ("POLL", "YES/NO", "CHAT", "NOTICE"),
     "title": ("{kind} · {title} · {host}", "{kind} ! · {title} · {host}", "{kind} · {host}", "{kind} ! · {host}"),
@@ -319,6 +326,17 @@ NOTIFICATION: dict[str, tuple[str, ...]] = {
     "summary_title": ("Agent inbox",),
     "summary": ("{n} blocking items from {host}", "1 blocking item from {host}", "{n} blocking items",
                 "1 blocking item"),
+    "push_test": ("Notifications are on for this browser.",),
+}
+# C11.13, the terminal's line once it has revoked the device that is the notifier's phone, by `agent-inbox revoke`
+# or by `pair`'s offer (C3.6, C6.1), in the table's row order: the first where gateway.toml's `ha_iphone` holds that
+# device's id, and the second where it holds a pairing's name (C7.6). `{id}` is the revoked device's id and `{name}`
+# the name as the key holds it.
+PHONE_REVOKED: dict[str, str] = {
+    "id": "{id} was ha_iphone in gateway.toml: Home Assistant's notifications are off until that key names an "
+          "active device",
+    "name": "{id} was the phone, which ha_iphone names as {name}: Home Assistant's notifications are off until a "
+            "browser is paired under that name",
 }
 # C11.11's first row by the item's kind: the `{kind}` of a notification's title.
 KIND_LABELS: dict[str, str] = {"poll": "POLL", "yesno": "YES/NO", "chat": "CHAT", "notice": "NOTICE"}

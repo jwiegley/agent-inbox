@@ -16,7 +16,7 @@ import pytest
 from agent_inbox.clock import ts
 from agent_inbox.health import NOTIFIER_OFF, Notices
 from agent_inbox.lifecycle import close
-from agent_inbox.notify import policy
+from agent_inbox.notify import compose, policy
 from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.notify.policy import (DEBOUNCE_S, HEALTH_ONLY_GAP_S, PLACES, PRESENCE_S, RETURN_S, SUMMARY_GAP_S,
                                        WINDOW_S, concerned, level_of, present, take_place)
@@ -25,8 +25,10 @@ from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.receipts import new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, notification, put_item, txn
-from tests.helpers import (ARES, NIX, blocking_chat, contract_blocks, enrol, ha_answer_row, ha_burst, ha_ctx, ha_due,
-                           ha_reply_row, ha_step, poll, run, until)
+from agent_inbox.vocab import REPLACEMENTS, positron_line
+from agent_inbox.vocab import line as vocab_line
+from tests.helpers import (ARES, NIX, as_loopback, blocking_chat, contract_blocks, enrol, enrol_web, ha_answer_row,
+                           ha_burst, ha_ctx, ha_due, ha_reply_row, ha_step, poll, run, until)
 
 D1 = json.loads(contract_blocks("1.7")[0])
 
@@ -54,6 +56,7 @@ def test_which_items_notify():
     assert level_of({**health, "id": "pipe:scanner-silent:1"}) == "time-sensitive"
     assert level_of({**health, "id": "pipe:ha-refused:2"}) == "time-sensitive"
     assert level_of({**health, "id": "pipe:ha-down:3"}) is None             # it cannot carry word of its own failure
+    assert level_of({**health, "id": "pipe:ha-down:3"}, ()) == "time-sensitive"
 
 
 def test_an_item_notifies_20_s_after_the_store_first_holds_it(tmp_path):
@@ -137,7 +140,7 @@ def test_a_debounce_that_ran_out_while_the_gateway_was_stopped_falls_due_at_the_
     assert get_item(ctx.db, "pipe:ha-unsent:1") is None                     # a pending debounce is no row of the queue
 
 
-def test_the_notifier_is_off_while_the_iphone_is_not_an_active_ios_device(tmp_path):
+def test_the_notifier_is_off_while_the_iphone_is_not_an_active_device(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
     poll(ctx)
@@ -147,11 +150,62 @@ def test_the_notifier_is_off_while_the_iphone_is_not_an_active_ios_device(tmp_pa
     assert not ctx.notifier.on() and posts == [] and ctx.db.execute("SELECT COUNT(*) FROM ha_arrivals").fetchone()[0] == 0
     assert meta_get(ctx.db, "ha_on_since") is None
     assert ctx.notifier.health(ctx.clock.now()) == {"state": "off", "since": None, "sent_today": 0, "limit": 500,
-                                                    "mode": "normal"}
+                                                    "mode": "normal", "device": None,
+                                                    "push": {"state": "off", "devices": 0}}
     prod, _ = ha_ctx(tmp_path / "prod", env="prod")
     with txn(prod.db):
         prod.db.execute("UPDATE devices SET platform = 'simulator' WHERE device_id = ?", (prod.cfg.ha.iphone,))
-    assert not prod.notifier.on()                                           # production takes `ios` alone
+    assert prod.notifier.on()                                               # the platform is not asked (C7.7)
+
+
+def test_health_names_the_device_that_ha_iphone_names_and_is_null_in_three_cases(tmp_path):
+    ctx, _ = ha_ctx(tmp_path)
+    as_loopback(ctx)
+    health = lambda: ctx.notifier.health(ctx.clock.now())
+    assert health()["device"] == "iPhone"                   # the roster's name of it, as `enrol` paired it
+    phone = enrol_web(ctx, 4, "Phone Safari")
+    named = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=phone))
+    ctx.cfg = named
+    assert health()["device"] == "Phone Safari"             # the terminal's name, whatever the platform
+    assert set(health()) == {"state", "since", "sent_today", "limit", "mode", "device", "push"}   # nothing else of it
+    assert phone not in json.dumps(health())
+    for state in ("pending", "revoked"):                    # 1: the device it names is not active
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE devices SET state = ? WHERE device_id = ?", (state, phone))
+        assert health() == NOTIFIER_OFF and health()["device"] is None
+    ctx.cfg = replace(named, ha=replace(named.ha, iphone="0123456789ab"))
+    assert health()["device"] is None                       # 2: the key names no device, the first iPhone active still
+    ctx.cfg = replace(named, ha=None)
+    assert health()["device"] is None and NOTIFIER_OFF["device"] is None                   # 3: no configuration
+
+
+@pytest.mark.parametrize("platform", ["ios", "ipados", "macos", "simulator", "web"])
+def test_the_iphone_is_any_active_device_whatever_its_platform(tmp_path, platform):
+    for env in ("dev", "prod"):
+        ctx, _ = ha_ctx(tmp_path / env, env=env)
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE devices SET platform = ?", (platform,))
+        assert ctx.notifier.on()
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE devices SET state = 'pending'")
+        assert not ctx.notifier.on()
+
+
+def test_a_paired_browser_named_as_the_iphone_turns_the_notifier_on_and_its_revocation_off(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    as_loopback(ctx)
+    phone = enrol_web(ctx, 4, "Phone Safari")
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=phone))
+    assert ctx.notifier.on()
+    item = poll(ctx)
+    ha_step(ctx); ha_step(ctx, 20)                          # a turning on: what was there is settled
+    assert posts == [] and meta_get(ctx.db, "ha_on_device") == phone
+    assert arrivals(ctx)[item["id"]][0] == "settled"
+    later = poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_step(ctx); ha_step(ctx, 20)
+    assert [p["tag"] for p in posts] == [later["tag"]]
+    revoke_device(ctx.db, phone, "terminal", ctx.clock.now(), ha_iphone=phone)
+    assert not ctx.notifier.on()
 
 
 def test_the_composed_body_issues_its_nonces_at_the_attempt_and_voids_the_tags_earlier_ones(tmp_path):
@@ -564,7 +618,7 @@ def test_the_notifier_is_off_with_no_configuration_and_for_a_device_the_roster_l
     assert ctx.notifier.on()                                                # development takes the Simulator's iPhone
     with txn(ctx.db):
         ctx.db.execute("UPDATE devices SET platform = 'ipados'")
-    assert not ctx.notifier.on()
+    assert ctx.notifier.on()                                                # the platform is not asked (C7.7)
     with txn(ctx.db):
         ctx.db.execute("UPDATE devices SET platform = 'ios', state = 'pending'")
     assert not ctx.notifier.on()
@@ -1722,3 +1776,129 @@ def test_a_step_that_fails_leaves_what_changed_to_be_judged_again(tmp_path, monk
     assert ctx.notifier.judged == judged and arrivals(ctx) == {}
     ha_step(ctx)
     assert arrivals(ctx) == {item["id"]: ("waiting", 0)} and ctx.notifier.judged > judged
+
+
+def test_the_notifier_composes_every_link_from_the_configurations_origin(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    as_loopback(ctx)                                        # development: its origin is its loopback address
+    origin = ctx.cfg.origin
+    step = partial(ha_step, ctx)
+    items = ha_burst(ctx, 6)                                # five cards and one join: a summary
+    step(); step(20)
+    leave(ctx, items[0]["id"]); step()                      # a replacement, then its clear
+    notify = [p for p in posts if p["op"] == "notify"]
+    assert len(notify) == 7 and summaries(posts) != []
+    for body in notify:
+        page = "/stream" if body["tag"] == SUMMARY_TAG else "/item/" + body["tag"]
+        assert body["url"] == origin + page
+        assert [button["uri"] for button in body["buttons"] if button["kind"] == "open"] in ([], [origin + page])
+
+
+# The fix wave of the notifications' whole-branch review, M1: in the web mode `ha_iphone` is a browser's pairing, and
+# the same phone paired again has another device id.
+
+def web_phone(tmp_path):
+    """`ha_ctx` in the web mode, on with the phone's browser, `Phone Safari`, and a card on it for each of two polls:
+    the context, its posts, the phone's device id and the two items."""
+    ctx, posts = ha_ctx(tmp_path)
+    as_loopback(ctx)
+    phone = enrol_web(ctx, 4, "Phone Safari")
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=phone))
+    ha_step(ctx)                                            # the turning on with the browser's pairing
+    waits, closes = poll(ctx, item_id="qna:aaaaaaaaaaaa"), poll(ctx, item_id="qna:bbbbbbbbbbbb")
+    ha_due(ctx)
+    assert len(posts) == 2 and nonce_states(ctx, waits["tag"]) == {"unused": 3}
+    return ctx, posts, phone, waits, closes
+
+
+def test_the_same_phone_paired_again_keeps_its_cards_and_is_given_working_ones(tmp_path):
+    ctx, posts, phone, waits, closes = web_phone(tmp_path)
+    revoke_device(ctx.db, phone, "terminal", ctx.clock.now(), ha_iphone=phone)   # as `pair` offers: the older entry
+    ha_step(ctx)
+    assert not ctx.notifier.on() and nonce_states(ctx, waits["tag"]) == {"void": 3}
+    again = enrol_web(ctx, 5, "Phone Safari")               # the same phone's browser, paired again under its name
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=again))
+    restart(ctx, posts)                                     # gateway.toml names the new id: a restart
+    ha_step(ctx, 5)
+    assert meta_get(ctx.db, "ha_on_device") == again and meta_get(ctx.db, "ha_cards_owed") is None
+    assert sorted(cards(posts[2:])) == sorted([(waits["tag"], "passive"), (closes["tag"], "passive")])
+    assert all(len(post["buttons"]) == 4 for post in posts[2:])            # each the item's own card again
+    assert [notification(ctx.db, item["tag"])["result"] for item in (waits, closes)] == ["sent", "sent"]
+    assert nonce_states(ctx, waits["tag"]) == {"void": 3, "unused": 3}     # and its buttons work
+    assert get_item(ctx.db, waits["id"])["notified"]["count"] == 2
+    leave(ctx, closes["id"]); ha_step(ctx, 5)               # and a card that closes is withdrawn from that phone
+    assert [(post["op"], post["tag"], len(post.get("buttons", []))) for post in posts[4:]] == [
+        ("notify", closes["tag"], 0), ("clear", closes["tag"], 0)]
+    ha_step(ctx, 30); ha_step(ctx, 3600)
+    assert len(posts) == 6 and queue(ctx) == []
+    assert ctx.notifier.sender.sent_today(ctx.clock.now()) == 5            # counted, as a fresh card is
+
+
+@pytest.mark.parametrize("other", ["still active", "another name", "a native pairing"])
+def test_a_device_that_is_not_the_same_phone_paired_again_is_another_phone_as_it_was(tmp_path, other):
+    if other == "a native pairing":                         # the iPhone's own pairing revoked, as a lost phone's is
+        ctx, posts = ha_ctx(tmp_path)
+        phone = ctx.cfg.ha.iphone
+        waits, closes = poll(ctx, item_id="qna:aaaaaaaaaaaa"), poll(ctx, item_id="qna:bbbbbbbbbbbb")
+        ha_due(ctx)
+        as_loopback(ctx)
+    else:
+        ctx, posts, phone, waits, closes = web_phone(tmp_path)
+    if other != "still active":                             # else gateway.toml names another, the first never revoked
+        revoke_device(ctx.db, phone, "terminal", ctx.clock.now(), ha_iphone=phone)
+        ha_step(ctx)
+    name = {"still active": "Phone Safari", "another name": "Tablet Safari", "a native pairing": "iPhone"}[other]
+    new = enrol_web(ctx, 5, name)
+    if other == "a native pairing":
+        names = dict(ctx.db.execute("SELECT device_id, name FROM devices").fetchall())
+        assert names[phone] == names[new] == "iPhone"       # its name, and no browser's pairing all the same
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=new))
+    restart(ctx, posts)
+    ha_step(ctx, 5)
+    on = ctx.clock.now()
+    leave(ctx, closes["id"]); ha_step(ctx, 5); ha_step(ctx, 3600)
+    assert len(posts) == 2 and queue(ctx) == [] and meta_get(ctx.db, "ha_on_device") == new
+    rows = [(row["result"], row["cleared_at"]) for row in ctx.db.execute("SELECT * FROM notifications")]
+    assert rows == [("cleared", on)] * 2                    # ended in the store, with nothing sent
+    assert {row["state"] for row in ctx.db.execute("SELECT state FROM ha_nonces")} == {"void"}
+
+
+# P1 of the notifications' review (Task 1), as ruled: the notifier hands the configuration's origin to each line it
+# makes at the attempt (`Notifier._line_text`), a line of the vocabulary and one read where it stands alike. Each line
+# below fills its item's replacement under the native link to its last byte, in text of two bytes a character, so
+# that under the context's origin, whose link is longer, it cannot stand.
+
+def test_a_replacements_line_is_measured_at_the_attempt_under_the_configurations_origin(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    as_loopback(ctx)
+    origin, tz, key = ctx.cfg.origin, ctx.cfg.tz, ctx.tag_key
+    closes, refused = poll(ctx, item_id="qna:aaaaaaaaaaaa"), poll(ctx, item_id="qna:bbbbbbbbbbbb")
+    ha_due(ctx)
+    assert len(posts) == 2
+    bare = lambda origin: {**compose.compose_replacement(closes, "x", key=key, origin=origin), "body": ""}
+    spare = lambda origin: 3000 - len(compose.encode(bare(origin)))        # the bytes left for the line
+    filling = lambda n: "\u00e9" * (n // 2) + "x" * (n % 2)            # n bytes of UTF-8, under 1,500 characters
+    assert spare(None) == spare(origin) + len(origin) + len("/item/") - len("agentinbox://item/")
+    # a withdrawal: the reason stands under the native link, and under the origin the line is its Positron form
+    quoted = filling(spare(None) - len("Default applied: , 17:00Z"))
+    with txn(ctx.db):
+        closed = put_item(ctx.db, close(get_item(ctx.db, closes["id"]), "defaulted", "default_applied", ctx.clock.now(),
+                                        tz, default=quoted, hhmm="17:00"), ctx.clock.now(), key)
+    reason = closed["reason"]["text"]
+    assert len(reason.encode()) == spare(None) and compose.replacement_text(closed, "withdrawn", tz) == reason
+    ha_step(ctx)
+    assert [(post["op"], post["tag"], post.get("body")) for post in posts[2:]] == [
+        ("notify", closes["tag"], positron_line("default_applied", tz, hhmm="17:00")), ("clear", closes["tag"], None)]
+    # a line of the vocabulary that takes a key, and a receipt's text, read where it stands: each is `Not sent`
+    paned = {"code": "answered_in_pane", "args": {"key": filling(spare(None) - len(vocab_line(
+        REPLACEMENTS["answered_in_pane"], tz, key="").encode()))}}
+    said = filling(spare(None))
+    answer_id = ha_answer_row(ctx, refused, "refused", said)
+    read = {"code": "receipt", "args": {"answer_id": answer_id}}
+    item = get_item(ctx.db, refused["id"])
+    assert compose.replacement_text(item, "answered_in_pane", tz, **paned["args"]).endswith(paned["args"]["key"] + ")")
+    assert compose.line_or_not_sent(item, said) == said                    # each stands under the native link
+    assert ctx.notifier._line_text(item, paned) == ctx.notifier._line_text(item, read) == "Not sent"
+    ha_step(ctx)
+    assert [(post["op"], post["tag"], post["body"]) for post in posts[4:]] == [("notify", refused["tag"], "Not sent")]
+    assert all(len(compose.encode(post)) <= 3000 for post in posts)
