@@ -81,6 +81,8 @@ let cache: Cache;
 let streams: StreamScript[];
 // The device that opened each of them, in the same order.
 let streamOf: string[];
+// The streams hera closed, by closeStream.
+let closed: Set<StreamScript>;
 // The ids onDigestMismatch was given, in order.
 let mismatches: string[];
 // Every app a test made, to be hidden when the test ends.
@@ -97,6 +99,7 @@ async function setUp(): Promise<void> {
   cache = new Cache(db);
   streams = [];
   streamOf = [];
+  closed = new Set();
   f.on("GET", "/v1/stream", (sent) => {
     const body = new StreamScript();
     streams.push(body);
@@ -237,9 +240,15 @@ function overAll(stores: string[]): boolean {
   return stores.length === STORES.length;
 }
 
-// The streams `deviceId` opened that have not been given up.
+// The streams `deviceId` opened that are still open: the page has not given them up, and hera has not closed them.
 function openStreams(deviceId: string): StreamScript[] {
-  return streams.filter((body, i) => streamOf[i] === deviceId && !body.cancelled);
+  return streams.filter((body, i) => streamOf[i] === deviceId && !body.cancelled && !closed.has(body));
+}
+
+// hera closes a stream, as at a revocation, or as any stream may end.
+function closeStream(body: StreamScript): void {
+  closed.add(body);
+  body.end();
 }
 
 // A second window of the browser: an app over a connection of its own to the same database.
@@ -591,7 +600,7 @@ describe("revocation (5.3)", () => {
 
     // The terminal then revokes the older entry of the same name (E8): its streams end, and its next sync is refused.
     f.on("GET", "/v1/sync", syncBy({ [EARLIER]: REVOKED, [DEVICE]: later }));
-    for (const body of openStreams(EARLIER)) body.end();
+    for (const body of openStreams(EARLIER)) closeStream(body);
     await clock.advance(1_000);
     // Nothing was wiped: the key and the stores are the later pairing's.
     expect([(await keys.active())?.deviceId, (await keys.active())?.point]).toEqual([DEVICE, GENERATOR_B64URL]);
@@ -623,14 +632,14 @@ describe("revocation (5.3)", () => {
     await toConfirm(one);
     // hera revokes the device both windows run as. Window two reads it first.
     f.on("GET", "/v1/sync", syncBy({ [EARLIER]: REVOKED, [DEVICE]: PENDING }));
-    openStreams(EARLIER)[1]!.end();
+    closeStream(openStreams(EARLIER)[1]!);
     await clock.advance(1_000);
     expect([two.phase.get(), two.device.get(), await keys.active(), (await keys.pending())?.deviceId]).toEqual(["unpaired", null, null, DEVICE]);
     expect(await recordCounts()).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0]);
     // Window one reads the same revocation after it, and finds no key of that device to wipe for:
     // what the stores hold by then is not its to empty, and the pending key stays.
     await plant("settings", "kept", 1);
-    openStreams(EARLIER)[0]!.end();
+    closeStream(openStreams(EARLIER)[0]!);
     await clock.advance(1_000);
     expect([one.phase.get(), one.device.get(), one.syncState.get(), one.pairing.step.get()]).toEqual(["unpaired", null, NO_STATE, WAITING]);
     expect(await recordCounts()).toEqual([1, 0, 0, 0, 0, 0, 0, 1, 0]);
@@ -638,6 +647,110 @@ describe("revocation (5.3)", () => {
     f.on("GET", "/v1/sync", syncBy({ [EARLIER]: REVOKED, [DEVICE]: ONE_ITEM() }));
     await clock.advance(POLL_MS);
     expect([one.pairing.step.get(), one.phase.get(), one.device.get()?.deviceId, (await keys.active())?.deviceId]).toEqual([{ name: "paired" }, "paired", DEVICE, DEVICE]);
+  });
+});
+
+// K6 of the closing wave: the database is every window's, and the key a window runs under may stop being its active one.
+describe("the key another window changed (7.8)", () => {
+  // Two windows live as EARLIER; in the first John pairs the browser again and hera takes DEVICE. The old
+  // device is not revoked, and hera answers it as before.
+  async function oneRepairsBesideTwo(): Promise<{ one: InboxApp; two: InboxApp }> {
+    await pairedAs(EARLIER, await generateKey());
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: PENDING }));
+    const one = makeApp();
+    const two = await secondWindow();
+    await one.start(true);
+    await two.start(true);
+    await settle();
+    await one.offerCode(CODE);
+    await toConfirm(one);
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: page({ events: [itemEvent(2001, "prose-yesno")], next: 2001, head: 2001 }) }));
+    await clock.advance(POLL_MS);
+    expect([one.device.get()?.deviceId, one.syncState.get(), (await keys.active())?.deviceId]).toEqual([DEVICE, { name: "live" }, DEVICE]);
+    return { one, two };
+  }
+
+  it("aWindowRestartsUnderTheDatabasesKeyAtItsNextSync", async () => {
+    const { one, two } = await oneRepairsBesideTwo();
+    // Window two still runs as the device the pairing replaced, its stream open.
+    expect([two.phase.get(), two.device.get()?.deviceId, two.syncState.get(), openStreams(EARLIER).length]).toEqual(["paired", EARLIER, { name: "live" }, 1]);
+    // Its stream ends, as any stream may: at the sync that follows it reads that the active key is another's.
+    closeStream(openStreams(EARLIER)[0]!);
+    await clock.advance(1_000);
+    expect([two.phase.get(), two.device.get(), two.syncState.get()]).toEqual(["paired", { deviceId: DEVICE, fingerprint: GENERATOR_FINGERPRINT, bundle: BUNDLE }, { name: "live" }]);
+    expect([openStreams(EARLIER).length, openStreams(DEVICE).length, (await keys.active())?.deviceId]).toEqual([0, 2, DEVICE]);
+    // From then on it signs as the database's device and no other.
+    const sent = f.requests.length;
+    for (const body of openStreams(DEVICE)) closeStream(body);
+    await clock.advance(1_000);
+    expect(f.requests.slice(sent).map(keyId)).toEqual([DEVICE + ".sig", DEVICE + ".sig", DEVICE + ".sig", DEVICE + ".sig"]);
+    expect([one.device.get()?.deviceId, one.syncState.get(), two.syncState.get()]).toEqual([DEVICE, { name: "live" }, { name: "live" }]);
+  });
+
+  it("aWindowRestartsUnderTheDatabasesKeyWhenItIsShownAgain", async () => {
+    const { two } = await oneRepairsBesideTwo();
+    two.setVisible(false);
+    await settle();
+    // Hidden, it asks nothing and is as it was.
+    expect([two.device.get()?.deviceId, two.syncState.get()]).toEqual([EARLIER, { name: "hidden" }]);
+    two.setVisible(true);
+    await settle();
+    expect([two.phase.get(), two.device.get()?.deviceId, two.syncState.get()]).toEqual(["paired", DEVICE, { name: "live" }]);
+    expect([openStreams(EARLIER).length, openStreams(DEVICE).length]).toEqual([0, 2]);
+  });
+
+  it("aWindowWhoseKeyIsGoneFromTheDatabaseIsUnpairedWhenItIsShownAgain", async () => {
+    await pairedAs(EARLIER, await generateKey());
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    const one = makeApp();
+    const two = await secondWindow();
+    await one.start(true);
+    await two.start(false);
+    await settle();
+    expect([two.phase.get(), two.syncState.get()]).toEqual(["paired", { name: "hidden" }]);
+    // hera revokes the device; the visible window reads it and wipes.
+    f.on("GET", "/v1/sync", REVOKED);
+    closeStream(openStreams(EARLIER)[0]!);
+    await clock.advance(1_000);
+    expect([one.phase.get(), await keys.active()]).toEqual(["unpaired", null]);
+    // The other window, shown days later, finds no key it could run under, whatever hera answers or does not.
+    f.on("GET", "/v1/sync", { hang: true });
+    two.setVisible(true);
+    await settle();
+    expect([two.phase.get(), two.device.get(), two.counts.get(), two.syncState.get()]).toEqual(["unpaired", null, null, NO_STATE]);
+    const sent = f.requests.length;
+    await clock.advance(120_000);
+    expect([f.requests.length, clock.pending]).toEqual([sent, 0]);
+  });
+
+  it("anUnpairedWindowOpensOnTheKeyAnotherWindowPairedWhenItIsShownAgain", async () => {
+    f.on("GET", "/v1/sync", PENDING);
+    const one = makeApp();
+    const two = await secondWindow();
+    await one.start(true);
+    await two.start(true);
+    await toConfirm(one);
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    await clock.advance(POLL_MS);
+    expect([one.phase.get(), two.phase.get()]).toEqual(["paired", "unpaired"]);
+    two.setVisible(false);
+    two.setVisible(true);
+    await settle();
+    expect([two.phase.get(), two.device.get()?.deviceId, two.syncState.get(), two.pairing.step.get()]).toEqual(["paired", DEVICE, { name: "live" }, { name: "idle" }]);
+  });
+
+  it("aWindowThatReadsTheSameKeyGoesOnAsItWas", async () => {
+    const app = await liveAsEarlier();
+    const engineStreams = streams.length;
+    app.setVisible(false);
+    app.setVisible(true);
+    await settle();
+    streams[streams.length - 1]!.end();
+    await clock.advance(1_000);
+    // Each visible spell and each sync read the key, found it the one in force, and restarted nothing:
+    // one stream for each spell and each sync, each opened after the cursor the one before it left.
+    expect([app.phase.get(), app.device.get()?.deviceId, app.syncState.get(), streams.length - engineStreams]).toEqual(["paired", EARLIER, { name: "live" }, 2]);
+    expect(asked().filter((path) => path.startsWith("/v1/sync")).map((path) => /after=(\d+)/.exec(path)?.[1])).toEqual(["0", "1001", "1001"]);
   });
 });
 

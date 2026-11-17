@@ -24,8 +24,11 @@
 // this page runs under may stop being the database's active one: another
 // window pairs the browser again, or reads a revocation first. The page then
 // ends what worked for the old key, reads the key again and goes on as the
-// device the database names, or unpaired where it names none. Each of these
-// changes of what is in force is made one at a time, in the order asked.
+// device the database names, or unpaired where it names none. It learns of
+// it from hera, at the old device's revocation, and by looking: at each sync
+// and each time it is shown, it reads which key is the database's active
+// one. Each of these changes of what is in force is made one at a time, in
+// the order asked.
 //
 // The screens read the cells and call the four methods. Nothing here draws.
 import { KeyStore, fingerprint } from "../crypto/key";
@@ -184,6 +187,10 @@ export class InboxApp {
   #visible = false;
   // The last change of what is in force, settled or on its way: the next one begins after it.
   #changes: Promise<void> = Promise.resolve();
+  // True from a pairing's beforeCommit until its commit has been made or
+  // found nothing to make: the stores are about to become that pairing's,
+  // and nothing is opened on the key they hold until then.
+  #committing = false;
 
   constructor(env: AppEnv) {
     this.#db = env.db;
@@ -204,11 +211,12 @@ export class InboxApp {
       persist: () => this.#persist(),
       // After any change on its way, and done before the flow opens the commit's transaction.
       beforeCommit: () => this.#oneAtATime(async () => {
+        this.#committing = true;
         if (this.#inForce !== null) this.#end(this.#inForce);
       }),
-      onPaired: () => this.#oneAtATime(() => this.#open()),
+      onPaired: () => this.#afterCommit(),
       // Nothing was committed: the pairing in force, which beforeCommit ended, works again.
-      onUncommitted: () => this.#oneAtATime(() => this.#open()),
+      onUncommitted: () => this.#afterCommit(),
     });
   }
 
@@ -237,9 +245,14 @@ export class InboxApp {
   // The page's `visibilitychange`: the engine in force syncs and follows the
   // stream while the page is visible, and gives up whatever is on its way
   // when it is hidden (7.4). A pairing that waits for hera asks at once.
+  //
+  // A page that is shown reads which key the database holds now, since
+  // another window may have changed it while this one was away: with an
+  // engine, at the sync the engine begins; without one, here.
   setVisible(visible: boolean): void {
     this.#visible = visible;
     this.#inForce?.engine.setVisible(visible);
+    if (visible && this.#inForce === null) void this.#follow();
     this.pairing.wake();
   }
 
@@ -252,6 +265,40 @@ export class InboxApp {
   // Takes the code of a pairing link the page was opened with. Nothing is sent before the tap (5.2).
   offerCode(code: string): Promise<void> {
     return this.pairing.offer(code);
+  }
+
+  // A pairing's commit is over, made or not: the page opens on the key the database holds now.
+  #afterCommit(): Promise<void> {
+    return this.#oneAtATime(async () => {
+      this.#committing = false;
+      await this.#open();
+    });
+  }
+
+  // Reads the database's active key, and where it is not the one this page
+  // runs under, restarts under it: what worked for the old key ends, and the
+  // page opens on the database's, or is `unpaired` where there is none. The
+  // key is another's once another tab or window has paired the browser
+  // again, or has read a revocation and wiped (7.8); a page that went on
+  // under the old key would sign as a device hera may have revoked, and
+  // write a replaced pairing's events into the stores of its successor.
+  //
+  // It does nothing before start() has read the key, and nothing while a
+  // pairing of this page commits. A key store that cannot be read says
+  // nothing either way, and the page goes on as it was. It never rejects.
+  #follow(): Promise<void> {
+    return this.#oneAtATime(async () => {
+      if (this.phase.get() === "starting" || this.#committing) return;
+      let key: ActiveKey | null;
+      try {
+        key = await this.#keys.active();
+      } catch {
+        return;
+      }
+      const inForce = this.#inForce;
+      const same = inForce === null ? key === null : key !== null && key.deviceId === inForce.deviceId && key.point === inForce.point;
+      if (!same) await this.#open();
+    });
   }
 
   // Runs `change` once every change asked before it has settled, and settles as it does.
@@ -299,7 +346,11 @@ export class InboxApp {
       onDigestMismatch: this.#fn.onDigestMismatch,
     });
     const mirrors = [
-      engine.state.subscribe((state) => this.syncState.set(state)),
+      engine.state.subscribe((state) => {
+        this.syncState.set(state);
+        // At each sync, which a page begins while it is visible: is the key it runs under still the database's?
+        if (state.name === "syncing") void this.#follow();
+      }),
       engine.connection.subscribe((connection) => this.connection.set(connection)),
       engine.unreadable.subscribe((count) => this.unreadable.set(count)),
     ];
