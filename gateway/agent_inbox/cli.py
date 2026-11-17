@@ -331,7 +331,8 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
     id>, paired <its paired_at>)? [y/N] `, so that a browser paired again after its key was lost leaves no dead entry
     behind. On `y` or `yes` the device is revoked as `agent-inbox revoke` revokes one, with no factor, and `revoked
     <id>` is printed; where it was the device that gateway.toml's `ha_iphone` names, the notifier is off from then
-    (C7.7), and stderr says so. Anything else, the end of input included, leaves the device as it is."""
+    (C7.7), and stderr says so: the line is of Home Assistant's path, which is the one that device carries.
+    Anything else, the end of input included, leaves the device as it is."""
     ha_iphone = None if cfg.ha is None else cfg.ha.iphone
     older = [other for other in roster(db)
              if other["device_id"] != device["device_id"] and other["state"] == "active"
@@ -347,8 +348,8 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
         revoke_device(db, older_id, "terminal", time.time(), ha_iphone=ha_iphone)
         print(f"revoked {older_id}")
         if older_id == ha_iphone:
-            print(f"{older_id} was ha_iphone in gateway.toml: notifications are off until that key names an active "
-                  "device", file=sys.stderr)
+            print(f"{older_id} was ha_iphone in gateway.toml: Home Assistant's notifications are off until that key "
+                  "names an active device", file=sys.stderr)
 
 
 @command("revoke", "revoke a device at hera, which needs no factor",

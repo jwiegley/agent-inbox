@@ -90,14 +90,15 @@ class Notifier:
 
     def on(self) -> bool:
         """Whether the notifier works (C7.6, C7.7): the configuration is there, and the device it names as the
-        iPhone is `active` with the platform `ios`, or in development `ios` or `simulator`. A device that is
-        pending, revoked, of another platform or unknown to the roster leaves it off."""
+        iPhone is `active`. Its platform is not asked, in either environment (CC-86): in the web mode the device a
+        notification's link leads to is the pairing of the phone's browser, a `web` device (the design of
+        2026-11-16, D3), and revoking it stops the path. A device that is pending, revoked or unknown to the
+        roster leaves it off."""
         ha = self.ctx.cfg.ha
         if ha is None:
             return False
         iphone = next((device for device in roster(self.ctx.db) if device["device_id"] == ha.iphone), None)
-        platforms = ("ios", "simulator") if self.ctx.cfg.env == "dev" else ("ios",)  # C4.6: the Simulator's iPhone
-        return iphone is not None and iphone["state"] == "active" and iphone["platform"] in platforms
+        return iphone is not None and iphone["state"] == "active"
 
     async def step(self, now: float | None = None) -> None:
         """One step at `now`, the clock's time unless given (see the module's docstring). The upkeep of the notices'

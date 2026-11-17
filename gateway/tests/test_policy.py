@@ -25,8 +25,8 @@ from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.receipts import new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, notification, put_item, txn
-from tests.helpers import (ARES, NIX, as_loopback, blocking_chat, contract_blocks, enrol, ha_answer_row, ha_burst,
-                           ha_ctx, ha_due, ha_reply_row, ha_step, poll, run, until)
+from tests.helpers import (ARES, NIX, as_loopback, blocking_chat, contract_blocks, enrol, enrol_web, ha_answer_row,
+                           ha_burst, ha_ctx, ha_due, ha_reply_row, ha_step, poll, run, until)
 
 D1 = json.loads(contract_blocks("1.7")[0])
 
@@ -137,7 +137,7 @@ def test_a_debounce_that_ran_out_while_the_gateway_was_stopped_falls_due_at_the_
     assert get_item(ctx.db, "pipe:ha-unsent:1") is None                     # a pending debounce is no row of the queue
 
 
-def test_the_notifier_is_off_while_the_iphone_is_not_an_active_ios_device(tmp_path):
+def test_the_notifier_is_off_while_the_iphone_is_not_an_active_device(tmp_path):
     ctx, posts = ha_ctx(tmp_path)
     step = partial(ha_step, ctx)
     poll(ctx)
@@ -151,7 +151,36 @@ def test_the_notifier_is_off_while_the_iphone_is_not_an_active_ios_device(tmp_pa
     prod, _ = ha_ctx(tmp_path / "prod", env="prod")
     with txn(prod.db):
         prod.db.execute("UPDATE devices SET platform = 'simulator' WHERE device_id = ?", (prod.cfg.ha.iphone,))
-    assert not prod.notifier.on()                                           # production takes `ios` alone
+    assert prod.notifier.on()                                               # the platform is not asked (C7.7)
+
+
+@pytest.mark.parametrize("platform", ["ios", "ipados", "macos", "simulator", "web"])
+def test_the_iphone_is_any_active_device_whatever_its_platform(tmp_path, platform):
+    for env in ("dev", "prod"):
+        ctx, _ = ha_ctx(tmp_path / env, env=env)
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE devices SET platform = ?", (platform,))
+        assert ctx.notifier.on()
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE devices SET state = 'pending'")
+        assert not ctx.notifier.on()
+
+
+def test_a_paired_browser_named_as_the_iphone_turns_the_notifier_on_and_its_revocation_off(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    as_loopback(ctx)
+    phone = enrol_web(ctx, 4, "Phone Safari")
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=phone))
+    assert ctx.notifier.on()
+    item = poll(ctx)
+    ha_step(ctx); ha_step(ctx, 20)                          # a turning on: what was there is settled
+    assert posts == [] and meta_get(ctx.db, "ha_on_device") == phone
+    assert arrivals(ctx)[item["id"]][0] == "settled"
+    later = poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_step(ctx); ha_step(ctx, 20)
+    assert [p["tag"] for p in posts] == [later["tag"]]
+    revoke_device(ctx.db, phone, "terminal", ctx.clock.now(), ha_iphone=phone)
+    assert not ctx.notifier.on()
 
 
 def test_the_composed_body_issues_its_nonces_at_the_attempt_and_voids_the_tags_earlier_ones(tmp_path):
@@ -564,7 +593,7 @@ def test_the_notifier_is_off_with_no_configuration_and_for_a_device_the_roster_l
     assert ctx.notifier.on()                                                # development takes the Simulator's iPhone
     with txn(ctx.db):
         ctx.db.execute("UPDATE devices SET platform = 'ipados'")
-    assert not ctx.notifier.on()
+    assert ctx.notifier.on()                                                # the platform is not asked (C7.7)
     with txn(ctx.db):
         ctx.db.execute("UPDATE devices SET platform = 'ios', state = 'pending'")
     assert not ctx.notifier.on()
