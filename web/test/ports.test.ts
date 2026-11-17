@@ -1,9 +1,10 @@
 // The browser's side of core's ports (src/ports.ts): the Web Locks API as a
 // LockPort. Node has no lock manager of its own, so each test hands the
 // adapter a stand-in that records what it was asked, and calls the callback
-// as a browser does: with a lock, or with null for one that is not free.
+// as a browser does: with a lock, or with null for one that is not free. And
+// the worker's registration, over a stand-in for the browser's container.
 import { describe, expect, it } from "vitest";
-import { browserLocks } from "../src/ports";
+import { browserLocks, registerWorker } from "../src/ports";
 
 // What the adapter asked of the manager, in order.
 interface Asked { name: string; options: LockOptions }
@@ -57,5 +58,47 @@ describe("the browser's locks as a port (7.8)", () => {
     expect(await port.request("pairing", { mode: "exclusive", ifAvailable: true }, async (granted) => granted)).toBe(true);
     open();
     await first;
+  });
+});
+
+// A container that records what it was asked, and answers each registration with what `answer` gives.
+function container(answer: () => Promise<unknown>): { asked: { url: string; options: { scope: string } }[]; register(url: string, options: { scope: string }): Promise<unknown> } {
+  const asked: { url: string; options: { scope: string } }[] = [];
+  return { asked, register: (url, options) => { asked.push({ url, options }); return answer(); } };
+}
+
+describe("the worker's registration (6.1)", () => {
+  it("aWorkerThatRegistersIsAskedOnceForTheWholeOriginAndReportsNothing", async () => {
+    const browser = container(async () => ({ scope: "/" }));
+    const reported: string[] = [];
+    expect(await registerWorker(browser, "/sw.js", (line) => { reported.push(line); })).toBeUndefined();
+    expect(browser.asked).toEqual([{ url: "/sw.js", options: { scope: "/" } }]);
+    expect(reported).toEqual([]);
+  });
+
+  it("aRegistrationThatFailsIsReportedOnceByTheErrorsNameAndNoMore", async () => {
+    // What a browser rejects with: an error whose message may hold a URL, which no log is given.
+    const browser = container(() => Promise.reject(new DOMException("The script at http://127.0.0.1:8443/sw.js could not be read.", "SecurityError")));
+    const reported: string[] = [];
+    // The rejection is caught: the promise resolves, and whoever does not await it hears nothing more.
+    expect(await registerWorker(browser, "/sw.js", (line) => { reported.push(line); })).toBeUndefined();
+    expect(browser.asked).toEqual([{ url: "/sw.js", options: { scope: "/" } }]);
+    expect(reported).toEqual(["worker not registered: SecurityError"]);
+  });
+
+  it("whateverTheRegistrationFailsWithItsValueIsNeverReported", async () => {
+    const failures: readonly (readonly [() => Promise<unknown>, string])[] = [
+      [() => Promise.reject(new TypeError("a value of the page's: 239 620")), "worker not registered: TypeError"],
+      // What is no error has no name: its kind is reported, and never the value itself.
+      [() => Promise.reject("a value of the page's: 239 620"), "worker not registered: string"],
+      [() => Promise.reject(undefined), "worker not registered: undefined"],
+      // A container that throws where it should reject is caught as well.
+      [() => { throw new RangeError("a value of the page's: 239 620"); }, "worker not registered: RangeError"],
+    ];
+    for (const [answer, line] of failures) {
+      const reported: string[] = [];
+      await registerWorker(container(answer), "/sw.js", (told) => { reported.push(told); });
+      expect(reported, line).toEqual([line]);
+    }
   });
 });

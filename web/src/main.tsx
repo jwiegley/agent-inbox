@@ -13,7 +13,7 @@ import { openDb } from "./core/store/db";
 import { isBundleId } from "./core/wire/ids";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
-import { browserLocks } from "./ports";
+import { browserLocks, registerWorker } from "./ports";
 import "./styles/base.css";
 import { App } from "./ui/App";
 
@@ -109,8 +109,10 @@ async function boot(bundle: string, policy: { scriptUrl(): unknown }): Promise<v
   // no string; the DOM's types still say string, so this is the one cast under
   // src. The page never passes a URL of its own making. A browser that will
   // not register the worker runs the page without one: nothing here needs it.
+  // A registration that fails is written once, as an error: the error's name
+  // and no more (registerWorker, ports.ts). It sets no fault and shows no line.
   if ("serviceWorker" in navigator)
-    void navigator.serviceWorker.register(policy.scriptUrl() as unknown as string, { scope: "/" }).catch(() => undefined);
+    void registerWorker(navigator.serviceWorker, policy.scriptUrl() as unknown as string, (line) => console.error(line));
 
   // Nothing is sent before the tap: a code is only offered. A pairing link
   // whose fragment held no code reads as pasted text that is no pairing link.

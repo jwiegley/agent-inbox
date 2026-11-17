@@ -1,6 +1,7 @@
 // The browser's side of core's ports (core/ports.ts): what core takes as an
 // argument because it names nothing of the DOM (the design, 7.1). main.tsx
-// hands these to the app.
+// hands these to the app. And the worker's registration, which main.tsx
+// starts, here so that a test can run it without a browser.
 import type { LockPort } from "./core/ports";
 
 // The Web Locks of the page's origin, which every tab and window of the
@@ -32,4 +33,24 @@ export function browserLocks(manager: Pick<LockManager, "request"> | undefined =
       return kept.result;
     },
   };
+}
+
+// What the page asks of the browser's service worker container: one registration.
+export interface WorkerContainer {
+  register(url: string, options: { scope: string }): Promise<unknown>;
+}
+
+// The worker at `url`, registered for the whole origin. A registration that
+// fails, by a rejection or by a throw, is caught here and told to `report`
+// once: the client's own words and the error's name, or the kind of what is
+// no error, and never its message or a value, which may hold a URL (as
+// faultReport has it for the engine's faults, core/net/sync.ts). Nothing else
+// follows from it: the promise resolves either way, so the page that does
+// not await it runs on without a worker.
+export async function registerWorker(container: WorkerContainer, url: string, report: (line: string) => void): Promise<void> {
+  try {
+    await container.register(url, { scope: "/" });
+  } catch (error) {
+    report("worker not registered: " + (error instanceof Error ? error.name : typeof error));
+  }
 }
