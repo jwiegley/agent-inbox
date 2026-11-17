@@ -365,7 +365,7 @@ describe("the request (C4.1, C4.3)", () => {
       identity: function (this: unknown) { receivers.push(["identity", this]); return Promise.resolve(identity); },
     });
     f.on("GET", "/v1/items", { status: 200, json: { items: [], head: 0 } });
-    f.on("GET", "/v1/stream", { status: 200 });
+    f.on("GET", "/v1/stream", { status: 200, stream: new StreamScript() });
     await bare.call(openItems());
     await bare.open(stream(0), new AbortController().signal);
     expect([...new Set(receivers.map(([name]) => name))].sort()).toEqual(["clearTimeout", "fetch", "identity", "nonce", "now", "setTimeout"]);
@@ -442,7 +442,7 @@ describe("the fifteen seconds and the caller's signal", () => {
     expect([log.length, f.requests.length, clock.pending]).toEqual([3, 1, 0]);
     // While it was made ready: nothing is sent, though hera would answer.
     f.on("POST", S1.path, { status: 202, json: {} });
-    f.on("GET", "/v1/stream", { status: 200 });
+    f.on("GET", "/v1/stream", { status: 200, stream: new StreamScript() });
     for (const send of [(c: GatewayClient, s: AbortSignal) => c.call(answer, s), (c: GatewayClient, s: AbortSignal) => c.open(stream(0), s)]) {
       const early = new AbortController();
       const readying = clientOver({ identity: async () => { early.abort(); return identity; } });
@@ -543,7 +543,7 @@ describe("GatewayClientContractTests.swift", () => {
     const calling = clientOver({ identity: logged(log).identity! });
     f.on("POST", "/v1/pair", { status: 202, text: PAIR_ACCEPTED });
     f.on("GET", "/v1/sync", { status: 200, text: SYNC_PAGE });
-    f.on("GET", "/v1/stream", { status: 200 });
+    f.on("GET", "/v1/stream", { status: 200, stream: new StreamScript() });
     f.on("GET", "/v1/router", { status: 200 });
     await calling.call(pairing);
     await calling.call(firstSync);
@@ -606,7 +606,7 @@ describe("GatewayClientContractTests.swift", () => {
     expect(clock.pending).toBe(0);
 
     f.on("GET", "/v1/router", { status: 200, json: {} });
-    f.on("GET", "/v1/stream", { status: 200 });
+    f.on("GET", "/v1/stream", { status: 200, stream: new StreamScript() });
     expect(await refused(ending.call(router))).toMatchObject({ kind: "notPaired" });
     expect(await refused(ending.call(answer))).toMatchObject({ kind: "notPaired" });
     expect(await refused(ending.call(pairing))).toMatchObject({ kind: "notPaired" });
@@ -737,10 +737,6 @@ describe("GatewayClientContractTests.swift", () => {
     closing.abort();
     await expect(open.read()).rejects.toMatchObject({ name: "AbortError" });
     expect(live.cancelled).toBe(true);
-    // A 2xx with no body is a stream that has ended.
-    f.on("GET", "/v1/stream", { status: 204 });
-    expect((await (await client.open(stream(1043), new AbortController().signal)).getReader().read()).done).toBe(true);
-
     // A refusal is read, with hera's line or the device's own.
     f.on("GET", "/v1/stream", { status: 410, text: RESYNC });
     const old = await refused(client.open(stream(1), new AbortController().signal));
@@ -751,6 +747,41 @@ describe("GatewayClientContractTests.swift", () => {
       .toEqual(["refused", 403, "device_revoked", "This device was revoked."]);
     f.on("GET", "/v1/stream", { status: 502, text: "<html>Bad Gateway</html>" });
     expect((await refused(client.open(stream(1), new AbortController().signal))).refusal?.error.reason).toBe("Not sent: hera refused (502)");
+    expect(clock.pending).toBe(0);
+  });
+
+  // The closing wave's S6 (the whole-branch review, engine 7).
+  it("theStreamOpensOnlyOnA200WhoseContentTypeIsTheEventStreams", async () => {
+    const opening = (): Promise<ReadableStream<Uint8Array>> => client.open(stream(1042), new AbortController().signal);
+    // The type is the media type, whatever its case and its parameters.
+    for (const type of ["text/event-stream", "text/event-stream; charset=utf-8", "Text/Event-Stream", " text/event-stream ;x=1"]) {
+      const script = new StreamScript();
+      f.on("GET", "/v1/stream", { status: 200, stream: script, type });
+      script.push(": hello\n\n");
+      script.end();
+      const first = await (await opening()).getReader().read();
+      expect(new TextDecoder().decode(first.value), type).toBe(": hello\n\n");
+    }
+    // A 200 of any other type, or of none, is no stream: a proxy's own page, or a body it buffers as JSON.
+    for (const type of ["text/html", "application/json", "text/event-streams", "text/plain; note=text/event-stream", "", null]) {
+      const script = new StreamScript();
+      f.on("GET", "/v1/stream", { status: 200, stream: script, type });
+      const failed = await refused(opening());
+      expect([failed.kind, failed.status, failed.refusal, failed.message], String(type)).toEqual(["decoding", null, null, "GET /v1/stream: not an event stream"]);
+      // Its body is let go, read by no one.
+      expect(script.cancelled, String(type)).toBe(true);
+    }
+    f.on("GET", "/v1/stream", { status: 200, text: "<html>It works</html>" });
+    expect((await refused(opening())).kind).toBe("decoding");
+    // Any other 2xx is no stream either, whatever its type says, and one with no body too.
+    for (const status of [201, 202, 203, 206, 299]) {
+      const script = new StreamScript();
+      f.on("GET", "/v1/stream", { status, stream: script });
+      expect((await refused(opening())).kind, String(status)).toBe("decoding");
+      expect(script.cancelled, String(status)).toBe(true);
+    }
+    f.on("GET", "/v1/stream", { status: 204 });
+    expect((await refused(opening())).kind).toBe("decoding");
     expect(clock.pending).toBe(0);
   });
 });

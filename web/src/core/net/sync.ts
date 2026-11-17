@@ -14,7 +14,8 @@
 // - `syncing`, on a page that reaches head: `connecting`.
 // - `syncing` or `connecting`, on the round's first 410 `resync`: `resyncing`.
 // - `resyncing`, once the open items have replaced the cache: `syncing`.
-// - `connecting`, when the stream opens: `live`.
+// - `connecting`, when the stream opens, which is hera's 200 with the content
+//   type `text/event-stream` and no other answer: `live`.
 // - `live`, when the stream ends for any reason but the engine's own abort:
 //   `backoff`.
 // - `syncing`, `resyncing` or `connecting`, on 403 `device_revoked`:

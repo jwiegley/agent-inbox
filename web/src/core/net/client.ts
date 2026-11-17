@@ -40,7 +40,8 @@ export interface Identity { deviceId: string | null; privateKey: CryptoKey; poin
 //   device's own line when the body is not C0.6's.
 // - transport: no answer, or none within the time; the request may or may
 //   not have reached hera.
-// - decoding: a 2xx that cannot be read as the call's answer.
+// - decoding: a 2xx that cannot be read as the call's answer, or, for the
+//   stream's opening, one that is not a 200 of the event stream's type.
 // - notPaired: the call signs under a device id and there is none, or the
 //   client has ended.
 // - aborted: the caller's signal.
@@ -174,13 +175,13 @@ function answerOf<R>(endpoint: Endpoint<R>, text: string): R {
   }
 }
 
-// A body that has ended, for a 2xx that brought none.
-function endedStream(): ReadableStream<Uint8Array> {
-  return new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.close();
-    },
-  });
+// Whether `response` is hera's stream (C2.4): a 200 whose content type is
+// the event stream's, whatever the type's case and its parameters. Any other
+// 2xx is not: a proxy that answers the stream's request with a page of its
+// own, or holds the body back under another type, opens no stream.
+function isEventStream(response: Response): boolean {
+  const type = (response.headers.get("content-type") ?? "").split(";")[0] ?? "";
+  return response.status === 200 && type.trim().toLowerCase() === "text/event-stream";
 }
 
 export class GatewayClient {
@@ -231,26 +232,32 @@ export class GatewayClient {
     return answerOf(endpoint, text);
   }
 
-  // Opens the stream and hands over its body for a 2xx; any other status is
-  // read and thrown as a refusal. The request is signed as a call's is. It
-  // has no time limit of its own: `signal` ends the opening, as `aborted`,
-  // and afterwards the body, whose reader then sees the abort.
+  // Opens the stream and hands over its body for a 200 whose content type is
+  // `text/event-stream`. A status outside 2xx is read and thrown as a
+  // refusal. Any other 2xx is a failure to open, thrown as `decoding`: it is
+  // an answer that cannot be read as the stream, and its body is let go. The
+  // request is signed as a call's is. It has no time limit of its own:
+  // `signal` ends the opening, as `aborted`, and afterwards the body, whose
+  // reader then sees the abort.
   async open(endpoint: Endpoint<null>, signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
     const request = await this.#signed(endpoint, signal);
     let response: Response;
     let refused: string | null = null;
+    let body: ReadableStream<Uint8Array> | null = null;
     try {
       response = await this.#fn.fetch(request.url, { ...request.init, signal });
-      // A stream that opens for a client that has ended is let go, read by no one.
-      if (this.#ended) await response.body?.cancel();
-      else if (!isSuccess(response.status)) refused = await response.text();
+      if (!isSuccess(response.status) && !this.#ended) refused = await response.text();
+      else if (isEventStream(response) && !this.#ended) body = response.body;
+      // A stream that opens for a client that has ended, and a 2xx that is no stream, are let go, read by no one.
+      else await response.body?.cancel();
     } catch {
       this.#stillPaired();
       throw new GatewayError(gaveUp(signal) ? "aborted" : "transport");
     }
     this.#stillPaired();
     if (refused !== null) throw new GatewayError("refused", response.status, refusalOf(response.status, refused));
-    return response.body ?? endedStream();
+    if (body === null) throw new GatewayError("decoding", null, null, endpoint.method + " " + endpoint.path + ": not an event stream");
+    return body;
   }
 
   // Ends the client, for good: the pairing it called for is over, as when

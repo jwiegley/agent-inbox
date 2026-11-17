@@ -833,6 +833,29 @@ describe("the stream's messages (C2.4)", () => {
   });
 });
 
+// The closing wave's S6 (the whole-branch review, engine 7).
+describe("the stream's opening (7.4)", () => {
+  it("liveIsEnteredOnlyOnA200OfTheEventStreamType", async () => {
+    // A proxy answers the stream's request 200 with a page of its own: the line must never read live over it.
+    f.on("GET", "/v1/sync", page({ next: 1000, head: 1000 }));
+    f.on("GET", "/v1/stream", { status: 200, text: "<html>It works</html>" });
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "connecting", "backoff"]);
+    // And none of the other answers of 2xx is a stream: after the delay the same.
+    f.on("GET", "/v1/stream", () => ({ status: 204 }));
+    await clock.advance(1_000);
+    expect(states).toEqual(["syncing", "connecting", "backoff", "syncing", "connecting", "backoff"]);
+    f.on("GET", "/v1/stream", () => ({ status: 200, stream: new StreamScript(), type: "application/json" }));
+    await clock.advance(2_000);
+    expect(states.filter((name) => name === "live")).toEqual([]);
+    // The stream itself opens live.
+    f.on("GET", "/v1/stream", () => ({ status: 200, stream: new StreamScript() }));
+    await clock.advance(4_000);
+    expect(engine.state.get()).toEqual({ name: "live" });
+  });
+});
+
 describe("refusals and failures (7.4)", () => {
   it("revocationCallsTheWipeAndEndsUnpaired", async () => {
     const order: string[] = [];

@@ -82,10 +82,15 @@ export class StreamScript {
   }
 }
 
+// The content type hera's stream answers with (C2.4).
+const EVENT_STREAM = "text/event-stream";
+
 // What a rule answers with: a status and a body (`json` as its JSON text, or
 // `text` as it stands, or none), a status and a stream, a failure of fetch
-// itself, or nothing at all until the request's signal aborts.
-export type Answer = { status: number; json?: unknown; text?: string } | { status: number; stream: StreamScript } | { fail: true } | { hang: true };
+// itself, or nothing at all until the request's signal aborts. A stream's
+// answer has the event stream's content type unless `type` gives another, or
+// null for none at all.
+export type Answer = { status: number; json?: unknown; text?: string } | { status: number; stream: StreamScript; type?: string | null } | { fail: true } | { hang: true };
 
 type Rule = Answer | ((request: SentRequest) => Answer | Promise<Answer>);
 
@@ -109,12 +114,13 @@ function sentRequest(input: RequestInfo | URL, init: RequestInit): SentRequest {
 
 // The response of an answer that has one. A status that allows no body (204,
 // 205, 304) gets none, and so does an answer with neither `json` nor `text`.
-function responseOf(answer: { status: number; json?: unknown; text?: string } | { status: number; stream: StreamScript }, signal: AbortSignal | null): Response {
+function responseOf(answer: { status: number; json?: unknown; text?: string } | { status: number; stream: StreamScript; type?: string | null }, signal: AbortSignal | null): Response {
   if ("stream" in answer) {
     const ends = streamEnds.get(answer.stream);
     if (ends === undefined) throw new Error("not a StreamScript");
     signal?.addEventListener("abort", () => ends.abort(signal.reason), { once: true });
-    return new Response(ends.body, { status: answer.status });
+    const type = answer.type === undefined ? EVENT_STREAM : answer.type;
+    return new Response(ends.body, { status: answer.status, headers: type === null ? {} : { "Content-Type": type } });
   }
   const text = answer.json !== undefined ? JSON.stringify(answer.json) : answer.text;
   return new Response(text === undefined || text === "" ? null : text, { status: answer.status });
