@@ -24,8 +24,8 @@ with `Cannot read properties of null (reading 'edgesOut')`, a fault in its
 resolver and no refusal of a peer range. So the lockfile was resolved once
 with npm 11.19.0, the npm beside Node 24.20.0 and Node 24.21.0 in hera's nix
 store (`npm install --ignore-scripts --package-lock-only`), and is in the form
-npm 10.9.9 left it in after its own install over it. On 2026-11-16 those two
-steps, in that order, gave this lockfile byte for byte. Only the nine pins are
+npm 10.9.9 left it in after its own install over it. Those two steps, in that
+order, gave this lockfile on 2026-11-16, byte for byte. Only the nine pins are
 exact: every other entry was chosen from a range, so on a later day the same
 steps may choose newer versions and give another file. A change of a pin,
 which is the coordinator's to allow, needs the two steps again: npm 10.9.9
