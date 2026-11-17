@@ -9,7 +9,7 @@ import { decodeEvent, decodeFleetFrame } from "../wire/events";
 import type { FleetFrame, WireEvent } from "../wire/events";
 import { decodeHealth } from "../wire/health";
 import type { Health } from "../wire/health";
-import { parseJson } from "../wire/json";
+import { parseJsonByParts } from "../wire/json";
 import { decodeCounts } from "../wire/sync";
 import type { Counts } from "../wire/sync";
 
@@ -133,6 +133,10 @@ export type StreamFrame =
 // the empty name. C2.4 names every frame the gateway sends, and the format's
 // default name for an unnamed one, `message`, would read it as a chat event.
 //
+// The data is read part by part, as a page's is (wire/json.ts): a value the
+// wire does not carry is refused by the reader that takes it, and costs
+// nothing under a key that no reader takes.
+//
 // Throws a DecodeError when the data cannot be read as the frame's type: the
 // kind of the failure and where it arose, never the value (C1.6). The failure
 // is that frame's alone: nothing is kept between messages, so the caller skips
@@ -140,11 +144,11 @@ export type StreamFrame =
 // throw: its payload is `undecodable`, and its seq still moves the cursor.
 export function decodeFrame(message: SseMessage): StreamFrame {
   const name = message.event ?? "";
-  if (isKnown(KNOWN.eventType, name)) return { kind: "event", event: decodeEvent(parseJson(message.data)) };
+  if (isKnown(KNOWN.eventType, name)) return { kind: "event", event: decodeEvent(parseJsonByParts(message.data)) };
   switch (name) {
-    case "counts": return { kind: "counts", counts: decodeCounts(parseJson(message.data)) };
-    case "health": return { kind: "health", health: decodeHealth(parseJson(message.data)) };
-    case "fleet": return { kind: "fleet", frame: decodeFleetFrame(parseJson(message.data)) };
+    case "counts": return { kind: "counts", counts: decodeCounts(parseJsonByParts(message.data)) };
+    case "health": return { kind: "health", health: decodeHealth(parseJsonByParts(message.data)) };
+    case "fleet": return { kind: "fleet", frame: decodeFleetFrame(parseJsonByParts(message.data)) };
     default: return { kind: "other", name };
   }
 }

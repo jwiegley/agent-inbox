@@ -35,6 +35,12 @@ export interface Endpoint<R> {
   // Reads the answer's document; it is given null for an empty 2xx body. It
   // throws a DecodeError for a document that is not the call's answer.
   decode: (body: JsonValue | null) => R;
+  // True for an answer that is read part by part, a page or a list: its
+  // decoder checks each value where it takes it, so a value the wire does not
+  // carry costs the part it sits in and never the answer (wire/json.ts). Left
+  // out, the answer is one object of the client's own reading, and its whole
+  // document is checked before the decoder sees it.
+  byParts?: true;
 }
 
 // The most events one sync page carries, and the default the gateway applies (C2.4).
@@ -53,6 +59,7 @@ export function sync(q: { after: number; auditAfter: number; build: string; limi
     signWith: "sig",
     journal: null,
     decode: (answer) => decodeSyncResponse(answer),
+    byParts: true,
   };
 }
 
@@ -72,6 +79,7 @@ export function openItems(): Endpoint<OpenItemsResponse> {
     signWith: "sig",
     journal: null,
     decode: (answer) => decodeOpenItems(answer),
+    byParts: true,
   };
 }
 

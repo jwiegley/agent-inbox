@@ -268,6 +268,29 @@ describe("the calls (C3.1, C2.4, C6.2)", () => {
   });
 });
 
+// The closing wave's S2 (the whole-branch review, bytes 1).
+describe("how an answer is read (C0.2, C0.3)", () => {
+  it("aPageIsReadPartByPartAndABodyOfTheClientsOwnReadingWhole", async () => {
+    // A sync page and the open items are read part by part: a float under a key no type names costs nothing.
+    f.on("GET", "/v1/sync", { status: 200, text: SYNC_PAGE.replace('"events": []', '"zz_extra": 1.25, "events": []') });
+    expect((await client.call(firstSync)).next).toBe(1042);
+    f.on("GET", "/v1/items", { status: 200, text: '{"items": [], "head": 7, "zz_ratio": 0.5}' });
+    expect(await client.call(openItems())).toEqual({ items: [], head: 7 });
+    // The pairing's answer is one object of the client's own reading, and is read whole: the same float refuses it.
+    f.on("POST", "/v1/pair", { status: 202, text: PAIR_ACCEPTED.replace('"env": "prod"', '"env": "prod", "zz_ratio": 0.5') });
+    const failed = await refused(client.call(pairing));
+    expect([failed.kind, failed.message]).toEqual(["decoding", "POST /v1/pair: dataCorrupted"]);
+    f.on("POST", "/v1/pair", { status: 202, text: PAIR_ACCEPTED });
+    expect((await client.call(pairing)).device_id).toBe("7c1e2b9a40d3");
+    // And so is a refusal's body: one with such a number is not C0.6's, and the device's own line stands for it.
+    f.on("GET", "/v1/sync", { status: 409, text: ITEM_CHANGED.replace('"args": {}', '"args": {"ratio": 0.5}') });
+    expect((await refused(client.call(firstSync))).refusal?.error.reason).toBe(notSentHeraRefused(409));
+    // An endpoint that does not say it is read by parts is read whole.
+    f.on("GET", "/v1/router", { status: 200, text: '{"zz_ratio": 0.5}' });
+    expect((await refused(client.call(router))).kind).toBe("decoding");
+  });
+});
+
 describe("the request (C4.1, C4.3)", () => {
   it("aPairingSignsUnderItsOwnPointAndNeedsNoDeviceId", async () => {
     identity = { ...identity, deviceId: null };

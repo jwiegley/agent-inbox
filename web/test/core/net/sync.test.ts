@@ -546,6 +546,51 @@ describe("a page (C2.4)", () => {
   });
 });
 
+// The closing wave's S2 (the whole-branch review, bytes 1): a page is read
+// part by part, so a value the wire does not carry stops no catch-up.
+describe("a page with a stray value (C0.2, C2.4)", () => {
+  it("aStrayNumberInAPageCostsItsEventAndNeverThePage", async () => {
+    // An event of a type this build does not list, holding a ratio; an item
+    // whose notification holds one; and a float under keys no type names.
+    const events = [
+      itemEvent(1001, "c17-poll"),
+      { seq: 1002, at: "2026-11-07T22:20:05.123Z", type: "future", data: { ratio: 0.5, snowflake: 1309876543210987654 } },
+      itemEvent(1003, "prose-yesno", { notified: { count: 1.5 } }),
+      itemEvent(1004, "answered", { zz_load: 0.25 }),
+    ];
+    f.on("GET", "/v1/sync", { status: 200, json: { ...(syncPage({ events, next: 1004, head: 1004, health: { load: 0.5 } }) as object), zz_extra: 1.25 } });
+    engine.setVisible(true);
+    await settle();
+    // One sync, and the stream after it: the page was read, and the cursor is past every event of it.
+    expect(states).toEqual(["syncing", "connecting", "live"]);
+    expect(asked()).toEqual(["/v1/sync?after=0&limit=500&audit_after=0&build=" + BUILD, "/v1/stream?after=1004"]);
+    expect([await cache.cursor(), await cachedIds()]).toEqual([1004, [POLL]]);
+    // The item that could not be read is counted, and is the only loss.
+    expect(engine.unreadable.get()).toBe(1);
+    expect(changes).toEqual([pageChange({ items: [POLL, ANSWERED], health: decodeHealth({}), serverTime: "2026-11-07T22:20:05.311Z" })]);
+  });
+
+  it("aStrayNumberInAnOpenItemStopsNoResync", async () => {
+    // The resync reads the open items one by one too: a float under a key no type names costs nothing, and one an item keeps costs that item.
+    const open = { items: [{ ...sample("c17-poll"), zz_load: 0.5 }, { ...sample("prose-yesno"), notified: { count: 1.5 } }], head: 3000 };
+    f.on("GET", "/v1/sync", inTurn(RESYNC, page({ next: 3000, head: 3000 })));
+    f.on("GET", "/v1/items", { status: 200, json: open });
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "resyncing", "syncing", "connecting", "live"]);
+    expect([await cache.cursor(), await cachedIds(), engine.unreadable.get()]).toEqual([3000, [POLL], 1]);
+  });
+
+  it("aStrayNumberInAStreamedEventCostsWhatItCostsInAPage", async () => {
+    await goLive(1000, []);
+    s.push(sseOf(itemEvent(1001, "c17-poll", { zz_load: 0.5 })));
+    s.push(sseOf(itemEvent(1002, "prose-yesno", { notified: { count: 1.5 } })));
+    await settle();
+    expect([await cache.cursor(), await cachedIds(), engine.unreadable.get()]).toEqual([1002, [POLL], 1]);
+    expect(engine.state.get()).toEqual({ name: "live" });
+  });
+});
+
 describe("the resync (C2.5; 7.3)", () => {
   it("a410FromTheSyncOrTheStreamResyncsWithoutReadingAnyHistory", async () => {
     const open: Answer = { status: 200, json: { items: [sample("c17-poll"), sample("answered"), { id: 7 }], head: 2000 } };

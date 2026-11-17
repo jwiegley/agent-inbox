@@ -1,6 +1,7 @@
 // The decoding error, and the readers every decoder is built from. A reader
 // takes the parent object, the key and the parent's path, and gives the value
 // under the key or throws a DecodeError that names the place.
+import { isWellFormed, isWire } from "./json";
 import type { JsonObject, JsonValue } from "./json";
 import { parseWireTime } from "./time";
 
@@ -53,8 +54,10 @@ function asObj(value: Exclude<JsonValue, null>, at: string): JsonObject {
   return value;
 }
 
+// Text of the wire is Unicode (C0.4); a string with half of a surrogate pair by itself is of the right type and refused.
 function asStr(value: Exclude<JsonValue, null>, at: string): string {
   if (typeof value !== "string") throw new DecodeError("typeMismatch", at);
+  if (!isWellFormed(value)) throw new DecodeError("dataCorrupted", at);
   return value;
 }
 
@@ -149,9 +152,14 @@ export function hex64(parent: JsonObject, key: string, path: string): string {
 }
 
 // The value kept as it is. A null is a value like any other here, and a
-// missing key reads as one (C0.2), so this reader refuses nothing.
-export function json(parent: JsonObject, key: string, _path: string): JsonValue {
-  return optional(parent, key);
+// missing key reads as one (C0.2). What is kept is checked whole, since no
+// other reader will take its parts: a number in it that is no safe integer,
+// or a string or a key with a lone surrogate, is dataCorrupted at the key's
+// place.
+export function json(parent: JsonObject, key: string, path: string): JsonValue {
+  const value = optional(parent, key);
+  if (!isWire(value)) throw new DecodeError("dataCorrupted", under(path, key));
+  return value;
 }
 
 // What a model's decoder is built from besides the readers above: the top of
@@ -195,7 +203,11 @@ export function partsOrNull<T>(parent: JsonObject, key: string, path: string, re
 // A dictionary: every member of `raw` read by `member`, one of the readers
 // above, under the key it came with. The keys are data (a host's name, a
 // source's), so they are kept as sent, and a name that every object inherits
-// is a key of the result's own like any other.
+// is a key of the result's own like any other. A key with a lone surrogate
+// is dataCorrupted at the dictionary's own place, which names no key.
 export function dict<T>(raw: JsonObject, at: string, member: (parent: JsonObject, key: string, path: string) => T): { [key: string]: T } {
-  return Object.fromEntries(Object.keys(raw).map((key) => [key, member(raw, key, at)]));
+  return Object.fromEntries(Object.keys(raw).map((key) => {
+    if (!isWellFormed(key)) throw new DecodeError("dataCorrupted", at);
+    return [key, member(raw, key, at)];
+  }));
 }

@@ -14,7 +14,7 @@ import type { ChatMessage, Delivery, EventPayload, Hold, WireEvent } from "../..
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
 import { decodeItem } from "../../../src/core/wire/item";
-import { parseJson } from "../../../src/core/wire/json";
+import { parseJson, parseJsonByParts } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
 import { decodeRefusal, unreadableRefusal } from "../../../src/core/wire/refusal";
 import type { Refusal } from "../../../src/core/wire/refusal";
@@ -687,12 +687,16 @@ describe("WireModelsDamageTests.swift", () => {
     const why = undecodable("item", item);
     expect(why).toBe("dataCorrupted at data.since");
     for (const part of [text, "Approve", "clio"]) expect(why).not.toContain(part);
-    // Nor a key. The Swift plants a number that is no integer under a key that is text, and its payload fails at
-    // data.notified. Here such a number never reaches a decoder: the document is refused whole, and that error names no place.
+    // Nor a key: a number that is no integer under a key that is text fails the payload at data.notified, as the Swift's does.
     const keyed = sample("c17-positron");
-    keyed["notified"] = { [text]: 1.5 };
-    const refused = refusal(() => parseJson(JSON.stringify({ seq: 1043, at: "2026-11-07T22:10:02.000Z", type: "item", data: keyed })));
-    expect(refused.message).toBe("dataCorrupted");
+    keyed["notified"] = { [text]: "RATIO" };
+    const page = JSON.stringify({ seq: 1043, at: "2026-11-07T22:10:02.000Z", type: "item", data: keyed }).replace('"RATIO"', "1.5");
+    const payload = payloadOf(decodeEvent(parseJsonByParts(page)));
+    if (payload.type !== "undecodable") throw new Error("the item was read");
+    expect(payload.what).toBe("dataCorrupted at data.notified");
+    for (const part of [text, "Approve", "clio"]) expect(payload.what).not.toContain(part);
+    // Read whole, as a body of the client's own reading is, the document is refused, and that error names no place.
+    expect(refusal(() => parseJson(page)).message).toBe("dataCorrupted");
   });
 
   it("eachKindOfDecodingErrorIsNamedWithItsPath", () => {
@@ -1005,5 +1009,125 @@ describe("health in the web mode (C10.1, CC-81)", () => {
     expect(decodeHealth(parseJson('{"proxy": "zz-unknown"}')).proxy).toBe("zz-unknown");
     expect(refusal(() => decodeHealth(parseJson('{"proxy": true}'))).message).toBe("typeMismatch at proxy");
     expect([...KNOWN.proxyState]).toEqual(["ok", "no_forwarded_address"]);
+  });
+});
+
+// The closing wave's S2 (the whole-branch review, bytes 1): a page is read
+// part by part. A value the wire does not carry, a number that is no safe
+// integer or half of a surrogate pair, costs the event, the item or the
+// health it sits in, and where no reader takes it, nothing; the page is
+// refused only for one of its own keys.
+describe("a page read part by part (C0.2, C2.4)", () => {
+  // C2.4's example page with one item event, as the reviewer's probe built it.
+  function base(): JsonObject {
+    const whole = object('{"events": [], "next": 1042, "head": 1042, "more": false, "audit": {"records": [], "head": 905, "more": false, "base": {"seq": 0, "hash": "'
+      + hex("0", 64) + '"}}, "roster": [], "counts": {"unread": 44, "blocking": 12, "rest": 32, "badge": 9, "check": 1, "unreachable": {"clio": 11}}, "health": {}, "server_time": "2026-11-07T22:20:05.311Z"}');
+    whole["events"] = [{ seq: 1041, at: "2026-11-07T22:20:05.123Z", type: "item", data: sample("c17-poll") }];
+    return whole;
+  }
+
+  // The object that holds the last key of a path such as events[0].data.ask, and that key.
+  function holder(document: JsonObject, path: string): [JsonObject, string] {
+    const keys = path.split(".");
+    const last = keys.pop() ?? "";
+    let value: JsonValue = document;
+    for (const key of keys) {
+      const indexed = /^(.*)\[(\d+)\]$/.exec(key);
+      if (indexed === null) value = (value as JsonObject)[key] ?? null;
+      else value = ((value as JsonObject)[indexed[1] ?? ""] as JsonValue[])[Number(indexed[2])] ?? null;
+    }
+    return [value as JsonObject, last];
+  }
+
+  // The page with each value of `changes` set at its path, or its key removed
+  // for undefined, as its JSON text after `viaText`, read part by part: each
+  // event by what became of it, the health and `next`; or the refusal.
+  function read(changes: { [path: string]: JsonValue | undefined }, viaText: (text: string) => string = (text) => text): string {
+    const page = base();
+    for (const [path, value] of Object.entries(changes)) {
+      const [parent, key] = holder(page, path);
+      if (value === undefined) delete parent[key];
+      else parent[key] = value;
+    }
+    const text = viaText(JSON.stringify(page));
+    try {
+      const r = decodeSyncResponse(parseJsonByParts(text));
+      const events = r.events.map((event) => (event === null ? "null" : event.payload.type === "undecodable" ? "undecodable: " + event.payload.what : event.payload.type));
+      return "[" + events.join(", ") + "] health " + (r.health === null ? "null" : "read") + " next " + String(r.next);
+    } catch (error) {
+      if (!(error instanceof DecodeError)) throw error;
+      return "REFUSED " + error.message;
+    }
+  }
+
+  // The page's one event, and an event of a type this build does not list after it, with that data.
+  function withFuture(data: JsonObject): { [path: string]: JsonValue } {
+    return { events: [...(base()["events"] as JsonValue[]), { ...FUTURE, data }] };
+  }
+
+  const FUTURE = { seq: 99999, at: "2026-11-07T22:20:05.123Z", type: "future" };
+
+  it("theSixteenDamagedPages", () => {
+    const whole = "[item] health read next 1042";
+    // 1. As it is.
+    expect(read({})).toBe(whole);
+    // 2 and 3. An event of a type this build does not list, whose data holds a float, or an integer beyond 2^53: its data is not read at all.
+    expect(read(withFuture({ ratio: "RATIO" }), (t) => t.replace('"RATIO"', "0.5"))).toBe("[item, unknown] health read next 1042");
+    expect(read(withFuture({ snowflake: "SNOW" }), (t) => t.replace('"SNOW"', "1309876543210987654"))).toBe("[item, unknown] health read next 1042");
+    // 4 and 5. A float under a key no type names, in the health and at the top: readers ignore keys they do not know (C0.2).
+    expect(read({ health: { load: "RATIO" } }, (t) => t.replace('"RATIO"', "0.5"))).toBe(whole);
+    expect(read({ extra: "RATIO" }, (t) => t.replace('"RATIO"', "1.25"))).toBe(whole);
+    // 6. A float in an item's notification, which the item keeps as it came: the fault costs the item, and names its place.
+    expect(read({ "events[0].data.notified": { count: "RATIO" } }, (t) => t.replace('"RATIO"', "1.5")))
+      .toBe("[undecodable: dataCorrupted at events[0].data.notified] health read next 1042");
+    // 7. Half of a surrogate pair, escaped, in an unknown event.
+    expect(read(withFuture({ t: "LONE" }), (t) => t.replace("LONE", "\\ud800"))).toBe("[item, unknown] health read next 1042");
+    // 8. An item whose ask is a number.
+    expect(read({ "events[0].data.ask": 7 })).toBe("[undecodable: typeMismatch at events[0].data.ask] health read next 1042");
+    // 9. An event without its seq: the envelope cannot be read, and the page's `next` moves the cursor past it.
+    expect(read({ "events[0].seq": undefined })).toBe("[null] health read next 1042");
+    // 10. A health that is no object costs the page its health.
+    expect(read({ health: "x" })).toBe("[item] health null next 1042");
+    // 11 to 15. The page's own keys: each still fails the page, which the engine then shows as an answer it could not read.
+    expect(read({ roster: [{}] })).toBe("REFUSED keyNotFound at roster[0].device_id");
+    expect(read({ "counts.unread": "3" })).toBe("REFUSED typeMismatch at counts.unread");
+    expect(read({ next: -5 })).toBe("REFUSED dataCorrupted at next");
+    expect(read({ server_time: "2026-11-07T22:20:05Z" })).toBe("REFUSED dataCorrupted at server_time");
+    expect(read({ events: null })).toBe("REFUSED valueNotFound at events");
+    // 16. A key twice in the text: the last one stands, as JSON.parse has it.
+    expect(read({}, (t) => t.replace(/^\{/, '{"next":1,'))).toBe(whole);
+  });
+
+  it("aValueTheWireDoesNotCarryIsRefusedWhereAReaderTakesIt", () => {
+    // A string a reader takes, with half of a surrogate pair: the item's fault, at its place.
+    expect(read({ "events[0].data.ask": "LONE" }, (t) => t.replace("LONE", "half \\udc00")))
+      .toBe("[undecodable: dataCorrupted at events[0].data.ask] health read next 1042");
+    expect(read({ "events[0].data.options[0].label": "LONE" }, (t) => t.replace("LONE", "\\ud83d")))
+      .toBe("[undecodable: dataCorrupted at events[0].data.options[0].label] health read next 1042");
+    // A number a reader takes that is no integer, or beyond 2^53.
+    expect(read({ "events[0].data.rev": "RATIO" }, (t) => t.replace('"RATIO"', "1.5"))).toBe("[undecodable: dataCorrupted at events[0].data.rev] health read next 1042");
+    expect(read({ "events[0].seq": "BIG" }, (t) => t.replace('"BIG"', "9007199254740993"))).toBe("[null] health read next 1042");
+    // The same values under a key of the item that no reader takes cost nothing.
+    expect(read({ "events[0].data.zz_new": { ratio: "RATIO", t: "LONE" } }, (t) => t.replace('"RATIO"', "0.5").replace("LONE", "\\ud800"))).toBe("[item] health read next 1042");
+    // A dictionary's key is data: one that is half a pair costs the health it sits in, and in the counts, a key of the page's own, the page.
+    expect(read({ health: { sources: { LONE: "ok" } } }, (t) => t.replace("LONE", "\\ud800"))).toBe("[item] health null next 1042");
+    expect(read({ "counts.unreachable": { LONE: 1 } }, (t) => t.replace("LONE", "\\ud800"))).toBe("REFUSED dataCorrupted at counts.unreachable");
+    // A device's build is kept as it came, so it is checked whole.
+    expect(read({ roster: [{ ...object(DAMAGE_DEVICE_JSON), build: { commit: "RATIO" } }] }, (t) => t.replace('"RATIO"', "2.5"))).toBe("REFUSED dataCorrupted at roster[0].build");
+  });
+
+  it("theOpenItemsAreReadItemByItem", () => {
+    const poll = sample("c17-poll");
+    const odd = { ...sample("prose-yesno"), zz_load: "RATIO" };
+    const bad = { ...sample("answered"), notified: { count: "RATIO2" } };
+    const text = JSON.stringify({ items: [poll, odd, bad], head: 3000 }).replace('"RATIO"', "0.5").replace('"RATIO2"', "1.5");
+    const open = decodeOpenItems(parseJsonByParts(text));
+    expect(open.items.map((item) => (item === null ? null : item.id))).toEqual(["qna:2b3b5c56de32", "qna:4a5b6c7d8e9f", null]);
+    expect(open.head).toBe(3000);
+  });
+
+  it("onlyTextThatIsNoJsonIsRefusedBeforeAReaderSeesIt", () => {
+    expect(parseJsonByParts('{"a": 1.5, "b": "\\ud800", "c": [9007199254740993]}')).toEqual({ a: 1.5, b: "\uD800", c: [9007199254740992] });
+    for (const bad of ["{", "", "[1,]", "nope"]) expect(refusal(() => parseJsonByParts(bad), bad).message).toBe("dataCorrupted");
   });
 });

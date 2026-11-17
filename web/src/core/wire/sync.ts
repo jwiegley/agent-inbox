@@ -1,6 +1,6 @@
 // The answer of `GET /v1/sync` (C2.4), with the audit page, the roster, the
 // counts (C2.6) and the health snapshot it carries. The keys are the wire's own.
-import { DecodeError, arr, asObject, bool, dict, int, json, nat, part, parts, str, strOrNull, time, under } from "./decode";
+import { DecodeError, arr, asObject, bool, dict, int, nat, part, partOrNull, parts, str, strOrNull, time, under } from "./decode";
 import type { Read } from "./decode";
 import { decodeDevice } from "./device";
 import type { Device } from "./device";
@@ -131,10 +131,8 @@ function decodeEvents(page: JsonObject, path: string): (WireEvent | null)[] {
 // no value as null, so a snapshot that cannot be read costs the page its
 // health and never its events, counts, audit or roster.
 function decodePageHealth(page: JsonObject, path: string): Health | null {
-  const raw = json(page, "health", path);
-  if (raw === null) return null;
   try {
-    return decodeHealth(raw, under(path, "health"));
+    return partOrNull(page, "health", path, decodeHealth);
   } catch (error) {
     if (error instanceof DecodeError) return null;
     throw error;

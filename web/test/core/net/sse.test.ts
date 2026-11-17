@@ -242,6 +242,26 @@ describe("LiveContractTests.swift: the frames", () => {
   });
 });
 
+// The closing wave's S2: a frame is read as a page's event is, part by part.
+describe("a frame with a stray value (C0.2)", () => {
+  it("aFrameIsReadPartByPartAsAPagesEventIs", () => {
+    const item = fixture("c17-poll").trim();
+    const envelope = (data: string): string => '{"seq": 1044, "at": "2026-11-07T22:10:02.000Z", "type": "item", "data": ' + data + "}";
+    // A float under a key no type names costs nothing.
+    const odd = decodeFrame({ id: "1044", event: "item", data: envelope(item.replace(/^\{/, '{"zz_load": 0.5,')) });
+    if (odd.kind !== "event" || odd.event.payload.type !== "item") throw new Error("the item was not read");
+    expect(odd.event.payload.item.id).toBe("qna:2b3b5c56de32");
+    // One in what the item keeps as it came costs the item, and the event still has its seq.
+    const bad = decodeFrame({ id: "1044", event: "item", data: envelope(item.replace(/^\{/, '{"notified": {"count": 1.5},').replace(/"notified": null/, '"zz": null')) });
+    if (bad.kind !== "event" || bad.event.payload.type !== "undecodable") throw new Error("the item was read");
+    expect([bad.event.seq, bad.event.payload.what]).toEqual([1044, "dataCorrupted at data.notified"]);
+    // The counts and the health take their own numbers as before.
+    expect(failure({ id: null, event: "counts", data: '{"unread": 1.5, "blocking": 1, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}' })).toBe("dataCorrupted at unread");
+    const health = decodeFrame({ id: null, event: "health", data: '{"zz_load": 0.5}' });
+    expect(health.kind).toBe("health");
+  });
+});
+
 describe("LiveContractTests.swift: reconnection (C2.4)", () => {
   it("sixtySecondsExactlyResetTheDelaysAndJustUnderDoesNot", () => {
     const r = new ReconnectPolicy();
