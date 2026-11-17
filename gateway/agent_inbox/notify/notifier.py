@@ -1,5 +1,7 @@
 """The notifier (design §9, §12.2 item 3; C7.6 to C7.9, C10.1): the one object that holds the policy and the sender
-together, and its loop.
+together, and its loop. What the policy queues with, `Notifier.sender`, is the dispatcher (`carriers`; the design of
+2026-11-16, 10.3), whose sender's interface is that of `Notifier.ha`, Home Assistant's sender, which is the one
+carrier behind it until the push sender is given.
 
 A step is everything the notifier does at one moment, in one order: it sees whether it is on (C7.7); where it has
 just turned on, what was already waiting is settled (C7.8); the hosts it has seen unreachable are brought up to
@@ -24,7 +26,8 @@ each attempt and never before (C7.5, C7.9), each new body voiding the nonces of 
 What the summary counts, the host it names and its level are judged then too, since each depends on the moment, and
 so is the text of a replacement's line: the queue holds the line's code and the keys and ids it takes, never words.
 And the sender's `on_outage` is the policy's: when an outage of Home Assistant's opens, the blocking items whose
-first notification is still queued join the summary (C7.9).
+first notification is still queued join the summary (C7.9). In both, and wherever this module says the sender, it is
+Home Assistant's: the dispatcher's own decisions are the policy's to call.
 """
 import asyncio
 import contextlib
@@ -39,10 +42,12 @@ from agent_inbox.health import NOTIFIER_OFF, Notices
 from agent_inbox.logrule import log_event
 from agent_inbox.model import summary_tag
 from agent_inbox.notify import nonces, policy, webhook
+from agent_inbox.notify.carriers import Dispatcher
 from agent_inbox.notify.compose import (compose_clear, compose_item, compose_replacement, line_or_not_sent,
                                         replacement_text)
 from agent_inbox.notify.sender import (DOWN_KEY, LIMIT, OUTAGE_KEY, RETRY_S, RETRY_THEN_S, Composed, Sender,
                                        _utc_day)
+from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.pairing import roster
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import meta_get, meta_set, txn
@@ -67,10 +72,12 @@ LIMITED_KEY = "ha_limited"
 
 
 class Notifier:
-    """The notifier of one context. `hook` is the webhook's address, read once at the start (C7.6); `sender` the
-    queue and its poster, whose `post` is `post`, or for want of one the webhook call to `hook`, and whose
-    `on_outage` has the blocking items whose first notification is still queued join the summary
-    (`policy.join_queued`)."""
+    """The notifier of one context. `hook` is the webhook's address, read once at the start (C7.6), None where
+    there is none; `ha` Home Assistant's queue and its poster, whose `post` is `post`, or for want of one the
+    webhook call to `hook`, or for want of both a post that is never accepted (`_no_webhook`), and whose `on_outage`
+    has the blocking items whose first notification is still queued join its summary (`policy.join_queued`); `push`
+    the push sender, kept as given; and `sender` the dispatcher over the two, which is what the policy queues with
+    (`carriers.Dispatcher`)."""
 
     STEP_S = 1.0  # a step this often, and at each word on the bus
     # After a step that failed, the wait before the next, by the failures in a row, the last of them going on: C7.9's
@@ -78,22 +85,30 @@ class Notifier:
     # word.
     FAILED_S = (*RETRY_S, RETRY_THEN_S)
 
-    def __init__(self, ctx: Context, hook: Webhook,
-                 post: Callable[[bytes], Awaitable[None]] | None = None) -> None:
+    def __init__(self, ctx: Context, hook: Webhook | None, post: Callable[[bytes], Awaitable[None]] | None = None,
+                 *, push: object | None = None) -> None:
         self.ctx = ctx
         self.hook = hook
-        self.sender = Sender(ctx, self._compose, post or (lambda body: webhook.post(hook, ctx.cfg.ha, body)),
-                             on_outage=lambda now: policy.join_queued(ctx, self.sender, now))
+        if post is None:
+            post = _no_webhook if hook is None else (lambda body: webhook.post(hook, ctx.cfg.ha, body))
+        self.ha = Sender(ctx, self._compose, post, on_outage=lambda now: policy.join_queued(ctx, self.ha, now))
+        self.push = push
+        self.sender = Dispatcher(ctx, self.ha, push, ha_on=self.ha_on)
         # The seq up to which a step of this notifier has judged the items (`policy.newest`): its next reads only
         # those changed since. A new notifier has judged none, so a start's first step reads them all.
         self.judged = 0
 
     def on(self) -> bool:
-        """Whether the notifier works (C7.6, C7.7): the configuration is there, and the device it names as the
-        iPhone is `active`. Its platform is not asked, in either environment (CC-86): in the web mode the device a
-        notification's link leads to is the pairing of the phone's browser, a `web` device (the design of
+        """Whether the notifier works (C7.6, C7.7): while a carrier is on, which with Home Assistant alone is
+        `ha_on`."""
+        return self.ha_on()
+
+    def ha_on(self) -> bool:
+        """Whether Home Assistant's path works (C7.6, C7.7): the configuration is there, and the device it names as
+        the iPhone is `active`. Its platform is not asked, in either environment (CC-86): in the web mode the device
+        a notification's link leads to is the pairing of the phone's browser, a `web` device (the design of
         2026-11-16, D3), and revoking it stops the path. A device that is pending, revoked or unknown to the
-        roster leaves it off."""
+        roster leaves it off. The intake's device check asks this, whatever else is on (`api.ha`)."""
         ha = self.ctx.cfg.ha
         if ha is None:
             return False
@@ -121,7 +136,7 @@ class Notifier:
             newest = policy.newest(db)
             policy.turn_on(self.ctx, now)
             policy.note_hosts_down(self.ctx, now)
-            policy.note_arrivals(db, now, after=self.judged)
+            policy.note_arrivals(db, now, after=self.judged, unsent=self.sender.unsent())
             policy.fall_due(self.ctx, self.sender, now)
             policy.queue_owed_summary(self.ctx, self.sender, now)
             policy.clear_summary(self.ctx, self.sender, now)
@@ -453,6 +468,12 @@ def settle_unconfigured(ctx: Context, now: float) -> None:
             if episode is not None and check in notices.open_checks():
                 notices.settle(check, now, **{takes: json.loads(episode)[holds]})
         db.executemany("DELETE FROM meta WHERE key = ?", [(key,) for key in kept])
+
+
+async def _no_webhook(body: bytes) -> None:
+    """Home Assistant's post where the notifier was given no webhook and no post of its own: never accepted, as a
+    connection that cannot be made (`NotAccepted("connect")`)."""
+    raise NotAccepted("connect")
 
 
 def _text_of(row: sqlite3.Row | None) -> object:

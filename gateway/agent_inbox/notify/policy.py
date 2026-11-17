@@ -53,6 +53,7 @@ from agent_inbox.store import get_item, meta_get, meta_set, notification, set_no
 
 if TYPE_CHECKING:  # the context names the notifier, and the notifier's sender is what a due item is queued with
     from agent_inbox.context import Context
+    from agent_inbox.notify.carriers import Dispatcher
     from agent_inbox.notify.sender import Sender
 
 DEBOUNCE_S = 20.0  # C7.8: an item's notification falls due this long after its arrival
@@ -105,11 +106,12 @@ _REPLY_LINES = {"held_unsent": "delivery", "held_uncertain": "delivery", "held_n
 _OF_ONE_WRITE = ("receipt", "delivery")  # the lines whose text is one write's own, read by its id at each attempt
 
 
-def level_of(item: dict) -> str | None:
+def level_of(item: dict, unsent: tuple[str, ...] = (_HA_DOWN,)) -> str | None:
     """Whether `item` notifies, and as what, by C7.8's table: `time-sensitive` while its `time_sensitive.value` is
     true; else `blocking` while its `blocking.value` is true and it is a `poll`, a `yesno` or a `chat`; else None.
-    None too for an item out of the unread stream, and for an `ha-down` notice."""
-    if item["stream"] is None or item["id"].startswith(_HA_DOWN):
+    None too for an item out of the unread stream, and for one whose id begins with one of `unsent`, the notices
+    that no carrier is on to carry (`Dispatcher.unsent`): an `ha-down` notice alone, unless given."""
+    if item["stream"] is None or item["id"].startswith(unsent):
         return None
     if item["time_sensitive"]["value"]:
         return "time-sensitive"
@@ -150,15 +152,16 @@ def present(ctx: Context, item: dict, now: float) -> bool:
 
 def concerned(ctx: Context, item: dict, now: float) -> bool:
     """Whether an outage concerns `item` at `now` (C7.8): one that is open, or one that ended under 180 s ago, a
-    return. The outages are three. Home Assistant's, open from its opening by unaccepted posts or by a start that
-    found notifications unsent until a post is accepted (`Sender.outage`), concerns every item. A host's, while the
-    catalog has the host unreachable, concerns the items whose `asker.host` it is; its return is the 180 s from the
-    `since` of a host the notifier has seen unreachable (`note_hosts_down`), and a host the catalog has not tried
-    concerns nothing. The scanner's, while a `scanner-silent` episode is open and for the 180 s after it is cleared,
-    concerns every item but a steward's question, which is read from the steward's own files."""
-    db, sender = ctx.db, ctx.notifier.sender
-    ended_at = sender.outage_ended_at()
-    if sender.outage() or (ended_at is not None and now - ended_at < RETURN_S):
+    return. The outages are three. The carriers', while every carrier that is on is in its outage or its return
+    (`Dispatcher.all_out`), concerns every item: with Home Assistant alone that is Home Assistant's, open from its
+    opening by unaccepted posts or by a start that found notifications unsent until a post is accepted
+    (`Sender.outage`). A host's, while the catalog has the host unreachable, concerns the items whose `asker.host`
+    it is; its return is the 180 s from the `since` of a host the notifier has seen unreachable (`note_hosts_down`),
+    and a host the catalog has not tried concerns nothing. The scanner's, while a `scanner-silent` episode is open
+    and for the 180 s after it is cleared, concerns every item but a steward's question, which is read from the
+    steward's own files."""
+    db = ctx.db
+    if ctx.notifier.sender.all_out(now):
         return True
     host = item["asker"]["host"]
     state = None if ctx.catalog is None else ctx.catalog.hosts().get(host)
@@ -312,16 +315,18 @@ def newest(db: sqlite3.Connection) -> int:
     return db.execute("SELECT COALESCE(MAX(seq), 0) FROM events").fetchone()[0]
 
 
-def note_arrivals(db: sqlite3.Connection, now: float, *, after: int = 0) -> None:
-    """Each item in the unread stream that notifies (`level_of`) and has no row yet takes one, `waiting`, its 20 s
-    running from `now` (C7.8). Nothing is written while there is none.
+def note_arrivals(db: sqlite3.Connection, now: float, *, after: int = 0,
+                  unsent: tuple[str, ...] = (_HA_DOWN,)) -> None:
+    """Each item in the unread stream that notifies (`level_of`, with `unsent` the notices that no carrier is on to
+    carry) and has no row yet takes one, `waiting`, its 20 s running from `now` (C7.8). Nothing is written while
+    there is none.
 
     `after` is the seq up to which a step before this one has judged the items (`newest`), 0 for none: only the
     items changed since are read, and a row of the stream that does not notify, which has no row to mark it as seen,
     is not parsed again at every step (M6 of the whole-branch review). Whether an item notifies is in its own
     fields, so one that did not, unchanged, still does not. An item that a declaration makes arrive again needs no
     reading here: its row waits already (`arrive_again`), and `fall_due` judges every row that waits."""
-    arrived = [item for item in _unseen(db, after) if level_of(item) is not None]
+    arrived = [item for item in _unseen(db, after) if level_of(item, unsent) is not None]
     if not arrived:
         return
     with txn(db):
@@ -351,21 +356,23 @@ def arrive_again(db: sqlite3.Connection, item_id: str, now: float) -> None:
             _note(db, item, now, "waiting")
 
 
-def fall_due(ctx: Context, sender: Sender, now: float) -> None:
+def fall_due(ctx: Context, sender: Dispatcher, now: float) -> None:
     """Judge each `waiting` row at `now` (C7.8). An item that is gone, out of the stream or notifies no longer is
     `settled`, with nothing sent. One whose 20 s have not passed waits. A blocking one that John is present for
     (`present`) is marked `held` and waits; a time-sensitive one is never held back. Any other falls due: its row is
     `settled` and, in the same transaction, a time-sensitive item's own notification is queued with `sender`,
     `time-sensitive` whatever the mode and whatever outage, and a blocking item either takes a place, its own
     notification queued at the place's level, or joins the summary (`_place`, `join_summary`), by the mode, then the
-    outages that concern it, then its group's window. Those that fall due together are taken in the order of their
+    outages that concern it, then its group's window. Both are the dispatcher's decisions, a card and a join
+    (`Dispatcher.card`, `Dispatcher.join`), and the notice of a carrier's own outage that no other carrier is on
+    to carry notifies no longer (`Dispatcher.unsent`). Those that fall due together are taken in the order of their
     `since`, ties by id. Nothing is written while nothing changes, and the bus is told when an item joined, since
     its `notified` changed."""
     db = ctx.db
     over, held, due = [], [], []
     for row in db.execute("SELECT item_id, seen_at, held FROM ha_arrivals WHERE state = 'waiting'").fetchall():
         item = get_item(db, row["item_id"])
-        level = None if item is None else level_of(item)
+        level = None if item is None else level_of(item, sender.unsent())
         if level is None:
             over.append(row["item_id"])
         elif now - row["seen_at"] < DEBOUNCE_S:
@@ -387,10 +394,10 @@ def fall_due(ctx: Context, sender: Sender, now: float) -> None:
         for item, level in due:
             place = "time-sensitive" if level == "time-sensitive" else _place(ctx, item, now, mode)
             if place is None:
-                join_summary(ctx, item, now)
+                sender.join(item, now)
                 joined = True
             else:
-                sender.enqueue(item["tag"], "item", now, level=place)
+                sender.card(item, now, level=place)
     if joined:
         ctx.bus.notify()
 
@@ -417,16 +424,19 @@ def take_place(db: sqlite3.Connection, group: str, now: float, *, mode: str) -> 
         return "active" if window["taken"] == 1 else "passive"
 
 
-def join_summary(ctx: Context, item: dict, now: float) -> None:
+def join_summary(ctx: Context, sender: Sender | None, item: dict, now: float) -> None:
     """`item` joins the summary at `now` (C7.8), in the caller's transaction: its `notifications` row, and so its
     `notified`, is C7.5's for an item with no notification of its own, the result `summarized`, `first_at` the
-    moment it joined, no level, no button, nothing counted. The summary's row is queued with the notifier's sender,
-    so that it is posted for this join, but in the mode `health_only` while Home Assistant accepted a summary under
-    3,600 s ago: nothing is posted then, and one is owed from the first such join (`queue_owed_summary`)."""
-    db, sender, tag = ctx.db, ctx.notifier.sender, summary_tag(ctx.tag_key)
+    moment it joined, no level, no button, nothing counted. The summary's row is queued with `sender`, Home
+    Assistant's, whose mode is asked, so that it is posted for this join, but in the mode `health_only` while Home
+    Assistant accepted a summary under 3,600 s ago: nothing is posted then, and one is owed from the first such join
+    (`queue_owed_summary`). With no `sender` the item's row is written and nothing is queued or owed."""
+    db, tag = ctx.db, summary_tag(ctx.tag_key)
     with txn(db):
         set_notified(db, item["tag"], item["id"], now, ctx.tag_key, level=None, buttons=[], first_at=now, last_at=None,
                      count=0, result="summarized", cleared_at=None)
+        if sender is None:
+            return
         age = _summary_age(db, tag, now)
         if sender.mode(now) == "health_only" and age is not None and age < HEALTH_ONLY_GAP_S:
             if meta_get(db, OWED_KEY) is None:
@@ -463,7 +473,7 @@ def join_queued(ctx: Context, sender: Sender, now: float) -> None:
         sender.drop(tag=row["tag"], what="item")
         stored = db.execute("SELECT data FROM items WHERE tag = ? AND stream IS NOT NULL", (row["tag"],)).fetchone()
         if stored is not None:
-            join_summary(ctx, json.loads(stored["data"]), now)
+            join_summary(ctx, sender, json.loads(stored["data"]), now)
             joined = True
         else:
             nonces.void_tag(db, row["tag"])
@@ -503,15 +513,16 @@ def clear_summary(ctx: Context, sender: Sender, now: float) -> None:
         sender.enqueue(tag, "clear", now)
 
 
-def repage(ctx: Context, sender: Sender, now: float, *, after: int = 0) -> None:
+def repage(ctx: Context, sender: Dispatcher, now: float, *, after: int = 0) -> None:
     """Each step, after the summary's clear: the steward's re-page (C7.8). Each row of `ha_arrivals` whose
     `still_open` is not its item's `marks.still_open` is brought up to it, so that a turn of the mark is dealt with
-    once. Where the mark turned true on an item in the unread stream that has had a notification of its own, its
-    `notifications` row's `result` other than `summarized`, that notification is queued again under its tag, at
-    the level of the place it takes at `now` (`_place`), with no debounce and no hold for presence; its body, and
-    its new nonces, are made when it is posted. With no place left, in the mode `health_only` and during an outage
-    that concerns the item, nothing is queued and the card stands. Items whose marks turned together take places in
-    the order of their `since`, ties by id, as arrivals do. Nothing is written while no mark has turned.
+    once. Where the mark turned true on an item in the unread stream that has had a notification of its own, from
+    any carrier (`_carded`), that notification is queued again under its tag for each carrier whose own card it
+    follows (`Dispatcher.again`), at the level of the place it takes at `now` (`_place`), with no debounce and no
+    hold for presence; its body, and its new nonces, are made when it is posted. With no place left, in the mode
+    `health_only` and during an outage that concerns the item, nothing is queued and the card stands. Items whose
+    marks turned together take places in the order of their `since`, ties by id, as arrivals do. Nothing is written
+    while no mark has turned.
 
     `after` is the seq up to which a step before this one has judged the items (`newest`), 0 for none: a mark turns
     only by a change to its item, so only the items changed since are compared, and the JSON of every item the
@@ -529,12 +540,11 @@ def repage(ctx: Context, sender: Sender, now: float, *, after: int = 0) -> None:
         for item in turned:
             marked = bool(item["marks"]["still_open"])
             db.execute("UPDATE ha_arrivals SET still_open = ? WHERE item_id = ?", (int(marked), item["id"]))
-            had = notification(db, item["tag"])
-            if not marked or item["stream"] is None or had is None or had["result"] == "summarized":
+            if not marked or item["stream"] is None or not _carded(db, item["tag"]):
                 continue
             level = _place(ctx, item, now, mode)
             if level is not None:
-                sender.enqueue(item["tag"], "item", now, level=level)
+                sender.again(item, now, level=level)
 
 
 def refresh_changed(ctx: Context, sender: Sender, now: float) -> None:
@@ -753,6 +763,18 @@ def summarized(db: sqlite3.Connection) -> list[sqlite3.Row]:
     return db.execute("SELECT items.host, items.positron, notifications.first_at AS joined_at FROM notifications "
                       "JOIN items ON items.id = notifications.item_id "
                       "WHERE notifications.result = 'summarized' AND items.stream IS NOT NULL").fetchall()
+
+
+def _carded(db: sqlite3.Connection, tag: str) -> bool:
+    """Whether any carrier has given the item of `tag` a card of its own (C7.8, the re-page's test; the design of
+    2026-11-16, 10.3 item 3): the tag's `notifications` row exists with a `result` other than `summarized`, Home
+    Assistant's card or the row a push device's acceptance made, or a row of `push_cards` under the tag reads `sent`
+    or `replaced`, a device's own card."""
+    had = notification(db, tag)
+    if had is not None and had["result"] != "summarized":
+        return True
+    return db.execute("SELECT 1 FROM push_cards WHERE tag = ? AND result IN (?, ?)",
+                      (tag, *_CARD_MAY_STAND)).fetchone() is not None
 
 
 def _place(ctx: Context, item: dict, now: float, mode: str) -> str | None:

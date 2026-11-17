@@ -262,7 +262,7 @@ async def _checked(ctx: Context, request: web.Request, call: _Call, now: float) 
     if user_id != cfg.user_id:  # H3: one that no user's device fired, null, among them
         ctx.notifier.refused("user", now)
         raise GatewayError("ha_user")
-    if not ctx.notifier.on():
+    if not ctx.notifier.ha_on():
         raise GatewayError("ha_device")
     action = ACTION.fullmatch(body["action"])  # H4
     if action is None:

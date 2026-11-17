@@ -54,6 +54,7 @@ def test_which_items_notify():
     assert level_of({**health, "id": "pipe:scanner-silent:1"}) == "time-sensitive"
     assert level_of({**health, "id": "pipe:ha-refused:2"}) == "time-sensitive"
     assert level_of({**health, "id": "pipe:ha-down:3"}) is None             # it cannot carry word of its own failure
+    assert level_of({**health, "id": "pipe:ha-down:3"}, ()) == "time-sensitive"
 
 
 def test_an_item_notifies_20_s_after_the_store_first_holds_it(tmp_path):
