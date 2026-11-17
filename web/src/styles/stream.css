@@ -95,3 +95,118 @@
   flex-wrap: wrap;
   gap: var(--s-2) var(--s-5);
 }
+
+/* The stream's own controls, over its runs (S5.5; C3.3): Filter, then Select
+   and what it marks read. The filter's panel hangs from this row. */
+.stream-tools {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-5);
+}
+
+/* From 700 the filter is a panel under its button, no wider than the list. */
+.stream-tools > .menu {
+  position: absolute;
+  top: 100%;
+  inset-inline-start: var(--s-5);
+  width: min(22rem, calc(100% - var(--s-5) - var(--s-5)));
+}
+
+/* The filter's bar: a row of the list, with the rule under it. */
+.stream-filter-bar {
+  border-bottom: 1px solid var(--line);
+}
+
+/* The filter's form: its parts one under another. A sheet's body gives it
+   its room; in the panel it brings its own. */
+.stream-filter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+
+.menu > .stream-filter {
+  padding: var(--s-5);
+}
+
+/* The kinds, each a checkbox with its tag, side by side under their label. */
+.stream-filter-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--s-6);
+}
+
+.stream-filter-kinds > .field-label {
+  flex-basis: 100%;
+}
+
+/* A checkbox with its words: one thing to press. The checkbox is the
+   browser's own, and 2.75rem each way as every control is. */
+.stream-check,
+.stream-pick {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.stream-check > input,
+.stream-pick > input {
+  flex: none;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: 0;
+}
+
+/* While notices are picked, a notice's row is its checkbox and then its
+   control, which takes what the checkbox leaves. */
+.row[data-picking="true"] {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+}
+
+.row[data-picking="true"] > .btn--row {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+}
+
+/* A row's own buttons keep to the row: where they are more than its width
+   holds, they go on under one another, from the row's end. */
+.stream .row-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100% - var(--s-5) - var(--s-5));
+}
+
+/* A row's menu hangs under the row's own buttons, at the row's end. */
+.row > .menu {
+  position: absolute;
+  top: calc(var(--s-4) + 2.75rem);
+  inset-inline-end: var(--s-5);
+}
+
+/* The review of the answers not sent: each answer under its title, with its
+   two acts side by side under it. */
+.stream-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+
+.stream-review-entry {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.stream-review-acts {
+  display: flex;
+  gap: var(--s-4);
+  margin-top: var(--s-3);
+}

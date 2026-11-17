@@ -12,14 +12,46 @@
 // A reader of the page hears the control's name, which is the row whole as
 // row.ts spells it, and then its state, from the element the control names
 // as its description.
+//
+// What the row offers without being opened (S5.6) stands after that, where
+// its screen hands it in: the row's own buttons, in the look's place for
+// them, which shows them under a pointer that hovers and to the keyboard; at
+// their end More, which opens the row's menu, as the browser's context menu
+// on the row does; the menu itself while it is open; and, while notices are
+// picked to be marked read together, a notice's checkbox before its control.
+// The actions and their names are core's (stream/rowActions.ts), and what
+// each does is the screen's.
 import type { VNode } from "preact";
-import { rowHost } from "../../core/lines";
+import { more, rowHost } from "../../core/lines";
 import type { Run } from "../../core/stream/local";
 import { markText } from "../../core/stream/row";
 import type { RowMark } from "../../core/stream/row";
+import { rowActionName } from "../../core/stream/rowActions";
+import type { RowAction, RowActions } from "../../core/stream/rowActions";
 import type { ScreenRow } from "../../core/stream/screen";
 import { Icon } from "../Icon";
+import { Button } from "../look/Button";
 import { Time } from "../look/Time";
+import { actionCode, actionIcon, drawnActions, RowMenu, startsWrite } from "./RowMenu";
+
+// What a row offers without being opened, and what its screen does with it.
+export interface RowControls {
+  // The row's actions: its buttons are the leading ones and then the trailing ones, and its menu the menu's.
+  actions: RowActions;
+  // The row's menu is open.
+  menuOpen: boolean;
+  // A write the row started is under way: its controls that start one wait.
+  busy: boolean;
+  // Whether the row's notice is picked, while notices are picked and the row is one's; null otherwise.
+  picked: boolean | null;
+  // An action of the row, by a button or by the menu.
+  onAct: (itemId: string, action: RowAction) => void;
+  // The row's menu is asked for, or asked to shut: by More, with the button
+  // pressed, or by the context menu on the row, with none.
+  onMenu: (itemId: string, opener: EventTarget | null) => void;
+  // The row's notice is picked, or let go.
+  onPick: (itemId: string, picked: boolean) => void;
+}
 
 export interface RowProps {
   row: Extract<ScreenRow, { type: "item" | "departing" }>;
@@ -29,7 +61,7 @@ export interface RowProps {
   kind: string | null;
   // The wire time the row's age is counted from; null where the page holds no snapshot of the item.
   since: string | null;
-  // The detail shows this row's item.
+  // The row is the selected one: the detail shows its item, or the keys act on it.
   selected: boolean;
   // A link brought the page to this row (the addendum, section 6).
   arrived: boolean;
@@ -38,6 +70,8 @@ export interface RowProps {
   // The zone the age's exact form is read in.
   timeZone: string;
   onOpen: (itemId: string) => void;
+  // What the row offers without being opened; none for a row kept after its item left.
+  controls?: RowControls;
 }
 
 // A state's attribute: `true` while it holds, and no attribute otherwise.
@@ -60,6 +94,31 @@ function Mark({ mark }: { mark: RowMark }): VNode {
   return <span class="row-mark" data-testid="row-mark">{markText(mark)}</span>;
 }
 
+// One of the row's own buttons. An answer shows its option's key, and is the
+// look's primary button where hera recommends it; any other act stands back,
+// as an icon of the look's alone where it has one, and under its words where
+// it has none. Each is named by core's name for its action, which for an
+// answer says the option whole.
+function ActionButton({ action, busy, onAct }: { action: RowAction; busy: boolean; onAct: (action: RowAction) => void }): VNode {
+  const icon = actionIcon(action);
+  const act = (): void => onAct(action);
+  const waits = busy && startsWrite(action);
+  const data = { action: actionCode(action) };
+  if (action.type === "answer") {
+    return (
+      <Button variants={action.recommended ? ["primary"] : []} name={rowActionName(action)} testid="row-action" data={data} busy={waits} onClick={act}>
+        {action.key}
+      </Button>
+    );
+  }
+  if (icon !== undefined) return <Button variants={["icon", "quiet"]} icon={icon} name={rowActionName(action)} testid="row-action" data={data} busy={waits} onClick={act} />;
+  return (
+    <Button variants={["quiet"]} testid="row-action" data={data} busy={waits} onClick={act}>
+      {rowActionName(action)}
+    </Button>
+  );
+}
+
 export function Row(props: RowProps): VNode {
   const { row, run } = props;
   const shown = row.row;
@@ -68,6 +127,14 @@ export function Row(props: RowProps): VNode {
   const state = row.type === "item" ? row.state : null;
   const stateId = "row-state-" + row.itemId;
   const open = (): void => props.onOpen(row.itemId);
+  const controls = props.controls;
+  const picked = controls?.picked ?? null;
+  const act = (action: RowAction): void => controls?.onAct(row.itemId, action);
+  // The browser's own menu gives way to the row's.
+  const menuAsked = (event: MouseEvent): void => {
+    event.preventDefault();
+    controls?.onMenu(row.itemId, null);
+  };
   return (
     <li
       class="row"
@@ -80,7 +147,14 @@ export function Row(props: RowProps): VNode {
       data-selected={flag(props.selected)}
       data-arrived={flag(props.arrived)}
       data-departing={flag(props.fading)}
+      data-picking={flag(picked !== null)}
+      onContextMenu={controls === undefined ? undefined : menuAsked}
     >
+      {controls !== undefined && picked !== null && (
+        <label class="stream-pick">
+          <input type="checkbox" data-testid="select-box" aria-label={shown.accessibilityLabel} checked={picked} onChange={() => controls.onPick(row.itemId, !picked)} />
+        </label>
+      )}
       <button
         type="button"
         class="btn btn--row"
@@ -115,6 +189,15 @@ export function Row(props: RowProps): VNode {
         </span>
       </button>
       {state !== null && <span class="vh" id={stateId}>{state}</span>}
+      {controls !== undefined && (
+        <div class="row-actions">
+          {drawnActions([...controls.actions.leading, ...controls.actions.trailing]).map((action) => (
+            <ActionButton key={actionCode(action)} action={action} busy={controls.busy} onAct={act} />
+          ))}
+          <Button variants={["icon", "quiet"]} icon="more" name={more} testid="row-more" expanded={controls.menuOpen} onClick={(event) => controls.onMenu(row.itemId, event.currentTarget)} />
+        </div>
+      )}
+      {controls !== undefined && controls.menuOpen && <RowMenu actions={controls.actions.menu} busy={controls.busy} onAct={act} />}
     </li>
   );
 }

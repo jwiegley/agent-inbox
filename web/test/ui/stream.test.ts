@@ -11,10 +11,15 @@
 // "\u00B7" and the pill's arrow "\u2191".
 import { h } from "preact";
 import { describe, expect, it } from "vitest";
+import type { OutboxEntry } from "../../src/core/store/outbox";
+import { filterChoices } from "../../src/core/stream/choices";
 import { DrawnStream } from "../../src/core/stream/drawn";
+import type { StreamFilter } from "../../src/core/stream/filter";
 import { NO_MARKS } from "../../src/core/stream/local";
 import type { LocalState } from "../../src/core/stream/local";
 import { StreamModel } from "../../src/core/stream/model";
+import { rowActions } from "../../src/core/stream/rowActions";
+import type { RowAction } from "../../src/core/stream/rowActions";
 import { streamScreen } from "../../src/core/stream/screen";
 import type { ScreenRow } from "../../src/core/stream/screen";
 import { decodeHealth } from "../../src/core/wire/health";
@@ -23,10 +28,15 @@ import type { Item } from "../../src/core/wire/item";
 import { parseJson } from "../../src/core/wire/json";
 import { formatWireTime } from "../../src/core/wire/time";
 import { EndLine } from "../../src/ui/stream/EndLine";
+import { FilterBar } from "../../src/ui/stream/FilterBar";
+import { FilterForm } from "../../src/ui/stream/FilterSheet";
 import { Group } from "../../src/ui/stream/Group";
 import { Pill } from "../../src/ui/stream/Pill";
 import { ReviewRow } from "../../src/ui/stream/ReviewRow";
+import { ReviewList } from "../../src/ui/stream/ReviewSheet";
 import { Row } from "../../src/ui/stream/Row";
+import type { RowControls } from "../../src/ui/stream/Row";
+import { actionCode, RowMenu } from "../../src/ui/stream/RowMenu";
 import { T0 } from "../support/keys";
 import { fixture, readText } from "../support/node";
 import { all, byTestId, expand, textOf } from "../support/vnode";
@@ -222,6 +232,295 @@ describe("the pill and the empty stream's line (S5.7)", () => {
   });
 });
 
+// What a row offers without being opened (S5.6): its own buttons, shown under
+// a pointer and to the keyboard, its menu, and its checkbox while notices are
+// picked. The actions are core's (stream/rowActions.ts); the row draws them.
+describe("a row's own buttons, its menu and its checkbox (S5.6)", () => {
+  const STEWARD = "stq:nix-steward:nix-4", NOTICE = "page:0123456789abcdef0123456789abcdef";
+
+  // What a row is handed of its controls, where a test does not turn on it: the actions of `of` with the full swipe on.
+  function controlsOf(of: Item, more: Partial<RowControls> = {}): RowControls {
+    return { actions: rowActions(of, NO_MARKS, true, false), menuOpen: false, busy: false, picked: null, onAct: () => undefined, onMenu: () => undefined,
+      onPick: () => undefined, ...more };
+  }
+
+  // The row's own buttons, in order, without More.
+  function buttons(li: El): El[] {
+    return all([li], (el) => el.props["data-testid"] === "row-action");
+  }
+
+  it("aRowsOwnButtonsAreItsActionsEachNamedAndMoreIsItsLast", () => {
+    const poll = item("c17-poll");
+    const acted: [string, RowAction][] = [], menus: [string, unknown][] = [];
+    const controls = controlsOf(poll, { onAct: (id, action) => acted.push([id, action]), onMenu: (id, opener) => menus.push([id, opener]) });
+    const [li] = expand(Row({ ...PLAIN, row: itemRow([poll], POLL), controls })) as [El];
+    // The buttons stand in the look's own place for them, after the row's control and its state.
+    const holder = li.children[2] as El;
+    expect([li.children.length, holder.tag, holder.props]).toEqual([3, "div", { class: "row-actions" }]);
+    expect(holder.children.map((child) => (child as El).props["data-testid"])).toEqual(["row-action", "row-action", "row-action", "row-action", "row-more"]);
+    expect(buttons(li).map((button) => button.props["data-action"])).toEqual(["answer:1", "answer:2", "answer:3", "read"]);
+    // An answer shows its key and is named whole; the recommended one is the look's primary button.
+    expect(buttons(li).slice(0, 3).map((button) => [button.tag, button.props.type, button.props.class, textOf(button), button.props["aria-label"]])).toEqual([
+      ["button", "button", "btn btn--primary", "1", "Answer 1: File (2) only, recommended"],
+      ["button", "button", "btn", "2", "Answer 2: Both files \u2014 one migration"],
+      ["button", "button", "btn", "3", "Answer 3: Neither: leave caf\u00E9 as is"]]);
+    // Mark read stands back: an icon button with its name.
+    const read = buttons(li)[3]!;
+    expect([read.props.class, read.props["aria-label"], textOf(read), (read.children[0] as El).props["data-icon"]]).toEqual(["btn btn--icon btn--quiet", "Mark read", "", "check"]);
+    // More, the last, is an icon button that says whether its menu is open.
+    const more = byTestId([li], "row-more");
+    expect([more.props.class, more.props["aria-label"], more.props["aria-expanded"], (more.children[0] as El).props["data-icon"]]).toEqual(["btn btn--icon btn--quiet", "More", "false", "more"]);
+    // A press on a button is that action on the row's item; a press on More asks for the menu, with the button that asked.
+    (buttons(li)[1]!.props.onClick as (event: unknown) => void)({});
+    (read.props.onClick as (event: unknown) => void)({});
+    expect(acted).toEqual([[POLL, { type: "answer", key: "2", title: "2", label: "Both files \u2014 one migration", recommended: false }], [POLL, { type: "read" }]]);
+    const pressed = { tagName: "BUTTON" };
+    (more.props.onClick as (event: unknown) => void)({ currentTarget: pressed });
+    expect(menus).toEqual([[POLL, pressed]]);
+    // No menu is drawn while it is shut.
+    expect(all([li], (el) => el.props["data-testid"] === "row-menu")).toEqual([]);
+  });
+
+  it("aRiskyRowOffersOpenAndAStewardsItsChat", () => {
+    const risky = item("d3-permission");
+    const [li] = expand(Row({ ...PLAIN, row: itemRow([risky], PERMISSION), controls: controlsOf(risky) })) as [El];
+    expect(buttons(li).map((button) => [button.props["data-action"], button.props.class, textOf(button), button.props["aria-label"]])).toEqual([
+      ["open", "btn btn--quiet", "Open", undefined], ["read", "btn btn--icon btn--quiet", "", "Mark read"]]);
+    const steward = item("c17-steward");
+    const [asked] = expand(Row({ ...PLAIN, row: itemRow([steward], steward.id), controls: controlsOf(steward) })) as [El];
+    expect(steward.id).toBe(STEWARD);
+    expect(buttons(asked).map((button) => [button.props["data-action"], button.props["aria-label"]])).toEqual([["open", undefined], ["read", "Mark read"], ["chat", "Chat"]]);
+    expect((buttons(asked)[2]!.children[0] as El).props["data-icon"]).toBe("chat");
+    // More options than a swipe shows: the fourth button opens the item, under its own words.
+    const many = item("c17-poll", { options: [1, 2, 3, 4, 5].map((n) => ({ ...item("c17-poll").options![0]!, key: String(n), recommended: false })) });
+    const [wide] = expand(Row({ ...PLAIN, row: itemRow([many], POLL), controls: controlsOf(many) })) as [El];
+    expect(buttons(wide).map((button) => [button.props["data-action"], textOf(button)])).toEqual([["answer:1", "1"], ["answer:2", "2"], ["answer:3", "3"], ["more", "More options"], ["read", ""]]);
+    // A chat's Done for now is the chat's own screen's: its row draws no button for it, and its menu no item.
+    const chat = item("c17-steward", { id: "chat:48d63b54-1793914207", kind: "chat", options: null });
+    const actions = rowActions(chat, NO_MARKS, true, false);
+    expect(actions.trailing.map((action) => action.type)).toContain("doneForNow");
+    const [talk] = expand(Row({ ...PLAIN, row: itemRow([chat], chat.id), controls: { ...controlsOf(chat), menuOpen: true } })) as [El];
+    expect(all([talk], (el) => String(el.props["data-action"] ?? "").startsWith("done"))).toEqual([]);
+    expect(buttons(talk).map((button) => button.props["data-action"])).toEqual(actions.leading.concat(actions.trailing).filter((action) => action.type !== "doneForNow").map(actionCode));
+  });
+
+  it("aWriteUnderWayStopsTheRowsWritesAndNothingElse", () => {
+    const steward = item("c17-steward");
+    const [li] = expand(Row({ ...PLAIN, row: itemRow([steward], STEWARD), controls: controlsOf(steward, { busy: true, menuOpen: true }) })) as [El];
+    const state = (el: El): unknown[] => [el.props["data-action"], el.props.disabled, el.props["aria-busy"]];
+    expect(buttons(li).map(state)).toEqual([["open", undefined, undefined], ["read", true, "true"], ["chat", true, "true"]]);
+    expect(state(byTestId([li], "row-more"))).toEqual([undefined, undefined, undefined]);
+    expect(all([li], (el) => el.props["data-testid"] === "menu-item").map(state)).toEqual([
+      ["open", undefined, undefined], ["read", true, "true"], ["chat", true, "true"], ["pane", undefined, undefined], ["noise", true, "true"], ["copy", undefined, undefined]]);
+  });
+
+  it("theRowsMenuIsItsLastChildAndTheContextMenuAsksForIt", () => {
+    const poll = item("c17-poll");
+    const acted: [string, RowAction][] = [], menus: [string, unknown][] = [];
+    const controls = controlsOf(poll, { menuOpen: true, onAct: (id, action) => acted.push([id, action]), onMenu: (id, opener) => menus.push([id, opener]) });
+    const [li] = expand(Row({ ...PLAIN, row: itemRow([poll], POLL), controls })) as [El];
+    const menu = byTestId([li], "row-menu");
+    expect([li.children.at(-1), byTestId([li], "row-more").props["aria-expanded"]]).toEqual([menu, "true"]);
+    (all([menu], (el) => el.props["data-action"] === "copy")[0]!.props.onClick as (event: unknown) => void)({});
+    expect(acted).toEqual([[POLL, { type: "copyId" }]]);
+    // The browser's own menu gives way to the row's.
+    let prevented = 0;
+    (li.props.onContextMenu as (event: unknown) => void)({ preventDefault: () => { prevented += 1; } });
+    expect([prevented, menus]).toEqual([1, [[POLL, null]]]);
+  });
+
+  it("aMenuIsTheLooksPanelOfRowButtonsEachUnderItsWords", () => {
+    const poll = item("c17-poll");
+    const acted: RowAction[] = [];
+    const [menu] = expand(RowMenu({ actions: rowActions(poll, NO_MARKS, true, false).menu, busy: false, onAct: (action) => acted.push(action) })) as [El];
+    expect([menu.tag, menu.props]).toEqual(["div", { "class": "menu", "role": "group", "aria-label": "More", "data-testid": "row-menu" }]);
+    const items = menu.children as El[];
+    expect(items.map((one) => [one.tag, one.props.class, one.props["data-testid"], one.props["data-action"], textOf(one)])).toEqual([
+      ["button", "btn btn--row", "menu-item", "answer:1", "Answer 1: File (2) only, recommended"],
+      ["button", "btn btn--row", "menu-item", "answer:2", "Answer 2: Both files \u2014 one migration"],
+      ["button", "btn btn--row", "menu-item", "answer:3", "Answer 3: Neither: leave caf\u00E9 as is"],
+      ["button", "btn btn--row", "menu-item", "read", "Mark read"],
+      ["button", "btn btn--row", "menu-item", "pane", "Open pane"],
+      ["button", "btn btn--row", "menu-item", "noise", "Not a question"],
+      ["button", "btn btn--row", "menu-item", "copy", "Copy id"]]);
+    // An item with an icon of the look's has it before its words.
+    expect(items.map((one) => (one.children[0] as El).props["data-icon"] ?? null)).toEqual([null, null, null, "check", "pane", null, "copy"]);
+    (items[5]!.props.onClick as (event: unknown) => void)({});
+    expect(acted).toEqual([{ type: "notAQuestion" }]);
+    // A notice is no question: its menu has no such item.
+    const [short] = expand(RowMenu({ actions: rowActions(item("notice-stall"), NO_MARKS, true, false).menu, busy: false, onAct: () => undefined })) as [El];
+    expect((short.children as El[]).map((one) => one.props["data-action"])).toEqual(["open", "read", "pane", "copy"]);
+  });
+
+  it("everyActionHasItsCode", () => {
+    const actions: RowAction[] = [{ type: "answer", key: "A", title: "A", label: "Pin", recommended: false }, { type: "more" }, { type: "open" }, { type: "read" }, { type: "chat" },
+      { type: "openPane" }, { type: "notAQuestion" }, { type: "copyId" }, { type: "doneForNow" }];
+    expect(actions.map(actionCode)).toEqual(["answer:A", "more", "open", "read", "chat", "pane", "noise", "copy", "done"]);
+  });
+
+  it("whileNoticesArePickedANoticesRowHasItsCheckbox", () => {
+    const notice = item("notice-stall");
+    const picks: [string, boolean][] = [];
+    const row = itemRow([notice], NOTICE);
+    const [li] = expand(Row({ ...PLAIN, run: "rest", kind: "notice", row, controls: controlsOf(notice, { picked: false, onPick: (id, on) => picks.push([id, on]) }) })) as [El];
+    const box = byTestId([li], "select-box");
+    const holder = li.children[0] as El;
+    expect([li.props["data-picking"], holder.tag, holder.props.class, holder.children]).toEqual(["true", "label", "stream-pick", [box]]);
+    expect([box.tag, box.props.type, box.props.checked, box.props["aria-label"]]).toEqual(["input", "checkbox", false, row.row.accessibilityLabel]);
+    (box.props.onChange as (event: unknown) => void)({});
+    const [picked] = expand(Row({ ...PLAIN, run: "rest", kind: "notice", row, controls: controlsOf(notice, { picked: true, onPick: (id, on) => picks.push([id, on]) }) })) as [El];
+    expect(byTestId([picked], "select-box").props.checked).toBe(true);
+    (byTestId([picked], "select-box").props.onChange as (event: unknown) => void)({});
+    expect(picks).toEqual([[NOTICE, true], [NOTICE, false]]);
+    // A row that is not being picked from has none, and says nothing of picking.
+    const [plain] = expand(Row({ ...PLAIN, run: "rest", kind: "notice", row, controls: controlsOf(notice) })) as [El];
+    expect([plain.props["data-picking"], all([plain], (el) => el.props["data-testid"] === "select-box")]).toEqual([undefined, []]);
+  });
+});
+
+describe("the filter's bar and its form (S5.5)", () => {
+  const NONE: StreamFilter = { kinds: [], host: null, group: null, steward: null, topic: null, riskyOnly: false };
+  const SAMPLES = [item("c17-poll"), item("d3-permission"), item("clio-menu"), item("notice-stall"), item("clio-notice"), item("c17-steward")];
+  const choices = filterChoices(SAMPLES);
+
+  it("theBarIsItsLineAsOneControlThatClearsTheFilter", () => {
+    let cleared = 0;
+    const line = "Filtered: andoria-08 \u00B7 38 hidden (2 blocking) \u00B7 Clear";
+    const [bar] = expand(FilterBar({ line, onClear: () => { cleared += 1; } })) as [El];
+    const clear = byTestId([bar], "filter-clear");
+    expect([bar.tag, bar.props, bar.children, textOf(bar)]).toEqual(["div", { "class": "stream-filter-bar", "data-testid": "filter-bar" }, [clear], line]);
+    expect([clear.tag, clear.props.class]).toEqual(["button", "btn btn--row"]);
+    (clear.props.onClick as (event: unknown) => void)({});
+    expect(cleared).toBe(1);
+  });
+
+  // The form drawn with `filter`, and every filter it hands back.
+  function form(filter: StreamFilter | null): { el: El; changes: (StreamFilter | null)[]; done: () => number } {
+    const changes: (StreamFilter | null)[] = [];
+    let done = 0;
+    const [el] = expand(FilterForm({ choices, filter, onChange: (next) => changes.push(next), onDone: () => { done += 1; } })) as [El];
+    return { el: el!, changes, done: () => done };
+  }
+
+  it("theFormOffersWhatTheStreamHoldsUnderItsTestIds", () => {
+    expect(choices).toEqual({ kinds: ["poll", "yesno", "notice"], hosts: ["andoria-08", "clio", "hera"], groups: ["conductor", "my-sessions"], stewards: ["nix-steward"], topics: ["nix-config"] });
+    const { el } = form(null);
+    expect([el.tag, el.props["data-testid"]]).toEqual(["div", "filter-sheet"]);
+    // A checkbox for each kind, under the kind's tag, as a row's.
+    const kinds = all([el], (one) => one.props["data-testid"] === "filter-kind");
+    expect(kinds.map((box) => [box.tag, box.props.type, box.props["data-kind"], box.props.checked])).toEqual([
+      ["input", "checkbox", "poll", false], ["input", "checkbox", "yesno", false], ["input", "checkbox", "notice", false]]);
+    const labels = all([el], (one) => one.tag === "label" && one.children.some((child) => typeof child !== "string" && child.props["data-testid"] === "filter-kind"));
+    expect(labels.map((label) => textOf(label))).toEqual(["POLL", "YES/NO", "NOTICE"]);
+    expect(labels.map((label) => all([label], (one) => one.tag === "svg").map((icon) => icon.props["data-icon"]))).toEqual([["kind-poll"], ["kind-yesno"], ["kind-notice"]]);
+    // A select for each of the four, a field of the look's, whose first choice is none; each under its label.
+    const selects = ["filter-host", "filter-group", "filter-steward", "filter-topic"].map((id) => byTestId([el], id));
+    expect(selects.map((select) => [select.tag, select.props.class, select.props.value, select.props.disabled])).toEqual([
+      ["select", "field", "0", undefined], ["select", "field", "0", undefined], ["select", "field", "0", undefined], ["select", "field", "0", undefined]]);
+    expect(selects.map((select) => (select.children as El[]).map((option) => [option.tag, option.props.value, textOf(option)]))).toEqual([
+      [["option", "0", ""], ["option", "1", "andoria-08"], ["option", "2", "clio"], ["option", "3", "hera"]],
+      [["option", "0", ""], ["option", "1", "conductor"], ["option", "2", "my-sessions"]],
+      [["option", "0", ""], ["option", "1", "nix-steward"]],
+      [["option", "0", ""], ["option", "1", "+nix-config"]]]);
+    const named = all([el], (one) => one.tag === "label" && one.props.class === "field-label");
+    expect(named.map((label) => [textOf(label), label.props.for])).toEqual(selects.map((select, index) => [["Host", "Group", "Steward", "Topic"][index], select.props.id]));
+    expect(new Set(selects.map((select) => select.props.id)).size).toBe(4);
+    const risky = byTestId([el], "filter-risky");
+    expect([risky.tag, risky.props.type, risky.props.checked]).toEqual(["input", "checkbox", false]);
+    expect(textOf(all([el], (one) => one.tag === "label" && one.children.includes(risky))[0]!)).toBe("Risky only");
+    const done = byTestId([el], "filter-done");
+    expect([done.tag, done.props.class, textOf(done)]).toEqual(["button", "btn", "Done"]);
+  });
+
+  it("eachChoiceIsAFilterAtOnceAndAFilterThatNarrowsNothingIsNone", () => {
+    const pick = (el: El, id: string, value: string): void => (byTestId([el], id).props.onChange as (event: unknown) => void)({ currentTarget: { value } });
+    const tick = (box: El): void => (box.props.onChange as (event: unknown) => void)({});
+    const first = form(null);
+    tick(all([first.el], (one) => one.props["data-kind"] === "yesno")[0]!);
+    pick(first.el, "filter-host", "2");
+    pick(first.el, "filter-topic", "1");
+    tick(byTestId([first.el], "filter-risky"));
+    pick(first.el, "filter-group", "0");
+    expect(first.changes).toEqual([{ ...NONE, kinds: ["yesno"] }, { ...NONE, host: "clio" }, { ...NONE, topic: "nix-config" }, { ...NONE, riskyOnly: true }, null]);
+    (byTestId([first.el], "filter-done").props.onClick as (event: unknown) => void)({});
+    expect(first.done()).toBe(1);
+
+    // A filter that is on shows in every control, and each change keeps its other parts.
+    const on: StreamFilter = { kinds: ["notice", "poll"], host: "clio", group: null, steward: "nix-steward", topic: null, riskyOnly: true };
+    const second = form(on);
+    expect(all([second.el], (one) => one.props["data-testid"] === "filter-kind").map((box) => box.props.checked)).toEqual([true, false, true]);
+    expect(["filter-host", "filter-group", "filter-steward", "filter-topic"].map((id) => byTestId([second.el], id).props.value)).toEqual(["2", "0", "1", "0"]);
+    expect(byTestId([second.el], "filter-risky").props.checked).toBe(true);
+    tick(all([second.el], (one) => one.props["data-kind"] === "poll")[0]!);
+    tick(all([second.el], (one) => one.props["data-kind"] === "yesno")[0]!);
+    pick(second.el, "filter-host", "0");
+    pick(second.el, "filter-steward", "0");
+    tick(byTestId([second.el], "filter-risky"));
+    expect(second.changes).toEqual([{ ...on, kinds: ["notice"] }, { ...on, kinds: ["notice", "poll", "yesno"] }, { ...on, host: null }, { ...on, steward: null }, { ...on, riskyOnly: false }]);
+    // The last part let go leaves no filter; and a value the form does not offer changes nothing.
+    const last = form({ ...NONE, host: "hera" });
+    pick(last.el, "filter-host", "0");
+    pick(last.el, "filter-host", "9");
+    pick(last.el, "filter-host", "x");
+    expect(last.changes).toEqual([null]);
+  });
+
+  // A filter on a value the stream no longer holds stays in view, so that it can be let go.
+  it("aChoiceTheStreamNoLongerHoldsIsStillOffered", () => {
+    const { el } = form({ ...NONE, kinds: ["chat"], host: "vulcan", topic: "nix" });
+    expect(all([el], (one) => one.props["data-testid"] === "filter-kind").map((box) => [box.props["data-kind"], box.props.checked])).toEqual([
+      ["poll", false], ["yesno", false], ["notice", false], ["chat", true]]);
+    const host = byTestId([el], "filter-host"), topic = byTestId([el], "filter-topic");
+    expect([(host.children as El[]).map((option) => textOf(option)), host.props.value]).toEqual([["", "andoria-08", "clio", "hera", "vulcan"], "4"]);
+    expect([(topic.children as El[]).map((option) => textOf(option)), topic.props.value]).toEqual([["", "+nix-config", "+nix"], "2"]);
+    // A part the stream offers nothing for, and that is not set, is a control with nothing to choose.
+    const bare = expand(FilterForm({ choices: filterChoices([item("c17-poll")]), filter: null, onChange: () => undefined, onDone: () => undefined })) as El[];
+    expect(["filter-host", "filter-steward", "filter-topic"].map((id) => byTestId(bare, id).props.disabled)).toEqual([undefined, true, true]);
+  });
+});
+
+describe("the review of the answers not sent (S9.5)", () => {
+  const entry = (id: string, more: Partial<OutboxEntry> = {}): OutboxEntry => ({ id, kind: "answer", target: POLL, key: "2", condition: null, path: "screen", digest: "0".repeat(64),
+    text: null, title: "ares-pipeline", run: "blocking", given_at: "2026-11-07T22:02:00.000Z", hold_ms: 3000, shown_message_id: null, ...more });
+  const FIRST = "4c2f9a1e-8b3d-4f6a-9c1e-2d3f4a5b6c7d", SECOND = "5d3a0b2f-9c4e-4a7b-8d2f-3e4a5b6c7d8e";
+
+  it("eachAnswerIsListedUnderItsTitleWithSendAndDiscard", () => {
+    const sent: string[] = [], dropped: string[] = [];
+    let done = 0;
+    const entries = [entry(FIRST), entry(SECOND, { target: PERMISSION, key: "1", title: "nix-switch" })];
+    const lines = new Map([[POLL, "Answer 2, given 14:02 offline"], [PERMISSION, "Answer 1, given 13:40 offline"]]);
+    const [el] = expand(ReviewList({ entries, lines, acting: new Set(), line: null, onSend: (id) => sent.push(id), onDiscard: (id) => dropped.push(id), onDone: () => { done += 1; } })) as [El];
+    expect([el.tag, el.props["data-testid"]]).toEqual(["div", "review-sheet"]);
+    const listed = all([el], (one) => one.props["data-testid"] === "review-entry");
+    expect(listed.map((one) => [one.tag, one.props["data-answer"]])).toEqual([["li", FIRST], ["li", SECOND]]);
+    expect(listed.map((one) => (one.children as El[]).slice(0, 2).map((part) => textOf(part)))).toEqual([
+      ["ares-pipeline", "Answer 2, given 14:02 offline"], ["nix-switch", "Answer 1, given 13:40 offline"]]);
+    const send = all([listed[1]!], (one) => one.props["data-testid"] === "review-send")[0]!, discard = all([listed[1]!], (one) => one.props["data-testid"] === "review-discard")[0]!;
+    expect([[send.tag, send.props.class, textOf(send)], [discard.tag, discard.props.class, textOf(discard)]]).toEqual([["button", "btn btn--primary", "Send"], ["button", "btn btn--danger", "Discard"]]);
+    (send.props.onClick as (event: unknown) => void)({});
+    (discard.props.onClick as (event: unknown) => void)({});
+    expect([sent, dropped]).toEqual([[SECOND], [SECOND]]);
+    // No line of an outcome while there is none; and Done at the foot.
+    expect(all([el], (one) => one.props.role === "status")).toEqual([]);
+    const close = byTestId([el], "review-done");
+    expect([close.tag, textOf(close)]).toEqual(["button", "Done"]);
+    (close.props.onClick as (event: unknown) => void)({});
+    expect(done).toBe(1);
+  });
+
+  it("anAnswerBeingSentWaitsAndWhatASendCameToStandsUnderTheList", () => {
+    const entries = [entry(FIRST), entry(SECOND, { target: PERMISSION })];
+    const [el] = expand(ReviewList({ entries, lines: new Map(), acting: new Set([FIRST]), line: "Item changed: look again.", onSend: () => undefined, onDiscard: () => undefined,
+      onDone: () => undefined })) as [El];
+    const state = (id: string): unknown[][] => all([el], (one) => one.props["data-testid"] === id).map((button) => [button.props.disabled, button.props["aria-busy"]]);
+    expect([state("review-send"), state("review-discard")]).toEqual([[[true, "true"], [undefined, undefined]], [[true, "true"], [undefined, undefined]]]);
+    // An answer the flow gave no line for is listed under its title alone.
+    expect(all([el], (one) => one.props["data-testid"] === "review-entry").map((one) => (one.children as El[]).map((part) => part.tag))).toEqual([["p", "div"], ["p", "div"]]);
+    const [status] = all([el], (one) => one.props.role === "status");
+    expect([status?.props.class, textOf(status ?? [])]).toEqual(["field-status", "Item changed: look again."]);
+  });
+});
+
 // The screen keeps listeners, timers and an observer, so it is read from its
 // text: what it tells the model and the session, and that it draws through
 // the one value core/ gives.
@@ -291,6 +590,95 @@ describe("the stream's screen (S5.7; the design, section 8)", () => {
     // No tag is kept by the screen, and none is taken as a prop: only the page's own value.
     expect(text).not.toMatch(/arrivalTag|useRef\(link|useRef\(arrival/);
     expect(text).not.toContain("new LinkArrival(");
+  });
+
+  // What the screen does with a row's action, a key and Select (S5.5, S5.6,
+  // S9.5, C3.3; section 8): every write goes through the session's flow, an
+  // answer and a read on the version of the row as it was drawn.
+  it("theScreenAnswersOnTheVersionDrawnAndWritesThroughTheFlow", () => {
+    // The items the rows were drawn from are kept at each drawing, and the version is made of that item at the tap.
+    expect(text).toContain("items.set(item.id, mergeDisplay(item, rowCopies.get(item.id) ?? null));");
+    expect(text).toContain("asDrawn.current = { items, grouped };");
+    expect(text).toMatch(/const item = asDrawn\.current\.items\.get\(id\);\n\s+if \(item === undefined\) return null;\n\s+copies\.keepOnly\(\[\]\);\n\s+return copies\.show\(item\);/);
+    expect(text).not.toMatch(/copies\.show\(session\.stored|as Shown</);
+    expect(text).toContain("session.flow.answer(shown, key, null, path)");
+    expect(text).toContain('case "answer": return answer(itemId, action.key, "screen");');
+    expect(text).toContain('answer(effect.id, effect.key, "keyboard");');
+    expect(text).toContain("session.flow.write(op, shown)");
+    expect(text).toContain('case "read": return write(itemId, { type: "read" });');
+    expect(text).toContain('case "notAQuestion": return write(itemId, { type: "noise" });');
+    // A control that starts a write waits from the press, before the flow is asked.
+    expect(text).toMatch(/busy\.value = new Set\(\[\.\.\.busy\.value, itemId\]\);\n\s+try \{\n\s+await write\(\);/);
+    // Chat opens the chat hera names and pushes its item; a refusal's line is the stream's passing line.
+    expect(text).toContain("const opened = await session.flow.openChat(item);");
+    expect(text).toContain('if (opened.type === "refused") return session.line.set(opened.line);');
+    expect(text).toContain('push({ name: "item", tag }, { v: 1, item_id: opened.chatId });');
+    // Open pane pushes the item's screen with the session's id and the word of its view; Copy id copies the id.
+    expect(text).toContain('push({ name: "item", tag: item.tag }, { v: 1, item_id: itemId, session_id: sessionId, view: "pane" });');
+    expect(text).toContain('case "copyId": return void copyText(itemId);');
+    // The row's actions are core's, under the session's full-swipe rule, a grouped row's as its unreachable host's.
+    expect(text).toContain("actions: rowActions(item, local, fullSwipe, inGroup)");
+    expect(text).toContain("const fullSwipe = signalOf(session.fullSwipe).value;");
+  });
+
+  it("theScreenFiltersReviewsAndMarksPickedNoticesReadTogether", () => {
+    // The filter's choices are the stream's own whatever the filter hides, and each choice is the model's filter at once.
+    expect(text).toContain("choices={filterChoices(stream.unfiltered)} filter={view.filter} onChange={(filter) => stream.setFilter(filter)}");
+    expect(text).toContain("<FilterBar line={screen.filterBar} onClear={() => stream.setFilter(null)} />");
+    expect(text).toContain("{reviewing && <ReviewSheet flow={session.flow} lines={local.reviewLines} onClose={shut} />}");
+    expect(text).toContain("<ReviewRow key={row.key} row={row} onReview={review} />");
+    // Select: the notices picked, in the stream's order, at most a batch's 200, under one write.
+    expect(text).toContain("const BATCH_MOST = 200;");
+    expect(text).toContain('stream.rows.filter((item) => item.kind === "notice" && picked.has(item.id)).map((item) => item.id).slice(0, BATCH_MOST);');
+    expect(text).toContain('void session.flow.write({ type: "readBatch", ids }, null);');
+    expect(text).toContain('picked: picked !== null && item.kind === "notice" ? picked.has(row.itemId) : null');
+    // A touch of the list, by a pointer or by a key, is one for the filter's idle clock.
+    expect(text.match(/stream\.touched\(now\(\)\);/g)).toHaveLength(2);
+    // The test ids of the screen's own controls.
+    for (const id of ["filter-open", "stream-select", "select-read"]) expect(text, id).toContain('testid="' + id + '"');
+    const sheet = readText("src/ui/stream/FilterSheet.tsx"), reviewed = readText("src/ui/stream/ReviewSheet.tsx");
+    // Under 700 the filter is the look's sheet, a modal dialog; from 700 the look's panel. Neither makes a dialog of its own.
+    expect(sheet).toContain('if (layout === "one") return <FilterDialog');
+    expect(sheet).toContain('<div class="menu" role="dialog" aria-label={L.filter}>');
+    expect(sheet).toContain('<SheetShell kind="filter" title={L.filter} onClose={props.onDone} dialogRef={dialog}>');
+    expect(sheet).toMatch(/if \(!el\.open\) el\.showModal\(\);/);
+    expect(sheet).toContain('el.addEventListener("cancel", cancelled);');
+    expect(sheet + reviewed).not.toMatch(/<dialog|style=|\.style\./);
+    // The review lists what the flow gives, and sends and discards through it.
+    expect(reviewed).toContain("const waiting = await flow.review();");
+    expect(reviewed).toContain("const result = await flow.sendReviewed(id);");
+    expect(reviewed).toContain("void during(id, () => flow.discardReviewed(id));");
+    expect(reviewed).toContain('<SheetShell kind="review" title={L.notSent} onClose={onClose} dialogRef={dialog}>');
+  });
+
+  // The keys (section 8; the look-and-feel addendum, 12.1 row 12): the app's
+  // root holds the one listener that acts on a key, asks the key map with
+  // the four guards' inputs, and keeps a key from the browser only when the
+  // screen in front took it; the stream's screen takes a key through its
+  // selection.
+  it("theRootHoldsTheOneKeyListenerAndTheStreamTakesItsKeys", () => {
+    const shell = readText("src/ui/App.tsx");
+    expect(shell.match(/addEventListener\("keydown"/g)).toHaveLength(1);
+    expect(shell).toContain('document.addEventListener("keydown", down);');
+    expect(shell).toContain('return () => document.removeEventListener("keydown", down);');
+    expect(shell).toContain("const press = pressOf(event);");
+    expect(shell).toContain("if (pressesControl(active, press)) return;");
+    expect(shell).toContain('const action = keyAction(press, { screen: "stream", fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen(), armed: false });');
+    expect(shell).toContain("if (action !== null && front.act(action)) event.preventDefault();");
+    expect(shell.match(/preventDefault\(\)/g)).toHaveLength(2);                  // the key taken, and the navigation's own click
+    expect(shell).toContain('const front = route.value.name === "stream" ? streamKeys.current : null;');
+    expect(shell).toContain("layout={layout.value} keys={streamKeys}");
+    // No other file under src/ui listens for a key going down.
+    expect(text).not.toContain("keydown");
+    // The stream's screen puts itself where the listener looks, and takes itself away when it goes.
+    expect(text).toContain("keys.current = taker;");
+    expect(text).toContain("if (keys.current === taker) keys.current = null;");
+    expect(text).toContain("const effect = selection.effect(action, {");
+    expect(text).toContain("item: (id) => asDrawn.current.items.get(id) ?? null, local: session.local.get(),");
+    expect(text).toContain("selection.follow(stream, openGroups.value);");
+    expect(text).toContain("void session.flow.undo();");
+    // The selected row is drawn as the row the detail shows is.
+    expect(text).toContain("selected={row.itemId === shownId || row.itemId === selectedId}");
   });
 
   it("theScreenDrawsTheOneValueWithItsTestIds", () => {

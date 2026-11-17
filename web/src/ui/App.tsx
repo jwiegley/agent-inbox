@@ -7,10 +7,13 @@
 // whole page stands in (the look-and-feel addendum, 3.2): a grid of the one
 // navigation and the frame's panes, laid out by base.css from the width alone.
 // On a paired page it draws the stream of the session in force, which the
-// frame places, and pushes the screen a row opens.
+// frame places, and pushes the screen a row opens. And it holds the page's
+// one listener for the keys that act (the design, section 8): what a press
+// does is the key map's to say, and the screen in front does it.
 import { useSignal } from "@preact/signals";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
+import { keyAction } from "../core/app/keyMap";
 import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
 import { badges, focusesHeading, rootOf, titleCount } from "../core/app/nav";
@@ -26,6 +29,8 @@ import { FreshnessLine } from "./FreshnessLine";
 import { Icon } from "./Icon";
 import { Nav } from "./Nav";
 import { signalOf } from "./cells";
+import { fieldHasFocus, pressOf, pressesControl } from "./keys";
+import type { KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { StreamScreen } from "./stream/StreamScreen";
 import { watchViewport } from "./viewport";
@@ -101,6 +106,32 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
     if (routePath(to) !== routePath(route.value)) pushScreen(history, to, state);
     route.value = to;
   };
+
+  // The keys (section 8). One listener for the page: it reads the press off
+  // the event, the screen in front off the route, whether a field has the
+  // focus and whether a sheet lies over that screen, asks the key map what
+  // the press does there, and hands the action to the screen, which says
+  // whether it took it; a key that was taken is kept from the browser. The
+  // key map holds the guards (the look's addendum, 12.1 row 12): nothing
+  // with Cmd, Ctrl or Alt, nothing of a text being composed, nothing on an
+  // automatic repeat, and under a sheet only Escape. Return and Space on a
+  // button or a link are that control's own press, and are left to it. The
+  // stream's screen takes the keys of the stream's route, where it puts
+  // itself while it stands; on every other route a key is the browser's.
+  const streamKeys = useRef<KeyTaker | null>(null);
+  useEffect(() => {
+    const down = (event: KeyboardEvent): void => {
+      const front = route.value.name === "stream" ? streamKeys.current : null;
+      if (front === null) return;
+      const press = pressOf(event);
+      const active = document.activeElement;
+      if (pressesControl(active, press)) return;
+      const action = keyAction(press, { screen: "stream", fieldFocused: fieldHasFocus(active), sheetOpen: front.sheetOpen(), armed: false });
+      if (action !== null && front.act(action)) event.preventDefault();
+    };
+    document.addEventListener("keydown", down);
+    return () => document.removeEventListener("keydown", down);
+  }, [route]);
 
   // Whether the heading of the root just gone to is owed the focus: said by a
   // click on an entry, and spent once that root's screen is drawn.
@@ -185,7 +216,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   if (framed && session !== null) link.shows(layout.value === "one", shownTag);
   // The stream of the session in force, which the frame places in the list.
   const stream = framed && session !== null && (
-    <StreamScreen app={app} session={session} shownTag={shownTag} link={link} now={now} timeZone={timeZone} push={push} />
+    <StreamScreen app={app} session={session} shownTag={shownTag} link={link} now={now} timeZone={timeZone} push={push} layout={layout.value} keys={streamKeys} />
   );
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined}>

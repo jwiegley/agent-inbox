@@ -1,0 +1,76 @@
+// A row's menu (S5.6; the look-and-feel addendum, 4.7): what the native long
+// press gave, both swipes' actions and then Open pane, Not a question and
+// Copy id, each a row button under its own words. The actions are core's
+// (stream/rowActions.ts), and so is each one's name; what an action does is
+// the screen's. It is the look's panel, and where it stands is its row's to
+// say (stream.css). It is a function of its props and keeps nothing.
+//
+// A chat's Done for now is the chat's own screen's, and is drawn nowhere
+// here: neither as an item of the menu nor as a button of the row.
+import type { VNode } from "preact";
+import { more } from "../../core/lines";
+import { rowActionName } from "../../core/stream/rowActions";
+import type { RowAction } from "../../core/stream/rowActions";
+import type { IconName } from "../icons";
+import { Button } from "../look/Button";
+
+// What `data-action` says of an action, on a row's button and on a menu's
+// item: `answer:<key>` for an answer, and one word for any other.
+export function actionCode(action: RowAction): string {
+  switch (action.type) {
+    case "answer": return "answer:" + action.key;
+    case "more": return "more";
+    case "open": return "open";
+    case "read": return "read";
+    case "chat": return "chat";
+    case "openPane": return "pane";
+    case "notAQuestion": return "noise";
+    case "copyId": return "copy";
+    case "doneForNow": return "done";
+  }
+}
+
+// The actions of `actions` that a row and its menu draw: all but a chat's Done for now.
+export function drawnActions(actions: readonly RowAction[]): RowAction[] {
+  return actions.filter((action) => action.type !== "doneForNow");
+}
+
+// Whether the action starts a write to hera, whose control then waits while
+// a write of the row's is under way; the others open something or copy.
+export function startsWrite(action: RowAction): boolean {
+  return action.type === "answer" || action.type === "read" || action.type === "chat" || action.type === "notAQuestion";
+}
+
+// The look's icon for an action that has one (the addendum, section 9).
+export function actionIcon(action: RowAction): IconName | undefined {
+  switch (action.type) {
+    case "read": return "check";
+    case "chat": return "chat";
+    case "openPane": return "pane";
+    case "copyId": return "copy";
+    default: return undefined;
+  }
+}
+
+export interface RowMenuProps {
+  // The row's menu, as rowActions gives it.
+  actions: readonly RowAction[];
+  // A write the row started is under way: the items that start one wait.
+  busy: boolean;
+  onAct: (action: RowAction) => void;
+}
+
+export function RowMenu({ actions, busy, onAct }: RowMenuProps): VNode {
+  return (
+    <div class="menu" role="group" aria-label={more} data-testid="row-menu">
+      {drawnActions(actions).map((action) => {
+        const code = actionCode(action);
+        return (
+          <Button key={code} variants={["row"]} icon={actionIcon(action)} testid="menu-item" data={{ action: code }} busy={busy && startsWrite(action)} onClick={() => onAct(action)}>
+            {rowActionName(action)}
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
