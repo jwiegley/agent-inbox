@@ -162,7 +162,10 @@ state directory, the browsers' profiles under it included. After a run no
 process of it is left and no `/tmp/aiw-*`: `pgrep -f 'aiw-'` prints nothing.
 
 Every page a test opens is `http://127.0.0.1:<port>` of that gateway, which
-answers under no other name, and no test reaches anything else.
+answers under no other name, and no test reaches anything else, with one
+exception: the smoke spec's proof of the guard (below) sends one page to a
+server of its own, which it starts on a free loopback port and ends, since
+the guard must be seen to hold a request to another origin.
 `playwright.config.ts` holds no port; a spec reads the origin from
 `readEnv()` (`e2e/support/env.ts`). **Staging is never a test's target** (the
 design's section 11): it is for John's own devices, which no headless engine
@@ -195,7 +198,13 @@ being named: it fails a test whose page broke a rule of the policy (a
 `securitypolicyviolation` event, or a console message that names
 `Content Security Policy`, `Trusted Type` or `C5.1:`), asked another origin
 for anything, or threw. A test that means to cause one of these asserts on
-the guard's list and empties it. `pairIn` pairs a profile with no one at the
+the guard's list and empties it. That each list holds what was planted, and
+so fails a test that leaves it there, is proved in every project:
+`e2e/smoke.spec.ts` plants a request to another origin (a second page of the
+profile, sent to the test's own loopback server; a load that the page's
+policy refuses would not serve, since WebKit reports no request for one) and
+an error thrown in a timer of the page, and `e2e/policy.spec.ts` a string
+given to a markup sink. `pairIn` pairs a profile with no one at the
 terminal and returns once the page runs as the device that the terminal
 printed: it moves the page to Settings and reads there until that device's
 id stands, and only then awaits the line's `live`, which a pairing that is
