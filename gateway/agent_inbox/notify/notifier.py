@@ -7,12 +7,13 @@ A step is everything the notifier does at one moment, in one order: it sees whet
 just turned on, what was already waiting is settled (C7.8); the hosts it has seen unreachable are brought up to
 date; the items newly in the stream are noted, and those whose time has come fall due, each queued for a
 notification of its own or joined to the summary; the summary is queued where one was owed and its hour has ended,
-and its clear where none of its items is left; a steward's re-page is queued, and the fresh notification of an item
-that changed under its own; an item back in the stream is one whose next close will be dealt with; the card of an
-item that closed is withdrawn, by a line and then a clear; the outcome of an answer or a reply from a card that did
-not end well is queued as its line (`policy`); the queue is pumped (`sender`); and the episodes of its notices are
-brought up to date. While it is off a step forgets that it was on, does that upkeep, and nothing else: nothing is
-noted, composed, queued or posted, and no nonce is issued.
+Home Assistant's and then each push device's own (`PushSender.queue_owed`), and Home Assistant's clear where none
+of its items is left; a steward's re-page is queued, and the fresh notification of an item that changed under its
+own; an item back in the stream is one whose next close will be dealt with; the card of an item that closed is
+withdrawn, by a line and then a clear; the outcome of an answer or a reply from a card that did not end well is
+queued as its line (`policy`); the queue is pumped, and then each push device's (`sender`, the dispatcher's pump);
+and the episodes of its notices are brought up to date. While it is off a step forgets that it was on, does that
+upkeep, and nothing else: nothing is noted, composed, queued or posted, and no nonce is issued.
 
 The episodes are `ha-down`'s, the sender's (C7.9), and two of the notifier's own (C7.4). `ha-refused`'s: the intake
 tells it of each call refused for the secret, the host or the user (`refused`), and the upkeep ends the episode once
@@ -45,6 +46,7 @@ from agent_inbox.notify import nonces, policy, webhook
 from agent_inbox.notify.carriers import Dispatcher
 from agent_inbox.notify.compose import (compose_clear, compose_item, compose_replacement, line_or_not_sent,
                                         replacement_text)
+from agent_inbox.notify.push import PushSender
 from agent_inbox.notify.sender import (DOWN_KEY, LIMIT, OUTAGE_KEY, RETRY_S, RETRY_THEN_S, Composed, Sender,
                                        _utc_day)
 from agent_inbox.notify.webhook import NotAccepted
@@ -86,7 +88,7 @@ class Notifier:
     FAILED_S = (*RETRY_S, RETRY_THEN_S)
 
     def __init__(self, ctx: Context, hook: Webhook | None, post: Callable[[bytes], Awaitable[None]] | None = None,
-                 *, push: object | None = None) -> None:
+                 *, push: PushSender | None = None) -> None:
         self.ctx = ctx
         self.hook = hook
         if post is None:
@@ -139,6 +141,8 @@ class Notifier:
             policy.note_arrivals(db, now, after=self.judged, unsent=self.sender.unsent())
             policy.fall_due(self.ctx, self.sender, now)
             policy.queue_owed_summary(self.ctx, self.sender, now)
+            if self.push is not None:
+                self.push.queue_owed(now)
             policy.clear_summary(self.ctx, self.sender, now)
             policy.repage(self.ctx, self.sender, now, after=self.judged)
             policy.refresh_changed(self.ctx, self.sender, now)

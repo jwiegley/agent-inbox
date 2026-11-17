@@ -1,23 +1,30 @@
 """The dispatcher (the design of 2026-11-16, 10.3, "How a decision reaches the carriers"): what `ctx.notifier.sender`
-is, with Home Assistant alone behind it. Its sender's interface is Home Assistant's `Sender`'s own, read and written
-through; its five decisions, `unsent`, `card`, `again`, `join` and `all_out`, come to what the policy did before it
-stood there, and write nothing of web push. Each test stands on `ha_ctx`, and time is the context's clock."""
+is. Its sender's interface is Home Assistant's `Sender`'s own, read and written through. With Home Assistant alone
+behind it, on `ha_ctx`, its five decisions, `unsent`, `card`, `again`, `join` and `all_out`, come to what the policy
+did before it stood there, and write nothing of web push. With push devices beside Home Assistant, on `push_ctx`, a
+due item's card, a re-page and a join reach every carrier (C7.8, "The carriers"): each device has a queue and a
+summary of its own. Time is the context's clock."""
 import json
 
 import pytest
 
 from agent_inbox.api.app import build_app
-from agent_inbox.notify import policy
+from agent_inbox.devfleet import fakepush
+from agent_inbox.notify import policy, push
 from agent_inbox.notify.carriers import OWN_NOTICES, Dispatcher
 from agent_inbox.notify.notifier import Notifier
 from agent_inbox.notify.policy import level_of
+from agent_inbox.notify.pushcall import usable
 from agent_inbox.notify.sender import Sender
 from agent_inbox.notify.webhook import NotAccepted
-from agent_inbox.store import meta_get, meta_set, notification, set_notified, txn
-from tests.helpers import CTX_NOW, client_for, ha_ctx, ha_step, poll, run
+from agent_inbox.notify.webpush import unb64u
+from agent_inbox.store import get_item, meta_get, meta_set, notification, set_notified, txn
+from tests.helpers import (CTX_NOW, client_for, enrol_web, ha_burst, ha_ctx, ha_due, ha_step, poll, push_ctx, pushes,
+                           run)
 from tests.test_ha_intake import code_of, intake, tap
 from tests.test_notifier_replay import PUSH
-from tests.test_policy import SUMMARY_TAG, queue, refuse
+from tests.test_policy import SUMMARY_TAG, day_count, leave, mark_still_open, queue, refuse, summaries
+from tests.test_policy import cards as ha_cards
 
 
 def push_rows(ctx):
@@ -137,3 +144,154 @@ def test_with_no_webhook_and_no_post_home_assistants_post_is_never_accepted(tmp_
     with pytest.raises(NotAccepted) as refusal:
         run(alone.ha.post(b"{}"))
     assert refusal.value.cause == "connect"
+
+
+def kinds(ctx, device=None):
+    """What each device was pushed, in order: `(device, kind, tag, level)`."""
+    return [(d, p["kind"], p["tag"], p["level"]) for d, p in pushes(ctx) if device in (None, d)]
+
+
+def test_a_due_item_reaches_home_assistant_and_every_device_and_counts_as_home_assistants(tmp_path):
+    ctx, posts, (mac, pad) = push_ctx(tmp_path, ha=True, browsers=2)
+    item = poll(ctx)
+    ha_due(ctx)
+    assert ha_cards(posts) == [(item["tag"], "active")]
+    assert kinds(ctx) == [(mac, "item", item["tag"], "active"), (pad, "item", item["tag"], "active")]
+    assert get_item(ctx.db, item["id"])["notified"]["result"] == "sent"                    # Home Assistant's went first
+    assert ctx.notifier.sender.sent_today(ctx.clock.now()) == 1                            # its count, and no device's
+    assert meta_get(ctx.db, "notify_decision") == "1"
+    assert posts[0]["url"] == ctx.cfg.origin + "/item/" + item["tag"]
+    assert [p["path"] for _, p in pushes(ctx)] == ["/item/" + item["tag"]] * 2
+
+
+def test_a_join_by_the_decision_is_each_carriers_own_summary(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    items = ha_burst(ctx, 7)                                # five places, two joins
+    ha_due(ctx)
+    assert len(ha_cards(posts)) == 5 and summaries(posts)[-1][0] == "2 blocking items from hera"
+    mine = kinds(ctx, mac)
+    assert [kind for _, kind, _, _ in mine].count("item") == 5 and mine[-1][1:3] == ("summary", SUMMARY_TAG)
+    assert pushes(ctx)[-1][1]["body"] == "2 blocking items from hera" and pushes(ctx)[-1][1]["path"] == "/stream"
+    rows = {row["tag"]: (row["item_id"], row["result"]) for row in ctx.db.execute(
+        "SELECT * FROM push_cards WHERE device_id = ?", (mac,))}
+    assert rows[SUMMARY_TAG] == (None, "sent")
+    assert [rows[item["tag"]][1] for item in items] == ["sent"] * 5 + ["summarized"] * 2
+    assert [notification(ctx.db, item["tag"])["result"] for item in items[5:]] == ["summarized"] * 2
+
+
+def test_a_repage_goes_only_to_a_carrier_whose_own_card_stands(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    carded, joined = poll(ctx), poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)                                             # both cards, to both carriers
+    with txn(ctx.db):                                       # as if the Mac had only joined the second
+        ctx.db.execute("UPDATE push_cards SET result = 'summarized', count = 0 WHERE tag = ?", (joined["tag"],))
+    late = enrol_web(ctx, 4, "iPad Safari")                 # subscribes once both cards have gone
+    sub = fakepush.new_subscription(ctx.cfg)
+    push.subscribe(ctx.db, late, usable(sub["endpoint"], "dev"), unb64u(sub["p256dh"]), unb64u(sub["auth"]),
+                   ctx.clock.now())
+    sent = len(pushes(ctx))
+    ha_step(ctx, 14400); mark_still_open(ctx, carded["id"], joined["id"]); ha_step(ctx)
+    assert sorted(ha_cards(posts)[2:]) == sorted([(carded["tag"], "active"), (joined["tag"], "passive")])
+    assert kinds(ctx)[sent:] == [(mac, "item", carded["tag"], "active")]                   # and nothing to `late`
+
+
+def test_in_health_only_a_devices_summary_goes_at_most_once_in_its_own_hour(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    day_count(ctx, 450)
+    ha_burst(ctx, 1); ha_due(ctx)
+    assert [kind for _, kind, _, _ in kinds(ctx, mac)] == ["summary"]
+    ha_burst(ctx, 2, start=0x100); ha_due(ctx)              # within the hour: owed, not queued
+    assert len(kinds(ctx, mac)) == 1 and json.loads(meta_get(ctx.db, "push_summary_owed")) == {mac: ctx.clock.now()}
+    day_count(ctx, 450)
+    ha_step(ctx, 3600)
+    assert kinds(ctx, mac)[-1][1] == "summary" and pushes(ctx)[-1][1]["body"] == "3 blocking items from hera"
+    assert meta_get(ctx.db, "push_summary_owed") is None
+
+
+def test_a_summary_that_counts_a_positron_item_names_no_host_and_a_device_counts_its_own(tmp_path):
+    ctx, posts, (mac, pad) = push_ctx(tmp_path, ha=True, browsers=2)
+    plain, hidden = poll(ctx), poll(ctx, item_id="qna:aaaaaaaaaaaa", positron=True)
+    with txn(ctx.db):
+        ctx.notifier.push.join(mac, plain, CTX_NOW, decision=1, counts=False)
+        ctx.notifier.push.join(pad, plain, CTX_NOW, decision=2, counts=False)
+        ctx.notifier.push.join(pad, hidden, CTX_NOW, decision=2, counts=False)
+    run(ctx.notifier.sender.pump(CTX_NOW))
+    bodies = {device: payload["body"] for device, payload in pushes(ctx)}
+    assert bodies == {mac: "1 blocking item from hera", pad: "2 blocking items"}
+    assert posts == []                                      # Home Assistant joined nothing: it has no summary
+
+
+def test_a_device_that_subscribes_while_the_notifier_is_on_is_sent_nothing_that_fell_due_before(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    early = poll(ctx)
+    ha_due(ctx)
+    late = enrol_web(ctx, 4, "iPad Safari")
+    sub = fakepush.new_subscription(ctx.cfg)
+    push.subscribe(ctx.db, late, usable(sub["endpoint"], "dev"), unb64u(sub["p256dh"]), unb64u(sub["auth"]),
+                   ctx.clock.now())
+    ha_step(ctx); ha_step(ctx, 180)                         # the group's window has ended: the next card is its first
+    assert [d for d, _ in pushes(ctx)] == [mac] and meta_get(ctx.db, "ha_on_device") == ctx.cfg.ha.iphone
+    after = poll(ctx, item_id="qna:aaaaaaaaaaaa")
+    ha_due(ctx)
+    assert kinds(ctx)[1:] == [(mac, "item", after["tag"], "active"), (late, "item", after["tag"], "active")]
+
+
+def test_a_devices_summary_is_passive_within_180_s_of_its_own_last_and_is_dropped_when_it_counts_none(tmp_path):
+    ctx, posts, (mac, pad) = push_ctx(tmp_path, ha=True, browsers=2)
+    sender = ctx.notifier.push
+    items = [poll(ctx, item_id=f"qna:{n:012x}") for n in range(4)]
+
+    def join(device, item, dt=0):
+        """`item` joins `device`'s summary `dt` seconds on, and what is due is sent."""
+        ctx.clock.t += dt
+        with txn(ctx.db):
+            sender.join(device, item, ctx.clock.now(), decision=0, counts=False)
+        run(sender.pump(ctx.clock.now()))
+
+    join(mac, items[0]); join(mac, items[1], 179.9)         # under 180 s after the Mac's own last
+    join(pad, items[1])                                     # the iPad's first, whatever the Mac was sent
+    join(mac, items[2], 180)                                # 180 s after it
+    assert kinds(ctx) == [(mac, "summary", SUMMARY_TAG, "active"), (mac, "summary", SUMMARY_TAG, "passive"),
+                          (pad, "summary", SUMMARY_TAG, "active"), (mac, "summary", SUMMARY_TAG, "active")]
+    stands = ctx.db.execute("SELECT * FROM push_cards WHERE device_id = ? AND tag = ?", (mac, SUMMARY_TAG)).fetchone()
+    assert (stands["first_at"], stands["last_at"], stands["count"], stands["level"], stands["closed_at"]) == (
+        CTX_NOW, ctx.clock.now(), 3, "active", None)
+    with txn(ctx.db):
+        sender.join(pad, items[3], ctx.clock.now(), decision=0, counts=False)
+        sender.join("ffffffffffff", items[3], ctx.clock.now(), decision=0, counts=False)   # no subscription
+    for item in (items[1], items[3]):
+        leave(ctx, item["id"])                              # none of the iPad's items is left in the stream
+    assert run(sender.pump(ctx.clock.now())) == 0 and sender.queued() == [] and len(pushes(ctx)) == 4
+    assert ctx.db.execute("SELECT COUNT(*) FROM push_cards WHERE device_id = 'ffffffffffff'").fetchone()[0] == 0
+    assert posts == []
+
+
+def test_a_summary_owed_to_a_device_goes_only_for_an_item_that_is_still_in_the_stream(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    day_count(ctx, 450)
+    ha_burst(ctx, 1); ha_due(ctx)                           # no summary before it: the device's goes at once
+    (gone,) = ha_burst(ctx, 1, start=0x100); ha_due(ctx)    # within its hour: owed
+    assert json.loads(meta_get(ctx.db, "push_summary_owed")) == {mac: ctx.clock.now()}
+    ha_step(ctx, 3579)                                      # 3,599 s after the device accepted its summary
+    assert meta_get(ctx.db, "push_summary_owed") is not None and ctx.notifier.push.queued() == []
+    leave(ctx, gone["id"])
+    ha_step(ctx, 1)
+    assert meta_get(ctx.db, "push_summary_owed") is None and ctx.notifier.push.queued() == []
+    assert [kind for _, kind, _, _ in kinds(ctx, mac)] == ["summary"]      # the one that joined meanwhile has left
+
+
+def test_a_devices_summary_queued_for_a_join_is_the_one_that_was_owed(tmp_path):
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    day_count(ctx, 450)
+    ha_burst(ctx, 1); ha_due(ctx)
+    ha_burst(ctx, 1, start=0x100); ha_due(ctx)
+    first = ctx.clock.now()
+    ha_burst(ctx, 1, start=0x180); ha_due(ctx)              # a later join in the hour: owed since the first
+    assert json.loads(meta_get(ctx.db, "push_summary_owed")) == {mac: first} and len(kinds(ctx, mac)) == 1
+    day_count(ctx, 0)                                       # as at midnight UTC: the mode `normal` again
+    ha_burst(ctx, 6, start=0x200); ha_due(ctx)              # five cards, and a join that is sent at once
+    assert kinds(ctx, mac)[-1][1:] == ("summary", SUMMARY_TAG, "passive")
+    assert pushes(ctx)[-1][1]["body"] == "4 blocking items from hera" and meta_get(ctx.db, "push_summary_owed") is None
+    sent = len(pushes(ctx))
+    ha_step(ctx, 3600)
+    assert len(pushes(ctx)) == sent                         # and none follows it when the hour ends

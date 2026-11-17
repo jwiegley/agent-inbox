@@ -27,6 +27,14 @@ composer's, the words that Home Assistant's notification of the same item has, s
 item's `Positron item` are the composer's own; and no nonce is ever issued for it, a push having no button. A
 payload is encrypted to its device and posted to that device's endpoint, one at a time in the order wanted, and each
 that the push service accepts is written at once, in one transaction (`PushSender._accepted`).
+
+A device has a summary of its own (10.3, item 2), under the summary's one tag. An item that joins the summary by the
+policy's decision takes a row `summarized` on each device (`PushSender.join`), and a device's summary counts the
+items that its own such rows name and that are still in the unread stream, whatever Home Assistant's counts. Its row
+under the summary's tag says when the device last accepted one, by which its level and the hour of the mode
+`health_only` are kept for that device alone; the summaries that the hour holds back are owed under OWED_KEY
+(`PushSender.queue_owed`). A device's summary is never cleared, since a clear would be a push that shows nothing: one
+whose items are all gone stands as it was until John clears it.
 """
 import hashlib
 import json
@@ -39,8 +47,9 @@ from agent_inbox.audit import append_audit, audit_body
 from agent_inbox.clock import ts
 from agent_inbox.lifecycle import counts
 from agent_inbox.logrule import Sha256, log_event
+from agent_inbox.model import summary_tag
 from agent_inbox.notify import policy, pushcall, webpush
-from agent_inbox.notify.compose import compose_item, compose_replacement, encode, replacement_text
+from agent_inbox.notify.compose import compose_item, compose_replacement, compose_summary, encode, replacement_text
 from agent_inbox.notify.pushcall import Answer, Endpoint
 from agent_inbox.notify.sender import DAY_KEY, _utc_day
 from agent_inbox.notify.webpush import Vapid
@@ -65,8 +74,13 @@ PAYLOAD_MAX = 3000
 # The key of `meta` that holds the number of the policy's latest decision that reached a push device
 # (`next_decision`); absent until there is one.
 DECISION_KEY = "notify_decision"
+# The key of `meta` that holds the summaries owed to devices (C7.8), a JSON object `{"<device>": <the moment of the
+# first join for which no summary was queued>}`: a device is of it from a join that the mode `health_only` queued no
+# summary for until a summary is queued for it or its 3,600 s end (`PushSender.queue_owed`). Absent while none is owed.
+OWED_KEY = "push_summary_owed"
 
 _WHATS = ("item", "replacement", "summary", "test")  # C7.5: what a row of a device's queue is to send; never a clear
+_CARD_STANDS = ("sent", "replaced")  # a `push_cards` row's `result` while a card of the device's own stands under it
 _NO_NONCE = "0" * 22  # what stands where Home Assistant's body has a nonce: a push has no button, and so none
 
 # The one call of the sender, `pushcall.send` or what stands in for it: an endpoint, the encrypted message and its
@@ -292,6 +306,91 @@ class PushSender:
             "SELECT * FROM push_queue WHERE (:device IS NULL OR device_id = :device) AND (:what IS NULL OR "
             "what = :what) ORDER BY id", {"device": device_id, "what": what}).fetchall()
 
+    # What the policy's decisions ask of a device (C7.8, "The carriers").
+
+    def carded(self, device_id: str, tag: str) -> bool:
+        """Whether a card of the device's own stands under `tag`: its row of `push_cards` there reads `sent` or
+        `replaced`. A device that only joined its summary, whose row reads `summarized`, and one that has no row,
+        having subscribed after the card went, has none: a re-page follows a device's own card and no other's."""
+        stands = self._stands(device_id, tag)
+        return stands is not None and stands["result"] in _CARD_STANDS
+
+    def join(self, device_id: str, item: dict, now: float, *, decision: int, counts: bool) -> None:
+        """`item` joins the device's summary at `now` (C7.8; 10.3, item 2), in the caller's transaction. The device's
+        row of `push_cards` under the item's tag is written `summarized`: `item_id` the item's, no level, `first_at`
+        the moment it joined, `last_at` null, `count` 0 and `closed_at` null, whatever the row held. And the device's
+        summary is queued, a `summary` row under the summary's tag (`model.summary_tag`) with `decision` and
+        `counts` as `enqueue` takes them, so that it is sent for this join; but in the mode `health_only`
+        (`Dispatcher.mode`, the day's) while the device accepted a summary under 3,600 s ago nothing is queued, and
+        one is owed from the first such join (OWED_KEY, `queue_owed`). A summary queued is the one that was owed:
+        the device is owed none from then. Nothing is written for a device that holds no subscription, or whose
+        subscription has expired."""
+        db = self.ctx.db
+        with txn(db):
+            held = subscription(db, device_id)
+            if held is None or held["state"] == "expired":
+                return
+            db.execute("INSERT OR REPLACE INTO push_cards (device_id, tag, item_id, level, first_at, last_at, count, "
+                       "result, closed_at) VALUES (?, ?, ?, NULL, ?, NULL, 0, 'summarized', NULL)",
+                       (device_id, item["tag"], item["id"], now))
+            owed, age = self._owed(), self._summary_age(device_id, now)
+            if (self.ctx.notifier.sender.mode(now) == "health_only" and age is not None
+                    and age < policy.HEALTH_ONLY_GAP_S):
+                if device_id not in owed:
+                    self._keep_owed({**owed, device_id: now})
+            else:
+                self.enqueue(device_id, summary_tag(self.ctx.tag_key), "summary", now, decision=decision,
+                             counts=counts)
+                if device_id in owed:
+                    self._keep_owed({device: since for device, since in owed.items() if device != device_id})
+
+    def queue_owed(self, now: float) -> None:
+        """Each step, after what falls due: each device that is owed a summary (`join`) and whose 3,600 s since it
+        last accepted one have ended at `now` is owed none any longer, and its summary is queued if an item that
+        joined it meanwhile is still in the unread stream (C7.8), as Home Assistant's is
+        (`policy.queue_owed_summary`). A device that has no row under the summary's tag any more, its subscription
+        having been replaced or removed with its cards, is owed none either, and has no such item. Nothing is
+        written while none is owed or no device's time has come."""
+        owed = self._owed()
+        ended = [device_id for device_id in owed
+                 if (age := self._summary_age(device_id, now)) is None or age >= policy.HEALTH_ONLY_GAP_S]
+        if not ended:
+            return
+        with txn(self.ctx.db):
+            for device_id in ended:
+                if any(row["joined_at"] >= owed[device_id] for row in self._joined(device_id)):
+                    self.enqueue(device_id, summary_tag(self.ctx.tag_key), "summary", now)
+            self._keep_owed({device: since for device, since in owed.items() if device not in ended})
+
+    def _owed(self) -> dict[str, float]:
+        """`meta.push_summary_owed` (OWED_KEY): each device that is owed a summary, with the moment of the first
+        join for which none was queued; none while the key is absent."""
+        kept = meta_get(self.ctx.db, OWED_KEY)
+        return {} if kept is None else json.loads(kept)
+
+    def _keep_owed(self, owed: dict[str, float]) -> None:
+        """In the caller's transaction: `owed` is what `meta.push_summary_owed` holds, the devices in the order of
+        their ids, and the key is absent while it names none."""
+        if owed:
+            meta_set(self.ctx.db, OWED_KEY, json.dumps(owed, sort_keys=True))
+        else:
+            self.ctx.db.execute("DELETE FROM meta WHERE key = ?", (OWED_KEY,))
+
+    def _joined(self, device_id: str) -> list[sqlite3.Row]:
+        """The items that joined the device's summary and are still in the unread stream, those that its own
+        `summarized` rows name, each as its `host`, whether it is Positron's (`positron`) and the moment it joined
+        (`joined_at`): for the device what `policy.summarized` is for Home Assistant."""
+        return self.ctx.db.execute(
+            "SELECT items.host, items.positron, push_cards.first_at AS joined_at FROM push_cards "
+            "JOIN items ON items.id = push_cards.item_id WHERE push_cards.device_id = ? "
+            "AND push_cards.result = 'summarized' AND items.stream IS NOT NULL", (device_id,)).fetchall()
+
+    def _summary_age(self, device_id: str, now: float) -> float | None:
+        """How long ago, at `now`, the device accepted its latest summary, by its row of `push_cards` under the
+        summary's tag; None while it never has."""
+        stands = self._stands(device_id, summary_tag(self.ctx.tag_key))
+        return None if stands is None or stands["last_at"] is None else now - stands["last_at"]
+
     # The payload (C7.10).
 
     def payload(self, row: sqlite3.Row, now: float) -> dict | None:
@@ -306,7 +405,7 @@ class PushSender:
         composer holds a title and a body to the webhook's own 3,000 bytes, in a body that holds more beside them
         than a payload does, so none passes while the two bounds agree; the rule is here so that no row can hold
         its queue for good."""
-        said = self._said(row)
+        said = self._said(row, now)
         if said is None:
             return None
         title, body, level, path = said
@@ -316,19 +415,19 @@ class PushSender:
             made["body"] = REPLACEMENTS["not_sent"] if row["what"] == "replacement" else NOTIFICATION["unfit"][0]
         return made
 
-    def _said(self, row: sqlite3.Row) -> tuple[str, str, str | None, str] | None:
-        """What `row`'s payload says, its title, its body, its level and its path, or None for a row that is no
-        longer wanted. An `item` row's is its item's card (`_card`) and a `replacement` row's the line of its
+    def _said(self, row: sqlite3.Row, now: float) -> tuple[str, str, str | None, str] | None:
+        """What `row`'s payload says at `now`, its title, its body, its level and its path, or None for a row that
+        is no longer wanted. An `item` row's is its item's card (`_card`) and a `replacement` row's the line of its
         item's close (`_line`). A `test` row's is the title `Agent inbox` over the line that says notifications are
-        on for the browser, `active`, and its tap opens the stream. A `summary` row has none yet: nothing joins an
-        item to a device's summary, so there is none to count."""
+        on for the browser, `active`, and its tap opens the stream. A `summary` row's is the device's own summary
+        as it stands at `now` (`_summary`)."""
         if row["what"] == "item":
             return self._card(row)
         if row["what"] == "replacement":
             return self._line(row)
         if row["what"] == "test":
             return NOTIFICATION["summary_title"][0], NOTIFICATION["push_test"][0], "active", "/stream"
-        return None
+        return self._summary(row, now)
 
     def _card(self, row: sqlite3.Row) -> tuple[str, str, str | None, str] | None:
         """What the `item` row `row` says: the title and the body that the composer makes of its item for Home
@@ -367,6 +466,25 @@ class PushSender:
         made = compose_replacement(item, text, key=ctx.tag_key, origin=ctx.cfg.origin)
         return made["title"], made["body"], made["level"], "/item/" + tag
 
+    def _summary(self, row: sqlite3.Row, now: float) -> tuple[str, str, str | None, str] | None:
+        """What the `summary` row `row` says at `now`: the composer's summary (`compose.compose_summary`) of the
+        device's own count, the items that its own `summarized` rows name and that are still in the unread stream
+        (`_joined`), with the title `Agent inbox`; the host named only when all of them are on one host and none
+        of them is Positron's, whose own card withholds it (C1.6), as in `policy.summary`; `passive` while the
+        device accepted its own summary under 180 s ago and `active` otherwise; and the stream as its path. None
+        when it counts none, so that there is nothing to say."""
+        ctx = self.ctx
+        joined = self._joined(row["device_id"])
+        if not joined:
+            return None
+        hosts = {item["host"] for item in joined}
+        host = next(iter(hosts)) if len(hosts) == 1 and not any(item["positron"] for item in joined) else None
+        age = self._summary_age(row["device_id"], now)
+        quiet = age is not None and age < policy.SUMMARY_GAP_S
+        made = compose_summary(ctx.tag_key, n=len(joined), host=host, level="passive" if quiet else "active",
+                               origin=ctx.cfg.origin)
+        return made["title"], made["body"], made["level"], "/stream"
+
     def _badge(self) -> int:
         """C2.6's `badge` as the store has it now, as `api.reads.current_counts` computes it: `lifecycle.counts`
         over the open items, a host whose last listing failed counting as unreachable, and with no catalog none."""
@@ -394,7 +512,7 @@ class PushSender:
                 answer = await self._attempt(row, payload, now)
                 if not answer.accepted:
                     break
-                self._accepted(row, now)
+                self._accepted(row, now, payload["level"])
                 accepted += 1
         return accepted
 
@@ -422,14 +540,17 @@ class PushSender:
                                        urgency="low" if payload["level"] == "passive" else "high", now=now)
         return await self.post(endpoint, body, headers)
 
-    def _accepted(self, row: sqlite3.Row, now: float) -> None:
-        """The device's push service took `row`'s message at `now`. In one transaction:
+    def _accepted(self, row: sqlite3.Row, now: float, level: str | None = None) -> None:
+        """The device's push service took `row`'s message at `now`, shown at `level`, which a summary's row does not
+        hold, its level being judged at the attempt. In one transaction:
 
         - the row leaves the queue;
         - the device's row of `push_cards` under the tag says what stands on it. A card, an `item` row's message:
           `sent`, at the row's level, with one more in `count`, `last_at` `now`, and `first_at` kept where a body
           was accepted under it before and `now` otherwise, as for a row that only joined the device's summary. A
-          `replacement`: `replaced`, with `last_at` and `count` likewise. A `test` leaves no row;
+          `replacement`: `replaced`, with `last_at` and `count` likewise. A `summary`: the device's row under the
+          summary's tag, which names no item, `sent` at `level`, with one more in `count`, `last_at` `now` and
+          `first_at` the first such acceptance's; nothing ever clears it. A `test` leaves no row;
         - for a card, where the tag has no `notifications` row, that row is made (C7.5): `pushed`, with the card's
           level, no button, a `count` of 0 and both times `now`, so that the item's `notified` says that it was
           notified while Home Assistant, which reads such a row as it reads none, has accepted nothing. A row that
@@ -456,6 +577,11 @@ class PushSender:
             elif row["what"] == "replacement":
                 db.execute("UPDATE push_cards SET result = 'replaced', last_at = ?, count = count + 1 "
                            "WHERE device_id = ? AND tag = ?", (now, device_id, tag))
+            elif row["what"] == "summary":
+                db.execute("INSERT INTO push_cards (device_id, tag, item_id, level, first_at, last_at, count, "
+                           "result, closed_at) VALUES (?, ?, NULL, ?, ?, ?, 1, 'sent', NULL) ON CONFLICT (device_id, "
+                           "tag) DO UPDATE SET level = excluded.level, last_at = excluded.last_at, count = count + 1",
+                           (device_id, tag, level, now, now))
             if row["counts"]:
                 _count_one(db, now)
                 db.execute("UPDATE push_queue SET counts = 0 WHERE decision = ?", (row["decision"],))
