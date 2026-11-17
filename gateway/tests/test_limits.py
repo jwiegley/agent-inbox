@@ -18,6 +18,7 @@ from agent_inbox.clock import ts
 from agent_inbox.limits import BUCKETS_MOST, AddressLimiter, ReadPacer, make_kill_switch
 from agent_inbox.store import meta_get, meta_set
 from agent_inbox.vocab import error_body
+from tests.test_pairing import FakeFactor
 
 T0 = 1794090000.0
 
@@ -424,6 +425,49 @@ def test_a_reset_leaves_the_kill_switch_set(tmp_path, store):
     make_kill_switch(cfg)
     s.reset_breaker(T0 + 4, by=BY)
     assert s.kill_switch_on() and refused(s.check_writes, T0 + 5) == "writes_disabled"
+
+
+# The terminal's reset, `agent-inbox breaker reset`, and the gateway that follows it
+
+def native_cfg(tmp_path):
+    (tmp_path / "gateway.toml").write_text('lan = "127.0.0.1"\nwg = "10.6.0.1"\n')
+    return load_config("prod", state_dir=tmp_path)
+
+
+def test_breaker_reset_at_the_terminal_takes_the_factor_and_is_recorded_as_the_terminals(tmp_path, monkeypatch, capsys):
+    cfg = native_cfg(tmp_path)
+    with closing(open_store(cfg.store_path, "prod")) as db:
+        switches = Switches(db, cfg)
+        for _ in range(3):
+            switches.note_ha_refusal(T0)                                  # the trip that only the terminal now clears
+    factor = FakeFactor(False, True)
+    monkeypatch.setattr(cli, "factor_for", lambda cfg, on_mismatch=None: factor)
+    argv = ["--state-dir", str(tmp_path), "breaker", "reset"]
+    assert main(argv) == 1
+    assert capsys.readouterr() == ("", "hera's factor was not given: the breaker stays tripped\n")
+    assert main(argv) == 0
+    assert capsys.readouterr() == (f"breaker reset: tripped since {ts(T0)} for ha-refused\n", "")
+    assert main(argv) == 1                                                # clear already: the factor is not asked
+    assert capsys.readouterr() == ("", "The breaker is not tripped.\n")
+    assert factor.reasons == ["Reset the agent inbox's breaker"] * 2
+    with closing(open_store(cfg.store_path, "prod")) as db:
+        row = db.execute("SELECT body FROM audit WHERE op = 'breaker' ORDER BY seq DESC").fetchone()
+        last = json.loads(row["body"])
+        assert (last["tripped"], last["by"], last["verdict"]) == (False, "terminal", "accepted") and "keyid" not in last
+        assert Switches(db, cfg).breaker() == {"tripped": False, "since": None, "cause": None}
+
+
+def test_a_reset_made_by_another_process_starts_the_gateways_counts_again(tmp_path, store):
+    cfg = native_cfg(tmp_path)
+    gateway = Switches(store, cfg)
+    for i in range(31):                                                   # 31 devices, one typed operation each
+        gateway.take_typed(f"{i:012x}", False, T0)
+    assert gateway.breaker()["tripped"]
+    with closing(open_store(cfg.store_path)) as terminal:                 # the terminal's own connection and switches
+        Switches(terminal, cfg).reset_breaker(T0 + 1, by="terminal")
+    assert not gateway.breaker()["tripped"]
+    gateway.take_typed("7c1e2b9a40d3", False, T0 + 2)
+    assert not gateway.breaker()["tripped"]                               # the 31 behind the trip are forgotten
 
 
 # The order of the switches, and the lines they refuse with

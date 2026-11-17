@@ -25,7 +25,7 @@ from agent_inbox.factor import factor_for, install_helper
 from agent_inbox.gitrepo import GitFailed, empty_tree, git_text, resolve_commit
 from agent_inbox.health import measurements
 from agent_inbox.launch import data_dir
-from agent_inbox.limits import make_kill_switch
+from agent_inbox.limits import Switches, make_kill_switch
 from agent_inbox.logrule import log_event, setup_logging
 from agent_inbox.pairing import (PairTicket, awaiting_terminal, code_used_by, confirm_pairing, issue_pair_code,
                                  revoke_device, roster)
@@ -35,7 +35,7 @@ from agent_inbox.sanitize import sanitize
 from agent_inbox.server import AlreadyServing, pin_of, serve, serving
 from agent_inbox.shape.risk import risk_report
 from agent_inbox.store import WrongEnvironment, open_ro, open_store
-from agent_inbox.vocab import REPORT_LINES, GatewayError, error_body, pair_confirm_prompt
+from agent_inbox.vocab import REFUSALS, REPORT_LINES, GatewayError, error_body, pair_confirm_prompt
 
 Handler = Callable[[argparse.Namespace, Config | StatePaths], int]
 QRENCODE_TIMEOUT_S = 10
@@ -453,6 +453,44 @@ def _record_kill_switch(cfg: StatePaths, on: bool, now: float) -> None:
         append_audit(db, audit_body("kill-switch", now, on=on), now)
     finally:
         db.close()
+
+
+@command("breaker reset", "clear the tripped breaker at hera, after hera's factor")
+def breaker_reset(args: argparse.Namespace, cfg: Config) -> int:
+    """Clear the tripped breaker as the terminal (C3.6, CC-83; the design of 2026-11-16, 16.3 item 1): the reset that
+    a web device's gateway has, since a web device has no roster key, and it stands in both listener modes. In this
+    order: a breaker that is not tripped is said on stderr by its refusal's line, the factor not asked, and returns 1;
+    hera's factor, without which the breaker stays tripped, 1; then the reset, recorded as the terminal's with no
+    signature (`Switches.reset_breaker`), `breaker reset: tripped since <since> for <cause>` printed, and 0. It needs
+    no gateway serving: one that serves follows the reset at its next read of the breaker (`Switches.breaker`). A
+    factor helper refused for its SHA-256 is recorded in the audit as `factor-mismatch`, as `pair` records it. The
+    kill switch and the paused paths stay as they are."""
+    db = open_store(cfg.store_path, cfg.env)
+    try:
+        return _breaker_reset(db, cfg)
+    finally:
+        db.close()
+
+
+def _breaker_reset(db: sqlite3.Connection, cfg: Config) -> int:
+    switches, not_tripped = Switches(db, cfg), REFUSALS["breaker_not_tripped"][1]
+    was = switches.breaker()
+    if not was["tripped"]:
+        print(not_tripped, file=sys.stderr)
+        return 1
+    factor = factor_for(cfg, on_mismatch=partial(_record_factor_mismatch, db, cfg))
+    if not factor.confirm("Reset the agent inbox's breaker"):
+        print("hera's factor was not given: the breaker stays tripped", file=sys.stderr)
+        return 1
+    try:
+        switches.reset_breaker(time.time(), by="terminal")
+    except GatewayError as err:
+        if err.code != "breaker_not_tripped":  # the terminal's reset is refused for nothing else
+            raise
+        print(not_tripped, file=sys.stderr)  # a device cleared it while the factor was asked
+        return 1
+    print(f"breaker reset: tripped since {was['since']} for {was['cause']}")
+    return 0
 
 
 @command("approve-router", "approve a commit of the conductor's repository as the router copy",

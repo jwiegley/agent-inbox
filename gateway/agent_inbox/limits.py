@@ -196,6 +196,7 @@ class Switches:
         self._roster = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._digest = _Latest(STRIKES, STRIKES_WITHIN_S)
         self._ha = _Latest(STRIKES, STRIKES_WITHIN_S)
+        self._read_tripped = False  # whether the latest read of the breaker found it tripped (`breaker`)
         # One entry for each session the router has refused an answer to since the gateway started: refusals are
         # rare (a question that changed in the pane), so the tables stay small.
         self._refusals: dict[str, _Latest] = {}
@@ -266,9 +267,17 @@ class Switches:
     def breaker(self) -> dict:
         """C10.1's `writes.breaker`, as `meta.breaker` keeps it: `tripped`, `since`, the C0.3 time of the trip, and
         `cause`, `rate-minute`, `rate-hour`, `roster`, `digest` or `ha-refused`, the two null while it is not
-        tripped."""
+        tripped. It follows a reset made by another process, the terminal's `agent-inbox breaker reset` (C3.6): where
+        the read before this one found the breaker tripped and this one finds it clear, the counts behind a trip
+        start again, as `reset_breaker` starts them in its own process. Every write's check and every health
+        snapshot reads the breaker, so a serving gateway follows the terminal's reset before its next typed operation
+        is counted."""
         value = meta_get(self.db, "breaker")
-        return dict(UNTRIPPED) if value is None else json.loads(value)
+        breaker = dict(UNTRIPPED) if value is None else json.loads(value)
+        if self._read_tripped and not breaker["tripped"]:
+            self._start_counts_again()
+        self._read_tripped = breaker["tripped"]
+        return breaker
 
     def reset_breaker(self, now: float, *, by: str, request_sig: dict | None = None) -> dict:
         """Clear the tripped breaker, as an enrolled device does with its `roster` key (C3.6), and return it as it
@@ -285,8 +294,7 @@ class Switches:
             meta_set(self.db, "breaker", _json(UNTRIPPED))
             append_audit(self.db, audit_body("breaker", now, request_sig=request_sig, tripped=False, by=by,
                                              verdict="accepted"), now)
-        for latest in (self._minute, self._hour, self._roster, self._digest, self._ha):
-            latest.clear()
+        self._start_counts_again()
         return self.breaker()
 
     def pause_path(self, path: str, cause: str, now: float) -> None:
@@ -341,6 +349,12 @@ class Switches:
             append_audit(self.db, audit_body("breaker", now, tripped=True, cause=cause), now)
         if self.on_trip is not None:
             self.on_trip(cause, now)
+
+    def _start_counts_again(self) -> None:
+        """Forget the counts behind a trip, the typed operations of the minute and the hour and the three kinds of
+        strikes, so that what tripped the breaker does not trip it at once again after its reset."""
+        for latest in (self._minute, self._hour, self._roster, self._digest, self._ha):
+            latest.clear()
 
     def _paused_paths(self) -> dict[str, dict]:
         value = meta_get(self.db, "paused_paths")
