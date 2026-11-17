@@ -655,6 +655,29 @@ def test_a_devices_round_ends_once_the_pump_has_spent_a_calls_bound_of_the_clock
     assert len(sender.queued(mac)) == 4
 
 
+def test_the_rounds_bound_counts_from_when_the_push_pump_began_and_not_from_the_steps_own_time(tmp_path):
+    """M22, from the other carrier's side (the scoped re-review of slice X): the step's `now` is read before Home
+    Assistant's pump runs, so a bound counted from it charged the push devices with the time that Home Assistant's
+    post took. Here that post takes 10 s and is accepted; the Mac's push service answers at once, and its four due
+    rows all go in the step."""
+    ctx, posts, (mac,) = push_ctx(tmp_path, ha=True)
+    items = [poll(ctx, item_id=f"qna:{n:012x}") for n in range(1, 5)]
+    for item in items:
+        send(ctx, mac, item["tag"], level="active")
+    with txn(ctx.db):
+        ctx.notifier.sender.enqueue(items[0]["tag"], "item", ctx.clock.now(), level="active")
+
+    async def slow_home_assistant(body):
+        ctx.clock.t += push.pushcall.SEND_TIMEOUT_S         # Home Assistant accepts, after a call's whole bound
+        posts.append(json.loads(body))
+
+    ctx.notifier.sender.post = slow_home_assistant
+    now = ctx.clock.now()
+    assert run(ctx.notifier.sender.pump(now)) == 5 and ctx.clock.now() == now + 10.0
+    assert len(posts) == 1 and [device for device, _ in pushes(ctx)] == [mac] * 4
+    assert ctx.notifier.push.queued(mac) == []
+
+
 @pytest.mark.parametrize("ends", ["removed", "replaced", "revoked"])
 def test_an_acceptance_that_arrives_after_its_subscription_ended_writes_no_card(tmp_path, ends):
     """M9: the subscription that was called is removed, replaced or revoked while its push service answers. The

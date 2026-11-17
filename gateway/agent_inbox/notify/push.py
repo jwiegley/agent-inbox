@@ -677,17 +677,20 @@ class PushSender:
         messages go in order, and the next device's round follows, one device's failure being none of another's.
         Whatever a device's round did, an attempt due or not, its outage is then looked at (`_watch`).
 
-        A device's round also ends, after an acceptance, once the pump has spent `pushcall.SEND_TIMEOUT_S` of the
-        clock in this step, one call's own bound (M22 of the whole-branch review): the rows behind it stay due as
-        they are and go at the next step. So a push service that accepts, slowly, holds a step for no more than a
-        call a device beyond that bound, as one that does not answer is bound by the waits, and the policy's
-        decisions and Home Assistant's queue wait no longer on it. The bound is asked only after a device's own
-        attempt, so that every device has its turn in every step, whatever the devices before it took.
+        A device's round also ends, after an acceptance, once this pump has spent `pushcall.SEND_TIMEOUT_S` of the
+        clock, one call's own bound (M22 of the whole-branch review): the rows behind it stay due as they are and
+        go at the next step. So a push service that accepts, slowly, holds a step for no more than a call a device
+        beyond that bound, as one that does not answer is bound by the waits, and the policy's decisions and Home
+        Assistant's queue wait no longer on it. The bound is asked only after a device's own attempt, so that
+        every device has its turn in every step, whatever the devices before it took. And it counts from the
+        moment this pump began, `started`, not from the step's own `now`, which is read before Home Assistant's
+        pump runs (`Dispatcher.pump`): what Home Assistant's posts took of the step is none of the push devices'
+        time, one carrier's slowness holding the other no more this way than that.
 
         What an attempt came to is stamped with the clock's time when it ended, not the step's (`_moment`): a call
         may take its 10 s and several go in one round, so that C7.9's waits run from the moment the attempt before
         ended, as Home Assistant's do."""
-        accepted = 0
+        accepted, started = 0, self._moment(now)
         for device_id in self.devices():
             while (row := self._head(device_id)) is not None and row["next_at"] <= now:
                 taken = await self._turn(row, now)
@@ -696,7 +699,7 @@ class PushSender:
                 if not taken:
                     break
                 accepted += 1
-                if self._moment(now) - now >= pushcall.SEND_TIMEOUT_S:
+                if self._moment(now) - started >= pushcall.SEND_TIMEOUT_S:
                     break
             self._watch(device_id, self._moment(now))
         return accepted
