@@ -13,8 +13,8 @@ from agent_inbox.health import Health
 from agent_inbox.limits import AddressLimiter
 from agent_inbox.logrule import log_event
 from agent_inbox.proxy import FORWARDED, client_address, limit_key, own_authority
-from tests.helpers import (ASSET, CTX_NOW, FORWARDER, as_loopback, client_for, enrol, forwarded, make_ctx, run,
-                           sign_headers)
+from tests.helpers import (ASSET, CTX_NOW, FORWARDER, WEB_ORIGIN, as_loopback, client_for, enrol, forwarded, make_ctx,
+                           run, sign_headers)
 
 V = FORWARDER
 
@@ -195,6 +195,105 @@ def test_in_production_the_same_request_without_sec_fetch_site_turns_the_latch_a
             assert (await c.request(method, path, headers=marks)).status == status
             assert proxy_state(ctx) == (True, "no_forwarded_address") and proxy_lines(caplog) == 1    # as it was
     run(go())
+
+
+# The page of the production name itself (the coordinator's ruling R1b; C0.7). A browser's request that came through
+# a hop which dropped `X-Forwarded-For` carries its `Sec-Fetch-Site` still, so the rule above alone would hide that
+# fault from every browser. What tells such a request from a browser on hera is its `Origin`: the client's page is
+# served under gateway.toml's `origin`, a browser writes that header itself on every POST, and no page under another
+# origin can send it. So a request with no forwarded address whose one `Origin` line is the configured origin, byte
+# for byte, came through the hops, and turns the latch whatever else it carries.
+
+def of_the_page(*origins):
+    """The headers of a POST that a page's own `fetch` makes, with one `Origin` line for each of `origins`."""
+    return [("Sec-Fetch-Site", "same-origin"), ("Sec-Fetch-Mode", "cors"), ("Sec-Fetch-Dest", "empty"),
+            *(("Origin", origin) for origin in origins)]
+
+
+def seeing_origins(ctx):
+    """The app over `ctx`, and the list that takes the `Origin` lines of each request as the gateway received them."""
+    seen = []
+    @web.middleware
+    async def watch(request, handler):
+        seen.append(request.headers.getall("Origin", []))
+        return await handler(request)
+    app = build_app(ctx)
+    app.middlewares.insert(1, watch)
+    return app, seen
+
+
+def test_in_production_a_post_of_the_names_own_page_with_no_forwarded_address_turns_the_latch(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = as_loopback(make_ctx(tmp_path))
+    assert ctx.cfg.origin == WEB_ORIGIN
+    app, seen = seeing_origins(ctx)
+    async def go():
+        async with client_for(app) as c:
+            assert proxy_state(ctx) == (False, "ok") and proxy_lines(caplog) == 0
+            for _ in range(2):
+                assert await refused(await c.post("/v1/pair", headers=of_the_page(WEB_ORIGIN))) == (
+                    401, "signature_missing")
+            assert proxy_state(ctx) == (True, "no_forwarded_address") and proxy_lines(caplog) == 1
+    run(go())
+    assert seen == [[WEB_ORIGIN]] * 2
+
+
+@pytest.mark.parametrize("origins", [
+    ["http://evil.example"], ["https://evil.example"], ["null"], [""], [],             # another site's, or none
+    ["HTTPS://inbox.vulcan.lan"], ["https://INBOX.vulcan.lan"], ["https://Inbox.Vulcan.Lan"],   # no spelling that the
+    [WEB_ORIGIN + ":443"], [WEB_ORIGIN + "/"], [WEB_ORIGIN + ".evil.example"],                  # configuration forbids
+    ["http://inbox.vulcan.lan"], ["https://inbox.vulcan.lan:8443"], ["https://x.inbox.vulcan.lan"],
+    [WEB_ORIGIN + ", " + WEB_ORIGIN], [WEB_ORIGIN + " " + WEB_ORIGIN],
+    [WEB_ORIGIN, WEB_ORIGIN], [WEB_ORIGIN, "http://evil.example"], ["null", WEB_ORIGIN],        # two lines: no match
+])
+def test_in_production_any_other_origin_or_two_of_them_with_no_forwarded_address_turns_nothing(
+        tmp_path, caplog, origins):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = as_loopback(make_ctx(tmp_path))
+    app, seen = seeing_origins(ctx)
+    async def go():
+        async with client_for(app) as c:
+            for _ in range(2):
+                assert await refused(await c.post("/v1/pair", headers=of_the_page(*origins))) == (
+                    401, "signature_missing")
+            assert proxy_state(ctx) == (False, "ok") and proxy_lines(caplog) == 0
+            assert seen == [origins] * 2                                       # each line arrived as it was sent
+            there = f"http://127.0.0.1:{c.port}"                               # John's own browser, at the listener
+            assert await refused(await c.post("/v1/pair", headers=of_the_page(there))) == (401, "signature_missing")
+            assert proxy_state(ctx) == (False, "ok") and proxy_lines(caplog) == 0
+            # the control, and the positive beside the negative: the one line that is the configured origin
+            assert await refused(await c.post("/v1/pair", headers=of_the_page(WEB_ORIGIN))) == (
+                401, "signature_missing")
+            assert proxy_state(ctx) == (True, "no_forwarded_address") and proxy_lines(caplog) == 1
+    run(go())
+
+
+def test_in_production_one_of_home_assistants_calls_turns_nothing_whatever_origin_it_names(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = as_loopback(make_ctx(tmp_path))
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for headers in (of_the_page(WEB_ORIGIN), [("Origin", WEB_ORIGIN)]):
+                assert await refused(await c.post("/v1/ha/answer", headers=headers)) == (404, "not_found")
+            assert proxy_state(ctx) == (False, "ok")
+    run(go())
+    log_event("test.listening")                                                # the positive beside the negative
+    events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    assert events == ["test.listening"]
+
+
+def test_in_development_the_names_own_origin_with_no_forwarded_address_turns_nothing(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx = as_loopback(make_ctx(tmp_path, "dev"), origin=WEB_ORIGIN)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert await refused(await c.post("/v1/pair", headers=of_the_page(WEB_ORIGIN))) == (
+                401, "signature_missing")
+            assert proxy_state(ctx) == (False, "ok")
+    run(go())
+    log_event("test.listening")                                                # the positive beside the negative
+    events = [json.loads(r.getMessage())["event"] for r in caplog.records if r.name == "agent_inbox"]
+    assert events == ["test.listening"]
 
 
 def test_the_addresses_mode_never_reads_the_header(tmp_path):

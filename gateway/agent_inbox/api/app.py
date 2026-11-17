@@ -127,7 +127,7 @@ SECURITY_HEADERS: dict[str, str] = {
 HSTS = "max-age=31536000"
 # The header a browser sets on every request it makes, which no page can change or take off: an intake call that
 # carries it is no call of Home Assistant's (`_ha_served`; C7.3, CC-82), and a request that carries it and no forwarded
-# address says nothing of the proxies (`_client`; C0.7).
+# address says nothing of the proxies, unless its `Origin` is the configured one (`_client`; C0.7).
 FETCH_SITE = "Sec-Fetch-Site"
 
 # C0.2 and C0.3: non-ASCII characters written as they are, and no NaN or Infinity.
@@ -478,28 +478,40 @@ def _client(ctx: Context, request: web.Request) -> str:
     development gateway; in production the proxies send none such, so the first one turns `ctx.unforwarded` and is
     logged, once, as `proxy.no_forwarded_address` with no field. Two such requests turn nothing and are not logged,
     since neither says anything of the proxies, and each is answered and limited as any other, by its peer's address:
-    one that carries a `Sec-Fetch-Site` header, whatever its value and whatever it asks for, which is a browser on
-    hera speaking for itself, the header being the browser's own on every request it makes and none that a hop adds
-    (`_spoke_for_itself`); and one of Home Assistant's calls, `/v1/ha/*`, which the caps answer `not_found`
-    (`_ha_served`) and which a page in a browser on hera can send at will. A request with neither header latches as
-    before: a hop that dropped the forwarded header hands on just that from a client that is no browser."""
+    one that carries a `Sec-Fetch-Site` header, whatever its value and whatever it asks for, and does not name
+    gateway.toml's `origin` as its own, which is a browser on hera speaking for itself, the header being the browser's
+    own on every request it makes and none that a hop adds (`_spoke_for_itself`); and one of Home Assistant's calls,
+    `/v1/ha/*`, which the caps answer `not_found` (`_ha_served`) and which a page in a browser on hera can send at
+    will. Two requests latch as before: one with neither header, which a hop that dropped the forwarded header hands
+    on from a client that is no browser; and a browser's whose one `Origin` is the configured origin, which only a
+    request through the hops can be, so that a dropped header shows at the client's first POST."""
     peer = request.remote or ""
     if ctx.cfg.listen != "loopback":
         return peer
     address, carried = client_address(peer, request.headers.getall(FORWARDED, []), ctx.cfg.forwarders)
     if (not carried and ctx.cfg.env == "prod" and not ctx.unforwarded and not _ha_call(request)
-            and not _spoke_for_itself(request)):
+            and not _spoke_for_itself(ctx, request)):
         ctx.unforwarded = True
         log_event("proxy.no_forwarded_address")
     return address
 
 
-def _spoke_for_itself(request: web.Request) -> bool:
-    """Whether `request` is a browser's own: it carries a `Sec-Fetch-Site` header, of any value, which a browser sets
-    on every request it makes to a loopback address and no page can take off (C0.7, C7.3). Two residues: a browser
-    that sends no such header is not told from a hop, and a browser's request that a hop handed on without the
-    forwarded header carries this one still, so is taken for a browser on hera."""
-    return FETCH_SITE in request.headers
+def _spoke_for_itself(ctx: Context, request: web.Request) -> bool:
+    """Whether `request` is a browser on hera speaking for itself, of which nothing about the proxies follows: it
+    carries a `Sec-Fetch-Site` header, of any value, which a browser sets on every request it makes to a loopback
+    address and no page can take off (C0.7, C7.3), and it is not the page of the production name that made it.
+
+    That page is told by its `Origin`: exactly one `Origin` line, equal to gateway.toml's `origin` byte for byte. The
+    configuration holds `origin` in the one form a browser spells an origin in, a lowercase scheme and host and no
+    port that is the scheme's own (`config`), so no other spelling is compared; two lines, `null` and any other value
+    are no match. A browser writes the header itself, on every POST among others, and no page under another origin
+    can send that value: a page on hera has its own origin, and the client's page, served under the name alone, may
+    call nothing but its own origin (CSP). So such a request came through the hops, whatever it lacks.
+
+    Two residues: a browser that sends no `Sec-Fetch-Site` is not told from a hop; and a browser's request that a hop
+    handed on without the forwarded header, and that carries no `Origin`, as a GET of the page's own origin does not,
+    is taken for a browser on hera."""
+    return FETCH_SITE in request.headers and request.headers.getall("Origin", []) != [ctx.cfg.origin]
 
 
 def _limit_key(ctx: Context, address: str) -> str:
