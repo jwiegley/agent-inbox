@@ -4,6 +4,11 @@
 // the quick sign of a broken rule, never the proof: the proofs are the built
 // bundle's own test, the compile of core/ without the DOM library, and the
 // headers the gateway sends.
+//
+// Where a rule is about what the code is, and not about a word in it, the file
+// is read by TypeScript's own parser (the pinned development dependency): a
+// JSX child, an attribute's value, a module specifier.
+import ts from "typescript";
 
 export interface Finding { file: string; line: number; rule: string }
 
@@ -199,22 +204,71 @@ export function scanAscii(file: string, bytes: Uint8Array): Finding[] {
 // The words and the three characters app/scripts/check-copy.sh forbids, found
 // as its grep finds them: anywhere in a line, whatever the case.
 const CHEER = ["ai summary", "great job", "awesome", "oops", "all caught up", "inbox zero", "\u2728", "\u{1F389}", "\u{1F916}"];
-// Text with a letter directly before a closing tag.
-const JSX_TEXT = />[^<>{}]*[A-Za-z][^<>{}]*<\//;
-// A string literal, bare or in braces, as the value of an attribute that is read out or shown.
-const SHOWN_ATTRIBUTE = /(?<![\w$-])(?:aria-label|title|placeholder|alt)\s*=\s*\{?\s*["'`]/;
+// The attributes whose value is shown or read out.
+const SHOWN_ATTRIBUTES = new Set(["aria-label", "title", "placeholder", "alt", "label"]);
+const LETTER = /\p{L}/u;
+
+// The file as TypeScript's parser reads it: with JSX in a .tsx file, without it in any other.
+function parse(file: string, text: string): ts.SourceFile {
+  return ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+}
+
+// The string and template literals an expression may come to as it stands:
+// the expression itself, either arm of a conditional, either side of `&&`,
+// `||`, `??` and `+`, through any parentheses. A string that is compared, or
+// given to a function, is not one of them: it is not what is shown.
+function literalsOf(node: ts.Expression): ts.Expression[] {
+  if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) return [node];
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node))
+    return literalsOf(node.expression);
+  if (ts.isConditionalExpression(node)) return [...literalsOf(node.whenTrue), ...literalsOf(node.whenFalse)];
+  if (ts.isBinaryExpression(node)) {
+    const operator = node.operatorToken.kind;
+    if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken
+      || operator === ts.SyntaxKind.QuestionQuestionToken || operator === ts.SyntaxKind.PlusToken)
+      return [...literalsOf(node.left), ...literalsOf(node.right)];
+  }
+  return [];
+}
+
+// The places where a .tsx file shows words of its own, each as an index into
+// the text: a text run among an element's children that holds a letter, at
+// that letter; a string literal in braces as a child; and a string literal as
+// the value of a shown attribute, bare or in braces. A literal behind a
+// condition is found as one that stands alone is (literalsOf).
+function shownLiterals(file: string, text: string): number[] {
+  const source = parse(file, text);
+  const places: number[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxText(node)) {
+      const letter = node.text.search(LETTER);
+      if (letter !== -1) places.push(node.getFullStart() + letter);
+    } else if (ts.isJsxExpression(node) && node.expression !== undefined && (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent))) {
+      for (const literal of literalsOf(node.expression)) places.push(literal.getStart(source));
+    } else if (ts.isJsxAttribute(node) && SHOWN_ATTRIBUTES.has(node.name.getText(source)) && node.initializer !== undefined) {
+      const value = node.initializer;
+      if (ts.isStringLiteral(value)) places.push(value.getStart(source));
+      else if (ts.isJsxExpression(value) && value.expression !== undefined)
+        for (const literal of literalsOf(value.expression)) places.push(literal.getStart(source));
+    }
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return places;
+}
 
 // At most one finding of each rule for a line. `cheer` holds in every file;
 // `literal` holds in a .tsx file under src/ui, where every line John reads is
 // a member of core/lines.ts, and a line that says `copy-ok:` and why is let be.
 export function scanCopy(file: string, text: string): Finding[] {
   const ui = file.startsWith("src/ui/") && file.endsWith(".tsx");
+  const lines = text.split("\n");
+  const literal = new Set(ui ? shownLiterals(file, text).map((place) => lineAt(text, place)) : []);
   const findings: Finding[] = [];
-  text.split("\n").forEach((content, index) => {
+  lines.forEach((content, index) => {
     const lower = content.toLowerCase();
     if (CHEER.some((word) => lower.includes(word))) findings.push({ file, line: index + 1, rule: "cheer" });
-    if (ui && !content.includes("copy-ok:") && (JSX_TEXT.test(content) || SHOWN_ATTRIBUTE.test(content)))
-      findings.push({ file, line: index + 1, rule: "literal" });
+    if (literal.has(index + 1) && !content.includes("copy-ok:")) findings.push({ file, line: index + 1, rule: "literal" });
   });
   return findings;
 }

@@ -36,6 +36,57 @@ describe("the copy rule (section 11)", () => {
     expect(scanCopy("src/main.tsx", "<button>Pair</button>")).toEqual([]);
   });
 
+  // The layouts of the closing wave's ruling P1: a text run with a letter
+  // wherever it stands among a JSX element's children, across lines; a string
+  // literal in braces as a child, also behind a condition; and a string literal
+  // as the value of an attribute that is shown or read out.
+  it("aTextRunWithALetterIsFoundWhereverItStandsAmongTheChildren", () => {
+    const ui = "src/ui/x.tsx";
+    const found = (line: number) => [{ file: ui, line, rule: "literal" }];
+    expect(scanCopy(ui, "ok();\n<p>\n  Not paired.\n</p>\n")).toEqual(found(3));
+    expect(scanCopy(ui, "ok();\n<p>\n\n  Not\n  paired.\n</p>\n")).toEqual(found(4));
+    for (const line of ["<p>Paired as {name}</p>", "<p>{n} items</p>", "<p>Not paired. <b>{x}</b></p>", "<p><b>{x}</b> not paired</p>",
+      "<p>{a} and {b}</p>", "<>Not paired.</>", "<li>{n}<br />items</li>", "<p>x</p>", "<p>\u00e9</p>"])
+      expect(scanCopy(ui, "ok();\n" + line + "\n"), line).toEqual(found(2));
+    expect(scanCopy(ui, "const view = (\n  <section>\n    <h2>{L.thisDevice}</h2>\n    <p>\n      {L.id}: build\n    </p>\n  </section>\n);\n")).toEqual(found(5));
+    for (const line of ["<p>{L.notPaired}</p>", "<p>\n  {L.id}\n  {L.build}\n</p>", "<p>{n}: {m} / 12.</p>", "<p>{a}\n  <b>{b}</b>\n</p>",
+      "const pick = <T,>(x: T): T => x;\nconst label = pick<string>(L.id) > pick(L.build) ? L.id : L.build;",
+      "<p>\n  Not paired.{/* copy-ok: a test id, never shown */}\n</p>"])
+      expect(scanCopy(ui, line), line).toEqual([]);
+  });
+
+  it("aStringInBracesIsFoundAlsoBehindACondition", () => {
+    const ui = "src/ui/x.tsx";
+    const found = [{ file: ui, line: 2, rule: "literal" }];
+    for (const line of ['<p>{"Not paired."}</p>', "<p>{'Not paired.'}</p>", "<p>{`Not paired.`}</p>", "<p>{`Paired as ${name}`}</p>",
+      '<p>{ok ? "Paired now" : L.notYet}</p>', '<p>{ok ? L.paired : "Not yet"}</p>', '<p>{ok ? "Paired now" : "Not yet"}</p>',
+      '<p>{ok && "Paired"}</p>', '<p>{line ?? "Nothing"}</p>', '<p>{line || "Nothing"}</p>', '<p>{"Paired as " + name}</p>',
+      '<p>{(ok ? (late ? "Late" : L.paired) : L.notYet)}</p>', '<p>{a && (b || "Paired")}</p>', '<>{"Not paired."}</>', '<p>{" "}</p>'])
+      expect(scanCopy(ui, "ok();\n" + line + "\n"), line).toEqual(found);
+    expect(scanCopy(ui, 'ok();\n<p>\n  {ok\n    ? L.paired\n    : "Not yet"}\n</p>\n')).toEqual([{ file: ui, line: 5, rule: "literal" }]);
+    for (const line of ["<p>{ok ? L.paired : L.notYet}</p>", '<p>{step.name === "failed" && <PairFailed line={step.line} />}</p>',
+      '<p>{step.name === "failed" ? L.failed : L.paired}</p>', '<p>{L.confirmOnHera("000 353")}</p>', '<p>{rows.map((row) => <b key={"row-" + row.id}>{row.line}</b>)}</p>',
+      '<p>{ok ? "Paired now" : L.notYet /* copy-ok: a test id, never shown */}</p>'])
+      expect(scanCopy(ui, line), line).toEqual([]);
+  });
+
+  it("aStringAsTheValueOfAShownAttributeIsFound", () => {
+    const ui = "src/ui/x.tsx";
+    const found = [{ file: ui, line: 2, rule: "literal" }];
+    for (const name of ["aria-label", "title", "placeholder", "alt", "label"])
+      for (const value of ['"Close"', "'Close'", '{"Close"}', "{`Close`}", '{ok ? "Close" : L.open}', '{ok ? L.close : "Open"}', '{known && "Close"}',
+        '{line ?? "Close"}', '""'])
+        for (const tag of ["input", "Field"])
+          expect(scanCopy(ui, "ok();\n<" + tag + " " + name + "=" + value + " />\n"), tag + " " + name + "=" + value).toEqual(found);
+    expect(scanCopy(ui, 'ok();\n<input\n  type="text"\n  placeholder=\n    "Paste"\n/>\n')).toEqual([{ file: ui, line: 5, rule: "literal" }]);
+    expect(scanCopy(ui, 'ok();\n<input placeholder = { "Paste" } />\n')).toEqual(found);
+    for (const line of ["<input placeholder={L.pasteHint} />", "<Field label={entry.line} />", "<label for={FIELD_ID}>{L.pasteHint}</label>",
+      '<input type="text" autocomplete="off" autocapitalize="none" class={"app layout-" + layout} data-testid={inDetail ? "detail" : "list"} />',
+      '<abbr title={ok ? L.hera : L.none} data-title="row" />', '<img alt={kind === "icon" ? L.icon : L.none} />',
+      'const label = "Name", title = { alt: "Icon" };', '<input placeholder="Paste" /> // copy-ok: a test id, never shown'])
+      expect(scanCopy(ui, line), line).toEqual([]);
+  });
+
   it("theSourcesFollowTheCopyRule", () => {
     const sources = listFiles("src").map((f) => "src/" + f);
     expect(sources).toContain("src/main.tsx");
