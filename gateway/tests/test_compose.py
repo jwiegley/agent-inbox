@@ -449,3 +449,49 @@ def test_the_package_is_unavailable_without_its_file_or_its_two_libraries(monkey
             with pytest.raises(hapackage.Unavailable, match=f"`{name}` cannot be imported"):
                 hapackage.problems({})
     assert hapackage.problems(compose_clear("2805c8d5d9dfcc11")) == []    # and with all three it renders again
+
+
+ORIGIN = "https://inbox.vulcan.lan"
+E_ACUTE = "\u00e9"                      # two bytes of UTF-8 and one character
+
+
+def at(origin, item=None, **kw):
+    return compose.compose_item(item or D1(), level="active", key=KEY, tz=TZ, issue=counter(),
+                                later=lambda: "L" * 22, origin=origin, **kw)
+
+
+def test_links_are_built_from_the_origin_and_with_none_they_are_the_native_apps():
+    made = at(ORIGIN)
+    assert made["url"] == made["buttons"][-1]["uri"] == "https://inbox.vulcan.lan/item/2805c8d5d9dfcc11"
+    assert compose.compose_replacement(D1(), "Not sent", key=KEY, origin=ORIGIN)["url"] == made["url"]
+    summary = compose.compose_summary(KEY, n=2, host=None, level="active", origin=ORIGIN)
+    assert summary["url"] == summary["buttons"][0]["uri"] == "https://inbox.vulcan.lan/stream"
+    assert at("http://127.0.0.1:7444")["url"] == "http://127.0.0.1:7444/item/2805c8d5d9dfcc11"
+    native = at(None)
+    assert native == compose.compose_item(D1(), level="active", key=KEY, tz=TZ, issue=counter(), later=lambda: "L" * 22)
+    assert native["url"] == native["buttons"][-1]["uri"] == "agentinbox://item/2805c8d5d9dfcc11"
+    assert compose.compose_summary(KEY, n=2, host=None, level="active")["url"] == "agentinbox://stream"
+    assert (len(encode(native)), len(encode(made))) == (1003, 1027)          # computed: the link stands twice
+    assert (compose.item_url("2805c8d5d9dfcc11"), compose.stream_url()) == (
+        "agentinbox://item/2805c8d5d9dfcc11", "agentinbox://stream")
+
+
+def test_the_fit_rule_measures_the_link_that_is_sent():
+    edge = D1(ask=E_ACUTE * 1000 + "x" * 44)                # computed: 3,000 bytes with the native link
+    assert len(encode(at(None, edge))) == 3000 and len(shown(at(None, edge))) == 4
+    longer = at(ORIGIN, edge)                               # 24 bytes more: it does not fit
+    assert shown(longer) == [LATER, OPEN] and longer["body"] == "Open it in the app to read it whole."
+    assert longer["url"].startswith(ORIGIN) and fits(longer)
+    room = D1(ask=E_ACUTE * 988 + "x" * 44)                 # computed: 3,000 bytes with production's link
+    assert len(encode(at(ORIGIN, room))) == 3000 and len(shown(at(ORIGIN, room))) == 4
+
+
+def test_a_replacements_line_is_measured_with_the_link_it_goes_out_under():
+    spare = lambda origin: 3000 - len(encode({**compose.compose_replacement(D1(), "x", key=KEY, origin=origin),
+                                              "body": ""}))
+    assert spare(None) == spare(ORIGIN) + 12                # the link stands once in a replacement
+    line = E_ACUTE * (spare(None) // 2) + "x" * (spare(None) % 2)
+    assert compose.line_or_not_sent(D1(), line) == line
+    assert compose.line_or_not_sent(D1(), line, ORIGIN) == "Not sent"
+    assert compose.replacement_text(D1(), "answered_in_pane", TZ, origin=ORIGIN, key="2") == (
+        "Not sent: already answered in the pane (2)")

@@ -25,8 +25,8 @@ from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.receipts import new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, notification, put_item, txn
-from tests.helpers import (ARES, NIX, blocking_chat, contract_blocks, enrol, ha_answer_row, ha_burst, ha_ctx, ha_due,
-                           ha_reply_row, ha_step, poll, run, until)
+from tests.helpers import (ARES, NIX, as_loopback, blocking_chat, contract_blocks, enrol, ha_answer_row, ha_burst,
+                           ha_ctx, ha_due, ha_reply_row, ha_step, poll, run, until)
 
 D1 = json.loads(contract_blocks("1.7")[0])
 
@@ -1722,3 +1722,19 @@ def test_a_step_that_fails_leaves_what_changed_to_be_judged_again(tmp_path, monk
     assert ctx.notifier.judged == judged and arrivals(ctx) == {}
     ha_step(ctx)
     assert arrivals(ctx) == {item["id"]: ("waiting", 0)} and ctx.notifier.judged > judged
+
+
+def test_the_notifier_composes_every_link_from_the_configurations_origin(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    as_loopback(ctx)                                        # development: its origin is its loopback address
+    origin = ctx.cfg.origin
+    step = partial(ha_step, ctx)
+    items = ha_burst(ctx, 6)                                # five cards and one join: a summary
+    step(); step(20)
+    leave(ctx, items[0]["id"]); step()                      # a replacement, then its clear
+    notify = [p for p in posts if p["op"] == "notify"]
+    assert len(notify) == 7 and summaries(posts) != []
+    for body in notify:
+        page = "/stream" if body["tag"] == SUMMARY_TAG else "/item/" + body["tag"]
+        assert body["url"] == origin + page
+        assert [button["uri"] for button in body["buttons"] if button["kind"] == "open"] in ([], [origin + page])

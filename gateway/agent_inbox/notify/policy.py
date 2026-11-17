@@ -743,7 +743,8 @@ def summary(ctx: Context, now: float) -> dict | None:
     host = next(iter(hosts)) if len(hosts) == 1 and not any(row["positron"] for row in rows) else None
     stands = notification(db, summary_tag(ctx.tag_key))
     quiet = stands is not None and stands["result"] == "sent" and now - stands["last_at"] < SUMMARY_GAP_S
-    return compose_summary(ctx.tag_key, n=len(rows), host=host, level="passive" if quiet else "active")
+    return compose_summary(ctx.tag_key, n=len(rows), host=host, level="passive" if quiet else "active",
+                           origin=ctx.cfg.origin)
 
 
 def summarized(db: sqlite3.Connection) -> list[sqlite3.Row]:

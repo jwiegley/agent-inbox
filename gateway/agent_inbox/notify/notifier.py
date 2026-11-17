@@ -370,7 +370,8 @@ class Notifier:
 
         with txn(db):
             nonces.void_tag(db, row["tag"])
-            body = compose_item(item, level=row["level"], key=self.ctx.tag_key, tz=self.ctx.cfg.tz, issue=issue)
+            body = compose_item(item, level=row["level"], key=self.ctx.tag_key, tz=self.ctx.cfg.tz, issue=issue,
+                                origin=self.ctx.cfg.origin)
         return Composed(body, tuple(hashes), item["id"], digest)
 
     def _replacement(self, row: sqlite3.Row) -> Composed | None:
@@ -383,7 +384,9 @@ class Notifier:
             return None
         item = json.loads(stored["data"])
         text = self._line_text(item, json.loads(row["line"]))
-        return None if text is None else Composed(compose_replacement(item, text, key=self.ctx.tag_key))
+        if text is None:
+            return None
+        return Composed(compose_replacement(item, text, key=self.ctx.tag_key, origin=self.ctx.cfg.origin))
 
     def _line_text(self, item: dict, line: dict) -> str | None:
         """The text of `line`, a replacement row's `{"code", "args"}` (`send_line`), for `item` as it now stands, or
@@ -404,7 +407,7 @@ class Notifier:
         if code in REPLACEMENTS:
             if code == "withdrawn" and not (policy.closed(item) and item["reason"]):
                 return None
-            return replacement_text(item, code, self.ctx.cfg.tz, **args)
+            return replacement_text(item, code, self.ctx.cfg.tz, origin=self.ctx.cfg.origin, **args)
         db = self.ctx.db
         if code == "receipt":
             text = _text_of(db.execute("SELECT json_extract(receipt, '$.text') FROM answers WHERE device_id = ? "
@@ -414,7 +417,7 @@ class Notifier:
                                        "AND message_id = ?", (item["id"], args.get("answer_id"))).fetchone())
         else:
             text = self.ctx.holds.resolved_line(args.get("winner"), item["id"])
-        return line_or_not_sent(item, text)
+        return line_or_not_sent(item, text, origin=self.ctx.cfg.origin)
 
 
 def settle_unconfigured(ctx: Context, now: float) -> None:
