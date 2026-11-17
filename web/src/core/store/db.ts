@@ -58,8 +58,8 @@ export function openDb(factory: IDBFactory = indexedDB): Promise<IDBDatabase> {
   });
 }
 
-// Empties every store, `key` included, in one transaction: what a revocation
-// leaves (the design, 5.3).
+// Empties every store, `key` included, in one transaction, whoever's the keys
+// are. No revocation calls it: a revocation names its device (wipeRevoked).
 export async function wipeAll(db: IDBDatabase): Promise<void> {
   const tx = db.transaction([...STORES], "readwrite");
   for (const name of STORES) tx.objectStore(name).clear();
@@ -70,6 +70,38 @@ export async function wipeAll(db: IDBDatabase): Promise<void> {
 function deviceIdOf(record: unknown): string | null {
   if (typeof record !== "object" || record === null || !("device_id" in record)) return null;
   return typeof record.device_id === "string" ? record.device_id : null;
+}
+
+// What a revocation of `deviceId` leaves (the design, 5.3): the stores wiped
+// and that device's key deleted. One transaction over all nine stores, which
+// reads the active record and writes only where it is the revoked device's:
+// then every store but `key` is emptied and the active record deleted, and it
+// resolves true.
+//
+// The database is every tab's of the browser (7.8), and a page may read the
+// revocation of a device this browser has since replaced. Where the active
+// record is another device's, or there is none, nothing is written and it
+// resolves false: the stores are a later pairing's, or were wiped already.
+// The pending record is never touched: a later pairing on its way is not the
+// revoked device's, and completes (5.3, E8).
+export async function wipeRevoked(db: IDBDatabase, deviceId: string): Promise<boolean> {
+  const tx = db.transaction([...STORES], "readwrite");
+  const done = committed(tx);
+  const keys = tx.objectStore("key");
+  const read = keys.get(ACTIVE);
+  const wiped = new Promise<boolean>((resolve) => {
+    // The writes are asked for inside the read's own event, while the transaction is surely still active.
+    read.addEventListener("success", () => {
+      const inForce = deviceIdOf(read.result) === deviceId;
+      if (inForce) {
+        for (const name of STORES) if (name !== "key") tx.objectStore(name).clear();
+        keys.delete(ACTIVE);
+      }
+      resolve(inForce);
+    });
+  });
+  await done;
+  return wiped;
 }
 
 // What a commit found in the store `key`.

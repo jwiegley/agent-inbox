@@ -13,11 +13,19 @@
 // cells. They are made when an active key is read, at the start or once hera
 // has taken a pairing, and they end together:
 //
-// - At a revocation (5.3). Every store is wiped, the key with the rest, and
-//   the page is unpaired.
+// - At a revocation (5.3). The stores are wiped and the device's key
+//   deleted, where the database's active key is still that device's, and the
+//   page is unpaired. A pending key, of a later pairing on its way, stays.
 // - Before a later pairing's commit (5.2). The engine stops and the client
 //   ends before the commit's transaction is opened, so that nothing of the
 //   pairing that ends is written into the stores of the one hera took.
+//
+// The database is every tab's and window's of the browser (7.8), so the key
+// this page runs under may stop being the database's active one: another
+// window pairs the browser again, or reads a revocation first. The page then
+// ends what worked for the old key, reads the key again and goes on as the
+// device the database names, or unpaired where it names none. Each of these
+// changes of what is in force is made one at a time, in the order asked.
 //
 // The screens read the cells and call the four methods. Nothing here draws.
 import { KeyStore, fingerprint } from "../crypto/key";
@@ -29,7 +37,7 @@ import type { Connection, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
 import { Cache } from "../store/cache";
 import type { CacheSnapshot, PageWrite } from "../store/cache";
-import { wipeAll } from "../store/db";
+import { wipeRevoked } from "../store/db";
 import type { Device } from "../wire/device";
 import type { Health } from "../wire/health";
 import type { Item } from "../wire/item";
@@ -132,6 +140,9 @@ class PairingCache extends Cache {
 
 // What works for the pairing in force.
 interface InForce {
+  // The device it works as, and the point of its key: the active record it was opened on.
+  readonly deviceId: string;
+  readonly point: string;
   readonly client: GatewayClient;
   readonly cache: PairingCache;
   readonly engine: SyncEngine;
@@ -168,6 +179,8 @@ export class InboxApp {
   #inForce: InForce | null = null;
   // Whether the page is visible, as start() or setVisible() last said.
   #visible = false;
+  // The last change of what is in force, settled or on its way: the next one begins after it.
+  #changes: Promise<void> = Promise.resolve();
 
   constructor(env: AppEnv) {
     this.#db = env.db;
@@ -185,13 +198,13 @@ export class InboxApp {
       now: this.#fn.now,
       sleep: this.#fn.sleep,
       persist: () => this.#persist(),
-      // Synchronous, so that both are done before the flow opens the commit's transaction.
-      beforeCommit: async () => {
+      // After any change on its way, and done before the flow opens the commit's transaction.
+      beforeCommit: () => this.#oneAtATime(async () => {
         if (this.#inForce !== null) this.#end(this.#inForce);
-      },
-      onPaired: () => this.#open(),
+      }),
+      onPaired: () => this.#oneAtATime(() => this.#open()),
       // Nothing was committed: the pairing in force, which beforeCommit ended, works again.
-      onUncommitted: () => this.#open(),
+      onUncommitted: () => this.#oneAtATime(() => this.#open()),
     });
   }
 
@@ -213,7 +226,7 @@ export class InboxApp {
     } catch {
       // The same failure meets the read of the cache below, which then shows nothing.
     }
-    await this.#open();
+    await this.#oneAtATime(() => this.#open());
     await this.pairing.resume();
   }
 
@@ -237,12 +250,21 @@ export class InboxApp {
     return this.pairing.offer(code);
   }
 
-  // What the page does for an active key, at the start and once hera has
-  // taken a pairing: the cells take what the cache holds, `device` its
-  // summary, and an engine is made over a client that signs as that key,
-  // visible as the page last was. Without an active key the page is
-  // `unpaired`.
+  // Runs `change` once every change asked before it has settled, and settles as it does.
+  #oneAtATime<T>(change: () => Promise<T>): Promise<T> {
+    const made = this.#changes.then(change);
+    this.#changes = made.then(() => undefined, () => undefined);
+    return made;
+  }
+
+  // What the page does for the database's active key, at the start, once
+  // hera has taken a pairing, and whenever the key it ran under is the
+  // database's no more: what worked before ends; the cells take what the
+  // cache holds, `device` its summary, and an engine is made over a client
+  // that signs as that key, visible as the page last was. Without an active
+  // key the page is `unpaired`.
   async #open(): Promise<void> {
+    if (this.#inForce !== null) this.#end(this.#inForce);
     const paired = await this.#activeDevice();
     if (paired === null) {
       this.#unpaired();
@@ -277,7 +299,7 @@ export class InboxApp {
       engine.connection.subscribe((connection) => this.connection.set(connection)),
       engine.unreadable.subscribe((count) => this.unreadable.set(count)),
     ];
-    const inForce: InForce = { client, cache, engine, unmirror: () => mirrors.forEach((end) => end()) };
+    const inForce: InForce = { deviceId: key.deviceId, point: key.point, client, cache, engine, unmirror: () => mirrors.forEach((end) => end()) };
     this.#inForce = inForce;
     this.counts.set(kept?.counts ?? null);
     this.health.set(kept?.health ?? null);
@@ -326,24 +348,29 @@ export class InboxApp {
     if (change.roster !== null) this.roster.set(change.roster);
   }
 
-  // hera has revoked the device (5.3): every store is wiped, the key with
-  // the rest, what worked for the pairing ends, the cells are emptied, and
-  // the page is `unpaired`. A wipe that rejects is passed on to the engine
-  // with the pairing in force as it was, its client included, so that the
-  // next sync, which hera refuses in the same way, wipes again (sync.ts).
+  // hera has revoked the device this page runs as (5.3). The revocation
+  // names that device: the stores are wiped and the active key deleted only
+  // where the database's active key is still its key, which the wipe reads
+  // in its own transaction. What worked for the pairing ends either way, and
+  // the page reads the key again: after a wipe there is none, the cells are
+  // emptied, and the page is `unpaired`. Where another window has paired the
+  // browser again, the active key is the later device's and nothing was
+  // wiped: the page goes on as that device.
   //
-  // The wipe takes the pending key of a pairing on its way too, and a wait
-  // whose key is gone could never be committed. So that pairing ends here,
-  // before the wipe: its own write to the key store is asked for first, and
-  // so is done before the wipe is.
-  async #revoked(inForce: InForce): Promise<void> {
-    // An engine that is no longer the one in force wipes nothing: the stores are a later pairing's.
-    if (this.#inForce !== inForce) return;
-    const step = this.pairing.step.get().name;
-    if (step === "posting" || step === "confirm") void this.pairing.cancel();
-    await wipeAll(this.#db);
-    this.#end(inForce);
-    this.#unpaired();
+  // A pending key is left alone, and a pairing of this page that waits for
+  // hera goes on waiting: it is not the revoked device's (E8), and its commit
+  // finds its key where it was.
+  //
+  // A wipe that rejects is passed on to the engine with the pairing in force
+  // as it was, its client included, so that the next sync, which hera refuses
+  // in the same way, wipes again (sync.ts).
+  #revoked(inForce: InForce): Promise<void> {
+    return this.#oneAtATime(async () => {
+      // An engine that is no longer the one in force wipes nothing: the stores are a later pairing's.
+      if (this.#inForce !== inForce) return;
+      await wipeRevoked(this.#db, inForce.deviceId);
+      await this.#open();
+    });
   }
 
   // Ends what works for a pairing, at once: the engine stops, which gives

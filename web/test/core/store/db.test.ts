@@ -6,7 +6,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { describe, expect, it, vi } from "vitest";
 import { KeyStore, generateKey } from "../../../src/core/crypto/key";
 import { EMPTY_DIGEST, signatureBase, verify } from "../../../src/core/crypto/sign";
-import { DB_NAME, DB_VERSION, STORES, commitPairing, committed, openDb, requested, wipeAll } from "../../../src/core/store/db";
+import { DB_NAME, DB_VERSION, STORES, commitPairing, committed, openDb, requested, wipeAll, wipeRevoked } from "../../../src/core/store/db";
 import type { StoreName } from "../../../src/core/store/db";
 import { fromBase64Url, toBase64 } from "../../../src/core/wire/hex";
 import { T0 } from "../../support/keys";
@@ -230,6 +230,53 @@ describe("the two writes over every store", () => {
       expect((await keys.active())?.point).toBe(pointA);
       expect(await counts(db, OTHERS)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
     }
+  });
+
+  // K3 of the closing wave: a revocation names its device, and the store is every tab's.
+  it("wipeRevokedWipesOnlyWhereTheActiveKeyIsTheRevokedDevices", async () => {
+    const db = await openDb(new IDBFactory());
+    const keys = new KeyStore(db);
+    const pointA = await pairAs(db, "aaaaaaaaaaaa");
+    const b = await generateKey();
+    await keys.stage(b, FLOW);
+    await keys.accepted({ point: b.point, flow: FLOW }, "bbbbbbbbbbbb", T0, "734394");
+    await fillOthers(db);
+
+    // Another device was revoked than the one whose key is active here, as when another tab has paired
+    // the browser again since: nothing is wiped. The pending record's device is no active one either.
+    for (const revoked of ["cccccccccccc", "bbbbbbbbbbbb", ""]) {
+      expect(await wipeRevoked(db, revoked), revoked).toBe(false);
+      expect(await counts(db, STORES)).toEqual([2, 1, 1, 1, 1, 1, 1, 1, 1]);
+      expect([(await keys.active())?.point, (await keys.pending())?.point]).toEqual([pointA, b.point]);
+    }
+
+    // The device whose key is active: one transaction empties the other stores and deletes that key. The pending one stays.
+    const opened = vi.spyOn(db, "transaction");
+    expect(await wipeRevoked(db, "aaaaaaaaaaaa")).toBe(true);
+    expect(opened.mock.calls).toEqual([[STORES, "readwrite"]]);
+    opened.mockRestore();
+    expect(await counts(db, STORES)).toEqual([1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(await keys.active()).toBeNull();
+    expect(await keys.pending()).toMatchObject({ point: b.point, deviceId: "bbbbbbbbbbbb", flow: FLOW });
+
+    // Read a second time, as by a second window of the revoked device: no key is active, and nothing is wiped.
+    await fillOthers(db);
+    expect(await wipeRevoked(db, "aaaaaaaaaaaa")).toBe(false);
+    expect(await counts(db, STORES)).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 1]);
+  });
+
+  // KeyRingStagingTests.discardLeavesThePairingInFlight: a revocation of the old pairing discards the
+  // enrolled key; the pairing in flight still commits its own.
+  it("discardLeavesThePairingInFlight", async () => {
+    const db = await openDb(new IDBFactory());
+    const keys = new KeyStore(db);
+    await pairAs(db, "aaaaaaaaaaaa");
+    const staged = await generateKey();
+    await keys.stage(staged, FLOW);
+    await keys.accepted({ point: staged.point, flow: FLOW }, "bbbbbbbbbbbb", T0, "734394");
+    expect(await wipeRevoked(db, "aaaaaaaaaaaa")).toBe(true);
+    expect(await commitPairing(db, "bbbbbbbbbbbb")).toBe("promoted");
+    expect([(await keys.active())?.point, (await keys.active())?.deviceId, await keys.pending()]).toEqual([staged.point, "bbbbbbbbbbbb", null]);
   });
 
   it("wipeAll leaves nothing, the key included", async () => {
