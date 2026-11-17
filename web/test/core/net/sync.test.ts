@@ -1,0 +1,1050 @@
+// The sync engine (the design, 7.4; C2.4, C2.5): the states it takes and what
+// moves it from each, a page and what it writes and reports, the resync after
+// a 410, the stream's frames one by one, the delays, revocation, and the page
+// hidden and shown again.
+//
+// A test under a Swift test's name is that test translated, from
+// SyncEngineTests.swift, SyncEngineContractTests.swift or
+// SyncEngineRevocationTests.swift, onto this engine: where the Swift asks one
+// sync of its engine, this one is made visible, and where the Swift reads a
+// sync's outcome, this reads the state the machine came to. The others are
+// this engine's own.
+//
+// Each test has an engine over a real Cache on a database of its own, a real
+// GatewayClient over the scripted fetch, and the tests' clock. No test reaches
+// a network or waits for real time.
+import { IDBFactory } from "fake-indexeddb";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { itemsCouldNotBeRead } from "../../../src/core/lines";
+import { GatewayClient } from "../../../src/core/net/client";
+import type { Identity } from "../../../src/core/net/client";
+import { SyncEngine } from "../../../src/core/net/sync";
+import type { SyncChange, SyncDeps } from "../../../src/core/net/sync";
+import { Cache } from "../../../src/core/store/cache";
+import type { PageWrite } from "../../../src/core/store/cache";
+import { openDb, wipeAll } from "../../../src/core/store/db";
+import { decodeDevice } from "../../../src/core/wire/device";
+import type { Device } from "../../../src/core/wire/device";
+import { decodeChatMessage, decodeHold } from "../../../src/core/wire/events";
+import { decodeHealth } from "../../../src/core/wire/health";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
+import { TestClock, settle } from "../../support/clock";
+import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { fixture } from "../../support/node";
+import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
+import { ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
+import type { Answer } from "../../support/scriptedFetch";
+
+const ORIGIN = "http://127.0.0.1:7444";
+const BUILD = "a".repeat(64);
+const OWN = "7c1e2b9a40d3";
+// The ids of the samples c17-poll, prose-yesno and answered, and the chat of MESSAGE.
+const POLL = "qna:2b3b5c56de32";
+const YESNO = "qna:4a5b6c7d8e9f";
+const ANSWERED = "qna:e1e2e3e4e5e6";
+const CHAT = "chat:48d63b54-1793914207";
+
+// The counts and the audit page of every page syncPage makes, as the engine reads them.
+const COUNTS = { unread: 2, blocking: 1, rest: 1, badge: 1, check: 0, unreachable: {} };
+const AUDIT = { records: [], head: 0, more: false, base: { seq: 0, hash: "0".repeat(64) } };
+
+// hera's refusals, as the contracts and the Swift tests spell them.
+const STALE_LINE = "Request refused: this device's clock is off by more than a minute.";
+const RESYNC: Answer = { status: 410, json: { error: { code: "resync", reason: "Too far behind: reloading.", args: { oldest: 900, head: 3000 }, retry_after_s: null } } };
+const REVOKED: Answer = { status: 403, json: refusal("device_revoked", "This device was revoked.") };
+const STALE: Answer = { status: 401, json: refusal("signature_stale", STALE_LINE) };
+const NOT_FOUND: Answer = { status: 404, json: refusal("not_found", "Item not found.") };
+
+// SyncEngineContractTests' message and hold, as the wire carries them.
+const MESSAGE = {
+  chat_id: CHAT, message_id: "m-1000", seq: 1000, rev: 1, from: "agent", via: null, device_id: null, at: "2026-11-07T22:29:50.000Z",
+  text: "Shall I also migrate the 2025 archive now?", format: "markdown", ask: "Shall I also migrate the 2025 archive now?",
+  binding: "9a8b7c6d5e4f3a2b1c0d9e8f", divider: null, after_other_input: false, delivery: null, withheld: false,
+};
+const HOLD = {
+  hold_id: "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b", device_id: OWN, op: "answer", target: POLL, targets: null, state: "held",
+  due_at: "2026-11-07T22:20:08.123Z", reason: null,
+};
+const COUNTS_FRAME = 'event: counts\ndata: {"unread": 0, "blocking": 0, "rest": 0, "badge": 0, "check": 0, "unreachable": {}}\n\n';
+
+let f: ScriptedFetch;
+let clock: TestClock;
+let db: IDBDatabase;
+let cache: Cache;
+let identity: Identity;
+let client: GatewayClient;
+// The body of the stream that `GET /v1/stream` last answered with: each opening gets a body of its own.
+let s: StreamScript;
+let engine: SyncEngine;
+// Every value the state cell took, by name.
+let states: string[];
+// Every change the engine reported, in order.
+let changes: SyncChange[];
+// How many times onRevoked was called.
+let wipes: number;
+// The ids onDigestMismatch was given, in order.
+let mismatches: string[];
+
+// A bench of its own for a test, or for a second part of one: nothing of the last is kept.
+async function setUp(): Promise<void> {
+  f = new ScriptedFetch();
+  clock = new TestClock();
+  db = await openDb(new IDBFactory());
+  cache = new Cache(db);
+  identity = { deviceId: OWN, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+  client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+  s = new StreamScript();
+  f.on("GET", "/v1/stream", () => {
+    s = new StreamScript();
+    return { status: 200, stream: s };
+  });
+  states = [];
+  changes = [];
+  wipes = 0;
+  mismatches = [];
+  engine = makeEngine();
+}
+
+// An engine over the bench, with `over` in place of its parts. It becomes the
+// bench's engine, and the lists above are its own from then on.
+function makeEngine(over: Partial<SyncDeps> = {}): SyncEngine {
+  engine?.stop();
+  states = [];
+  changes = [];
+  const made = new SyncEngine({
+    client, cache, build: BUILD, lastSyncedMs: null,
+    now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    onChange: (change) => { changes.push(change); },
+    onRevoked: async () => { wipes += 1; },
+    ...over,
+  });
+  made.state.subscribe((state) => { states.push(state.name); });
+  engine = made;
+  return made;
+}
+
+beforeEach(setUp);
+afterEach(() => {
+  engine.stop();
+});
+
+// A wire sample as the document it spells.
+function sample(name: string): JsonObject {
+  return parseJson(fixture(name)) as JsonObject;
+}
+
+// The sample as the engine reads it.
+function item(name: string, overrides: JsonObject = {}): Item {
+  return decodeItem({ ...sample(name), ...overrides });
+}
+
+// A page of C2.4 as hera's answer.
+function page(p: Parameters<typeof syncPage>[0]): Answer {
+  return { status: 200, json: syncPage(p) };
+}
+
+// The answers in turn, one for each request; the last stands for every request after it.
+function inTurn(...answers: Answer[]): () => Answer {
+  let asked = 0;
+  return () => {
+    const answer = answers[Math.min(asked, answers.length - 1)];
+    asked += 1;
+    if (answer === undefined) throw new Error("no answer was scripted");
+    return answer;
+  };
+}
+
+// Every request so far, as its path and query.
+function asked(): string[] {
+  return f.requests.map((r) => r.path + "?" + r.query);
+}
+
+// The cursor each sync so far was asked from: the first item of its query.
+function syncsAfter(): string[] {
+  return f.requests.filter((r) => r.path === "/v1/sync").map((r) => r.query.split("&")[0] ?? "");
+}
+
+// A change that carries nothing but `over`.
+function change(over: Partial<SyncChange> = {}): SyncChange {
+  return { items: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null, resynced: false, revoked: false, ...over };
+}
+
+// What a page of syncPage reports when it brings nothing but `over`.
+function pageChange(over: Partial<SyncChange> = {}): SyncChange {
+  return change({ counts: COUNTS, roster: [], audit: AUDIT, ...over });
+}
+
+// An event of the log as SyncEngineContractTests.event makes it.
+function event(seq: number, type: string, data: unknown): unknown {
+  return { seq, at: "2026-11-07T22:20:00.000Z", type, data };
+}
+
+// A device of the roster as SyncEngineContractTests.device makes it.
+function device(id: string, name: string, state: string = "active"): JsonObject {
+  return {
+    device_id: id, name, platform: "ios", key_storage: "secure-enclave", state, awaiting: [], paired_at: "2026-11-07T20:00:00.000Z",
+    revoked_at: null, approved_by: "terminal", sig_key_sha256: "1".repeat(64), roster_key_sha256: "2".repeat(64), build: null,
+  };
+}
+
+// A frame of the stream from its lines, with the blank line that ends it.
+function frame(...lines: string[]): string {
+  return lines.join("\n") + "\n\n";
+}
+
+// The page made visible over a sync whose one page reaches `head`, and the stream open after it.
+async function goLive(head: number = 1001, events: unknown[] = [itemEvent(1001, "c17-poll")]): Promise<void> {
+  f.on("GET", "/v1/sync", page({ events, next: head, head }));
+  engine.setVisible(true);
+  await settle();
+  expect(engine.state.get()).toEqual({ name: "live" });
+}
+
+// The ids of the snapshots the cache holds.
+async function cachedIds(): Promise<string[]> {
+  return (await cache.read()).items.map((kept) => kept.id);
+}
+
+describe("the machine (7.4)", () => {
+  it("the engine starts hidden, with the time of the last sync it was given and nothing heard", () => {
+    expect(engine.state.get()).toEqual({ name: "hidden" });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    expect(engine.unreadable.get()).toBe(0);
+    // SyncEngineContractTests.revocationWipesClearsTheBadgeAndSaysSo's first line: the last sync of an earlier open.
+    expect(makeEngine({ lastSyncedMs: 1_794_000_000_000 }).connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: 1_794_000_000_000, refusalLine: null, clockOff: false });
+    expect(f.requests).toEqual([]);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("theStatesFollow74", async () => {
+    f.on("GET", "/v1/sync", { status: 200, json: syncPage({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }) });
+    f.on("GET", "/v1/stream", { status: 200, stream: s });
+    engine.setVisible(true); await settle();
+    expect(states).toEqual(["syncing", "connecting", "live"]);
+    expect(f.requests.map((r) => r.path + "?" + r.query)).toEqual(["/v1/sync?after=0&limit=500&audit_after=0&build=" + BUILD, "/v1/stream?after=1001"]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false });
+  });
+
+  it("aDeadStreamLeavesLiveAndSyncsAgain", async () => {
+    await goLive();
+    const first = s;
+    // No byte:
+    await clock.advance(45_000);
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 46_000 });     // the stream lived 45 s: the first delay, 1 s
+    expect(first.cancelled).toBe(true);
+    await clock.advance(1_000);
+    expect(states.slice(-3)).toEqual(["syncing", "connecting", "live"]);               // the sync comes before the stream reopens
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/stream", "/v1/sync", "/v1/stream"]);
+    expect(s).not.toBe(first);
+    expect(s.cancelled).toBe(false);
+  });
+
+  it("goingHiddenAbortsTheStreamAndVisibleSyncsFirst", async () => {
+    await goLive();
+    const before = engine.connection.get();
+    await clock.advance(7_000);
+    engine.setVisible(false);
+    expect(engine.state.get()).toEqual({ name: "hidden" });
+    await settle();
+    expect(s.cancelled).toBe(true);
+    expect(clock.pending).toBe(0);
+    expect(engine.connection.get()).toBe(before);                                      // a hidden page is no news of hera
+    expect(states).toEqual(["syncing", "connecting", "live", "hidden"]);
+    engine.setVisible(false);                                                          // hidden already: nothing
+    expect(states).toHaveLength(4);
+    engine.setVisible(true);
+    expect(engine.state.get()).toEqual({ name: "syncing" });
+    await settle();
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/stream", "/v1/sync", "/v1/stream"]);
+    expect(states.slice(4)).toEqual(["syncing", "connecting", "live"]);
+    engine.setVisible(true);                                                           // visible already: nothing
+    await settle();
+    expect(f.requests).toHaveLength(4);
+  });
+
+  it("a sync on its way when the page is hidden is given up, and the next begins as if it had never gone", async () => {
+    f.on("GET", "/v1/sync", { hang: true });
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "syncing" });
+    engine.setVisible(false);
+    await settle();
+    expect(f.requests[0]?.init.signal?.aborted).toBe(true);
+    expect([engine.state.get(), clock.pending, changes]).toEqual([{ name: "hidden" }, 0, []]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    f.on("GET", "/v1/sync", page({ next: 0, head: 0 }));
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "hidden", "syncing", "connecting", "live"]);
+  });
+
+  it("a page hidden while it waits out a delay drops the wait, and syncs at once when it is shown", async () => {
+    f.on("GET", "/v1/sync", { fail: true });
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    engine.setVisible(false);
+    expect([engine.state.get(), clock.pending]).toEqual([{ name: "hidden" }, 0]);
+    await clock.advance(60_000);
+    expect(f.requests).toHaveLength(1);
+    engine.setVisible(true);
+    await settle();
+    expect(f.requests).toHaveLength(2);
+    // The delays start again with the page's return, as the Swift loop's do with each run.
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 61_000 });
+  });
+
+  it("a page written as the page is hidden is still reported, and is no news of hera", async () => {
+    // The page's write is on its way when the page goes hidden: it lands, and the cursor with it.
+    class HidingCache extends Cache {
+      override applyPage(write: PageWrite, expectCursor: number): Promise<boolean> {
+        engine.setVisible(false);
+        return super.applyPage(write, expectCursor);
+      }
+    }
+    cache = new HidingCache(db);
+    makeEngine({ cache });
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001 }));
+    engine.setVisible(true);
+    await settle();
+    expect(await cache.cursor()).toBe(1001);
+    expect(changes).toEqual([pageChange({ items: [POLL], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    expect([states, asked().length, clock.pending]).toEqual([["syncing", "hidden"], 1, 0]);
+  });
+
+  it("stop ends everything, leaves the state as it is, and the engine does nothing more", async () => {
+    await goLive();
+    const [connection, reported] = [engine.connection.get(), changes.length];
+    engine.stop();
+    await settle();
+    expect(s.cancelled).toBe(true);
+    expect([engine.state.get(), clock.pending]).toEqual([{ name: "live" }, 0]);
+    engine.setVisible(false);
+    engine.setVisible(true);
+    engine.online();
+    await clock.advance(120_000);
+    expect([engine.state.get(), f.requests.length, changes.length]).toEqual([{ name: "live" }, 2, reported]);
+    expect(engine.connection.get()).toBe(connection);
+
+    // In a delay: the wait is gone, and no sync follows it.
+    await setUp();
+    f.on("GET", "/v1/sync", { fail: true });
+    engine.setVisible(true);
+    await settle();
+    engine.stop();
+    expect(clock.pending).toBe(0);
+    await clock.advance(120_000);
+    expect([engine.state.get(), f.requests.length]).toEqual([{ name: "backoff", untilMs: T0 + 1_000 }, 1]);
+  });
+});
+
+describe("a page (C2.4)", () => {
+  it("catchUpLoopsUntilHead", async () => {
+    f.on("GET", "/v1/sync", inTurn(page({ next: 500, head: 1012 }), page({ next: 1000, head: 1012 }), page({ next: 1012, head: 1012 })));
+    engine.setVisible(true);
+    await settle();
+    expect(syncsAfter()).toEqual(["after=0", "after=500", "after=1000"]);
+    expect(await cache.cursor()).toBe(1012);
+    // A page short of head asks the next and is no change of state.
+    expect(states).toEqual(["syncing", "connecting", "live"]);
+  });
+
+  // The first half of SyncEngineTests.appliesTheFixtureAndSetsTheBadge: the
+  // log of the sample stream-basic, as the Swift's FakeGateway serves it. The
+  // badge is W5's.
+  it("appliesTheFixtureAndSetsTheBadge", async () => {
+    const basic = parseJson(fixture("stream-basic")) as { events: { seq: number; item: string }[]; messages: { seq: number; message: string }[]; counts: JsonValue };
+    const listed = (parseJson(fixture("chat-messages")) as { messages: JsonObject[] }).messages;
+    const messages = basic.messages.map((entry) => event(entry.seq, "message", listed.find((message) => message["message_id"] === entry.message)));
+    const items = basic.events.map((entry) => itemEvent(entry.seq, entry.item));
+    f.on("GET", "/v1/sync", page({ events: [...messages, ...items], next: 1012, head: 1012, counts: basic.counts }));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    const kept = await cache.read();
+    expect([kept.items.length, kept.cursor, kept.counts?.badge]).toEqual([11, 1012, 6]);
+    expect([changes.length, changes[0]?.items.length, changes[0]?.messages.length]).toEqual([1, 12, 3]);
+  });
+
+  it("unknownEventAdvancesCursor", async () => {
+    const events = [
+      { seq: 5, at: "2026-11-07T22:20:00.000Z", type: "fleet2", data: {} },
+      { seq: 6, at: "2026-11-07T22:20:01.000Z", type: "item", data: { id: 7 } },
+      { seq: 7, at: "2026-11-07T22:20:02.000Z", type: "item", data: sample("c17-poll") },
+    ];
+    f.on("GET", "/v1/sync", page({ events, next: 7, head: 7 }));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    expect([await cache.cursor(), await cachedIds()]).toEqual([7, [POLL]]);
+  });
+
+  it("aPageWritesItsEventsAndSaysWhatItWrote", async () => {
+    const events = [event(1, "item", sample("c17-poll")), event(2, "message", MESSAGE), event(3, "hold", HOLD), event(4, "roster", device("bbbbbbbbbbbb", "iPad"))];
+    const counts = { unread: 0, blocking: 0, rest: 0, badge: 3, check: 0, unreachable: {} };
+    f.on("GET", "/v1/sync", page({ events, next: 4, head: 4, roster: [device(OWN, "iPhone")], counts, health: {}, serverTime: "2026-11-07T22:20:05.000Z" }));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    // A page that reaches head carries its server_time in its change.
+    expect(changes).toEqual([change({
+      items: [POLL], messages: [decodeChatMessage(MESSAGE)], holds: [decodeHold(HOLD)], counts, health: decodeHealth({}),
+      roster: [decodeDevice(device(OWN, "iPhone"))], audit: AUDIT, serverTime: "2026-11-07T22:20:05.000Z",
+    })]);
+    // The page's roster is the whole roster; its roster event is not read. A
+    // message and a hold are the change's alone: the cache keeps neither (7.3).
+    const kept = await cache.read();
+    expect(kept.roster?.map((entry) => entry.device_id)).toEqual([OWN]);
+    expect([kept.counts?.badge, kept.health, await cachedIds()]).toEqual([3, decodeHealth({}), [POLL]]);
+  });
+
+  it("two events of one item in a page name it once, and the later snapshot is the one kept", async () => {
+    const events = [itemEvent(1, "c17-poll", { state: "marked_read" }), itemEvent(2, "c17-poll")];
+    f.on("GET", "/v1/sync", page({ events, next: 2, head: 2 }));
+    engine.setVisible(true);
+    await settle();
+    expect(changes[0]?.items).toEqual([POLL]);
+    expect((await cache.read()).items.map((kept) => kept.state)).toEqual(["open"]);
+  });
+
+  it("onlyThePageThatReachesHeadCarriesItsServerTime", async () => {
+    f.on("GET", "/v1/sync", inTurn(page({ next: 1, head: 2, serverTime: "2026-11-07T22:21:06.000Z" }), page({ next: 2, head: 2, serverTime: "2026-11-07T22:21:07.000Z" })));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    expect(changes.map((reported) => reported.serverTime)).toEqual([null, "2026-11-07T22:21:07.000Z"]);
+    expect(changes.map((reported) => reported.counts)).toEqual([COUNTS, COUNTS]);      // each page still reports its change
+  });
+
+  it("a page short of head is written and reported, and is not yet a sync", async () => {
+    f.on("GET", "/v1/sync", inTurn(page({ events: [itemEvent(1, "c17-poll")], next: 1, head: 2 }), { fail: true }, page({ next: 2, head: 2 })));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    expect(changes).toEqual([pageChange({ items: [POLL] })]);
+    const kept = await cache.read();
+    expect([kept.cursor, kept.items.length, kept.syncedAt]).toEqual([1, 1, null]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    // The sync after the delay goes on from where the first came to, and the page that reaches head is the sync.
+    await clock.advance(1_000);
+    expect(syncsAfter()).toEqual(["after=0", "after=1", "after=1"]);
+    expect((await cache.read()).syncedAt).toBe(T0 + 1_000);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 1_000, lastSyncedMs: T0 + 1_000, refusalLine: null, clockOff: false });
+  });
+
+  it("the page's audit goes to its change, and each page is asked from the audit seq the device gives", async () => {
+    const audit = {
+      records: [{ seq: 905, body_sha256: "b73f69eaf157bc399acb4b111cae77140471b00d64c716e47fc3cac75e4caff6", hash: "23e197243b359ee3b640f5427dd928177819ec4f6b49b0953c7f2d2f66b7008b", op: "answer", device_id: OWN, answer_id: "0f8e5a52-3c1d-4b8e-9a77-5d2c8e1f6b10", message_id: null }],
+      head: 905, more: false, base: { seq: 0, hash: "0".repeat(64) },
+    };
+    let verified = 904;
+    makeEngine({ auditAfter: async () => verified });
+    f.on("GET", "/v1/sync", () => {
+      verified += 1;
+      return { status: 200, json: { ...(syncPage({ next: verified - 904, head: 2 }) as JsonObject), audit } };
+    });
+    engine.setVisible(true);
+    await settle();
+    expect(asked().slice(0, 2)).toEqual(["/v1/sync?after=0&limit=500&audit_after=904&build=" + BUILD, "/v1/sync?after=1&limit=500&audit_after=905&build=" + BUILD]);
+    expect(changes.map((reported) => reported.audit)).toEqual([audit, audit]);
+  });
+
+  it("whatCannotBeReadIsCountedAndShown", async () => {
+    const events = [{ seq: "one" }, event(2, "item", { id: 7 }), event(3, "fleet2", {}), event(4, "item", sample("c17-poll"))];
+    f.on("GET", "/v1/sync", inTurn(page({ events, next: 4, head: 4 }), RESYNC, page({ next: 3000, head: 3000 })));
+    f.on("GET", "/v1/items", { status: 200, json: { items: [sample("c17-steward"), { id: 7 }], head: 3000 } });
+    expect(engine.unreadable.get()).toBe(0);
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    expect(await cache.cursor()).toBe(4);
+    expect(itemsCouldNotBeRead(engine.unreadable.get())).toBe("2 items could not be read");
+    // A resync replaces what the skipped elements left stale, and counts its own.
+    s.end();
+    await clock.advance(1_000);
+    expect(states.slice(3)).toEqual(["backoff", "syncing", "resyncing", "syncing", "connecting", "live"]);
+    expect(await cache.cursor()).toBe(3000);
+    expect(itemsCouldNotBeRead(engine.unreadable.get())).toBe("1 item could not be read");
+    expect([itemsCouldNotBeRead(1), itemsCouldNotBeRead(12)]).toEqual(["1 item could not be read", "12 items could not be read"]);
+  });
+
+  it("aPageThatGoesNowhereEndsTheSync", async () => {
+    f.on("GET", "/v1/sync", page({ next: 0, head: 9 }));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    expect(f.requests).toHaveLength(1);
+    // Asking again from the same cursor would loop, and nothing of such a page is kept.
+    expect([changes, (await cache.read()).counts]).toEqual([[], null]);
+  });
+
+  it("aPageOvertakenOnItsWayIsReadAgainFromTheNewCursor", async () => {
+    const newer = sample("c17-poll");
+    const older = { ...newer, state: "marked_read" };
+    const badge = (n: number): JsonObject => ({ ...COUNTS, badge: n });
+    let first = true;
+    f.on("GET", "/v1/sync", async () => {
+      if (!first) return page({ next: 30, head: 30, counts: badge(2) });
+      first = false;
+      // While the first page is on its way, a frame of the stream, or another
+      // tab, stores the poll at seq 30 and moves the cursor there.
+      await cache.applyEvent(30, { item: decodeItem(newer) });
+      return page({ events: [event(20, "item", older)], next: 20, head: 30, counts: badge(1) });
+    });
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    expect(syncsAfter()).toEqual(["after=0", "after=30"]);
+    const kept = await cache.read();
+    expect([kept.items.map((entry) => entry.state), kept.cursor, kept.counts?.badge]).toEqual([["open"], 30, 2]);
+    expect(changes).toHaveLength(1);
+  });
+
+  it("a page overtaken on its way is not the sync's end, though it reached head", async () => {
+    let first = true;
+    f.on("GET", "/v1/sync", async () => {
+      if (!first) return page({ next: 30, head: 30 });
+      first = false;
+      // hera's head was 20 when it read the page; the cursor is at 30 before the page is back.
+      await cache.applyEvent(30, { item: item("c17-poll") });
+      return page({ events: [itemEvent(20, "prose-yesno")], next: 20, head: 20 });
+    });
+    engine.setVisible(true);
+    await settle();
+    expect(asked().map((request) => request.split("&")[0])).toEqual(["/v1/sync?after=0", "/v1/sync?after=30", "/v1/stream?after=30"]);
+    expect([await cachedIds(), await cache.cursor(), changes.length]).toEqual([[POLL], 30, 1]);
+  });
+
+  it("aDigestThatDiffersIsReportedWhileTheCheckIsOn", async () => {
+    let on = true;
+    makeEngine({ checkDigests: () => on, onDigestMismatch: (id) => { mismatches.push(id); } });
+    // The poll with another digest than its own, the yes/no as served, and a
+    // Positron item, withheld, which has no digest to compute.
+    const changed = itemEvent(1, "c17-poll", { display_digest: "0".repeat(64) });
+    f.on("GET", "/v1/sync", page({ events: [changed, itemEvent(2, "prose-yesno"), itemEvent(3, "c17-positron")], next: 3, head: 3 }));
+    engine.setVisible(true);
+    await settle();
+    expect(mismatches).toEqual([POLL]);
+    // A frame of the stream is checked as a page's item is.
+    s.push(sseOf(itemEvent(4, "prose-yesno", { display_digest: "0".repeat(64) })));
+    await settle();
+    expect(mismatches).toEqual([POLL, YESNO]);
+    // It is not looked for while the check is off, nor by an engine that was given none.
+    on = false;
+    s.push(sseOf(itemEvent(5, "c17-poll", { display_digest: "0".repeat(64) })));
+    await settle();
+    expect([await cache.cursor(), mismatches]).toEqual([5, [POLL, YESNO]]);
+    await setUp();
+    f.on("GET", "/v1/sync", page({ events: [changed], next: 1, head: 1 }));
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get(), mismatches]).toEqual([{ name: "live" }, []]);
+  });
+});
+
+describe("the resync (C2.5; 7.3)", () => {
+  it("a410FromTheSyncOrTheStreamResyncsWithoutReadingAnyHistory", async () => {
+    const open: Answer = { status: 200, json: { items: [sample("c17-poll"), sample("answered"), { id: 7 }], head: 2000 } };
+    // What the cache held before: an item hera no longer lists, at a cursor too far behind.
+    await cache.applyEvent(12, { item: item("prose-yesno") });
+    f.on("GET", "/v1/sync", inTurn(RESYNC, page({ next: 2000, head: 2000 })));
+    f.on("GET", "/v1/items", open);
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "resyncing", "syncing", "connecting", "live"]);
+    expect(asked()).toEqual([
+      "/v1/sync?after=12&limit=500&audit_after=0&build=" + BUILD, "/v1/items?state=open",
+      "/v1/sync?after=2000&limit=500&audit_after=0&build=" + BUILD, "/v1/stream?after=2000",   // the cursor is the open items' head before the next page
+    ]);
+    expect(await cachedIds()).toEqual([POLL]);                                         // the answered item is in no run of the stream
+    expect(engine.unreadable.get()).toBe(1);
+    expect(changes).toEqual([change({ items: [POLL, ANSWERED], resynced: true }), pageChange({ serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(f.requests.some((r) => r.path === "/v1/history")).toBe(false);
+
+    // The same with the 410 from the stream, before it starts.
+    await setUp();
+    let openings = 0;
+    f.on("GET", "/v1/sync", inTurn(page({ events: [itemEvent(1001, "prose-yesno")], next: 1001, head: 1001 }), page({ next: 2000, head: 2000 })));
+    f.on("GET", "/v1/stream", () => {
+      openings += 1;
+      if (openings === 1) return RESYNC;
+      s = new StreamScript();
+      return { status: 200, stream: s };
+    });
+    f.on("GET", "/v1/items", open);
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "connecting", "resyncing", "syncing", "connecting", "live"]);
+    expect(asked()).toEqual([
+      "/v1/sync?after=0&limit=500&audit_after=0&build=" + BUILD, "/v1/stream?after=1001", "/v1/items?state=open",
+      "/v1/sync?after=2000&limit=500&audit_after=0&build=" + BUILD, "/v1/stream?after=2000",
+    ]);
+    expect([await cachedIds(), engine.unreadable.get()]).toEqual([[POLL], 1]);
+    expect(changes[1]).toEqual(change({ items: [POLL, ANSWERED], resynced: true }));
+    expect(f.requests.some((r) => r.path === "/v1/history")).toBe(false);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false });
+  });
+
+  it("aSecondResyncInOneSyncIsARefusal", async () => {
+    f.on("GET", "/v1/sync", RESYNC);
+    f.on("GET", "/v1/items", { status: 200, json: { items: [], head: 3000 } });
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "resyncing", "syncing", "backoff"]);
+    expect(engine.connection.get().refusalLine).toBe("Too far behind: reloading.");
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/items", "/v1/sync"]);   // the Swift's fourth read the history
+    // The sync after the delay is another sync, and may resync again.
+    await clock.advance(1_000);
+    expect(states.slice(4)).toEqual(["syncing", "resyncing", "syncing", "backoff"]);
+  });
+
+  it("a 410 from the stream after the sync's own is a second one, and is a refusal too", async () => {
+    f.on("GET", "/v1/sync", inTurn(RESYNC, page({ next: 3000, head: 3000 })));
+    f.on("GET", "/v1/items", { status: 200, json: { items: [], head: 3000 } });
+    f.on("GET", "/v1/stream", RESYNC);
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "resyncing", "syncing", "connecting", "backoff"]);
+    expect(engine.connection.get().refusalLine).toBe("Too far behind: reloading.");
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/items", "/v1/sync", "/v1/stream"]);
+  });
+
+  it("a resync that hera refuses, or that brings no answer, backs off with nothing replaced", async () => {
+    await cache.applyEvent(12, { item: item("prose-yesno") });
+    f.on("GET", "/v1/sync", RESYNC);
+    f.on("GET", "/v1/items", inTurn({ fail: true }, NOT_FOUND));
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "resyncing", "backoff"]);
+    expect([engine.connection.get().refusalLine, await cachedIds(), await cache.cursor(), changes]).toEqual([null, [YESNO], 12, []]);
+    await clock.advance(1_000);
+    expect(states.slice(3)).toEqual(["syncing", "resyncing", "backoff"]);
+    expect(engine.connection.get().refusalLine).toBe("Item not found.");
+  });
+});
+
+describe("the stream's messages (C2.4)", () => {
+  it("theLiveLoopAppliesEachFrameAndReportsIt", async () => {
+    const counts = { unread: 0, blocking: 0, rest: 0, badge: 2, check: 0, unreachable: {} };
+    f.on("GET", "/v1/sync", page({ next: 10, head: 10, roster: [device(OWN, "iPhone")], counts }));
+    engine.setVisible(true);
+    await settle();
+    const mallory = device("bbbbbbbbbbbb", "Mallory's iPad");
+    const revoked = device("bbbbbbbbbbbb", "Mallory's iPad", "revoked");
+    await clock.advance(20_000);
+    for (const text of [
+      sseOf(event(11, "item", sample("c17-poll"))),
+      frame("event: counts", 'data: {"unread": 1, "blocking": 1, "rest": 0, "badge": 5, "check": 0, "unreachable": {}}'),
+      frame(": keepalive 2026-11-07T22:20:20.000Z"),
+      sseOf(event(12, "message", MESSAGE)),
+      sseOf(event(13, "hold", HOLD)),
+      sseOf(event(14, "roster", mallory)),
+      sseOf(event(15, "item", { id: 7 })),
+      frame("id: 16", "event: fleet2", "data: {}"),
+      frame("event: health", "data: {}"),
+      // A counts frame that cannot be read changes nothing; a log event that cannot be read is counted and passed.
+      frame("event: counts", "data: {}"),
+      frame("id: 17", "event: hold", "data: not JSON"),
+      sseOf(event(18, "roster", revoked)),
+    ]) s.push(text);
+    await settle();
+    const own = decodeDevice(device(OWN, "iPhone"));
+    expect(changes.slice(1)).toEqual([
+      change({ items: [POLL] }), change({ counts: { unread: 1, blocking: 1, rest: 0, badge: 5, check: 0, unreachable: {} } }),
+      change({ messages: [decodeChatMessage(MESSAGE)] }), change({ holds: [decodeHold(HOLD)] }),
+      change({ roster: [own, decodeDevice(mallory)] }),
+      change(), change(), change({ health: decodeHealth({}) }), change(), change(),
+      change({ roster: [own, decodeDevice(revoked)] }),
+    ]);
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/stream"]);
+    expect(f.requests[1]?.query).toBe("after=10");
+    const kept = await cache.read();
+    expect([kept.cursor, kept.items.map((entry) => entry.id)]).toEqual([18, [POLL]]);
+    expect(kept.roster?.map((entry) => entry.device_id + " " + entry.state)).toEqual([OWN + " active", "bbbbbbbbbbbb revoked"]);
+    // Where the Swift stores the frames' counts and health, here nothing of either is stored (7.4): the page's stand.
+    expect([kept.counts?.badge, kept.health]).toEqual([2, null]);
+    expect(itemsCouldNotBeRead(engine.unreadable.get())).toBe("2 items could not be read");
+    expect(engine.connection.get()).toEqual({ lastHeardMs: clock.now(), lastSyncedMs: T0, refusalLine: null, clockOff: false });
+    // The stream ends: the first delay.
+    s.end();
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: clock.now() + 1_000 });
+  });
+
+  it("aFrameWhoseWriteFailsLeavesTheCursorWhereItWas", async () => {
+    // A cache whose next write of an event is refused, once.
+    class FailingCache extends Cache {
+      failNext = false;
+      override applyEvent(seq: number, write: { item?: Item; device?: Device }): Promise<boolean> {
+        if (!this.failNext) return super.applyEvent(seq, write);
+        this.failNext = false;
+        return Promise.reject(new Error("the store refused the write"));
+      }
+    }
+    const failing = new FailingCache(db);
+    cache = failing;
+    makeEngine({ cache });
+    await goLive();
+    expect(await cache.cursor()).toBe(1001);
+    const first = s;
+    failing.failNext = true;
+    first.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect(first.cancelled).toBe(true);                                                // the stream is given up, not read on
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    expect(await cache.cursor()).toBe(1001);
+    expect(changes).toHaveLength(1);                                                   // the page's alone: none for 1002
+    await clock.advance(1_000);
+    expect(asked().slice(2)).toEqual(["/v1/sync?after=1001&limit=500&audit_after=0&build=" + BUILD, "/v1/stream?after=1001"]);
+    // hera replays what follows the cursor, and nothing was lost.
+    s.push(sseOf(itemEvent(1002, "prose-yesno")));
+    await settle();
+    expect([await cache.cursor(), await cachedIds(), changes.at(-1)]).toEqual([1002, [POLL, YESNO], change({ items: [YESNO] })]);
+  });
+
+  it("countsAndHealthFramesAreReportedAndNeverStored", async () => {
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll")], next: 1001, head: 1001, health: { at: "2026-11-07T22:20:05.000Z" } }));
+    engine.setVisible(true);
+    await settle();
+    s.push('event: counts\ndata: {"unread":45,"blocking":13,"rest":32,"badge":10,"check":1,"unreachable":{"clio":11}}\n\n');
+    await settle();
+    expect(changes.at(-1)).toEqual(change({ counts: { unread: 45, blocking: 13, rest: 32, badge: 10, check: 1, unreachable: { clio: 11 } } }));
+    s.push('event: health\ndata: {"at":"2026-11-07T22:20:20.000Z"}\n\n');
+    await settle();
+    expect(changes.at(-1)).toEqual(change({ health: decodeHealth({ at: "2026-11-07T22:20:20.000Z" }) }));
+    s.push('event: fleet\ndata: {"fleet_rev":13,"at":"2026-11-07T22:10:10.000Z"}\n\n');
+    await settle();
+    expect(changes.at(-1)).toEqual(change({ fleet: { fleet_rev: 13, at: "2026-11-07T22:10:10.000Z" } }));
+    const kept = await cache.read();
+    expect([kept.counts?.unread, kept.health?.at, kept.cursor]).toEqual([2, "2026-11-07T22:20:05.000Z", 1001]);   // the page's still, and the cursor has not moved
+    expect(engine.state.get()).toEqual({ name: "live" });
+  });
+
+  it("aStreamedEventTheDeviceCannotUseStillMovesTheCursor", async () => {
+    // A type this build does not list is passed silently; a log event that cannot be read is passed and counted.
+    const rows: [string, number][] = [
+      [frame("id: 11", "event: fleet2", "data: {}"), 0],
+      [frame("id: 11", "event: item", "data: not JSON"), 1],
+      [sseOf(event(11, "fleet2", {})).replace("event: fleet2", "event: item"), 0],    // an event of the log whose own type is not listed
+      [sseOf(event(11, "item", { id: 7 })), 1],
+    ];
+    for (const [text, unreadable] of rows) {
+      await setUp();
+      await goLive(10, []);
+      s.push(text);
+      await settle();
+      expect([await cache.cursor(), changes.at(-1), changes.length]).toEqual([11, change(), 2]);
+      expect(engine.unreadable.get()).toBe(unreadable);
+    }
+  });
+
+  it("a frame of another name moves the cursor only to an id that is a whole number", async () => {
+    await goLive(10, []);
+    for (const id of ["12x", "-13", "1.5", "", "9007199254740993", "1e3", "0x20", " 15", "+16"]) s.push(frame("id: " + id, "event: fleet2", "data: {}"));
+    await settle();
+    expect(await cache.cursor()).toBe(10);
+    s.push(frame("id: 14", "event: fleet2", "data: {}"));
+    await settle();
+    expect(await cache.cursor()).toBe(14);
+    // One that is behind the cursor moves nothing back.
+    s.push(frame("id: 12", "event: fleet2", "data: {}"));
+    await settle();
+    expect([await cache.cursor(), engine.state.get()]).toEqual([14, { name: "live" }]);
+  });
+
+  it("everyFrameAndCommentIsHeard", async () => {
+    await goLive(0, []);
+    expect(engine.connection.get().lastHeardMs).toBe(T0);
+    // Ten seconds pass before each: the frames are heard at +10 and +20, the comment at +30.
+    for (const [text, heard] of [[COUNTS_FRAME, 10_000], [COUNTS_FRAME, 20_000], [frame(": keepalive 2026-11-07T22:20:35.000Z"), 30_000]] as const) {
+      await clock.advance(10_000);
+      s.push(text);
+      await settle();
+      expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + heard, lastSyncedMs: T0, refusalLine: null, clockOff: false });
+    }
+    // The second sync is refused: when the device last heard hera stands.
+    f.on("GET", "/v1/sync", NOT_FOUND);
+    s.end();
+    await clock.advance(1_000);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 30_000, lastSyncedMs: T0, refusalLine: "Item not found.", clockOff: false });
+  });
+
+  it("theStreamLeavesAloneWhatASyncAlreadyApplied", async () => {
+    const newer = sample("c17-poll");
+    const older = { ...newer, state: "marked_read" };
+    await goLive(20, [event(20, "item", newer)]);
+    s.push(sseOf(event(19, "item", older)));
+    s.push(sseOf(event(20, "message", MESSAGE)));
+    await settle();
+    const kept = await cache.read();
+    expect([kept.items.map((entry) => entry.state), kept.cursor]).toEqual([["open"], 20]);
+    // Where the Swift reports a change that carries nothing, here nothing is reported.
+    expect(changes).toHaveLength(1);
+    expect(engine.state.get()).toEqual({ name: "live" });
+  });
+});
+
+describe("refusals and failures (7.4)", () => {
+  it("revocationCallsTheWipeAndEndsUnpaired", async () => {
+    const order: string[] = [];
+    const deps: Partial<SyncDeps> = {
+      onRevoked: async () => {
+        wipes += 1;
+        order.push("the wipe begins");
+        await wipeAll(db);
+        order.push("the wipe is done");
+      },
+      onChange: (reported) => {
+        changes.push(reported);
+        order.push(reported.revoked ? "revoked" : "changed");
+      },
+    };
+    await cache.applyEvent(5, { item: item("c17-poll") });
+    makeEngine({ ...deps, lastSyncedMs: 1_794_000_000_000 });
+    f.on("GET", "/v1/sync", REVOKED);
+    engine.setVisible(true);
+    await settle();
+    expect([wipes, order]).toEqual([1, ["the wipe begins", "the wipe is done", "revoked"]]);
+    expect(changes).toEqual([change({ revoked: true })]);
+    expect([states, clock.pending]).toEqual([["syncing", "unpaired"], 0]);
+    // What the device last synced went with the store.
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    expect([await cache.cursor(), await cachedIds()]).toEqual([0, []]);
+    // Unpaired for good: nothing is sent, whatever the page does.
+    engine.setVisible(true);
+    engine.online();
+    engine.setVisible(false);
+    engine.setVisible(true);
+    await clock.advance(120_000);
+    expect([f.requests.length, engine.state.get(), wipes]).toEqual([1, { name: "unpaired" }, 1]);
+
+    // The same from the stream.
+    await setUp();
+    order.length = 0;
+    makeEngine(deps);
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(1001, "c17-poll"), { seq: "one" }], next: 1001, head: 1001 }));
+    f.on("GET", "/v1/stream", () => {
+      // What the sync counted as unreadable, and when it reached head, go with the store.
+      order.push("unreadable " + String(engine.unreadable.get()) + ", synced " + String(engine.connection.get().lastSyncedMs === T0));
+      return REVOKED;
+    });
+    engine.setVisible(true);
+    await settle();
+    expect([wipes, order]).toEqual([1, ["changed", "unreadable 1, synced true", "the wipe begins", "the wipe is done", "revoked"]]);
+    expect(changes.at(-1)).toEqual(change({ revoked: true }));
+    expect([states, clock.pending]).toEqual([["syncing", "connecting", "unpaired"], 0]);
+    expect([engine.connection.get().lastSyncedMs, engine.unreadable.get()]).toEqual([null, 0]);
+    engine.setVisible(true);
+    engine.online();
+    await clock.advance(120_000);
+    expect([f.requests.map((r) => r.path), engine.state.get()]).toEqual([["/v1/sync", "/v1/stream"], { name: "unpaired" }]);
+  });
+
+  it("a wipe in hand when the page is hidden is still reported when it ends, and a page shown meanwhile waits for it", async () => {
+    let finish = (): void => undefined;
+    makeEngine({ onRevoked: () => new Promise<void>((resolve) => { wipes += 1; finish = resolve; }) });
+    f.on("GET", "/v1/sync", REVOKED);
+    engine.setVisible(true);
+    await settle();
+    expect([wipes, engine.state.get()]).toEqual([1, { name: "syncing" }]);
+    engine.setVisible(false);
+    engine.setVisible(true);
+    await settle();
+    // The loop that was aborted has the wipe in hand still: the next has not begun.
+    expect([f.requests.length, states]).toEqual([1, ["syncing", "hidden", "syncing"]]);
+    finish();
+    await settle();
+    // The stores are empty whatever the page shows: the device is unpaired, and the loop that waited never runs.
+    expect([states.at(-1), changes, f.requests.length, wipes]).toEqual(["unpaired", [change({ revoked: true })], 1, 1]);
+
+    // One that fails after the page was hidden is that loop's end, without a delay; the next loop syncs.
+    await setUp();
+    let fail = (): void => undefined;
+    makeEngine({ onRevoked: () => new Promise<void>((_resolve, reject) => { wipes += 1; fail = () => { reject(new Error("the wipe failed")); }; }) });
+    f.on("GET", "/v1/sync", inTurn(REVOKED, page({ next: 0, head: 0 })));
+    engine.setVisible(true);
+    await settle();
+    engine.setVisible(false);
+    engine.setVisible(true);
+    await settle();
+    expect(f.requests).toHaveLength(1);
+    fail();
+    await settle();
+    expect(states).toEqual(["syncing", "hidden", "syncing", "connecting", "live"]);
+    expect([f.requests.map((r) => r.path), changes.map((reported) => reported.revoked), clock.pending]).toEqual([["/v1/sync", "/v1/sync", "/v1/stream"], [false], 1]);
+  });
+
+  it("aWipeThatFailsIsNotReportedAndTheNextSyncWipesAgain", async () => {
+    let tableAway = true;
+    makeEngine({
+      onRevoked: async () => {
+        wipes += 1;
+        if (tableAway) throw new Error("the wipe failed");
+        await wipeAll(db);
+      },
+    });
+    const counts = { unread: 1, blocking: 0, rest: 1, badge: 1, check: 0, unreachable: {} };
+    f.on("GET", "/v1/sync", inTurn(page({ events: [itemEvent(1, "c17-poll")], next: 1, head: 1, counts }), REVOKED));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+
+    // The stream ends, and the sync after it is refused: the wipe fails.
+    s.end();
+    await clock.advance(1_000);
+    expect(wipes).toBe(1);
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 3_000 });
+    expect(changes.map((reported) => reported.revoked)).toEqual([false]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false });
+    expect([await cachedIds(), await cache.cursor()]).toEqual([[POLL], 1]);
+
+    // With the store back, the next sync is refused in the same way, and the wipe works.
+    tableAway = false;
+    await clock.advance(2_000);
+    expect(wipes).toBe(2);
+    expect(changes.map((reported) => reported.revoked)).toEqual([false, true]);
+    expect(changes.at(-1)).toEqual(change({ revoked: true }));
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: false });
+    expect([await cachedIds(), await cache.cursor(), engine.state.get()]).toEqual([[], 0, { name: "unpaired" }]);
+    expect(f.requests.map((r) => r.path)).toEqual(["/v1/sync", "/v1/stream", "/v1/sync", "/v1/sync"]);
+    expect(clock.pending).toBe(0);
+  });
+
+  it("aClockRefusalShowsTheClockMarkAndBacksOff", async () => {
+    f.on("GET", "/v1/sync", inTurn(STALE, page({ next: 0, head: 0 })));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.connection.get()).toEqual({ lastHeardMs: null, lastSyncedMs: null, refusalLine: null, clockOff: true });
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    await clock.advance(1_000);
+    expect(engine.state.get()).toEqual({ name: "live" });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0 + 1_000, lastSyncedMs: T0 + 1_000, refusalLine: null, clockOff: false });
+
+    // The same refusal of the stream: the mark, and the delay.
+    await setUp();
+    f.on("GET", "/v1/sync", page({ next: 0, head: 0 }));
+    f.on("GET", "/v1/stream", STALE);
+    engine.setVisible(true);
+    await settle();
+    expect(states).toEqual(["syncing", "connecting", "backoff"]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: true });
+  });
+
+  it("failuresGoOfflineAndOnlyASuccessClearsTheRefusal", async () => {
+    const limited: Answer = { status: 429, json: { error: { code: "rate_limited", reason: "Too many requests: wait 5 s.", args: {}, retry_after_s: 5 } } };
+    const never = { lastHeardMs: null, lastSyncedMs: null };
+    // hera refuses for the clock, then for the rate; then no answer comes; then one that cannot be read; then a page.
+    f.on("GET", "/v1/sync", inTurn(STALE, limited, { fail: true }, { status: 200, json: { events: [] } }, page({ next: 0, head: 0 }), { fail: true }));
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: null, clockOff: false });
+    engine.setVisible(true);
+    await settle();
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: null, clockOff: true });
+    await clock.advance(1_000);
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true });
+    await clock.advance(2_000);
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true });
+    await clock.advance(4_000);
+    expect(engine.connection.get()).toEqual({ ...never, refusalLine: "Too many requests: wait 5 s.", clockOff: true });
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 15_000 });
+    await clock.advance(8_000);
+    const synced = clock.now();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    expect(engine.connection.get()).toEqual({ lastHeardMs: synced, lastSyncedMs: synced, refusalLine: null, clockOff: false });
+    await clock.advance(5_000);
+    s.fail();
+    await settle();
+    await clock.advance(16_000);
+    expect(states.slice(-3)).toEqual(["backoff", "syncing", "backoff"]);
+    expect(engine.connection.get()).toEqual({ lastHeardMs: synced, lastSyncedMs: synced, refusalLine: null, clockOff: false });
+    expect(changes).toHaveLength(1);
+  });
+
+  it("aDeviceWithoutAnIdSendsNothing", async () => {
+    identity = { ...identity, deviceId: null };
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    expect(f.requests).toEqual([]);
+  });
+
+  it("a cache that cannot be read backs off, and nothing is sent from a cursor that is not known", async () => {
+    class UnreadableCache extends Cache {
+      override cursor(): Promise<number> {
+        return Promise.reject(new Error("the store could not be read"));
+      }
+    }
+    makeEngine({ cache: new UnreadableCache(db) });
+    engine.setVisible(true);
+    await settle();
+    expect([engine.state.get(), f.requests.length]).toEqual([{ name: "backoff", untilMs: T0 + 1_000 }, 0]);
+  });
+});
+
+describe("the delays (C2.4)", () => {
+  it("theDelaysClimbAndOnlineSkipsTheRest", async () => {
+    f.on("GET", "/v1/sync", { fail: true });
+    engine.setVisible(true);
+    await settle();
+    for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]) {
+      expect(engine.state.get()).toEqual({ name: "backoff", untilMs: clock.now() + delay });
+      await clock.advance(delay);
+    }
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: clock.now() + 30_000 });
+    expect(f.requests).toHaveLength(8);
+    await clock.advance(5_000);
+    expect(clock.pending).toBe(1);
+    engine.online();
+    expect(engine.state.get()).toEqual({ name: "syncing" });                           // at once
+    expect(clock.pending).toBe(0);                                                     // the pending sleep is gone
+    await settle();
+    expect(f.requests).toHaveLength(9);
+    // Being online proves nothing: the next failure waits the next delay.
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: clock.now() + 30_000 });
+    expect(states.slice(-3)).toEqual(["backoff", "syncing", "backoff"]);
+  });
+
+  it("online changes nothing but a delay", async () => {
+    engine.online();
+    expect([engine.state.get(), f.requests.length]).toEqual([{ name: "hidden" }, 0]);
+    await goLive();
+    engine.online();
+    await settle();
+    expect([engine.state.get(), f.requests.length, states]).toEqual([{ name: "live" }, 2, ["syncing", "connecting", "live"]]);
+  });
+
+  it("aStreamThatLivedAMinuteStartsTheDelaysAgain", async () => {
+    f.on("GET", "/v1/sync", inTurn({ fail: true }, { fail: true }, page({ next: 0, head: 0 })));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 1_000 });
+    await clock.advance(1_000);
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: T0 + 3_000 });
+    await clock.advance(2_000);
+    expect(engine.state.get()).toEqual({ name: "live" });
+    // A frame every 30 s keeps the stream open a minute.
+    for (let frames = 0; frames < 2; frames += 1) {
+      await clock.advance(30_000);
+      s.push(COUNTS_FRAME);
+      await settle();
+    }
+    s.end();
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: clock.now() + 1_000 });
+
+    // One that lived less goes on to the next delay.
+    await setUp();
+    f.on("GET", "/v1/sync", inTurn({ fail: true }, { fail: true }, page({ next: 0, head: 0 })));
+    engine.setVisible(true);
+    await clock.advance(3_000);
+    await clock.advance(30_000);
+    s.push(COUNTS_FRAME);
+    await clock.advance(29_999);
+    s.end();
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "backoff", untilMs: clock.now() + 4_000 });
+  });
+});
