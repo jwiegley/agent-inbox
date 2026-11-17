@@ -46,7 +46,7 @@ async function pairAs(db: IDBDatabase, deviceId: string): Promise<string> {
   const key = await generateKey();
   await keys.stage(key, FLOW);
   await keys.accepted({ point: key.point, flow: FLOW }, deviceId, T0, "170315");
-  await commitPairing(db);
+  expect(await commitPairing(db, deviceId)).toBe("promoted");
   return key.point;
 }
 
@@ -141,7 +141,7 @@ describe("the two writes over every store", () => {
     expect(await counts(db, OTHERS)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
 
     const opened = vi.spyOn(db, "transaction");
-    expect(await commitPairing(db)).toBe("bbbbbbbbbbbb");
+    expect(await commitPairing(db, "bbbbbbbbbbbb")).toBe("promoted");
     expect(opened.mock.calls).toEqual([[STORES, "readwrite"]]);
     opened.mockRestore();
 
@@ -154,6 +154,42 @@ describe("the two writes over every store", () => {
     expect(await counts(db, OTHERS)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
   });
 
+  // K2 of the closing wave: the pending slot is every tab's, and the commit is one device's.
+  it("commitPairingPromotesOnlyThePendingKeyOfTheDeviceHeraAnswered", async () => {
+    const db = await openDb(new IDBFactory());
+    const keys = new KeyStore(db);
+    const pointA = await pairAs(db, "aaaaaaaaaaaa");
+    const b = await generateKey();
+    await keys.stage(b, FLOW);
+    await keys.accepted({ point: b.point, flow: FLOW }, "bbbbbbbbbbbb", T0, "734394");
+    await fillOthers(db);
+
+    // hera answered another device than the pending record's: nothing is promoted, nothing emptied, and the caller is told.
+    for (const answered of ["cccccccccccc", ""]) {
+      expect(await commitPairing(db, answered), answered).toBe("other");
+      expect([(await keys.active())?.point, (await keys.active())?.deviceId]).toEqual([pointA, "aaaaaaaaaaaa"]);
+      expect(await keys.pending()).toMatchObject({ point: b.point, deviceId: "bbbbbbbbbbbb" });
+      expect(await counts(db, OTHERS)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+    }
+
+    // The device of the pending record: promoted, and the other stores emptied.
+    expect(await commitPairing(db, "bbbbbbbbbbbb")).toBe("promoted");
+    expect([(await keys.active())?.point, (await keys.active())?.deviceId, await keys.pending()]).toEqual([b.point, "bbbbbbbbbbbb", null]);
+    expect(await counts(db, OTHERS)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+
+    // The same device again, as from a second tab that waited on the same key: it is the active one
+    // already, and what the pairing has written since is not emptied a second time.
+    await fillOthers(db);
+    const c = await generateKey();
+    await keys.stage(c, FLOW);
+    expect(await commitPairing(db, "bbbbbbbbbbbb")).toBe("already");
+    expect([(await keys.active())?.point, (await keys.pending())?.point]).toEqual([b.point, c.point]);
+    expect(await counts(db, OTHERS)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+    // The device the pairing replaced is no pending record's and no longer the active one's.
+    expect(await commitPairing(db, "aaaaaaaaaaaa")).toBe("other");
+    expect((await keys.active())?.deviceId).toBe("bbbbbbbbbbbb");
+  });
+
   it("commitPairing refuses a key hera has not named, and changes nothing", async () => {
     const db = await openDb(new IDBFactory());
     const keys = new KeyStore(db);
@@ -162,8 +198,8 @@ describe("the two writes over every store", () => {
     const b = await generateKey();
     await keys.stage(b, FLOW);
 
-    // Staged, and never accepted: the record has no device id.
-    await expect(commitPairing(db)).rejects.toThrow();
+    // Staged, and never accepted: the record has no device id, and so is no device's.
+    expect(await commitPairing(db, "bbbbbbbbbbbb")).toBe("other");
     const kept = await keys.active();
     expect([kept?.point, kept?.deviceId]).toEqual([pointA, "aaaaaaaaaaaa"]);
     expect(await signsUnder(kept!.privateKey, pointA)).toBe(true);
@@ -172,7 +208,7 @@ describe("the two writes over every store", () => {
 
     // No pending record at all: the same.
     expect(await keys.dropPending({ point: b.point, flow: FLOW })).toBe(true);
-    await expect(commitPairing(db)).rejects.toThrow();
+    expect(await commitPairing(db, "bbbbbbbbbbbb")).toBe("other");
     const still = await keys.active();
     expect([still?.point, still?.deviceId]).toEqual([pointA, "aaaaaaaaaaaa"]);
     expect(await keys.pending()).toBeNull();
@@ -189,7 +225,8 @@ describe("the two writes over every store", () => {
       const tx = db.transaction("key", "readwrite");
       tx.objectStore("key").put({ private_key: privateKey, point, device_id: deviceId, posted_at: T0, code: "734394" }, "pending");
       await committed(tx);
-      await expect(commitPairing(db), String(deviceId)).rejects.toThrow();
+      expect(await commitPairing(db, "7"), String(deviceId)).toBe("other");
+      expect(await commitPairing(db, String(deviceId)), String(deviceId)).toBe("other");
       expect((await keys.active())?.point).toBe(pointA);
       expect(await counts(db, OTHERS)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
     }

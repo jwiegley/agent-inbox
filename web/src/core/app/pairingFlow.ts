@@ -19,7 +19,8 @@
 // 5. An answer hera gives only to a device it has taken, a 200 or a 410
 //    `resync`, is the proof. Then, and only then, the pending key becomes the
 //    active one, in one transaction with the wipe a new pairing brings
-//    (commitPairing of store/db.ts).
+//    (commitPairing of store/db.ts). The commit is for the device hera
+//    answered: a pending record of any other is not made the page's key.
 //
 // So the key of a working pairing, and its stores, stay as they were through
 // every way an attempt can fail, and a key hera may never confirm is never
@@ -42,6 +43,7 @@ import type { GatewayClient, Identity } from "../net/client";
 import { pair, sync } from "../net/endpoints";
 import { Cell } from "../observe";
 import { commitPairing } from "../store/db";
+import type { Commit } from "../store/db";
 import { newUuid } from "../wire/ids";
 import { codeFromPaste } from "./pairLink";
 
@@ -93,18 +95,22 @@ export interface PairingDeps {
   beforeCommit: () => Promise<void>;
   // The key of `deviceId` is the active one, and the stores are a new pairing's.
   onPaired: (deviceId: string) => Promise<void>;
+  // hera took the device and the key store holds no key of it, pending or
+  // active: nothing was committed, and the stores are as they were. Whatever
+  // beforeCommit ended may begin again.
+  onUncommitted: () => Promise<void>;
   // Makes a pairing's key; crypto/key.ts's generateKey unless given.
   generateKey?: () => Promise<NewKey>;
 }
 
 // The functions of PairingDeps, each to be called with no receiver.
-type Functions = Required<Pick<PairingDeps, "clientFor" | "now" | "sleep" | "persist" | "beforeCommit" | "onPaired" | "generateKey">>;
+type Functions = Required<Pick<PairingDeps, "clientFor" | "now" | "sleep" | "persist" | "beforeCommit" | "onPaired" | "onUncommitted" | "generateKey">>;
 
 // The page's own functions refuse to run as members of another object, the
 // one that holds them here included. So each function is taken out of `deps`
 // once and called by its own name, as client.ts does.
 function detached(deps: PairingDeps): Functions {
-  const { clientFor, now, sleep, persist, beforeCommit, onPaired, generateKey: makeKey = generateKey } = deps;
+  const { clientFor, now, sleep, persist, beforeCommit, onPaired, onUncommitted, generateKey: makeKey = generateKey } = deps;
   return {
     clientFor: (identity) => clientFor(identity),
     now: () => now(),
@@ -112,6 +118,7 @@ function detached(deps: PairingDeps): Functions {
     persist: () => persist(),
     beforeCommit: () => beforeCommit(),
     onPaired: (deviceId) => onPaired(deviceId),
+    onUncommitted: () => onUncommitted(),
     generateKey: () => makeKey(),
   };
 }
@@ -300,7 +307,7 @@ export class PairingFlow {
     }
     if (this.#turn !== turn) return;
     this.step.set({ name: "confirm", code: groupCode(own), line: null });
-    void this.#wait(turn, { ...identity, deviceId }, postedAt);
+    void this.#wait(turn, { ...identity, deviceId }, deviceId, postedAt);
   }
 
   // At each open of the page: takes up a wait that a reload interrupted, and
@@ -351,7 +358,7 @@ export class PairingFlow {
       return;
     }
     this.step.set({ name: "confirm", code: groupCode(code), line: null });
-    void this.#wait(turn, { deviceId, privateKey: pending.privateKey, point: pending.point }, postedAt);
+    void this.#wait(turn, { deviceId, privateKey: pending.privateKey, point: pending.point }, deviceId, postedAt);
   }
 
   // Ends whatever is in flight: the wait stops, the pending key it held is
@@ -418,7 +425,7 @@ export class PairingFlow {
   // network neither ends the wait nor drops a key hera may be taking. The
   // 600 s are looked at between two polls: one on its way at that moment is
   // heard out first, and hera's proof in it still counts.
-  async #wait(turn: Turn, identity: Identity, postedAt: number): Promise<void> {
+  async #wait(turn: Turn, identity: Identity, deviceId: string, postedAt: number): Promise<void> {
     // Nothing of the log is wanted, only whether hera answers the device.
     const poll = sync({ after: 0, limit: 1, auditAfter: 0, build: this.#bundle });
     // When hera drops the pending device, by the page's clock.
@@ -438,7 +445,7 @@ export class PairingFlow {
       if (this.#turn !== turn) return;
       switch (answer.is) {
         case "taken":
-          await this.#commit(turn);
+          await this.#commit(turn, deviceId);
           return;
         case "lapsed":
           await this.#fail(turn, pairingLapsed);
@@ -460,15 +467,34 @@ export class PairingFlow {
     }
   }
 
-  // Step 5: hera has taken the device. From here nothing ends the turn.
-  // beforeCommit is awaited, then the pending key is made the active one and
-  // the other stores are emptied, in one transaction; while either rejects it
-  // is tried again every POLL_MS, and never given up, since hera holds the
-  // key. Until the commit resolves the active key is whatever it was.
-  async #commit(turn: Turn): Promise<void> {
+  // Step 5: hera has taken `deviceId`. From here nothing ends the turn.
+  // beforeCommit is awaited, then the pending key of that device is made the
+  // active one and the other stores are emptied, in one transaction; while
+  // either rejects it is tried again every POLL_MS, and never given up, since
+  // hera holds the key. Until the commit resolves the active key is whatever
+  // it was.
+  //
+  // A commit that was made says what it found. The key is the active one,
+  // by this commit or by another tab's that waited on the same key: the step
+  // is `paired`. Or the store holds no key of the device, the pending record
+  // being gone or another attempt's: no later try could find one, so the
+  // attempt ends with the keys' line, and the app is told that nothing changed.
+  async #commit(turn: Turn, deviceId: string): Promise<void> {
     turn.committing = true;
-    const deviceId = await this.#committed(turn);
+    const found = await this.#committed(turn, deviceId);
     this.#turn = null;
+    if (found === "other") {
+      this.#code = null;
+      this.step.set({ name: "failed", line: pairingKeysUnusable });
+      // A record that is still the turn's is not the device's, and goes; another attempt's stays.
+      await this.#leave(turn);
+      try {
+        await this.#fn.onUncommitted();
+      } catch {
+        // The attempt is over whatever the app could not do after it.
+      }
+      return;
+    }
     turn.own = null;
     this.step.set({ name: "paired" });
     try {
@@ -478,14 +504,14 @@ export class PairingFlow {
     }
   }
 
-  // The device id of the key once it is the active one.
-  async #committed(turn: Turn): Promise<string> {
+  // What the commit for `deviceId` found, once one was made.
+  async #committed(turn: Turn, deviceId: string): Promise<Commit> {
     let prepared = false;
     for (;;) {
       try {
         if (!prepared) await this.#fn.beforeCommit();
         prepared = true;
-        return await commitPairing(this.#db);
+        return await commitPairing(this.#db, deviceId);
       } catch {
         // Only wake() cuts this wait short: the end of a turn does not reach a commit.
         await this.#nap(turn, POLL_MS, null);

@@ -138,7 +138,7 @@ function tapsMakeTheTestKey(): void {
 async function pairedAs(deviceId: string, key: NewKey): Promise<void> {
   await keys.stage(key, GONE);
   await keys.accepted({ point: key.point, flow: GONE }, deviceId, T0 - DAY_MS, "239620");
-  await commitPairing(db);
+  expect(await commitPairing(db, deviceId)).toBe("promoted");
 }
 
 // The cache as a sync that reached head at `syncedAt` left it: the sample c17-poll, the cursor 1001 and KEPT.
@@ -593,6 +593,22 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
     // 0 and its cache empty, as the commit left them.
     expect(f.requests.slice(sent).map((asks) => [keyId(asks), asks.path + "?" + asks.query])).toEqual([[DEVICE + ".sig", FIRST_SYNC], [DEVICE + ".sig", "/v1/stream?after=0"]]);
     expect(await cache.read()).toMatchObject({ cursor: 0, items: [] });
+  });
+
+  // K2 of the closing wave: hera took the device, and the pending record is another attempt's by then.
+  it("aCommitThatFindsAnotherKeyLeavesThePairingInForceRunning", async () => {
+    const app = await liveAsEarlier();
+    await toConfirm(app);
+    // Another tab's tap staged its own key over the pending record.
+    await keys.stage(await generateKey(), "another-tab");
+    f.on("GET", "/v1/sync", syncBy({ [EARLIER]: ONE_ITEM(), [DEVICE]: page({ next: 0, head: 0 }) }));
+    await clock.advance(POLL_MS);
+    // Nothing was committed: the attempt ends with its line, and the pairing in force works again.
+    expect(app.pairing.step.get()).toEqual({ name: "failed", line: "Pairing failed: this device's keys could not be used" });
+    expect([app.phase.get(), app.device.get()?.deviceId, app.syncState.get(), (await keys.active())?.deviceId]).toEqual(["paired", EARLIER, { name: "live" }, EARLIER]);
+    expect([(await keys.pending())?.flow, (await cache.read()).items.map((kept) => kept.id)]).toEqual(["another-tab", [POLL]]);
+    // The stream it had was given up before the commit was tried, and a new one is open.
+    expect([streams.length, streams[0]!.cancelled, streams[1]!.cancelled]).toEqual([2, true, false]);
   });
 
   it("storageSaysWhetherItPersists", async () => {

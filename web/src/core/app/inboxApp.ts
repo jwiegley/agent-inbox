@@ -190,6 +190,8 @@ export class InboxApp {
         if (this.#inForce !== null) this.#end(this.#inForce);
       },
       onPaired: () => this.#open(),
+      // Nothing was committed: the pairing in force, which beforeCommit ended, works again.
+      onUncommitted: () => this.#open(),
     });
   }
 

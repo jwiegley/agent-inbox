@@ -110,7 +110,7 @@ describe("the key's two slots (5.2, 7.3)", () => {
     const a = await generateKey();
     await keys.stage(a, FLOW);
     await keys.accepted({ point: a.point, flow: FLOW }, "aaaaaaaaaaaa", T0, "170315");
-    expect(await commitPairing(db)).toBe("aaaaaaaaaaaa");
+    expect(await commitPairing(db, "aaaaaaaaaaaa")).toBe("promoted");
     const active = (await keys.active())!;
     expect(Object.keys(active).sort()).toEqual(["deviceId", "point", "privateKey"]);
     expect([active.point, active.deviceId]).toEqual([a.point, "aaaaaaaaaaaa"]);
@@ -222,7 +222,7 @@ describe("the key's two slots (5.2, 7.3)", () => {
     const writer = new KeyStore(first);
     await writer.stage(key, FLOW);
     await writer.accepted({ point: key.point, flow: FLOW }, "7c1e2b9a40d3", T0, "734394");
-    expect(await commitPairing(first)).toBe("7c1e2b9a40d3");
+    expect(await commitPairing(first, "7c1e2b9a40d3")).toBe("promoted");
     first.close();
 
     const second = await openDb(factory);

@@ -72,36 +72,46 @@ function deviceIdOf(record: unknown): string | null {
   return typeof record.device_id === "string" ? record.device_id : null;
 }
 
-// Makes the pending key the active one, once hera has taken the device (the
-// design, 5.2, step 6), and resolves with its device id. One transaction over
-// all nine stores: every store but `key` is emptied, since a new pairing
+// What a commit found in the store `key`.
+// - promoted: the pending record was the device's, and is the active one now.
+// - already: the active record is the device's already, as after the commit of
+//   another tab that waited on the same key. Nothing was written.
+// - other: neither record is the device's: none is pending, or hera never
+//   named the pending one, or it is another attempt's. Nothing was written.
+export type Commit = "promoted" | "already" | "other";
+
+// Makes the pending key of `deviceId` the active one, once hera has answered
+// that device as one it has taken (the design, 5.2, step 6). One transaction
+// over all nine stores: every store but `key` is emptied, since a new pairing
 // starts clean (5.2, E4); in `key` the pending record takes the active one's
 // place and is then deleted. So no reader ever finds the new key beside the
 // old pairing's data, or two active keys, or none.
 //
-// It rejects, with nothing changed, when no record is pending or the pending
-// one has no device id: hera has not named that key, and it cannot be the
-// pairing's.
-export async function commitPairing(db: IDBDatabase): Promise<string> {
+// The pending slot is every tab's of the browser (7.8), so the record in it
+// is promoted only where it is that device's: hera's proof was for one key,
+// and no other becomes the page's own by it. Any other record is left as it
+// is, with nothing emptied, and the caller is told which. It rejects only
+// when the transaction itself fails, and then nothing was written either.
+export async function commitPairing(db: IDBDatabase, deviceId: string): Promise<Commit> {
   const tx = db.transaction([...STORES], "readwrite");
   const done = committed(tx);
   const keys = tx.objectStore("key");
   const read = keys.get(PENDING);
-  // The writes are asked for inside the read's own event, while the transaction is surely still active.
-  const named = new Promise<string | null>((resolve) => {
+  const found = new Promise<Commit>((resolve) => {
+    // The writes are asked for inside a read's own event, while the transaction is surely still active.
     read.addEventListener("success", () => {
       const pending: unknown = read.result;
-      const deviceId = deviceIdOf(pending);
-      if (deviceId !== null) {
+      if (deviceIdOf(pending) === deviceId) {
         for (const name of STORES) if (name !== "key") tx.objectStore(name).clear();
         keys.put(pending, ACTIVE);
         keys.delete(PENDING);
+        resolve("promoted");
+        return;
       }
-      resolve(deviceId);
+      const active = keys.get(ACTIVE);
+      active.addEventListener("success", () => resolve(deviceIdOf(active.result) === deviceId ? "already" : "other"));
     });
   });
   await done;
-  const deviceId = await named;
-  if (deviceId === null) throw new Error("no pending key that hera has named");
-  return deviceId;
+  return found;
 }

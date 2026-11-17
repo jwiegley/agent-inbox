@@ -119,6 +119,7 @@ function makeFlow(over: Partial<PairingDeps> = {}): PairingFlow {
     },
     beforeCommit: async () => { log.push("beforeCommit"); },
     onPaired: async (deviceId) => { paired.push(deviceId); },
+    onUncommitted: async () => { log.push("uncommitted"); },
     generateKey: async () => {
       made += 1;
       return { privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
@@ -552,6 +553,56 @@ describe("the pairing flow (5.2, 5.4)", () => {
     expect([sleeps, paired, log, polls().length, posts().length]).toEqual([[2_000, 2_000], [DEVICE], ["persist", "beforeCommit"], 1, 1]);
   });
 
+  // K2 of the closing wave, the reviewers' probe: two attempts in two tabs, and hera takes the first alone.
+  it("theCommitTakesOnlyTheKeyOfTheDeviceHeraAnswered", async () => {
+    const SECOND = "222200000000";
+    f.on("POST", "/v1/pair", (sent) => ({ status: 202, json: codeOf(sent) === CODE ? ACCEPTED : { ...ACCEPTED, device_id: SECOND, comparison_code: "435884" } }));
+    const heras: { [device: string]: Answer } = { [DEVICE]: PENDING, [SECOND]: PENDING };
+    f.on("GET", "/v1/sync", (sent) => heras[(keyId(sent) ?? "").replace(/\.sig$/, "")]!);
+    const one = makeFlow();
+    const pairedTwo: string[] = [];
+    const two = makeFlow({ onPaired: async (deviceId) => { pairedTwo.push(deviceId); } });
+    await one.offer(CODE); void one.pair(); await settle();
+    await two.offer(OTHER); void two.pair(); await settle();
+    // The second tap's key took the pending record's place: it is the second device's, and both tabs wait.
+    expect([one.step.get().name, two.step.get().name, (await keys.pending())?.deviceId]).toEqual(["confirm", "confirm", SECOND]);
+
+    heras[DEVICE] = TAKEN;
+    await clock.advance(POLL_MS);
+    // The record is not the device's hera answered: it is not made the active key, the attempt ends, and
+    // the app is told once that nothing was committed. The second attempt's key is left as it was.
+    expect(one.step.get()).toEqual(KEYS_UNUSABLE);
+    expect([await keys.active(), (await keys.pending())?.deviceId, paired, two.step.get().name]).toEqual([null, SECOND, [], "confirm"]);
+    expect(log.filter((entry) => entry !== "persist")).toEqual(["beforeCommit", "uncommitted"]);
+    // It is not tried again: nothing more is asked for the first device, however long the page stays.
+    const asked = polls().filter((poll) => keyId(poll) === DEVICE + ".sig").length;
+    await clock.advance(10 * POLL_MS);
+    expect([polls().filter((poll) => keyId(poll) === DEVICE + ".sig").length, one.step.get(), await keys.active()]).toEqual([asked, KEYS_UNUSABLE, null]);
+
+    // hera takes the second device: its own tab commits it.
+    heras[SECOND] = TAKEN;
+    await clock.advance(POLL_MS);
+    expect([two.step.get(), (await keys.active())?.deviceId, await keys.pending(), pairedTwo, paired]).toEqual([{ name: "paired" }, SECOND, null, [SECOND], []]);
+  });
+
+  // K2: two tabs that wait on one pending key (a second tab that took the wait up while the first went on).
+  it("aCommitAnotherTabMadeCountsAsDone", async () => {
+    const first = makeFlow();
+    await toConfirm(first);
+    const second = makeFlow();
+    await second.resume();
+    await settle();
+    expect([first.step.get(), second.step.get()]).toEqual([WAITING, WAITING]);
+    await plant("cache", "cursor", 41);
+    f.on("GET", "/v1/sync", TAKEN);
+    await clock.advance(POLL_MS);
+    // One commit promoted the key; the other found it the active one already, and is paired as well.
+    expect([first.step.get(), second.step.get(), (await keys.active())?.deviceId, await keys.pending()]).toEqual([{ name: "paired" }, { name: "paired" }, DEVICE, null]);
+    expect(paired).toEqual([DEVICE, DEVICE]);
+    await clock.advance(10 * POLL_MS);
+    expect(clock.pending).toBe(0);
+  });
+
   it("aReloadWhileHeraWaitsResumesWithTheSameCode", async () => {
     // The first page waits on a clock that never moves, as a tab that was discarded: it is let go without cancel.
     const first = makeFlow({ sleep: new TestClock().sleep });
@@ -642,7 +693,7 @@ describe("the pairing flow (5.2, 5.4)", () => {
     // An active key is no business of an open's.
     await keys.stage({ privateKey: await scalarOneKey(), point: GENERATOR_B64URL }, GONE);
     await keys.accepted({ point: GENERATOR_B64URL, flow: GONE }, DEVICE, T0, "734394");
-    await commitPairing(db);
+    expect(await commitPairing(db, DEVICE)).toBe("promoted");
     const again = makeFlow();
     await again.resume();
     expect([again.step.get(), (await keys.active())?.deviceId, f.requests.length]).toEqual([{ name: "idle" }, DEVICE, 0]);
@@ -655,7 +706,7 @@ describe("the pairing flow (5.2, 5.4)", () => {
     const a = await generateKey();
     await keys.stage(a, GONE);
     await keys.accepted({ point: a.point, flow: GONE }, EARLIER, T0 - 86_400_000, "239620");
-    await commitPairing(db);
+    expect(await commitPairing(db, EARLIER)).toBe("promoted");
     await plant("cache", "cursor", 41);
     const inForce = async (): Promise<unknown[]> => [(await keys.active())?.point, (await keys.active())?.deviceId, await count("cache")];
     const A = [a.point, EARLIER, 1];
@@ -693,7 +744,7 @@ describe("the pairing flow (5.2, 5.4)", () => {
     f.on("GET", "/v1/sync", { status: 401, json: refusal("unknown_key", "Request refused: unknown key.") });
     await clock.advance(POLL_MS);
     expect([flow.step.get(), await keys.pending(), await inForce()]).toEqual([LAPSED, null, A]);
-    await expect(commitPairing(db)).rejects.toThrow("no pending key that hera has named");
+    expect(await commitPairing(db, DEVICE)).toBe("other");
     expect(await inForce()).toEqual(A);
 
     // A lapse, 600 s after the POST, leaves them too: the page was suspended meanwhile, and looks when it wakes.
