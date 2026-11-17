@@ -4,8 +4,10 @@
 import { nodePath, run, webRoot } from "../../test/support/node";
 
 // Vite's arguments for a build of the gallery into `outDir`, run from web/.
+// Vite says nothing of a build that goes well and names what stopped one
+// that did not: silent, it would leave a failed build with no cause to throw.
 export function galleryBuildArgs(outDir: string): string[] {
-  return ["node_modules/vite/bin/vite.js", "build", "--config", "e2e/gallery/vite.config.ts", "--outDir", outDir, "--emptyOutDir", "--logLevel", "silent"];
+  return ["node_modules/vite/bin/vite.js", "build", "--config", "e2e/gallery/vite.config.ts", "--outDir", outDir, "--emptyOutDir", "--logLevel", "error"];
 }
 
 // Builds the gallery into `outDir` with the running Node, from web/. A build
