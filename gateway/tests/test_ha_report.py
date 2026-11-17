@@ -408,3 +408,34 @@ def test_a_report_is_taken_while_the_iphone_is_not_active(tmp_path):
     ha_step(ctx)                                                            # the upkeep settles it while off too
     assert open_of(ctx) == set() and get_item(ctx.db, "pipe:ha-limit:1")["stream"] is not None
     assert posts == [] and len(ha_reports(ctx)) == 3
+
+
+# The fix wave of the notifications' whole-branch review, M2: the link's rule is configuration, the package's literal
+# against gateway.toml's `origin`, so a call refused for its `url` is no one malformed body.
+
+def test_an_invalid_call_that_names_the_url_is_a_failed_notify_and_one_that_names_another_field_is_not(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    cards = ha_burst(ctx, 3)
+    ha_due(ctx)
+    reported(ctx, "invalid_call", "refused: title, button 4", cards[0]["tag"])     # a body out of shape, as before
+    ha_step(ctx, 3)
+    assert open_of(ctx) == set() and ctx.notifier.health(ctx.clock.now())["state"] == "ok"
+    assert notification(ctx.db, cards[0]["tag"])["result"] == "failed"
+    reported(ctx, "invalid_call", "refused: url is wrong", cards[0]["tag"])        # a detail in no form names no field
+    reported(ctx, "invalid_call", "refused: url, nonsense", cards[0]["tag"])       # nor one with a name not the script's
+    ha_step(ctx, 3)
+    assert open_of(ctx) == set()
+    arrived = ctx.clock.now()
+    for card, detail in zip(cards, ("refused: url, button 4", "refused: url", "refused: body, url")):
+        reported(ctx, "invalid_call", detail, card["tag"])  # every card, the package and the origin disagreeing
+        ctx.clock.t += 1
+    ha_step(ctx)
+    assert open_of(ctx) == {"ha-down"}
+    assert get_item(ctx.db, "pipe:ha-down:1")["ask"] == "Notifications down: Home Assistant unreachable since 14:20"
+    health = ctx.notifier.health(ctx.clock.now())
+    assert (health["state"], health["since"]) == ("down", ts(arrived)) and not ctx.notifier.sender.outage()
+    assert [notification(ctx.db, card["tag"])["result"] for card in cards] == ["failed"] * 3    # as any invalid call
+    assert [r["kind"] for r in ha_reports(ctx)] == ["invalid_call"] * 6
+    ctx.clock.t = arrived + 2 + 600                         # ten minutes after the last of them, and none since
+    ha_step(ctx)
+    assert open_of(ctx) == set() and ctx.notifier.health(ctx.clock.now())["state"] == "ok"

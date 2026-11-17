@@ -264,7 +264,7 @@ data:
 
 ### 10. When the gateway's origin changes
 
-The origin is the address under which the gateway serves its pages, the `origin` of its `gateway.toml`, and a notification's link is built from it. `link_re` holds it, so a package pasted for another origin, or for none, refuses every notification of the gateway: nothing reaches the phone, and hera is told `invalid_call`. The switch-over to the web mode is such a change, and so is any later change of the name. These are then John's, in this order (the design of 2026-11-16, section 15, act 14):
+The origin is the address under which the gateway serves its pages, the `origin` of its `gateway.toml`, and a notification's link is built from it. `link_re` holds it, so a package pasted for another origin, or for none, refuses every notification of the gateway: nothing reaches the phone, and hera is told `invalid_call`, which for the link it reads as a failed notify, so that the app says `Notifications down` while the two disagree (C7.4). The switch-over to the web mode is such a change, and so is any later change of the name. These are then John's, in this order (the design of 2026-11-16, section 15, act 14):
 
 1. **Paste the package again**, as in step 1, since `link_re` holds the origin. The file of this repository is written for `https://inbox.vulcan.lan`; for any other origin the literal in `link_re` is changed in this repository first, with the tests and the contracts that hold it (C7.2, C7.5), and that file is the one to paste.
 2. **Change the two address secrets** to the name's (step 2), and see that Home Assistant's host trusts the certificate the name presents (step 4). Then check the configuration and restart Home Assistant (step 7).

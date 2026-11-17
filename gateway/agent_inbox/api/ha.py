@@ -131,6 +131,7 @@ REPORT_KINDS = ("rate_limited", "notify_failed", "invalid_call")  # C7.4: what t
 DETAIL_MAX = 300  # C7.4: the characters a report's `detail` holds at most
 _RATE_LIMIT = "rate limit"  # C7.4: what a `rate_limited` report's detail holds, in any case, when it names the limit
 _REFUSED = "refused: "  # C7.4: what the detail of an `invalid_call` report begins with, before its names
+_URL = "url"  # C7.4: the one field of the script's whose rule is configuration, the package's origin (C7.1)
 # C7.4: the names of the fields that the script refuses a call for, as its detail spells them, joined by `, `.
 _FIELDS = frozenset({"call", "v", "tag", "keys", "op", "title", "body", "level", "group", "url", "action_data",
                      "buttons", "button 1", "button 2", "button 3", "button 4"})
@@ -809,12 +810,19 @@ async def _report(ctx: Context, request: web.Request) -> web.Response:
     How each kind is read (CC-60), in one transaction with the report's record: `rate_limited` whose detail names
     the rate limit, holding `rate limit` in any case, is `ha-limit` (`Notifier.limited`); any other `rate_limited`,
     under which the package reports every warning of the companion app's notify module, and `notify_failed` are a
-    failed notify, `ha-down` for the 600 s from it (`Sender.note_failed_report`); and `invalid_call` raises nothing:
-    the notification of its tag, where the tag is one's, turns `failed` (C7.5). A tag is a notification's once a
-    body was accepted under it: the row of an item that only joined the summary, under whose tag nothing was sent,
-    stays `summarized`, or the summary would lose count of it. Each report taken is one `ha-report` record, with its
-    kind and its tag and no word of its detail, and one or more log lines (`_log_report`). The event streams are
-    told, since a notice or an item may have changed."""
+    failed notify, `ha-down` for the 600 s from it (`Sender.note_failed_report`); and `invalid_call` raises nothing,
+    but for one that names `url`: the notification of its tag, where the tag is one's, turns `failed` (C7.5). A tag
+    is a notification's once a body was accepted under it: the row of an item that only joined the summary, under
+    whose tag nothing was sent, stays `summarized`, or the summary would lose count of it.
+
+    An `invalid_call` whose detail names `url` among the script's own fields (`_refused_fields`) is a failed notify
+    as well, read through that same path (M2 of the whole-branch review): the link's rule is the one that is
+    configuration, the literal in the pasted package against gateway.toml's `origin` (C7.1), so such a refusal is
+    not one body out of shape but every notification refused while the two disagree, which `ha-down` then says and
+    health reads `down`. A detail that names any other field, or is in no form, raises nothing, as before.
+
+    Each report taken is one `ha-report` record, with its kind and its tag and no word of its detail, and one or
+    more log lines (`_log_report`). The event streams are told, since a notice or an item may have changed."""
     now = ctx.clock.now()
     check_secret(ctx, request, now, strikes=False)
     check_source(ctx, request, now, strikes=False)
@@ -826,6 +834,8 @@ async def _report(ctx: Context, request: web.Request) -> web.Response:
             stands = None if tag is None else notification(db, tag)
             if stands is not None and stands["count"] > 0:
                 set_notified(db, tag, stands["item_id"], now, ctx.tag_key, result="failed")
+            if _URL in _refused_fields(detail):
+                ctx.notifier.sender.note_failed_report(now)
         elif kind == "rate_limited" and _RATE_LIMIT in detail.casefold():
             ctx.notifier.limited(now)
         else:
@@ -860,12 +870,20 @@ def _log_report(kind: str, detail: str, tag: str | None) -> None:
     if kind != "invalid_call":
         log_event("ha.report", kind=kind, tag=tag, detail=_unread(detail))
         return
-    names = detail.removeprefix(_REFUSED).split(", ") if detail.startswith(_REFUSED) else []
-    if names and all(name in _FIELDS for name in names):
+    names = _refused_fields(detail)
+    if names:
         for name in names:
             log_event("ha.invalid_call", tag=tag, field=name.replace(" ", "_"))
     else:
         log_event("ha.invalid_call", tag=tag, detail=_unread(detail))
+
+
+def _refused_fields(detail: str) -> list[str]:
+    """The fields that an `invalid_call` report's `detail` names (C7.4), in its order: the names after `refused: `,
+    joined by `, `, where each is one of the script's own (`_FIELDS`); none for a detail in any other form, one
+    with a name that is not the script's among them, so that no text of a report is ever read as a field."""
+    names = detail.removeprefix(_REFUSED).split(", ") if detail.startswith(_REFUSED) else []
+    return names if names and all(name in _FIELDS for name in names) else []
 
 
 def _unread(detail: str) -> bytes:
