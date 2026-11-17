@@ -24,8 +24,8 @@ comes from, and its checks run in C7.3's order, the first failure its refusal:
   Assistant's secret (C7.6; CC-82; the web app's design, 5.6);
 - the body's shape, `malformed`;
 - H3, the user: `user_id` is `ha_user_id`, `ha_user`;
-- the iPhone: there is a device that is the phone, the one active device that `ha_iphone` names, by its id or by
-  its pairing's name (`Notifier.phone`), `ha_device`;
+- the iPhone: there is a device that is the phone, the active device that `ha_iphone` names, by its id or by its
+  pairing's name, the newest of several of the name (`Notifier.phone`), `ha_device`;
 - H4, the action: its form, and where `action_data` holds a `tag`, that tag the action's own, `ha_action`; then the
   tag an item's, `unknown_tag`;
 - H5, the nonce, consumed in a transaction of its own (`nonces.consume`): `nonce_invalid`, `nonce_used`,

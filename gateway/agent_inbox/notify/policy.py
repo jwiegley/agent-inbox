@@ -245,13 +245,19 @@ def turn_on(ctx: Context, now: float) -> None:
     Where `ha_iphone` holds a pairing's name the same name is the same phone (John's decision of 2026-11-17, which
     takes the place of that narrower rule there): the device the notifier was last on with carried the name, and
     the one it is on with now does. That holds across a time by push alone too. Where Home Assistant's path goes
-    off under the name while a device holds a push subscription, the revocation of the phone's pairing or a second
-    pairing of its name, that is a turning on by push alone, which ends the cards as on another iPhone since
+    off under the name while a device holds a push subscription, by the revocation of the last active pairing of
+    the name, that is a turning on by push alone, which ends the cards as on another iPhone since
     nothing can reach the phone; but what it ended is kept (`meta.ha_phone_cards`, `_keep_phone_cards`), and the
     turning on that finds a phone of that name again gives the rows back as they stood (`_stand_again`), so that
     they go by the rule above: a card whose item still waits is posted again with buttons that work, and one whose
     item closed meanwhile is withdrawn at the first step, by its line and its clear. Under another name, or a
     device's id, what was kept is forgotten and nothing is sent: those cards were never that phone's.
+
+    And where the phone only moves from one pairing of its name to another while the notifier is on, a newer
+    pairing confirmed beside the older, or the newer of two revoked, there is no turning on at all
+    (`phone_moved`): the same phone was reached before and is reached now, so nothing that waits is settled and no
+    queue is dropped. The store's device follows, and each card whose buttons a revocation voided is owed a card
+    again, as above.
 
     So the drop of the queue takes nothing from a card on the same iPhone that its item is still owed (round R of
     the fix wave, R1; `drop_unposted`). A withdrawal that the queue held, of an item that closed before the time
@@ -261,6 +267,12 @@ def turn_on(ctx: Context, now: float) -> None:
     line that the queue held with the card that was to follow it."""
     db, iphone = ctx.db, ctx.notifier.on_device()
     if on_with(db, iphone):
+        return
+    if phone_moved(ctx, iphone):
+        with txn(db):
+            meta_set(db, ON_DEVICE_KEY, iphone)
+            _owe_voided_cards(db)
+            _queue_owed_cards(ctx, now)
         return
     last = meta_get(db, ON_DEVICE_KEY)
     name = None if ctx.cfg.ha is None else ctx.cfg.ha.phone_name
@@ -302,6 +314,26 @@ def turn_on(ctx: Context, now: float) -> None:
             if closed(item):
                 nonces.void_item(db, item["id"])
                 db.execute("UPDATE ha_arrivals SET closed_at = ? WHERE item_id = ?", (now, item["id"]))
+
+
+def phone_moved(ctx: Context, iphone: str | None) -> bool:
+    """Whether the notifier, on with `iphone` now, was on at its last step with another pairing of the same phone
+    (John's decision of 2026-11-17: under a pairing's name the newest active device of the name is the phone, and
+    the same name is the same phone): the store has it on (`meta.ha_on_since`), with a device other than `iphone`;
+    `ha_iphone` holds a pairing's name; and both are devices of the roster that carry that name, `iphone` by being
+    the phone and the other by its entry, whatever its state (`_carried`). So it is when a browser is paired again
+    under the name while the older entry is still active, the phone moving to the newer at its confirmation, and
+    when the newer of two is revoked, the phone moving back to the older.
+
+    That is no turning on (`turn_on`): Home Assistant reached this phone before the move and reaches it after, and
+    no time off lies between. The word `push` on either side, a device of another name, a key that holds an id,
+    and a store that has the notifier off are no move, and go by the turning on's own rule."""
+    db = ctx.db
+    name = None if ctx.cfg.ha is None else ctx.cfg.ha.phone_name
+    last = meta_get(db, ON_DEVICE_KEY)
+    if name is None or iphone is None or last is None or last == iphone or _PUSH in (last, iphone):
+        return False
+    return meta_get(db, ON_SINCE_KEY) is not None and _carried(db, last, name)
 
 
 def drop_unposted(db: sqlite3.Connection, now: float) -> None:
@@ -881,7 +913,9 @@ def _same_phone(db: sqlite3.Connection, last: str, iphone: str, name: str | None
 
     Under a name (John's decision of 2026-11-17): the same name is the same phone, whatever the platform of either
     pairing and whatever became of the earlier one. `iphone` carries the name, being the phone by it
-    (`pairing.phone`). So it is the same phone where `last` is a device of the roster that carries the name too;
+    (`pairing.phone`). So it is the same phone where `last` is a device of the roster that carries the name too,
+    the notifier having been off between the two, since a move between them while it is on is no turning on
+    (`phone_moved`);
     and where `last` is the word `push`, where what a turning on by push alone kept of the phone's cards was kept
     under this name (`meta.ha_phone_cards`). A device of another name, as after the key was changed, the word
     `push` with nothing kept or with another name's cards, and the word `push` as what the notifier is on with now

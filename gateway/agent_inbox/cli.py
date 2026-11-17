@@ -333,9 +333,9 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
     (`_say_ha_iphone_revoked`). Anything else, the end of input included, leaves the device as it is.
 
     Where `ha_iphone` holds a pairing's name and that name is `device`'s, the phone's browser paired again, the
-    older entry was the phone until `device` became active beside it, and from then neither is (`pairing.phone`):
-    its revocation here is none of the phone's, nothing is said on stderr, and `device` is the phone from it, with
-    no change of configuration."""
+    older entry was the phone until `device` became active beside it, and `device`, the newer pairing, has been the
+    phone from that moment (`pairing.phone`): the older one's revocation here is none of the phone's, nothing is
+    said on stderr, and nothing changes for Home Assistant's path whether it is revoked or left."""
     ha_iphone = None if cfg.ha is None else cfg.ha.iphone
     older = [other for other in roster(db)
              if other["device_id"] != device["device_id"] and other["state"] == "active"
@@ -351,21 +351,25 @@ def _offer_older(db: sqlite3.Connection, cfg: Config, device: dict) -> None:
         named = phone_id(db, ha_iphone)
         revoke_device(db, older_id, "terminal", time.time(), ha_iphone=ha_iphone)
         print(f"revoked {older_id}")
-        _say_ha_iphone_revoked(cfg, older_id, named)
+        _say_ha_iphone_revoked(cfg, older_id, named, phone_id(db, ha_iphone))
 
 
-def _say_ha_iphone_revoked(cfg: Config, device_id: str, named: str | None) -> None:
+def _say_ha_iphone_revoked(cfg: Config, device_id: str, named: str | None, left: str | None) -> None:
     """After the terminal has revoked `device_id`, by `agent-inbox revoke` or by `pair`'s offer (C3.6, C6.1): where it
     is the device that gateway.toml's `ha_iphone` named, `named` being that device's id as it was read just before
     the revocation (`pairing.phone_id`), stderr says its row of C11.12 (`vocab.PHONE_REVOKED`). Where the key holds
     the device's id: `<id> was ha_iphone in gateway.toml: Home Assistant's notifications are off until that key
-    names an active device`. Where it holds a pairing's name, of which that device was the one active device:
-    `<id> was the phone, which ha_iphone names as <name>: Home Assistant's notifications are off until a browser is
-    paired under that name`, which is what is true then, no change of the key being needed. The line is of Home
-    Assistant's path, which is the one that device carries; one act has one answer, whichever command did it (M3 of
-    the whole-branch review). Nothing is said of any other device, or with no configuration of Home Assistant's."""
-    if cfg.ha is not None and device_id == named:
-        name = cfg.ha.phone_name
+    names an active device`. Where it holds a pairing's name, and no active device carries the name any longer,
+    `left`, what the key names after the revocation, being None: `<id> was the phone, which ha_iphone names as
+    <name>: Home Assistant's notifications are off until a browser is paired under that name`, which is what is
+    true then, no change of the key being needed. Where an older active device of the name is left, it is the
+    phone from then and the path stays on, so nothing is said. The line is of Home Assistant's path, which is the
+    one that device carries; one act has one answer, whichever command did it (M3 of the whole-branch review).
+    Nothing is said of any other device, or with no configuration of Home Assistant's."""
+    if cfg.ha is None or device_id != named:
+        return
+    name = cfg.ha.phone_name
+    if name is None or left is None:
         print(PHONE_REVOKED["id" if name is None else "name"].format(id=device_id, name=name), file=sys.stderr)
 
 
@@ -382,6 +386,7 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     try:
         named = phone_id(db, ha_iphone)
         device = revoke_device(db, args.device, "terminal", time.time(), ha_iphone=ha_iphone)
+        left = phone_id(db, ha_iphone)
     except GatewayError as err:
         if err.code != "not_found":  # the terminal revokes any device, so nothing else can refuse it
             raise
@@ -390,7 +395,7 @@ def revoke(args: argparse.Namespace, cfg: Config) -> int:
     finally:
         db.close()
     print(f"revoked {device['device_id']}")
-    _say_ha_iphone_revoked(cfg, device["device_id"], named)
+    _say_ha_iphone_revoked(cfg, device["device_id"], named, left)
     return 0
 
 

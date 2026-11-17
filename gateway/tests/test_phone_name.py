@@ -5,8 +5,8 @@ whichever active device carries that name is the phone: in the web mode the phon
 loses its pairing now and then, and the pairing made again has another id, which a key that held an id would have
 to follow by a change of configuration at every re-pairing. Each test stands on a context in the web mode whose
 `ha_iphone` is the name `Phone Safari` (`named`), with Home Assistant alone or beside a push device, or on the
-terminal's commands over a state directory whose gateway.toml holds that name; time is the context's clock."""
-import dataclasses
+terminal's commands over a state directory whose gateway.toml holds that name; time is the context's clock. Where
+more than one active device carries the name, the one paired most recently is the phone (`later`)."""
 import json
 import logging
 from dataclasses import replace
@@ -14,15 +14,16 @@ from dataclasses import replace
 import pytest
 
 from agent_inbox.api.app import build_app
+from agent_inbox.clock import ts
 from agent_inbox.cli import main
 from agent_inbox.config import load_config
 from agent_inbox.health import NOTIFIER_OFF, Health, Notices
 from agent_inbox.notify import policy
 from agent_inbox.notify.notifier import Notifier
-from agent_inbox.pairing import confirm_pairing, phone, phone_id, phones, revoke_device, roster
+from agent_inbox.pairing import phone, phone_id, phones, revoke_device
 from agent_inbox.store import get_item, meta_get, notification, open_store, txn
 from agent_inbox.vocab import PHONE_REVOKED
-from tests.helpers import (HA_SECRET_SHA256, as_loopback, client_for, enrol_web, ha_ctx, ha_due, ha_step, poll,
+from tests.helpers import (CTX_NOW, HA_SECRET_SHA256, as_loopback, client_for, enrol_web, ha_ctx, ha_due, ha_step, poll,
                            push_ctx, pushes, run, until)
 from tests.test_ha_dispatch import YES_NO, launcher, press
 from tests.test_ha_intake import code_of, ha_answers, tap
@@ -56,10 +57,18 @@ def named(tmp_path, *, push=False, name=NAME):
     return ctx, posts, the_phone
 
 
-def logged(caplog, event="notifier.phone_ambiguous"):
-    """The gateway's log lines of `event`, each as its fields."""
+def later(ctx, scalar, name=NAME, dt=60.0):
+    """A browser paired under `name` `dt` seconds after now, the clock moved on by them: its id. Paired later than
+    every device before it, it is the newest of its name."""
+    ctx.clock.t += dt
+    return enrol_web(ctx, scalar, name)
+
+
+def logged(caplog, event="notifier.phone_chosen"):
+    """The gateway's log lines of `event`, each as its count and its device."""
     lines = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
-    return [{name: value for name, value in line.items() if name != "at"} for line in lines if line["event"] == event]
+    assert all(set(line) == {"at", "event", "count", "device"} for line in lines if line["event"] == event)
+    return [(line["count"], line["device"]) for line in lines if line["event"] == event]
 
 
 # Ruling 1 and 2: what the key names.
@@ -92,53 +101,63 @@ def test_a_name_that_no_active_device_carries_is_no_phone_and_the_notifier_is_of
     assert posts == [] and ctx.notifier.health(ctx.clock.now()) == {**NOTIFIER_OFF, "push": NOTIFIER_OFF["push"]}
 
 
-def test_two_active_devices_of_the_name_are_no_phone_and_the_log_says_so_once_a_start_or_change(tmp_path, caplog):
+def test_of_several_active_devices_of_the_name_the_newest_is_the_phone_and_the_log_names_it(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, posts, first = named(tmp_path)
-    assert logged(caplog) == []
-    second = enrol_web(ctx, 9, NAME)
-    assert len(phones(ctx.db, NAME)) == 2 and phone(ctx.db, NAME) is None and phone_id(ctx.db, NAME) is None
-    poll(ctx)
+    assert logged(caplog) == [(1, first)]                               # a start: the one that was chosen, once
+    second = later(ctx, 9)
+    assert [device["device_id"] for device in phones(ctx.db, NAME)] == [first, second]
+    assert phone(ctx.db, NAME)["device_id"] == phone_id(ctx.db, NAME) == second     # the newer pairing
+    item = poll(ctx)
     ha_due(ctx); ha_step(ctx, 60)
     ctx.notifier.health(ctx.clock.now())
-    assert posts == [] and not ctx.notifier.on()                        # off, as with no active device of the name
-    two = dict(zip(("device_1", "device_2"), sorted((first, second))))
-    assert logged(caplog) == [{"event": "notifier.phone_ambiguous", "count": 2, **two}]    # once, by ids alone
+    assert ctx.notifier.ha_on() and ctx.notifier.on_device() == second == meta_get(ctx.db, "ha_on_device")
+    assert [post["tag"] for post in posts] == [item["tag"]]            # nothing is off for there being two
+    assert logged(caplog) == [(1, first), (2, second)]                  # a change of the chosen device, once
     assert NAME not in "".join(record.getMessage() for record in caplog.records)
-    third = enrol_web(ctx, 10, NAME)                                    # a change: said again, with the three
+    third = later(ctx, 10)
     ha_step(ctx); ha_step(ctx, 5)
-    three = dict(zip(("device_1", "device_2", "device_3"), sorted((first, second, third))))
-    assert logged(caplog)[1:] == [{"event": "notifier.phone_ambiguous", "count": 3, **three}]
-    for device in (first, second):                                      # read between the two: three, two, one
-        revoke_device(ctx.db, device, "terminal", ctx.clock.now(), ha_iphone=NAME)
-        ha_step(ctx, 5)
-    assert ctx.notifier.on_device() == third
-    assert [line["count"] for line in logged(caplog)] == [2, 3, 2]      # the two left of three were a change
-    fourth = enrol_web(ctx, 11, NAME)
-    ha_step(ctx, 5); ha_step(ctx, 5)
-    assert [line["count"] for line in logged(caplog)] == [2, 3, 2, 2]   # ambiguous anew after one: said anew
+    assert logged(caplog)[2:] == [(3, third)]
+    revoke_device(ctx.db, first, "terminal", ctx.clock.now(), ha_iphone=NAME)
+    ha_step(ctx, 5)
+    assert ctx.notifier.on_device() == third and len(logged(caplog)) == 3   # fewer of the name, the same phone: no line
+    revoke_device(ctx.db, third, "terminal", ctx.clock.now(), ha_iphone=NAME)
+    ha_step(ctx, 5)
+    assert ctx.notifier.on_device() == second and logged(caplog)[3:] == [(1, second)]   # the older is the phone again
     again = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post)     # a start: said once more
-    assert not again.ha_on() and not again.ha_on()
-    assert len(logged(caplog)) == 5 and logged(caplog)[-1] == logged(caplog)[-2]
-    assert set(logged(caplog)[-1].values()) >= {third, fourth}
+    assert again.ha_on() and again.ha_on()
+    assert logged(caplog)[4:] == [(1, second)]
 
 
-def test_two_became_one_after_the_first_line_is_a_change_that_is_said(tmp_path, caplog):
+def test_no_device_of_the_name_between_two_is_a_change_and_none_is_logged_under_an_id(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, posts, first = named(tmp_path)
-    second, third = enrol_web(ctx, 9, NAME), enrol_web(ctx, 10, NAME)
-    ha_step(ctx)
     revoke_device(ctx.db, first, "terminal", ctx.clock.now(), ha_iphone=NAME)
     ha_step(ctx)
-    assert [line["count"] for line in logged(caplog)] == [3, 2]       # another set of devices: another line
-    assert set(logged(caplog)[-1].values()) >= {second, third} and first not in logged(caplog)[-1].values()
+    assert not ctx.notifier.ha_on() and logged(caplog) == [(1, first)]  # none chosen: no line
+    second = later(ctx, 9)
+    ha_step(ctx)
+    assert logged(caplog) == [(1, first), (1, second)]
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=second))   # the key holds an id: its device, no line
+    by_id = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post)
+    assert by_id.ha_on() and len(logged(caplog)) == 2
+
+
+def test_two_paired_within_one_second_are_told_apart_by_the_greater_device_id(tmp_path):
+    ctx, posts, first = named(tmp_path)
+    second = later(ctx, 9, dt=0.4)                                      # later, and within the same second
+    assert ts(ctx.clock.now())[:19] == ts(ctx.clock.now() - 0.4)[:19]
+    assert phone(ctx.db, NAME)["device_id"] == max(first, second)
+    with txn(ctx.db):                                                   # the lesser id paired a second later: it
+        ctx.db.execute("UPDATE devices SET paired_at = paired_at + 1 WHERE device_id = ?", (min(first, second),))
+    assert phone(ctx.db, NAME)["device_id"] == min(first, second)
 
 
 def test_an_id_names_its_device_as_it_did_whatever_names_the_roster_holds(tmp_path, caplog):
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, posts = ha_ctx(tmp_path)
     as_loopback(ctx)
-    first, second = enrol_web(ctx, 8, NAME), enrol_web(ctx, 9, NAME)
+    second, first = enrol_web(ctx, 8, NAME), later(ctx, 9)              # the key names the older of the two
     ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=second))
     assert ctx.cfg.ha.phone_name is None
     assert [device["device_id"] for device in phones(ctx.db, second)] == [second] and phone_id(ctx.db, second) == second
@@ -151,8 +170,8 @@ def test_an_id_names_its_device_as_it_did_whatever_names_the_roster_holds(tmp_pa
 
 # Ruling 3: one resolution, read at each use by the notifier, the intake, health and the revocation.
 
-def test_the_intake_takes_a_tap_for_the_one_device_of_the_name_and_refuses_ha_device_otherwise(tmp_path):
-    ctx, posts, the_phone = named(tmp_path)
+def test_the_intake_takes_a_tap_for_the_newest_device_of_the_name_and_refuses_ha_device_with_none(tmp_path):
+    ctx, posts, older = named(tmp_path)
     launched = launcher(ctx)
     item = poll(ctx, **YES_NO)
     ha_due(ctx)
@@ -161,19 +180,19 @@ def test_the_intake_takes_a_tap_for_the_one_device_of_the_name_and_refuses_ha_de
     async def go():
         async with client_for(build_app(ctx)) as c:
             assert await code_of(tap(c, yes, user_id="stranger")) == (403, "ha_user", False)
-            second = enrol_web(ctx, 9, NAME)                            # two of the name: no phone
-            assert await code_of(tap(c, yes)) == (403, "ha_device", False)
-            revoke_device(ctx.db, second, "terminal", ctx.clock.now(), ha_iphone=NAME)
-            assert (await tap(c, yes)).status == 202                    # one again: taken, and typed as the phone's
+            newer = later(ctx, 9)                                       # two of the name: the newer is the phone
+            assert (await tap(c, yes)).status == 202                    # taken, and typed as the newer one's
             await until(lambda: not ctx.ha_tasks, timeout=60)
-            revoke_device(ctx.db, the_phone, "terminal", ctx.clock.now(), ha_iphone=NAME)
+            for device in (newer, older):
+                revoke_device(ctx.db, device, "terminal", ctx.clock.now(), ha_iphone=NAME)
             assert await code_of(tap(c, yes)) == (403, "ha_device", False)      # none: no phone
-    run(go())
+            return newer
+    newer = run(go())
     records = ha_answers(ctx)
     assert [(record["verdict"], record["iphone"]) for record in records] == [
-        ("ha_user", None), ("ha_device", None), ("accepted", the_phone), ("ha_device", None)]
-    assert len(launched) == 1 and list(ctx.switches._typed) == [the_phone]  # the buckets of the device that is it
-    assert NAME not in json.dumps(records)                              # an id, and never the name's text
+        ("ha_user", None), ("accepted", newer), ("ha_device", None)]
+    assert len(launched) == 1 and list(ctx.switches._typed) == [newer]  # its buckets, and not the older device's
+    assert older not in json.dumps(records) and NAME not in json.dumps(records)     # an id, never the name's text
 
 
 def test_under_an_id_the_intakes_record_names_the_key_at_every_verdict_as_it_did(tmp_path):
@@ -193,18 +212,19 @@ def test_under_an_id_the_intakes_record_names_the_key_at_every_verdict_as_it_did
         ("ha_user", key), ("ha_device", key)]
 
 
-def test_health_names_the_device_that_is_the_phone_now_and_is_null_with_none_and_with_two(tmp_path):
+def test_health_names_the_device_that_is_the_phone_now_with_one_and_with_two_and_is_null_with_none(tmp_path):
     ctx, posts, first = named(tmp_path, push=True)
     device = lambda: Health(ctx).snapshot(ctx.clock.now())["notifier"]["device"]
     state = lambda: ctx.notifier.health(ctx.clock.now())["state"]
     assert (device(), state()) == (NAME, "ok")
-    second = enrol_web(ctx, 9, NAME)
-    assert (device(), state()) == (None, "off")                         # two: Home Assistant's own state is off
+    second = later(ctx, 9)
+    assert (device(), state(), ctx.notifier.on_device()) == (NAME, "ok", second)    # two: the newer, and still on
+    for gone in (first, second):
+        assert gone not in json.dumps(ctx.notifier.health(ctx.clock.now()))         # and nothing else of a device
     revoke_device(ctx.db, first, "terminal", ctx.clock.now(), ha_iphone=NAME)
-    assert (device(), state()) == (NAME, "ok")                          # the pairing made again: the same name
-    assert second not in json.dumps(ctx.notifier.health(ctx.clock.now()))   # and nothing else of the device
+    assert (device(), state(), ctx.notifier.on_device()) == (NAME, "ok", second)    # the older revoked: no change
     revoke_device(ctx.db, second, "terminal", ctx.clock.now(), ha_iphone=NAME)
-    assert (device(), state()) == (None, "off")
+    assert (device(), state(), ctx.notifier.on_device()) == (None, "off", "push")
 
 
 def test_the_revocation_of_the_device_that_is_the_phone_voids_the_nonces_and_drops_the_queue(tmp_path):
@@ -215,12 +235,12 @@ def test_the_revocation_of_the_device_that_is_the_phone_voids_the_nonces_and_dro
     states = lambda: {row["state"] for row in ctx.db.execute("SELECT state FROM ha_nonces")}
     revoke_device(ctx.db, mac, "terminal", ctx.clock.now(), ha_iphone=NAME)
     assert states() == {"unused"}                                       # no other device's revocation
-    second = enrol_web(ctx, 10, NAME)
-    revoke_device(ctx.db, second, "terminal", ctx.clock.now(), ha_iphone=NAME)
-    assert states() == {"unused"}                                       # nor one of two of the name: neither is it
+    newer = later(ctx, 10)                                              # the phone from now, the first the older
+    revoke_device(ctx.db, the_phone, "terminal", ctx.clock.now(), ha_iphone=NAME)
+    assert states() == {"unused"} and ctx.notifier.ha_on()              # nor the older of two of the name
     leave(ctx, item["id"])
     ctx.notifier.sender.enqueue(item["tag"], "clear", ctx.clock.now())
-    revoke_device(ctx.db, the_phone, "terminal", ctx.clock.now(), ha_iphone=NAME)
+    revoke_device(ctx.db, newer, "terminal", ctx.clock.now(), ha_iphone=NAME)
     assert states() == {"void"} and ctx.notifier.sender.queued() == []
     assert not ctx.notifier.ha_on()
 
@@ -245,6 +265,13 @@ def test_the_terminals_two_lines_are_c11_12s_rows():
     assert "!" not in "".join(PHONE_REVOKED.values())
 
 
+def aged(db, device, by=60):
+    """Make `device`'s pairing `by` seconds older than it is, so that one paired after it within the same wall
+    second is the newer of the two beyond doubt: the terminal's commands pair at the wall clock's time."""
+    with txn(db):
+        db.execute("UPDATE devices SET paired_at = paired_at - ? WHERE device_id = ?", (by, device))
+
+
 def test_revoke_says_under_a_name_that_notifications_are_off_until_a_browser_is_paired_under_it(tmp_path, monkeypatch,
                                                                                                capsys):
     db, cfg = at_the_terminal(tmp_path)
@@ -261,24 +288,43 @@ def test_revoke_says_under_a_name_that_notifications_are_off_until_a_browser_is_
     assert capsys.readouterr() == (f"revoked {the_phone}\n", "")       # revoked already: it is the phone no longer
 
 
-def test_pairs_offer_under_a_name_leaves_nothing_alarming_once_the_new_pairing_is_the_phone(tmp_path, monkeypatch,
-                                                                                         capsys):
+def test_pairs_offer_under_a_name_revokes_an_entry_that_is_the_phone_no_longer_and_says_nothing(tmp_path, monkeypatch,
+                                                                                               capsys):
     db, cfg = at_the_terminal(tmp_path)
     qrencode_on_path(tmp_path, monkeypatch, 'printf ""')
     old, *_ = paired(tmp_path, monkeypatch, capsys, db, cfg, 1)
+    aged(db, old)
     db.execute("INSERT INTO ha_nonces (hash, item_id, tag, choice, kind, auth, destructive, display_digest, issued_at, "
                "expires_at, state) VALUES ('h', 'qna:aaaaaaaaaaaa', 't', 'a', 'answer', 0, 0, 'd', 0, 600, 'unused')")
     new, status, out, err = paired(tmp_path, monkeypatch, capsys, db, cfg, 4, typed="y\ny\n")
     assert (status, err) == (0, "") and out.endswith(f"revoked {old}\n")    # the new pairing is the phone: no line
     assert phone(db, NAME)["device_id"] == new
-    # while both were active neither was the phone, so the older one's revocation was no revocation of the phone
+    # the newer pairing was the phone from its confirmation, so the older one's revocation was none of the phone's
     assert [row["state"] for row in db.execute("SELECT state FROM ha_nonces")] == ["unused"]
-    # the other order, revoke and then pair: the line at the revocation, and nothing at the pairing after it
+    # the offer declined: both stay, and the newer is the phone all the same, with nothing said
+    aged(db, new)
+    newest, status, out, err = paired(tmp_path, monkeypatch, capsys, db, cfg, 5, typed="y\nn\n")
+    assert (status, err) == (0, "") and "revoked" not in out
+    assert [device["device_id"] for device in phones(db, NAME)] == [new, newest]
+    assert phone(db, NAME)["device_id"] == newest
+
+
+def test_revoking_the_newer_of_two_says_nothing_and_the_last_of_the_name_says_the_line(tmp_path, monkeypatch, capsys):
+    db, cfg = at_the_terminal(tmp_path)
+    qrencode_on_path(tmp_path, monkeypatch, 'printf ""')
+    old, *_ = paired(tmp_path, monkeypatch, capsys, db, cfg, 1)
+    aged(db, old)
+    new, *_ = paired(tmp_path, monkeypatch, capsys, db, cfg, 4, typed="y\nn\n")
+    db.execute("INSERT INTO ha_nonces (hash, item_id, tag, choice, kind, auth, destructive, display_digest, issued_at, "
+               "expires_at, state) VALUES ('h', 'qna:aaaaaaaaaaaa', 't', 'a', 'answer', 0, 0, 'd', 0, 600, 'unused')")
     assert main(["--state-dir", str(tmp_path), "revoke", new]) == 0
-    assert capsys.readouterr().err == PHONE_REVOKED["name"].format(id=new, name=NAME) + "\n"
-    assert [row["state"] for row in db.execute("SELECT state FROM ha_nonces")] == ["void"]
+    assert capsys.readouterr() == (f"revoked {new}\n", "")             # the older is the phone again: nothing is off
+    assert phone(db, NAME)["device_id"] == old
+    assert [row["state"] for row in db.execute("SELECT state FROM ha_nonces")] == ["void"]    # it was the phone
+    assert main(["--state-dir", str(tmp_path), "revoke", old]) == 0
+    assert capsys.readouterr().err == PHONE_REVOKED["name"].format(id=old, name=NAME) + "\n"
     newest, status, out, err = paired(tmp_path, monkeypatch, capsys, db, cfg, 5)
-    assert (status, err) == (0, "") and phone(db, NAME)["device_id"] == newest
+    assert (status, err) == (0, "") and phone(db, NAME)["device_id"] == newest      # and nothing at the pairing
 
 
 # Ruling 4: the same name is the same phone. A pairing made again under the name finds the phone's cards as they
@@ -332,25 +378,88 @@ def test_revoked_and_paired_again_under_the_name_the_waiting_card_works_and_the_
 
 
 @pytest.mark.parametrize("push", [False, True], ids=["Home Assistant alone", "with a push device"])
-def test_paired_again_and_the_older_entry_revoked_as_pair_offers_the_phone_keeps_what_waits(tmp_path, push):
-    ctx, posts, the_phone, waits, closes = carded(tmp_path, push)
-    again = enrol_web(ctx, 9, NAME)                                     # `pair`: two of the name, so no phone
+def test_paired_again_beside_the_older_entry_the_phone_moves_to_the_newer_with_no_turning_on(tmp_path, push):
+    ctx, posts, older, waits, closes = carded(tmp_path, push)
+    since = meta_get(ctx.db, "ha_on_since")
+    due = poll(ctx, item_id="qna:cccccccccccc")                         # one more, in its 20 s when the phone moves
     ha_step(ctx)
-    assert not ctx.notifier.ha_on() and ctx.notifier.on() is push
+    newer = later(ctx, 9, dt=5)                                         # `pair`: two of the name, the newer the phone
+    ha_step(ctx)
+    assert ctx.notifier.ha_on() and meta_get(ctx.db, "ha_on_device") == newer
+    assert meta_get(ctx.db, "ha_on_since") == since == repr(CTX_NOW)    # on since it was: no turning on
+    assert len(posts) == 2 and nonce_states(ctx, waits["tag"]) == {"unused": 3}     # the cards stand, and work
+    ha_step(ctx, 15)
+    assert said(posts[2:]) == [("notify", due["tag"], 4)]              # what waited falls due: nothing was settled
     leave(ctx, closes["id"])
     ha_step(ctx, 5)
-    revoke_device(ctx.db, the_phone, "terminal", ctx.clock.now(), ha_iphone=NAME)   # its offer: the older entry
-    ha_step(ctx, 5)
-    assert ctx.notifier.ha_on() and meta_get(ctx.db, "ha_on_device") == again and len(posts) >= 4
     withdrawn = [("notify", closes["tag"], 0), ("clear", closes["tag"], 0)]
-    if push:    # the turning on by push alone voided the card's buttons: the waiting item is given its card again
-        assert said(posts[2:]) == [("notify", waits["tag"], 4), *withdrawn]
-        assert nonce_states(ctx, waits["tag"]) == {"void": 3, "unused": 3}
-    else:       # the notifier was only off: the card on the phone still works, and nothing is sent for it
-        assert said(posts[2:]) == withdrawn and nonce_states(ctx, waits["tag"]) == {"unused": 3}
+    assert said(posts[3:]) == withdrawn                                 # and a close is withdrawn at once
+    revoke_device(ctx.db, older, "terminal", ctx.clock.now(), ha_iphone=NAME)   # its offer: the older entry
+    ha_step(ctx, 5); ha_step(ctx, 30); ha_step(ctx, 3600)
+    assert len(posts) == 5 and meta_get(ctx.db, "ha_on_device") == newer        # the older revoked: nothing changes
+    assert nonce_states(ctx, waits["tag"]) == {"unused": 3} and meta_get(ctx.db, "ha_phone_cards") is None
     assert [notification(ctx.db, item["tag"])["result"] for item in (waits, closes)] == ["sent", "cleared"]
+    if push:                                                            # no turning on by push alone between them
+        assert [payload["tag"] for _, payload in pushes(ctx)].count(waits["tag"]) == 1
+
+
+@pytest.mark.parametrize("push", [False, True], ids=["Home Assistant alone", "with a push device"])
+def test_the_newer_of_two_revoked_the_older_is_the_phone_again_with_its_cards(tmp_path, push):
+    ctx, posts, older, waits, closes = carded(tmp_path, push)
+    newer = later(ctx, 9, dt=5)
+    ha_step(ctx)
+    due = poll(ctx, item_id="qna:cccccccccccc")
+    ha_step(ctx)
+    revoke_device(ctx.db, newer, "terminal", ctx.clock.now(), ha_iphone=NAME)   # the phone's pairing: its nonces go
+    assert nonce_states(ctx, waits["tag"]) == {"void": 3}
+    leave(ctx, closes["id"])
+    ha_step(ctx, 5)
+    assert ctx.notifier.ha_on() and meta_get(ctx.db, "ha_on_device") == older   # the older is the phone again
+    assert said(posts[2:]) == [("notify", waits["tag"], 4),             # the waiting card again, its buttons working
+                               ("notify", closes["tag"], 0), ("clear", closes["tag"], 0)]
+    assert posts[2]["level"] == "passive" and nonce_states(ctx, waits["tag"]) == {"void": 3, "unused": 3}
+    assert [notification(ctx.db, item["tag"])["result"] for item in (waits, closes)] == ["sent", "cleared"]
+    ha_step(ctx, 20)
+    assert said(posts[5:]) == [("notify", due["tag"], 4)]              # and what waited was not settled
     ha_step(ctx, 30); ha_step(ctx, 3600)
-    assert len(posts) == (5 if push else 4) and ctx.notifier.sender.queued() == []
+    assert len(posts) == 6 and ctx.notifier.sender.queued() == [] and meta_get(ctx.db, "ha_phone_cards") is None
+
+
+def test_the_newer_of_two_revoked_while_the_gateway_was_stopped_is_followed_at_the_start_with_no_turning_on(tmp_path):
+    ctx, posts, older, waits, closes = carded(tmp_path, True)
+    since = meta_get(ctx.db, "ha_on_since")
+    newer = later(ctx, 9, dt=5)
+    ha_step(ctx)
+    due = poll(ctx, item_id="qna:cccccccccccc")
+    ha_step(ctx)
+    revoke_device(ctx.db, newer, "terminal", ctx.clock.now(), ha_iphone=NAME)   # `agent-inbox revoke`, with no gateway
+    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post, push=ctx.notifier.push)
+    assert policy.phone_moved(ctx, ctx.notifier.on_device()) and not policy.on_with(ctx.db, older)
+    ctx.notifier.at_start(ctx.clock.now())
+    ha_step(ctx, 5); ha_step(ctx, 20)
+    assert meta_get(ctx.db, "ha_on_device") == older and meta_get(ctx.db, "ha_on_since") == since
+    assert sorted(said(posts[2:])) == sorted([("notify", item["tag"], 4) for item in (waits, closes, due)])
+    assert [post["level"] for post in posts[2:4]] == ["passive", "passive"]     # the two cards again, then the due
+
+
+@pytest.mark.parametrize("other", ["a key that holds an id", "another name's device", "the store has it off"])
+def test_a_change_of_device_that_is_no_move_of_the_phone_is_a_turning_on_as_it_was(tmp_path, other):
+    ctx, posts, older, waits, closes = carded(tmp_path, False)
+    newer = later(ctx, 9, dt=5)
+    if other == "a key that holds an id":
+        ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=newer))
+    elif other == "another name's device":
+        with txn(ctx.db):
+            ctx.db.execute("UPDATE devices SET name = 'Tablet Safari' WHERE device_id = ?", (older,))
+    else:
+        with txn(ctx.db):
+            ctx.db.execute("DELETE FROM meta WHERE key = 'ha_on_since'")
+    assert ctx.notifier.on_device() == newer
+    assert not any(policy.phone_moved(ctx, device) for device in (newer, older, "push", None))
+    ha_step(ctx)
+    assert meta_get(ctx.db, "ha_on_since") == repr(ctx.clock.now()) and meta_get(ctx.db, "ha_on_device") == newer
+    stand = other == "the store has it off"     # the same name after a time off; else another phone, as it was
+    assert notification(ctx.db, waits["tag"])["result"] == ("sent" if stand else "cleared") and len(posts) == 2
 
 
 def test_the_phones_cards_are_kept_through_push_alone_however_long_and_through_a_restart(tmp_path):

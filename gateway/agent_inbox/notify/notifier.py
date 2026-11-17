@@ -58,7 +58,7 @@ from agent_inbox.notify.push import PushSender
 from agent_inbox.notify.sender import (DOWN_KEY, LIMIT, OUTAGE_KEY, RETRY_S, RETRY_THEN_S, Composed, Sender,
                                        _utc_day)
 from agent_inbox.notify.webhook import NotAccepted
-from agent_inbox.pairing import phones
+from agent_inbox.pairing import newest, phones
 from agent_inbox.receipts import HA_DEVICE
 from agent_inbox.store import meta_get, meta_set, txn
 from agent_inbox.vocab import HA_REFUSED_WORDS, REPLACEMENTS
@@ -107,10 +107,10 @@ class Notifier:
         # The seq up to which a step of this notifier has judged the items (`policy.newest`): its next reads only
         # those changed since. A new notifier has judged none, so a start's first step reads them all.
         self.judged = 0
-        # The active devices that last carried the pairing's name `ha_iphone` holds while more than one did, their
-        # ids sorted, None while no more than one does: what `notifier.phone_ambiguous` was last logged for, so that
-        # it is logged once for a start or a change and not at every read (`phone`).
-        self._ambiguous: tuple[str, ...] | None = None
+        # The device that the pairing's name `ha_iphone` holds last chose as the phone, None before any read and
+        # while it chooses none: what `notifier.phone_chosen` was last logged for, so that the line is written once
+        # for a start and once for a change of the chosen device, and not at every read (`phone`).
+        self._chosen: str | None = None
 
     def on(self) -> bool:
         """Whether the notifier works (C7.6, C7.7, C7.10): while any carrier is on, Home Assistant (`ha_on`) or web
@@ -126,7 +126,9 @@ class Notifier:
         """The device the notifier is on with (C7.8; `meta.ha_on_device`): the id of the device that is the phone
         (`phone`), the one `ha_iphone` names by its id or by its pairing's name, while Home Assistant is a carrier
         that is on, whatever web push does; the word `push`, which is no device's id, while web push is on alone;
-        and None while the notifier is off. A change from one to another is a turning on (`policy.turn_on`)."""
+        and None while the notifier is off. A change from one to another is a turning on (`policy.turn_on`), but
+        for the phone's move from one pairing of its name to another while the notifier is on, which is none
+        (`policy.phone_moved`)."""
         named = self.phone()
         if named is not None:
             return named["device_id"]
@@ -138,35 +140,37 @@ class Notifier:
         environment (CC-86): in the web mode the device a notification's link leads to is the pairing of the
         phone's browser, a `web` device (the design of 2026-11-16, D3), and revoking it stops the path. A device
         that is pending, revoked or unknown to the roster leaves it off, and so does a pairing's name that no
-        active device carries, or more than one. The intake's device check asks `phone`, whatever else is on
-        (`api.ha`)."""
+        active device carries. The intake's device check asks `phone`, whatever else is on (`api.ha`)."""
         return self.phone() is not None
 
     def phone(self) -> dict | None:
         """The device that is the phone now, as the roster's entry (C6.5), while Home Assistant's path is on; None
-        with no configuration of Home Assistant's, and where `ha_iphone` names no one active device. It is read at
-        the call through the one reading of the key against the roster (`pairing.phones`), which the terminal's
-        commands share, and never kept: a pairing or a revocation at the terminal is another process's. A key that
-        holds a device's id names that device while it is `active`. One that holds a pairing's name (C7.6; John's
-        decision of 2026-11-17) names whichever active device carries the name, so that a browser paired again
-        under it is the phone with no change of configuration; where none carries it, or more than one, there is
-        no phone, and the path is off as it is with a device that is not active.
+        with no configuration of Home Assistant's, and where `ha_iphone` names no active device. It is read at the
+        call through the one reading of the key against the roster (`pairing.phones`, `pairing.newest`), which the
+        terminal's commands share, and never kept: a pairing or a revocation at the terminal is another process's.
+        A key that holds a device's id names that device while it is `active`. One that holds a pairing's name
+        (C7.6; John's decision of 2026-11-17) names the active device of that name that was paired most recently,
+        so that a browser paired again under the name is the phone from its confirmation, with no change of
+        configuration, whether or not the older entry is ever revoked; where no active device carries the name
+        there is no phone, and the path is off as it is with a device that is not active.
 
-        More than one is said in the log, since nothing else tells it from none: `notifier.phone_ambiguous`, with
-        their count and their ids, `device_1` onward in the ids' order, and no name. It is logged once for a start
-        or a change, the first read of this notifier's that finds more than one and each read that finds another
-        set of them than the last line named, a read that finds one or none between two such forgetting the set."""
+        Which device a name chose is said in the log, since the roster may hold several of it:
+        `notifier.phone_chosen`, with `count`, the active devices of the name, and `device`, the chosen one's id,
+        and no name. It is logged once for a start and once for a change of the chosen device: at this notifier's
+        first read that chooses one, and at each read that chooses another than the read before it did, a read
+        that finds none between two forgetting the choice. Nothing is logged under a device's id."""
         ha = self.ctx.cfg.ha
         if ha is None:
             return None
         named = phones(self.ctx.db, ha.iphone)
-        several = tuple(sorted(device["device_id"] for device in named)) if len(named) > 1 else None
-        if several != self._ambiguous:
-            self._ambiguous = several
-            if several is not None:
-                log_event("notifier.phone_ambiguous", count=len(several),
-                          **{f"device_{n}": device for n, device in enumerate(several, 1)})
-        return named[0] if len(named) == 1 else None
+        chosen = newest(named)
+        if ha.phone_name is not None:
+            device = None if chosen is None else chosen["device_id"]
+            if device != self._chosen:
+                self._chosen = device
+                if device is not None:
+                    log_event("notifier.phone_chosen", count=len(named), device=device)
+        return chosen
 
     async def step(self, now: float | None = None) -> None:
         """One step at `now`, the clock's time unless given (see the module's docstring). The upkeep of the notices'
@@ -339,9 +343,11 @@ class Notifier:
         makes every device's rows due. While it is off nothing is taken up. And where the last run ended with it
         off, or on with another device, its first step is a turning on, which drops what the queues hold
         (`policy.turn_on`; C7.8): no `ha-unsent` is raised and no outage opened for rows that will never be posted
-        (F4 of the whole-branch review)."""
+        (F4 of the whole-branch review). A phone that only moved to another pairing of its name while the gateway
+        was stopped, as by the revocation of the newer of two, is the device the last run was on with
+        (`policy.phone_moved`): the queues are taken up, and the first step follows the phone with no turning on."""
         device = self.on_device()
-        if device is None or not policy.on_with(self.ctx.db, device):
+        if device is None or not (policy.on_with(self.ctx.db, device) or policy.phone_moved(self.ctx, device)):
             return
         if self.ha_on():
             self.sender.at_start(now)
@@ -363,10 +369,9 @@ class Notifier:
         is the phone now (`phone`), the word given at the terminal, read from the roster at each call by the rule
         that `ha_on` asks, so that a revocation, a new name or a pairing made again under the name shows at the
         next read. It is None in three cases and no other: `gateway.toml` holds no configuration of Home
-        Assistant's; the key names no device of the roster; and what it names is no one active device, a device
-        pending or revoked, or a pairing's name that no active device carries or more than one. Nothing else of
-        the device is said, not its id, its platform or its state, and whether web push is on changes nothing of
-        it.
+        Assistant's; the key names no device of the roster; and what it names is no active device, a device
+        pending or revoked, or a pairing's name that no active device carries. Nothing else of the device is
+        said, not its id, its platform or its state, and whether web push is on changes nothing of it.
 
         `push` is the push carrier's (`PushSender.health`), as its sender reports it whatever Home Assistant's own
         state; with no push sender it is `health.PUSH_OFF`, which it also reads while the notifier is off, no

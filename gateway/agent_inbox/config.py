@@ -283,9 +283,10 @@ def _ha_config(raw: dict) -> HaConfig | None:
 
 def _phone(value: str) -> str:
     """`ha_iphone`'s value, held to its form (C7.6; John's decision of 2026-11-17): a device id (C0.5), which names
-    that device, or a pairing's name, which names whichever active device carries it (`pairing.phones`). A name is
-    held to what `agent-inbox pair --name` would keep of it (`sanitize.pairing_name`, and the pairing's own second
-    pass of `sanitize`), so that it is compared with a device's name exactly as the roster keeps one: one that would
+    that device, or a pairing's name, which names the active device that carries it, the newest of several
+    (`pairing.phone`). A name is held to what `agent-inbox pair --name` would keep of it (`sanitize.pairing_name`,
+    and the pairing's own second pass of `sanitize`), so that it is compared with a device's name exactly as the
+    roster keeps one: one that would
     be kept as nothing visible, as more than WEB_NAME_MOST characters, or otherwise than it is written here, a
     control character or a space at either end or two together in it, names no browser that `pair` can make and is
     refused by the key's name and the reason. The value is never said: at setup the notifier's values are pasted

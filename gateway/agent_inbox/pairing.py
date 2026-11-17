@@ -307,8 +307,10 @@ def revoke_device(db: sqlite3.Connection, device_id: str, by: str, now: float, *
     holds, each row one `ha-notify` record with the result `dropped` (`sender.drop_queue`; C7.9): Home Assistant's
     path is off from then (`Notifier.ha_on`), and nothing is sent through it to a phone that has been revoked; the
     notifier itself stays on, by push alone, while a device holds a push subscription (C7.10). No other device's
-    revocation touches either, and nothing of them is logged: under a name that is every device but the one
-    active device of the name, and so each of two that both carry it, neither being the phone."""
+    revocation touches either, and nothing of them is logged: under a name that is every device but the newest
+    active device of the name, and so the older of two that both carry it, which `agent-inbox pair` offers to
+    revoke once the newer is paired. Where the newer of two is revoked, it was the phone, and its nonces and the
+    queue go; the older is the phone from then, and the notifier gives it its cards again (`policy.turn_on`)."""
     revoker = None if by == "terminal" else by.removeprefix("device:")
     if revoker is not None and not (by.startswith("device:") and ids.DEVICE_ID.fullmatch(revoker)):
         raise ValueError(f"a revocation is by the terminal or by device:<id>, not {by!r}")
@@ -422,12 +424,22 @@ def phones(db: sqlite3.Connection, key: str | None) -> list[dict]:
             if device["state"] == "active" and (device["device_id"] if by_id else device["name"]) == key]
 
 
+def newest(named: list[dict]) -> dict | None:
+    """Of the roster's entries `named`, the one paired most recently, None of none: by `paired_at`, the time the
+    device became active, at the terminal's confirmation or an enrolled device's approval (C6.4, C6.5), read to
+    the second; and where two are equal to the second, the one whose device id is the greater, so that the choice
+    is the same at every reading."""
+    return max(named, key=lambda device: ((device["paired_at"] or "")[:19], device["device_id"]), default=None)
+
+
 def phone(db: sqlite3.Connection, key: str | None) -> dict | None:
-    """The device that is the phone now (C7.7): the one active device that `key` names (`phones`), as the roster's
-    entry. None where it names none, and where a pairing's name is carried by more than one active device, which
-    is no phone either: Home Assistant's path is then off as it is with none (it fails closed)."""
-    named = phones(db, key)
-    return named[0] if len(named) == 1 else None
+    """The device that is the phone now (C7.7), as the roster's entry: of the active devices that `key` names
+    (`phones`), the one paired most recently (`newest`). Under a device's id that is the device itself while it is
+    active. Under a pairing's name more than one active device may carry the name, as from the moment the phone's
+    browser is paired again until the older entry is revoked, or for good where it never is: the newest pairing
+    is the phone, being the one the phone's browser now holds, and Home Assistant's path stays on (John's decision
+    of 2026-11-17, as he changed it that day). None where the key names no active device."""
+    return newest(phones(db, key))
 
 
 def phone_id(db: sqlite3.Connection, key: str | None) -> str | None:
