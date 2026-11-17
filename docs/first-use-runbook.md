@@ -2,7 +2,7 @@
 
 For John. It is his own checklist from today to the first real answer given in the web app at `https://inbox.vulcan.lan`, in order. Each step is one act of his, with the exact command or place, what he then sees, and what to do if he does not. No session takes a step for him: where a step needs another session's work, the step says what he waits for.
 
-Written on 2026-11-17, from the gateway as built on the branch `work/web-gateway` at 6f0401e and the client on `work/web-app` at aea3bb0. The commit that first use runs is a later one, which the coordinator names once answering works; step D1 says what that commit must hold. Where this runbook and `gateway/README.md` of that commit differ, the README is followed and the difference reported.
+Written on 2026-11-17, from the gateway as built on the branch `work/web-gateway` at 6f0401e and the client on `work/web-app` at aea3bb0. The first form of the commit that first use runs is on the branch `work/web-first-use`, which holds the client, the gateway's branch, and the manifest with its icons. The coordinator names the final commit once answering is built and reviewed; step D1 says what that commit must hold. Where this runbook and `gateway/README.md` of that commit differ, the README is followed and the difference reported.
 
 Commands are for the packaged tool, `agent-inbox` on hera's `PATH`. The README spells the same commands `gateway/bin/agent-inbox`, from a checkout; that spelling is the development gateway's from now on. Never run the checkout's tool without `--env dev`: against the production state directory it may move the store to a version the packaged gateway refuses.
 
@@ -12,7 +12,7 @@ No address, secret or token is written in this file.
 
 | Placeholder | Stands for | Who fills it |
 |---|---|---|
-| `<commit>` | the commit of `work/web-app` that first use runs | the coordinator |
+| `<commit>` | the commit that first use runs; its first form is on the branch `work/web-first-use` | the coordinator |
 | `<P_gw>` | the gateway's loopback port on hera | the nix-config session, in its answer to the route's request |
 | `<Vulcan_addr>` | Vulcan's address as hera sees it; the value the development gateway's `forwarders` already holds | John, from that file |
 | `<HA_addr>` | Home Assistant's address as Vulcan's nginx sees it | the Vulcan session, in its answer to the vhost's request |
@@ -35,8 +35,8 @@ No address, secret or token is written in this file.
   - See: the nix-config session's build of hera's configuration fetches the input (step D2).
   - If not: a fetch that answers 404 is GitHub's answer for a private repository without access. Check the token's repository and its expiry.
 - [ ] **A3. See that `<commit>` is on GitHub.** In the checkout, `git -C ~/src/sys/agent-inbox fetch github && git -C ~/src/sys/agent-inbox branch -r --contains <commit>`.
-  - See: a line `github/work/web-app`.
-  - If not: the branch is not pushed. Pushing it is yours, or needs your word to the coordinator.
+  - See: a line that names a branch of `github`, the one the coordinator gave with `<commit>`; for the commit's first form that is `github/work/web-first-use`.
+  - If not: the commit is not on GitHub. The coordinator pushes the branch, at your word; report the missing commit to the coordinator.
 
 ## B. The certificate and the DNS record
 
@@ -201,7 +201,7 @@ Each pairing takes hera's factor twice and is confirmed at hera's terminal. The 
   - If the phone reads `Pairing lapsed: run agent-inbox pair again.`: the confirmation took more than 10 minutes.
 - [ ] **I2. The Mac's browser, under another name.** `agent-inbox pair --name "Mac Safari"`, or the browser's own name. Click the link, or paste it into the page's field, which reads `Paste the pairing link from agent-inbox pair on hera.` Use a browser profile with no extension that reads all sites.
   - See: the same two sides, and `paired <device id>`.
-  - Never pair a second browser under the name `phone`: while two active devices carry it there is no phone, and Home Assistant's path is off.
+  - A second browser paired under the name `phone` becomes the phone: of the active devices that carry the name the newest pairing is the phone, and Home Assistant goes on notifying. So pair another browser under another name, unless it is to take the phone's place.
 - [ ] **I3. Read the roster.** `agent-inbox devices`.
   - See: two lines, each `<device id>  active  web  <name>`, one named `phone`.
   - If a line you did not make is there: `agent-inbox revoke <device id>`, and go to section K.
@@ -234,7 +234,7 @@ Each act is yours, at hera's terminal, and each stands alone. Take them in this 
   - See: `kill switch on: every write is refused until agent-inbox enable`. From then no answer, reply or message is typed into any session, from a page or from a card. Pages still read, and say `Answers paused on hera`. It lasts across restarts and reads no `gateway.toml`.
   - If the command cannot run: `touch ~/.local/share/agent-inbox/WRITES-DISABLED` does the same, unrecorded.
 - [ ] **K2. Revoke devices.** `agent-inbox devices`, then `agent-inbox revoke <device id>` for each, with no factor.
-  - See: `revoked <device id>`. That browser's signatures are refused at once and its open stream ends within 15 s. Revoking `phone` also turns Home Assistant's path off.
+  - See: `revoked <device id>`. That browser's signatures are refused at once and its open stream ends within 15 s. Revoking the last active device named `phone` also turns Home Assistant's path off.
 - [ ] **K3. Unload the agent, so that it stays stopped.** `launchctl bootout gui/$(id -u)/org.newartisans.agent-inbox`, then `launchctl disable gui/$(id -u)/org.newartisans.agent-inbox`.
   - See: `lsof -nP -iTCP:<P_gw> -sTCP:LISTEN` prints nothing, and the name answers 502. A later switch of hera loads a managed agent again unless the unit is turned off in nix-config; ask the nix-config session for that change, or roll back (K4).
 - [ ] **K4. Roll back the switch of hera**, by your usual rollback to the generation before D6, when the package itself is at fault.

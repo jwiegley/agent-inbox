@@ -2,13 +2,13 @@
 
 For the session that maintains nix-config. It says what the agent inbox needs in order to run on hera as a declarative service in the web mode: the gateway, the page it serves, and `inbox-declare` on the hosts. John decided on 2026-11-16 that the gateway runs for real on hera only once it is packaged in nix-config like his other services, with nothing installed by hand, and on 2026-11-17 that his first real use comes as soon as answering works in the web client, not after every phase. So this brief is written before the work is whole, and section 7.1 says what the pinned commit must hold.
 
-Revised on 2026-11-17 for the web mode. The first brief, for the native gateway, was read at commit 13bd448 and is this file's history. The gateway's facts below were read from the branch `work/web-gateway` at 6f0401e, and the client's from `work/web-app` at aea3bb0; neither branch holds the other yet (section 7.1). A fact names the file it was read in and a heading or a function, never a line number. `README` alone means `gateway/README.md`; `gw/` means `gateway/agent_inbox/`; `plist` means `gateway/launchd/org.newartisans.agent-inbox.plist`; other paths are from the repository's root. A sentence marked **unchecked** states what no file read for this brief settles. Nothing here was run: no command of the gateway, no test, no build.
+Revised on 2026-11-17 for the web mode. The first brief, for the native gateway, was read at commit 13bd448 and is this file's history. The gateway's facts below were read from the branch `work/web-gateway` at 6f0401e, and the client's from `work/web-app` at aea3bb0. The two have since met on the branch `work/web-first-use`, which also holds the manifest and is the first form of the commit to pin (section 7.1). A fact names the file it was read in and a heading or a function, never a line number. `README` alone means `gateway/README.md`; `gw/` means `gateway/agent_inbox/`; `plist` means `gateway/launchd/org.newartisans.agent-inbox.plist`; other paths are from the repository's root. A sentence marked **unchecked** states what no file read for this brief settles. Nothing here was run: no command of the gateway, no test, no build.
 
 Placeholders, each written once here and used below as it stands. No address, secret, token or personal address is written in this file.
 
 | Placeholder | Stands for | Who fills it |
 |---|---|---|
-| `<commit>` | the commit of `work/web-app` that the input pins, 40 lowercase hex | the coordinator names it when the phase lands |
+| `<commit>` | the commit that the input pins, 40 lowercase hex; its first form is on the branch `work/web-first-use` | the coordinator names the final one once answering is built and reviewed |
 | `<P_gw>` | the gateway's loopback port on hera | this session chooses it, by the production route's request |
 | `<P_route>` | the port of hera's route for the production name | this session chooses it, by the same request |
 | `<Vulcan_addr>` | Vulcan's address as hera sees it | this session holds it already: the staging route admits it |
@@ -132,8 +132,8 @@ buildNpmPackage {
 
 Three rules the derivation keeps:
 
-1. **The output is the bundle itself.** `$out` holds `index.html`, `sw.js`, `manifest.webmanifest` and `build.json` at its root and the files of `assets/` (and `icons/`, once the build makes it) as regular files of its own directory. The gateway reads a file only where its resolved path lies under the bundle's resolved root (`gw/api/static.py`, `_file`), so a directory whose entries are each a link into another store path serves nothing, and production refuses to start on it: `index.html is not a file of the bundle`.
-2. **The install check is not optional.** At aea3bb0 the build does not yet make `manifest.webmanifest`: the stamp says `not yet whole: a production gateway asks also for /manifest.webmanifest` on stderr and still exits 0 (`web/scripts/stamp.mjs`, `OWED`; `web/README.md`, "Build"). A production gateway refuses that bundle at its start, `manifest.webmanifest is not a file of the bundle` (`gw/api/static.py`, `load_bundle`). The check above turns that into a failed build, which is where it belongs.
+1. **The output is the bundle itself.** `$out` holds `index.html`, `sw.js`, `manifest.webmanifest` and `build.json` at its root and the files of `assets/` and `icons/` as regular files of its own directory. The gateway reads a file only where its resolved path lies under the bundle's resolved root (`gw/api/static.py`, `_file`), so a directory whose entries are each a link into another store path serves nothing, and production refuses to start on it: `index.html is not a file of the bundle`.
+2. **The install check is not optional.** On `work/web-first-use` the build makes `manifest.webmanifest` and the icons: `OWED` is empty, and a build without the manifest is not stamped, `not stamped: there is no /manifest.webmanifest` (`web/scripts/stamp.mjs`, `OWED` and `stamp`; `web/README.md`, "Build"). At aea3bb0 the build did not make it: the stamp said `not yet whole: a production gateway asks also for /manifest.webmanifest` on stderr and still exited 0. A production gateway refuses a bundle without it at its start, `manifest.webmanifest is not a file of the bundle` (`gw/api/static.py`, `load_bundle`). The check above turns a commit of before the manifest into a failed build, which is where it belongs.
 3. **No test of `e2e/` is a check's.** `npm run e2e` needs browsers, tmux and the conductor. `npm test` (Vitest, `environment: "node"`, no browser) may be run by a check; that it passes in a nix sandbox is **unchecked**.
 
 **Unchecked**, each for this session to find at the first build: which Node versions the build passes under (the lockfile was resolved with the npm of Node 24 and is kept in the form hera's npm 10.9.9 left it in; `web/README.md`, "Set up"); that `vite build` and its native helpers run with install scripts off in the sandbox (the lockfile marks two packages as having install scripts); and that the build needs no network and no writable home.
@@ -296,7 +296,7 @@ factor = "localauth"
 
 As written here the file is refused, a placeholder being no value of its key's form.
 
-**`ha_iphone` is a name.** The key holds the name the phone's browser was paired under, and the newest pairing under that name is the phone: whichever one active device carries the name. A re-pairing under the name, as after the browser lost its storage, needs no change of the file and no restart; while no active device carries the name, or more than one, Home Assistant's path is off (`gw/config.py`, `_phone` and `HaConfig.phone_name`; `README`, "Notifications through Home Assistant", "In the web mode"). This sentence holds as of the commit the coordinator names: on `work/web-gateway` the rule arrives in commit 6963783, and `work/web-app` at aea3bb0, which does not hold it, takes a device id alone and refuses a name.
+**`ha_iphone` is a name.** The key holds the name the phone's browser was paired under, and the active device that carries that name is the phone; where more than one does, the newest pairing is the phone, and Home Assistant goes on notifying. A re-pairing under the name, as after the browser lost its storage, needs no change of the file and no restart: the new pairing is the phone from the moment the terminal confirms it. Home Assistant's path is off only while no active device carries the name (`gw/config.py`, `_phone` and `HaConfig.phone_name`; `gw/pairing.py`, `phone` and `newest`; `README`, "Notifications through Home Assistant", "In the web mode"). This holds on `work/web-first-use`: on `work/web-gateway` the name arrives in commit 6963783 and the newest pairing's rule in c20b280, and `work/web-app` at aea3bb0, which holds neither, takes a device id alone and refuses a name.
 
 **`push_contact` is optional, and web push is off without it.** While the key is absent nothing of web push is read, made or sent, the VAPID keychain item is not asked for, and everything else works. A browser that asks for push is refused, 409 `push_off`. John fills the address in himself; it is never written in nix-config or in the store.
 
@@ -410,15 +410,15 @@ inputs.agent-inbox = {
 };
 ```
 
-- **The pin is a commit, not a branch.** `main` is held until parity, so the input pins a commit of the branch `work/web-app`. The branch's name holds a slash, which the `github:` form's third part does not take as written, so the commit's id is what is written, in the URL or as `rev`. That a commit which is on no default branch fetches by its id through the `github:` fetcher is **unchecked**.
-- **The commit must be on GitHub.** The branch is pushed there before the first fetch. Pushing it is John's act or needs his word (Open questions, 3).
+- **The pin is a commit, not a branch.** `main` is held until parity, so the input pins a commit of a work branch, in its first form the head of `work/web-first-use`. The branch's name holds a slash, which the `github:` form's third part does not take as written, so the commit's id is what is written, in the URL or as `rev`. That a commit which is on no default branch fetches by its id through the `github:` fetcher is **unchecked**.
+- **The commit must be on GitHub.** The branch is pushed there before the first fetch, by the coordinator at John's word; a commit that is not there is reported to the coordinator (Open questions, 3).
 - **The token.** A fine-grained personal access token with read-only access to the contents of that one repository is expected to be enough for the tarball fetch; **unchecked**. It is written as `access-tokens = github.com=<token>` in a file that nix's configuration includes and that John's secrets deliver, never in the store and never in the repository. Every host that fetches the input needs it: hera, which builds the gateway and the bundle; any host that builds `inbox-declare` from the same input; and whichever host relocks the flake. Whether a host that evaluates the flake without building any of the three fetches the input at all is **unchecked**.
 - The fetch is a tarball of the tree, with no `.git` in it, and checks no signature. That the pinned commit is one of John's signed commits is checked in a clone before its id is written into the lock.
 - The input's `rev` is what the unit writes as `AGENT_INBOX_COMMIT`.
 
 ### 7.1 What the pinned commit must hold
 
-The commit named for first use is one where answering works in the web client. This brief was written from two branches that have not met: the gateway's web-mode work on `work/web-gateway` (6f0401e) and the client on `work/web-app` (aea3bb0). Four things are true of a commit that can be packaged, and each can be read in the fetched tree before anything is built:
+The commit named for first use is one where answering works in the web client. Its first form is on the branch `work/web-first-use`, which holds the gateway's web-mode work (`work/web-gateway`, whole, at c20b280), the client (`work/web-app` at aea3bb0) and the manifest with its icons (`work/web-look` at 03301e0); the coordinator names the final commit once answering is built and reviewed. This brief was written before those branches met, from `work/web-gateway` at 6f0401e and `work/web-app` at aea3bb0. Four things are true of a commit that can be packaged, and each can be read in the fetched tree before anything is built:
 
 | The commit holds | Read it by |
 |---|---|
@@ -427,7 +427,7 @@ The commit named for first use is one where answering works in the web client. T
 | `push_contact` and the commit's variable | `grep -c 'push_contact' gateway/agent_inbox/config.py` is above 0; `grep -c AGENT_INBOX_COMMIT gateway/agent_inbox/health.py` is above 0 |
 | a whole bundle | `grep -n 'OWED = ' web/scripts/stamp.mjs` shows an empty list, and the build's stderr holds no `not yet whole`. At aea3bb0 the list names `/manifest.webmanifest`, and a production gateway refuses that build (section 1.5) |
 
-A commit that fails a row is reported to the coordinator and not packaged.
+A commit that fails a row is reported to the coordinator and not packaged. `work/web-first-use` at 3489da2, the merge that brought the manifest, passes all four: the rows were read and the bundle built at that merge, which is all that was run for this brief.
 
 ### 7.2 What the derivations do
 
@@ -492,8 +492,8 @@ After John's own switch, the read-only signs of a good start are the first five 
 Most important first. Each is the coordinator's or John's to answer; none is settled by a file read for this brief.
 
 1. **How does `web_root` follow a store path that changes with every bundle?** Section 3.2 recommends a stable link kept by activation and `gateway.toml` left John's own file. The other course is a rendered `gateway.toml`, which `agent-inbox factor install` would then overwrite and whose private values would enter nix-config.
-2. **Which commit is `<commit>`?** Section 7.1 gives four rows it must pass. At the heads read for this brief no one commit passes them.
-3. **Who pushes `work/web-app` to GitHub, and when?** The fetch needs the commit there.
+2. **Which commit is `<commit>`?** Section 7.1 gives four rows it must pass. The branch `work/web-first-use` passes them and holds the commit's first form; the coordinator names the final commit once answering is built and reviewed.
+3. **When is the commit's branch pushed to GitHub?** The coordinator pushes it, at John's word. The fetch needs the commit there.
 4. Is `hera-factor` built by John with `swiftc` from a checkout, as the README has it, or by a derivation? Either way `agent-inbox factor install` is his act.
 5. Which hosts and accounts get `inbox-declare` beyond hera, given that only hera's spool is read? And does each harness's sandbox allow writes to `~/.local/state/agent-inbox/`?
 6. How is the first start kept John's own once activation loads the agent? Section 4 recommends a unit that is off until he enables it.
@@ -526,7 +526,7 @@ Found while this revision was written. The code is followed in every case.
 2. **The source.** The native brief calls the repository public. It is private.
 3. **The fetch's form.** The plan's task for this brief leaves a choice between a `github:` input with a token and `git+ssh://git@github.com/jwiegley/agent-inbox.git`, which needs his SSH key at every fetch. John has decided: `github:` with a token.
 4. **The build script.** The design's section 12.1 gives `npm run build` as `tsc --noEmit && vite build && node scripts/stamp.mjs`. `web/package.json` runs a second type check between the first and the build, and `npm run watch` is `vite build --watch` alone.
-5. **A whole bundle.** The design's section 12.2 and the gateway require `manifest.webmanifest`; the client's build at aea3bb0 does not make it yet and says so.
+5. **A whole bundle.** The design's section 12.2 and the gateway require `manifest.webmanifest`; the client's build at aea3bb0 did not make it and said so. On `work/web-first-use` the build makes it, and `OWED` is empty.
 6. **`ha_iphone`.** The plan and the design's section 15 have it name a device; the gateway on `work/web-gateway` takes a pairing's name, by John's decision of 2026-11-17.
 7. **The README's setup section.** `README`, "Setting up hera", still describes the native mode by hand: a `gateway.toml` with `lan` and `wg`, the plist copied into `~/Library/LaunchAgents`, commands spelt `gateway/bin/agent-inbox`. The web mode's production setup is assembled here from "State and `gateway.toml`", "The web mode", "Web push" and "In the web mode"; the README has no one section for it.
 8. **The count of keys.** The native brief counts 20 keys of `gateway.toml`; `KEYS` holds 25.
