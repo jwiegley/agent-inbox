@@ -15,7 +15,10 @@
 // is nothing yet. The list's scroller holds the stream on the routes
 // `stream` and `item`; in one column the stream is the route `stream`'s
 // pane. The detail's holds Settings' own: the theme's setting, and under it
-// this device. The other screens are the later plans'.
+// this device. An item's screen is the detail's whole: it draws its own bar
+// and has its own scroller over its pinned panel, so the frame gives it the
+// pane and what it pins there, and draws no bar of its own over it. The
+// other screens are the later plans'.
 import type { ComponentChildren, VNode } from "preact";
 import type { InboxApp } from "../core/app/inboxApp";
 import type { Layout } from "../core/app/layout";
@@ -53,6 +56,12 @@ export interface FrameProps {
   // The stream's title, inboxTitle's line, whose counts the stream's heading
   // carries after its name; null before a session stands.
   streamTitle?: string | null;
+  // The item's screen, on the route `item`: the app draws it, around what the
+  // frame pins under a bar, and the frame gives it the detail's pane whole.
+  // It is handed `pinned`, the freshness line, the notice and a failed
+  // pairing's line, in the one pane under 700, and nothing beside a list,
+  // which has them. Nothing while no pairing's session stands.
+  item?: ((pinned: ComponentChildren) => ComponentChildren) | false | null;
 }
 
 // The routes whose screen stands in the detail (section 8's table); every other route's stands in the list.
@@ -71,7 +80,7 @@ function Pane(props: { which: "side" | "list" | "detail"; testid: string; head?:
   );
 }
 
-export function Frame({ app, theme, notices, layout, route, freshness, failed, stream, streamTitle }: FrameProps): VNode {
+export function Frame({ app, theme, notices, layout, route, freshness, failed, stream, streamTitle, item }: FrameProps): VNode {
   // The heading of the route's root, by the label its entry in the navigation
   // shows. The pairing route is no root's, and has none. The stream's root
   // has its own test id, and after its name what follows the name in the
@@ -105,7 +114,15 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
       {failed}
     </>
   );
+  // The detail as an item's screen fills it: the pane, and in it the screen whole.
+  const itemScreen = route.name === "item" && typeof item === "function" ? item : null;
+  const itemPane = (screen: (pinned: ComponentChildren) => ComponentChildren, under: ComponentChildren): VNode => (
+    <section class="col col--detail" data-testid="detail">
+      {screen(under)}
+    </section>
+  );
   if (layout === "one") {
+    if (itemScreen !== null) return itemPane(itemScreen, pinned);
     const inDetail = IN_DETAIL.includes(route.name);
     return (
       <Pane which={inDetail ? "detail" : "list"} testid={inDetail ? "detail" : "list"} head={heading} pinned={pinned}>
@@ -121,9 +138,11 @@ export function Frame({ app, theme, notices, layout, route, freshness, failed, s
       <Pane which="list" testid="list" head={heading} pinned={pinned}>
         {listed}
       </Pane>
-      <Pane which="detail" testid="detail">
-        {detail}
-      </Pane>
+      {itemScreen !== null ? itemPane(itemScreen, null) : (
+        <Pane which="detail" testid="detail">
+          {detail}
+        </Pane>
+      )}
     </>
   );
 }

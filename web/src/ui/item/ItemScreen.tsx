@@ -1,0 +1,355 @@
+// The item's screen (S6; the design, section 8; the look-and-feel addendum,
+// 3.2 and 4.12): the detail's whole, a column of its own. Its bar; what the
+// frame pins under the bar of the one pane under 700; the one scroller, with
+// the header, the context and the Options block; and the pinned panel, with
+// the question and the answer bar. What is drawn, and what every control
+// does to the item, is core's (item/screenModel.ts); this file keeps what
+// only a screen has, and tells the model what the screen sees:
+//
+// - the item the route's tag names (D14): the session resolves it, and a tag
+//   that names no item, or none hera can be asked for, goes back to the
+//   stream with its line. Each item is then one model on a new pass, which
+//   ends when the route names another item or the screen goes;
+// - the model's signals: each change of the stream, of the device's marks,
+//   of the purges and of the connection, and once a minute for the ages;
+// - which item is on screen, for the page's title and the list's selected
+//   row, and that John has opened it, which its row then shows;
+// - a screen pushed over the item, the pane of the session that asks it or
+//   that session itself: the entry's own state names it, the item stays as
+//   it is beneath it with its clock stopped, and a later plan draws it
+//   (Later.tsx), as it draws a chat, whose item opens at this route too;
+// - how far the context was scrolled, for the time log, and the context's
+//   own top at each new item;
+// - the menu, open or shut, and the focus's way into it and back;
+// - the Context button's state (S6.2): in large type, and in a window under
+//   480 CSS pixels tall, the panel takes the pane and the context stands
+//   behind that button, which brings it in front and puts it back;
+// - a moment after each new item in which its controls wait, as the native
+//   screen's slide gave: a second tap that was meant for the item before
+//   never answers the one that took its place.
+//
+// The sheets are the next task's: Reply, No, then chat, a steward's
+// condition, More options and Drop's confirmation. Until their openers are
+// handed in, those controls are drawn and do nothing; nothing unconfirmed is
+// ever sent for them. The keys and the strip are the task's after that.
+import { useSignal } from "@preact/signals";
+import type { ComponentChildren, VNode } from "preact";
+import { useEffect, useRef } from "preact/hooks";
+import type { InboxApp } from "../../core/app/inboxApp";
+import type { HistoryState, Route } from "../../core/app/routes";
+import type { InboxSession } from "../../core/app/session";
+import { offersContext, typeSizeFor } from "../../core/item/answerBar";
+import { paneSession } from "../../core/item/canAct";
+import { chatAction } from "../../core/item/escapeAction";
+import { ItemScreenModel, leavesSomethingToReview } from "../../core/item/screenModel";
+import * as L from "../../core/lines";
+import type { Item } from "../../core/wire/item";
+import type { JsonValue } from "../../core/wire/json";
+import { copyText } from "../../ports";
+import { signalOf } from "../cells";
+import { Button } from "../look/Button";
+import type { BarActions } from "./AnswerBar";
+import { Context } from "./Context";
+import { ItemBar, itemMenu } from "./ItemBar";
+import type { MenuAct } from "./ItemBar";
+import { Later } from "./Later";
+import { Panel } from "./Panel";
+
+// How often the ages on the screen are read again: an age is in whole minutes at its finest.
+const AGE_TICK_MS = 60_000;
+
+// How long an item's controls wait once it has taken another's place on the screen.
+const SETTLE_MS = 300;
+
+// The height of a window, in CSS pixels, under which the context stands behind the Context button (S6.2).
+const SHORT_WINDOW = 480;
+
+export interface ItemScreenProps {
+  // The app, of which the screen reads the connection alone: whether hera is heard, and when it last was.
+  app: InboxApp;
+  // The session of the pairing in force.
+  session: InboxSession;
+  // The tag the route names.
+  tag: string;
+  // What the entry's state holds: the screen pushed over the item, if any, by its word.
+  state: HistoryState;
+  // The page's clock, in milliseconds since 1970.
+  now: () => number;
+  // The zone the screen shows its times in.
+  timeZone: string;
+  // Pushes another item's screen, a chat's that hera opened.
+  push: (route: Route, state: JsonValue) => void;
+  // Pushes a screen over this one, at this route's own path, whose state is what may be kept of `state`.
+  over: (state: JsonValue) => void;
+  // The route's tag names no item this page can show: the stream is shown in its place.
+  onGone: () => void;
+  // Tells the page what the screen shows: the tag of the item in front, null once the pass has ended, and whether it is a Positron item; null once the screen has gone.
+  onShows: (shown: { tag: string | null; positron: boolean } | null) => void;
+  // What the frame pins under the bar of the one pane under 700; nothing beside a list.
+  pinned?: ComponentChildren;
+}
+
+// A state's attribute: `true` while it holds, and no attribute otherwise.
+function flag(on: boolean): "true" | undefined {
+  return on ? "true" : undefined;
+}
+
+export function ItemScreen(props: ItemScreenProps): VNode {
+  const { app, session, tag, now, timeZone } = props;
+  const model = useSignal<ItemScreenModel | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  // The control that opened the menu, which takes the focus back when the menu shuts.
+  const opener = useRef<HTMLElement | null>(null);
+  const menuOpen = useSignal(false);
+  const contextFront = useSignal(false);
+  const short = useSignal(window.innerHeight < SHORT_WINDOW);
+  // A write of this screen's that leaves its item on screen is under way; and the controls of an item that has just come wait.
+  const busy = useSignal(false);
+  const settling = useSignal(false);
+  // The latest of what the page gave, for the effects that outlive a drawing.
+  const page = useRef(props);
+  page.current = props;
+
+  // The item the route's tag names, and its model, on a new pass. A model that is replaced, or whose screen goes, is closed.
+  useEffect(() => {
+    let gone = false;
+    let made: ItemScreenModel | null = null;
+    void session.resolveTag(tag).then((result) => {
+      if (gone) return;
+      if (result.type !== "item") {
+        session.line.set(result.type === "noItem" ? L.noItemForThatLink : L.offlineThatItemOpens);
+        page.current.onGone();
+        return;
+      }
+      made = new ItemScreenModel(session, result.id, {
+        now, timeZone,
+        size: () => typeSizeFor(parseFloat(getComputedStyle(document.documentElement).fontSize)),
+        live: () => app.syncState.get().name === "live",
+        lastHeardMs: () => app.connection.get().lastHeardMs,
+      });
+      model.value = made;
+      made.refresh();
+    });
+    return () => {
+      gone = true;
+      made?.close();
+      model.value = null;
+    };
+  }, [app, session, tag, now, timeZone, model]);
+
+  // The model's signals.
+  const current = model.value;
+  useEffect(() => {
+    if (current === null) return undefined;
+    const refresh = (): void => current.refresh();
+    const ends = [session.stream.view.subscribe(refresh), session.local.subscribe(refresh), session.purges.subscribe(refresh), app.syncState.subscribe(refresh)];
+    const minute = window.setInterval(refresh, AGE_TICK_MS);
+    return () => {
+      for (const end of ends) end();
+      window.clearInterval(minute);
+    };
+  }, [current, session, app]);
+
+  // A window that is short, as a phone's on its side.
+  useEffect(() => {
+    const resized = (): void => {
+      short.value = window.innerHeight < SHORT_WINDOW;
+    };
+    window.addEventListener("resize", resized);
+    resized();
+    return () => window.removeEventListener("resize", resized);
+  }, [short]);
+
+  const view = current === null ? null : signalOf(current.view).value;
+  const shownId = view?.id ?? null;
+  const positron = view?.positron === true;
+  const covering = props.state.view;
+
+  // The page is told what is in front, and that it is none once the screen has gone.
+  useEffect(() => {
+    page.current.onShows(current === null ? null : { tag: shownId === null ? null : session.stored(shownId)?.tag ?? null, positron });
+  }, [current, shownId, positron, session]);
+  useEffect(() => () => page.current.onShows(null), []);
+
+  // A screen pushed over the item covers it, and uncovers it when it is popped.
+  useEffect(() => {
+    current?.setCovered(covering !== undefined);
+  }, [current, covering]);
+
+  // Each item that shows: it is opened, on this device alone; its context
+  // opens at its top; the menu and the context's button are as at first; and
+  // its controls wait a moment, unless it is the screen's first.
+  const first = useRef(true);
+  useEffect(() => {
+    if (shownId === null) return undefined;
+    void session.markOpened(shownId);
+    scroller.current?.scrollTo({ top: 0 });
+    menuOpen.value = false;
+    contextFront.value = false;
+    if (first.current) {
+      first.current = false;
+      return undefined;
+    }
+    settling.value = true;
+    const timer = window.setTimeout(() => {
+      settling.value = false;
+    }, SETTLE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      settling.value = false;
+    };
+  }, [shownId, session, menuOpen, contextFront, settling]);
+
+  // The menu takes the focus as it opens and is shut by a press anywhere but
+  // in it and on the control that opened it; once it has shut, that control
+  // has the focus again.
+  const menuShown = menuOpen.value;
+  useEffect(() => {
+    if (!menuShown) {
+      opener.current?.focus();
+      opener.current = null;
+      return undefined;
+    }
+    root.current?.querySelector<HTMLElement>(".menu button:not(:disabled)")?.focus();
+    const away = (event: PointerEvent): void => {
+      const target = event.target;
+      if (!(target instanceof Element) || target.closest(".menu") !== null || opener.current?.contains(target) === true) return;
+      menuOpen.value = false;
+    };
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [menuShown, menuOpen]);
+
+  // Back is the browser's own: every screen pushed is an entry of its history.
+  const back = (): void => history.back();
+
+  // A screen pushed over the item, by its word. Until a later plan draws it, its heading and the way back.
+  if (covering !== undefined) return <Later view={covering} heading={covering === "pane" ? L.pane : view?.title ?? ""} back={L.close} onBack={back} pinned={props.pinned} />;
+  const screen = view?.screen ?? null;
+  // A chat is an item, and opens here by its tag; its screen is a later plan's.
+  if (screen !== null && screen.item.kind === "chat") return <Later view="chat" heading={L.chatAction} back={L.inbox} onBack={back} pinned={props.pinned} />;
+
+  // A write that leaves its item on screen: the controls that start one wait from the press until it has its answer.
+  const during = async (write: () => Promise<unknown>): Promise<void> => {
+    busy.value = true;
+    try {
+      await write();
+    } finally {
+      busy.value = false;
+    }
+  };
+
+  // The chat `chatId`, which hera opened or holds, is pushed at its own tag's
+  // path. A chat whose path cannot be had while hera is not heard says so, on
+  // the session's line, as a refusal does.
+  const showChat = async (chatId: string): Promise<void> => {
+    const chatTag = await session.tagOf(chatId);
+    if (chatTag === null) return session.line.set(L.offlineThatItemOpens);
+    props.push({ name: "item", tag: chatTag }, { v: 1, item_id: chatId });
+  };
+  // Chat where it types nothing (S6.9): hera opens the chat, and it is pushed.
+  const openChat = async (item: Item): Promise<void> => {
+    const opened = await session.flow.openChat(item);
+    if (opened.type === "refused") return session.line.set(opened.line);
+    await showChat(opened.chatId);
+  };
+  // The bar's Chat, as escapeAction decides it: the session's chat, opened
+  // with nothing typed; or Chat about this, a held Chat on the version on
+  // screen, whose chat is pushed once hera has taken it. No, then chat asks
+  // for its text first, in its sheet.
+  const chat = (): void => {
+    if (screen === null) return;
+    switch (chatAction(screen.item)) {
+      case "openChat":
+      case "ownChat":
+        void during(() => openChat(screen.item));
+        return;
+      case "heldChat": {
+        const shown = view?.shown ?? null;
+        if (shown === null) return;
+        void during(async () => {
+          const held = await session.flow.heldChat(shown, null, false);
+          if (held.chatId !== null) await showChat(held.chatId);
+        });
+        return;
+      }
+      default:
+        return;
+    }
+  };
+
+  // More opens the menu, and shuts it.
+  const toggleMenu = (event: MouseEvent): void => {
+    if (!menuOpen.value) opener.current = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    menuOpen.value = !menuOpen.value;
+  };
+  // An entry of the menu, which then shuts. Drop is sent only once John has
+  // confirmed it, and its confirmation is the next task's: here it sends nothing.
+  const act = (which: MenuAct): void => {
+    menuOpen.value = false;
+    switch (which) {
+      case "read": return void current?.markRead(false);
+      case "noise": return void current?.markRead(true);
+      case "copy": return void (shownId === null ? undefined : copyText(shownId));
+      case "chat": return void (screen === null ? undefined : during(() => openChat(screen.item)));
+      case "drop": return;
+    }
+  };
+
+  // The pane of the session that asks the item, and that session itself, each pushed over the item by its word.
+  const asking = screen === null ? null : paneSession(screen.item);
+  const pane = asking === null || shownId === null ? null : (): void => props.over({ v: 1, item_id: shownId, session_id: asking, view: "pane" });
+  const asker = asking === null ? null : (): void => props.over({ v: 1, session_id: asking, view: "session" });
+
+  const actions: BarActions = {
+    answer: (key) => void current?.tapOption(key),
+    confirm: () => void current?.key({ type: "confirm" }),
+    chat,
+    more: () => void during(async () => current?.more()),
+    context: () => {
+      contextFront.value = !contextFront.value;
+    },
+    pane,
+    notAQuestion: () => void current?.markRead(true),
+    // A notice's Next marks it read and goes on (S8.3); any other bar's goes on from an item that takes no answer.
+    next: () => void (screen?.bar.type === "notice" ? current?.markRead(false) : current?.next()),
+    showNewVersion: () => current?.takeNewVersion(),
+  };
+
+  // How far the context was scrolled, of its whole length.
+  const scrolled = (event: Event): void => {
+    const box = event.currentTarget;
+    if (box instanceof HTMLElement && box.scrollHeight > 0) current?.scrolled(((box.scrollTop + box.clientHeight) / box.scrollHeight) * 100);
+  };
+  // A press on the screen of a Positron item whose text is not there: it is
+  // John's input, after which the page may hold that text again, and the
+  // model is asked to look once more.
+  const pressed = (): void => {
+    if (screen?.bar.type === "loading") current?.refresh();
+  };
+
+  const offered = screen !== null && offersContext(screen.bar, short.value);
+  const front = offered && contextFront.value;
+  const endLine = view?.endLine ?? null;
+  return (
+    <div class="item" data-testid="item" data-item={shownId ?? undefined} data-bar={screen?.bar.type} data-positron={flag(positron)}
+      data-context-behind={flag(offered && !front)} data-context-front={flag(front)} ref={root} onPointerDown={pressed}>
+      <ItemBar position={view?.position ?? null} onBack={back} onPane={pane} onPrevious={() => current?.previous()} onNext={shownId === null ? null : () => current?.skip()}
+        menu={screen === null ? [] : itemMenu(screen.item)} menuOpen={menuShown} onMenu={toggleMenu} busy={busy.value} onAct={act} />
+      {props.pinned}
+      <div class={screen === null ? "scroll scroll--last item-scroll" : "scroll item-scroll"} ref={scroller} onScroll={scrolled}>
+        {screen !== null && <Context screen={screen} timeZone={timeZone} origin={location.origin} onSession={asker} />}
+        {screen === null && endLine !== null && (
+          <div class="item-end">
+            <p class="empty" data-testid="end-line">{endLine}</p>
+            {leavesSomethingToReview(endLine) && <Button variants={["primary"]} testid="end-review" onClick={back}>{L.review}</Button>}
+          </div>
+        )}
+      </div>
+      {screen !== null && (
+        <Panel screen={screen} armedKey={view?.armedKey ?? null} contextOffered={offered} contextFront={front} busy={busy.value || settling.value} actions={actions} />
+      )}
+    </div>
+  );
+}

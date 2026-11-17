@@ -330,6 +330,24 @@ describe("the answer flow: the plan's own cases", () => {
     expect(sentBody(0).display_digest).not.toBe("1".repeat(64));                          // and never a served value sent back
   });
 
+  // hera's word that an item changed reaches whoever shows the item, so that
+  // it is read again (the plan's reading after 409 `item_changed`); no other
+  // refusal says so.
+  it("aRefusalForAChangedItemNamesItsItem", async () => {
+    const named: string[] = [];
+    ({ f, flow } = await world({ newId: () => A, onItemChanged: (itemId) => named.push(itemId) }));
+    f.on("POST", ANSWER, refuses(409, "item_changed", "Item changed: look again."));
+    expect(await flow.answer(version, "1", null, "screen")).toEqual({ type: "refused", line: "Item changed: look again." });
+    expect(named).toEqual(["qna:2b3b5c56de32"]);
+    f.on("POST", ANSWER, refuses(409, "already_answered", "Already answered in the pane: 2"));
+    expect(await flow.answer(version, "1", null, "screen")).toEqual({ type: "refused", line: "Already answered in the pane: 2" });
+    expect(named).toEqual(["qna:2b3b5c56de32"]);
+    // The code is 409's: another status under the same word names nothing.
+    f.on("POST", ANSWER, refuses(503, "item_changed", "Item changed: look again."));
+    await flow.answer(version, "1", null, "screen");
+    expect(named).toEqual(["qna:2b3b5c56de32"]);
+  });
+
   it("eachLocalRefusalInItsOrder", async () => {
     const show = (it: Item) => new ItemCopies().show(it);
     expect(await flow.answer(show(item("d3-permission", { kind: "survey" })), "1", null, "swipe")).toEqual({ type: "refused", line: "Answer in the pane." });

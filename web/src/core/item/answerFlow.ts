@@ -166,10 +166,12 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // personal item's sheet under the item's id; `onUndo` is told of each write
 // an Undo takes, at the tap and before anything waits: its answer's id, a
 // Reply's or a held Chat's message id, null for any other write, and what
-// the write is to, as the strip names it.
+// the write is to, as the strip names it; `onItemChanged` is told of each
+// item to which hera refused a write with 409 `item_changed`, an answer of
+// the outbox's among them, so that whoever shows the item reads it again.
 export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox; drafts: DraftStore; locks: LockPort; holdMs: () => number;
   offline: () => boolean; now: () => number; timeZone: string; deviceId: string | null; newId?: () => string;
-  onUndo?: (answerId: string | null, target: string) => void }
+  onUndo?: (answerId: string | null, target: string) => void; onItemChanged?: (itemId: string) => void }
 
 // The receipt states an answer settles in (C1.2): every state after `sending`.
 const FINAL_RECEIPTS: ReadonlySet<string> = new Set(["recorded", "awaiting_confirmation", "unconfirmed", "uncertain", "refused", "sent", "applied",
@@ -628,10 +630,12 @@ export class AnswerFlow {
       }
       case "refused": {
         const line = reply.refusal.error.reason;
-        return this.#changing(() => {
+        const result = this.#changing(() => {
           this.#end(write);
           return write.undoRequested ? refused(line) : this.#refuse(line, item.id);
         });
+        this.#tellIfChanged(reply, item.id);
+        return result;
       }
       case "unreadable":
         return this.#changing(() => this.#unreadable(write));
@@ -912,10 +916,13 @@ export class AnswerFlow {
       }
       case "refused": {
         const line = reply.refusal.error.reason;
-        return this.#changing(() => {
+        const result = this.#changing(() => {
           this.#end(write);
           return write.undoRequested ? refused(line) : this.#refuse(line, target);
         });
+        // A batch is a write to no one item.
+        if (shown !== null && op.type !== "readBatch") this.#tellIfChanged(reply, shown.item.id);
+        return result;
       }
       case "unreadable":
         return this.#changing(() => this.#unreadable(write));
@@ -1749,6 +1756,7 @@ export class AnswerFlow {
         });
         // hera's `item_changed`: the item is read again, so that the next Send goes against it as it stands (C3.3).
         if (code === "item_changed") await this.#readItemAgain(itemId);
+        this.#tellIfChanged(reply, itemId);
         return came(refused(reason), null, code);
       }
       case "unreadable":
@@ -1792,6 +1800,20 @@ export class AnswerFlow {
   // once.
   #showUnsent(write: TrackedWrite, line: string): void {
     if (write.sheet !== null) this.#showLate(line, "neutral", write.target, write);
+  }
+
+  // hera refused a write to the item `itemId`: where it did so because the
+  // item changed (409 `item_changed`), whoever shows the item is told, once
+  // the refusal has been taken, so that the item is read again and what is
+  // on screen is no longer taken for what hera holds. A closed flow tells no
+  // one. What a listener throws is not the flow's.
+  #tellIfChanged(reply: { status: number; refusal: Refusal }, itemId: string): void {
+    if (this.#closed || reply.status !== 409 || reply.refusal.error.code !== "item_changed") return;
+    try {
+      this.#deps.onItemChanged?.(itemId);
+    } catch {
+      // The write's outcome stands.
+    }
   }
 
   // Reads the item `itemId` again after hera's 409 `item_changed` on a Reply
@@ -2370,6 +2392,7 @@ export class AnswerFlow {
           this.#end(write);
           if (!undoing) this.#showLate(line, "neutral", entry.target, write);
         });
+        this.#tellIfChanged(reply, entry.target);
         // An entry the store keeps meets the same refusal at the next flush, and leaves then.
         if (forGood) await this.#leave(entry.id);
         else if (undoing && !(await this.#takeBack(entry, key))) return { result: QUEUED, goOn: scope !== null, passOver: scope };

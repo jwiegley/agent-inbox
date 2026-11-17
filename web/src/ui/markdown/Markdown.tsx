@@ -1,0 +1,110 @@
+// A Markdown text as elements (P3; the system design's S6.2): the blocks
+// that core/markdown/blocks.ts reads, and in each block's text the spans that
+// inline.ts reads. Nothing here reads the text itself, and nothing is made
+// from a string: every element is one this file writes out, and every word of
+// the text is a text node.
+//
+// The elements, and no other: `p`; `h3` to `h6`, a heading two below its
+// level, since the screen's own headings stand over it; `pre` with `code`;
+// `ul` with `li`; `blockquote`, the look's quote; `hr`; `table` with `thead`,
+// `tbody`, `tr`, `th` and `td`; and inline `strong`, `em`, `code`, and `a`
+// with a `span` after it; they stand in whatever element their caller gives
+// them. No attribute is set from the text. A link is an
+// anchor only where the link rule lets its destination through (links.ts):
+// its address is set by that file's own function, through the anchor's ref,
+// and the host it goes to stands after it, so that what is drawn names what
+// is opened. A link the rule refuses is drawn as the text of its label.
+//
+// It is a function of its props and keeps nothing.
+import type { ComponentChildren, VNode } from "preact";
+import { parseBlocks } from "../../core/markdown/blocks";
+import type { MarkdownBlock } from "../../core/markdown/blocks";
+import { inlineText, parseInline } from "../../core/markdown/inline";
+import type { InlineSpan } from "../../core/markdown/inline";
+import { linkTarget, setLinkTarget } from "../../core/markdown/links";
+
+export interface MarkdownProps {
+  // The text, as the gateway sent it.
+  text: string;
+  // The page's own origin (`location.origin`), which no link may go to.
+  origin: string;
+}
+
+// The spans of a block's text, as nodes.
+function inline(spans: readonly InlineSpan[], origin: string): ComponentChildren[] {
+  return spans.map((span, index) => {
+    switch (span.type) {
+      case "text": return span.text;
+      case "code": return <code key={index}>{span.text}</code>;
+      case "strong": return <strong key={index}>{inline(span.children, origin)}</strong>;
+      case "em": return <em key={index}>{inline(span.children, origin)}</em>;
+      case "link": {
+        const target = linkTarget(span.dest, origin);
+        if (target === null) return inlineText(span.children);
+        // The address is the link rule's to set, on the element itself: no attribute here carries it.
+        const opens = (anchor: HTMLAnchorElement | null): void => {
+          if (anchor !== null) setLinkTarget(anchor, target);
+        };
+        return [
+          <a key={index} ref={opens}>{inline(span.children, origin)}</a>,
+          <span key={"host-" + String(index)} class="md-host">{target.host}</span>,
+        ];
+      }
+    }
+  });
+}
+
+// A heading two below its level, and never below the sixth.
+function heading(key: number, level: number, children: ComponentChildren): VNode {
+  switch (level) {
+    case 1: return <h3 key={key}>{children}</h3>;
+    case 2: return <h4 key={key}>{children}</h4>;
+    case 3: return <h5 key={key}>{children}</h5>;
+    default: return <h6 key={key}>{children}</h6>;
+  }
+}
+
+// The blocks as what is drawn of them: each block one element, but the items
+// of a list, which stand together in one `ul` for as long as they follow one
+// another.
+function drawn(blocks: readonly MarkdownBlock[], origin: string): VNode[] {
+  const out: VNode[] = [];
+  let items: VNode[] = [];
+  const endList = (): void => {
+    if (items.length > 0) out.push(<ul key={out.length}>{items}</ul>);
+    items = [];
+  };
+  for (const block of blocks) {
+    if (block.type === "bullet") {
+      items.push(<li key={items.length}>{inline(parseInline(block.text), origin)}</li>);
+      continue;
+    }
+    endList();
+    const key = out.length;
+    switch (block.type) {
+      case "paragraph": out.push(<p key={key}>{inline(parseInline(block.text), origin)}</p>); break;
+      case "heading": out.push(heading(key, block.level, inline(parseInline(block.text), origin))); break;
+      case "code": out.push(<pre key={key}><code>{block.text}</code></pre>); break;
+      case "quote": out.push(<blockquote key={key} class="quote">{inline(parseInline(block.text), origin)}</blockquote>); break;
+      case "rule": out.push(<hr key={key} />); break;
+      case "table":
+        out.push(
+          <table key={key}>
+            <thead>
+              <tr>{block.header.map((cell, at) => <th key={at}>{inline(parseInline(cell), origin)}</th>)}</tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, at) => <tr key={at}>{row.map((cell, column) => <td key={column}>{inline(parseInline(cell), origin)}</td>)}</tr>)}
+            </tbody>
+          </table>,
+        );
+        break;
+    }
+  }
+  endList();
+  return out;
+}
+
+export function Markdown({ text, origin }: MarkdownProps): VNode {
+  return <>{drawn(parseBlocks(text), origin)}</>;
+}

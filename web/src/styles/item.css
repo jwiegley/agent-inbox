@@ -1,0 +1,288 @@
+/* The item's own sheet (S6.1, S6.2; the look-and-feel addendum, 3.2, 4.4 and
+   4.12): where the parts of the item's screen stand. How a bar, a button, a
+   quote, a menu, the panel, its question, its command and its options look
+   is base.css's, on the tokens; nothing here names a colour of its own, a
+   size of type or a corner outside the tokens, and nothing is fetched. A
+   control's least size of 2.75rem is base.css's too (.btn), and so are the
+   panel's two columns for two options and its one column for any other
+   number and in large type (.panel-options). */
+
+/* The screen: the detail's whole, a column of its own. Its bar and what is
+   pinned keep their height, its one scroller takes the rest, and the panel
+   stands under it. */
+.item {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The menu hangs from the bar's end, over what scrolls. */
+.item > .bar {
+  position: relative;
+}
+
+.item > .bar > .menu {
+  position: absolute;
+  top: 100%;
+  inset-inline-end: var(--s-5);
+  max-width: calc(100% - var(--s-5) - var(--s-5));
+}
+
+/* What scrolls: the header, the context and the Options block, one under
+   another, no wider than a column of reading. */
+.item-scroll {
+  padding: var(--s-5) var(--s-6);
+}
+
+.item-scroll > * {
+  max-width: var(--w-read);
+}
+
+.item-scroll > * + * {
+  margin-top: var(--s-5);
+}
+
+/* The header's lines, in the small muted type of a caption. */
+.item-head {
+  font-size: var(--fs-2);
+  color: var(--text-muted);
+}
+
+/* The first line: its parts in a row that wraps, each keeping the spaces
+   about its middle dots; numerals in columns, as an age has them. */
+.item-head-first {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.item-head-first > span,
+.item-head-first > time {
+  white-space: pre;
+}
+
+/* The asker's title where it is no control: the weight of a name. */
+.item-head-title {
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+/* The word the context adds to the item's risk. */
+.item-head-mark {
+  color: var(--danger);
+}
+
+/* The context. Its text wraps where it must; pane text keeps its lines, in
+   the pane's colours and face, and scrolls sideways in itself, handing that
+   scroll to nothing. A quote, a rule and a table bring no margin of the
+   browser's own. */
+.item-context {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.item-context > * {
+  margin: 0;
+}
+
+.item-context > * + * {
+  margin-top: var(--s-4);
+}
+
+.item-context pre {
+  padding: var(--s-4) var(--s-5);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-2);
+  background-color: var(--pane-bg);
+  color: var(--pane-fg);
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+  line-height: 1.45;
+  white-space: pre;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+}
+
+/* Code in a line of the context: the mono face, at the line's own height. */
+.item-context code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-2);
+}
+
+/* Markdown's headings: the weights of the page, at the sizes of its type. */
+.item-context h3,
+.item-context h4,
+.item-context h5,
+.item-context h6 {
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-strong);
+}
+
+.item-context h3 {
+  font-size: var(--fs-5);
+}
+
+.item-context h4 {
+  font-size: var(--fs-4);
+}
+
+.item-context h5,
+.item-context h6 {
+  font-size: var(--fs-3);
+}
+
+.item-context ul {
+  padding-inline-start: var(--s-6);
+}
+
+.item-context hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* A link of the context, and after it the host it goes to, in brackets. */
+.item-context a {
+  color: var(--accent);
+}
+
+.md-host {
+  color: var(--text-muted);
+  font-size: var(--fs-2);
+}
+
+.md-host::before {
+  content: " (";
+}
+
+.md-host::after {
+  content: ")";
+}
+
+/* A table of the context: a rule about each cell, and it scrolls sideways in itself. */
+.item-context table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  border-collapse: collapse;
+}
+
+.item-context th,
+.item-context td {
+  padding: var(--s-2) var(--s-4);
+  border: 1px solid var(--line);
+  text-align: start;
+}
+
+.item-context th {
+  font-weight: 600;
+}
+
+/* The Options block: every option, its key before its label, its whole
+   description under them with its own line breaks. */
+.item-option-list {
+  margin-top: var(--s-3);
+}
+
+.item-option-list > li + li {
+  margin-top: var(--s-4);
+}
+
+.item-option-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-4);
+}
+
+.item-option-list .item-option-detail {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+/* An option's parts, in the block and on its button: the key keeps its
+   width, the label is in the weight of a name, and the mark of the
+   recommended one stands at the far end. */
+.item-option-key {
+  flex: none;
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
+.item-option-label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.item-option-mark {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/* An option's button: its key, then its label over the first line of its
+   description, then its mark, across the whole of the button. */
+.panel-options .btn-label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-4);
+}
+
+.item-option-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-options .item-option-detail {
+  font-weight: 400;
+  font-size: var(--fs-2);
+  overflow-wrap: anywhere;
+}
+
+/* The bar's parts stand one under another, as the panel's do. */
+.item-bar > * + * {
+  margin-top: var(--s-4);
+}
+
+/* The row under the options: More, Reply, Chat, Next and the rest, each with
+   its reason under it, wrapping where the panel is narrow. */
+.item-escapes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--s-3) var(--s-4);
+}
+
+/* The line a pass ends on, and Review under it, in the middle of the pane. */
+.item-end {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+/* The Context button (S6.2), in large type and in a short window. While the
+   context is behind it, the panel takes the pane and scrolls in itself; once
+   the context is in front, the panel keeps only the row that holds the
+   button, which puts it back. */
+.item[data-context-behind="true"] > .item-scroll {
+  display: none;
+}
+
+.item[data-context-behind="true"] > .panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.item[data-context-front="true"] > .panel > :not(.item-bar),
+.item[data-context-front="true"] .item-bar > :not(.item-escapes) {
+  display: none;
+}

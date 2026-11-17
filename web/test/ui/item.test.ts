@@ -1,0 +1,452 @@
+// The item screen's parts (S6.1 to S6.4, S6.7 to S6.9; the look-and-feel
+// addendum, 3.2, 4.1, 4.4, 4.7 and 4.12): the bar and its menu, what scrolls,
+// Markdown as elements, the pinned panel and each answer bar, the screens a
+// later plan fills, and the frame's place for the item. Each is a function of
+// its props that calls no hook, read through `expand`; the screen itself
+// keeps listeners and refs, so what it does is read from its text. How they
+// are laid out is the sheet's.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7", the star "\u2605".
+import { h } from "preact";
+import { describe, expect, it } from "vitest";
+import type { InboxApp } from "../../src/core/app/inboxApp";
+import type { ThemeController } from "../../src/core/app/theme";
+import { shownScreen } from "../../src/core/item/itemScreen";
+import type { ShownScreen } from "../../src/core/item/itemScreen";
+import { headerParts } from "../../src/core/item/screenModel";
+import { NoticeBoard } from "../../src/core/notice";
+import { Cell } from "../../src/core/observe";
+import { NO_MARKS } from "../../src/core/stream/local";
+import { decodeItem } from "../../src/core/wire/item";
+import type { Item } from "../../src/core/wire/item";
+import { parseJson } from "../../src/core/wire/json";
+import { Frame } from "../../src/ui/Frame";
+import { AnswerBar } from "../../src/ui/item/AnswerBar";
+import type { BarActions } from "../../src/ui/item/AnswerBar";
+import { Context } from "../../src/ui/item/Context";
+import { ItemBar, itemMenu } from "../../src/ui/item/ItemBar";
+import { Later } from "../../src/ui/item/Later";
+import { Panel } from "../../src/ui/item/Panel";
+import { Markdown } from "../../src/ui/markdown/Markdown";
+import { TestClock } from "../support/clock";
+import { rules } from "../support/css";
+import { T0 } from "../support/keys";
+import { fixture, readText } from "../support/node";
+import { all, byTestId, expand, textOf } from "../support/vnode";
+import type { El, Node } from "../support/vnode";
+
+const ORIGIN = "https://inbox.example";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The screen of `of` at T0 in UTC, as a screen that shows `version` of it draws it, hera heard unless `offline`.
+function screenOf(of: Item, on: { version?: Item | null; offline?: boolean; size?: "standard" | "large" } = {}): ShownScreen {
+  return shownScreen({ item: of, version: on.version ?? of, nowMs: T0, timeZone: "UTC", size: on.size ?? "standard", local: NO_MARKS, offline: on.offline ?? false });
+}
+
+// The elements under `nodes` whose `data-testid` is `id`, and the test ids there are among them.
+const withId = (nodes: Node[], id: string): El[] => all(nodes, (el) => el.props["data-testid"] === id);
+const ids = (nodes: Node[]): string[] => all(nodes, (el) => typeof el.props["data-testid"] === "string").map((el) => String(el.props["data-testid"]));
+// Every tag under `nodes`, once each, in the order of the alphabet.
+const tags = (nodes: Node[]): string[] => [...new Set(all(nodes, () => true).map((el) => el.tag))].sort();
+
+// What the controls of a bar were asked to do, each as a word.
+function recorder(): { done: string[]; actions: BarActions } {
+  const done: string[] = [];
+  const note = (word: string) => (): void => {
+    done.push(word);
+  };
+  return { done, actions: { answer: (key) => done.push("answer:" + key), confirm: note("confirm"), reply: note("reply"), chat: note("chat"), more: note("more"),
+    moreOptions: note("moreOptions"), context: note("context"), pane: note("pane"), notAQuestion: note("noise"), next: note("next"), showNewVersion: note("new") } };
+}
+
+// A bar of `screen`, drawn with nothing armed, no Context button and no write under way, unless `over` says otherwise.
+function barOf(screen: ShownScreen, actions: BarActions, over: { armedKey?: string | null; contextOffered?: boolean; contextFront?: boolean; busy?: boolean } = {}): Node[] {
+  return expand(AnswerBar({ bar: screen.bar, itemId: screen.item.id, offlineLine: screen.offlineLine, armedKey: over.armedKey ?? null,
+    contextOffered: over.contextOffered ?? false, contextFront: over.contextFront ?? false, busy: over.busy ?? false, actions }));
+}
+
+// The ref of every anchor in the tree `node` draws, in document order. Preact
+// keeps an element's ref beside its props, so `expand` does not show it.
+function anchorRefs(node: unknown): ((el: unknown) => void)[] {
+  if (Array.isArray(node)) return node.flatMap((member) => anchorRefs(member));
+  if (typeof node !== "object" || node === null || !("props" in node) || !("type" in node)) return [];
+  const { type, props, ref } = node as { type: unknown; props: { children?: unknown }; ref?: unknown };
+  if (typeof type === "function") return anchorRefs((type as (given: unknown) => unknown)(props));
+  const own = type === "a" && typeof ref === "function" ? [ref as (el: unknown) => void] : [];
+  return [...own, ...anchorRefs(props.children)];
+}
+
+// Presses the button `el`, as a click does.
+function press(el: El): void {
+  (el.props.onClick as (event: unknown) => void)({ currentTarget: null });
+}
+
+describe("Markdown as elements (P3)", () => {
+  const TEXT = ["# One", "", "###### Six", "", "A *b* **c** `d` [e](https://example.org/x) and <https://example.net/>.", "", "- first", "- second", "", "> quoted", "",
+    "---", "", "```", "<b>code</b>", "```", "", "| a | b |", "|---|---|", "| 1 | 2 |"].join("\n");
+
+  it("eachBlockIsItsOneElementAndAHeadingStandsTwoBelowItsLevel", () => {
+    const drawn = expand(Markdown({ text: TEXT, origin: ORIGIN })) as El[];
+    expect(drawn.map((el) => el.tag)).toEqual(["h3", "h6", "p", "ul", "blockquote", "hr", "pre", "table"]);
+    expect(expand(Markdown({ text: "## Two\n\n### Three\n\n#### Four\n\n##### Five", origin: ORIGIN })).map((el) => (el as El).tag)).toEqual(["h4", "h5", "h6", "h6"]);
+    const [, , paragraph, list, quote, , code, table] = drawn as [El, El, El, El, El, El, El, El];
+    expect((paragraph.children.filter((node) => typeof node !== "string") as El[]).map((el) => [el.tag, textOf(el)])).toEqual([
+      ["em", "b"], ["strong", "c"], ["code", "d"], ["a", "e"], ["span", "example.org"], ["a", "https://example.net/"], ["span", "example.net"]]);
+    expect(textOf(paragraph)).toBe("A b c d eexample.org and https://example.net/example.net.");
+    expect((list.children as El[]).map((el) => [el.tag, textOf(el)])).toEqual([["li", "first"], ["li", "second"]]);
+    expect([quote.props.class, textOf(quote)]).toEqual(["quote", "quoted"]);
+    // Code is its text, verbatim, in a `code` in a `pre`: markup in it is characters.
+    expect([(code.children[0] as El).tag, textOf(code)]).toEqual(["code", "<b>code</b>"]);
+    expect(all([table], () => true).map((el) => el.tag)).toEqual(["table", "thead", "tr", "th", "th", "tbody", "tr", "td", "td"]);
+    expect(textOf(table)).toBe("ab12");
+    // No element but the ones the file names.
+    expect(tags(drawn)).toEqual(["a", "blockquote", "code", "em", "h3", "h6", "hr", "li", "p", "pre", "span", "strong", "table", "tbody", "td", "th", "thead", "tr", "ul"]);
+  });
+
+  // Review Focus 5: a link is an anchor only where the link rule lets it
+  // through, its address set by that rule's own function on the element, and
+  // no attribute of any element comes from the text.
+  it("aLinkIsAnAnchorOnlyWhereTheRuleLetsItThroughAndNoAttributeIsTheTexts", () => {
+    const hostile = ["[x](javascript:alert)", "[own](https://inbox.example/v1/items)", "[u](https://a@evil.example/)", "[up](HTTPS://example.org/)",
+      "<img src=x onerror=alert(1)>", "<script>alert(2)</script>", "![pic](https://example.org/p.png)", "[ok](https://example.org/a?b=c)"].join("\n\n");
+    const drawn = expand(Markdown({ text: hostile, origin: ORIGIN })) as El[];
+    expect(tags(drawn)).toEqual(["a", "p", "span"]);
+    expect(drawn.map((el) => textOf(el))).toEqual(["x", "own", "u", "up", "<img src=x onerror=alert(1)>", "<script>alert(2)</script>", "picexample.org", "okexample.org"]);
+    // Every attribute there is: the host spans' class, and nothing else. An anchor has none: its address is no attribute of the tree.
+    const props = all(drawn, () => true).map((el) => [el.tag, Object.keys(el.props)]);
+    expect(props).toEqual([["p", []], ["p", []], ["p", []], ["p", []], ["p", []], ["p", []], ["p", []], ["a", []], ["span", ["class"]], ["p", []], ["a", []], ["span", ["class"]]]);
+    // The anchor's ref, which Preact keeps beside its props, sets the address through links.ts, and the anchor opens apart from the page.
+    const set = anchorRefs(Markdown({ text: hostile, origin: ORIGIN })).map((ref) => {
+      const element = { href: "", target: "", rel: "" };
+      ref(element);
+      ref(null);
+      return element;
+    });
+    expect(set).toEqual([{ href: "https://example.org/p.png", target: "_blank", rel: "noopener noreferrer" },
+      { href: "https://example.org/a?b=c", target: "_blank", rel: "noopener noreferrer" }]);
+    const text = readText("src/ui/markdown/Markdown.tsx");
+    expect(text).not.toMatch(/href|innerHTML|dangerouslySet/);
+    expect(text).toContain("if (anchor !== null) setLinkTarget(anchor, target);");
+  });
+});
+
+describe("what scrolls: the header, the context and the Options block (S6.2)", () => {
+  it("theHeadersFirstLineIsDrawnInItsPartsAndIsTheLineToTheLetter", () => {
+    const first = "POLL \u00B7 ares \u00B7 pipeline \u00B7 hera \u00B7 12m \u00B7 q-2b3b5c";
+    expect(headerParts(first)).toEqual({ lead: "POLL \u00B7 ", title: "ares \u00B7 pipeline", middle: " \u00B7 hera \u00B7 ", age: "12m", tail: " \u00B7 q-2b3b5c" });
+    expect(headerParts("POLL \u00B7 hera \u00B7 12m \u00B7 q-2b3b5c")).toBeNull();
+    const screen = screenOf(item("c17-poll"));
+    const opened: string[] = [];
+    const drawn = expand(Context({ screen, timeZone: "UTC", origin: ORIGIN, onSession: () => opened.push("session") }));
+    const header = byTestId(drawn, "item-header");
+    expect(textOf(header)).toBe(screen.content.header.first);
+    expect(textOf(header)).toBe("POLL \u00B7 ares-pipeline \u00B7 hera \u00B7 11m \u00B7 q-2b3b5c");
+    // The asker's title is a control where a session asks, and a name where none does; the age is a time.
+    const asker = byTestId(drawn, "item-asker");
+    expect([asker.tag, asker.props.class, textOf(asker)]).toEqual(["button", "btn btn--quiet", "ares-pipeline"]);
+    press(asker);
+    expect(opened).toEqual(["session"]);
+    const time = all([header], (el) => el.tag === "time")[0]!;
+    expect([time.props.datetime, textOf(time)]).toEqual(["2026-11-07T22:08:10.000Z", "11m"]);
+    const plain = byTestId(expand(Context({ screen, timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-asker");
+    expect([plain.tag, textOf(plain)]).toEqual(["span", "ares-pipeline"]);
+    expect(textOf(byTestId(drawn, "item-status"))).toBe("Waiting at a menu for 11 min \u00B7 Claude \u00B7 my-sessions");
+    expect(withId(drawn, "item-context-mark")).toEqual([]);
+    const marked = expand(Context({ screen: screenOf(item("c17-poll", { risk: { level: "protected", rule: null, context_word: "push" } })), timeZone: "UTC", origin: ORIGIN, onSession: null }));
+    expect(textOf(byTestId(marked, "item-context-mark"))).toBe("Context mentions push");
+  });
+
+  it("theContextIsMarkdownOrPaneTextAndTheOptionsBlockHasEachWholeDescription", () => {
+    const poll = item("c17-poll", { context: "Compare **both** files.\n\n- one\n- two" });
+    const drawn = expand(Context({ screen: screenOf(poll), timeZone: "UTC", origin: ORIGIN, onSession: null }));
+    const context = byTestId(drawn, "item-context");
+    expect([context.props["data-format"], (context.children as El[]).map((el) => el.tag), textOf(context)]).toEqual(["markdown", ["p", "ul"], "Compare both files.onetwo"]);
+    // Pane text is one `pre`, in the monospaced face, with its markup as characters.
+    const pane = byTestId(expand(Context({ screen: screenOf(item("permission-r8", { context: "$ make\n<b>*x*</b>" })), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-context");
+    expect([pane.props["data-format"], (pane.children as El[]).map((el) => [el.tag, el.props.class]), textOf(pane)]).toEqual(["pane", [["pre", "mono"]], "$ make\n<b>*x*</b>"]);
+    // No context, no element for one.
+    expect(withId(expand(Context({ screen: screenOf(item("c17-poll", { context: null })), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-context")).toEqual([]);
+    // Every option, in the producer's order, its description whole, the recommended one marked.
+    const whole = item("c17-poll");
+    const options = whole.options!.map((option, at) => (at === 1 ? { ...option, description: "One migration\nA longer lock" } : option));
+    const block = byTestId(expand(Context({ screen: screenOf({ ...whole, options }), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-options");
+    expect(textOf(all([block], (el) => el.tag === "h2")[0]!)).toBe("Options");
+    expect(all([block], (el) => el.tag === "li").map((el) => [el.props["data-key"], textOf(el)])).toEqual([
+      ["1", "1File (2) only\u2605Rewrites the index; leaves (1) for later"], ["2", "2Both files \u2014 one migrationOne migration\nA longer lock"],
+      ["3", "3Neither: leave caf\u00E9 as isStop and report back"]]);
+    expect(withId(expand(Context({ screen: screenOf(item("notice-stall")), timeZone: "UTC", origin: ORIGIN, onSession: null })), "item-options")).toEqual([]);
+  });
+});
+
+describe("the item's bar and its menu (S6.9, S6.10)", () => {
+  const nothing = (): void => undefined;
+  const bar = (over: Partial<Parameters<typeof ItemBar>[0]> = {}): Node[] => expand(ItemBar({ position: "3 of 44", onBack: nothing, onPane: nothing, onPrevious: nothing,
+    onNext: nothing, menu: itemMenu(item("c17-poll")), menuOpen: false, onMenu: nothing, busy: false, onAct: nothing, ...over }));
+
+  it("theBarIsBackThePlaceAndFourNamedIconButtons", () => {
+    const [header] = bar() as [El];
+    expect([header.tag, header.props.class]).toEqual(["header", "bar"]);
+    expect(textOf(byTestId([header], "item-position"))).toBe("3 of 44");
+    const buttons = all([header], (el) => el.tag === "button").map((el) => [el.props["data-testid"], el.props["aria-label"], el.props.class, (el.children[0] as El).props["data-icon"]]);
+    expect(buttons).toEqual([["item-back", "Inbox", "btn btn--icon btn--quiet", "back"], ["item-pane", "Pane", "btn btn--icon btn--quiet", "pane"],
+      ["item-prev", "Previous item", "btn btn--icon btn--quiet", "up"], ["item-next", "Next item", "btn btn--icon btn--quiet", "down"],
+      ["item-menu", "More", "btn btn--icon btn--quiet", "more"]]);
+    expect(byTestId([header], "item-menu").props["aria-expanded"]).toBe("false");
+    // No pane for an item no session asks; nothing to skip once the pass has ended; and no menu with no item.
+    const ended = bar({ onPane: null, onNext: null, menu: [], position: null });
+    expect(withId(ended, "item-pane")).toEqual([]);
+    expect([byTestId(ended, "item-next").props.disabled, byTestId(ended, "item-menu").props.disabled, textOf(byTestId(ended, "item-position"))]).toEqual([true, true, ""]);
+  });
+
+  it("theMenuIsWhatItsItemOffersAndItsDropSaysItDestroys", () => {
+    const entries = (of: Item): [string, string, boolean][] => itemMenu(of).map((entry) => [entry.act, entry.name, entry.enabled]);
+    expect(entries(item("c17-poll"))).toEqual([["read", "Mark read", true], ["noise", "Not a question", true], ["copy", "Copy id", true]]);
+    expect(entries(item("notice-stall"))).toEqual([["read", "Mark read", true], ["copy", "Copy id", true]]);
+    // Out of the stream nothing is marked; a steward's question has Chat with the session where its Chat opens one, and Drop where the gateway enables it.
+    expect(entries(item("c17-poll", { stream: null }))).toEqual([["read", "Mark read", false], ["noise", "Not a question", false], ["copy", "Copy id", true]]);
+    const steward = item("steward-ready");
+    expect([steward.escapes.chat?.via, steward.escapes.drop?.enabled]).toEqual(["conductor", true]);
+    expect(entries(steward)).toEqual([["read", "Mark read", true], ["noise", "Not a question", true], ["copy", "Copy id", true],
+      ["chat", "Chat with the session", true], ["drop", "Drop", true]]);
+    expect(entries({ ...steward, escapes: { ...steward.escapes, drop: { enabled: false, via: null, reason: "Not now" } } }).map(([act]) => act)).toEqual(["read", "noise", "copy", "chat"]);
+
+    const acted: string[] = [];
+    const open = bar({ menu: itemMenu(steward), menuOpen: true, busy: true, onAct: (act) => acted.push(act) });
+    const menu = all(open, (el) => el.props.class === "menu")[0]!;
+    expect([menu.props.role, menu.props["aria-label"], byTestId(open, "item-menu").props["aria-expanded"]]).toEqual(["group", "More", "true"]);
+    expect((menu.children as El[]).map((el) => [el.props["data-testid"], el.props.class, el.props["data-tone"], el.props["aria-busy"], textOf(el)])).toEqual([
+      ["menu-read", "btn btn--row", undefined, "true", "Mark read"], ["menu-noise", "btn btn--row", undefined, "true", "Not a question"],
+      ["menu-copy", "btn btn--row", undefined, undefined, "Copy id"], ["menu-chat", "btn btn--row", undefined, "true", "Chat with the session"],
+      ["menu-drop", "btn btn--row", "danger", "true", "Drop"]]);
+    press(byTestId(open, "menu-copy"));
+    expect(acted).toEqual(["copy"]);
+    expect(all(bar(), (el) => el.props.class === "menu")).toEqual([]);
+  });
+});
+
+describe("the pinned panel and each answer bar (S6.2, S6.4, S6.7, S6.8)", () => {
+  it("thePanelHoldsItsPartsInTheOneOrder", () => {
+    const dialog = item("permission-r8", { command: { text: "rm -rf build &&\n  make", warning: "Deletes build/", clipped: true } });
+    const { actions } = recorder();
+    const [panel] = expand(Panel({ screen: screenOf(dialog), armedKey: null, contextOffered: false, contextFront: false, busy: false, actions })) as [El];
+    expect([panel.tag, panel.props.class, panel.props["data-testid"]]).toEqual(["section", "panel", "panel"]);
+    expect((panel.children as El[]).map((el) => [el.tag, el.props.class, el.props["data-testid"]])).toEqual([["p", "panel-question", "panel-question"],
+      ["pre", "panel-command", "panel-command"], ["p", "option-reason", "panel-clipped"], ["p", "quote", "panel-warning"], ["p", "panel-default", "panel-default"],
+      ["div", "panel-proposal", "panel-proposal"], ["div", "item-bar", "bar"]]);
+    expect([textOf(byTestId([panel], "panel-question")), textOf(byTestId([panel], "panel-command")), textOf(byTestId([panel], "panel-clipped")),
+      textOf(byTestId([panel], "panel-warning")), textOf(byTestId([panel], "panel-default"))]).toEqual(["Do you want to proceed?", "rm -rf build &&\n  make", "command clipped",
+      "Deletes build/", "No deadline. The session waits."]);
+    // The proposal's slot holds nothing; a line with a deadline is in the attention's colour, beside its words.
+    expect([byTestId([panel], "panel-proposal").children, byTestId([panel], "panel-default").props["data-tone"]]).toEqual([[], undefined]);
+    const due = expand(Panel({ screen: screenOf(item("c17-poll", { deadline: "2026-11-07T23:00:00.000Z", form: { step: 2, steps: 3, review: false } })),
+      armedKey: null, contextOffered: false, contextFront: false, busy: false, actions }));
+    expect([byTestId(due, "panel-default").props["data-tone"], textOf(byTestId(due, "panel-default")), textOf(byTestId(due, "panel-step"))]).toEqual(
+      ["attention", "Deadline 23:00 \u00B7 in 39 min", "2 of 3"]);
+    expect(ids(due).indexOf("panel-step")).toBeLessThan(ids(due).indexOf("panel-proposal"));
+  });
+
+  it("aRoutineBarsOptionsAreButtonsWithTheirWholeLabelsAndTheRecommendedOneFilledAndMarked", () => {
+    const { done, actions } = recorder();
+    const screen = screenOf(item("c17-poll"));
+    const drawn = barOf(screen, actions);
+    const box = byTestId(drawn, "bar-options");
+    expect([box.tag, box.props.class, box.props["data-style"]]).toEqual(["div", "panel-options", "stacked"]);
+    const options = withId(drawn, "option");
+    expect(options.map((el) => [el.tag, el.props.class, el.props["data-key"], el.props["data-recommended"], el.props["data-armed"], el.props.disabled, el.props["aria-label"]])).toEqual([
+      ["button", "btn btn--primary", "1", "true", undefined, undefined, "Answer 1: File (2) only, recommended"],
+      ["button", "btn", "2", "false", undefined, undefined, "Answer 2: Both files \u2014 one migration"],
+      ["button", "btn", "3", "false", undefined, undefined, "Answer 3: Neither: leave caf\u00E9 as is"]]);
+    expect(options.map((el) => textOf(el))).toEqual(["1File (2) onlyRewrites the index; leaves (1) for later\u2605", "2Both files \u2014 one migrationOne migration, a longer lock",
+      "3Neither: leave caf\u00E9 as isStop and report back"]);
+    press(options[1]!);
+    expect(done).toEqual(["answer:2"]);
+    // Nothing is armed: no confirming control, and the announcement holds no word. Two options stand side by side.
+    expect([withId(drawn, "bar-confirm"), textOf(all(drawn, (el) => el.props["aria-live"] === "assertive")[0]!), withId(drawn, "bar-offline")]).toEqual([[], "", []]);
+    const two = item("c17-poll");
+    expect(byTestId(barOf(screenOf({ ...two, options: two.options!.slice(0, 2) }), actions), "bar-options").props["data-style"]).toBe("sideBySide");
+    expect(byTestId(barOf(screenOf(two, { size: "large" }), actions), "bar-options").props["data-style"]).toBe("fullWidth");
+    // The escapes: this sample's Reply and Chat are disabled, each under hera's reason.
+    expect(["escape-reply", "escape-chat"].map((id) => [byTestId(drawn, id).props.disabled, byTestId(drawn, id).props.class, textOf(byTestId(drawn, id))])).toEqual([
+      [true, "btn btn--quiet", "Reply"], [true, "btn btn--quiet", "Chat"]]);
+    expect(withId(drawn, "escape-reason").map((el) => textOf(el))).toEqual(["Needs the pane for now", "Needs the pane for now"]);
+    expect(byTestId(drawn, "escape-reply").props["aria-describedby"]).toBe(withId(drawn, "escape-reason")[0]!.props.id);
+    // Offline, the line stands over the options.
+    const offline = barOf(screenOf(item("c17-poll"), { offline: true }), actions);
+    expect([textOf(byTestId(offline, "bar-offline")), ids(offline).indexOf("bar-offline") < ids(offline).indexOf("bar-options")]).toEqual(["Offline: sends within 10 min of reconnecting", true]);
+  });
+
+  // Review Focus 2: the armed look is the keyboard's, and a tap on a labelled button answers.
+  it("aRiskyBarsOptionsAreAllDangerAndTheArmedOneIsMarkedConfirmedAndAnnounced", () => {
+    const { done, actions } = recorder();
+    const screen = screenOf(item("permission-r8"));
+    const plain = withId(barOf(screen, actions), "option");
+    // The refusing option stands first, its key unchanged; none is filled as recommended.
+    expect(plain.map((el) => [el.props["data-key"], el.props.class, el.props["data-armed"]])).toEqual([["3", "btn btn--danger", undefined], ["1", "btn btn--danger", undefined]]);
+    const armed = barOf(screen, actions, { armedKey: "1" });
+    expect(withId(armed, "option").map((el) => [el.props["data-key"], el.props["data-armed"]])).toEqual([["3", undefined], ["1", "true"]]);
+    const confirm = byTestId(armed, "bar-confirm");
+    expect([confirm.tag, confirm.props.class, confirm.props["aria-label"], textOf(confirm)]).toEqual(["button", "btn btn--danger", "Confirm", "Return to confirm"]);
+    const said = all(armed, (el) => el.props["aria-live"] === "assertive");
+    expect(said.map((el) => [el.props.class, textOf(el)])).toEqual([["vh", "Armed: Yes. Return to confirm."]]);
+    press(confirm); press(withId(armed, "option")[0]!);
+    expect(done).toEqual(["confirm", "answer:3"]);
+    // Chat is the dialog's No, then chat, enabled; and a write under way makes every control that starts one wait.
+    expect([textOf(byTestId(armed, "escape-chat")), byTestId(armed, "escape-chat").props.disabled]).toEqual(["Chat (No, then chat)", undefined]);
+    expect(withId(barOf(screen, actions, { busy: true }), "option").map((el) => [el.props.disabled, el.props["aria-busy"]])).toEqual([[true, "true"], [true, "true"]]);
+  });
+
+  it("aDisabledOptionKeepsItsReasonUnderItAndPastFourTheSheetIsOffered", () => {
+    const { done, actions } = recorder();
+    const poll = item("c17-poll");
+    const first = poll.options![0]!;
+    const many = [1, 2, 3, 4, 5].map((n) => ({ ...first, key: String(n), label: "Option " + String(n), recommended: n === 5, enabled: n !== 2, disabled_reason: n === 2 ? "Not while it runs" : null }));
+    const drawn = barOf(screenOf({ ...poll, options: many }), actions, { contextOffered: true, contextFront: true });
+    const options = withId(drawn, "option");
+    // The first three, then the recommended one under its own number.
+    expect(options.map((el) => [el.props["data-key"], el.props.disabled])).toEqual([["1", undefined], ["2", true], ["3", undefined], ["5", undefined]]);
+    const reason = byTestId(drawn, "option-reason");
+    expect([reason.props.class, textOf(reason), options[1]!.props["aria-describedby"]]).toEqual(["option-reason", "Not while it runs", reason.props.id]);
+    expect((byTestId(drawn, "bar-options").children as El[]).map((el) => el.props["data-testid"])).toEqual(["option", "option", "option-reason", "option", "option"]);
+    expect(textOf(byTestId(drawn, "more-options"))).toBe("More options");
+    const context = byTestId(drawn, "context-button");
+    expect([textOf(context), context.props["aria-pressed"]]).toEqual(["Context", "true"]);
+    press(byTestId(drawn, "more-options")); press(context);
+    expect(done).toEqual(["moreOptions", "context"]);
+    expect(withId(barOf(screenOf(poll), actions), "context-button")).toEqual([]);
+  });
+
+  it("everyOtherBarIsItsLineAndItsOneButton", () => {
+    const { done, actions } = recorder();
+    const poll = item("c17-poll");
+    const reason = { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:06.000Z" };
+    // Resolved while read: the line, and Next.
+    const resolved = barOf(screenOf({ ...poll, stream: null, reason }), actions);
+    expect([ids(resolved), textOf(byTestId(resolved, "bar-line")), byTestId(resolved, "bar-line").props.class, byTestId(resolved, "bar-next").props.class]).toEqual([
+      ["bar", "bar-line", "bar-next"], "Answered in the pane: 2", "quote", "btn btn--primary"]);
+    // Settled: the line alone.
+    const settled = barOf(screenOf({ ...poll, marks: { ...poll.marks, rereading: true } }), actions);
+    expect([ids(settled), textOf(byTestId(settled, "bar-line"))]).toEqual([["bar", "bar-line"], "Changed in the pane: re-reading"]);
+    // Changed on screen: the one button.
+    const changed = barOf(screenOf({ ...poll, rev: 2, display_digest: "1".repeat(64) }, { version: poll }), actions);
+    expect([ids(changed), byTestId(changed, "bar-changed").props.class, textOf(byTestId(changed, "bar-changed"))]).toEqual([["bar", "bar-changed"], "btn btn--primary", "Changed \u00B7 Show new version"]);
+    // A Positron item before its text.
+    const loading = barOf(screenOf(item("c17-positron")), actions);
+    expect([ids(loading), textOf(byTestId(loading, "bar-loading")), byTestId(loading, "bar-loading").props.role]).toEqual([["bar", "bar-loading"], "Positron item", "status"]);
+    // Needs the pane: the heading, the reason, Pane, and Not a question one tap away.
+    const pane = barOf(screenOf(item("d3-permission")), actions);
+    expect(ids(pane)).toEqual(["bar", "bar-reason", "bar-pane", "bar-noise"]);
+    expect([textOf(all(pane, (el) => el.props.class === "label")[0]!), textOf(byTestId(pane, "bar-reason")), textOf(byTestId(pane, "bar-pane")), textOf(byTestId(pane, "bar-noise"))]).toEqual([
+      "Answer in the pane", item("d3-permission").marks.needs_pane, "Pane", "Not a question"]);
+    expect(withId(barOf(screenOf(item("d3-permission")), { ...actions, pane: null }), "bar-pane")).toEqual([]);
+    // A notice: Next, and no Chat where the session takes none.
+    const notice = barOf(screenOf(item("notice-stall")), actions);
+    expect([ids(notice), textOf(byTestId(notice, "bar-next"))]).toEqual([["bar", "bar-next"], "Next"]);
+    // A steward's question whose steward is not ready: the reason, the options disabled under it, and More.
+    const steward = item("steward-ready");
+    const waiting = barOf(screenOf({ ...steward, options: steward.options!.map((option) => ({ ...option, enabled: false, disabled_reason: "The steward has not read the app's label yet" })) }), actions);
+    expect(ids(waiting).filter((id) => id !== "option" && id !== "option-reason")).toEqual(["bar", "bar-reason", "bar-options", "escape-more", "bar-pane"]);
+    expect([textOf(byTestId(waiting, "bar-reason")), withId(waiting, "option").map((el) => el.props.disabled)]).toEqual(["The steward has not read the app's label yet", steward.options!.map(() => true)]);
+    for (const id of ["bar-next", "bar-changed", "bar-pane", "bar-noise", "escape-more"])
+      press(byTestId(id === "bar-next" ? resolved : id === "bar-changed" ? changed : id === "escape-more" ? waiting : pane, id));
+    expect(done).toEqual(["next", "new", "pane", "noise", "more"]);
+  });
+});
+
+describe("the screens a later plan fills, and the frame's place for the item (3.2)", () => {
+  it("aLaterScreenIsItsHeadingAndTheWayBackAndNoOtherWord", () => {
+    const backs: string[] = [];
+    const [later] = expand(Later({ view: "pane", heading: "Pane", back: "Close", onBack: () => backs.push("back"), pinned: h("p", { class: "notice" }) })) as [El];
+    expect([later.props.class, later.props["data-testid"], later.props["data-view"], textOf(later)]).toEqual(["item", "later", "pane", "Pane"]);
+    expect((later.children as El[]).map((el) => el.props.class)).toEqual(["bar", "notice", "scroll scroll--last"]);
+    const back = byTestId([later], "later-back");
+    expect([back.props["aria-label"], (back.children[0] as El).props["data-icon"]]).toEqual(["Close", "back"]);
+    press(back);
+    expect(backs).toEqual(["back"]);
+    expect([byTestId([later], "later-heading").tag, textOf(byTestId([later], "later-heading"))]).toEqual(["h1", "Pane"]);
+  });
+
+  // The item's screen is the detail's whole: the frame draws no bar and no
+  // scroller of its own there, and hands the screen what it pins in the one
+  // pane under 700, and nothing beside a list, which has it.
+  it("theFrameGivesTheItemsScreenTheDetailWholeAndWhatItPinsUnder700", () => {
+    const app = { device: new Cell({ deviceId: "d-1", fingerprint: "ab".repeat(32), bundle: "b-1" }), persistent: new Cell<boolean | null>(null) } as unknown as InboxApp;
+    const theme = { theme: new Cell("system"), choose: () => Promise.resolve() } as unknown as ThemeController;
+    const clock = new TestClock();
+    const notices = new NoticeBoard({ setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout });
+    const line = h("div", { "data-testid": "freshness" });
+    const handed: unknown[] = [];
+    const screen = (pinned: unknown): unknown => {
+      handed.push(pinned);
+      return h("div", { "class": "item", "data-testid": "item" }, pinned as never);
+    };
+    const frame = (layout: "one" | "two" | "three", name: "item" | "stream"): El[] => expand(Frame({ app, theme, notices, layout,
+      route: name === "item" ? { name, tag: "0123456789abcdef" } : { name }, freshness: line, item: screen as never })) as El[];
+    const one = frame("one", "item");
+    expect(one.map((pane) => [pane.tag, pane.props.class, pane.props["data-testid"], (pane.children as El[]).map((el) => el.props["data-testid"])])).toEqual([
+      ["section", "col col--detail", "detail", ["item"]]]);
+    expect((byTestId(one, "item").children as El[]).map((el) => el.props.class ?? el.props["data-testid"])).toEqual(["freshness", "notice"]);
+    expect(withId(one, "stream-title")).toEqual([]);
+    for (const layout of ["two", "three"] as const) {
+      const wide = frame(layout, "item");
+      expect((byTestId(wide, "detail").children as El[]).map((el) => el.props["data-testid"]), layout).toEqual(["item"]);
+      expect(byTestId(wide, "item").children, layout).toEqual([]);
+      // The list keeps its heading, the freshness line and the notice.
+      expect((byTestId(wide, "list").children as El[]).map((el) => el.props.class ?? el.props["data-testid"]), layout).toEqual(["bar", "freshness", "notice", "scroll scroll--last"]);
+    }
+    expect(handed.slice(1)).toEqual([null, null]);
+    // On any other route the screen is not drawn, and with none handed over the detail is the frame's own pane.
+    expect(withId(frame("two", "stream"), "item")).toEqual([]);
+    for (const none of [false, null, undefined] as const) {
+      const plain = expand(Frame({ app, theme, notices, layout: "two", route: { name: "item", tag: "0123456789abcdef" }, freshness: line, item: none })) as El[];
+      expect((byTestId(plain, "detail").children as El[]).map((el) => el.props.class), String(none)).toEqual(["bar", "scroll scroll--last"]);
+    }
+  });
+
+  // What the screen and the app's root do, read from their text: the model is
+  // made for the item the route's tag names and closed with its screen; a tag
+  // that names none goes back to the stream with its line; the history is
+  // written through routes.ts alone; and the title is the root's.
+  it("theScreenResolvesItsTagMakesOneModelAndWritesNoHistoryOfItsOwn", () => {
+    const text = readText("src/ui/item/ItemScreen.tsx");
+    expect(text).toContain("void session.resolveTag(tag).then((result) => {");
+    expect(text).toContain('session.line.set(result.type === "noItem" ? L.noItemForThatLink : L.offlineThatItemOpens);');
+    expect(text.match(/new ItemScreenModel\(/g)).toHaveLength(1);
+    expect(text).toContain("made?.close();");
+    for (const signal of ["session.stream.view.subscribe(refresh)", "session.local.subscribe(refresh)", "session.purges.subscribe(refresh)", "app.syncState.subscribe(refresh)",
+      "window.setInterval(refresh, AGE_TICK_MS)"]) expect(text, signal).toContain(signal);
+    expect(text).toContain("const back = (): void => history.back();");
+    expect(text).toContain('props.over({ v: 1, item_id: shownId, session_id: asking, view: "pane" })');
+    expect(text).toContain('props.over({ v: 1, session_id: asking, view: "session" })');
+    expect(text).toContain("answer: (key) => void current?.tapOption(key),");
+    expect(text).not.toMatch(/pushState|replaceState|document\.title|keydown|style=|\.style\./);
+    // A Drop is never sent from the menu: it waits for its confirmation.
+    expect(text).not.toMatch(/\.drop\(/);
+    const shell = readText("src/ui/App.tsx");
+    expect(shell.match(/<ItemScreen /g)).toHaveLength(1);
+    expect(shell).toContain("pushScreen(history, route.value, state);");
+    expect(shell).toContain('replaceWithPath(history, routePath({ name: "stream" }));');
+    expect(shell).toContain("(inFront.value?.positron ?? session.stream.rows.some((item) => item.tag === shownTag && item.positron));");
+    expect(shell).toContain("entry.value = cleanHistoryState(history.state);");
+  });
+
+  // The item's own sheet lays out and names no colour of its own: every
+  // colour, size of type and corner in it is a token, and the context
+  // standing behind its button is a state the root's attribute carries.
+  it("theItemsSheetStandsOnTheTokens", () => {
+    const sheet = rules(readText("src/styles/item.css"));
+    expect(sheet.length).toBeGreaterThan(20);
+    for (const rule of sheet)
+      for (const [property, value] of Object.entries(rule.decls))
+        if (/color$|^border(?:-top)?$|^background/.test(property)) expect(value, rule.selector + " { " + property + " }").toMatch(/^(?:0|(?:1px solid )?var\(--[a-z0-9-]+\))$/);
+    expect(sheet.filter((rule) => rule.selector.includes("data-context")).map((rule) => rule.selector)).toEqual([
+      '.item[data-context-behind="true"] > .item-scroll', '.item[data-context-behind="true"] > .panel',
+      '.item[data-context-front="true"] > .panel > :not(.item-bar)', '.item[data-context-front="true"] .item-bar > :not(.item-escapes)']);
+    for (const rule of sheet.filter((one) => ["auto", "scroll"].includes(one.decls["overflow-x"] ?? one.decls["overflow-y"] ?? one.decls.overflow ?? "")))
+      expect(rule.decls["overscroll-behavior"], rule.selector).toBe("contain");
+  });
+});

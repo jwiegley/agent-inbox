@@ -1,0 +1,306 @@
+// The item screen's model (S5.7, S6.5 to S6.8, C1.6; the design, 7.6 and
+// section 8): the pass, the whole copies, the version on screen and what
+// every write carries of it. The first group is the plan's own cases; the
+// second this client's own, on what the plan's cases leave unsaid.
+//
+// Each case stands on a real session over a scripted hera, whose sync brought
+// c17-poll, permission-r8 and notice-stall as a sync serves them, with no
+// context, under the counts of three unread. The session is told that hera is
+// heard, and is not made visible but where a case needs the page in front:
+// so no presence report is among the POSTs a case counts. `GET
+// /v1/items/<id>` answers each sample whole, with a context.
+//
+// Every character outside ASCII is written as its escape: the middle dot is
+// "\u00B7".
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it } from "vitest";
+import { InboxSession } from "../../../src/core/app/session";
+import { ItemScreenModel, leavesSomethingToReview } from "../../../src/core/item/screenModel";
+import { GatewayClient } from "../../../src/core/net/client";
+import type { Connection, SyncChange } from "../../../src/core/net/sync";
+import { Cache } from "../../../src/core/store/cache";
+import type { CacheSnapshot } from "../../../src/core/store/cache";
+import { openDb } from "../../../src/core/store/db";
+import { SettingsStore } from "../../../src/core/store/settings";
+import { decodeItem } from "../../../src/core/wire/item";
+import type { Item, ItemOption } from "../../../src/core/wire/item";
+import { parseJson } from "../../../src/core/wire/json";
+import { decodeCounts } from "../../../src/core/wire/sync";
+import { formatWireTime } from "../../../src/core/wire/time";
+import { TestClock, settle } from "../../support/clock";
+import { GENERATOR_B64URL, T0, scalarOneKey } from "../../support/keys";
+import { TestChannel, TestLocks } from "../../support/locks";
+import { fixture } from "../../support/node";
+import { refusal } from "../../support/pages";
+import { ScriptedFetch } from "../../support/scriptedFetch";
+import type { Answer as Scripted } from "../../support/scriptedFetch";
+
+const ORIGIN = "http://127.0.0.1:7444";
+const DEVICE = "7c1e2b9a40d3";
+
+// A decoded sample, with the keys of `overrides` in place of its own.
+function item(name: string, overrides: Partial<Item> = {}): Item {
+  return { ...decodeItem(parseJson(fixture(name))), ...overrides };
+}
+
+// The sample `name` as `GET /v1/items/<id>` serves it whole, with `context`, and the keys of `over` in place of its own.
+function whole(name: string, context: string, over: Record<string, unknown> = {}): Scripted {
+  return { status: 200, json: { item: { ...(JSON.parse(fixture(name)) as Record<string, unknown>), context, ...over } } };
+}
+
+// The three items of the cases, and the Positron poll.
+const POLL = "qna:2b3b5c56de32", PERMISSION = "qna:4e7a1c9b0d2f", NOTICE = "page:0123456789abcdef0123456789abcdef", POSITRON = "qna:7d0e4b1c9a2f";
+const ANSWER = "/v1/items/qna:2b3b5c56de32/answer";
+const wholeOf = (id: string): string => "/v1/items/" + id;
+const H = "6f1c0a3e-2b4d-4e5f-8a9b-0c1d2e3f4a5b";
+const ACCEPTED = { hold_id: H, due_at: "2026-11-07T22:20:08.000Z", op: "answer", target: POLL, answer_id: null, message_id: null, replayed: false, receipt: null };
+const POLL_ASK = "Write the migration for file (2) only, or both?";
+
+const COUNTS = decodeCounts(parseJson(JSON.stringify({ unread: 3, blocking: 2, rest: 1, badge: 2, check: 0, unreachable: {} })));
+const NO_CACHE: CacheSnapshot = { cursor: 0, items: [], counts: null, health: null, roster: null, syncedAt: null };
+const CONNECTION: Connection = { lastHeardMs: T0, lastSyncedMs: T0, refusalLine: null, clockOff: false, fault: null };
+
+// A change that carries `part` and nothing else, as the engine makes one (net/sync.ts).
+function change(part: Partial<SyncChange> = {}): SyncChange {
+  return { items: [], snapshots: [], messages: [], holds: [], counts: null, health: null, roster: null, fleet: null, audit: null, serverTime: null,
+    resynced: false, revoked: false, ...part };
+}
+
+// The change whose one snapshot is `it`.
+function changeWith(it: Item): SyncChange {
+  return change({ items: [it.id], snapshots: [it] });
+}
+
+// The change of the sync page that reaches hera's head with `items`, served at T0, under the cases' counts.
+function page(items: Item[]): SyncChange {
+  return change({ items: items.map((one) => one.id), snapshots: items, counts: COUNTS, roster: [], serverTime: formatWireTime(T0) });
+}
+
+let f: ScriptedFetch;
+let clock: TestClock;
+let session: InboxSession;
+let deps: ConstructorParameters<typeof ItemScreenModel>[2];
+let live: boolean;
+
+// The POSTs hera was sent, and the body of the last of them as its JSON spells it.
+const posts = () => f.requests.filter((r) => r.method === "POST");
+function sentBody(): Record<string, unknown> {
+  const last = posts().at(-1);
+  if (last === undefined) throw new Error("no POST was sent");
+  return JSON.parse(new TextDecoder().decode(last.body)) as Record<string, unknown>;
+}
+
+// How often the item `id` was read whole.
+const readsOf = (id: string): number => f.requests.filter((r) => r.method === "GET" && r.path === wholeOf(id)).length;
+
+// A session over a scripted hera that is heard, whose sync brought `items`.
+async function synced(items: Item[]): Promise<void> {
+  f = new ScriptedFetch();
+  clock = new TestClock(T0);
+  live = true;
+  f.on("POST", "/v1/presence", { status: 204 });
+  f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT"));
+  f.on("GET", wholeOf(PERMISSION), whole("permission-r8", "THE DIALOG'S CONTEXT"));
+  f.on("GET", wholeOf(NOTICE), whole("notice-stall", "THE NOTICE'S CONTEXT"));
+  const db = await openDb(new IDBFactory());
+  const identity = { deviceId: DEVICE, privateKey: await scalarOneKey(), point: GENERATOR_B64URL };
+  const client = new GatewayClient({ fetch: f.fetch, origin: ORIGIN, identity: async () => identity, now: clock.now, setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout });
+  session = new InboxSession({ db, client, cache: new Cache(db), settings: new SettingsStore(db), locks: new TestLocks().port(),
+    channel: new TestChannel().port(), deviceId: DEVICE, timeZone: "UTC", now: clock.now });
+  await session.start(NO_CACHE);
+  session.connectionChanged("live", CONNECTION);
+  await session.changed(page(items));
+  await settle();
+  deps = { now: clock.now, timeZone: "UTC", size: () => "standard", live: () => live, lastHeardMs: () => T0 };
+}
+
+beforeEach(async () => {
+  await synced([item("c17-poll", { context: null }), item("permission-r8", { context: null }), item("notice-stall", { context: null })]);
+});
+
+describe("the item screen's model: the plan's own cases", () => {
+  it("anItemIsLoadedWholeAndItsVersionIsWhatEveryWriteCarries", async () => {
+    const m = new ItemScreenModel(session, "qna:2b3b5c56de32", deps); m.refresh(); await settle();
+    const v = m.view.get();
+    expect([v.id, v.position, v.screen!.content.context, v.screen!.bar.type, v.shown!.item.id]).toEqual(["qna:2b3b5c56de32", "1 of 3", "THE POLL'S CONTEXT", "options", "qna:2b3b5c56de32"]);
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect(await m.tapOption("1")).toEqual({ type: "held", holdId: H });
+    expect(sentBody().display_digest).toBe("3ad37678769afcbfcadee15e655fda601eff0440fd0d4bfea59e8d90bcc1156a");
+    expect(m.view.get().id).toBe("qna:4e7a1c9b0d2f");                                 // the pass moved on while the hold runs
+  });
+
+  // Review Focus 2.
+  it("aKeyArmsARiskyAnswerAndOnlyReturnSendsItFromTheScreen", async () => {
+    const m = new ItemScreenModel(session, "qna:4e7a1c9b0d2f", deps); m.refresh(); await settle();
+    expect(await m.key({ type: "yes" })).toBeNull();
+    expect([m.view.get().armedKey, f.requests.filter((r) => r.method === "POST").length]).toEqual(["1", 0]);
+    expect(await m.key({ type: "no" })).toBeNull();
+    expect(m.view.get().armedKey).toBe("3");                                          // a second key arms the other; still nothing sent
+    f.on("POST", "/v1/items/qna:4e7a1c9b0d2f/answer", { status: 202, json: { ...ACCEPTED, target: "qna:4e7a1c9b0d2f" } });
+    expect((await m.key({ type: "confirm" }))!.type).toBe("held");
+    expect(sentBody()).toMatchObject({ choice: "3", path: "keyboard" });
+  });
+
+  // Review Focus 2.
+  it("anArmedAnswerIsNotSentOnceTheItemChangedOnScreen", async () => {
+    const m = new ItemScreenModel(session, "qna:4e7a1c9b0d2f", deps); m.refresh(); await settle();
+    await m.key({ type: "yes" });
+    await session.changed(changeWith(item("permission-r8", { rev: 2, display_digest: "1".repeat(64) }))); m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().armedKey]).toEqual(["changed", null]);
+    expect(await m.key({ type: "confirm" })).toBeNull();
+    expect(f.requests.filter((r) => r.method === "POST")).toEqual([]);
+    // Nor once John has taken the new version: the arming went with the screen it was made on.
+    m.takeNewVersion();
+    expect([m.view.get().screen!.bar.type, m.view.get().armedKey]).toEqual(["options", null]);
+    expect(await m.key({ type: "confirm" })).toBeNull();
+    expect(posts()).toEqual([]);
+    await settle();
+  });
+
+  it("aDigitOnARoutineItemAnswersByTheKeyboardPath", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    expect(await m.key({ type: "choose", index: 1 })).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ choice: "2", path: "keyboard" });
+    expect(posts()).toHaveLength(1);                                                  // at once: no key armed it first
+    expect(m.view.get().armedKey).toBeNull();
+  });
+
+  it("after409ItemChangedTheItemIsReadAgainAndTheBarReadsChanged", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect(readsOf(POLL)).toBe(1);
+    f.on("POST", ANSWER, { status: 409, json: refusal("item_changed", "Item changed: look again.") });
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", { rev: 2, ask: "Write both migrations now?", display_digest: "1".repeat(64) }));
+    expect(await m.tapOption("1")).toEqual({ type: "refused", line: "Item changed: look again." });
+    await settle();
+    const v = m.view.get();
+    expect(readsOf(POLL)).toBe(2);                                                    // the whole read went again
+    expect([v.id, v.screen!.bar.type, v.screen!.content.question]).toEqual([POLL, "changed", POLL_ASK]);   // still the question John read
+    expect(v.shown!.item.ask).toBe(POLL_ASK);
+    m.takeNewVersion();
+    expect([m.view.get().screen!.content.question, m.view.get().screen!.bar.type, m.view.get().shown!.item.ask]).toEqual(["Write both migrations now?", "options", "Write both migrations now?"]);
+  });
+
+  it("anItemResolvedWhileReadKeepsItsTextUnderItsReason", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    const reason = { code: "answered_in_pane", text: "Answered in the pane: 2", at: "2026-11-07T22:20:06.000Z" };
+    // hera's every change of an item raises its `rev` (C1.1), and the whole read then brings that version, its context with it.
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT", { rev: 2, stream: null, state: "answered", reason }));
+    await session.changed(changeWith(item("c17-poll", { context: null, rev: 2, stream: null, state: "answered", reason }))); m.refresh();
+    expect(m.view.get().screen!.bar).toEqual({ type: "resolved", line: "Answered in the pane: 2" });
+    await settle();
+    const v = m.view.get();
+    expect([v.id, v.position, v.screen!.bar, v.screen!.content.question, v.screen!.content.context]).toEqual([POLL, null,
+      { type: "resolved", line: "Answered in the pane: 2" }, POLL_ASK, "THE POLL'S CONTEXT"]);
+    m.next();
+    expect(m.view.get().id).toBe(PERMISSION);                                         // the next item of the pass
+  });
+
+  it("anUndoBringsThePassBackToTheItem", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("POST", ANSWER, { status: 202, json: ACCEPTED });
+    await m.tapOption("1");
+    expect([m.view.get().id, session.stream.orderedIds]).toEqual([PERMISSION, [PERMISSION, NOTICE]]);
+    f.on("DELETE", "/v1/holds/" + H, { status: 200, json: { hold_id: H, state: "cancelled", op: "answer", target: POLL } });
+    expect(await m.undo()).toEqual({ type: "undone" });
+    expect(session.stream.orderedIds).toEqual([POLL, PERMISSION, NOTICE]);            // the stream has the item again
+    expect([m.view.get().id, m.view.get().position, m.view.get().screen!.bar.type]).toEqual([POLL, "1 of 3", "options"]);
+  });
+
+  it("thePassEndsOnTheLineThatAccountsForEverything", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect(m.view.get().endLine).toBeNull();
+    m.skip();
+    expect([m.view.get().id, m.view.get().position, m.view.get().ahead]).toEqual([PERMISSION, "2 of 3", NOTICE]);
+    m.skip(); m.skip();
+    expect([m.view.get().id, m.view.get().screen, m.view.get().endLine]).toEqual([null, null, "End of stream \u00B7 3 skipped"]);
+    expect(leavesSomethingToReview(m.view.get().endLine)).toBe(true);
+    // The up chevron comes back from the end, to the order's last.
+    m.previous();
+    expect([m.view.get().id, m.view.get().endLine]).toEqual([NOTICE, null]);
+  });
+
+  // Review Focus 4.
+  it("aPurgeTakesThePositronTextOffTheScreen", async () => {
+    await synced([item("c17-positron")]);
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const sample = JSON.parse(fixture("c17-positron")) as { asker: Record<string, unknown> };
+    f.on("GET", wholeOf(POSITRON), whole("c17-positron", "SHARD CONTEXT WORDS", { withheld: false, ask: text.ask, options: text.options,
+      asker: { ...sample.asker, title: text.title } }));
+    // The page is in front: only then may it hold a Positron item's text.
+    session.setVisible(true);
+    const m = new ItemScreenModel(session, POSITRON, deps); m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().shown, m.view.get().positron, m.view.get().title]).toEqual(["loading", null, true, "Positron item"]);
+    await settle();
+    const v = m.view.get();
+    expect([v.screen!.bar.type, v.screen!.content.question, v.screen!.content.context, v.shown!.item.ask, v.positron, v.title]).toEqual(
+      ["options", "Retry the shard on gpu-7?", "SHARD CONTEXT WORDS", "Retry the shard on gpu-7?", true, "Positron item"]);
+    session.purge(); m.refresh();
+    expect([m.view.get().screen!.bar.type, m.view.get().shown, m.view.get().screen!.content.question, m.view.get().screen!.content.context]).toEqual(["loading", null, null, null]);
+    await settle();
+    m.close();
+  });
+});
+
+describe("the item screen's model: this client's own", () => {
+  // A read that brings nothing is not asked again by the drawing that
+  // follows it: only a newer version, a purge, hera heard anew or hera's own
+  // word that the item changed asks again.
+  it("aReadThatBringsNothingIsAskedOnceUntilHeraIsHeardAnew", async () => {
+    f.on("GET", wholeOf(POLL), { status: 404, json: refusal("unknown_item", "No such item.") });
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    m.refresh(); m.refresh(); await settle();
+    expect([readsOf(POLL), m.view.get().screen!.content.context, m.view.get().screen!.bar.type]).toEqual([1, null, "options"]);
+    // Offline nothing is read; heard again, the item is asked for once more.
+    live = false; m.refresh(); await settle();
+    expect(readsOf(POLL)).toBe(1);
+    f.on("GET", wholeOf(POLL), whole("c17-poll", "THE POLL'S CONTEXT"));
+    live = true; m.refresh(); await settle();
+    expect([readsOf(POLL), m.view.get().screen!.content.context]).toEqual([2, "THE POLL'S CONTEXT"]);
+  });
+
+  // The item drawn ahead is read whole ahead of time, and a copy is let go once its item is drawn no more.
+  it("theItemAheadIsReadWholeBeforeItShows", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    expect([m.view.get().ahead, readsOf(POLL), readsOf(PERMISSION), readsOf(NOTICE)]).toEqual([PERMISSION, 1, 1, 0]);
+    m.skip();
+    expect(m.view.get().screen!.content.context).toBe("THE DIALOG'S CONTEXT");        // at once, with no read between
+    await settle();
+    expect([readsOf(PERMISSION), readsOf(NOTICE)]).toEqual([1, 1]);
+  });
+
+  // Mark read goes on as an answer does, and the pass counts the asker that still waits (S4.7, S5.7).
+  it("markReadGoesOnAndTheTimeLogClosesEachItemWithWhatJohnDid", async () => {
+    const m = new ItemScreenModel(session, POLL, deps); m.refresh(); await settle();
+    f.on("POST", wholeOf(POLL) + "/read", { status: 202, json: { ...ACCEPTED, op: "read" } });
+    expect(await m.markRead(false)).toEqual({ type: "held", holdId: H });
+    expect(sentBody()).toMatchObject({ read: true, reason: "read" });
+    expect(m.view.get().id).toBe(PERMISSION);
+    m.skip();
+    f.on("POST", wholeOf(NOTICE) + "/read", { status: 409, json: refusal("already_read", "Already read.") });
+    // hera's refusal brings the item back on screen, and its record says he left it.
+    expect(await m.markRead(true)).toEqual({ type: "refused", line: "Already read." });
+    expect(m.view.get().id).toBe(NOTICE);
+    m.close();
+    await settle();
+    expect((await session.timing.records(0)).map((record) => [record.item_id, record.outcome, record.key, record.path])).toEqual([
+      [POLL, "read", null, null], [PERMISSION, "skipped", null, null], [NOTICE, "left", null, null], [NOTICE, "left", null, null]]);
+  });
+
+  // A tap answers a risky item under its hold, with no arming (S6.7); a key not on the bar, and a bar with no options, answer nothing.
+  it("aTapAnswersARiskyItemAndNothingAnswersWhatTheBarDoesNotOffer", async () => {
+    const m = new ItemScreenModel(session, PERMISSION, deps); m.refresh(); await settle();
+    expect(await m.tapOption("2")).toBeNull();
+    expect(await m.key({ type: "choose", index: 5 })).toBeNull();
+    f.on("POST", wholeOf(PERMISSION) + "/answer", { status: 202, json: { ...ACCEPTED, target: PERMISSION } });
+    expect((await m.tapOption("1"))!.type).toBe("held");
+    expect(sentBody()).toMatchObject({ choice: "1", path: "screen" });
+    expect(m.view.get().id).toBe(POLL);
+    // The notice's bar offers no option.
+    m.skip();
+    expect([m.view.get().id, m.view.get().screen!.bar.type]).toEqual([NOTICE, "notice"]);
+    expect([await m.tapOption("1"), await m.key({ type: "yes" }), await m.more(), await m.drop()]).toEqual([null, null, null, null]);
+    expect(posts()).toHaveLength(1);
+  });
+});

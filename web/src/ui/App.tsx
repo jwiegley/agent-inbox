@@ -7,10 +7,14 @@
 // whole page stands in (the look-and-feel addendum, 3.2): a grid of the one
 // navigation and the frame's panes, laid out by base.css from the width alone.
 // On a paired page it draws the stream of the session in force, which the
-// frame places, and pushes the screen a row opens. And it holds the page's
-// one listener for the keys that act (the design, section 8): what a press
-// does is the key map's to say, and the screen in front does it.
+// frame places, and pushes the screen a row opens; and on the route of an
+// item it draws that item's screen, for the frame to give the detail to,
+// with what the entry's state holds of a screen pushed over the item. And it
+// holds the page's one listener for the keys that act (the design, section
+// 8): what a press does is the key map's to say, and the screen in front
+// does it.
 import { useSignal } from "@preact/signals";
+import type { ComponentChildren } from "preact";
 import { useEffect, useMemo, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
 import { keyAction } from "../core/app/keyMap";
@@ -18,8 +22,8 @@ import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
 import { badges, focusesHeading, rootOf, titleCount } from "../core/app/nav";
 import type { Root } from "../core/app/nav";
-import { pageTitle, parseRoute, pushRoute, pushScreen, routePath } from "../core/app/routes";
-import type { Route } from "../core/app/routes";
+import { cleanHistoryState, pageTitle, parseRoute, pushRoute, pushScreen, replaceWithPath, routePath } from "../core/app/routes";
+import type { HistoryState, Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
 import type { NoticeBoard } from "../core/notice";
 import { LinkArrival } from "../core/stream/screen";
@@ -29,6 +33,7 @@ import { FreshnessLine } from "./FreshnessLine";
 import { Icon } from "./Icon";
 import { Nav } from "./Nav";
 import { signalOf } from "./cells";
+import { ItemScreen } from "./item/ItemScreen";
 import { fieldHasFocus, pressOf, pressesControl } from "./keys";
 import type { KeyTaker } from "./keys";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
@@ -55,11 +60,15 @@ function routeOf(pathname: string): Route {
 
 export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const route = useSignal<Route>(routeOf(location.pathname));
+  // What the entry's state holds, as it may be trusted (routes.ts): the
+  // identifiers of the screen and, for a screen pushed over an item, its word.
+  const entry = useSignal<HistoryState>(cleanHistoryState(history.state));
   const layout = useSignal<Layout>(layoutFor(window.innerWidth));
   useEffect(() => {
-    // Back and Forward: the path is the browser's, and the route follows it.
+    // Back and Forward: the path and the state are the browser's, and the route follows them.
     const moved = (): void => {
       route.value = routeOf(location.pathname);
+      entry.value = cleanHistoryState(history.state);
     };
     const resized = (): void => {
       layout.value = layoutFor(window.innerWidth);
@@ -97,6 +106,7 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const navigate = (to: Route): void => {
     if (to.name !== route.value.name) pushRoute(history, to);
     route.value = to;
+    entry.value = cleanHistoryState(history.state);
   };
 
   // A screen pushed over the one shown, as a row's open does: a new entry at
@@ -105,6 +115,23 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const push = (to: Route, state: JsonValue): void => {
     if (routePath(to) !== routePath(route.value)) pushScreen(history, to, state);
     route.value = to;
+    entry.value = cleanHistoryState(history.state);
+  };
+
+  // A screen pushed over the item shown, the pane of the session that asks
+  // it or that session itself: a new entry at the same path, since the item
+  // lies under it, whose state names the screen by the client's own word.
+  const pushOver = (state: JsonValue): void => {
+    pushScreen(history, route.value, state);
+    entry.value = cleanHistoryState(history.state);
+  };
+
+  // The route's tag names no item the page can show (D14): the stream stands
+  // in its place, in the same entry, under the line the session shows.
+  const toStream = (): void => {
+    replaceWithPath(history, routePath({ name: "stream" }));
+    route.value = { name: "stream" };
+    entry.value = cleanHistoryState(history.state);
   };
 
   // The keys (section 8). One listener for the page: it reads the press off
@@ -166,11 +193,18 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   const shownTag = route.value.name === "item" ? route.value.tag : null;
   const link = useMemo(() => new LinkArrival(shownTag), []);
 
+  // What the item's screen shows, as it says: the tag of the item in front,
+  // which its pass moves on from the one the route names, and whether that
+  // item is a Positron item. Null while no such screen stands.
+  const inFront = useSignal<{ tag: string | null; positron: boolean } | null>(null);
+
   // The title carries the count the Inbox entry's badge carries, so that the
-  // two agree; and while the item on screen is a Positron item, as far as the
-  // stream's rows say, it names no count and no item (P9).
+  // two agree; and while the item on screen is a Positron item, as its
+  // screen says, and before that as far as the stream's rows say, it names
+  // no count and no item (P9).
   const counts = signalOf(app.counts).value;
-  const positronOnScreen = shownTag !== null && session !== null && session.stream.rows.some((item) => item.tag === shownTag && item.positron);
+  const positronOnScreen = shownTag !== null && session !== null
+    && (inFront.value?.positron ?? session.stream.rows.some((item) => item.tag === shownTag && item.positron));
   const title = pageTitle(titleCount(counts), positronOnScreen);
   useEffect(() => {
     document.title = title;
@@ -215,13 +249,22 @@ export function App({ app, theme, notices, now, timeZone }: AppProps) {
   // row's, and a page that shows another item, or none, has left the link.
   if (framed && session !== null) link.shows(layout.value === "one", shownTag);
   // The stream of the session in force, which the frame places in the list.
+  // Its selected row is the item in front, where an item's screen says which.
   const stream = framed && session !== null && (
-    <StreamScreen app={app} session={session} shownTag={shownTag} link={link} now={now} timeZone={timeZone} push={push} layout={layout.value} keys={streamKeys} />
+    <StreamScreen app={app} session={session} shownTag={inFront.value === null ? shownTag : inFront.value.tag} link={link} now={now} timeZone={timeZone} push={push} layout={layout.value} keys={streamKeys} />
   );
+  // The screen of the item the route names, which the frame gives the detail
+  // to, around what it pins there.
+  const item = framed && session !== null && shownTag !== null && ((pinned: ComponentChildren) => (
+    <ItemScreen app={app} session={session} tag={shownTag} state={entry.value} now={now} timeZone={timeZone} push={push} over={pushOver} onGone={toStream}
+      onShows={(shown) => {
+        inFront.value = shown;
+      }} pinned={pinned} />
+  ));
   return (
     <div class="app" data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown} data-covered={covered.value ? "true" : undefined}>
       {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
-      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} stream={stream} streamTitle={streamTitle} />}
+      {framed && <Frame app={app} theme={theme} notices={notices} layout={layout.value} route={route.value} freshness={freshness} failed={failed} stream={stream} streamTitle={streamTitle} item={item} />}
       {/* A pairing screen has no pane: it is a scroller of its own, which takes the whole of the root. */}
       {pairing && <PairScreen app={app} freshness={freshness} />}
       {/* The cover is the root's last child in every phase, and is drawn only while the root is covered. */}

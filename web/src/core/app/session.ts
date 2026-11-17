@@ -162,6 +162,8 @@ export class InboxSession {
   // Whether a flush is on its way, and whether another was asked for meanwhile.
   #flushing = false;
   #flushOwed = false;
+  // Who is told of each item to which hera refused a write because it changed (`onItemChanged`).
+  readonly #changedListeners = new Set<(itemId: string) => void>();
   // Ends the session's own subscriptions.
   readonly #unsubscribe: (() => void)[];
   #closed = false;
@@ -187,6 +189,9 @@ export class InboxSession {
       offline: () => this.#state !== "live",
       now: this.#now, timeZone: deps.timeZone, deviceId: deps.deviceId,
       onUndo: (answerId, target) => this.#undoTold(answerId, target),
+      onItemChanged: (itemId) => {
+        for (const listener of [...this.#changedListeners]) listener(itemId);
+      },
     });
     this.#idle = new IdlePurge(this.#now());
     this.#voice = new PresenceVoice({
@@ -271,6 +276,31 @@ export class InboxSession {
   // The newest snapshot seen of the item, in the stream or out of it; null for one the session has not seen.
   stored(id: string): Item | null {
     return this.#inStream.get(id) ?? this.#departed.get(id) ?? null;
+  }
+
+  // The counts hera last sent, or the cache held at the start; null before
+  // either. The item screen's place in the stream is of their `unread`, and
+  // its pass walks by their unreachable hosts (S5.7, S6.10).
+  get counts(): Counts | null {
+    return this.#counts;
+  }
+
+  // Whether the page may hold Positron text now (C1.6): while it is visible,
+  // and not from an idle purge until John's next input. A screen asks for no
+  // Positron item whole meanwhile, since what came would not be kept.
+  get holdsText(): boolean {
+    return this.#mayHoldText();
+  }
+
+  // Tells `listener` of each item to which hera refused a write with 409
+  // `item_changed`, by its id, once the flow has taken the refusal: the
+  // screen that shows the item reads it again. It gives back what ends the
+  // telling.
+  onItemChanged(listener: (itemId: string) => void): () => void {
+    this.#changedListeners.add(listener);
+    return () => {
+      this.#changedListeners.delete(listener);
+    };
   }
 
   // The item `id` whole, read with `GET /v1/items/{id}` (C3.2). A personal
@@ -491,6 +521,7 @@ export class InboxSession {
     if (this.#closed) return Promise.resolve();
     this.#closed = true;
     for (const end of this.#unsubscribe) end();
+    this.#changedListeners.clear();
     this.#marks.end();
     this.#drafts.end();
     this.#outbox.end();
