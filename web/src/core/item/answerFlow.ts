@@ -1,8 +1,9 @@
 // John's answers, from the tap to their outcome (S6.5 to S6.8, S9.5, C3.1,
 // C3.3, C11.2): the hold and its Undo, the strip, and the device's own marks
 // of what is on its way and what waits. AnswerFlow.swift, carried, for an
-// answer and its Undo; the outbox's sends, a Reply, a held Chat and the other
-// writes of an item join this file with the tasks that build them.
+// answer, its Undo and the outbox's sends of answers; a Reply, a held Chat
+// and the other writes of an item join this file with the tasks that build
+// them, and a chat's message in the outbox is the chat's to send.
 //
 // Every answer is held on hera for `holdMs()`, read at each tap, so that the
 // setting reaches it (S6.6). The strip shows the device's line at the tap,
@@ -43,6 +44,16 @@
 // nothing: the checks, the marks and the strip are done before the tap's
 // first wait, so that the line shows in the frame of the tap.
 //
+// The outbox's answers go under the lock `outbox`, held exclusively, so that
+// of all the tabs of the browser one sends an entry (the design, 7.5, 7.8):
+// the flush, and John's Send under the review, each wait for the lock, and
+// read the outbox afresh once they hold it. An entry is signed when it is
+// sent and not before, and goes under its own id with its own `given_at`,
+// hold and digest, so that hera takes every send of it for the same answer
+// (C3.1). The marks say what the outbox held when the flow last read it
+// (`refreshQueued`); the flush, the review's send and its discard each end
+// by reading it again.
+//
 // The flow belongs to one pairing. Once it is closed (`close`), it refuses
 // every answer with C11.1's `device_revoked` line before anything is signed,
 // sends and keeps nothing, and drops every reply that comes back for a call
@@ -54,6 +65,7 @@ import type { GatewayClient } from "../net/client";
 import { answer as answerCall, answerBody, cancelHold } from "../net/endpoints";
 import type { AnswerParts, AnswerPath, Endpoint } from "../net/endpoints";
 import { Cell } from "../observe";
+import { LOCK_OUTBOX } from "../ports";
 import type { LockPort } from "../ports";
 import type { DraftStore } from "../store/drafts";
 import type { Outbox, OutboxEntry } from "../store/outbox";
@@ -118,6 +130,11 @@ const LOST_BOUND_MS = 60_000;
 // whether hera is heard (`offline`) and not when it last was.
 const OFFLINE_LINE = L.offline(null);
 
+// The statuses with which hera refuses an entry of the outbox for itself, its
+// item or its body, and for good: the entry leaves the outbox. Any other
+// refusal keeps it.
+const ITEM_REFUSALS: ReadonlySet<number> = new Set([400, 404, 409, 413, 422]);
+
 const NO_FLOW_MARKS: FlowMarks = { sending: new Set(), queued: new Set(), sendingLines: new Map(), reviewLines: new Map(), notSent: { blocking: 0, rest: 0 } };
 
 // The `{title}` of the strip's lines: the asker's title as hera sent it,
@@ -137,6 +154,30 @@ function toneOf(state: string): StripTone {
 // Whether an answer to `item` may wait in the outbox: routine, and not a Positron item's (S9.5).
 function mayWait(item: Item): boolean {
   return item.risk.level === "routine" && !item.positron;
+}
+
+// What a refusal of the outbox's flush can name, each as one text: a host, a
+// session, a write path, or one entry alone.
+const hostScope = (host: string): string => "host " + host;
+const sessionScope = (sessionId: string): string => "session " + sessionId;
+const pathScope = (path: string): string => "path " + path;
+const entryScope = (entryId: string): string => "entry " + entryId;
+
+// The write path (C10.1's `writes.paused[].path`) an answer to `target`
+// takes, by the family of its id: the router's for a router card, the
+// conductor's for a steward's question and for a declared poll (C3.3). null
+// for any other id.
+function writePath(target: string): string | null {
+  if (target.startsWith("qna:")) return "router";
+  return target.startsWith("stq:") || target.startsWith("ask:") ? "conductor" : null;
+}
+
+// The text hera's refusal gives under `key` of its `args`, or null.
+function namedBy(refusal: Refusal, key: string): string | null {
+  const args = refusal.error.args;
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return null;
+  const named = args[key];
+  return typeof named === "string" ? named : null;
 }
 
 // A write of the flow's, from the tap until it can no longer be undone and its hold has settled.
@@ -171,6 +212,8 @@ class TrackedWrite {
   // When its request began, by the device's clock; null for an answer queued
   // at the tap, which never left the device.
   requestedAtMs: number | null = null;
+  // Sent from the outbox, by a flush or from the review: its Undo takes its entry out of the outbox too.
+  fromOutbox = false;
 
   constructor(marks: readonly string[], answerId: string, key: string, target: string) {
     this.marks = marks;
@@ -219,6 +262,11 @@ interface Waiting { answers: readonly OutboxEntry[]; review: readonly OutboxEntr
 // digest is of and what its body says beside the digest.
 type Tap = { type: "done"; result: FlowResult } | { type: "entering"; entered: Promise<FlowResult> }
   | { type: "begun"; write: TrackedWrite; covered: JsonValue; parts: AnswerParts };
+
+// What sending one entry of the outbox came to: its outcome; whether a flush
+// may go on to the next entry; and the scope hera's refusal named, which the
+// flush then passes over, or null.
+interface Sent { result: FlowResult; goOn: boolean; passOver: string | null }
 
 const QUEUED: FlowResult = { type: "queued" };
 const UNDONE: UndoOutcome = { type: "undone" };
@@ -283,6 +331,17 @@ export class AnswerFlow {
   readonly #entering = new Set<string>();
   // The flow's writes to the outbox, each after the one before.
   #outboxTail: Promise<void> = Promise.resolve();
+  // The answers John undid, by answer id: none of them ever goes from the
+  // outbox, should the store have kept its entry at the Undo. Memory only,
+  // ids alone, for the pairing's life.
+  readonly #undone = new Set<string>();
+  // The host and the session of each item whose answer this flow put into
+  // the outbox, as its tap's version named them, by item id: the scopes a
+  // flush's refusal can name. Memory only, ids alone; of an entry an earlier
+  // visit or another tab left, the flow knows neither.
+  readonly #askers = new Map<string, { host: string; sessionId: string | null }>();
+  // Until when no flush sends, after a refusal that asked the device to wait (`retry_after_s`); null for no wait.
+  #retryNotBeforeMs: number | null = null;
   #closed = false;
 
   constructor(deps: FlowDeps) {
@@ -291,7 +350,7 @@ export class AnswerFlow {
 
   // Reads the outbox: the items queued and those waiting for review, an earlier visit's among them.
   start(): Promise<void> {
-    return this.#inOutbox(async () => {}, () => undefined);
+    return this.refreshQueued();
   }
 
   // The items whose answer the flow must learn from a sync though no write
@@ -385,6 +444,11 @@ export class AnswerFlow {
   // keeps its write, its strip and Undo, so that John can take it back again.
   // A lost answer under the Queued strip may be held on hera: it leaves the
   // outbox, and its Undo waits for a sync, its item `sending` again.
+  //
+  // An answer John undoes is remembered as undone, and the entry of one sent
+  // from the outbox leaves the outbox at the tap: no flush and no Send under
+  // the review ever sends an entry under an undone answer's id, should the
+  // store keep it.
   async undo(): Promise<UndoOutcome> {
     if (this.#closed) return NOTHING;
     const nowMs = this.#deps.now();
@@ -396,6 +460,7 @@ export class AnswerFlow {
     const write = offered ?? this.#newest((one) => one.undoRequested || one.inWindow(nowMs));
     if (write === null || write.undoRequested) return NOTHING;
     write.undoRequested = true;
+    this.#undone.add(write.answerId);
 
     const outboxId = write.outboxId;
     if (outboxId !== null && write.requestedAtMs === null) {
@@ -425,8 +490,12 @@ export class AnswerFlow {
     this.#changing(() => {
       if (this.#stripOwner === write) this.#clearStrip();
     });
+    // An answer on its way from the outbox: its entry leaves the outbox now, whatever comes back for it.
+    const left = write.fromOutbox ? this.#leave(write.answerId) : null;
     // Without its 202 the write has no hold to name yet: the 202 sends the DELETE.
-    return this.#cancel(write);
+    const outcome = await this.#cancel(write);
+    if (left !== null) await left;
+    return outcome;
   }
 
   // What a sync shows of the flow's answers. The feed is the snapshot of
@@ -534,9 +603,114 @@ export class AnswerFlow {
       this.#earlyEnds.clear();
       this.#awaitingSteward.clear();
       this.#entering.clear();
+      this.#askers.clear();
+      this.#undone.clear();
       this.#waiting = { answers: [], review: [], notSent: { blocking: 0, rest: 0 } };
       this.#clearStrip();
     });
+  }
+
+  // The outbox (S9.5; the design, 7.5, 7.8)
+
+  // Sends each answer the outbox holds as due, given within 600 s of now
+  // either way, oldest first, each under its stored id and with its stored
+  // `given_at`, hold and digest, and `outbox` true. Older answers are not
+  // sent: they wait for `sendReviewed`. A chat's message is passed over: it
+  // is the chat's to send.
+  //
+  // It runs under the lock `outbox`, held exclusively, and waits for it, so
+  // that two tabs flush one after the other and never together, and a tab
+  // whose turn comes second sends what the first could not. Holding the lock
+  // it reads what is due afresh, and before each entry reads the entry again
+  // and passes over one that has gone. An entry is signed when it is sent.
+  //
+  // While an entry is on its way its item is `sending`, and the strip reads
+  // `Sending {key}, given {HH:MM} offline`, with Undo, unless a newer write's
+  // Undo strip is live; hera's 202 is then taken as a tap's is. An entry
+  // leaves the outbox on hera's 202, replayed or not, on a 2xx the device
+  // cannot read, and on a refusal of the item or the answer itself (400, 404,
+  // 409, 413, 422), whose line shows for 2 s; the flush goes on. A 503 that
+  // names a scope, `host_unreachable` its item's host, `target_paused` its
+  // item's session and `router_drift` its path, keeps the entry, and the
+  // flush passes over it and every later entry in that scope, and goes on;
+  // the next flush tries them again. Any other refusal (401, 403, 429, a
+  // 5xx), and a call that gets no answer, keeps every entry and ends the
+  // flush, and no flush sends before `retry_after_s` is over when hera gives
+  // one. An entry whose request was never sent, because it could not be
+  // built or signed, is kept and passed over. An answer without its key, its
+  // path or its digest cannot be sent: it leaves the outbox with nothing
+  // shown, so that its item is not queued for ever.
+  //
+  // An answer John undid is never sent: its entry leaves the outbox now, if
+  // the store lets it. One he undid while it was on its way leaves the
+  // outbox whatever came back, or, when the store keeps it, the strip says it
+  // still waits, with Undo. An entry whose answer, or another answer to its
+  // item, is on its way is passed over. A flush's strip and its outcomes
+  // never replace a newer write's live Undo strip.
+  async flush(): Promise<void> {
+    if (this.#closed) return;
+    try {
+      const notBeforeMs = this.#retryNotBeforeMs;
+      if (notBeforeMs === null || this.#deps.now() >= notBeforeMs) await this.#underTheLock(() => this.#flushDue());
+    } finally {
+      await this.refreshQueued();
+    }
+  }
+
+  // The answers waiting for John, 600 s old or older or dated more than
+  // 600 s ahead, oldest first, as the outbox holds them now; the marks are
+  // brought into step with the same reading. A reading that fails gives the
+  // one before it.
+  async review(): Promise<OutboxEntry[]> {
+    await this.refreshQueued();
+    return [...this.#waiting.review];
+  }
+
+  // Sends the outbox's answer `id`, whatever its age, as `flush` sends one
+  // and under the same lock, on John's tap under `Not sent ({n}) \u00B7 Review`.
+  // An id the outbox holds no answer under, a message's among them, and an
+  // answer John undid, whose entry then leaves the outbox if the store lets
+  // it, are refused with `Nothing to send.`; an answer to an item with an
+  // answer on its way, with that answer's line.
+  async sendReviewed(id: string): Promise<FlowResult> {
+    if (this.#closed) return refused(L.deviceRevoked);
+    try {
+      return await this.#underTheLock(async () => {
+        if (this.#closed) return refused(L.deviceRevoked);
+        const entry = await this.#answerEntry(id);
+        if (entry === null) return refused(L.nothingToSend);
+        if (this.#undone.has(entry.id)) {
+          await this.#leave(entry.id);
+          return refused(L.nothingToSend);
+        }
+        const first = this.#onTheirWay.find((write) => write.marks.includes(entry.target));
+        if (first !== undefined) return refused(first.line);
+        return (await this.#send(entry)).result;
+      });
+    } finally {
+      await this.refreshQueued();
+    }
+  }
+
+  // Takes the outbox's answer `id` out unsent, on John's Discard under `Not
+  // sent ({n}) \u00B7 Review`, so that its item can be answered again. An answer
+  // to an item with an answer on its way, as one sent from the review a
+  // moment before, stays, since it may reach hera; and a message is no
+  // answer.
+  async discardReviewed(id: string): Promise<void> {
+    if (this.#closed) return;
+    const entry = await this.#answerEntry(id);
+    if (entry !== null && !this.#onTheirWay.some((write) => write.marks.includes(entry.target))) await this.#leave(entry.id);
+    await this.refreshQueued();
+  }
+
+  // Reads the outbox again into the marks: the items queued, how many
+  // answers are not sent by run, and each waiting answer's line under the
+  // review, `Answer {key}, given {HH:MM} offline`. Another tab may have
+  // written to the outbox since the last reading. A reading that fails
+  // leaves the marks as they were.
+  refreshQueued(): Promise<void> {
+    return this.#inOutbox(async () => {}, () => undefined);
   }
 
   // The tap, up to its line on the strip: `answer` says in which order.
@@ -571,13 +745,8 @@ export class AnswerFlow {
   // strip says the answer was not kept, with C11.1's `risky_outbox` line.
   #queue(shown: Shown<Item>, parts: AnswerParts): Promise<FlowResult> {
     const item = shown.item;
-    const untilMs = this.#deps.now() + OUTCOME_MS;
-    const write = new TrackedWrite([], parts.answer_id, parts.choice, item.id);
-    write.outboxId = parts.answer_id;
-    write.queuedUntilMs = untilMs;
-    this.#writes.push(write);
+    const write = this.#showQueued(parts.answer_id, parts.choice, item.id);
     this.#entering.add(item.id);
-    this.#show({ text: L.queued, undoable: true, tone: "neutral", target: item.id, untilMs, holdId: null }, write);
     return this.#inOutbox(() => this.#enter(shown, parts), (entered) => {
       this.#entering.delete(item.id);
       if (this.#closed) return refused(L.deviceRevoked);
@@ -586,6 +755,19 @@ export class AnswerFlow {
       this.#forget(write);
       return undoing ? refused(L.riskyOutbox) : this.#refuse(L.riskyOutbox, item.id);
     });
+  }
+
+  // Shows `Queued: sends when hera answers` for the outbox's answer
+  // `answerId` to `target`, with Undo for 2 s, and gives the write that
+  // stands for it while that strip shows.
+  #showQueued(answerId: string, key: string, target: string): TrackedWrite {
+    const untilMs = this.#deps.now() + OUTCOME_MS;
+    const write = new TrackedWrite([], answerId, key, target);
+    write.outboxId = answerId;
+    write.queuedUntilMs = untilMs;
+    this.#writes.push(write);
+    this.#show({ text: L.queued, undoable: true, tone: "neutral", target, untilMs, holdId: null }, write);
+    return write;
   }
 
   // The call of `write`, a live answer John has not asked to undo, got no
@@ -848,14 +1030,15 @@ export class AnswerFlow {
 
   // The write's life
 
-  // The tap: `write` is tracked, its item is `sending`, and the strip shows
+  // The tap, or the send of an entry of the outbox: `write` is tracked, its
+  // item is `sending`, and, unless `takesStrip` is false, the strip shows
   // `line`, with Undo, until hera says when the hold ends. Its request begins now.
-  #begin(write: TrackedWrite, line: string): void {
+  #begin(write: TrackedWrite, line: string, takesStrip: boolean = true): void {
     write.line = line;
     write.requestedAtMs = this.#deps.now();
     this.#writes.push(write);
     this.#onTheirWay.push(write);
-    this.#show({ text: line, undoable: true, tone: "neutral", target: write.target, untilMs: null, holdId: null }, write);
+    if (takesStrip) this.#show({ text: line, undoable: true, tone: "neutral", target: write.target, untilMs: null, holdId: null }, write);
   }
 
   // `write` is over: it is no longer tracked, and its item leaves `sending`.
@@ -994,10 +1177,218 @@ export class AnswerFlow {
 
   // The outbox
 
-  // Puts the answer into the outbox, as the version `shown` and `parts` say it.
+  // Puts the answer into the outbox, as the version `shown` and `parts` say
+  // it, and keeps the host and the session that version names, for the
+  // scopes of a flush.
   #enter(shown: Shown<Item>, parts: AnswerParts): Promise<void> {
+    const item = shown.item;
+    this.#askers.set(item.id, { host: item.asker.host, sessionId: item.asker.session_id });
     return this.#deps.outbox.enqueueAnswer(shown, { key: parts.choice, condition: parts.condition, path: parts.path, answerId: parts.answer_id,
       givenAt: parts.given_at, holdMs: parts.hold_ms });
+  }
+
+  // Runs `held` while this tab holds the lock `outbox`, exclusively, waiting for the lock as long as another holds it.
+  #underTheLock<T>(held: () => Promise<T>): Promise<T> {
+    return this.#deps.locks.request(LOCK_OUTBOX, { mode: "exclusive" }, () => held());
+  }
+
+  // The flush, holding the lock: `flush` says how.
+  async #flushDue(): Promise<void> {
+    if (this.#closed) return;
+    let due: OutboxEntry[];
+    try {
+      due = await this.#deps.outbox.due(this.#deps.now());
+    } catch {
+      return;
+    }
+    // The scopes this flush passes over, each from a refusal that named it.
+    const passedOver = new Set<string>();
+    for (const listed of due) {
+      if (this.#closed) return;
+      // Read again: an entry that has gone since reads as none, and so does a message, which is the chat's to send.
+      const entry = await this.#answerEntry(listed.id);
+      if (entry === null) continue;
+      if (this.#undone.has(entry.id)) {
+        await this.#leave(entry.id);
+        continue;
+      }
+      if (this.#isOnItsWay(entry) || this.#scopesOf(entry).some((scope) => passedOver.has(scope))) continue;
+      const sent = await this.#send(entry);
+      if (sent.passOver !== null) passedOver.add(sent.passOver);
+      if (!sent.goOn) return;
+    }
+  }
+
+  // The outbox's answer `id` as the outbox holds it now; null when it holds
+  // no answer under that id, a message's among them, and when it cannot be
+  // read, so that the entry waits for the next flush.
+  async #answerEntry(id: string): Promise<OutboxEntry | null> {
+    try {
+      return (await this.#deps.outbox.all()).find((entry) => entry.id === id && entry.kind === "answer") ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Whether `entry` already has a write on its way: the entry itself, as one
+  // hera took whose entry the store then kept, or another answer to its item.
+  #isOnItsWay(entry: OutboxEntry): boolean {
+    return this.#onTheirWay.some((write) => write.answerId === entry.id || write.marks.includes(entry.target));
+  }
+
+  // The scopes `entry` is in: itself, the write path that carries it, and
+  // its item's host and session where the flow learned them at its tap.
+  #scopesOf(entry: OutboxEntry): string[] {
+    const scopes = [entryScope(entry.id)];
+    const path = writePath(entry.target), asker = this.#askers.get(entry.target);
+    if (path !== null) scopes.push(pathScope(path));
+    if (asker !== undefined) scopes.push(hostScope(asker.host));
+    if (asker !== undefined && asker.sessionId !== null) scopes.push(sessionScope(asker.sessionId));
+    return scopes;
+  }
+
+  // The scope hera's refusal of `entry` names when it is one of the three
+  // 503s that concern only their target, null for any other:
+  // `host_unreachable` its host, `target_paused` its item's session,
+  // `router_drift` its path, each as the refusal's `args` or the flow's own
+  // knowledge of the entry names it, else the entry alone.
+  #scopeNamed(status: number, refusal: Refusal, entry: OutboxEntry): string | null {
+    if (status !== 503) return null;
+    const asker = this.#askers.get(entry.target);
+    let named: string | null;
+    switch (refusal.error.code) {
+      case "host_unreachable": {
+        const host = namedBy(refusal, "host") ?? asker?.host ?? null;
+        named = host === null ? null : hostScope(host);
+        break;
+      }
+      case "target_paused": {
+        const sessionId = asker?.sessionId ?? null;
+        named = sessionId === null ? null : sessionScope(sessionId);
+        break;
+      }
+      case "router_drift": {
+        const path = namedBy(refusal, "path") ?? writePath(entry.target);
+        named = path === null ? null : pathScope(path);
+        break;
+      }
+      default:
+        return null;
+    }
+    return named ?? entryScope(entry.id);
+  }
+
+  // Sends one answer of the outbox (C3.3), holding the lock: `flush` says
+  // how, and what becomes of its entry.
+  async #send(entry: OutboxEntry): Promise<Sent> {
+    if (this.#closed) return { result: refused(L.deviceRevoked), goOn: false, passOver: null };
+    const { key, path, digest } = entry;
+    if (key === null || path === null || digest === null) {
+      await this.#leave(entry.id);
+      return { result: refused(L.nothingToSend), goOn: true, passOver: null };
+    }
+    const parts: AnswerParts = { answer_id: entry.id, choice: key, condition: entry.condition, given_at: entry.given_at, hold_ms: entry.hold_ms,
+      outbox: true, path };
+    const write = this.#changing(() => this.#beginFromOutbox(entry, key));
+    const reply = await this.#call(() => answerCall(entry.target, answerBody(parts, digest), entry.id));
+    switch (reply.type) {
+      case "accepted": {
+        const undoNow = this.#changing(() => this.#accept(write, reply.value));
+        // hera has bound the id: an entry the store keeps is only replayed if it goes again, never held twice (C3.1).
+        const left = this.#leave(entry.id);
+        if (undoNow) await this.#cancel(write);
+        await left;
+        return { result: { type: "held", holdId: reply.value.hold_id }, goOn: true, passOver: null };
+      }
+      case "refused": {
+        const line = reply.refusal.error.reason, forGood = ITEM_REFUSALS.has(reply.status);
+        const scope = forGood ? null : this.#scopeNamed(reply.status, reply.refusal, entry);
+        const waitS = reply.refusal.error.retry_after_s;
+        if (!forGood && scope === null && waitS !== null) this.#retryNotBeforeMs = this.#deps.now() + waitS * 1000;
+        const undoing = write.undoRequested;
+        this.#changing(() => {
+          this.#end(write);
+          if (!undoing) this.#showLate(line, "neutral", entry.target, write);
+        });
+        // An entry the store keeps meets the same refusal at the next flush, and leaves then.
+        if (forGood) await this.#leave(entry.id);
+        else if (undoing && !(await this.#takeBack(entry, key))) return { result: QUEUED, goOn: scope !== null, passOver: scope };
+        return { result: refused(line), goOn: forGood || scope !== null, passOver: scope };
+      }
+      case "unreadable": {
+        // hera has bound the id, as on a 202: the entry leaves the outbox.
+        const result = this.#changing(() => this.#unreadable(write));
+        await this.#leave(entry.id);
+        return { result, goOn: true, passOver: null };
+      }
+      case "lost": {
+        if (!write.undoRequested) {
+          this.#changing(() => {
+            this.#end(write);
+            this.#showLate(L.queued, "neutral", entry.target, write);
+          });
+          return { result: QUEUED, goOn: false, passOver: null };
+        }
+        // John took it back while it was on its way, and hera may hold it:
+        // it does not wait to go again, unless the store keeps it, and a
+        // sync decides its write.
+        const result = this.#changing(() => this.#awaitSync(write, OFFLINE_LINE, "neutral"));
+        return { result: (await this.#takeBack(entry, key)) ? result : QUEUED, goOn: false, passOver: null };
+      }
+      case "unsent": {
+        // Never sent: the entry is kept, unless John took it back, and a flush goes on to the next.
+        const undoing = write.undoRequested;
+        this.#changing(() => {
+          this.#end(write);
+          if (!undoing) this.#showLate(L.answerInThePane, "neutral", entry.target, write);
+        });
+        if (undoing && !(await this.#takeBack(entry, key))) return { result: QUEUED, goOn: true, passOver: null };
+        return { result: refused(L.answerInThePane), goOn: true, passOver: null };
+      }
+      case "dropped":
+        return { result: refused(L.deviceRevoked), goOn: false, passOver: null };
+    }
+  }
+
+  // The write of `entry`, an answer of the outbox whose option is `key`, as
+  // its send begins: its item is `sending`, and the strip reads `Sending
+  // {key}, given {HH:MM} offline`, with Undo, unless a newer write's Undo
+  // strip is live. The write that queued it, while its Queued strip shows,
+  // gives way to this one, its strip and the hold hera reported for a lost
+  // call of it with it: both are the same answer.
+  #beginFromOutbox(entry: OutboxEntry, key: string): TrackedWrite {
+    const write = new TrackedWrite([entry.target], entry.id, key, entry.target);
+    write.fromOutbox = true;
+    const queuedAs = this.#writes.find((one) => one.outboxId === entry.id);
+    if (queuedAs !== undefined) {
+      write.heldBeforeReply = queuedAs.heldBeforeReply;
+      this.#forget(queuedAs);
+    }
+    const givenAt = parseWireTime(entry.given_at);
+    const line = givenAt === null ? L.sending(key) : L.sendingOffline(key, L.hm(givenAt, this.#deps.timeZone));
+    this.#begin(write, line, !this.#undoStripIsLive(null));
+    return write;
+  }
+
+  // John took back the outbox's answer `entry` while it was on its way, and
+  // hera's reply did not say it held it. It leaves the outbox, so that it
+  // does not go again. When the store keeps it, it still waits, and the strip
+  // says so, with Undo for 2 s, so that he can take it back again. Says
+  // whether it left.
+  #takeBack(entry: OutboxEntry, key: string): Promise<boolean> {
+    return this.#inOutbox(() => this.#deps.outbox.remove(entry.id), (removed) => {
+      if (!removed && !this.#closed) this.#showQueued(entry.id, key, entry.target);
+      return removed;
+    });
+  }
+
+  // Removes the outbox's entry `id`, reads what the outbox then holds into
+  // the marks, and says whether the store removed it: false when it could
+  // not, so that the entry still waits, and for a closed flow, which removes
+  // nothing.
+  #leave(id: string): Promise<boolean> {
+    if (this.#closed) return Promise.resolve(false);
+    return this.#inOutbox(() => this.#deps.outbox.remove(id), (removed) => removed);
   }
 
   // One write to the outbox, after those asked before it, and the read of
