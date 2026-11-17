@@ -4,19 +4,21 @@ For the session that maintains nix-config. It says what the agent inbox needs in
 
 Revised on 2026-11-17 for the web mode. The first brief, for the native gateway, was read at commit 13bd448 and is this file's history. The gateway's facts below were read from the branch `work/web-gateway` at 6f0401e, and the client's from `work/web-app` at aea3bb0. The two have since met on the branch `work/web-first-use`, which also holds the manifest and is the first form of the commit to pin (section 7.1). A fact names the file it was read in and a heading or a function, never a line number. `README` alone means `gateway/README.md`; `gw/` means `gateway/agent_inbox/`; `plist` means `gateway/launchd/org.newartisans.agent-inbox.plist`; other paths are from the repository's root. A sentence marked **unchecked** states what no file read for this brief settles. Nothing here was run: no command of the gateway, no test, no build.
 
-Placeholders, each written once here and used below as it stands. No address, secret, token or personal address is written in this file.
+Corrected on 2026-11-17 from what the nix-config session reported after it prepared the package. Its report is gathered in "What the nix-config session reported", before the open questions, and the sections it corrects say so where they stand. What that session measured is its own statement and was not run again for this brief.
 
-| Placeholder | Stands for | Who fills it |
-|---|---|---|
-| `<commit>` | the commit that the input pins, 40 lowercase hex; its first form is on the branch `work/web-first-use` | the coordinator names the final one once answering is built and reviewed |
-| `<P_gw>` | the gateway's loopback port on hera | this session chooses it, by the production route's request |
-| `<P_route>` | the port of hera's route for the production name | this session chooses it, by the same request |
-| `<Vulcan_addr>` | Vulcan's address as hera sees it | this session holds it already: the staging route admits it |
-| `<HA_addr>` | Home Assistant's address as Vulcan's nginx sees it | the session that owns Vulcan's repository reports it; John writes it |
-| `<bundle_dir>` | the path that `web_root` names: the bundle derivation's output directory, or one link to it | this session, by section 3.2 |
-| `<John's address>` | the contact address the push services see | John, by his own hand |
-| `<token>` | the read-only token that fetches the private repository | John creates it and puts it among his secrets |
-| `<user>` | the account name that the repository's own files spell out | this session |
+Placeholders, each written once here and used below as it stands. No address, secret, token or personal address is written in this file. Where a value is settled it stands in the last column.
+
+| Placeholder | Stands for | Who fills it | Value |
+|---|---|---|---|
+| `<commit>` | the commit that the input pins, 40 lowercase hex; its first form is on the branch `work/web-first-use` | the coordinator names the final one once answering is built and reviewed | not named yet |
+| `<P_gw>` | the gateway's loopback port on hera | this session chooses it, by the production route's request | chosen on 2026-11-17: `7443`, the gateway's default |
+| `<P_route>` | the port of hera's route for the production name | this session chooses it, by the same request | chosen on 2026-11-17: `8447`; 8443 was taken already |
+| `<Vulcan_addr>` | Vulcan's address as hera sees it | this session holds it already: the staging route admits it | never written here |
+| `<HA_addr>` | Home Assistant's address as Vulcan's nginx sees it | the session that owns Vulcan's repository reports it; John writes it | not reported yet |
+| `<bundle_dir>` | the path that `web_root` names: the bundle derivation's output directory, or one link to it | this session, by section 3.2 | reported on 2026-11-17: `~/.local/share/agent-inbox-web`, one Home Manager link to the bundle derivation's output directory |
+| `<John's address>` | the contact address the push services see | John, by his own hand | never written here |
+| `<token>` | the read-only token that fetches the private repository | John creates it and puts it among his secrets | never written here; where it is kept is proposed and not decided (section 7) |
+| `<user>` | the account name that the repository's own files spell out | this session | never written here |
 
 Eight things to know before the rest:
 
@@ -48,13 +50,17 @@ The repository's wrapper cannot be linked or copied as it stands, since it looks
 | Need | Bound the project declares | Used for |
 |---|---|---|
 | Python | `>=3.14` (`gateway/pyproject.toml`) | everything |
-| aiohttp | none | the server; and, as a client, the one kind of outbound call web push makes (`gw/notify/pushcall.py`). `yarl`, which aiohttp brings, is imported by name there |
+| aiohttp | `>=3.14.5` (below) | the server; and, as a client, the one kind of outbound call web push makes (`gw/notify/pushcall.py`). `yarl`, which aiohttp brings, is imported by name there |
 | cryptography | none | request signatures (`gw/sigs.py`); the webhook's pin (`gw/notify/webhook.py`); web push's encryption and its VAPID key (`gw/notify/webpush.py`; `gw/config.py`, `vapid_key_of`) |
 | pytest, jinja2, PyYAML | none; tests and `dev-fleet ha` only | never imported in production (`gateway/pyproject.toml`, the `dev` extra) |
 
-No version is pinned anywhere and there is no lock file for Python. From the standard library the interpreter must provide `sqlite3` with the JSON functions and WAL, `zoneinfo` with a time zone database that holds the configured `tz` (by default `America/Los_Angeles`), `tomllib`, and `ssl`.
+No version is pinned anywhere and there is no lock file for Python. One floor is declared, aiohttp's.
 
-In the web mode the gateway makes no TLS identity and serves no TLS. `ssl` is used outbound only, by two callers: the post to Home Assistant's webhook, and web push's posts to the push services' hosts, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, and hosts that end in `.push.apple.com` or `.notify.windows.com` (`gw/notify/pushcall.py`, `PUSH_HOSTS` and `PUSH_SUFFIXES`). Both verify against the certificate authorities that the packaged interpreter loads under launchd, unless the webhook is pinned (Open questions, 8).
+**aiohttp is 3.14.5 or later.** The nix-config session found that under aiohttp 3.14.3 two tests of the gateway's suite fail, each time. One of them is `tests/test_app.py::test_a_head_that_trickles_past_the_bound_is_closed`: a connection whose request head never ends is not closed, and that close is the only bound on such a connection before authentication. Both pass under 3.14.5 with yarl 1.25.1, which is also what hera's development environment has; cryptography there is 50.0.2. 3.14.4 was not tried. `gateway/pyproject.toml` states `aiohttp>=3.14.5` from the commit of `work/web-gateway` that says so, which the coordinator merges into the branch to pin. The package's interpreter is given aiohttp 3.14.5 or later.
+
+From the standard library the interpreter must provide `sqlite3` with the JSON functions and WAL, `zoneinfo` with a time zone database that holds the configured `tz` (by default `America/Los_Angeles`), `tomllib`, and `ssl`.
+
+In the web mode the gateway makes no TLS identity and serves no TLS. `ssl` is used outbound only, by two callers: the post to Home Assistant's webhook, and web push's posts to the push services' hosts, `fcm.googleapis.com`, `updates.push.services.mozilla.com`, and hosts that end in `.push.apple.com` or `.notify.windows.com` (`gw/notify/pushcall.py`, `PUSH_HOSTS` and `PUSH_SUFFIXES`). Both verify against the certificate authorities that the packaged interpreter loads under launchd, unless the webhook is pinned. The nix-config session reports which those are: with the agent's bare environment the packaged interpreter loads the public roots of the default Nix profile alone, and no Vulcan root. Web push therefore verifies. A Home Assistant webhook whose certificate Vulcan's authority issued does not verify, and for it the pinned transport is the one that works (Open questions, 8).
 
 ### 1.3 Programs it runs
 
@@ -73,7 +79,7 @@ Nothing is found by any means but an absolute path or `PATH`.
 
 The approved router copy is the director's code, from the conductor repository, and runs as a child of the gateway with the gateway's environment. It calls `agent-deck` by bare name. What else it runs is in that repository and not in this one (Open questions, 9).
 
-The repository's plist therefore gives the agent this `PATH`, with the user's nix profile first: `/etc/profiles/per-user/<user>/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` (`plist`, `EnvironmentVariables`).
+The repository's plist therefore gives the agent this `PATH`, with the user's nix profile first: `/etc/profiles/per-user/<user>/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` (`plist`, `EnvironmentVariables`). The agent as nix-config declares it keeps that order: its `PATH` starts with the per-user profile, which is where `agent-deck` is installed on hera (the nix-config session's report).
 
 ### 1.4 The layout the code requires, and the commit it names
 
@@ -109,6 +115,7 @@ The derivation, after the pattern nix-config already uses for a Vite front end:
 buildNpmPackage {
   pname = "agent-inbox-web";
   version = "<as this session names it>";
+  nodejs = nodejs_22;                 # not nixpkgs' default: see below
   src = <the agent-inbox input>;
   sourceRoot = "source/web";
   npmDepsHash = "sha256-<from web/package-lock.json>";
@@ -134,17 +141,19 @@ Three rules the derivation keeps:
 
 1. **The output is the bundle itself.** `$out` holds `index.html`, `sw.js`, `manifest.webmanifest` and `build.json` at its root and the files of `assets/` and `icons/` as regular files of its own directory. The gateway reads a file only where its resolved path lies under the bundle's resolved root (`gw/api/static.py`, `_file`), so a directory whose entries are each a link into another store path serves nothing, and production refuses to start on it: `index.html is not a file of the bundle`.
 2. **The install check is not optional.** On `work/web-first-use` the build makes `manifest.webmanifest` and the icons: `OWED` is empty, and a build without the manifest is not stamped, `not stamped: there is no /manifest.webmanifest` (`web/scripts/stamp.mjs`, `OWED` and `stamp`; `web/README.md`, "Build"). At aea3bb0 the build did not make it: the stamp said `not yet whole: a production gateway asks also for /manifest.webmanifest` on stderr and still exited 0. A production gateway refuses a bundle without it at its start, `manifest.webmanifest is not a file of the bundle` (`gw/api/static.py`, `load_bundle`). The check above turns a commit of before the manifest into a failed build, which is where it belongs.
-3. **No test of `e2e/` is a check's.** `npm run e2e` needs browsers, tmux and the conductor. `npm test` (Vitest, `environment: "node"`, no browser) may be run by a check; that it passes in a nix sandbox is **unchecked**.
+3. **No test of `e2e/` is a check's.** `npm run e2e` needs browsers, tmux and the conductor. `npm test` (Vitest, `environment: "node"`, no browser) may be run by a check. The nix-config session reports that it passes as a build under Node 22: 1,736 tests at commit 84eed32.
 
-**Unchecked**, each for this session to find at the first build: which Node versions the build passes under (the lockfile was resolved with the npm of Node 24 and is kept in the form hera's npm 10.9.9 left it in; `web/README.md`, "Set up"); that `vite build` and its native helpers run with install scripts off in the sandbox (the lockfile marks two packages as having install scripts); and that the build needs no network and no writable home.
+**The package uses Node 22, and the sketch names it.** The sketch first named no Node version. The nix-config session found that nixpkgs' default, Node 24, builds a bundle that is byte for byte the same, but fails one unit test, because Node 24 has a `navigator.locks` of its own. So the derivation is given Node 22, as above. (The lockfile was resolved with the npm of Node 24 and is kept in the form hera's npm 10.9.9 left it in; `web/README.md`, "Set up".)
+
+The nix-config session reports that the bundle builds as a nix build at 84eed32, and that its id is equal to that of `web/dist/build.json` in the repository's own build. Two things this brief first listed as unchecked were not reported on by name and are left as they were: that `vite build` and its native helpers run with install scripts off in the sandbox (the lockfile marks two packages as having install scripts), and that the build needs no network and no writable home.
 
 ### 1.6 Tests, if a check runs them
 
 | Suite | Command the READMEs give | Needs |
 |---|---|---|
-| gateway | from `gateway/`: `python -m pytest -W error -q -m 'not hera'` (`README`, "Set up and test") | Python 3.14 with aiohttp, cryptography, pytest, jinja2, PyYAML; `git` on `PATH`; loopback sockets |
-| web | from `web/`: `npm test` (`web/package.json`) | the lockfile's packages; no browser |
-| tools | from the root: `python3 -I -m unittest discover -s tools/tests -v` (`tools/README.md`, "Tests") | standard library only; fake programs on a `PATH` of the tests' own |
+| gateway | from `gateway/`: `python -m pytest -W error -q -m 'not hera'` (`README`, "Set up and test") | Python 3.14 with aiohttp 3.14.5 or later, cryptography, pytest, jinja2, PyYAML; `git` and `python3` on `PATH`; the local time zone `America/Los_Angeles`; Apple's `plutil` for one test; loopback sockets |
+| web | from `web/`: `npm test` (`web/package.json`) | the lockfile's packages; Node 22 (section 1.5); no browser |
+| tools | from the root: `python3 -I -m unittest discover -s tools/tests -v` (`tools/README.md`, "Tests") | standard library only; fake programs on a `PATH` of the tests' own; `/usr/bin/env` for one test |
 | homeassistant | from the root: `python3 -I -m unittest discover -s homeassistant/tests -v` (`homeassistant/README.md`, "Tests") | PyYAML; jinja2 for six more tests |
 
 pytest is configured with `pythonpath = ["."]` and `filterwarnings = ["error"]` (`gateway/pyproject.toml`): the package is imported from the source tree, and any warning fails a test, a deprecation in a newer aiohttp or cryptography included.
@@ -156,7 +165,14 @@ What must not run in a build sandbox, and how the suite keeps it out:
 - **Tests that run the repository's wrappers** skip when `gateway/.venv/bin/python` is absent, as it is in a sandbox, `gateway/tests/test_web_e2e.py` among them. Three in `gateway/tests/test_fake_mail.py` do not skip: in a tree without the venv they fail, on purpose. A check either gives the tree a `gateway/.venv/bin/python` that is its own interpreter or deselects those three.
 - **Give the check a `HOME` that is not John's.** The native brief found one helper that reads the production store read-only where it exists; that was not read again for this revision (**unchecked**).
 
-That the `not hera` suite passes in a nix sandbox, or under the versions of aiohttp and cryptography that nixpkgs gives, is **unchecked**.
+Four needs this section first missed, each found by the nix-config session when it ran the suites as builds:
+
+- **`python3` on `PATH`.** Four tests need the bare name.
+- **The local time zone `America/Los_Angeles`.** One test needs the build's own zone to be that one.
+- **Apple's `plutil`.** `test_plist` (`gateway/tests/test_server.py`) runs `plutil -lint` on the repository's plist, so that test cannot run in a sandboxed build.
+- **`/usr/bin/env`.** One test of `inbox-declare` runs the file by its own first line, through `/usr/bin/env`. The nix package leaves that one test out, and checks that exactly one is omitted.
+
+As builds, at commit 84eed32, the nix-config session reports on 2026-11-17: the gateway's suite with `-m 'not hera'`, 8,236 passed, 38 skipped and 56 deselected; the web client's, 1,736; `inbox-declare`'s, 64. Under aiohttp 3.14.3 two of the gateway's tests fail (section 1.2).
 
 ## 2. The service
 
@@ -181,7 +197,7 @@ The nix unit is a second rendering of these values with two differences: the wra
 
 `ExitTimeOut` is 60 because a clean stop takes up to 47 s (`README`, "Serving"). In production the gateway reads three environment variables and no other: `PATH`, by which the bare names of section 1.3 are found; `HOME`, through `Path.home()` and `expanduser`; and `AGENT_INBOX_COMMIT`. Its children inherit its whole environment, git without the `GIT_*` names.
 
-**A new bundle must restart the agent.** Production reads the bundle once, whole, at its start, and serves it from memory (`README`, "The bundle"). The unit names the gateway's wrapper and not the bundle, so a change of the bundle alone would leave the running gateway serving the old page. Since both derivations come from one pinned commit and `AGENT_INBOX_COMMIT` is in the plist, a new pin changes the plist and restarts the agent; a unit that drops the variable must restart on a new bundle by some other means.
+**A new bundle must restart the agent.** Production reads the bundle once, whole, at its start, and serves it from memory (`README`, "The bundle"). The unit names the gateway's wrapper and not the bundle, so a change of the bundle alone would leave the running gateway serving the old page. Since both derivations come from one pinned commit and `AGENT_INBOX_COMMIT` is in the plist, a new pin changes the plist and restarts the agent; a unit that drops the variable must restart on a new bundle by some other means. The agent as nix-config declares it has such a means beside the variable: its command waits on the bundle's store path, so a new bundle restarts the agent at activation (the nix-config session's report).
 
 ### 2.2 The listener
 
@@ -263,7 +279,7 @@ The file holds 25 keys at most (`gw/config.py`, `KEYS`); a key that is not liste
 | `origin` | required | `https://`, a host of lowercase labels, an optional port, nothing else; never `:443` | `"https://inbox.vulcan.lan"` | no |
 | `web_root` | required | an absolute path once a leading `~` is expanded | `"<bundle_dir>"` | no |
 | `forwarders` | required | a list of 1 to 4 unicast IPv4 addresses, each in canonical spelling and named once | `["<Vulcan_addr>"]` | an address |
-| `port` | written unless `<P_gw>` is 7443, the default | an integer, 1 to 65535 | `<P_gw>` | no |
+| `port` | may be written or left out: `<P_gw>` is 7443, the default | an integer, 1 to 65535 | `<P_gw>` | no |
 | `factor` | default `"localauth"` | `"localauth"` or `"yubikey"`; `"none"` is refused | `"localauth"` (John's decision of 2026-11-08; `README`, "What hera offers") | no |
 | `factor_helper_sha256` | written by `agent-inbox factor install`, never by hand | 64 lowercase hex | | no |
 | `positron_hosts` | default `[]` | a list of host names | the hosts that run Positron work alone, John's to name | host names |
@@ -294,7 +310,7 @@ forwarders = ["<Vulcan_addr>"]
 factor = "localauth"
 ```
 
-As written here the file is refused, a placeholder being no value of its key's form.
+As written here the file is refused, a placeholder being no value of its key's form. With the values chosen on 2026-11-17 its second line is `port = 7443`, which may also be left out, and its fourth is `web_root = "~/.local/share/agent-inbox-web"`, written with the leading `~` that the gateway expands.
 
 **`ha_iphone` is a name.** The key holds the name the phone's browser was paired under, and the active device that carries that name is the phone; where more than one does, the newest pairing is the phone, and Home Assistant goes on notifying. A re-pairing under the name, as after the browser lost its storage, needs no change of the file and no restart: the new pairing is the phone from the moment the terminal confirms it. Home Assistant's path is off only while no active device carries the name (`gw/config.py`, `_phone` and `HaConfig.phone_name`; `gw/pairing.py`, `phone` and `newest`; `README`, "Notifications through Home Assistant", "In the web mode"). This holds on `work/web-first-use`: on `work/web-gateway` the name arrives in commit 6963783 and the newest pairing's rule in c20b280, and `work/web-app` at aea3bb0, which holds neither, takes a device id alone and refuses a name.
 
@@ -305,7 +321,7 @@ As written here the file is refused, a placeholder being no value of its key's f
 - the bundle derivation's output path itself, written into the file; the path changes with every new bundle, so the file must then change too;
 - a stable path that is one symbolic link, or a chain of links, to that output directory, kept current by activation, with the stable path written into the file once. The link is made outside the state directory.
 
-One shape does not pass: a directory whose entries are each a link into the store, as a profile's merged `share/` becomes when two packages share a directory, or as a recursive file link makes. Production refuses to start on it. The second shape is recommended, since it leaves `gateway.toml` John's own file and lets a later bundle arrive with no edit by him; the choice is this session's and John's (Open questions, 1). Whatever the shape, `realpath <bundle_dir>` prints the bundle derivation's output path, and `test ! -L <bundle_dir>/index.html` succeeds.
+One shape does not pass: a directory whose entries are each a link into the store, as a profile's merged `share/` becomes when two packages share a directory, or as a recursive file link makes. Production refuses to start on it. The second shape is recommended, since it leaves `gateway.toml` John's own file and lets a later bundle arrive with no edit by him; the choice is this session's and John's (Open questions, 1). The nix-config session took the second shape: `<bundle_dir>` is `~/.local/share/agent-inbox-web`, one Home Manager link to the bundle derivation's output directory, a single link and not a directory of links. It follows the bundle across upgrades, and John writes it once. Whatever the shape, `realpath <bundle_dir>` prints the bundle derivation's output path, and `test ! -L <bundle_dir>/index.html` succeeds.
 
 **Who writes the file.** John writes it by hand, and activation never does: `agent-inbox factor install` rewrites it in place through a temporary file and a rename (`gw/config.py`, `record_factor_helper_sha256`), which would replace a link into the store with a regular file; and it holds private values. The gateway reads the file once, at its start: a change takes effect after `launchctl kickstart -k gui/$(id -u)/org.newartisans.agent-inbox`.
 
@@ -348,7 +364,7 @@ Activation may install the package and the unit and may restart the agent. It ne
 
 **The order at the router's landing matters.** The gateway drives the director's code through an approved copy. The line that carries what the inbox needs is the conductor repository's branch `work/agent-inbox-r1-r8-on-main-7` at `abe264a777681d92969d10dae91ef60ae1f66f46`, which waits for the director's own review and John's word (the coordinator's statement; the conductor repository was not read for this brief). The live director is reloaded on that line first, bridge and heartbeat together, and only then does John approve its commit as the gateway's copy. A copy approved before the reload finds the live stores without the tables the reloaded code makes, the gateway takes that for drift, and the discussion path reads paused until the reloaded worker has opened its store (`README`, "Setting up hera", step 4). Until the first approval every write path stays paused, so a gateway may be switched in and paired before the director's line lands; it then shows items and takes no answer.
 
-To keep the first start John's own, the unit is off until he enables it, or the package arrives in the same switch as his readiness: section 10, row 11.
+To keep the first start John's own, the unit is off until he enables it, or the package arrives in the same switch as his readiness: section 10, row 11. As nix-config declares it, the agent is off by default behind two options, one for the tools and the bundle's link and one for the agent.
 
 ## 5. inbox-declare
 
@@ -368,8 +384,8 @@ Where it must be: on hera, for the account that runs both the sessions and the g
 
 Two more things are nix-config's and are recorded in the repository:
 
-- The two paragraphs for the fleet's instructions, F1a and F1b, word for word, are in `docs/fleet-question-instructions.md`. John hands them to nix-config; nothing in the repository places them.
-- A harness that denies writes outside its project makes every declaration exit 4. Whether to allow `~/.local/state/agent-inbox/` in each harness's settings is nix-config's and John's.
+- The two paragraphs for the fleet's instructions, F1a and F1b, word for word, are in `docs/fleet-question-instructions.md`. John hands them to nix-config; nothing in the repository places them. The nix-config session has not placed them, as of its report of 2026-11-17.
+- A harness that denies writes outside its project makes every declaration exit 4. Whether to allow `~/.local/state/agent-inbox/` in each harness's settings is nix-config's and John's. The nix-config session has not done it, as of the same report.
 
 `inbox-declare --help` prints the flags, exits 0, asks tmux nothing and writes nothing. It is the one safe smoke test of the packaged tool.
 
@@ -403,6 +419,8 @@ The package has no version to compare: `gateway/pyproject.toml` says `0.1.0`, th
 
 The repository is `jwiegley/agent-inbox` on GitHub, and it is private (John's decision). nix-config fetches it as an ordinary `github:` input, not a flake, with a fine-grained, read-only token for that one repository in nix's `access-tokens`, delivered through John's secrets. The token is John's to create.
 
+**Where the token is kept is proposed, not decided.** The nix-config session proposes that it live in John's pass store, under a name of that session's proposing, and be placed only in his user Nix configuration on hera, as an include file of mode 0600 that holds an `access-tokens` line, and never in the system configuration. His user configuration already has one `access-tokens` line, and Nix takes one token for a host name, so John decides whether the existing token serves or one token must cover both uses. The decision is in his runbook's section A.
+
 ```nix
 inputs.agent-inbox = {
   url = "github:jwiegley/agent-inbox/<commit>";
@@ -410,9 +428,9 @@ inputs.agent-inbox = {
 };
 ```
 
-- **The pin is a commit, not a branch.** `main` is held until parity, so the input pins a commit of a work branch, in its first form the head of `work/web-first-use`. The branch's name holds a slash, which the `github:` form's third part does not take as written, so the commit's id is what is written, in the URL or as `rev`. That a commit which is on no default branch fetches by its id through the `github:` fetcher is **unchecked**.
+- **The pin is a commit, not a branch.** `main` is held until parity, so the input pins a commit of a work branch, in its first form the head of `work/web-first-use`. The branch's name holds a slash, which the `github:` form's third part does not take as written, so the commit's id is what is written, in the URL or as `rev`. That a commit which is on no default branch fetches by its id through the `github:` fetcher is **unchecked**. When the coordinator names the final commit, only the pin and its lock node change in nix-config, and the lock node needs John's token (the nix-config session's report).
 - **The commit must be on GitHub.** The branch is pushed there before the first fetch, by the coordinator at John's word; a commit that is not there is reported to the coordinator (Open questions, 3).
-- **The token.** A fine-grained personal access token with read-only access to the contents of that one repository is expected to be enough for the tarball fetch; **unchecked**. It is written as `access-tokens = github.com=<token>` in a file that nix's configuration includes and that John's secrets deliver, never in the store and never in the repository. Every host that fetches the input needs it: hera, which builds the gateway and the bundle; any host that builds `inbox-declare` from the same input; and whichever host relocks the flake. Whether a host that evaluates the flake without building any of the three fetches the input at all is **unchecked**.
+- **The token.** A fine-grained personal access token with read-only access to the contents of that one repository is expected to be enough for the tarball fetch; **unchecked**. It is written as `access-tokens = github.com=<token>` in a file that nix's configuration includes and that John's secrets deliver, never in the store and never in the repository. Every host that fetches the input needs it: hera, which builds the gateway and the bundle; any host that builds `inbox-declare` from the same input; and whichever host relocks the flake. A host that evaluates the flake without building any of the three does not fetch the private input, so long as nothing compares the input with null: the other Macs and the Linux homes evaluate unchanged. Two commands on hera do need the token: the flake check over all systems, which is the publish gate, and the updater of all inputs (the nix-config session's report).
 - The fetch is a tarball of the tree, with no `.git` in it, and checks no signature. That the pinned commit is one of John's signed commits is checked in a clone before its id is written into the lock.
 - The input's `rev` is what the unit writes as `AGENT_INBOX_COMMIT`.
 
@@ -436,9 +454,9 @@ A commit that fails a row is reported to the coordinator and not packaged. `work
 3. **`inbox-declare`.** Install `tools/inbox-declare` as `inbox-declare`, with an interpreter of 3.9 or later, as its own output or package, since it goes to hosts where the gateway does not.
 4. **Left out:** `gateway/.venv`, `gateway/tests`, `app/`, `homeassistant/`, `web/` from the gateway's tree, and `tools/agent_inbox_refresh.py` with its plist. `gateway/devbin/` may come along or not; it works only from a checkout.
 5. **The unit.** Render the LaunchAgent from the values of section 2.1.
-6. **The bundle's stable path**, if that shape is chosen (section 3.2).
+6. **The bundle's stable path**, which is the shape chosen: `~/.local/share/agent-inbox-web` (section 3.2).
 
-`gateway/factor/hera_factor.swift` is built with `swiftc -O` and installed by John with `agent-inbox factor install` (`README`, "Touch ID or the Apple Watch"); whether a derivation builds it is open (Open questions, 4). Either way the install, which records the hash, is his act.
+`gateway/factor/hera_factor.swift` is built with `swiftc -O` and installed by John with `agent-inbox factor install` (`README`, "Touch ID or the Apple Watch"). No derivation builds it: the nix-config session recommends that John build it with `swiftc` as the README says, since the helper needs no identity, no entitlement and no privacy grant, and the copy installed in the state directory is what runs (Open questions, 4). The install, which records the hash, is his act.
 
 ## 8. Keeping clear of the development gateway
 
@@ -447,7 +465,7 @@ The development gateway stays outside nix: it is run from the checkout, in termi
 | | Production | Development |
 |---|---|---|
 | state directory | `~/.local/share/agent-inbox` | `~/.local/share/agent-inbox-dev` |
-| port | `<P_gw>` (7443 by default) | 7444; the fake Home Assistant on 7445; the fake push service on 7446 |
+| port | `<P_gw>`: 7443, the default | 7444; the fake Home Assistant on 7445; the fake push service on 7446 |
 | launchd label | `org.newartisans.agent-inbox` | none: no plist exists for it |
 | tag key, VAPID key, webhook | the login keychain | files in its state directory |
 | agent-deck, agent-mail | from `gateway.toml` or `PATH` | always `gateway/devbin/`'s stand-ins, whatever the file says |
@@ -480,27 +498,45 @@ No step here touches a live session, the keychain, a browser, the conductor or t
 8. With the package's interpreter: `import zoneinfo; zoneinfo.ZoneInfo("America/Los_Angeles")` succeeds, and `sqlite3.connect(":memory:").execute("select json_valid('{}')")` succeeds.
 9. The rendered plist, read as a file and not loaded, has the label, the keys and the values of section 2.1, the user's profile on `PATH`, `AGENT_INBOX_COMMIT` of 40 lowercase hex equal to the input's commit, and no `--env` or `--state-dir`.
 10. Nothing in the result contains a secret, a token, an address of a machine, a device id or `push_contact`'s value: search the plist and the closure's own files.
-11. The unit is off by default, or John has said otherwise.
+11. The unit is off by default, or John has said otherwise. As declared it is off by default, behind its own option.
 12. Where `<bundle_dir>` is a stable link, its target as the build's result holds it, read with `realpath` there and not on the live system, is the bundle derivation's output path, and the directory's entries are files, not links.
-13. If a check runs tests: `-m 'not hera'`, no `tmux` on `PATH`, a temporary `HOME`, loopback allowed, and the three tests of `test_fake_mail.py` provided for (section 1.6).
+13. If a check runs tests: `-m 'not hera'`, no `tmux` on `PATH`, `python3` on `PATH`, the time zone `America/Los_Angeles`, a temporary `HOME`, loopback allowed, the three tests of `test_fake_mail.py` provided for, `test_plist` kept out of a sandboxed build, the one test of `inbox-declare` that needs `/usr/bin/env` left out and counted, aiohttp 3.14.5 or later, and Node 22 for the client's (sections 1.2, 1.5 and 1.6).
 14. Do not run: `serve`; any other subcommand against the default state directory (section 6); `launchctl` in any form; `security`.
 
 After John's own switch, the read-only signs of a good start are the first five rows of section 2.4.
 
+## What the nix-config session reported
+
+On 2026-11-17, after it prepared the package. Each statement is that session's and is repeated here as given; none was verified again for this brief.
+
+- **The ports.** `<P_gw>` is 7443, which is also the gateway's default, so `port` need not be written in `gateway.toml` but may be. `<P_route>` is 8447; 8443 was taken already.
+- **The bundle's path.** `<bundle_dir>` is `~/.local/share/agent-inbox-web`, one Home Manager link to the bundle derivation's output directory (section 3.2).
+- **The agent** is declared in nix-config and is off by default behind two options, one for the tools and the link and one for the agent. Its command waits on the bundle's store path, so a new bundle restarts the agent at activation (section 2.1). Its `PATH` starts with the per-user profile, where `agent-deck` is installed (section 1.3).
+- **The token** has a proposed place, which John has not decided (section 7).
+- **The factor helper** is John's to build with `swiftc`, not a derivation's (section 7.2).
+- **aiohttp** has a floor of 3.14.5 (section 1.2).
+- **The suites as builds** need four things section 1.6 first missed, and the client's needs Node 22 (section 1.5).
+- **Certificate authorities.** The public roots of the default Nix profile alone, and no Vulcan root (section 1.2).
+- **Evaluation.** A host that evaluates without building does not fetch the private input; two commands on hera need the token (section 7).
+- **Measured as builds at commit 84eed32:** the gateway's suite with `-m 'not hera'`, 8,236 passed, 38 skipped, 56 deselected; the web client's, 1,736; `inbox-declare`'s, 64; and the bundle's id equal to that of `web/dist/build.json` in the repository's own build.
+- **The final commit.** When the coordinator names it, only the pin and its lock node change in nix-config, and the lock node needs John's token.
+
+Not done by that session, as of the report: the refresh LaunchAgent (section 9, which is the native app's and is not packaged); the fleet's two paragraphs, F1a and F1b (section 5); and the harnesses' write permission for `inbox-declare` (section 5).
+
 ## Open questions
 
-Most important first. Each is the coordinator's or John's to answer; none is settled by a file read for this brief.
+Most important first. Each is the coordinator's or John's to answer; none is settled by a file read for this brief. Five have since been answered by the nix-config session's report of 2026-11-17, and each of those says so and keeps its number, since the sections above name the questions by number.
 
-1. **How does `web_root` follow a store path that changes with every bundle?** Section 3.2 recommends a stable link kept by activation and `gateway.toml` left John's own file. The other course is a rendered `gateway.toml`, which `agent-inbox factor install` would then overwrite and whose private values would enter nix-config.
+1. **How does `web_root` follow a store path that changes with every bundle?** Section 3.2 recommends a stable link kept by activation and `gateway.toml` left John's own file. The other course is a rendered `gateway.toml`, which `agent-inbox factor install` would then overwrite and whose private values would enter nix-config. **Answered:** by the stable link, `~/.local/share/agent-inbox-web`, which John writes once.
 2. **Which commit is `<commit>`?** Section 7.1 gives four rows it must pass. The branch `work/web-first-use` passes them and holds the commit's first form; the coordinator names the final commit once answering is built and reviewed.
 3. **When is the commit's branch pushed to GitHub?** The coordinator pushes it, at John's word. The fetch needs the commit there.
-4. Is `hera-factor` built by John with `swiftc` from a checkout, as the README has it, or by a derivation? Either way `agent-inbox factor install` is his act.
-5. Which hosts and accounts get `inbox-declare` beyond hera, given that only hera's spool is read? And does each harness's sandbox allow writes to `~/.local/state/agent-inbox/`?
-6. How is the first start kept John's own once activation loads the agent? Section 4 recommends a unit that is off until he enables it.
+4. Is `hera-factor` built by John with `swiftc` from a checkout, as the README has it, or by a derivation? Either way `agent-inbox factor install` is his act. **Answered:** by John with `swiftc`, on the nix-config session's recommendation (section 7.2).
+5. Which hosts and accounts get `inbox-declare` beyond hera, given that only hera's spool is read? And does each harness's sandbox allow writes to `~/.local/state/agent-inbox/`? Still open: the nix-config session has changed no harness's settings (section 5).
+6. How is the first start kept John's own once activation loads the agent? Section 4 recommends a unit that is off until he enables it. **Answered:** the agent is off by default, behind an option of its own.
 7. Does macOS ask again, for the keychain or for Local Network, when the interpreter's store path changes? The README covers the first start only. If it does, each such switch needs John at hera's screen. A loopback listener is not expected to raise the firewall's prompt; **unchecked**.
-8. Which certificate authorities does the packaged interpreter load under launchd? Two callers depend on it: the webhook under the "https, verified" transport, which a private authority fails unless that authority is among them (the pinned transport does not depend on it); and web push, whose posts to the push services need the public authorities.
+8. Which certificate authorities does the packaged interpreter load under launchd? Two callers depend on it: the webhook under the "https, verified" transport, which a private authority fails unless that authority is among them (the pinned transport does not depend on it); and web push, whose posts to the push services need the public authorities. **Answered:** the public roots of the default Nix profile alone, with no Vulcan root. Web push verifies; a webhook on a certificate that Vulcan's authority issued does not verify unless the pinned transport is used (section 1.2).
 9. What programs does the director's router copy run by name, beyond `agent-deck`? That code is in the conductor repository. The only statement here is the `PATH` of the repository's plist.
-10. Which versions of aiohttp and cryptography did hera's suite last pass with? The repository records none.
+10. Which versions of aiohttp and cryptography did hera's suite last pass with? The repository records none. **Answered:** hera's development environment has aiohttp 3.14.5, yarl 1.25.1 and cryptography 50.0.2, and the two tests that fail under aiohttp 3.14.3 pass under 3.14.5 with yarl 1.25.1. The project now declares the floor `aiohttp>=3.14.5` (section 1.2).
 
 Closed since the native brief: the commit in health (the variable, section 1.4); the keychain items stay John's manual act (section 3.3); the refresh LaunchAgent and the checkout's path as `app_repo`, which close with the archive.
 

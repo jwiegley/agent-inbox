@@ -4,10 +4,10 @@ To the session that owns Vulcan's NixOS repository. From the coordinator of the 
 
 Placeholders, each written once here and used below as it stands:
 
-| Placeholder | Stands for | Who fills it |
-|---|---|---|
-| `<P_route>` | the port of hera's route for this name | the session that owns the Macs' configuration chooses it; the coordinator passes it on |
-| `<HA_addr>` | the address from which Home Assistant's calls reach Vulcan's nginx, as `$remote_addr` reads it | this session determines it and reports it back |
+| Placeholder | Stands for | Who fills it | Value |
+|---|---|---|---|
+| `<P_route>` | the port of hera's route for this name | the session that owns the Macs' configuration chooses it; the coordinator passes it on | chosen on 2026-11-17: `8447`, written out in the block of section 3 |
+| `<HA_addr>` | the address from which Home Assistant's calls reach Vulcan's nginx, as `$remote_addr` reads it | this session determines it and reports it back | not reported yet |
 
 ## 1. What is asked
 
@@ -17,8 +17,8 @@ A vhost `inbox.vulcan.lan` on Vulcan's nginx, beside the staging vhost `inbox-de
 
 - The agent inbox gateway is a service of John's on hera: an HTTP server, and the web page it serves.
 - In production it is a packaged service on hera that listens with plain HTTP on hera's loopback and on no other address.
-- John's browsers reach it as `https://inbox.vulcan.lan`, the production name: the vhost asked here, which proxies to `https://hera.lan:<P_route>`, verified against the Vulcan CA with `Host: hera.lan`, as `hera-llm-proxy` and the staging vhost do.
-- hera's nginx proxies that port to the gateway's loopback port (the other request, to the session that owns the Macs' configuration, which also chooses the port).
+- John's browsers reach it as `https://inbox.vulcan.lan`, the production name: the vhost asked here, which proxies to `https://hera.lan:8447` (the port is `<P_route>`), verified against the Vulcan CA with `Host: hera.lan`, as `hera-llm-proxy` and the staging vhost do.
+- hera's nginx proxies that port to the gateway's loopback port (the other request, to the session that owns the Macs' configuration, which also chose the port).
 - Home Assistant, which runs on Vulcan, calls two paths of this name, `POST /v1/ha/answer` and `POST /v1/ha/report`, from its `rest_command`s. They are how a tap on a notification's button reaches the gateway.
 - Every API request is signed over its raw path and raw query, and the page's stream is one long response.
 - The page holds a key that answers as John. Whoever can serve a page under this name can make his browsers sign. So the vhost adds nothing to a response and logs nothing of a request.
@@ -37,7 +37,7 @@ services.nginx.virtualHosts."inbox.${hostPolicy.dnsName}" = {
     access_log off;
   '';
   locations."/" = {
-    proxyPass = "https://hera.lan:<P_route>";   # no URI part: the request target passes byte for byte
+    proxyPass = "https://hera.lan:8447";        # no URI part: the request target passes byte for byte
     recommendedProxySettings = false;           # else Host becomes the client-facing name
     extraConfig = ''
       proxy_ssl_verify on;
@@ -58,7 +58,7 @@ services.nginx.virtualHosts."inbox.${hostPolicy.dnsName}" = {
     '';
   };
   locations."/v1/ha/" = {
-    proxyPass = "https://hera.lan:<P_route>";
+    proxyPass = "https://hera.lan:8447";
     recommendedProxySettings = false;
     extraConfig = ''
       allow <HA_addr>;
@@ -83,7 +83,7 @@ services.nginx.virtualHosts."inbox.${hostPolicy.dnsName}" = {
 };
 ```
 
-`<P_route>` is the port of hera's route, the same in both locations. The placeholder stands until the coordinator passes the port on.
+`<P_route>`, the port of hera's route, is 8447, the same in both locations. The coordinator has passed it on by writing it into both `proxyPass` lines, so the one placeholder left in the block is `<HA_addr>`.
 
 Why each setting that differs from an ordinary vhost is as it is. The first eight are staging's reasons, unchanged:
 

@@ -2,13 +2,15 @@
 
 To the session that owns nix-config, the Macs' configuration. From the coordinator of the agent inbox's web app, the session that sends this file and takes its answer. Written on 2026-11-17. The file stands by itself: nothing else of the agent inbox's repository is needed to act on it.
 
+Answered on 2026-11-17: the session chose both ports and reported them back. They stand in the table's last column, and the text below keeps the placeholders' names.
+
 Placeholders, each written once here and used below as it stands:
 
-| Placeholder | Stands for | Who fills it |
-|---|---|---|
-| `<P_gw>` | the loopback port of the packaged gateway on hera | this session chooses it and reports it back |
-| `<P_route>` | the port of the route's own server on hera's listen addresses | this session chooses it and reports it back |
-| `<Vulcan_addr>` | Vulcan's address as hera sees it, the peer address of Vulcan's nginx | this session already holds it: it is the address the staging route admits |
+| Placeholder | Stands for | Who fills it | Value |
+|---|---|---|---|
+| `<P_gw>` | the loopback port of the packaged gateway on hera | this session chooses it and reports it back | chosen on 2026-11-17: `7443`, the gateway's own default |
+| `<P_route>` | the port of the route's own server on hera's listen addresses | this session chooses it and reports it back | chosen on 2026-11-17: `8447`; 8443 was taken already |
+| `<Vulcan_addr>` | Vulcan's address as hera sees it, the peer address of Vulcan's nginx | this session already holds it: it is the address the staging route admits | never written here |
 
 ## 1. What is asked
 
@@ -45,7 +47,7 @@ johnw.omlxProxy.routes = [
 - `<Vulcan_addr>` is written as the staging route writes it, from the host registry, so that no address is spelt in the file.
 - The route has no `rewritePaths`.
 
-Both ports are reported back with the answer to this request: the Vulcan vhost needs `<P_route>`, and the gateway's package needs `<P_gw>`.
+Both ports are reported back with the answer to this request: the Vulcan vhost needs `<P_route>`, and the gateway's package needs `<P_gw>`. They were, on 2026-11-17: `port = 7443` and `origin = 8447` in the route above.
 
 ## 4. The route's two settings
 
@@ -78,8 +80,8 @@ Each row is what a route with `origin` gets from the module today. The rows are 
 
 John reviews the change and switches hera himself. The route may be switched in before the packaged gateway runs: it answers 502 until then. After the switch:
 
-1. `<P_route>` goes to the coordinator, for the Vulcan vhost.
-2. `<P_gw>` goes into the packaged gateway's `gateway.toml` as `port`, and `<Vulcan_addr>` into its `forwarders`, the key that names the proxy whose forwarded header the gateway trusts. Both are written on hera, by John or by this session's package as the packaging brief settles it.
+1. `<P_route>` goes to the coordinator, for the Vulcan vhost. The coordinator has it, 8447, and the Vulcan request now carries it.
+2. `<P_gw>` goes into the packaged gateway's `gateway.toml` as `port`, or is left out there, 7443 being that key's default, and `<Vulcan_addr>` into its `forwarders`, the key that names the proxy whose forwarded header the gateway trusts. Both are written on hera, by John or by this session's package as the packaging brief settles it.
 
 No address is written in this file.
 
