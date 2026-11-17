@@ -4,15 +4,18 @@
 // paths, the state an entry may keep and the title, layout.ts the widths, and
 // the app and its pairing flow the phase and the step.
 import { useSignal } from "@preact/signals";
-import { useEffect } from "preact/hooks";
+import { useEffect, useRef } from "preact/hooks";
 import type { InboxApp } from "../core/app/inboxApp";
 import { layoutFor } from "../core/app/layout";
 import type { Layout } from "../core/app/layout";
+import { badges, focusesHeading, rootOf, titleCount } from "../core/app/nav";
+import type { Root } from "../core/app/nav";
 import { pageTitle, parseRoute, pushRoute } from "../core/app/routes";
 import type { Route } from "../core/app/routes";
 import type { ThemeController } from "../core/app/theme";
 import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
+import { Nav } from "./Nav";
 import { signalOf } from "./cells";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
 import { watchViewport } from "./viewport";
@@ -56,16 +59,38 @@ export function App({ app, now, timeZone }: AppProps) {
   // `:root` in the sheets and the theme's attribute are on.
   useEffect(() => watchViewport(document.documentElement), []);
 
-  // A click on an entry: a new history entry at the root's path, whose state
-  // holds nothing yet, and no load of the page. The root already shown gets
-  // no second entry.
+  // A new history entry at the route's path, whose state holds nothing yet,
+  // and no load of the page. The route already shown gets no second entry.
   const navigate = (to: Route): void => {
     if (to.name !== route.value.name) pushRoute(history, to);
     route.value = to;
   };
 
+  // Whether the heading of the root just gone to is owed the focus: said by a
+  // click on an entry, and spent once that root's screen is drawn.
+  const headingOwedFocus = useRef(false);
+  // A click on an entry of the navigation.
+  const go = (root: Root, event: MouseEvent): void => {
+    // Any other click is the browser's own: a new tab or a new window (7.8).
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    headingOwedFocus.current = focusesHeading(layout.value, rootOf(route.value.name), root);
+    navigate({ name: root });
+  };
+  // On a change of root at 700 CSS pixels or wider the focus goes to the
+  // screen's heading, without scrolling to it (the look's addendum, 3.1). The
+  // effect runs once the route's screen is drawn; a screen with no such
+  // heading leaves the focus where it was.
+  const shown = route.value.name;
+  useEffect(() => {
+    if (!headingOwedFocus.current) return;
+    headingOwedFocus.current = false;
+    document.getElementById("root-title")?.focus({ preventScroll: true });
+  }, [shown]);
+
+  // The title carries the count the Inbox entry's badge carries, so that the two agree.
   const counts = signalOf(app.counts).value;
-  const title = pageTitle(counts?.unread ?? null, false);
+  const title = pageTitle(titleCount(counts), false);
   useEffect(() => {
     document.title = title;
   }, [title]);
@@ -75,13 +100,18 @@ export function App({ app, now, timeZone }: AppProps) {
   // The pairing screens stand while the page is unpaired, and over a paired
   // page from a code's offer to the end of its attempt.
   const pairing = phase === "unpaired" || step.name === "ready" || step.name === "posting" || step.name === "confirm";
+  // The frame is drawn on a paired page with no pairing screen in front, and
+  // the one navigation with it, as the root's first child. The alarms' count
+  // is 0 until the device alarms are built and hand their own.
+  const framed = !pairing && phase === "paired";
   return (
-    <div class={"app layout-" + layout.value} data-testid="app" data-phase={phase} data-layout={layout.value} data-route={route.value.name}>
+    <div class={"app layout-" + layout.value} data-testid="app" data-phase={phase} data-layout={layout.value} data-route={shown}>
+      {framed && <Nav current={rootOf(shown)} badges={badges(counts, 0)} onGo={go} />}
       {phase !== "starting" && <FreshnessLine app={app} now={now} timeZone={timeZone} />}
       {pairing && <PairScreen app={app} />}
-      {!pairing && phase === "paired" && <Frame app={app} layout={layout.value} route={route.value} onNavigate={navigate} />}
+      {framed && <Frame app={app} layout={layout.value} route={route.value} />}
       {/* A pairing that failed on a paired page leaves the page as it was, with the failure's line under it. */}
-      {!pairing && phase === "paired" && step.name === "failed" && <PairFailed line={step.line} />}
+      {framed && step.name === "failed" && <PairFailed line={step.line} />}
     </div>
   );
 }

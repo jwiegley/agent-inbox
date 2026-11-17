@@ -140,15 +140,181 @@ time {
   height: 1.5rem;
 }
 
+/* A badge (4.2): a count, on the fill of its tone. It is not drawn at zero,
+   and its unit is inside it, hidden and read out. */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 var(--s-3);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-1);
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge[data-tone="attention"] {
+  background-color: var(--attention);
+  color: var(--on-accent);
+}
+
+.badge[data-tone="danger"] {
+  background-color: var(--danger);
+  color: var(--on-danger);
+}
+
+/* The one navigation (3.1): one element, never moved, which these rules lay
+   out three ways. As it stands it is a bar across the foot: five equal tabs,
+   the icon over the label, and no brand. */
+.nav {
+  grid-area: nav;
+  display: flex;
+  background-color: var(--surface);
+  border-top: 1px solid var(--line);
+  padding-bottom: env(safe-area-inset-bottom);
+  z-index: var(--z-bar);
+}
+
+/* The bar is not drawn while the phone's keyboard is open (3.3). */
+:root[data-keyboard="open"] .nav {
+  display: none;
+}
+
+/* The brand: the mark, and beside it the name. Where it is drawn it is as tall as a bar. */
+.nav-brand {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+}
+
+.nav-brand-name {
+  display: none;
+  font-size: var(--fs-3);
+}
+
+.nav-list {
+  display: flex;
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* An entry's badge is placed against its item. */
+.nav-item {
+  flex: 1;
+  position: relative;
+}
+
+.nav-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 3.25rem;
+  font-size: var(--fs-1);
+  text-decoration: none;
+  border-radius: var(--r-2);
+  color: var(--text);
+}
+
+.nav-entry .icon {
+  color: var(--accent);
+}
+
+/* The current root's entry: the soft fill, the stronger text and, so that it
+   is not told by colour alone, a ring inside its edge; in dark, the glow. */
+.nav-entry[aria-current="page"] {
+  background-color: var(--accent-soft);
+  color: var(--text-strong);
+  box-shadow: inset 0 0 0 1px var(--line-strong), 0 0 0.875rem -0.375rem light-dark(transparent, var(--accent));
+}
+
+/* In the bar and the rail a count sits at its icon's upper right, and a click on it is the entry's. */
+.nav .badge {
+  position: absolute;
+  top: var(--s-2);
+  inset-inline-start: calc(50% + var(--s-3));
+  pointer-events: none;
+}
+
+/* From 700: a rail at the page's side, the mark above the entries. A keyboard
+   takes nothing of a rail, so it stays. */
+@media (min-width: 700px) {
+  .nav {
+    flex-direction: column;
+    border-top: 0;
+    border-inline-end: 1px solid var(--line);
+    padding-bottom: 0;
+  }
+
+  :root[data-keyboard="open"] .nav {
+    display: flex;
+  }
+
+  .nav-brand {
+    display: flex;
+  }
+
+  .nav-list {
+    flex-direction: column;
+    flex: none;
+    gap: var(--s-2);
+    padding: var(--s-2);
+  }
+
+  .nav-item {
+    flex: none;
+  }
+
+  .nav-entry {
+    min-height: 3.5rem;
+  }
+}
+
+/* From 1,100: the head of the sidebar. The brand has its name, and an entry
+   is one line: the icon, the label, and the count as its last cell. */
+@media (min-width: 1100px) {
+  .nav-brand {
+    justify-content: flex-start;
+    gap: var(--s-4);
+    padding: 0 calc(var(--s-2) + var(--s-5));
+  }
+
+  .nav-brand-name {
+    display: inline;
+  }
+
+  .nav-entry {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: var(--s-4);
+    min-height: 2.75rem;
+    padding: 0 var(--s-5);
+    font-size: var(--fs-3);
+  }
+
+  .nav .badge {
+    top: 50%;
+    inset-inline-start: auto;
+    inset-inline-end: var(--s-5);
+    translate: 0 -50%;
+  }
+}
+
 /* What follows is the foundation's, kept until the tasks of the look replace
-   it (the navigation and the frame, then the components and the pairing
-   screens), with each of its literals now a token. */
+   it (the frame, then the components and the pairing screens), with each of
+   its literals now a token. */
 
 h2 {
   font-size: var(--fs-5);
 }
 
-/* Tap targets: 2.75rem at the least, for the buttons, the field and the entries. */
+/* Tap targets: 2.75rem at the least, for the buttons and the field. */
 button,
 input {
   min-height: 2.75rem;
@@ -203,25 +369,6 @@ button:disabled {
 .layout-two .pane + .pane,
 .layout-three .pane + .pane {
   border-left: 1px solid var(--line);
-}
-
-/* The entries: a row in a header, a column in the sidebar. */
-.entries {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2);
-}
-
-.layout-three .entries {
-  flex-direction: column;
-}
-
-.entries a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  min-width: 2.75rem;
-  padding: 0 var(--s-4);
 }
 
 /* The pairing screens: a full page in one column, a centred card otherwise. */

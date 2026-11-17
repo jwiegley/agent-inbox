@@ -132,4 +132,54 @@ describe("base.css", () => {
     expectDecls(base, ".icon--tag", { "width": "1rem", "height": "1rem" });
     expectDecls(base, ".icon--nav", { "width": "1.5rem", "height": "1.5rem" });
   });
+
+  // The one navigation (3.1) and its badges (4.2): a bottom bar as it stands,
+  // which an open keyboard takes away (3.3); a rail from 700, which a keyboard
+  // leaves; the head of the sidebar from 1,100. The current entry has a ring
+  // besides its fill, and the glow in dark alone.
+  it("theNavigationInItsThreeLayouts", () => {
+    const RAIL = "(min-width: 700px)", SIDE = "(min-width: 1100px)";
+    expectDecls(base, ".badge", {
+      "display": "inline-flex", "align-items": "center", "justify-content": "center", "min-width": "1.25rem", "height": "1.25rem",
+      "padding": "0 var(--s-3)", "border-radius": "var(--r-pill)", "font-size": "var(--fs-1)", "font-weight": "600", "line-height": "1",
+      "font-variant-numeric": "tabular-nums",
+    });
+    expectDecls(base, '.badge[data-tone="attention"]', { "background-color": "var(--attention)", "color": "var(--on-accent)" });
+    expectDecls(base, '.badge[data-tone="danger"]', { "background-color": "var(--danger)", "color": "var(--on-danger)" });
+    expectDecls(base, ".nav", {
+      "grid-area": "nav", "display": "flex", "background-color": "var(--surface)", "border-top": "1px solid var(--line)",
+      "padding-bottom": "env(safe-area-inset-bottom)", "z-index": "var(--z-bar)",
+    });
+    expectDecls(base, ':root[data-keyboard="open"] .nav', { "display": "none" });
+    expectDecls(base, ".nav-brand", { "display": "none" });
+    expectDecls(base, ".nav-brand-name", { "display": "none", "font-size": "var(--fs-3)" });
+    expectDecls(base, ".nav-list", { "display": "flex", "flex": "1", "margin": "0", "padding": "0", "list-style": "none" });
+    expectDecls(base, ".nav-item", { "flex": "1", "position": "relative" });
+    expectDecls(base, ".nav-entry", {
+      "display": "flex", "flex-direction": "column", "align-items": "center", "justify-content": "center", "min-height": "3.25rem",
+      "font-size": "var(--fs-1)", "text-decoration": "none", "border-radius": "var(--r-2)", "color": "var(--text)",
+    });
+    expectDecls(base, ".nav-entry .icon", { "color": "var(--accent)" });
+    expectDecls(base, '.nav-entry[aria-current="page"]', {
+      "background-color": "var(--accent-soft)", "color": "var(--text-strong)",
+      "box-shadow": "inset 0 0 0 1px var(--line-strong), 0 0 0.875rem -0.375rem light-dark(transparent, var(--accent))",
+    });
+    expectDecls(base, ".nav .badge", { "position": "absolute", "top": "var(--s-2)", "inset-inline-start": "calc(50% + var(--s-3))", "pointer-events": "none" });
+
+    expectDecls(base, ".nav", { "flex-direction": "column", "border-top": "0", "border-inline-end": "1px solid var(--line)", "padding-bottom": "0" }, RAIL);
+    expectDecls(base, ':root[data-keyboard="open"] .nav', { "display": "flex" }, RAIL);
+    expectDecls(base, ".nav-brand", { "display": "flex" }, RAIL);
+    expectDecls(base, ".nav-list", { "flex-direction": "column", "flex": "none", "gap": "var(--s-2)" }, RAIL);
+    expectDecls(base, ".nav-item", { "flex": "none" }, RAIL);
+    expectDecls(base, ".nav-entry", { "min-height": "3.5rem" }, RAIL);
+
+    expectDecls(base, ".nav-brand-name", { "display": "inline" }, SIDE);
+    expectDecls(base, ".nav-entry", {
+      "flex-direction": "row", "justify-content": "flex-start", "gap": "var(--s-4)", "min-height": "2.75rem", "padding": "0 var(--s-5)", "font-size": "var(--fs-3)",
+    }, SIDE);
+    expectDecls(base, ".nav .badge", { "top": "50%", "inset-inline-start": "auto", "inset-inline-end": "var(--s-5)", "translate": "0 -50%" }, SIDE);
+
+    // The foundation's entries are gone from the sheet with their anchors.
+    expect(rules(base).filter((rule) => rule.selector.includes(".entries")).map((rule) => rule.selector)).toEqual([]);
+  });
 });
