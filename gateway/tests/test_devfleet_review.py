@@ -169,12 +169,21 @@ def test_a_change_that_cannot_be_made_says_why_and_leaves_the_stand_ins_head_and
     repo, b, cfg = approved(tmp_path, store)
     stand_in = tmp_path / "review" / "conductor.git"
     first = review.change(cfg)
-    (stand_in / "objects").chmod(0o500)                     # git can write no object
+    # git can write no object: none in a new fan-out directory, and none in one that is there, where the new blob's
+    # would else be written whenever its id began as an object's of the first change does. `info` stays as it is: the
+    # change writes its alternates there first.
+    objects = stand_in / "objects"
+    held = {d: d.stat().st_mode & 0o7777 for d in (objects, *sorted(objects.iterdir()))
+            if d.is_dir() and d.name != "info"}
+    assert objects in held and objects / first["head"][:2] in held  # the first change's own directories among them
+    for d in held:
+        d.chmod(0o500)
     try:
         with pytest.raises(fleet.FleetError, match=r"^git hash-object failed on .*conductor\.git \(exit \d+\): \S"):
             review.change(cfg)
     finally:
-        (stand_in / "objects").chmod(0o700)
+        for d, mode in held.items():
+            d.chmod(mode)
     assert git(stand_in, "rev-parse", "refs/heads/review") == first["head"] and not (stand_in / "review-index").exists()
     # a copy approved from the stand-in, and the stand-in then removed: the approved commit is in no repository
     approve(store, cfg, first["head"], "terminal", T0 + 1, listed_only=False)
