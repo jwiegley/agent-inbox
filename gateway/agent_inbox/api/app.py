@@ -145,7 +145,7 @@ def build_app(ctx: Context) -> web.Application:
     page's headers as it is prepared (`_headers`). In `addresses` mode no static route is registered, no bundle is
     read and no header is added."""
     # Each group of calls imports this module's helpers, so it comes in here.
-    from agent_inbox.api import builds, chats, ha, reads, roster, router, writes
+    from agent_inbox.api import builds, chats, ha, push, reads, roster, router, writes
     from agent_inbox.api import fleet as fleet_api
     if ctx.fleet is None:
         ctx.fleet = FleetCollector(ctx)
@@ -161,6 +161,7 @@ def build_app(ctx: Context) -> web.Application:
     app.add_routes(writes.routes(ctx))
     app.add_routes(chats.routes(ctx))
     app.add_routes(ha.routes(ctx))
+    app.add_routes(push.routes(ctx))
     if ctx.cfg.listen == "loopback":
         if ctx.bundle is None:
             ctx.bundle = static.load_bundle(ctx.cfg)

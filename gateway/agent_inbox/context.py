@@ -25,6 +25,7 @@ if TYPE_CHECKING:  # the engine and the holds take a context, so their modules a
     from agent_inbox.health import Health
     from agent_inbox.holds import Holds
     from agent_inbox.notify.notifier import Notifier
+    from agent_inbox.notify.webpush import Vapid
     from agent_inbox.sources import Sources
 
 
@@ -92,6 +93,10 @@ class Context:
     # The signed requests of each device, which `loopback` mode counts once a request is verified (C3.1, CC-77); in
     # `addresses` mode nothing is taken of it.
     device_requests: DeviceRequests = field(default_factory=DeviceRequests)
+    # Web push's key and its contact (C7.10, CC-87): what a browser subscribes under and what signs each push's
+    # token. None while web push is not configured: a browser's read of its subscription and its making of one
+    # then answer `push_off` (`api.push`).
+    vapid: Vapid | None = None
 
     def attach_health(self, health: Health) -> None:
         """Make `health` the gateway's (Task 36): its snapshot at the clock's time as `health`, which sync and the event

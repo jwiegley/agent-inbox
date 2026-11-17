@@ -1,0 +1,231 @@
+import asyncio
+import hashlib
+import json
+import logging
+import os
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from agent_inbox.api.app import build_app
+from agent_inbox.clock import ts
+from agent_inbox.notify import push
+from agent_inbox.notify.pushcall import usable
+from agent_inbox.notify.webpush import b64u
+from agent_inbox.store import txn
+from tests.helpers import CTX_NOW, a_vapid, as_loopback, client_for, enrol_web, make_ctx, run, signed
+
+NOW = int(CTX_NOW)
+SECRET = "QGuXB5bE9x-the-bearer-part"                     # what must never be said
+APPLE = "https://web.push.apple.com/" + SECRET
+MOZILLA = "https://updates.push.services.mozilla.com/wpush/v2/" + SECRET
+SHA = hashlib.sha256(APPLE.encode()).hexdigest()
+POINT = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+AUTH = os.urandom(16)                                      # a browser's keys, made here for these tests alone
+
+
+def sub(endpoint=APPLE, **over):
+    return {"endpoint": endpoint, "p256dh": b64u(POINT), "auth": b64u(AUTH), **over}
+
+
+def rig(tmp_path, env="prod", on=True):
+    ctx = as_loopback(make_ctx(tmp_path, env))
+    device = enrol_web(ctx)
+    if on:
+        ctx.vapid = a_vapid()
+    return ctx, device
+
+
+def call(c, device, method, path, body=None, scalar=1):
+    raw = b"" if body is None else json.dumps(body).encode()
+    return signed(c, method, path, keyid=device + ".sig", scalar=scalar, created=NOW, body=raw)
+
+
+async def refused(r):
+    return r.status, (await r.json())["error"]["code"]
+
+
+def records(ctx):
+    rows = ctx.db.execute("SELECT body FROM audit WHERE op LIKE 'push-%' ORDER BY seq")
+    return [{key: value for key, value in json.loads(row["body"]).items()
+             if key in ("op", "device_id", "host", "endpoint_sha256", "why")} for row in rows]
+
+
+def rows_of(ctx, device):
+    return tuple(ctx.db.execute(f"SELECT COUNT(*) FROM {table} WHERE device_id = ?", (device,)).fetchone()[0]
+                 for table in ("push_subscriptions", "push_queue", "push_cards"))
+
+
+def fill(ctx, device):
+    """A queued row and a card's row for `device`, as a card on its way and one that stands."""
+    with txn(ctx.db):
+        ctx.db.execute("INSERT INTO push_queue (device_id, tag, what, wanted_at, attempts, next_at, decision, counts) "
+                       "VALUES (?, '0123456789abcdef', 'item', 1.0, 0, 1.0, 1, 0)", (device,))
+        ctx.db.execute("INSERT INTO push_cards VALUES (?, 'fedcba9876543210', NULL, 'active', 1.0, 1.0, 1, 'sent', NULL)",
+                       (device,))
+
+
+def test_a_browser_subscribes_reads_its_own_state_and_unsubscribes(tmp_path):
+    ctx, d = rig(tmp_path)
+    other = enrol_web(ctx, 4, "Mac Chrome")
+    state = {"host": "web.push.apple.com", "endpoint_sha256": SHA, "created_at": ts(CTX_NOW), "last_ok_at": None,
+             "state": "ok"}
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await call(c, d, "GET", "/v1/push")
+            assert (r.status, await r.json()) == (200, {"vapid_public_key": ctx.vapid.public_b64, "subscription": None})
+            r = await call(c, d, "PUT", "/v1/push/subscription", sub(extra="not read"))
+            assert (r.status, await r.json()) == (200, {"vapid_public_key": ctx.vapid.public_b64, "subscription": state})
+            assert (await (await call(c, d, "GET", "/v1/push")).json())["subscription"] == state
+            assert (await (await call(c, other, "GET", "/v1/push", scalar=4)).json())["subscription"] is None
+            row = push.subscription(ctx.db, d)
+            assert (row["endpoint"], bytes(row["p256dh"]), bytes(row["auth"])) == (APPLE, POINT, AUTH)
+            assert (row["state"], row["outage_open"], row["failed_at"], row["ended_at"]) == ("ok", 0, None, None)
+            assert push.holders(ctx.db) == [d]
+            fill(ctx, d)
+            r = await call(c, d, "DELETE", "/v1/push/subscription")
+            assert (r.status, await r.json()) == (200, {"subscription": None}) and rows_of(ctx, d) == (0, 0, 0)
+            assert (await call(c, d, "DELETE", "/v1/push/subscription")).status == 200     # none to drop: the same
+    run(go())
+    assert records(ctx) == [
+        {"op": "push-subscribe", "device_id": d, "host": "web.push.apple.com", "endpoint_sha256": SHA},
+        {"op": "push-unsubscribe", "device_id": d, "host": "web.push.apple.com", "endpoint_sha256": SHA, "why": "device"}]
+
+
+def test_a_put_replaces_the_subscription_and_the_same_one_again_changes_nothing(tmp_path):
+    ctx, d = rig(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            assert (await call(c, d, "PUT", "/v1/push/subscription", sub())).status == 200
+            fill(ctx, d)
+            ctx.clock.t += 60
+            assert (await call(c, d, "PUT", "/v1/push/subscription", sub())).status == 200  # as the page does at each open
+            assert rows_of(ctx, d) == (1, 1, 1) and push.subscription(ctx.db, d)["created_at"] == CTX_NOW
+            r = await call(c, d, "PUT", "/v1/push/subscription", sub(MOZILLA))
+            assert (await r.json())["subscription"]["host"] == "updates.push.services.mozilla.com"
+            assert rows_of(ctx, d) == (1, 0, 0) and push.subscription(ctx.db, d)["created_at"] == CTX_NOW + 60
+            with txn(ctx.db):
+                ctx.db.execute("UPDATE push_subscriptions SET state = 'expired'")
+            assert push.holders(ctx.db) == []
+            r = await call(c, d, "PUT", "/v1/push/subscription", sub(MOZILLA))              # the same address, expired
+            assert (await r.json())["subscription"]["state"] == "ok"
+    run(go())
+    assert [(record["op"], record.get("why")) for record in records(ctx)] == [
+        ("push-subscribe", None), ("push-unsubscribe", "replaced"), ("push-subscribe", None),
+        ("push-unsubscribe", "replaced"), ("push-subscribe", None)]
+
+
+BAD = [[], {}, {"endpoint": APPLE}, sub(p256dh=None), sub(auth=7), sub("http://web.push.apple.com/x"),
+       sub("https://web.push.apple.com:8443/x"), sub("https://user@web.push.apple.com/x"),
+       sub("https://web.push.apple.com/x#f"), sub("https://web.push.apple.com/" + "x" * 2022),
+       sub(p256dh=b64u(POINT)[:-1]), sub(p256dh=b64u(POINT) + "A"), sub(p256dh=b64u(b"\x04" + b"\x01" * 64)),
+       sub(p256dh=b64u(POINT[:-1]) + "="), sub(auth=b64u(AUTH)[:-1]), sub(auth=b64u(AUTH + b"\x00")),
+       sub(auth=b64u(AUTH)[:-1] + "+")]
+
+
+@pytest.mark.parametrize("body", BAD)
+def test_a_put_out_of_shape_is_malformed_before_anything_else_is_asked(tmp_path, body):
+    for on in (True, False):                                # malformed comes before `push_off`
+        ctx, d = rig(tmp_path / str(on), on=on)
+        async def go():
+            async with client_for(build_app(ctx)) as c:
+                assert await refused(await call(c, d, "PUT", "/v1/push/subscription", body)) == (400, "malformed")
+        run(go())
+        assert rows_of(ctx, d) == (0, 0, 0) and records(ctx) == []
+
+
+def test_the_refusals_of_the_three_calls_in_their_order(tmp_path):
+    off, d = rig(tmp_path / "off", on=False)
+    async def go_off():
+        async with client_for(build_app(off)) as c:
+            assert await refused(await call(c, d, "GET", "/v1/push")) == (409, "push_off")
+            for body in (sub(), sub("https://example.com/x")):                             # before the host is asked
+                assert await refused(await call(c, d, "PUT", "/v1/push/subscription", body)) == (409, "push_off")
+            assert (await call(c, d, "DELETE", "/v1/push/subscription")).status == 200     # a removal is never refused
+    run(go_off())
+    on, d = rig(tmp_path / "on")
+    async def go_on():
+        async with client_for(build_app(on)) as c:
+            for address in ("https://example.com/x", "https://evilpush.apple.com/x", "https://push.apple.com/x"):
+                r = await call(c, d, "PUT", "/v1/push/subscription", sub(address))
+                assert await refused(r) == (422, "push_host_refused")
+            assert (await c.get("/v1/push")).status == 401                                 # unsigned: as any call
+            for method, path in (("GET", "/v1/push"), ("PUT", "/v1/push/subscription")):
+                r = await signed(c, method, path, keyid=d + ".roster", scalar=1, created=NOW, body=b"{}")
+                assert await refused(r) == (401, "unknown_key")                            # a web device has one key
+    run(go_on())
+    assert rows_of(on, d) == (0, 0, 0) and records(on) == [] and records(off) == []
+
+
+def test_the_endpoint_is_in_no_response_no_audit_record_and_no_log(tmp_path, caplog):          # Review Focus 2
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, d = rig(tmp_path)
+    said = []
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            for method, path, body in (("PUT", "/v1/push/subscription", sub()), ("GET", "/v1/push", None),
+                                       ("PUT", "/v1/push/subscription", sub("https://example.com/" + SECRET)),
+                                       ("PUT", "/v1/push/subscription", sub(MOZILLA)),
+                                       ("DELETE", "/v1/push/subscription", None)):
+                said.append(await (await call(c, d, method, path, body)).text())
+    run(go())
+    logged = [r.getMessage() for r in caplog.records if r.name == "agent_inbox"]
+    audited = [row["body"] for row in ctx.db.execute("SELECT body FROM audit")]
+    lines = [json.loads(line) for line in logged]
+    events = [line["event"] for line in lines]
+    assert events.count("push.subscribed") == 2 and events.count("push.unsubscribed") == 2
+    # The logging rule writes a text longer than a code by its length and SHA-256 (`logrule`), and the endpoint's hash,
+    # 64 characters, is such a text: a line is given the record's own fields, and that is how it holds the hash.
+    hashed = {"len": 64, "sha256": hashlib.sha256(SHA.encode()).hexdigest()}
+    made, replaced = ({key: value for key, value in line.items() if key != "at"}
+                      for line in [line for line in lines if line["event"].startswith("push.")][:2])
+    assert made == {"event": "push.subscribed", "device_id": d, "host": "web.push.apple.com",
+                    "endpoint_sha256": hashed}
+    assert replaced == {"event": "push.unsubscribed", "device_id": d, "host": "web.push.apple.com",
+                        "endpoint_sha256": hashed, "why": "replaced"}
+    assert SHA in "".join(audited) and "web.push.apple.com" in "".join(audited)
+    for text in (*said, *logged, *audited, json.dumps(ctx.health()), repr(usable(APPLE, "prod"))):
+        assert SECRET not in text and b64u(AUTH) not in text and b64u(POINT) not in text
+
+
+def test_a_put_says_a_word_on_the_bus(tmp_path):
+    ctx, d = rig(tmp_path)
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            waiting = asyncio.ensure_future(ctx.bus.wait(60))          # a stream that waits for a word
+            await asyncio.sleep(0)
+            assert (await call(c, d, "PUT", "/v1/push/subscription", sub())).status == 200
+            await asyncio.wait_for(waiting, 30)                       # woken by the word, long before its own 60 s
+    run(go())
+
+
+def test_the_stores_own_rules_for_a_subscription(tmp_path):
+    ctx, d = rig(tmp_path)
+    other = enrol_web(ctx, 4, "Mac Chrome")
+    apple, mozilla = usable(APPLE, "prod"), usable(MOZILLA, "prod")
+    assert push.subscription(ctx.db, d) is None and push.state_json(ctx.db, d) is None and push.holders(ctx.db) == []
+    assert push.unsubscribe(ctx.db, d, "device", CTX_NOW) is False and records(ctx) == []   # none: nothing written
+    assert push.subscribe(ctx.db, other, mozilla, POINT, AUTH, CTX_NOW + 5) is True
+    assert push.subscribe(ctx.db, d, apple, POINT, AUTH, CTX_NOW) is True
+    assert push.subscribe(ctx.db, d, apple, POINT, AUTH, CTX_NOW + 9) is False              # the same one again
+    assert push.holders(ctx.db) == [d, other]                                               # the oldest first
+    fill(ctx, d)
+    assert push.subscribe(ctx.db, d, apple, POINT, os.urandom(16), CTX_NOW + 9) is True     # another key alone
+    assert rows_of(ctx, d) == (1, 0, 0) and rows_of(ctx, other) == (1, 0, 0)
+    with txn(ctx.db):
+        ctx.db.execute("UPDATE push_subscriptions SET last_ok_at = ?, state = 'failing' WHERE device_id = ?",
+                       (CTX_NOW + 30, d))
+    assert push.state_json(ctx.db, d) == {"host": "web.push.apple.com", "endpoint_sha256": SHA,
+                                          "created_at": ts(CTX_NOW + 9), "last_ok_at": ts(CTX_NOW + 30),
+                                          "state": "failing"}
+    assert push.holders(ctx.db) == [other, d]                                               # a failing one holds
+    assert push.WHYS == ("device", "replaced", "revoked", "key", "expired")
+    with pytest.raises(ValueError):
+        push.unsubscribe(ctx.db, d, "gone", CTX_NOW + 40)                                   # no such reason
+    assert rows_of(ctx, d) == (1, 0, 0)
+    assert push.unsubscribe(ctx.db, d, "expired", CTX_NOW + 40) is True and rows_of(ctx, d) == (0, 0, 0)
+    assert rows_of(ctx, other) == (1, 0, 0) and push.holders(ctx.db) == [other]             # no other device's
+    assert [(record["op"], record["device_id"], record.get("why")) for record in records(ctx)] == [
+        ("push-subscribe", other, None), ("push-subscribe", d, None), ("push-unsubscribe", d, "replaced"),
+        ("push-subscribe", d, None), ("push-unsubscribe", d, "expired")]
