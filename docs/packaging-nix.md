@@ -82,7 +82,7 @@ Three suites, none of which has a nix check today:
 |---|---|---|
 | gateway | from `gateway/`: `python -m pytest -W error -q -m 'not hera'` (`README:19`) | Python 3.14 with aiohttp, cryptography, pytest, jinja2, PyYAML; `git` and a `python3` on `PATH` (`gateway/tests/test_builds.py:15-16`, `gateway/tests/test_devfleet.py:38`); loopback sockets (20 test files name `127.0.0.1`) |
 | tools | from the root: `python3 -I -m unittest discover -s tools/tests -v` (`tools/README.md:251`) | standard library only; fake `tmux`, `ps`, `xcodebuild`, `xcrun`, `security` on a `PATH` of the tests' own; starts no tmux server (`tools/README.md:254`) |
-| homeassistant | from the root: `python3 -I -m unittest discover -s homeassistant/tests -v` (`homeassistant/README.md:245`) | PyYAML; jinja2 for six more tests |
+| homeassistant | from the root: `python3 -I -m unittest discover -s homeassistant/tests -v` (`homeassistant/README.md`, "Tests") | PyYAML; jinja2 for six more tests |
 
 pytest is configured with `pythonpath = ["."]` and `filterwarnings = ["error"]` (`gateway/pyproject.toml:12-15`): the package is imported from the source tree, and any warning fails a test, a deprecation in a newer aiohttp or cryptography included.
 
