@@ -15,6 +15,7 @@ import { Frame } from "./Frame";
 import { FreshnessLine } from "./FreshnessLine";
 import { signalOf } from "./cells";
 import { PairFailed, PairScreen } from "./pair/PairScreen";
+import { watchViewport } from "./viewport";
 
 export interface AppProps {
   app: InboxApp;
@@ -49,6 +50,11 @@ export function App({ app, now, timeZone }: AppProps) {
       window.removeEventListener("resize", resized);
     };
   }, [route, layout]);
+
+  // The phone keyboard rule, for every screen, while the app is mounted (the
+  // look's addendum, 3.3). It is kept on the document's root, the element that
+  // `:root` in the sheets and the theme's attribute are on.
+  useEffect(() => watchViewport(document.documentElement), []);
 
   // A click on an entry: a new history entry at the root's path, whose state
   // holds nothing yet, and no load of the page. The root already shown gets
