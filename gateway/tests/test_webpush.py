@@ -1,10 +1,16 @@
 import base64
+import json
 
 import pytest
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
+from agent_inbox.config import new_vapid_key_text, vapid_key_of
 from agent_inbox.notify import webpush
 from agent_inbox.notify.webpush import PLAINTEXT_MOST, b64u, check_keys, encrypt, unb64u
+from tests.helpers import PUSH_CONTACT, a_vapid
 
 # RFC 8291, Appendix A: published values, checked with the cryptography library when this plan was written.
 PLAINTEXT = b"When I grow up, I want to be a watermelon"
@@ -65,3 +71,61 @@ def test_base64url_is_read_strictly():
     for text in (SALT + "=", SALT[:-1] + "+", SALT[:-1] + "/", SALT + " ", SALT[:-1] + "x", "A"):
         with pytest.raises(ValueError):
             unb64u(text)
+
+
+T0 = 1794090010.0
+
+
+def token_of(header):
+    scheme, _, rest = header.partition(" ")
+    fields = dict(part.split("=", 1) for part in rest.split(", "))
+    assert scheme == "vapid" and list(fields) == ["t", "k"]
+    return fields["t"], fields["k"]
+
+
+def verified(token, public):
+    """The header and the claims of `token`, once its ES256 signature verifies under the point `public`: a push
+    service's check, written here with the cryptography library alone."""
+    head, claims, signature = token.split(".")
+    pair = unb64u(signature)
+    assert len(pair) == 64
+    numbers = encode_dss_signature(int.from_bytes(pair[:32], "big"), int.from_bytes(pair[32:], "big"))
+    key = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), public)
+    key.verify(numbers, f"{head}.{claims}".encode("ascii"), ec.ECDSA(hashes.SHA256()))
+    return json.loads(unb64u(head)), json.loads(unb64u(claims))
+
+
+def test_a_vapid_token_is_es256_over_aud_exp_and_sub():
+    vapid = a_vapid()
+    public = unb64u(vapid.public_b64)
+    assert len(vapid.public_b64) == 87 and len(public) == 65 and public[0] == 4
+    token, k = token_of(vapid.authorization("https://fcm.googleapis.com", T0))
+    assert k == vapid.public_b64
+    head, claims = verified(token, public)
+    assert head == {"typ": "JWT", "alg": "ES256"} and list(claims) == ["aud", "exp", "sub"]
+    assert claims == {"aud": "https://fcm.googleapis.com", "exp": 1794090010 + 43200, "sub": PUSH_CONTACT}
+    with pytest.raises(InvalidSignature):
+        verified(token, unb64u(a_vapid().public_b64))       # another key's point does not verify it
+    head, body, signature = token.split(".")
+    forged = ".".join((head, b64u(json.dumps({**claims, "aud": "https://evil.example"}).encode()), signature))
+    with pytest.raises(InvalidSignature):
+        verified(forged, public)
+
+
+def test_one_token_for_each_audience_is_reused_for_an_hour():
+    vapid = a_vapid()
+    first = vapid.authorization("https://fcm.googleapis.com", T0)
+    assert vapid.authorization("https://fcm.googleapis.com", T0 + 3599) == first
+    later = vapid.authorization("https://fcm.googleapis.com", T0 + 3600)
+    assert later != first
+    assert verified(token_of(later)[0], unb64u(vapid.public_b64))[1]["exp"] == 1794090010 + 3600 + 43200
+    apple = vapid.authorization("https://web.push.apple.com", T0 + 3600)
+    assert verified(token_of(apple)[0], unb64u(vapid.public_b64))[1]["aud"] == "https://web.push.apple.com"
+    assert vapid.authorization("https://fcm.googleapis.com", T0 + 3601) == later           # each audience its own
+    assert vapid.authorization("https://fcm.googleapis.com", T0) != later                  # a clock that stepped back
+
+
+def test_a_vapid_shows_nothing_of_its_private_key():
+    text = new_vapid_key_text()
+    vapid = webpush.Vapid(vapid_key_of(text), PUSH_CONTACT)
+    assert repr(vapid) == f"Vapid({vapid.public_b64[:8]}...)" and text not in repr(vapid) and text not in str(vapid)

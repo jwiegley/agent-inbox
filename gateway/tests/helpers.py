@@ -43,7 +43,8 @@ from yarl import URL
 from agent_inbox import copycaps, routercopy
 from agent_inbox.api.writes import binding_sha256
 from agent_inbox.clock import Clock, FakeClock, parse_ts, ts
-from agent_inbox.config import LOOPBACK, Config, HaConfig, load_config, loopback_origin, parse_webhook
+from agent_inbox.config import (LOOPBACK, Config, HaConfig, load_config, loopback_origin, new_vapid_key_text,
+                                parse_webhook, vapid_key_of)
 from agent_inbox.context import Context
 from agent_inbox.devfleet import fake_cli, fleet
 from agent_inbox.executors.discussion import delivery, turn_key
@@ -56,6 +57,7 @@ from agent_inbox.lifecycle import stream_of
 from agent_inbox.limits import AddressLimiter, Switches
 from agent_inbox.model import blank_item, blank_message
 from agent_inbox.notify.notifier import Notifier
+from agent_inbox.notify.webpush import Vapid
 from agent_inbox.pairing import approve_device, begin_pairing, confirm_pairing, issue_pair_code
 from agent_inbox.pairing import roster as roster_of  # `enrol` takes a `roster` scalar
 from agent_inbox.readers.catalog import Catalog, HostState
@@ -678,6 +680,15 @@ def forwarded(client: str) -> dict[str, str]:
     """The `X-Forwarded-For` header as hera's nginx hands it on for a request of `client`'s that came through Vulcan:
     the client's address, as Vulcan set it, and then Vulcan's own, FORWARDER, which hera's nginx appended."""
     return {"X-Forwarded-For": f"{client}, {FORWARDER}"}
+
+
+PUSH_CONTACT = "mailto:push@example.invalid"  # a `push_contact` for tests: the VAPID `sub` (C7.10)
+
+
+def a_vapid() -> Vapid:
+    """A `Vapid` under a key made at this call and `PUSH_CONTACT`: no test holds a VAPID key that is written down.
+    It is not named `test_...`, so that no module that imports it collects it."""
+    return Vapid(vapid_key_of(new_vapid_key_text()), PUSH_CONTACT)
 
 
 async def until(done: Callable[[], object], timeout: float = 5.0, interval: float = 0.01) -> None:

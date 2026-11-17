@@ -5,16 +5,20 @@ that carries it reads none of it, and RFC 8292 (VAPID), by which that service kn
 `encrypt` makes RFC 8291's message body: one record of the `aes128gcm` content encoding (RFC 8188), under a P-256 key
 and a salt that are made for that message and used for no other. `check_keys` says whether a subscription's two keys
 are ones that a message can be encrypted to, and `b64u` and `unb64u` are the base64url in which a browser gives them.
+`Vapid` holds the gateway's VAPID key and makes RFC 8292's `Authorization` header for a push service, its token
+signed ES256 here, with no JWT library.
 
 This module reads no store and logs nothing. A ValueError it raises says what was out of form, and never holds a key,
 a secret or any part of a text.
 """
 import base64
+import json
 import re
 import secrets
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -26,6 +30,8 @@ AUTH_LEN = 16  # a subscription's authentication secret
 # What one record holds under a push service's 4,096 bytes: less 86 of header (the salt, 4 of record size, 1 of the
 # key id's length and the sender's 65-byte point), 1 of delimiter and 16 of AES-GCM's tag.
 PLAINTEXT_MOST = 3993
+TOKEN_LIFE_S = 43200  # a VAPID token's `exp` is 12 hours after its making; RFC 8292, 2, allows 24 at most
+TOKEN_REUSE_S = 3600  # one token is given to its audience for an hour, and then another is made
 
 _LAST_RECORD = b"\x02"  # RFC 8188's delimiter of a message's last record, which a message of one record ends with
 _B64U = re.compile(r"[A-Za-z0-9_-]*")
@@ -101,3 +107,49 @@ def encrypt(plaintext: bytes, p256dh: bytes, auth: bytes, *, salt: bytes | None 
     nonce = _hkdf(salt, ikm, b"Content-Encoding: nonce\x00", 12)
     record = AESGCM(cek).encrypt(nonce, plaintext + _LAST_RECORD, None)
     return salt + RECORD_SIZE.to_bytes(4, "big") + bytes([POINT_LEN]) + sender_public + record
+
+
+def _compact(value: dict) -> bytes:
+    """`value` as compact JSON, its keys in the order they were given: the form of a token's header and claims."""
+    return json.dumps(value, separators=(",", ":")).encode("ascii")
+
+
+class Vapid:
+    """The gateway's VAPID key and what it says to a push service (RFC 8292; C7.10): `public_b64`, the key's public
+    point, 65 uncompressed bytes in 87 characters of base64url, which a browser subscribes under, and
+    `authorization`, the header by which a push service knows that a message is this sender's. `contact` is the
+    token's `sub`, `push_contact`. What a push service learns from it is that contact and the public key. One token
+    is kept for each audience, so what is kept grows with the push services that are sent to and with nothing else.
+    `repr` shows the public key's first eight characters, and nothing here shows the private key."""
+
+    def __init__(self, key: ec.EllipticCurvePrivateKey, contact: str) -> None:
+        """Hold `key` and `contact`, and spell the public point once."""
+        self._key = key
+        self._contact = contact
+        self.public_b64 = b64u(key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
+        self._tokens: dict[str, tuple[float, str]] = {}  # an audience's token, and when it was made
+
+    def __repr__(self) -> str:
+        """The public key's first eight characters: enough to tell two keys apart in a log, and none of the
+        private key."""
+        return f"Vapid({self.public_b64[:8]}...)"
+
+    def _token(self, audience: str, now: float) -> str:
+        """A token for `audience` made at `now`: RFC 7515's compact form, `b64u(header).b64u(claims).b64u(signature)`,
+        the header `{"typ":"JWT","alg":"ES256"}`, the claims `aud`, `exp` (`TOKEN_LIFE_S` after `now`'s whole
+        second) and `sub` in that order, and the signature ECDSA P-256 over SHA-256 of the first two parts joined by
+        `.`, as `r || s` of 32 bytes each (RFC 7518, 3.4), not the DER that the library signs in."""
+        head = b64u(_compact({"typ": "JWT", "alg": "ES256"}))
+        claims = b64u(_compact({"aud": audience, "exp": int(now) + TOKEN_LIFE_S, "sub": self._contact}))
+        r, s = decode_dss_signature(self._key.sign(f"{head}.{claims}".encode("ascii"), ec.ECDSA(hashes.SHA256())))
+        return f"{head}.{claims}.{b64u(r.to_bytes(32, 'big') + s.to_bytes(32, 'big'))}"
+
+    def authorization(self, audience: str, now: float) -> str:
+        """The `Authorization` header's value for a push to `audience`, the endpoint's origin, at `now`:
+        `vapid t=<token>, k=<public_b64>` (RFC 8292, 3). The audience's token is the one made for it last, given
+        again until `TOKEN_REUSE_S` have passed since it was made; a new one is made then, and also where `now` is
+        before that making, a clock that stepped back, since such a token's age is not known."""
+        kept = self._tokens.get(audience)
+        if kept is None or not 0 <= now - kept[0] < TOKEN_REUSE_S:
+            kept = self._tokens[audience] = (now, self._token(audience, now))
+        return f"vapid t={kept[1]}, k={self.public_b64}"
