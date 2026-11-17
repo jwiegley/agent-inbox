@@ -45,8 +45,8 @@ export interface ActiveKey {
 }
 
 // The key of a pairing hera has not yet taken. The three values after the
-// point are null until hera's 202 named the device, and are what a page that
-// was reloaded meanwhile resumes its wait from.
+// point, and `link`, are null until hera's 202 named the device, and are what
+// a page that was reloaded meanwhile resumes its wait from.
 export interface PendingKey {
   privateKey: CryptoKey;
   point: string;
@@ -55,6 +55,10 @@ export interface PendingKey {
   postedAt: number | null;
   // The six digits hera's 202 matched.
   code: string | null;
+  // The SHA-256 of the one-time code the pairing was posted with, in hex, by
+  // which the page knows the link of its own wait when it is opened again.
+  // The code itself, spent at the POST, is kept nowhere.
+  link: string | null;
   // The id of the pairing flow that holds the record: the one that staged it,
   // or the one that last took its wait up. Null in a record no flow was named in.
   flow: string | null;
@@ -75,6 +79,7 @@ interface KeyRecord {
   device_id: string | null;
   posted_at: number | null;
   code: string | null;
+  link: string | null;
   flow: string | null;
 }
 
@@ -99,14 +104,15 @@ export async function fingerprint(point: string): Promise<string> {
 // something no call below wrote.
 function recordOf(value: unknown): KeyRecord | null {
   if (typeof value !== "object" || value === null) return null;
-  const { private_key, point, device_id, posted_at, code, flow = null }: { [K in keyof KeyRecord]?: unknown } = value;
+  const { private_key, point, device_id, posted_at, code, link = null, flow = null }: { [K in keyof KeyRecord]?: unknown } = value;
   if (!(private_key instanceof CryptoKey) || typeof point !== "string") return null;
   if (device_id !== null && typeof device_id !== "string") return null;
   if (posted_at !== null && typeof posted_at !== "number") return null;
   if (code !== null && typeof code !== "string") return null;
-  // A record written before records named their flow has none, and is no flow's.
+  // A record written before records named their link and their flow has neither, and is no flow's.
+  if (link !== null && typeof link !== "string") return null;
   if (flow !== null && typeof flow !== "string") return null;
-  return { private_key, point, device_id, posted_at, code, flow };
+  return { private_key, point, device_id, posted_at, code, link, flow };
 }
 
 // Whether `record` is the pending record `ref` means.
@@ -135,7 +141,8 @@ export class KeyStore {
   async pending(): Promise<PendingKey | null> {
     const record = await this.#read(PENDING);
     if (record === null) return null;
-    return { privateKey: record.private_key, point: record.point, deviceId: record.device_id, postedAt: record.posted_at, code: record.code, flow: record.flow };
+    const { private_key: privateKey, point, device_id: deviceId, posted_at: postedAt, code, link, flow } = record;
+    return { privateKey, point, deviceId, postedAt, code, link, flow };
   }
 
   // Keeps a new key as the pending one, held by `flow`, with no device id
@@ -143,18 +150,19 @@ export class KeyStore {
   // browser's one pairing, and whatever was pending before it is over. The
   // active key is not touched.
   async stage(key: NewKey, flow: string): Promise<void> {
-    const record: KeyRecord = { private_key: key.privateKey, point: key.point, device_id: null, posted_at: null, code: null, flow };
+    const record: KeyRecord = { private_key: key.privateKey, point: key.point, device_id: null, posted_at: null, code: null, link: null, flow };
     const tx = this.#db.transaction(STORE, "readwrite");
     tx.objectStore(STORE).put(record, PENDING);
     await committed(tx);
   }
 
   // Hera's 202 named the device: the pending record `ref` means gains its
-  // device id, when the pairing was posted and the code that matched. The key
-  // stays pending. It rejects, and writes nothing, when the pending record is
-  // not the one meant: none, another key's, or another flow's.
-  async accepted(ref: PendingRef, deviceId: string, postedAt: number, code: string): Promise<void> {
-    const named = await this.#rewrite(ref, (record) => ({ ...record, device_id: deviceId, posted_at: postedAt, code }));
+  // device id, when the pairing was posted, the code that matched, and the
+  // digest of the one-time code it was posted with, where the caller has one.
+  // The key stays pending. It rejects, and writes nothing, when the pending
+  // record is not the one meant: none, another key's, or another flow's.
+  async accepted(ref: PendingRef, deviceId: string, postedAt: number, code: string, link: string | null = null): Promise<void> {
+    const named = await this.#rewrite(ref, (record) => ({ ...record, device_id: deviceId, posted_at: postedAt, code, link }));
     if (!named) throw new Error("the pending key is not this flow's to name");
   }
 

@@ -11,6 +11,7 @@ import { openDb } from "./core/store/db";
 import { isBundleId } from "./core/wire/ids";
 import { makeInboxPolicy } from "./policy";
 import type { TrustedTypesLike } from "./policy";
+import { browserLocks } from "./ports";
 import "./styles/base.css";
 import { App } from "./ui/App";
 
@@ -77,6 +78,8 @@ async function boot(bundle: string): Promise<void> {
       if (typeof id === "number") window.clearTimeout(id);
     },
     storage: storageOf(navigator),
+    // One pairing at a time for the browser, across its tabs and windows (7.8).
+    locks: browserLocks(),
     // C5.1's check runs against the development gateway only, and an end-to-end test that sees this line fails.
     onDigestMismatch: (itemId) => console.error("C5.1: display digest differs: " + itemId),
   });

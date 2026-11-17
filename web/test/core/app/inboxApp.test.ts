@@ -32,6 +32,7 @@ import { decodeItem } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import { TestClock, settle } from "../../support/clock";
 import { GENERATOR_B64URL, GENERATOR_FINGERPRINT, T0, scalarOneKey } from "../../support/keys";
+import { TestLocks } from "../../support/locks";
 import { fixture } from "../../support/node";
 import { itemEvent, refusal, sseOf, syncPage } from "../../support/pages";
 import { ScriptedFetch, StreamScript } from "../../support/scriptedFetch";
@@ -72,6 +73,8 @@ let clock: TestClock;
 // The browser's storage: every connection to it is one tab's or window's.
 let factory: IDBFactory;
 let db: IDBDatabase;
+// The browser's Web Locks: every app a test makes is a tab or a window of it.
+let locks: TestLocks;
 let keys: KeyStore;
 let cache: Cache;
 // The body of each stream that `GET /v1/stream` answered with, in order: each opening gets a body of its own.
@@ -89,6 +92,7 @@ async function setUp(): Promise<void> {
   clock = new TestClock();
   factory = new IDBFactory();
   db = await openDb(factory);
+  locks = new TestLocks();
   keys = new KeyStore(db);
   cache = new Cache(db);
   streams = [];
@@ -108,6 +112,7 @@ function makeApp(over: Partial<AppEnv> = {}): InboxApp {
     db, fetch: f.fetch, origin: ORIGIN, bundle: BUNDLE, timeZone: "America/Los_Angeles",
     now: clock.now, sleep: clock.sleep, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
     storage: null,
+    locks: locks.port(),
     onDigestMismatch: (itemId) => { mismatches.push(itemId); },
     ...over,
   });
@@ -722,6 +727,27 @@ describe("a pairing hera takes (5.2, 5.4)", () => {
     expect([(await keys.pending())?.flow, (await cache.read()).items.map((kept) => kept.id)]).toEqual(["another-tab", [POLL]]);
     // The stream it had was given up before the commit was tried, and a new one is open.
     expect([streams.length, streams[0]!.cancelled, streams[1]!.cancelled]).toEqual([2, true, false]);
+  });
+
+  // K4 of the closing wave, the reviewers' probe: John opens the pairing link a second time while the first tab waits.
+  it("aPairingLinkOpenedInASecondWindowLeavesTheFirstToComplete", async () => {
+    f.on("GET", "/v1/sync", PENDING);
+    const one = makeApp();
+    await one.start(true);
+    await toConfirm(one);
+    const record = await keys.pending();
+    const sent = f.requests.length;
+    // The second window, as the page starts: the start, which finds a wait that is not its own, then the link's code.
+    const two = await secondWindow();
+    await two.start(true);
+    await two.offerCode(CODE);
+    expect([two.phase.get(), two.pairing.step.get()]).toEqual(["unpaired", { name: "failed", line: "Pairing is under way in another window of this browser." }]);
+    expect([await keys.pending(), f.requests.length - sent, one.pairing.step.get()]).toEqual([record, 0, WAITING]);
+    // John compares the code in the first window and answers at hera: that window is paired.
+    f.on("GET", "/v1/sync", ONE_ITEM());
+    await clock.advance(POLL_MS);
+    expect([one.pairing.step.get(), one.phase.get(), one.device.get()?.deviceId, one.syncState.get()]).toEqual([{ name: "paired" }, "paired", DEVICE, { name: "live" }]);
+    expect([(await keys.active())?.deviceId, await keys.pending(), locks.held("pairing")]).toEqual([DEVICE, null, { exclusive: 0, shared: 0 }]);
   });
 
   it("storageSaysWhetherItPersists", async () => {

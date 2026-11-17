@@ -35,6 +35,7 @@ import type { Identity } from "../net/client";
 import { SyncEngine } from "../net/sync";
 import type { Connection, SyncChange, SyncState } from "../net/sync";
 import { Cell } from "../observe";
+import type { LockPort } from "../ports";
 import { Cache } from "../store/cache";
 import type { CacheSnapshot, PageWrite } from "../store/cache";
 import { wipeRevoked } from "../store/db";
@@ -63,6 +64,8 @@ export interface AppEnv {
   clearTimeout: (id: unknown) => void;
   // The browser's storage manager (5.4), whose two functions are called as its own members; null in a browser without one.
   storage: { persist(): Promise<boolean>; persisted(): Promise<boolean> } | null;
+  // The browser's locks, shared by its tabs and windows (7.8): a pairing holds `pairing`.
+  locks: LockPort;
   // Told the id of each item whose served digest is not the one the page computes, while that check is on (7.6 item 5).
   onDigestMismatch: (itemId: string) => void;
 }
@@ -192,6 +195,7 @@ export class InboxApp {
     this.pairing = new PairingFlow({
       db: env.db,
       keys: this.#keys,
+      locks: env.locks,
       origin: env.origin,
       bundle: env.bundle,
       clientFor: (identity) => this.#clientFor(identity),

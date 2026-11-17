@@ -46,6 +46,11 @@ export const pairingCodesDiffer = "Pairing failed: codes differ";
 // The design, 5.2.
 export const pairingLapsed = "Pairing lapsed: run agent-inbox pair again.";
 
+// Approved by the coordinator on 2026-11-16, for the closing wave of the
+// foundation (K4: one pairing at a time for the browser); it joins C11 in the
+// documentation task.
+export const pairingInAnotherWindow = "Pairing is under way in another window of this browser.";
+
 // The design, 5.2.
 export const replacePairing = "Replace this browser's pairing?";
 

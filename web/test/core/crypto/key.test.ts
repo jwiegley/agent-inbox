@@ -78,7 +78,8 @@ describe("the key's two slots (5.2, 7.3)", () => {
     expect(await keys.active()).toBeNull();
     const staged = (await keys.pending())!;
     expect([staged.point, staged.deviceId, staged.postedAt, staged.code]).toEqual([k.point, null, null, null]);
-    expect(Object.keys(staged).sort()).toEqual(["code", "deviceId", "flow", "point", "postedAt", "privateKey"]);
+    expect(Object.keys(staged).sort()).toEqual(["code", "deviceId", "flow", "link", "point", "postedAt", "privateKey"]);
+    expect(staged.link).toBeNull();
     expect([staged.privateKey.type, staged.privateKey.extractable, staged.privateKey.usages]).toEqual(["private", false, ["sign"]]);
     expect(await signsUnder(staged.privateKey, k.point)).toBe(true);
 
@@ -178,7 +179,10 @@ describe("the key's two slots (5.2, 7.3)", () => {
     await expect(keys.accepted({ point: k.point, flow: "flow-b" }, "7c1e2b9a40d3", T0, "734394")).rejects.toThrow();
     expect(await keys.pending()).toMatchObject({ point: k.point, flow: "flow-a", deviceId: null, postedAt: null, code: null });
     await keys.accepted({ point: k.point, flow: "flow-a" }, "7c1e2b9a40d3", T0, "734394");
-    expect(await keys.pending()).toMatchObject({ point: k.point, flow: "flow-a", deviceId: "7c1e2b9a40d3", postedAt: T0, code: "734394" });
+    expect(await keys.pending()).toMatchObject({ point: k.point, flow: "flow-a", deviceId: "7c1e2b9a40d3", postedAt: T0, code: "734394", link: null });
+    // With the digest of the link's code, by which a reloaded page knows its own wait's link.
+    await keys.accepted({ point: k.point, flow: "flow-a" }, "7c1e2b9a40d3", T0, "734394", "ab".repeat(32));
+    expect((await keys.pending())?.link).toBe("ab".repeat(32));
 
     // Nor does either drop it.
     expect(await keys.dropPending({ point: other.point, flow: "flow-a" })).toBe(false);
@@ -190,7 +194,7 @@ describe("the key's two slots (5.2, 7.3)", () => {
     expect(await keys.adopt({ point: other.point, flow: "flow-a" }, "flow-b")).toBe(false);
     expect((await keys.pending())?.flow).toBe("flow-a");
     expect(await keys.adopt({ point: k.point, flow: "flow-a" }, "flow-b")).toBe(true);
-    expect(await keys.pending()).toMatchObject({ point: k.point, flow: "flow-b", deviceId: "7c1e2b9a40d3", postedAt: T0, code: "734394" });
+    expect(await keys.pending()).toMatchObject({ point: k.point, flow: "flow-b", deviceId: "7c1e2b9a40d3", postedAt: T0, code: "734394", link: "ab".repeat(32) });
     expect(await keys.dropPending({ point: k.point, flow: "flow-a" })).toBe(false);
     expect((await keys.pending())?.flow).toBe("flow-b");
     expect(await keys.dropPending({ point: k.point, flow: "flow-b" })).toBe(true);
@@ -206,12 +210,15 @@ describe("the key's two slots (5.2, 7.3)", () => {
     const { privateKey, point } = await generateKey();
     // As the store held a pending key before a record named its flow.
     await plant(db, "pending", { private_key: privateKey, point, device_id: "7c1e2b9a40d3", posted_at: T0, code: "734394" });
-    expect(await keys.pending()).toMatchObject({ point, flow: null, deviceId: "7c1e2b9a40d3" });
+    expect(await keys.pending()).toMatchObject({ point, flow: null, link: null, deviceId: "7c1e2b9a40d3" });
     expect(await keys.dropPending({ point, flow: "flow-a" })).toBe(false);
     expect(await keys.adopt({ point, flow: null }, "flow-a")).toBe(true);
     expect((await keys.pending())?.flow).toBe("flow-a");
     // A flow that is no text is no flow's.
     await plant(db, "pending", { private_key: privateKey, point, device_id: "7c1e2b9a40d3", posted_at: T0, code: "734394", flow: 7 });
+    expect(await keys.pending()).toBeNull();
+    // Nor is a link that is no text a key's record.
+    await plant(db, "pending", { private_key: privateKey, point, device_id: "7c1e2b9a40d3", posted_at: T0, code: "734394", link: 7, flow: "flow-a" });
     expect(await keys.pending()).toBeNull();
   });
 

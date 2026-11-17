@@ -11,6 +11,7 @@ const constants: [string, string][] = [
   ["pairThisBrowser", "Pair this browser"],
   ["pairingCodesDiffer", "Pairing failed: codes differ"],
   ["pairingLapsed", "Pairing lapsed: run agent-inbox pair again."],
+  ["pairingInAnotherWindow", "Pairing is under way in another window of this browser."],
   ["pairingHeraDidNotAnswer", "Pairing failed: hera did not answer"],
   ["pairingKeysUnusable", "Pairing failed: this device's keys could not be used"],
   ["replacePairing", "Replace this browser's pairing?"],

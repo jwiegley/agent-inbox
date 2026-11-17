@@ -32,18 +32,29 @@
 // flow names and drops only the record it holds: what another tab's flow
 // keeps there is that flow's business, whatever this one fails at.
 //
+// And the browser makes one pairing at a time: a flow holds the exclusive
+// lock `pairing` (core/ports.ts) from its tap, or from the open at which it
+// took a wait up, until its commit, its failure or its lapse. A tab that is
+// offered a code while another holds the lock touches nothing, and says that
+// a pairing is under way in another window; a tab opened meanwhile leaves the
+// wait to the tab that holds it. The link of a flow's own wait, offered to it
+// again, is left alone.
+//
 // The step changes at once, with what the flow is about; the key store
 // follows. No method here rejects: what fails is a step with its line.
 import { comparisonCode } from "../crypto/comparison";
 import { generateKey } from "../crypto/key";
 import type { KeyStore, NewKey, PendingKey, PendingRef } from "../crypto/key";
-import { groupCode, notAPairingLink, pairingCodesDiffer, pairingHeraDidNotAnswer, pairingKeysUnusable, pairingLapsed } from "../lines";
+import { groupCode, notAPairingLink, pairingCodesDiffer, pairingHeraDidNotAnswer, pairingInAnotherWindow, pairingKeysUnusable, pairingLapsed } from "../lines";
 import { GatewayError } from "../net/client";
 import type { GatewayClient, Identity } from "../net/client";
 import { pair, sync } from "../net/endpoints";
 import { Cell } from "../observe";
+import { LOCK_PAIRING } from "../ports";
+import type { LockPort } from "../ports";
 import { commitPairing } from "../store/db";
 import type { Commit } from "../store/db";
+import { toHex, utf8 } from "../wire/hex";
 import { newUuid } from "../wire/ids";
 import { codeFromPaste } from "./pairLink";
 
@@ -75,6 +86,8 @@ export interface PairingDeps {
   // The page's database, which the commit writes: the nine stores in one transaction.
   db: IDBDatabase;
   keys: KeyStore;
+  // The browser's locks, shared by its tabs and windows: the flow asks for `pairing` alone.
+  locks: LockPort;
   // The page's own origin, as `location.origin` spells it: it goes in the pairing body and into the comparison code.
   origin: string;
   // The bundle id, 64 hex, which the pairing body and every poll report.
@@ -137,6 +150,16 @@ interface Turn {
   // The pending record the turn holds: the one it staged, or the one whose
   // wait it took up. Null while it holds none, and once the key is the active one.
   own: PendingRef | null;
+  // The digest of the one-time code the turn's pairing was posted with; null where it is not known.
+  link: string | null;
+  // Lets go of the lock `pairing`, and resolves once it is free again; null while the turn does not hold it.
+  release: (() => Promise<void>) | null;
+}
+
+// The SHA-256 of a one-time code, in hex: what a pending record keeps of the
+// link it was posted with, the code itself being spent and kept nowhere.
+async function linkOf(code: string): Promise<string> {
+  return toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(code))));
 }
 
 // hera's own refusal, or null: no answer, an answer that cannot be read, or
@@ -180,6 +203,7 @@ export class PairingFlow {
 
   readonly #db: IDBDatabase;
   readonly #keys: KeyStore;
+  readonly #locks: LockPort;
   readonly #origin: string;
   readonly #bundle: string;
   readonly #fn: Functions;
@@ -193,6 +217,7 @@ export class PairingFlow {
   constructor(deps: PairingDeps) {
     this.#db = deps.db;
     this.#keys = deps.keys;
+    this.#locks = deps.locks;
     this.#origin = deps.origin;
     this.#bundle = deps.bundle;
     this.#fn = detached(deps);
@@ -202,16 +227,37 @@ export class PairingFlow {
   // Nothing is sent: the step becomes `ready`, and waits for the tap.
   //
   // While `posting`, and once hera has taken the device, the offer is
-  // ignored. While `confirm` it replaces the wait: the poll stops, the
-  // pending key the wait held is dropped, and the step is `ready` for the
-  // new code.
+  // ignored. So is the link of the flow's own wait, opened or pasted again:
+  // the wait goes on. Any other code offered while `confirm` replaces the
+  // wait: the poll stops, the pending key the wait held is dropped, the lock
+  // is let go, and the step is `ready` for the new code.
+  //
+  // While another tab or window of the browser is pairing, the offer touches
+  // nothing, and the step is `failed` with the line that says so.
   async offer(code: string): Promise<void> {
+    let link: string | null;
+    try {
+      link = await linkOf(code);
+    } catch {
+      // A browser that cannot hash knows no link again, and makes no key either.
+      link = null;
+    }
     const step = this.step.get().name;
     if (step === "posting" || this.#turn?.committing === true) return;
     const before = this.#turn;
+    if (before !== null && before.own !== null && link !== null && before.link === link) return;
     const turn = this.#take();
     this.#code = code;
     if (before !== null) await this.#leave(before);
+    if (!this.#isCurrent(turn)) return;
+    const free = await this.#pairingIsFree();
+    if (!this.#isCurrent(turn)) return;
+    if (!free) {
+      this.#turn = null;
+      this.#code = null;
+      this.step.set({ name: "failed", line: pairingInAnotherWindow });
+      return;
+    }
     let replacing: boolean;
     try {
       replacing = (await this.#keys.active()) !== null;
@@ -245,30 +291,45 @@ export class PairingFlow {
     if (before !== null) await this.#leave(before);
   }
 
-  // The tap, from `ready` only: asks for persistent storage, makes the key
-  // and stages it as the pending one, posts the pairing, and checks hera's
-  // comparison code against the page's own. It resolves when the wait has
-  // begun, in `confirm`, or the attempt has failed; the wait goes on by
-  // itself.
+  // The tap, from `ready` only: asks for the lock `pairing` and for
+  // persistent storage, makes the key and stages it as the pending one, posts
+  // the pairing, and checks hera's comparison code against the page's own. It
+  // resolves when the wait has begun, in `confirm`, or the attempt has
+  // failed; the wait goes on by itself. Where another tab or window holds the
+  // lock, the attempt ends at once with the line that says so: no key is made
+  // and nothing is sent.
   async pair(): Promise<void> {
     const code = this.#code;
     if (this.step.get().name !== "ready" || code === null) return;
     const turn = this.#take();
     this.#code = null;
     this.step.set({ name: "posting" });
+    // The browser's one pairing is this flow's from the tap, if it is no other's.
+    const locking = this.#acquire();
     try {
-      // Asked first, within the tap, which is the user's gesture (5.4).
+      // Asked within the tap, which is the user's gesture (5.4).
       await this.#fn.persist();
     } catch {
       // Whatever the browser answers, the pairing goes on; Settings says which holds.
     }
-    if (this.#turn !== turn) return;
+    const release = await locking;
+    if (!this.#isCurrent(turn)) {
+      // The turn ended before the lock was its own: nothing else lets it go.
+      await release?.();
+      return;
+    }
+    if (release === null) {
+      await this.#fail(turn, pairingInAnotherWindow);
+      return;
+    }
+    turn.release = release;
     let key: NewKey;
     let own: string;
     let mine: PendingRef;
     try {
       key = await this.#fn.generateKey();
       own = await comparisonCode(code, key.point, this.#origin);
+      turn.link = await linkOf(code);
       if (this.#turn !== turn) return;
       // Held from before the write is asked for, so that whatever ends the turn meanwhile drops the key after it.
       mine = { point: key.point, flow: this.#id };
@@ -299,7 +360,7 @@ export class PairingFlow {
       return;
     }
     try {
-      await this.#keys.accepted(mine, deviceId, postedAt, own);
+      await this.#keys.accepted(mine, deviceId, postedAt, own, turn.link);
     } catch {
       // A pending key without its device id could never be committed, and one that is another flow's is not this attempt's.
       await this.#fail(turn, pairingKeysUnusable);
@@ -311,23 +372,41 @@ export class PairingFlow {
   }
 
   // At each open of the page: takes up a wait that a reload interrupted, and
-  // holds its pending record from then on. A pending key that hera named
-  // less than 600 s ago resumes its wait, in `confirm` with the code it kept;
-  // one named longer ago is dropped, with the lapse's line; one hera never
-  // named is dropped, and the step stays `idle`. It does nothing unless the
-  // step is `idle` with nothing in flight.
+  // holds its pending record, and the lock, from then on. A pending key that
+  // hera named less than 600 s ago resumes its wait, in `confirm` with the
+  // code it kept; one named longer ago is dropped, with the lapse's line; one
+  // hera never named is dropped, and the step stays `idle`. It does nothing
+  // unless the step is `idle` with nothing in flight.
+  //
+  // A pending key whose lock another tab or window holds is that tab's
+  // pairing, on its way: this open touches nothing.
   async resume(): Promise<void> {
     if (this.step.get().name !== "idle" || this.#turn !== null) return;
     const turn = this.#take();
-    let pending: PendingKey | null;
-    try {
-      pending = await this.#keys.pending();
-    } catch {
-      pending = null;
+    if ((await this.#readPending()) === null || !this.#isCurrent(turn)) {
+      if (this.#isCurrent(turn)) this.#turn = null;
+      return;
     }
-    if (!this.#isCurrent(turn)) return;
+    const release = await this.#acquire();
+    if (!this.#isCurrent(turn)) {
+      await release?.();
+      return;
+    }
+    if (release === null) {
+      this.#turn = null;
+      return;
+    }
+    turn.release = release;
+    // Read again, the lock held: the flow that had it may have ended meanwhile, and taken its record with it.
+    const pending = await this.#readPending();
+    // Whatever took the turn's place meanwhile let go of what the turn held then, and no more.
+    if (!this.#isCurrent(turn)) {
+      await this.#leave(turn);
+      return;
+    }
     if (pending === null) {
       this.#turn = null;
+      await this.#leave(turn);
       return;
     }
     const { deviceId, postedAt, code } = pending;
@@ -336,6 +415,7 @@ export class PairingFlow {
     if (deviceId === null || postedAt === null || code === null) {
       this.#turn = null;
       await this.#drop(read);
+      await this.#leave(turn);
       return;
     }
     const mine: PendingRef = { point: pending.point, flow: this.#id };
@@ -346,13 +426,18 @@ export class PairingFlow {
       taken = false;
     }
     // Whatever took the turn's place meanwhile dropped nothing: the record stays for the next open.
-    if (!this.#isCurrent(turn)) return;
+    if (!this.#isCurrent(turn)) {
+      await this.#leave(turn);
+      return;
+    }
     if (!taken) {
       // The record changed under the open, or could not be written: it is not this flow's.
       this.#turn = null;
+      await this.#leave(turn);
       return;
     }
     turn.own = mine;
+    turn.link = pending.link;
     if (this.#fn.now() - postedAt >= PENDING_MS) {
       await this.#fail(turn, pairingLapsed);
       return;
@@ -362,8 +447,9 @@ export class PairingFlow {
   }
 
   // Ends whatever is in flight: the wait stops, the pending key it held is
-  // dropped, the code is forgotten, and the step is `idle`. Once hera has
-  // taken the device it does nothing: the commit is never given up.
+  // dropped, the lock is let go, the code is forgotten, and the step is
+  // `idle`. Once hera has taken the device it does nothing: the commit is
+  // never given up.
   async cancel(): Promise<void> {
     if (this.#turn?.committing === true) return;
     const before = this.#turn;
@@ -387,7 +473,7 @@ export class PairingFlow {
   // A new turn in place of the one before it, which is ended.
   #take(): Turn {
     this.#turn?.stop.abort();
-    const turn: Turn = { stop: new AbortController(), committing: false, wake: null, own: null };
+    const turn: Turn = { stop: new AbortController(), committing: false, wake: null, own: null, link: null, release: null };
     this.#turn = turn;
     return turn;
   }
@@ -402,11 +488,69 @@ export class PairingFlow {
     await this.#leave(turn);
   }
 
-  // What a turn that ended unpaired leaves behind: the pending key it held is dropped.
+  // What a turn that ended leaves behind: the pending key it held is dropped,
+  // and then the lock is let go, so that the browser's next pairing finds
+  // neither. It resolves once the lock is free.
   async #leave(turn: Turn): Promise<void> {
     const own = turn.own;
     turn.own = null;
     if (own !== null) await this.#drop(own);
+    const release = turn.release;
+    turn.release = null;
+    if (release !== null) await release();
+  }
+
+  // The pending record, or null: none is kept, or the store cannot be read.
+  async #readPending(): Promise<PendingKey | null> {
+    try {
+      return await this.#keys.pending();
+    } catch {
+      return null;
+    }
+  }
+
+  // Asks for the lock `pairing`, exclusively and without waiting (7.8). It
+  // resolves with the way to let the lock go, which itself resolves once the
+  // lock is free again; or with null where another tab or window of the
+  // browser holds it, and where the browser will not say, since a pairing
+  // that cannot know it is the only one is not begun.
+  #acquire(): Promise<(() => Promise<void>) | null> {
+    return new Promise((resolve) => {
+      let letGo: () => void = () => {};
+      const kept = new Promise<void>((done) => {
+        letGo = done;
+      });
+      let asked: Promise<void>;
+      try {
+        asked = this.#locks.request(LOCK_PAIRING, { mode: "exclusive", ifAvailable: true }, async (granted) => {
+          if (!granted) {
+            resolve(null);
+            return;
+          }
+          resolve(async () => {
+            letGo();
+            // The request settles once the lock has been let go.
+            await asked.catch(() => undefined);
+          });
+          await kept;
+        });
+      } catch {
+        resolve(null);
+        return;
+      }
+      asked.catch(() => resolve(null));
+    });
+  }
+
+  // Whether no tab or window of the browser is pairing now: the lock is
+  // asked for and let go at once. A flow asks this only while it holds no
+  // lock itself.
+  async #pairingIsFree(): Promise<boolean> {
+    try {
+      return await this.#locks.request(LOCK_PAIRING, { mode: "exclusive", ifAvailable: true }, async (granted) => granted);
+    } catch {
+      return false;
+    }
   }
 
   // Deletes the pending record `ref` means, where the store still holds that one.
@@ -497,6 +641,8 @@ export class PairingFlow {
     }
     turn.own = null;
     this.step.set({ name: "paired" });
+    // The pairing is made: the lock is free for the browser's next.
+    await this.#leave(turn);
     try {
       await this.#fn.onPaired(deviceId);
     } catch {
