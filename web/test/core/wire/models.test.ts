@@ -720,7 +720,7 @@ describe("WireModelsDamageTests.swift", () => {
     // An event that is missing its data is named by the key it lacks.
     expect(undecodable("item", undefined)).toBe("keyNotFound at data");
     const missing = decodeEvent(parseJson('{"seq": 1, "at": "2026-11-07T22:10:03.000Z", "type": "item"}'));
-    expect(missing.payload).toEqual({ type: "undecodable", what: "keyNotFound at data" });
+    expect(missing.payload).toEqual({ type: "undecodable", what: "keyNotFound at data", itemId: null });
   });
 
   it("thePathRunsFromTheTopOfThePage", () => {
@@ -732,7 +732,7 @@ describe("WireModelsDamageTests.swift", () => {
     const changedPage = whole.replace(ROSTER_EVENT, event);
     expect(changedPage).not.toBe(whole);
     const r = decodeSyncResponse(parseJson(changedPage));
-    expect(payloadOf(r.events[1])).toEqual({ type: "undecodable", what: "dataCorrupted at events[1].data.since" });
+    expect(payloadOf(r.events[1])).toEqual({ type: "undecodable", what: "dataCorrupted at events[1].data.since", itemId: "qna:7d0e4b1c9a2f" });
   });
 });
 
@@ -1129,5 +1129,24 @@ describe("a page read part by part (C0.2, C2.4)", () => {
   it("onlyTextThatIsNoJsonIsRefusedBeforeAReaderSeesIt", () => {
     expect(parseJsonByParts('{"a": 1.5, "b": "\\ud800", "c": [9007199254740993]}')).toEqual({ a: 1.5, b: "\uD800", c: [9007199254740992] });
     for (const bad of ["{", "", "[1,]", "nope"]) expect(refusal(() => parseJsonByParts(bad), bad).message).toBe("dataCorrupted");
+  });
+});
+
+// The closing wave's S5 (the whole-branch review, bytes 4): a snapshot that
+// cannot be read still says which item it is of.
+describe("an item event that cannot be read (C0.2, C2.1)", () => {
+  it("anItemEventThatCannotBeReadStillNamesItsItem", () => {
+    const event = (data: JsonValue): JsonValue => ({ seq: 1044, at: "2026-11-07T22:10:02.000Z", type: "item", data });
+    // The id is read by itself, where it is an item's id.
+    expect(payloadOf(decodeEvent(event({ ...sample("c17-poll"), ask: 7 })))).toEqual({ type: "undecodable", what: "typeMismatch at data.ask", itemId: "qna:2b3b5c56de32" });
+    expect(payloadOf(decodeEvent(event({ id: "chat:48d63b54-1793914207" })))).toEqual({ type: "undecodable", what: "keyNotFound at data.seq", itemId: "chat:48d63b54-1793914207" });
+    // Anything else names no item: an id out of its form, one that is no text, none at all, and data that is no object.
+    const nameless: JsonValue[] = [{ ...sample("c17-poll"), id: "qna:2b3b5c56de32/answer" }, { ...sample("c17-poll"), id: 7 }, { ask: "x" }, [sample("c17-poll")], "qna:2b3b5c56de32", null];
+    for (const data of nameless)
+      expect(payloadOf(decodeEvent(event(data))), JSON.stringify(data).slice(0, 40)).toMatchObject({ type: "undecodable", itemId: null });
+    // An inherited name is no key of the data.
+    expect(payloadOf(decodeEvent(event(JSON.parse('{"__proto__": {"id": "qna:2b3b5c56de32"}}') as JsonValue)))).toMatchObject({ itemId: null });
+    // Only an item event names one: a message that cannot be read has no item, whatever its data holds.
+    expect(payloadOf(decodeEvent({ seq: 1045, at: "2026-11-07T22:10:02.000Z", type: "message", data: { id: "qna:2b3b5c56de32" } }))).toMatchObject({ type: "undecodable", itemId: null });
   });
 });

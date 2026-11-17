@@ -104,6 +104,10 @@ export interface PageWrite {
   // Null when the page brought no health that could be read; the health kept then stays.
   health: Health | null;
   roster: Device[];
+  // The ids of the items whose last snapshot in the page could not be read:
+  // what the cache keeps of each, the page's own earlier snapshot included,
+  // is marked `superseded`. Left out for none.
+  superseded?: string[];
   // Set only for the page that reached `head`.
   syncedAt: number | null;
   // When the page was read, by the page's clock. The first page a cache
@@ -116,7 +120,9 @@ export interface PageWrite {
 // What the cache keeps of a served item: null when the item is in no run of
 // the unread stream; else a copy without its context, and, for a Positron
 // item, in its withheld form whatever the gateway sent (C1.6). `item` is left
-// as it was; a personal item's copy shares its parts with it.
+// as it was; a personal item's copy shares its parts with it. The copy
+// carries the item's `superseded`, which is false for every item the wire
+// brought.
 export function cachedForm(item: Item): Item | null {
   if (item.stream === null) return null;
   const kept = item.positron ? withheldForm(item) : { ...item };
@@ -149,8 +155,11 @@ function epochOf(kept: unknown): string {
   return kept;
 }
 
+// A snapshot as it was kept. The mark `superseded` is the cache's own, and no key of the wire, so it is read here.
 function itemOf(kept: unknown): Item {
-  return decodeItem(jsonOf(kept), "item");
+  const item = decodeItem(jsonOf(kept), "item");
+  item.superseded = typeof kept === "object" && kept !== null && "superseded" in kept && kept.superseded === true;
+  return item;
 }
 
 function countsOf(kept: unknown): Counts | null {
@@ -188,6 +197,21 @@ function keep(store: IDBObjectStore, item: Item): void {
   const form = cachedForm(item);
   if (form === null) store.delete(ITEM + item.id);
   else store.put(form, ITEM + item.id);
+}
+
+// Marks the snapshot kept of the item `id`, when one is kept, as
+// `superseded`: hera has sent a later snapshot of the item, which could not
+// be read (C0.2), so the kept one is no longer the item as it stands, and is
+// shown as needing the pane until a snapshot that can be read takes its
+// place (wire/item.ts). The read and the write are requests of the caller's
+// transaction, made in its order: the read sees what an earlier request of
+// the same transaction kept.
+function supersede(store: IDBObjectStore, id: string): void {
+  const read = store.get(ITEM + id);
+  read.addEventListener("success", () => {
+    const kept: unknown = read.result;
+    if (typeof kept === "object" && kept !== null) store.put({ ...kept, superseded: true }, ITEM + id);
+  });
 }
 
 export class Cache {
@@ -245,6 +269,7 @@ export class Cache {
       const found = { written: false, epoch: epochOf(epoch), cursor: cursorOf(cursor) };
       if (found.epoch !== at.epoch || found.cursor !== at.cursor || page.next < found.cursor) return found;
       for (const item of page.items) keep(store, item);
+      for (const id of page.superseded ?? []) supersede(store, id);
       store.put(page.counts, COUNTS);
       store.put(page.roster, ROSTER);
       if (page.health !== null) store.put(page.health, HEALTH);
@@ -258,18 +283,20 @@ export class Cache {
   // Takes the event `seq` of the stream for a writer that stands at `at`. It
   // is written only where the cache is the writer's, its cursor is not behind
   // the writer, and the cursor is below `seq`: the event's item is kept or
-  // deleted, or its device takes the place of the roster's entry of the same
-  // device id, or joins the roster, and the cursor becomes `seq`. Where the
-  // cursor is at `seq` or past it, the cache has the event already, from
-  // another writer, and nothing is written.
-  applyEvent(seq: number, change: { item?: Item; device?: Device }, at: Stand): Promise<Found> {
-    const { item, device } = change;
+  // deleted, or the snapshot kept of the item `superseded` is marked so, or
+  // its device takes the place of the roster's entry of the same device id,
+  // or joins the roster, and the cursor becomes `seq`. Where the cursor is at
+  // `seq` or past it, the cache has the event already, from another writer,
+  // and nothing is written.
+  applyEvent(seq: number, change: { item?: Item; device?: Device; superseded?: string }, at: Stand): Promise<Found> {
+    const { item, device, superseded } = change;
     const ask = (store: IDBObjectStore): IDBRequest[] =>
       device === undefined ? [store.get(EPOCH), store.get(CURSOR)] : [store.get(EPOCH), store.get(CURSOR), store.get(ROSTER)];
     return this.#change(ask, (store, [epoch, cursor, kept]) => {
       const found = { written: false, epoch: epochOf(epoch), cursor: cursorOf(cursor) };
       if (movedUnder(at, found) || seq <= found.cursor) return found;
       if (item !== undefined) keep(store, item);
+      if (superseded !== undefined) supersede(store, superseded);
       if (device !== undefined) {
         const roster = rosterOf(kept) ?? [];
         const place = roster.findIndex((entry) => entry.device_id === device.device_id);

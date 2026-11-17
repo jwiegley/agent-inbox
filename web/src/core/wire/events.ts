@@ -6,6 +6,7 @@ import { DecodeError, asObject, bool, int, json, nat, partOrNull, str, strArr, s
 import type { Read } from "./decode";
 import { decodeDevice } from "./device";
 import type { Device } from "./device";
+import { isItemId } from "./ids";
 import { decodeItem, decodeReason } from "./item";
 import type { Item, Reason } from "./item";
 import type { JsonObject, JsonValue } from "./json";
@@ -86,8 +87,12 @@ export type EventPayload =
   | { type: "unknown"; name: string }
   // A listed type whose data could not be read: the kind of the decoding error
   // and where it arose (`dataCorrupted at data.since`), never the value it
-  // refused, which can be a Positron item's text (C1.6). Passed over like an unknown one.
-  | { type: "undecodable"; what: string };
+  // refused, which can be a Positron item's text (C1.6). Passed over like an
+  // unknown one, but for this: `itemId` is the id of the item that an `item`
+  // event's data names, read by itself where it is an item's id, and null
+  // otherwise, so that a snapshot the page keeps of that item is not left
+  // standing as if it were the item (C0.2).
+  | { type: "undecodable"; what: string; itemId: string | null };
 
 // One entry of the gateway's event log (C2.1): `{"seq", "at", "type", "data"}`, the data read into `payload`.
 export interface WireEvent {
@@ -168,9 +173,18 @@ function dataReader(type: string): ((data: JsonValue, at: string) => EventPayloa
   }
 }
 
-// The payload for data that could not be read: the error's own words, which name a kind and a place and never a value.
-function undecodable(error: DecodeError): EventPayload {
-  return { type: "undecodable", what: error.message };
+// The id that the data of an `item` event names, when the data is an object
+// whose own `id` is an item's id (C0.5); null for anything else.
+function itemIdOf(data: JsonValue): string | null {
+  if (typeof data !== "object" || data === null || Array.isArray(data) || !Object.hasOwn(data, "id")) return null;
+  const id = data["id"];
+  return typeof id === "string" && isItemId(id) ? id : null;
+}
+
+// The payload for data that could not be read: the error's own words, which
+// name a kind and a place and never a value, and the item the data names.
+function undecodable(error: DecodeError, itemId: string | null = null): EventPayload {
+  return { type: "undecodable", what: error.message, itemId };
 }
 
 // The payload of an event. A type this build does not list is `unknown`, and
@@ -182,10 +196,11 @@ function decodePayload(event: JsonObject, type: string, path: string): EventPayl
   if (read === null) return { type: "unknown", name: type };
   const at = under(path, "data");
   if (!Object.hasOwn(event, "data")) return undecodable(new DecodeError("keyNotFound", at));
+  const data = event["data"] ?? null;
   try {
-    return read(event["data"] ?? null, at);
+    return read(data, at);
   } catch (error) {
-    if (error instanceof DecodeError) return undecodable(error);
+    if (error instanceof DecodeError) return undecodable(error, type === "item" ? itemIdOf(data) : null);
     throw error;
   }
 }

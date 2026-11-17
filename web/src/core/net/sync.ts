@@ -142,6 +142,8 @@ export interface Connection {
 export interface SyncChange {
   // The ids of the items read, each once, in the order they came. An item
   // that has left the unread stream is named too: the cache has dropped it.
+  // So is one whose snapshot could not be read: what the cache keeps of it
+  // is marked as needing the pane (wire/item.ts).
   items: string[];
   // The chat messages (C2.2) and the holds (C2.3) read, in their order. The cache keeps neither (7.3).
   messages: ChatMessage[];
@@ -250,17 +252,32 @@ function changeOf(part: Partial<SyncChange>): SyncChange {
 }
 
 // The ids of the items, each once, in the order they first came.
-function idsOf(items: readonly Item[]): string[] {
+function idsOf(items: readonly { id: string }[]): string[] {
   return [...new Set(items.map((item) => item.id))];
 }
 
-// An item of a page, with the seq of the event that brought it.
-interface Brought { seq: number; item: Item }
+// What an `item` event of a page brought, with the event's seq: the item's
+// id, and its snapshot, or null where the snapshot could not be read.
+interface Brought { seq: number; id: string; item: Item | null }
+
+// What the cache is given of `brought`, in its order: the snapshots that were
+// read, and the ids of the items whose last snapshot among them was not, so
+// that what is kept of each is marked (store/cache.ts).
+function writesOf(brought: readonly Brought[]): { items: Item[]; superseded: string[] } {
+  const items: Item[] = [];
+  const unread = new Map<string, boolean>();
+  for (const entry of brought) {
+    if (entry.item !== null) items.push(entry.item);
+    unread.set(entry.id, entry.item === null);
+  }
+  return { items, superseded: [...unread].filter(([, last]) => last).map(([id]) => id) };
+}
 
 // What a page's events hold, in the page's order. A `roster` event is passed
 // over, the page's `roster` being the whole roster, and so is an event of a
 // type this build does not list. An event whose envelope or data could not be
-// read is counted.
+// read is counted; one of them that still names its item is kept among the
+// items, with no snapshot.
 function readEvents(events: readonly (WireEvent | null)[]): { items: Brought[]; messages: ChatMessage[]; holds: Hold[]; unreadable: number } {
   const items: Brought[] = [];
   const messages: ChatMessage[] = [];
@@ -273,10 +290,13 @@ function readEvents(events: readonly (WireEvent | null)[]): { items: Brought[]; 
     }
     const payload = event.payload;
     switch (payload.type) {
-      case "item": items.push({ seq: event.seq, item: payload.item }); break;
+      case "item": items.push({ seq: event.seq, id: payload.item.id, item: payload.item }); break;
       case "message": messages.push(payload.message); break;
       case "hold": holds.push(payload.hold); break;
-      case "undecodable": unreadable += 1; break;
+      case "undecodable":
+        unreadable += 1;
+        if (payload.itemId !== null) items.push({ seq: event.seq, id: payload.itemId, item: null });
+        break;
       case "roster":
       case "unknown": break;
     }
@@ -588,12 +608,12 @@ export class SyncEngine {
       const atHead = page.next === page.head;
       if (!atHead && page.next <= at.cursor) throw new SyncStalled();
       const { items: brought, messages, holds, unreadable } = readEvents(page.events);
-      const items = brought.map((entry) => entry.item);
+      const items = writesOf(brought).items;
       const now = this.#fn.now();
       await this.#keep(brought, { next: page.next, counts: page.counts, health: page.health, roster: page.roster, syncedAt: atHead ? now : null, at: now }, at);
       this.#at = { epoch: at.epoch, cursor: Math.max(at.cursor, page.next) };
       this.#count(unreadable);
-      this.#report({ items: idsOf(items), messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit, serverTime: atHead ? page.server_time : null });
+      this.#report({ items: idsOf(brought), messages, holds, counts: page.counts, health: page.health, roster: page.roster, audit: page.audit, serverTime: atHead ? page.server_time : null });
       signal.throwIfAborted();
       if (atHead) this.#connect({ lastHeardMs: now, lastSyncedMs: now, refusalLine: null, clockOff: false, fault: null });
       await this.#checkDigests(items, signal);
@@ -610,11 +630,11 @@ export class SyncEngine {
   // it, the events above the cursor are written from there, with what the
   // page carries beside them. Throws CacheMoved where the cache was replaced
   // or emptied under the engine.
-  async #keep(brought: readonly Brought[], page: Omit<PageWrite, "items">, at: Stand): Promise<void> {
+  async #keep(brought: readonly Brought[], page: Omit<PageWrite, "items" | "superseded">, at: Stand): Promise<void> {
     let from = at.cursor;
     for (;;) {
-      const items = brought.filter((entry) => entry.seq > from).map((entry) => entry.item);
-      const found = await this.#kept(this.#cache.applyPage({ ...page, items }, { epoch: at.epoch, cursor: from }));
+      const writes = writesOf(brought.filter((entry) => entry.seq > from));
+      const found = await this.#kept(this.#cache.applyPage({ ...page, ...writes }, { epoch: at.epoch, cursor: from }));
       if (movedUnder({ epoch: at.epoch, cursor: from }, found)) throw new CacheMoved();
       if (found.written || found.cursor >= page.next) return;
       from = found.cursor;
@@ -690,7 +710,9 @@ export class SyncEngine {
     this.#report({});
   }
 
-  // One event of the stream. One whose seq is not above the engine's own
+  // One event of the stream. An `item` event whose snapshot could not be
+  // read marks what the cache keeps of its item, is counted, and names the
+  // item in its change. One whose seq is not above the engine's own
   // place was taken by this engine already, from its sync, and reported
   // then: it is left alone, and nothing is reported. Else it is taken
   // (#take): an item and a device are written with the cursor in one
@@ -725,9 +747,10 @@ export class SyncEngine {
         this.#report({});
         return;
       case "undecodable":
-        await this.#take(seq, {});
+        // A snapshot that could not be read: what the cache keeps of its item is marked, with the cursor.
+        await this.#take(seq, payload.itemId === null ? {} : { superseded: payload.itemId });
         this.#count(1);
-        this.#report({});
+        this.#report({ items: payload.itemId === null ? [] : [payload.itemId] });
         return;
     }
   }
@@ -737,7 +760,7 @@ export class SyncEngine {
   // or past it already, by another tab's write (7.8). Either way the engine's
   // place becomes `seq`. Throws CacheMoved where the cache was replaced or
   // emptied under the engine, with nothing written.
-  async #take(seq: number, change: { item?: Item; device?: Device }): Promise<void> {
+  async #take(seq: number, change: { item?: Item; device?: Device; superseded?: string }): Promise<void> {
     const at = await this.#place();
     const found = await this.#kept(this.#cache.applyEvent(seq, change, at));
     if (movedUnder(at, found)) throw new CacheMoved();

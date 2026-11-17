@@ -15,7 +15,7 @@ import { decodeDevice } from "../../../src/core/wire/device";
 import type { Device } from "../../../src/core/wire/device";
 import { decodeHealth } from "../../../src/core/wire/health";
 import type { Health } from "../../../src/core/wire/health";
-import { decodeItem, withheldForm } from "../../../src/core/wire/item";
+import { decodeItem, hasUnknownValues, withheldForm } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
@@ -131,7 +131,7 @@ async function applyPage(write: PageWrite, expectCursor: number): Promise<boolea
   return (await cache.applyPage(write, await at(expectCursor))).written;
 }
 
-async function applyEvent(seq: number, change: { item?: Item; device?: Device }): Promise<boolean> {
+async function applyEvent(seq: number, change: { item?: Item; device?: Device; superseded?: string }): Promise<boolean> {
   return (await cache.applyEvent(seq, change, await at())).written;
 }
 
@@ -698,5 +698,50 @@ describe("a cache that cannot be read (7.3)", () => {
     expect(await cache.roster()).toEqual([phone]);
     await plant(db, "roster", {});
     await expect(cache.roster()).rejects.toBeInstanceOf(DecodeError);
+  });
+});
+
+// The closing wave's S5 (the whole-branch review, bytes 4): an update to a
+// kept item that could not be read marks the kept snapshot.
+describe("a kept snapshot whose update could not be read (C0.2)", () => {
+  it("anUpdateThatCannotBeReadMarksTheKeptSnapshotUntilAReadableOneArrives", async () => {
+    await applyPage(page([poll("a"), poll("b")], 10), 0);
+    expect((await cache.read()).items.map((kept) => [kept.id, kept.superseded, hasUnknownValues(kept)])).toEqual([["qna:aaaaaaaaaaaa", false, false], ["qna:bbbbbbbbbbbb", false, false]]);
+    // Event 11 is a snapshot of the first that could not be read: the kept one is marked, in the transaction that moves the cursor.
+    expect(await applyEvent(11, { superseded: "qna:aaaaaaaaaaaa" })).toBe(true);
+    const marked = await cache.read();
+    expect(marked.cursor).toBe(11);
+    expect(marked.items.map((kept) => [kept.id, kept.superseded, hasUnknownValues(kept)])).toEqual([["qna:aaaaaaaaaaaa", true, true], ["qna:bbbbbbbbbbbb", false, false]]);
+    // Nothing else of the snapshot changed.
+    expect({ ...marked.items[0], superseded: false }).toEqual(cachedForm(poll("a")));
+    expect((await cache.itemByTag("a".repeat(16)))?.superseded).toBe(true);
+    // An event the cache has already marks nothing.
+    expect(await applyEvent(11, { superseded: "qna:bbbbbbbbbbbb" })).toBe(false);
+    expect((await cache.read()).items[1]?.superseded).toBe(false);
+    // A readable snapshot takes the marked one's place, and the mark with it.
+    expect(await applyEvent(12, { item: poll("a", { ask: "read again" }) })).toBe(true);
+    expect((await cache.read()).items.map((kept) => [kept.ask, kept.superseded])[0]).toEqual(["read again", false]);
+    // An item the cache does not keep is not made by the mark: the cursor moves alone.
+    expect(await applyEvent(13, { superseded: "qna:cccccccccccc" })).toBe(true);
+    expect([(await cache.read()).cursor, (await cache.read()).items.length]).toEqual([13, 2]);
+  });
+
+  it("aPageMarksWhatItsLastSnapshotOfAnItemCouldNotBeRead", async () => {
+    await applyPage(page([poll("a"), poll("b"), poll("c")], 10), 0);
+    // The page's events, in order: a's snapshot that could not be read; b's readable one, and then one that could not be read;
+    // c's that could not be read, and then a readable one; and d's, which the cache never kept, that could not be read.
+    const write = page([poll("b", { ask: "b in the page" }), poll("c", { ask: "c in the page" })], 20,
+      { superseded: ["qna:aaaaaaaaaaaa", "qna:bbbbbbbbbbbb", "qna:dddddddddddd"] });
+    expect(await applyPage(write, 10)).toBe(true);
+    expect((await cache.read()).items.map((kept) => [kept.id, kept.ask, kept.superseded])).toEqual([
+      ["qna:aaaaaaaaaaaa", poll("a").ask, true],
+      ["qna:bbbbbbbbbbbb", "b in the page", true],
+      ["qna:cccccccccccc", "c in the page", false],
+    ]);
+    // A page overtaken on its way marks nothing.
+    expect(await applyPage(page([], 30, { superseded: ["qna:cccccccccccc"] }), 10)).toBe(false);
+    expect((await cache.read()).items[2]?.superseded).toBe(false);
+    // The served form of an item never carries the mark, whatever its document says.
+    expect(cachedForm(item("c17-poll"))?.superseded).toBe(false);
   });
 });

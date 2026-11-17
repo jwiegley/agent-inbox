@@ -69,6 +69,13 @@ export interface Item {
   tag: string;
   // The item's notification through Home Assistant (C1.2), null until there is one. Kept as the JSON it arrived as.
   notified: JsonValue | null;
+  // Not the wire's: the page's own mark. True on a kept snapshot that hera
+  // has since replaced with one this build could not read, so that what the
+  // page holds of the item is no longer what hera holds. Only the cache sets
+  // it (store/cache.ts), and a snapshot that can be read takes its place;
+  // the decoder gives false whatever the document says. Such an item is one
+  // of hasUnknownValues'.
+  superseded: boolean;
 }
 
 // Who is asking (C1.2).
@@ -467,6 +474,7 @@ export function decodeItem(raw: JsonValue, path: string = ""): Item {
     notice_action: strOrNull(item, "notice_action", path),
     tag: decodeTag(item, path),
     notified: json(item, "notified", path),
+    superseded: false,
   };
 }
 
@@ -496,7 +504,13 @@ function outside(list: ReadonlySet<string>, value: string | null): boolean {
 // the item. The item is then shown as "needs the pane" and never guessed at.
 // A field that is null is not unknown: an item in the history has no stream,
 // and an escape may name no via.
+//
+// True also for a kept snapshot that is `superseded`: hera holds a later
+// snapshot of the item, which this build could not read, so the one the page
+// holds is not understood to be the item as it stands, and must not be
+// answered from.
 export function hasUnknownValues(item: Item): boolean {
+  if (item.superseded) return true;
   if (!isKnown(KNOWN.itemKind, item.kind) || !isKnown(KNOWN.itemSource, item.source) || !isKnown(KNOWN.itemState, item.state)
     || !isKnown(KNOWN.riskLevel, item.risk.level) || !isKnown(KNOWN.itemShape, item.shape)) return true;
   if (outside(KNOWN.streamRun, item.stream) || outside(KNOWN.contextFormat, item.context_format) || outside(KNOWN.noticeAction, item.notice_action)

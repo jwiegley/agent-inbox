@@ -28,7 +28,7 @@ import { decodeDevice } from "../../../src/core/wire/device";
 import type { Device } from "../../../src/core/wire/device";
 import { decodeChatMessage, decodeHold } from "../../../src/core/wire/events";
 import { decodeHealth } from "../../../src/core/wire/health";
-import { decodeItem } from "../../../src/core/wire/item";
+import { decodeItem, hasUnknownValues } from "../../../src/core/wire/item";
 import type { Item } from "../../../src/core/wire/item";
 import { parseJson } from "../../../src/core/wire/json";
 import type { JsonObject, JsonValue } from "../../../src/core/wire/json";
@@ -596,7 +596,7 @@ describe("a page with a stray value (C0.2, C2.4)", () => {
     expect([await cache.cursor(), await cachedIds()]).toEqual([1004, [POLL]]);
     // The item that could not be read is counted, and is the only loss.
     expect(engine.unreadable.get()).toBe(1);
-    expect(changes).toEqual([pageChange({ items: [POLL, ANSWERED], health: decodeHealth({}), serverTime: "2026-11-07T22:20:05.311Z" })]);
+    expect(changes).toEqual([pageChange({ items: [POLL, YESNO, ANSWERED], health: decodeHealth({}), serverTime: "2026-11-07T22:20:05.311Z" })]);
   });
 
   it("aStrayNumberInAnOpenItemStopsNoResync", async () => {
@@ -1534,6 +1534,61 @@ describe("faults (7.4)", () => {
     expect(faultReport("internal", new TypeError("Positron text that no log may hold"))).toBe("sync fault (internal): TypeError");
     expect(faultReport("internal", "Positron text that no log may hold")).toBe("sync fault (internal): string");
     expect(faultReport("store", null)).toBe("sync fault (store): object");
+  });
+});
+
+// The closing wave's S5 (the whole-branch review, bytes 4): an update to a
+// kept item that cannot be read must not leave the old snapshot standing and
+// answerable.
+describe("an update that cannot be read (C0.2)", () => {
+  // The kept snapshots, each by its id and whether it needs the pane.
+  async function keptItems(): Promise<[string, boolean][]> {
+    return (await cache.read()).items.map((kept) => [kept.id, hasUnknownValues(kept)]);
+  }
+
+  it("aStreamedUpdateThatCannotBeReadLeavesTheKeptItemNeedingThePane", async () => {
+    await goLive(1001, [itemEvent(1001, "c17-poll"), itemEvent(1000, "prose-yesno")]);
+    expect(await keptItems()).toEqual([[POLL, false], [YESNO, false]]);
+    // hera sends the poll's next snapshot with one key of a wrong type.
+    s.push(sseOf(itemEvent(1002, "c17-poll", { ask: 7 })));
+    await settle();
+    // The cursor is past it, it is counted, and the kept poll is no longer shown as one that can be answered.
+    expect([await cache.cursor(), engine.unreadable.get()]).toEqual([1002, 1]);
+    expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
+    // The change names the poll, for the screen to read it again.
+    expect(changes.at(-1)).toEqual(change({ items: [POLL] }));
+    // A snapshot that can be read takes its place.
+    s.push(sseOf(itemEvent(1003, "c17-poll")));
+    await settle();
+    expect(await keptItems()).toEqual([[POLL, false], [YESNO, false]]);
+    // One that names no item, or an item the cache does not keep, marks nothing and is counted all the same.
+    s.push(sseOf(event(1004, "item", { id: 7 })));
+    s.push(sseOf(itemEvent(1005, "answered", { ask: 7 })));
+    await settle();
+    expect([await cache.cursor(), engine.unreadable.get(), await keptItems()]).toEqual([1005, 3, [[POLL, false], [YESNO, false]]]);
+    expect(changes.slice(-2)).toEqual([change(), change({ items: [ANSWERED] })]);
+  });
+
+  it("aPagesUpdateThatCannotBeReadLeavesTheKeptItemNeedingThePane", async () => {
+    await stored(10, { item: item("c17-poll") });
+    await stored(11, { item: item("prose-yesno") });
+    // The poll's later snapshot cannot be read. The yes/no's first cannot, and its second can.
+    const events = [itemEvent(12, "c17-poll", { since: "yesterday" }), itemEvent(13, "prose-yesno", { ask: 7 }), itemEvent(14, "prose-yesno", { ask: "Read again?" })];
+    f.on("GET", "/v1/sync", page({ events, next: 14, head: 14 }));
+    engine.setVisible(true);
+    await settle();
+    expect(engine.state.get()).toEqual({ name: "live" });
+    expect([await cache.cursor(), engine.unreadable.get()]).toEqual([14, 2]);
+    expect(await keptItems()).toEqual([[POLL, true], [YESNO, false]]);
+    expect((await cache.read()).items[1]?.ask).toBe("Read again?");
+    // The change names both, each once, in the order they came.
+    expect(changes).toEqual([pageChange({ items: [POLL, YESNO], serverTime: "2026-11-07T22:20:05.311Z" })]);
+    // A readable snapshot and then one that cannot be read, in one page: the page's own snapshot is kept, and marked.
+    f.on("GET", "/v1/sync", page({ events: [itemEvent(15, "prose-yesno", { ask: "And again?" }), itemEvent(16, "prose-yesno", { ask: 7 })], next: 16, head: 16 }));
+    s.end();
+    await clock.advance(1_000);
+    expect(await keptItems()).toEqual([[POLL, true], [YESNO, true]]);
+    expect((await cache.read()).items[1]?.ask).toBe("And again?");
   });
 });
 

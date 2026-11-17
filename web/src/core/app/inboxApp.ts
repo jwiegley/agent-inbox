@@ -139,7 +139,7 @@ class PairingCache extends Cache {
     return this.#ended ? this.#refused() : super.applyPage(page, at);
   }
 
-  override applyEvent(seq: number, change: { item?: Item; device?: Device }, at: Stand): Promise<Found> {
+  override applyEvent(seq: number, change: { item?: Item; device?: Device; superseded?: string }, at: Stand): Promise<Found> {
     return this.#ended ? this.#refused() : super.applyEvent(seq, change, at);
   }
 

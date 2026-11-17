@@ -187,6 +187,7 @@ function full(): Item {
     notice_action: "review-router", tag: "9c2d4e6f8a0b1c3d",
     notified: { level: "passive", buttons: ["A", "later"], first_at: "2026-11-07T22:09:00.000Z", last_at: "2026-11-07T22:10:00.000Z",
       count: 2, result: "cleared", cleared_at: "2026-11-07T22:11:00.000Z" },
+    superseded: false,
   };
 }
 
@@ -260,7 +261,10 @@ describe("ItemContractTests.swift", () => {
   it("everyFieldDecodesFromItsWireKey", () => {
     const i = decodeItem(fullDocument());
     expect(i).toStrictEqual(full());
-    expect(Object.keys(i).length).toBe(34);
+    // C1.1's thirty-four keys, and the page's own mark after them (`superseded`), which is no key of the wire.
+    expect(Object.keys(i).length).toBe(35);
+    expect(Object.keys(i).at(-1)).toBe("superseded");
+    expect(Object.keys(i).slice(0, 34)).toEqual(Object.keys(fullDocument()));
   });
 
   it("theStewardFixtureIsC17sExample", () => {
@@ -490,7 +494,7 @@ describe("the item's decoder", () => {
         request_id: null, dedupe_key: null, location: null },
       form: null, chat: null, state: "open", stream: null, reason: null, answer: null,
       marks: { needs_pane: null, still_open: false, reread_at: null, rereading: false, returned: false },
-      notice_action: null, tag: "2805c8d5d9dfcc11", notified: null,
+      notice_action: null, tag: "2805c8d5d9dfcc11", notified: null, superseded: false,
     };
     const without = sample("c17-poll"), nulled = sample("c17-poll");
     for (const path of optional) {
@@ -731,5 +735,20 @@ describe("the forms an item is held to (C0.5, C1.1, C1.2)", () => {
       "fleet-chat", "fleet-notice-stall", "history-decision", "history-noise", "history-read", "notice-stall", "page-held", "permission-r8",
       "prose-chat", "prose-page", "prose-yesno", "prose-yesno-chat", "steward-nix-ready", "steward-ready", "withdrawn-pane"])
       expect(hasUnknownValues(decoded(name)), name).toBe(false);
+  });
+});
+
+// The closing wave's S5 (the whole-branch review, bytes 4).
+describe("a snapshot that hera has replaced with one this build could not read", () => {
+  it("aSupersededSnapshotNeedsThePane", () => {
+    // The mark is the page's own, set by the cache alone: the wire has no such key, and the decoder never takes one for it.
+    expect(decoded("c17-poll").superseded).toBe(false);
+    expect(decodeItem({ ...sample("c17-poll"), superseded: true }).superseded).toBe(false);
+    expect(hasUnknownValues(decoded("c17-poll"))).toBe(false);
+    // An item that carries it is not understood as it stands, like one with a value this build does not know.
+    expect(hasUnknownValues({ ...decoded("c17-poll"), superseded: true })).toBe(true);
+    for (const name of ["c17-steward", "prose-chat", "d3-permission", "notice-stall"]) expect(hasUnknownValues({ ...decoded(name), superseded: true }), name).toBe(true);
+    // The withheld form keeps it, as it keeps every field that is not words.
+    expect(withheldForm({ ...decoded("c17-positron"), superseded: true }).superseded).toBe(true);
   });
 });
