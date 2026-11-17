@@ -35,6 +35,11 @@ function findAll(file: string, text: string, rules: readonly Rule[]): Finding[] 
   return findings.sort((a, b) => a.line - b.line);
 }
 
+// The file as TypeScript's parser reads it: with JSX in a .tsx file, without it in any other.
+function parse(file: string, text: string): ts.SourceFile {
+  return ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+}
+
 // P1: no HTML and no code from a string. A timer is a sink only when its first
 // argument is a string, so each timer has three tokens, one for each quote.
 const QUOTES = ['"', "'", "`"];
@@ -172,6 +177,42 @@ export function scanCore(file: string, text: string): Finding[] {
   return findings.sort((a, b) => a.line - b.line);
 }
 
+// P7: the modules a file under src may name that are not the project's own.
+// Vite bundles whatever a source file imports, so this list, and not
+// package.json's, is what holds a package out of the bundle.
+export const RUN_TIME_IMPORTS: readonly string[] = ["preact", "preact/hooks", "preact/jsx-runtime", "@preact/signals"];
+
+// Whether a call is `require(...)` or `import(...)`.
+function asksForAModule(call: ts.CallExpression): boolean {
+  return call.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(call.expression) && call.expression.text === "require");
+}
+
+// P7: every module a .ts or .tsx file under src asks for, by any of the ways
+// there are (import and export declarations, `import x = require()`, a call
+// of `import()` or `require()`, a type's `import()`), is one of
+// RUN_TIME_IMPORTS or a relative path. A specifier that is no plain string
+// cannot be read and is a finding too. The finding is on the specifier's line.
+export function scanImports(file: string, text: string): Finding[] {
+  if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
+  const source = parse(file, text);
+  const findings: Finding[] = [];
+  const asked = (specifier: ts.Node | undefined, at: ts.Node): void => {
+    const name = specifier !== undefined && ts.isStringLiteralLike(specifier) ? specifier.text : null;
+    if (name === null || !(RUN_TIME_IMPORTS.includes(name) || name.startsWith("./") || name.startsWith("../")))
+      findings.push({ file, line: lineAt(text, (specifier ?? at).getStart(source)), rule: "import" });
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) asked(node.moduleSpecifier, node);
+    else if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined) asked(node.moduleSpecifier, node);
+    else if (ts.isExternalModuleReference(node)) asked(node.expression, node);
+    else if (ts.isCallExpression(node) && asksForAModule(node)) asked(node.arguments[0], node);
+    else if (ts.isImportTypeNode(node)) asked(ts.isLiteralTypeNode(node.argument) ? node.argument.literal : undefined, node);
+    node.forEachChild(visit);
+  };
+  visit(source);
+  return findings;
+}
+
 // P3: an href is assigned in one file, where the link rule is.
 const HREF: readonly Rule[] = [{ rule: "href", pattern: /(?:\.\s*href|\[\s*["'`]href["'`]\s*\])\s*=(?!=)/g }];
 
@@ -207,11 +248,6 @@ const CHEER = ["ai summary", "great job", "awesome", "oops", "all caught up", "i
 // The attributes whose value is shown or read out.
 const SHOWN_ATTRIBUTES = new Set(["aria-label", "title", "placeholder", "alt", "label"]);
 const LETTER = /\p{L}/u;
-
-// The file as TypeScript's parser reads it: with JSX in a .tsx file, without it in any other.
-function parse(file: string, text: string): ts.SourceFile {
-  return ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-}
 
 // The string and template literals an expression may come to as it stands:
 // the expression itself, either arm of a conditional, either side of `&&`,
