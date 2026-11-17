@@ -4,7 +4,7 @@
 // the pairing code out of the URL; the mount; and only then the app's start.
 import { render } from "preact";
 import { InboxApp } from "./core/app/inboxApp";
-import { codeFromFragment } from "./core/app/pairLink";
+import { codeFromLocation } from "./core/app/pairLink";
 import { parseRoute, replaceWithPath } from "./core/app/routes";
 import { storeCouldNotBeRead } from "./core/lines";
 import { faultReport } from "./core/net/sync";
@@ -88,10 +88,13 @@ async function boot(bundle: string): Promise<void> {
   });
 
   // 5.2 step 3: the code is read and the fragment is gone from the URL, and
-  // so from the browser's history, before anything else reads the URL.
+  // so from the browser's history, before anything else reads the URL. Only
+  // the route `/pair` has a code to read: on any other route a fragment is
+  // nothing of the pairing's, and goes from the URL unread.
   const fragment = location.hash;
   const hadFragment = location.href.includes("#");
-  const code = codeFromFragment(fragment);
+  const onPair = parseRoute(location.pathname)?.name === "pair";
+  const code = codeFromLocation(location.pathname, fragment);
   if (hadFragment) replaceWithPath(history, location.pathname);
 
   render(<App app={app} now={now} timeZone={timeZone} />, root);
@@ -102,7 +105,7 @@ async function boot(bundle: string): Promise<void> {
   // Nothing is sent before the tap: a code is only offered. A pairing link
   // whose fragment held no code reads as pasted text that is no pairing link.
   if (code !== null) await app.offerCode(code);
-  else if (hadFragment && parseRoute(location.pathname)?.name === "pair") await app.pairing.paste(fragment);
+  else if (hadFragment && onPair) await app.pairing.paste(fragment);
 }
 
 makeInboxPolicy(trustedTypesOf(globalThis));

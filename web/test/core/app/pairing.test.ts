@@ -19,7 +19,7 @@
 // test's name is that test on this flow.
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it } from "vitest";
-import { codeFromFragment, codeFromPaste } from "../../../src/core/app/pairLink";
+import { codeFromFragment, codeFromLocation, codeFromPaste } from "../../../src/core/app/pairLink";
 import { PENDING_MS, POLL_MS, PairingFlow } from "../../../src/core/app/pairingFlow";
 import type { PairingDeps } from "../../../src/core/app/pairingFlow";
 import { KeyStore, generateKey } from "../../../src/core/crypto/key";
@@ -231,6 +231,17 @@ describe("the pairing link (5.2)", () => {
     expect(codeFromFragment("#day6-mTEWr8OgGabwfPAjg")).toBe("day6-mTEWr8OgGabwfPAjg");
     for (const none of ["", "#", "#day6", "#day6-mTEWr8OgGabwfPAjg&x=1", "day6-mTEWr8OgGabwfPAjg", "##day6-mTEWr8OgGabwfPAjg", "#day6-mTEWr8OgGabwfPAjg\n"])
       expect(codeFromFragment(none), JSON.stringify(none)).toBeNull();
+  });
+
+  // hera's link is <origin>/pair#<code> and no other (5.2). A fragment of a
+  // code's form on any other route would bring the pairing question, over a
+  // paired page too, from a link that hera did not print.
+  it("aFragmentsCodeIsOfferedOnTheRoutePairAlone", () => {
+    expect(codeFromLocation("/pair", "#" + CODE)).toBe(CODE);
+    for (const path of ["/", "/stream", "/item/4eb450bb3e22b520", "/history", "/fleet", "/health", "/settings", "/pair/", "/Pair", "/pairing",
+      "/x/pair", "/v1/pair", "pair", ""])
+      expect(codeFromLocation(path, "#" + CODE), JSON.stringify(path)).toBeNull();
+    for (const none of ["", "#", CODE, "#" + CODE + "x", "##" + CODE]) expect(codeFromLocation("/pair", none), JSON.stringify(none)).toBeNull();
   });
 
   // MacPairingTests.aPastedLinkIsTrimmedAndOtherTextIsNoPairingLink, its two lines that give a link.

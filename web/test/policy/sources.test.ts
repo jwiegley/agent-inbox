@@ -181,6 +181,15 @@ describe("the project's own sources", () => {
     expect(findings).toEqual([]);
   });
 
+  // P7 of the closing wave: the page's start reads its fragment's code through
+  // codeFromLocation, which knows the route; the fragment's own reading is
+  // named nowhere but in the file that holds both.
+  it("theFragmentsCodeIsReadThroughTheRoutesRuleAlone", () => {
+    const named = sources.filter((file) => /(?<![\w$])codeFromFragment(?![\w$])/.test(readText(file)));
+    expect(named).toEqual(["src/core/app/pairLink.ts"]);
+    expect(readText("src/main.tsx")).toContain("codeFromLocation(location.pathname, ");
+  });
+
   it("every file this project writes is ASCII", () => {
     const ours = listFiles(webRoot).filter((f) =>
       !f.startsWith("node_modules/") && !f.startsWith("dist/") && !f.startsWith("test/fixtures/") && f !== "package-lock.json");

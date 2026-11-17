@@ -5,6 +5,7 @@
 // reached by the camera. Nothing here sends anything: a code is only offered
 // to the flow, which waits for the tap.
 import { isPairCode } from "../wire/ids";
+import { parseRoute } from "./routes";
 
 // The code of the page's own fragment, `location.hash`: "#" and exactly a
 // pairing code. Anything else is null: no fragment, a fragment that is none,
@@ -13,6 +14,15 @@ export function codeFromFragment(hash: string): string | null {
   if (!hash.startsWith("#")) return null;
   const code = hash.slice(1);
   return isPairCode(code) ? code : null;
+}
+
+// The code that the page's own URL offers, from `location.pathname` and
+// `location.hash`: the fragment's code on the route `/pair`, where hera's
+// link puts it, and null on every other route, whatever the fragment holds.
+// A fragment of a code's form elsewhere is no link of hera's, and is not to
+// bring the pairing question over the page it was opened on.
+export function codeFromLocation(pathname: string, hash: string): string | null {
+  return parseRoute(pathname)?.name === "pair" ? codeFromFragment(hash) : null;
 }
 
 // The code of pasted text, as a terminal hands it over: the white space at
