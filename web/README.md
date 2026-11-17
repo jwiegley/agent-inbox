@@ -100,6 +100,13 @@ to the mark and the tokens, so a change of either that is not drawn again
 fails the suite. The files are compared by their pixels, since another
 version of zlib may deflate the same rows into other bytes.
 
+In a browser, `e2e/smoke.spec.ts` holds the five to the gateway in each of
+the four projects: the served page links the two, the gateway answers each
+of the five with 200, the type of its extension and `no-cache`, the manifest
+is 9.1's, the page itself decodes every icon as a picture of its size under
+the policy, and Chromium reads the manifest through the page's own link and
+finds no fault in it (WebKit's driver offers no such reading).
+
 What the page is at this point: the shell. It makes the Trusted Types policy
 first, opens its database, pairs (from the link's fragment, or from the link
 or the code pasted into the unpaired screen's field), syncs while it is

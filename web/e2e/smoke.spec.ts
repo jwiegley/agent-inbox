@@ -1,7 +1,9 @@
 // The harness's own proof, which pairs nothing: the development gateway serves
 // the stamped bundle under 6.1's headers, an unpaired browser sees the unpaired
 // screen laid out for its width, and the client's routes and no other path
-// answer the page (G1, G2, G3 and G8). And the proof of the guard that is on
+// answer the page (G1, G2, G3 and G8); the page's manifest and its icons are
+// the gateway's own files, which an engine reads (9.1). And the proof of the
+// guard that is on
 // every test (fixtures.ts): a request to another origin, an error thrown in
 // the page and an error written to the console are each planted here, found
 // in the guard's list, and taken out of it; left there, each fails its test,
@@ -17,6 +19,19 @@ const CLEAN: Guard = { violations: [], foreign: [], errors: [], console: [] };
 // What the planted error says, and the one word that the other origin answers.
 const PLANTED = "planted by the smoke test";
 const ELSEWHERE = "elsewhere";
+
+// The manifest of the design's 9.1, whole, and the four icons with their sizes: the manifest's three and the touch icon.
+const MANIFEST = {
+  name: "Agent Inbox", short_name: "Inbox", id: "/", start_url: "/stream", scope: "/", display: "standalone",
+  icons: [
+    { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+    { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+    { src: "/icons/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+  ],
+};
+const ICONS: readonly (readonly [string, number])[] = [
+  ["/icons/icon-192.png", 192], ["/icons/icon-512.png", 512], ["/icons/icon-maskable-512.png", 512], ["/icons/apple-touch-icon.png", 180],
+];
 
 // Another origin than the gateway's: a server of the test's own on a loopback
 // port that the system found free, which answers every request with the one
@@ -71,6 +86,53 @@ test("every route of the client answers the page, and no other path does", async
   for (const path of ["/stream", "/history", "/fleet", "/health", "/settings", "/pair", "/item/0000000000000000"])
     expect((await page.request.get(path)).status(), path).toBe(200);
   expect((await page.request.get("/nothing")).status()).toBe(401);
+});
+
+// 9.1: the page links its manifest and its touch icon, and each is a file of the bundle that the gateway serves
+// by a route of its own, with the type of its extension, asked for again each time. What an engine does with
+// them is seen too: every icon is decoded by the page as a picture of its size, under the policy, and Chromium
+// reads the manifest through the page's own link and finds no fault in it. Whatever the policy refused of this
+// would stand in the guard's list and fail the test.
+test("the page's manifest and its icons are the gateway's own files, and the engine reads them", async ({ fresh }, info) => {
+  const env = readEnv(), page = await fresh.newPage();
+  await paced(page);
+  await page.goto("/");
+  await expect(page.getByTestId("unpaired")).toBeVisible();
+  // The two links of the page as it was served, in their order; the build's own style sheet is the one other.
+  const links = await page.locator("head link").evaluateAll((all) => all.map((link) => [link.getAttribute("rel"), link.getAttribute("href")]));
+  expect(links.filter(([rel]) => rel !== "stylesheet")).toEqual([["manifest", "/manifest.webmanifest"], ["apple-touch-icon", "/icons/apple-touch-icon.png"]]);
+  expect(links).toHaveLength(3);
+
+  const served = await page.request.get("/manifest.webmanifest");
+  expect([served.status(), served.headers()["content-type"], served.headers()["cache-control"]]).toEqual([200, "application/manifest+json", "no-cache"]);
+  const manifest: unknown = JSON.parse(await served.text());
+  expect(manifest).toEqual(MANIFEST);
+  expect((await (await page.request.get("/build.json")).json()).files).toEqual(expect.arrayContaining(["/manifest.webmanifest", ...ICONS.map(([path]) => path)]));
+
+  for (const [path, size] of ICONS) {
+    const icon = await page.request.get(path);
+    expect([icon.status(), icon.headers()["content-type"], icon.headers()["cache-control"]], path).toEqual([200, "image/png", "no-cache"]);
+    const bytes = await icon.body();
+    expect([...bytes.subarray(0, 8)], path).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20), bytes[24], bytes[25]], path).toEqual([size, size, 8, 2]);     // square, RGB, no alpha
+    // The engine's own reading of the file, asked for by the page itself: a picture of that size.
+    const decoded = await page.evaluate(async (source) => {
+      const picture = new Image();
+      picture.src = source;
+      await picture.decode();
+      return [picture.naturalWidth, picture.naturalHeight];
+    }, path);
+    expect(decoded, path).toEqual([size, size]);
+  }
+
+  // Chromium's own reading of the manifest the page links (WebKit's driver offers none): the gateway's file, no fault found.
+  if (info.project.name.startsWith("chromium")) {
+    const session = await fresh.newCDPSession(page);
+    const read = await session.send("Page.getAppManifest");
+    await session.detach();
+    expect([read.url, read.errors]).toEqual([env.origin + "/manifest.webmanifest", []]);
+    expect(JSON.parse(read.data ?? "")).toEqual(MANIFEST);
+  }
 });
 
 test("the guard holds a request to another origin, and no request to the gateway's", async ({ fresh, guard }) => {
