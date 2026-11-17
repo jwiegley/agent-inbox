@@ -256,8 +256,9 @@ def turn_on(ctx: Context, now: float) -> None:
     And where the phone only moves from one pairing of its name to another while the notifier is on, a newer
     pairing confirmed beside the older, or the newer of two revoked, there is no turning on at all
     (`phone_moved`): the same phone was reached before and is reached now, so nothing that waits is settled and no
-    queue is dropped. The store's device follows, and each card whose buttons a revocation voided is owed a card
-    again, as above.
+    queue is dropped, here or by the revocation of the newer of two, which keeps the queue where a phone of the name
+    is left (`pairing.revoke_device`). The store's device follows, and each card whose buttons that revocation
+    voided is owed a card again, as above.
 
     So the drop of the queue takes nothing from a card on the same iPhone that its item is still owed (round R of
     the fix wave, R1; `drop_unposted`). A withdrawal that the queue held, of an item that closed before the time

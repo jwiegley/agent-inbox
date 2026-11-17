@@ -20,6 +20,7 @@ from agent_inbox.config import load_config
 from agent_inbox.health import NOTIFIER_OFF, Health, Notices
 from agent_inbox.notify import policy
 from agent_inbox.notify.notifier import Notifier
+from agent_inbox.notify.webhook import NotAccepted
 from agent_inbox.pairing import phone, phone_id, phones, revoke_device
 from agent_inbox.store import get_item, meta_get, notification, open_store, txn
 from agent_inbox.vocab import PHONE_REVOKED
@@ -67,7 +68,7 @@ def later(ctx, scalar, name=NAME, dt=60.0):
 def logged(caplog, event="notifier.phone_chosen"):
     """The gateway's log lines of `event`, each as its count and its device."""
     lines = [json.loads(record.getMessage()) for record in caplog.records if record.name == "agent_inbox"]
-    assert all(set(line) == {"at", "event", "count", "device"} for line in lines if line["event"] == event)
+    assert all(list(line) == ["at", "event", "count", "device"] for line in lines if line["event"] == event)
     return [(line["count"], line["device"]) for line in lines if line["event"] == event]
 
 
@@ -133,14 +134,30 @@ def test_no_device_of_the_name_between_two_is_a_change_and_none_is_logged_under_
     caplog.set_level(logging.INFO, logger="agent_inbox")
     ctx, posts, first = named(tmp_path)
     revoke_device(ctx.db, first, "terminal", ctx.clock.now(), ha_iphone=NAME)
-    ha_step(ctx)
-    assert not ctx.notifier.ha_on() and logged(caplog) == [(1, first)]  # none chosen: no line
+    ha_step(ctx); ha_step(ctx, 5)
+    assert not ctx.notifier.ha_on() and logged(caplog) == [(1, first), (0, None)]   # a change to none, said once
     second = later(ctx, 9)
     ha_step(ctx)
-    assert logged(caplog) == [(1, first), (1, second)]
+    assert logged(caplog) == [(1, first), (0, None), (1, second)]
     ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone=second))   # the key holds an id: its device, no line
     by_id = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post)
-    assert by_id.ha_on() and len(logged(caplog)) == 2
+    assert by_id.ha_on() and len(logged(caplog)) == 3
+
+
+def test_a_name_that_no_active_device_carries_is_said_once_at_a_start_with_a_count_of_none(tmp_path, caplog):
+    # M-2 of the review of the phone by its name: a name mistyped, or in another case, is a name all the same, and
+    # the gateway ran with Home Assistant's path off and nothing in its log to say why.
+    caplog.set_level(logging.INFO, logger="agent_inbox")
+    ctx, posts = ha_ctx(tmp_path)
+    as_loopback(ctx)
+    enrol_web(ctx, 8, NAME)
+    ctx.cfg = replace(ctx.cfg, ha=replace(ctx.cfg.ha, iphone="phone safari"))    # the name, in another case
+    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post)
+    ctx.notifier.at_start(ctx.clock.now())
+    ha_step(ctx); ha_step(ctx, 5)
+    ctx.notifier.health(ctx.clock.now())
+    assert not ctx.notifier.ha_on() and logged(caplog) == [(0, None)]   # once, however often it is read
+    assert "safari" not in "".join(record.getMessage() for record in caplog.records).lower()    # and never the name
 
 
 def test_two_paired_within_one_second_are_told_apart_by_the_greater_device_id(tmp_path):
@@ -585,3 +602,109 @@ def test_a_row_that_was_written_since_it_was_ended_is_left_as_it_is_at_the_pairi
     ha_step(ctx, 5); ha_step(ctx, 60)
     assert [notification(ctx.db, item["tag"])["result"] for item in (waits, closes)] == ["summarized", "sent"]
     assert said(posts[2:]) == [("notify", closes["tag"], 4)]           # the other card, and nothing over the join
+
+
+# I-1 of the review of the phone by its name: the revocation of the phone's pairing dropped Home Assistant's queue as
+# it stood, and under "the same name is the same phone" nothing made good what the drop took. Home Assistant is
+# failing in each of these when the pairing is revoked, so that something is still queued for it.
+
+async def refuse(body):
+    raise NotAccepted("connect")
+
+
+def test_a_first_notification_queued_when_the_newer_of_two_is_revoked_goes_when_home_assistant_answers(tmp_path):
+    ctx, posts, older = named(tmp_path)
+    newer = later(ctx, 9, dt=5)
+    ha_step(ctx)
+    good, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    item = poll(ctx)
+    ha_due(ctx)                                                         # due, and its post not accepted
+    assert [(row["tag"], row["what"], row["attempts"]) for row in ctx.notifier.sender.queued()] == [
+        (item["tag"], "item", 1)]
+    revoke_device(ctx.db, newer, "terminal", ctx.clock.now(), ha_iphone=NAME)   # the older is the phone again
+    assert len(ctx.notifier.sender.queued()) == 1 and nonce_states(ctx, item["tag"]) == {"void": 3}
+    ctx.notifier.sender.post = good                                     # Home Assistant answers again
+    ha_step(ctx, 1); ha_step(ctx, 5)
+    assert said(posts) == [("notify", item["tag"], 4)] and meta_get(ctx.db, "ha_on_device") == older
+    assert nonce_states(ctx, item["tag"]) == {"void": 3, "unused": 3}   # with buttons of its own attempt
+    assert get_item(ctx.db, item["id"])["notified"]["result"] == "sent"
+    ha_step(ctx, 60); ha_step(ctx, 3600)
+    assert len(posts) == 1 and ctx.notifier.sender.queued() == []
+
+
+def test_a_withdrawal_queued_when_the_newer_of_two_is_revoked_is_made_when_home_assistant_answers(tmp_path):
+    ctx, posts, older, waits, closes = carded(tmp_path, False)
+    newer = later(ctx, 9, dt=5)
+    ha_step(ctx)
+    good, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    leave(ctx, closes["id"])
+    ha_step(ctx, 1)                                                     # the line and the clear are queued, not taken
+    assert [(row["tag"], row["what"]) for row in ctx.notifier.sender.queued()] == [
+        (closes["tag"], "replacement"), (closes["tag"], "clear")]
+    revoke_device(ctx.db, newer, "terminal", ctx.clock.now(), ha_iphone=NAME)
+    ctx.notifier.sender.post = good
+    ha_step(ctx, 1); ha_step(ctx, 5)
+    assert said(posts[2:]) == [("notify", closes["tag"], 0), ("clear", closes["tag"], 0),   # the closed card goes
+                               ("notify", waits["tag"], 4)]             # and the waiting one has buttons that work
+    assert [notification(ctx.db, item["tag"])["result"] for item in (waits, closes)] == ["sent", "cleared"]
+    ha_step(ctx, 60); ha_step(ctx, 3600)
+    assert len(posts) == 5 and ctx.notifier.sender.queued() == []
+
+
+@pytest.mark.parametrize("push", [False, True], ids=["Home Assistant alone", "with a push device"])
+def test_a_withdrawal_queued_when_the_one_phone_is_revoked_is_made_at_the_pairing_made_again(tmp_path, push):
+    ctx, posts, the_phone, waits, closes = carded(tmp_path, push)
+    good, ctx.notifier.sender.post = ctx.notifier.sender.post, refuse
+    leave(ctx, closes["id"])
+    ha_step(ctx, 1)
+    assert [(row["tag"], row["what"]) for row in ctx.notifier.sender.queued()] == [
+        (closes["tag"], "replacement"), (closes["tag"], "clear")]
+    revoke_device(ctx.db, the_phone, "terminal", ctx.clock.now(), ha_iphone=NAME)   # no phone is left
+    assert ctx.notifier.sender.queued() == []                           # nothing is sent to a phone that is revoked
+    assert ctx.db.execute("SELECT closed_at FROM ha_arrivals WHERE item_id = ?", (closes["id"],)).fetchone()[0] is None
+    ctx.notifier.sender.post = good
+    ha_step(ctx, 5)
+    assert len(posts) == 2
+    again = later(ctx, 9)
+    ha_step(ctx); ha_step(ctx, 5)
+    assert meta_get(ctx.db, "ha_on_device") == again
+    assert sorted(said(posts[2:4])) == sorted([("notify", waits["tag"], 4), ("notify", closes["tag"], 0)])
+    assert said(posts[4:]) == [("clear", closes["tag"], 0)]             # the withdrawal that was dropped, made again
+    assert [notification(ctx.db, item["tag"])["result"] for item in (waits, closes)] == ["sent", "cleared"]
+    ha_step(ctx, 60); ha_step(ctx, 3600)
+    assert len(posts) == 5 and ctx.notifier.sender.queued() == []
+
+
+def test_under_an_id_the_revocation_drops_the_queue_as_it_stood_as_it_did(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    key = ctx.cfg.ha.iphone
+    closes = poll(ctx)
+    ha_due(ctx)
+    ctx.notifier.sender.post = refuse
+    leave(ctx, closes["id"])
+    ha_step(ctx, 1)
+    stamped = ctx.db.execute("SELECT closed_at FROM ha_arrivals").fetchone()[0]
+    revoke_device(ctx.db, key, "terminal", ctx.clock.now(), ha_iphone=key)
+    assert ctx.notifier.sender.queued() == [] and stamped is not None
+    assert ctx.db.execute("SELECT closed_at FROM ha_arrivals").fetchone()[0] == stamped     # the drop's own, no more
+    assert meta_get(ctx.db, "ha_cards_owed") is None
+
+
+# M-3 of the same review: nothing failed where a start no longer took up the queues after a move made while the
+# gateway was stopped. Home Assistant's queue is empty then, so it is the push devices' rows that show it.
+
+def test_a_start_after_a_move_made_while_stopped_takes_up_the_push_devices_queues(tmp_path):
+    ctx, posts, older, waits, closes = carded(tmp_path, True)
+    (mac,) = ctx.notifier.push.devices()
+    newer = later(ctx, 9, dt=5)
+    ha_step(ctx)
+    with txn(ctx.db):                                                   # a message of the Mac's that waits its turn
+        ctx.notifier.push.enqueue(mac, waits["tag"], "item", ctx.clock.now(), level="passive", decision=99,
+                                  counts=False)
+        ctx.db.execute("UPDATE push_queue SET next_at = ?", (ctx.clock.now() + 600,))
+    revoke_device(ctx.db, newer, "terminal", ctx.clock.now(), ha_iphone=NAME)   # with no gateway: the older again
+    ctx.notifier = Notifier(ctx, ctx.notifier.hook, post=ctx.notifier.sender.post, push=ctx.notifier.push)
+    start = ctx.clock.now()
+    ctx.notifier.at_start(start)
+    assert [row["next_at"] for row in ctx.notifier.push.queued(mac)] == [start]     # due at the start, as at any
+    assert meta_get(ctx.db, "ha_on_device") == newer                    # the store follows at the first step
