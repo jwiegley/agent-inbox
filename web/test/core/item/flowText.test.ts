@@ -2046,4 +2046,90 @@ describe("Reply, the held Chat and the other writes: this client's own", () => {
     await settle();
     for (const name of STORES) for (const record of await requested(w.db.transaction(name).objectStore(name).getAll())) expect(JSON.stringify(record), name).not.toContain("gpu-3");
   });
+
+  // The Positron poll once its text is fetched: stream-basic's, with the text
+  // set of the sample `positron-text`, and a Reply enabled.
+  function fetchedPositron(): Item {
+    const text = JSON.parse(fixture("positron-text")) as { title: string; ask: string; options: ItemOption[] };
+    const withheld = sample(POSITRON);
+    return withReply({ ...withheld, withheld: false, ask: text.ask, options: text.options, asker: { ...withheld.asker, title: text.title } },
+      { enabled: true, via: "router-text", reason: null });
+  }
+
+  // C1.6, as AnswerFlow.swift's `withholdPositronTitles`: a line the device
+  // composed with the title of a Positron item it had fetched names no title
+  // of it once the text is purged, in the strip, in the bar's line of the
+  // write on its way and in the line a second answer is refused with; and a
+  // line withheld stays so, whatever hera's 202 reads.
+  it("aPositronTitleLeavesTheFlowsLinesAndTheStripAtThePurge", async () => {
+    const w = await world(), fetched = fetchedPositron();
+    const titled = "Marked read \u00B7 pos-train \u00B7 Undo", withheld = "Marked read \u00B7 Positron item \u00B7 Undo";
+    const read = gate(w.f, "POST", readOf(POSITRON), accepted(H, "read", POSITRON, { receipt: { state: "held", code: null, text: titled, at: null } }));
+    const marking = w.flow.write({ type: "read" }, show(fetched));
+    await arrived(w.f, 1);
+    expect(w.flow.strip.get()).toMatchObject({ text: titled, undoable: true, target: POSITRON });
+    expect(barLine(w, POSITRON)).toBe("Marked read \u00B7 pos-train");
+    expect(await w.flow.answer(show(fetched), "1", null, "screen")).toEqual(refusedWith(titled));
+    w.flow.withholdPositronTitles();
+    expect(w.flow.strip.get()).toMatchObject({ text: withheld, undoable: true, target: POSITRON });
+    expect(barLine(w, POSITRON)).toBe("Marked read \u00B7 Positron item");
+    expect(await w.flow.answer(show(fetched), "1", null, "screen")).toEqual(refusedWith(withheld));
+    read.open();
+    expect(await marking).toEqual({ type: "held", holdId: H });
+    expect(w.flow.strip.get()).toMatchObject({ text: withheld, undoable: true, holdId: H });
+    expect(barLine(w, POSITRON)).toBe("Marked read \u00B7 Positron item");
+
+    // A Reply's line names no title at all for an item whose title is not shown (C11.0).
+    const r = await world();
+    const replying = gate(r.f, "POST", replyOf(POSITRON), takes("reply", POSITRON, H2, "Replied \u00B7 Undo"));
+    const sent = r.flow.reply(show(fetched), "gpu-3 first");
+    await arrived(r.f, 1);
+    expect(r.flow.strip.get()?.text).toBe("Replied \u00B7 pos-train \u00B7 Undo");
+    r.flow.withholdPositronTitles();
+    expect(r.flow.strip.get()?.text).toBe("Replied \u00B7 Undo");
+    replying.open();
+    await sent;
+
+    // An outcome that shows the device's own line, of a write hera replays with no hold and no receipt, is withheld as the write's is.
+    const o = await world();
+    o.f.on("POST", readOf(POSITRON), accepted(H3, "read", POSITRON, { due_at: null, replayed: true }));
+    await o.flow.write({ type: "noise" }, show(fetched));
+    expect(o.flow.strip.get()).toEqual(outcome(o, "Noise \u00B7 pos-train \u00B7 Undo", POSITRON));
+    o.flow.withholdPositronTitles();
+    expect(o.flow.strip.get()).toEqual(outcome(o, "Noise \u00B7 Positron item \u00B7 Undo", POSITRON));
+
+    // A personal item's line, and a Positron item's that was composed while its text was withheld, stand.
+    const p = await world();
+    p.f.on("POST", readOf(POLL), { hang: true });
+    void p.flow.write({ type: "read" }, show(sample(POLL)));
+    await arrived(p.f, 1);
+    p.flow.withholdPositronTitles();
+    expect(p.flow.strip.get()?.text).toBe("Marked read \u00B7 ares-pipeline \u00B7 Undo");
+    expect(barLine(p, POLL)).toBe("Marked read \u00B7 ares-pipeline");
+  });
+
+  // The Undo's tap tells of the write it takes, by its answer's id and what
+  // it is to, before anything waits: the session counts a swipe answer's Undo
+  // by it (S5.6). An Undo that takes nothing tells of none.
+  it("anUndoTellsOfTheWriteItTakesAtTheTap", async () => {
+    const told: [string | null, string][] = [];
+    const w = await world({ onUndo: (answerId, target) => { told.push([answerId, target]); } });
+    expect(await w.flow.undo()).toEqual({ type: "nothing" });
+    expect(told).toEqual([]);
+    w.f.on("POST", answerOf(POLL), accepted(H, "answer", POLL));
+    const undoing = gate(w.f, "DELETE", holdOf(H), cancelled(H, "answer", POLL));
+    await w.flow.answer(show(sample(POLL)), "1", null, "swipe", A);
+    const undone = w.flow.undo();
+    expect(told, "told at the tap, while the DELETE is out").toEqual([[A, POLL]]);
+    expect(await w.flow.undo(), "a second tap takes nothing").toEqual({ type: "nothing" });
+    undoing.open();
+    expect(await undone).toEqual({ type: "undone" });
+    expect(told).toEqual([[A, POLL]]);
+    // A write that is no answer has no answer id.
+    w.f.on("POST", readOf(NOTICE), accepted(H2, "read", NOTICE));
+    w.f.on("DELETE", holdOf(H2), cancelled(H2, "read", NOTICE));
+    await w.flow.write({ type: "read" }, show(sample(NOTICE)));
+    expect(await w.flow.undo()).toEqual({ type: "undone" });
+    expect(told).toEqual([[A, POLL], [null, NOTICE]]);
+  });
 });

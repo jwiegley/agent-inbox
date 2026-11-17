@@ -51,7 +51,9 @@
 // personal item's text is mirrored to the store of drafts under the item's
 // id, so that it outlives the page; a message id and a Positron item's draft
 // live in memory only, and a Positron item's draft goes at the purge
-// (`forgetPositronDrafts`; C1.6).
+// (`forgetPositronDrafts`; C1.6). So does a Positron item's title from the
+// lines the device composed with it while it held the item's text
+// (`withholdPositronTitles`).
 //
 // What a failed call means: only one that got no answer may have reached
 // hera. One that was never sent, its target refused or its request never
@@ -92,7 +94,7 @@ import type { DraftStore } from "../store/drafts";
 import type { Outbox, OutboxEntry } from "../store/outbox";
 import type { Hold } from "../wire/events";
 import { newUuid, shortId } from "../wire/ids";
-import { hasUnknownValues } from "../wire/item";
+import { hasUnknownValues, withheldForm } from "../wire/item";
 import type { Answer, Escape, Item, Receipt } from "../wire/item";
 import type { JsonValue } from "../wire/json";
 import type { Refusal } from "../wire/refusal";
@@ -161,9 +163,13 @@ export interface FlowMarks { sending: ReadonlySet<string>; queued: ReadonlySet<s
 // names, and with null the flow takes any device's hold on its item for an
 // answer's own and none for any other write's; `newId` makes an answer's id
 // and a message's, a new UUID unless given; `drafts` keeps the text of a
-// personal item's sheet under the item's id.
+// personal item's sheet under the item's id; `onUndo` is told of each write
+// an Undo takes, at the tap and before anything waits: its answer's id, a
+// Reply's or a held Chat's message id, null for any other write, and what
+// the write is to, as the strip names it.
 export interface FlowDeps { client: Pick<GatewayClient, "call">; outbox: Outbox; drafts: DraftStore; locks: LockPort; holdMs: () => number;
-  offline: () => boolean; now: () => number; timeZone: string; deviceId: string | null; newId?: () => string }
+  offline: () => boolean; now: () => number; timeZone: string; deviceId: string | null; newId?: () => string;
+  onUndo?: (answerId: string | null, target: string) => void }
 
 // The receipt states an answer settles in (C1.2): every state after `sending`.
 const FINAL_RECEIPTS: ReadonlySet<string> = new Set(["recorded", "awaiting_confirmation", "unconfirmed", "uncertain", "refused", "sent", "applied",
@@ -212,6 +218,14 @@ export function stripTitle(item: Item): string {
 // asker has none, whose line then names no title.
 export function shownTitle(item: Item): string | null {
   return item.withheld && item.positron ? null : item.asker.title;
+}
+
+// The line `compose` words for `item`, as it reads once Positron text is
+// purged (C1.6): for a Positron item whose text the device holds, the line of
+// its withheld form, which names no title of it; null for any other item,
+// whose line stands.
+function withheldLineOf(item: Item, compose: (of: Item) => string): string | null {
+  return item.positron && !item.withheld ? compose(withheldForm(item)) : null;
 }
 
 // Why an escape is not the call's that was asked of it (C1.2): its `reason`
@@ -293,6 +307,11 @@ class TrackedWrite {
   // The line a second answer to its item is refused with while it is on its
   // way: the device's at the tap, then the 202's `receipt.text`.
   line = "";
+  // What its line reads once Positron text is purged, for a write whose line
+  // the device composed with the title of a Positron item it had fetched
+  // (`withheldLineOf`); null for any other. Once the line is this one, it
+  // stays so (C1.6).
+  withheldLine: string | null = null;
   // hera may hold it under a hold the device has not learned, and a sync
   // decides it: its Undo was asked before a 202 that did not come back or
   // could not be read, or it is a lost answer that may not wait.
@@ -472,6 +491,9 @@ export class AnswerFlow {
   // The strip as it stands, and the write whose own line it shows, null while it shows an outcome or a refusal.
   #shown: Strip | null = null;
   #stripOwner: TrackedWrite | null = null;
+  // What the strip reads once Positron text is purged, null for a strip whose
+  // line names no title of a Positron item the device had fetched.
+  #shownWithheld: string | null = null;
   // Holds that ended before the 202 that names them came back, kept while a
   // write waits for its 202: with a short hold the stream can bring the
   // hold's end before the answer to the call that placed it.
@@ -670,7 +692,7 @@ export class AnswerFlow {
     const item = shown.item;
     const kept = { text, form: "reply" } as const;
     const escape = replyAction(item) === "textSheet" ? null : notCarried(item.escapes.reply);
-    const tap = this.#changing(() => this.#dialogTap(item, "reply", kept, text, escape, L.replied(shownTitle(item))));
+    const tap = this.#changing(() => this.#dialogTap(item, "reply", kept, text, escape, (of) => L.replied(shownTitle(of))));
     if (tap.type === "done") return tap.result;
     const { write, covered, holdMs } = tap;
     const digest = await this.#digest(covered);
@@ -719,7 +741,7 @@ export class AnswerFlow {
     const action = chatAction(item), carried = action === "heldChat" || action === "noThenChatSheet";
     const escape = carried ? (!noThenChat && text !== null ? L.needsThePaneForNow : null) : notCarried(item.escapes.chat);
     const kept = text === null ? null : { text, form: "noThenChat" } as const;
-    const line = noThenChat ? L.noThenChatHeld(shownTitle(item)) : L.chatHeld(shownTitle(item));
+    const line = (of: Item): string => (noThenChat ? L.noThenChatHeld(shownTitle(of)) : L.chatHeld(shownTitle(of)));
     const notHeld = (result: FlowResult): HeldChat => ({ result, chatId: null, asksCommand: false });
     const tap = this.#changing(() => this.#dialogTap(item, "chat", kept, noThenChat ? text ?? "" : null, escape, line));
     if (tap.type === "done") return notHeld(tap.result);
@@ -839,6 +861,21 @@ export class AnswerFlow {
     });
   }
 
+  // The purge of Positron text, for the flow's own lines (C1.6): each line
+  // the device composed with the title of a Positron item whose text it held
+  // reads from now on as the line of that item withheld, `Positron item` in
+  // the title's place, or no title in a Reply's and a held Chat's (C11.0).
+  // That is the line a second answer to the item is refused with, the bar's
+  // line of the write on its way, and the strip's text where the strip shows
+  // such a line; the strip keeps its Undo and its time. A line withheld stays
+  // so, whatever hera's 202 reads after it.
+  withholdPositronTitles(): void {
+    this.#changing(() => {
+      for (const write of new Set([...this.#writes, ...this.#onTheirWay])) if (write.withheldLine !== null) write.line = write.withheldLine;
+      if (this.#shown !== null && this.#shownWithheld !== null) this.#shown = { ...this.#shown, text: this.#shownWithheld };
+    });
+  }
+
   // Other writes (S6.6, C3.3)
 
   // Makes the write `op`: Mark read, Not a question, More, Drop or a batch
@@ -933,6 +970,7 @@ export class AnswerFlow {
     if (write === null || write.undoRequested) return NOTHING;
     write.undoRequested = true;
     if (write.answerId !== null) this.#undone.add(write.answerId);
+    this.#deps.onUndo?.(write.answerId, write.target);
 
     const outboxId = write.outboxId;
     if (outboxId !== null && write.requestedAtMs === null) {
@@ -1233,8 +1271,10 @@ export class AnswerFlow {
       if (!mayWait(item)) return done(this.#refuse(L.riskyOutbox, item.id));
       return { type: "entering", entered: this.#queue(shown, parts) };
     }
+    const line = (of: Item): string => L.answered(key, stripTitle(of));
     const write = new TrackedWrite([item.id], parts.answer_id, key, item.id);
-    this.#begin(write, L.answered(key, stripTitle(item)));
+    write.withheldLine = withheldLineOf(item, line);
+    this.#begin(write, line(item));
     return { type: "begun", write, covered, parts };
   }
 
@@ -1363,9 +1403,11 @@ export class AnswerFlow {
     write.dueAtMs = dueAtMs;
     write.target = accepted.target;
     this.#ownHolds.add(accepted.hold_id);
-    if (receipt !== null && receipt.text !== null) write.line = receipt.text;
+    // hera's line takes the device's place, unless a purge has withheld the write's (C1.6).
+    const heras = receipt === null || write.line === write.withheldLine ? null : receipt.text;
+    if (heras !== null) write.line = heras;
     if (this.#stripOwner === write && this.#shown !== null)
-      this.#show({ text: receipt?.text ?? this.#shown.text, undoable: true, tone: "neutral", target: accepted.target, untilMs: dueAtMs,
+      this.#show({ text: heras ?? this.#shown.text, undoable: true, tone: "neutral", target: accepted.target, untilMs: dueAtMs,
         holdId: accepted.hold_id }, write);
     const early = this.#takeEarlyEnd(accepted.hold_id);
     const itemId = write.marks[0], answerId = write.byReceipt ? write.answerId : null;
@@ -1385,7 +1427,9 @@ export class AnswerFlow {
     const receipt = accepted.receipt;
     write.target = accepted.target;
     this.#takeEarlyEnd(accepted.hold_id);
-    if (receipt !== null && receipt.text !== null) write.line = receipt.text;
+    // hera's line takes the device's place, unless a purge has withheld the write's (C1.6).
+    const heras = receipt === null || write.line === write.withheldLine ? null : receipt.text;
+    if (heras !== null) write.line = heras;
     const itemId = write.marks[0], answerId = write.byReceipt ? write.answerId : null;
     if (receipt !== null && FINAL_RECEIPTS.has(receipt.state) && itemId !== undefined && answerId !== null) {
       this.#settle(itemId, answerId, receipt);
@@ -1393,7 +1437,8 @@ export class AnswerFlow {
     }
     if (write.byReceipt) this.#forget(write);
     else this.#end(write);
-    if (!this.#undoStripIsLive(null)) this.#showOutcome(write.line, "neutral", accepted.target);
+    // The device's own line, shown as the outcome, is withheld at a purge as the write's would be.
+    if (!this.#undoStripIsLive(null)) this.#showOutcome(write.line, "neutral", accepted.target, heras === null ? write.withheldLine : null);
   }
 
   // The end kept for the hold `holdId`, which is then kept no longer, or
@@ -1589,10 +1634,11 @@ export class AnswerFlow {
   // `reply` says in which order it is refused. `kept` is the text a refusal
   // keeps in the item's sheet, with its form, null for Chat about this;
   // `judged` the text `replyRefusal` judges, null for none; `escape` why the
-  // item's escape is not this call's, null when it is; `line` the write's on
-  // the strip. The write begun is of op `op`, with no message id yet: the
-  // digest it goes with decides it.
-  #dialogTap(item: Item, op: "reply" | "chat", kept: { text: string; form: SheetForm } | null, judged: string | null, escape: string | null, line: string): DialogTap {
+  // item's escape is not this call's, null when it is; `line` words the
+  // write's line on the strip for the item it is given. The write begun is of
+  // op `op`, with no message id yet: the digest it goes with decides it.
+  #dialogTap(item: Item, op: "reply" | "chat", kept: { text: string; form: SheetForm } | null, judged: string | null, escape: string | null,
+    line: (of: Item) => string): DialogTap {
     if (this.#closed) return { type: "done", result: refused(L.deviceRevoked) };
     const covered = digestDocument(item);
     const why = this.#dialogRefusal(item, escape, judged) ?? (covered === null ? L.answerInThePane : null);
@@ -1601,7 +1647,8 @@ export class AnswerFlow {
       return { type: "done", result: kept === null ? refused(refusal) : this.#keepRefused(kept.text, item, kept.form, refusal) };
     }
     const write = new TrackedWrite([item.id], null, null, item.id, op);
-    this.#begin(write, line);
+    write.withheldLine = withheldLineOf(item, line);
+    this.#begin(write, line(item));
     return { type: "begun", write, covered, holdMs: this.#deps.holdMs() };
   }
 
@@ -1997,16 +2044,22 @@ export class AnswerFlow {
       return { type: "begun", write, covered: null, call: () => markReadBatch(ids, holdMs) };
     }
     if (item === null) return done(this.#refuse(L.answerInThePane, target));
-    const id = item.id, title = stripTitle(item), qId = item.native.q_id ?? shortId(id);
+    const id = item.id, qId = item.native.q_id ?? shortId(id);
     const begun = (write: TrackedWrite, line: string, covered: JsonValue | null, call: (digest: string | null) => Endpoint<HoldAccepted>): WriteTap => {
       this.#begin(write, line);
       return { type: "begun", write, covered, call };
     };
+    // A Mark read's and a Not a question's line names the item's title, as `line` words it for the title it is given.
+    const read = (line: (title: string) => string, reason: "read" | "noise"): WriteTap => {
+      const write = new TrackedWrite([id], null, null, id, "read");
+      write.withheldLine = withheldLineOf(item, (of) => line(stripTitle(of)));
+      return begun(write, line(stripTitle(item)), null, () => markRead(id, true, reason, holdMs));
+    };
     switch (op.type) {
       case "read":
-        return begun(new TrackedWrite([id], null, null, id, "read"), L.markedRead(title), null, () => markRead(id, true, "read", holdMs));
+        return read(L.markedRead, "read");
       case "noise":
-        return begun(new TrackedWrite([id], null, null, id, "read"), L.noise(title), null, () => markRead(id, true, "noise", holdMs));
+        return read(L.noise, "noise");
       case "more":
         return begun(new TrackedWrite([], null, null, id, "more", [id]), L.moreHeld(qId), null, () => moreCall(id, holdMs));
       case "drop": {
@@ -2070,14 +2123,19 @@ export class AnswerFlow {
 
   // The strip
 
-  #show(strip: Strip, owner: TrackedWrite | null): void {
+  // Shows `strip`, the own line of `owner`'s write, or an outcome or a
+  // refusal for null. `withheld` is what it reads once Positron text is
+  // purged: the owner's withheld line unless given, null for a line that
+  // names no title of a Positron item the device had fetched.
+  #show(strip: Strip, owner: TrackedWrite | null, withheld: string | null = owner?.withheldLine ?? null): void {
     this.#shown = strip;
     this.#stripOwner = owner;
+    this.#shownWithheld = withheld;
   }
 
-  // Shows `text` for 2 s, without Undo.
-  #showOutcome(text: string, tone: StripTone, target: string): void {
-    this.#show({ text, undoable: false, tone, target, untilMs: this.#deps.now() + OUTCOME_MS, holdId: null }, null);
+  // Shows `text` for 2 s, without Undo; `withheld` as `show` takes it.
+  #showOutcome(text: string, tone: StripTone, target: string, withheld: string | null = null): void {
+    this.#show({ text, undoable: false, tone, target, untilMs: this.#deps.now() + OUTCOME_MS, holdId: null }, null, withheld);
   }
 
   // Shows `line`, which comes late about `about`, for 2 s, unless the strip offers another write's live Undo, which it never replaces.
@@ -2100,6 +2158,7 @@ export class AnswerFlow {
   #clearStrip(): void {
     this.#shown = null;
     this.#stripOwner = null;
+    this.#shownWithheld = null;
   }
 
   // Whether the strip offers Undo for a write other than `besides`, and its
