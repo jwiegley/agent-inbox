@@ -470,6 +470,92 @@ def test_a_reset_made_by_another_process_starts_the_gateways_counts_again(tmp_pa
     assert not gateway.breaker()["tripped"]                               # the 31 behind the trip are forgotten
 
 
+CLEAR = '{"tripped":false,"since":null,"cause":null}'                     # `meta.breaker` once a reset has cleared it
+
+
+def terminal_reset(cfg, at):
+    """The terminal's reset at `at`, on a connection and switches of its own, as another process makes it."""
+    with closing(open_store(cfg.store_path)) as terminal:
+        return Switches(terminal, cfg).reset_breaker(at, by="terminal")
+
+
+def test_the_gateway_follows_the_terminals_reset_though_it_never_read_the_breaker_tripped(tmp_path, store):
+    # The parked finding of Task 15: `_trip` reads the breaker before it writes the trip, so a gateway that read
+    # nothing between its own trip and the terminal's reset never saw the breaker tripped.
+    cfg = native_cfg(tmp_path)
+    gateway = Switches(store, cfg)
+    for i in range(31):
+        gateway.take_typed(f"{i:012x}", False, T0)                        # the 31st trips it; nothing reads it after
+    terminal_reset(cfg, T0 + 1)
+    gateway.check_writes(T0 + 2)                                          # a write's check, then its operation
+    gateway.take_typed("7c1e2b9a40d3", False, T0 + 2)
+    assert meta_get(store, "breaker") == CLEAR and not gateway.breaker()["tripped"]
+
+
+@pytest.mark.parametrize("note", ["note_ha_refusal", "note_roster_failure", "note_digest_mismatch"])
+@pytest.mark.parametrize("read_between", [False, True])
+def test_a_strike_after_the_terminals_reset_does_not_trip_the_breaker_at_once(tmp_path, store, note, read_between):
+    # A strike is counted with no check of the writes before it, so the reset is followed where the count is taken.
+    cfg = native_cfg(tmp_path)
+    gateway = Switches(store, cfg)
+    for _ in range(3):
+        getattr(gateway, note)(T0)
+    if read_between:
+        assert gateway.breaker()["tripped"]
+    terminal_reset(cfg, T0 + 1)
+    getattr(gateway, note)(T0 + 2)                                        # the first strike since the reset
+    assert meta_get(store, "breaker") == CLEAR
+    getattr(gateway, note)(T0 + 3)
+    assert not gateway.breaker()["tripped"]
+    getattr(gateway, note)(T0 + 4)                                        # and the third since it trips as ever
+    assert gateway.breaker()["tripped"]
+
+
+def test_the_gateway_follows_two_resets_in_a_row(tmp_path, store):
+    cfg = native_cfg(tmp_path)
+    gateway = Switches(store, cfg)
+    for at in (T0, T0 + 10):                                              # each trip by 31 operations, read by no one
+        for i in range(31):
+            gateway.take_typed(f"{i:012x}", False, at)
+        terminal_reset(cfg, at + 1)
+    assert refused(terminal_reset, cfg, T0 + 12) == "breaker_not_tripped"
+    gateway.take_typed("7c1e2b9a40d3", False, T0 + 13)
+    for i in range(29):
+        gateway.take_typed(f"{i + 100:012x}", False, T0 + 14)
+    assert not gateway.breaker()["tripped"]                               # 30 since the second reset
+    gateway.take_typed("fffffffffffe", False, T0 + 14)
+    assert gateway.breaker()["cause"] == "rate-minute"                    # and the 31st since it
+
+
+def test_a_reset_when_nothing_was_tripped_changes_nothing_the_next_operation_sees(tmp_path, store):
+    cfg = native_cfg(tmp_path)
+    gateway = Switches(store, cfg)
+    for i in range(30):
+        gateway.take_typed(f"{i:012x}", False, T0)
+    gateway.note_ha_refusal(T0); gateway.note_ha_refusal(T0)
+    before = [tuple(row) for row in store.execute("SELECT key, value FROM meta ORDER BY key")]
+    assert refused(terminal_reset, cfg, T0 + 1) == "breaker_not_tripped"
+    assert [tuple(row) for row in store.execute("SELECT key, value FROM meta ORDER BY key")] == before
+    assert not gateway.breaker()["tripped"]                               # a read, and the counts are kept through it
+    gateway.check_writes(T0 + 2)
+    gateway.note_ha_refusal(T0 + 2)                                       # the third strike within 600 s
+    assert gateway.breaker()["cause"] == "ha-refused"
+
+
+def test_a_gateway_started_after_a_reset_follows_none(tmp_path, store):
+    cfg = native_cfg(tmp_path)
+    first = Switches(store, cfg)
+    trip_by_roster(first)
+    terminal_reset(cfg, T0 + 3)
+    with closing(open_store(cfg.store_path)) as db:
+        started = Switches(db, cfg)                                       # it reads the resets made before its start
+        for i in range(30):
+            started.take_typed(f"{i:012x}", False, T0 + 4)
+        assert not started.breaker()["tripped"]
+        started.take_typed("7c1e2b9a40d3", False, T0 + 4)                 # its 31st: no earlier reset forgets its 30
+        assert started.breaker()["cause"] == "rate-minute"
+
+
 # The order of the switches, and the lines they refuse with
 
 def test_the_switches_refuse_in_their_order(tmp_path, store):

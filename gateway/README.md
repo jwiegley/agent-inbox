@@ -431,6 +431,8 @@ The gateway reads the client's address from the end of `X-Forwarded-For`, and on
 
 The limits before authentication and the answer intake's check of `ha_host` go by that address. `proxy.no_forwarded_address` in `gateway.log`, written once and with no field, says that a production gateway took a request with no `X-Forwarded-For` at all, which the proxies never send: something on hera reached the loopback listener itself, or hera's route no longer sets the header. Health's `proxy` reads `no_forwarded_address` from that request until the next start and `ok` otherwise, and is null in `addresses` mode. A development gateway logs none and reads `ok`, a browser on hera at its loopback origin being its direct way in. What none of this stops is a process on hera, which connects to the loopback listener as hera's nginx does and writes the header as it likes: the limits by address and the check of `ha_host` stop the other machines, not hera's own processes.
 
+**A page in a browser on hera.** The loopback listener is plain HTTP, so a page open in any browser on hera can send it a cross-site request that passes neither proxy, and three calls of `/v1/ha/answer` with a wrong secret trip the breaker. So in the web mode the gateway answers `/v1/ha/*` 404 `not_found`, before the secret is looked at, with no strike toward the breaker and nothing in `gateway.log`, to a call that carries a `Sec-Fetch-Site` header, which a browser sets on every such request and Home Assistant never sends, and in production to a call that carries no `X-Forwarded-For`, since Home Assistant's calls always come through the two proxies (the contracts' C7.3). Such a call does not turn health's `proxy` either. A development gateway keeps the direct way in for `dev-fleet tap` and the fake's reports (below, "The web mode in development"), and refuses only the call that carries `Sec-Fetch-Site`.
+
 **Pairing a browser.** At hera's terminal, once the gateway serves, from the repository's root:
 
 ```sh
@@ -461,7 +463,7 @@ Its three outcomes:
 - Hera's factor is not given: `hera's factor was not given: the breaker stays tripped` on stderr, exit 1.
 - Otherwise the breaker is cleared, the reset recorded in the audit as the terminal's: `breaker reset: tripped since <time> for <cause>` on stdout, exit 0.
 
-It needs no gateway serving. One that serves follows the reset at its next read of the breaker, and starts the counts behind the trip again, so that what tripped it does not trip it at once a second time. The kill switch and the paused paths stay as they are.
+It needs no gateway serving. One that serves follows the reset before it next counts anything toward a trip, by a count of resets that the store keeps and the reset moves: it forgets the typed operations and the strikes that it held toward a trip, so that what tripped the breaker does not trip it at once a second time. The kill switch and the paused paths stay as they are.
 
 **Limits.** Before authentication each client address has 300 requests a minute with bursts of 60, unsigned or signed, a file of the bundle among them. Each device has 600 signed requests a minute with bursts of 120, whatever address they came by, counted once a request is verified. One beyond either answers 429 `rate_limited`. The second limit is the web mode's alone: behind the proxies an address is what a header says, and a device's key no header changes.
 

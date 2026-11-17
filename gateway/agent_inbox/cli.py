@@ -462,7 +462,8 @@ def breaker_reset(args: argparse.Namespace, cfg: Config) -> int:
     order: a breaker that is not tripped is said on stderr by its refusal's line, the factor not asked, and returns 1;
     hera's factor, without which the breaker stays tripped, 1; then the reset, recorded as the terminal's with no
     signature (`Switches.reset_breaker`), `breaker reset: tripped since <since> for <cause>` printed, and 0. It needs
-    no gateway serving: one that serves follows the reset at its next read of the breaker (`Switches.breaker`). A
+    no gateway serving: one that serves follows the reset by the count of resets that the store keeps, before it
+    next counts anything toward a trip, whether or not it had read the breaker tripped (`Switches`). A
     factor helper refused for its SHA-256 is recorded in the audit as `factor-mismatch`, as `pair` records it. The
     kill switch and the paused paths stay as they are."""
     db = open_store(cfg.store_path, cfg.env)

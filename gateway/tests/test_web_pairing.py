@@ -13,8 +13,8 @@ from agent_inbox.pairing import (awaiting_terminal, begin_pairing, build_report,
                                  confirm_pairing, issue_pair_code, lookup_key, pair_url, pair_urls, roster)
 from agent_inbox.store import open_store
 from agent_inbox.vocab import GatewayError, pair_confirm_prompt
-from tests.helpers import (BUNDLE_ID, CTX_NOW, HA_SECRET_SHA256, WEB_ORIGIN, as_loopback, b64url, client_for, enrol_web,
-                           make_ctx, open_ids, point_of, run, signed)
+from tests.helpers import (BUNDLE_ID, CTX_NOW, HA_SECRET_SHA256, WEB_ORIGIN, as_loopback, b64url, client_for, enrol,
+                           enrol_web, make_ctx, open_ids, point_of, run, signed)
 from tests.test_pairing import PIN, ROSTER, SIG, T0, FakeFactor, at_hera, body, qrencode_on_path
 
 # Every store this module opens by its own `open_store` is closed when the test ends (conftest's `stores_closed`). A
@@ -186,6 +186,24 @@ def test_a_web_device_signs_no_roster_call(tmp_path):                           
                 r = await signed(c, "POST", path, keyid=d + ".roster", scalar=1, created=NOW, body=b"{}")
                 assert await refused(r) == (401, "unknown_key")
     run(go())
+
+
+def test_a_web_device_refused_by_the_breaker_is_told_of_the_terminals_reset_and_a_native_one_of_its_roster(tmp_path):
+    # C11.1's row of `breaker_tripped` has two lines: a web device has no roster to clear the breaker from.
+    web_line = "Answers paused: too many in a short time. Reset it at hera's terminal: agent-inbox breaker reset."
+    native_line = "Answers paused: too many in a short time. Clear it from a paired device's roster."
+    async def refresh(ctx, device):
+        for _ in range(3):
+            ctx.switches.note_ha_refusal(ctx.clock.now())
+        async with client_for(build_app(ctx)) as c:
+            r = await signed(c, "POST", "/v1/refresh", keyid=device + ".sig", scalar=1, created=NOW, body=b"{}")
+            return r.status, (await r.json())["error"]
+    ctx = as_loopback(make_ctx(tmp_path / "web"))
+    assert run(refresh(ctx, enrol_web(ctx))) == (503, {"code": "breaker_tripped", "reason": web_line, "args": {},
+                                                       "retry_after_s": None})
+    ctx = make_ctx(tmp_path / "native")
+    assert run(refresh(ctx, enrol(ctx))) == (503, {"code": "breaker_tripped", "reason": native_line, "args": {},
+                                                   "retry_after_s": None})
 
 
 def test_the_terminals_question_for_a_web_device_names_no_roster_key():

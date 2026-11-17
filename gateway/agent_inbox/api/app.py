@@ -121,6 +121,9 @@ SECURITY_HEADERS: dict[str, str] = {
     "Cross-Origin-Resource-Policy": "same-origin",
 }
 HSTS = "max-age=31536000"
+# The header a browser sets on every request it makes, which no page can change or take off: an intake call that
+# carries it is no call of Home Assistant's (`_ha_served`; C7.3, CC-82).
+FETCH_SITE = "Sec-Fetch-Site"
 
 # C0.2 and C0.3: non-ASCII characters written as they are, and no NaN or Infinity.
 _dumps = partial(json.dumps, ensure_ascii=False, allow_nan=False)
@@ -376,11 +379,12 @@ def _call_of(request: web.Request) -> tuple[str, str]:
 
 
 def _refusal(ctx: Context, err: GatewayError) -> web.Response:
-    """C0.6's response for `err`, a winner's device named by the roster (C11.1). A refusal that cannot be composed is
-    logged by its exception's class name alone and answered 500 `internal`."""
+    """C0.6's response for `err`, a winner's device named by the roster (C11.1), and in `loopback` mode the web
+    mode's line where a code's row has one (`vocab.error_body`). A refusal that cannot be composed is logged by its
+    exception's class name alone and answered 500 `internal`."""
     try:
         names = {device["device_id"]: device["name"] for device in pairing.roster(ctx.db)}
-        status, body = error_body(err, ctx.cfg.tz, names)
+        status, body = error_body(err, ctx.cfg.tz, names, web=ctx.cfg.listen == "loopback")
     except Exception as fault:
         log_event("api.internal", error=type(fault).__name__.lower())
         status, body = error_body(GatewayError("internal"), ctx.cfg.tz)
@@ -408,8 +412,9 @@ def _caps(ctx: Context):
         """The head's size and a stated length first, so that nothing is read of a request too large already; then
         the client's address (`_client`), kept as `CLIENT`, and that address's requests in flight, whose bodies are
         being read, and its rate, each `rate_limited`, the first spending no request of the rate; then `/v1/ha/*`,
-        `not_found` where this gateway does not serve it to the request (`_ha_served`; CC-1), with no configuration
-        for the notifier or, in `addresses` mode, through a listener other than the LAN's; then the body, read only
+        `not_found` where this gateway does not serve it to the request (`_ha_served`; CC-1, CC-82), with no
+        configuration for the notifier, in `addresses` mode through a listener other than the LAN's, or in
+        `loopback` mode for a request that a page in a browser on hera could have made; then the body, read only
         up to its cap, since one sent in chunks states no length, and within PRE_AUTH_READ_S, or the connection is
         closed with no answer: a body that trickles is an attack or a network gone, and there is nothing to tell
         either. A size's or a rate's refusal of the answer intake carries `beside` (`_beside_caps`)."""
@@ -447,12 +452,14 @@ def _client(ctx: Context, request: web.Request) -> str:
     read; in `loopback` mode the one `proxy.client_address` reads from the end of the `X-Forwarded-For` lines against
     gateway.toml's `forwarders` (C0.7, CC-77). A request that carried no forwarded address is the direct way in to a
     development gateway; in production the proxies send none such, so the first one turns `ctx.unforwarded` and is
-    logged, once, as `proxy.no_forwarded_address` with no field."""
+    logged, once, as `proxy.no_forwarded_address` with no field. One of Home Assistant's calls, `/v1/ha/*`, that
+    carried none turns nothing and is not logged: the caps answer it `not_found` (`_ha_served`), it is what a page
+    in a browser on hera can send at will, and it says nothing of the proxies."""
     peer = request.remote or ""
     if ctx.cfg.listen != "loopback":
         return peer
     address, carried = client_address(peer, request.headers.getall(FORWARDED, []), ctx.cfg.forwarders)
-    if not carried and ctx.cfg.env == "prod" and not ctx.unforwarded:
+    if not carried and ctx.cfg.env == "prod" and not ctx.unforwarded and not _ha_call(request):
         ctx.unforwarded = True
         log_event("proxy.no_forwarded_address")
     return address
@@ -502,10 +509,24 @@ def _ha_served(ctx: Context, request: web.Request) -> bool:
     """Whether this gateway serves Home Assistant's calls to `request` (H0; CC-1, CC-82; C7.3, C7.6): never while
     gateway.toml holds no configuration for the notifier, in either mode; in `addresses` mode through the LAN's
     listener alone, so not through WireGuard's; and in `loopback` mode through the one listener there is, by which
-    Home Assistant's calls come as every other request does, through the two proxies (C0.7)."""
+    Home Assistant's calls come as every other request does, through the two proxies (C0.7), but never to a request
+    that a page in a browser on hera could have made. The loopback listener is plain HTTP on 127.0.0.1, so such a
+    page reaches it with a cross-site simple request, and the intake's first check counts toward the breaker. Two
+    marks tell such a request, and either one refuses it here, before any check of the intake's:
+
+    - it carries a `Sec-Fetch-Site` header, whatever its value, which a browser sets on every request it makes and
+      no page can take off, and which Home Assistant, the fake one among it, never sends: in production and in
+      development alike;
+    - in production, it carries no `X-Forwarded-For` header: Home Assistant's calls always come through the two
+      proxies, and a page can add no such header to a simple cross-site request. Development keeps the direct way
+      in, by which the fleet's fake Home Assistant posts."""
     if ctx.cfg.ha is None:
         return False
-    return ctx.cfg.listen == "loopback" or listener_of(request) == "lan"
+    if ctx.cfg.listen != "loopback":
+        return listener_of(request) == "lan"
+    if FETCH_SITE in request.headers:
+        return False
+    return ctx.cfg.env != "prod" or FORWARDED in request.headers
 
 
 def _static_call(request: web.Request) -> bool:
