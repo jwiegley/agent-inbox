@@ -20,6 +20,8 @@ push service is ever called from development.
 - **What is written here by hand**, from the two RFCs, with the `cryptography` library alone: the receiving side's
   two derivations and the token's check. They share with the sender (`notify.webpush`) only its base64url and its
   three sizes, so that a derivation that is wrong on either side opens nothing.
+- **With no socket** (`poster`), it stands in for the gateway's one call, `pushcall.send`: the call is handed to
+  `take` as the route hands it, at a clock's time, and its answer comes back as the call's own `Answer`.
 
 It is development's alone: every entry refuses a production configuration (`fleet._development`), and it is reached
 only from `dev-fleet push` and the tests."""
@@ -29,7 +31,7 @@ import os
 import re
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 
 from aiohttp import web
@@ -41,10 +43,11 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from agent_inbox.clock import ts
+from agent_inbox.clock import Clock, ts
 from agent_inbox.config import Config, replace_file
 from agent_inbox.devfleet import fleet
 from agent_inbox.devfleet.fleet import FleetError
+from agent_inbox.notify.pushcall import Answer, Endpoint, answered
 from agent_inbox.notify.webpush import AUTH_LEN, POINT_LEN, SALT_LEN, b64u, unb64u
 
 PORT = 7446  # the fake's one listener, on hera's loopback alone (C4.6)
@@ -64,6 +67,8 @@ _EXP_MOST_S = 86400  # a VAPID token's `exp` is at most 24 hours on (RFC 8292, 2
 # push service keeps a message for, and a longer run is read as none.
 _TTL = re.compile(r"[0-9]{1,10}")
 _VAPID = re.compile(r"vapid t=([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+), k=([A-Za-z0-9_-]+)")
+# What follows an endpoint's audience where it names the fake's route: `/push/<token>`, and a query or none.
+_ROUTE = re.compile(r"/push/([^/?]+)(?:\?.*)?")
 
 
 def _directory(cfg: Config) -> Path:
@@ -290,6 +295,25 @@ def app(cfg: Config) -> web.Application:
     served = web.Application()
     served.router.add_post("/push/{token}", push)
     return served
+
+
+def poster(cfg: Config, clock: Clock) -> Callable[[Endpoint, bytes, Mapping[str, str]], Awaitable[Answer]]:
+    """`pushcall.send`'s stand-in with no socket: a call that takes what `send` takes and answers as the fake served
+    at the endpoint's own origin would. A call to `/push/<token>` is handed to `take`, with the endpoint's audience
+    for the fake's and `clock`'s time for the moment the token is judged at, so it is judged and recorded as any
+    other, and its status and `Retry-After` come back as `send` gives them (`pushcall.answered`). An endpoint of
+    any other path is the route's 404, and is not recorded, so that nothing of an address that is not the fake's
+    reaches the record."""
+    fleet._development(cfg)
+
+    async def post(endpoint: Endpoint, body: bytes, headers: Mapping[str, str]) -> Answer:
+        """One call to `endpoint`, judged, recorded and answered by `take`."""
+        found = _ROUTE.fullmatch(endpoint.url.removeprefix(endpoint.audience))
+        if found is None:
+            return Answer(404)
+        return answered(*take(cfg, found[1], headers, body, audience=endpoint.audience, now=clock.now()))
+
+    return post
 
 
 async def serve(cfg: Config) -> None:

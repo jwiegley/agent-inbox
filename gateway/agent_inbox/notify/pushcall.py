@@ -1,4 +1,5 @@
-"""Which addresses the gateway may call to send a web push (C7.10, "Hosts"; CC-88; the design of 2026-11-16, 10.2).
+"""Which addresses the gateway may call to send a web push, and the one call it makes to one (C7.10, "Hosts" and
+"The call"; CC-88; the design of 2026-11-16, 10.2).
 
 A subscription's endpoint is an address that a browser hands over, and the gateway calls it from hera. So an address
 is held to one form and its host to a short list before it is kept, and again before every send: a push service sees
@@ -10,18 +11,32 @@ order, so that an address out of form is `malformed` and never reaches the host 
 compiled patterns with `fullmatch` and by no URL library: a library that forgives a user before the host, a port, a
 capital or a final dot is what a crafted address is written for.
 
-The endpoint is a bearer address. Nothing here logs, a refusal holds its code alone, and an `Endpoint` shows its host
-and its SHA-256 and never the address.
+`send` is the call: one POST of a message's body to an endpoint, with the headers that `headers_for` makes, and what
+came of it as an `Answer`, a status or the cause of none. It follows no redirect, since a push service's 3xx would
+name an address that no rule here has passed, and it is one attempt: whether another is made is the sender's.
+
+The endpoint is a bearer address. Nothing here logs, a refusal holds its code alone, an `Endpoint` shows its host
+and its SHA-256 and never the address, and an `Answer` holds nothing of the address, the token or either body.
 """
 import hashlib
 import re
+import ssl
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+import aiohttp
+import yarl
+
+from agent_inbox.notify.webpush import Vapid
 from agent_inbox.vocab import GatewayError
 
 ENDPOINT_MOST = 2048  # characters of an endpoint, the whole address
 PUSH_HOSTS = ("fcm.googleapis.com", "updates.push.services.mozilla.com")  # Google's and Mozilla's, each exactly
 PUSH_SUFFIXES = (".push.apple.com", ".notify.windows.com")  # Apple's and Microsoft's: a label, then one of these
+SEND_TIMEOUT_S = 10.0  # the whole of one call, from the connection to the response's headers
+TTL_S = 86400  # `TTL`: a push service keeps a message that it cannot deliver for a day, and then drops it
+RETRY_AFTER_MOST_S = 86400  # the most that a 429's `Retry-After` is taken for: a day
+URGENCIES = ("high", "low")  # `Urgency`'s two values here, of RFC 8030's four
 
 _HOST_MOST = 253  # characters of a host name
 _PORT_MOST = 65535
@@ -34,6 +49,7 @@ _REST = r"[\x21\x22\x24-\x7e]*"
 _PUSH = re.compile(rf"(?P<origin>https://(?P<host>{_LABEL}(?:\.{_LABEL})*))/{_REST}")
 # The development fleet's fake push service: `http://127.0.0.1:<port>/` and the rest, the port with no leading zero.
 _FAKE = re.compile(rf"(?P<origin>http://(?P<host>127\.0\.0\.1):(?P<port>[1-9][0-9]{{0,4}}))/{_REST}")
+_SECONDS = re.compile(r"[0-9]+")  # `Retry-After` as whole seconds: digits and nothing else, so no sign and no date
 
 
 @dataclass(frozen=True)
@@ -92,3 +108,80 @@ def usable(text: object, env: str) -> Endpoint:
     endpoint = parse_endpoint(text, env)
     check_host(endpoint, env)
     return endpoint
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What came of one call to a push service (`send`). `status` is the response's status, None where no response
+    came; `cause` then says why, `timeout`, `connect` or `tls`, and is None beside a status; `retry_after_s` is the
+    seconds that a 429 asked for (`answered`), and 0 for every other answer."""
+
+    status: int | None
+    cause: str | None = None
+    retry_after_s: float = 0.0
+
+    @property
+    def accepted(self) -> bool:
+        """Whether the push service took the message: the status is 201, and no other status is an acceptance."""
+        return self.status == 201
+
+    @property
+    def gone(self) -> bool:
+        """Whether the subscription is no more: the status is 404 or 410."""
+        return self.status in (404, 410)
+
+
+def answered(status: int, headers: Mapping[str, str]) -> Answer:
+    """The `Answer` that a response of `status` with `headers` is. A 429's `Retry-After` is kept where it is whole
+    seconds, digits alone, and is `RETRY_AFTER_MOST_S` at most; an HTTP date, a sign, a fraction or anything else
+    is not read and counts 0, as does the header on any other status."""
+    asked = headers.get("Retry-After") if status == 429 else None
+    if asked is None or _SECONDS.fullmatch(asked) is None:
+        return Answer(status)
+    digits = asked.lstrip("0")  # a run too long to be under the cap is never made a number
+    over = len(digits) > len(str(RETRY_AFTER_MOST_S))
+    return Answer(status, None, float(RETRY_AFTER_MOST_S if over else min(int(digits or "0"), RETRY_AFTER_MOST_S)))
+
+
+def headers_for(vapid: Vapid, endpoint: Endpoint, *, topic: str, urgency: str, now: float) -> dict[str, str]:
+    """The six headers of a push to `endpoint` at `now`, and no other: `TTL`, 86400; `Topic`, `topic`, under which
+    the service keeps one undelivered message; `Urgency`, `urgency`, which is `high` or `low`, any other a
+    ValueError; `Content-Encoding`, `aes128gcm`, and `Content-Type`, `application/octet-stream`, the body being
+    RFC 8291's; and `Authorization`, `vapid`'s token for the endpoint's audience (RFC 8292)."""
+    if urgency not in URGENCIES:
+        raise ValueError("an urgency is high or low")
+    return {"TTL": str(TTL_S), "Topic": topic, "Urgency": urgency, "Content-Encoding": "aes128gcm",
+            "Content-Type": "application/octet-stream", "Authorization": vapid.authorization(endpoint.audience, now)}
+
+
+def _target(endpoint: Endpoint) -> yarl.URL:
+    """`endpoint`'s address as the HTTP client takes one, put together from the parts that `parse_endpoint` read and
+    parsed by no library again: the scheme and the port of its audience, its host, and everything after the
+    audience as a path that is already encoded. So the client connects to the host that the rule passed and writes
+    the rest into the request as it stands, a query's `?` with nothing after it included, which a parsed address
+    would lose."""
+    scheme, _, authority = endpoint.audience.partition("://")
+    port = authority.removeprefix(endpoint.host).removeprefix(":")
+    return yarl.URL.build(scheme=scheme, host=endpoint.host, port=int(port) if port else None,
+                          path=endpoint.url.removeprefix(endpoint.audience), encoded=True)
+
+
+async def send(endpoint: Endpoint, body: bytes, headers: Mapping[str, str]) -> Answer:
+    """One POST of `body` with `headers` to `endpoint`'s address as it is written, byte for byte, and what came of
+    it. A response is its status, whatever it is (`answered`): a 3xx as any other, and its `Location` is never
+    followed. No response is its cause: `timeout`, where `SEND_TIMEOUT_S` passed first, the whole call's cap;
+    `tls`, a certificate that does not verify for the host or a failure of TLS; `connect`, anything else of the
+    connection or the exchange. The response's body is not read, no proxy of the environment is used, and the
+    session is the call's own, so no connection and no cookie outlives it. It raises nothing but a cancellation,
+    and logs nothing."""
+    try:
+        timeout = aiohttp.ClientTimeout(total=SEND_TIMEOUT_S)
+        async with aiohttp.ClientSession(timeout=timeout, trust_env=False) as session:
+            async with session.post(_target(endpoint), data=body, headers=headers, allow_redirects=False) as response:
+                return answered(response.status, response.headers)
+    except TimeoutError:
+        return Answer(None, "timeout")
+    except (aiohttp.ClientSSLError, ssl.SSLError):
+        return Answer(None, "tls")
+    except Exception:  # no route, a refusal, a reset, a response that is no HTTP: there is no answer, whatever it was
+        return Answer(None, "connect")
