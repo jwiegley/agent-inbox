@@ -108,6 +108,10 @@ describe("the scans, on planted text", () => {
       "<p>{rows.map((row) => <Row {...row} />)}</p>"])
       expect(scanSinks(ui, line), line).toEqual([]);
     expect(scanSinks("src/ui/x.ts", "const view = <T,>(x: T) => ({ ...x });")).toEqual([]);
+    // The style prop itself, however it is spaced: the token `style=` sees the plain spelling alone.
+    for (const line of ['<p style="color:red" />', "<p style = {s} />", "<p style\n  ={s} />", "<Row style={{ color }} />"])
+      expect(scanSinks(ui, line), line).toEqual([{ file: ui, line: 1, rule: "style=" }]);
+    expect(scanSinks(ui, "const style = pick(styles);\n<p class={style} />")).toEqual([]);
   });
 
   it("setAttributeWithAnHrefIsAnHrefAssigned", () => {

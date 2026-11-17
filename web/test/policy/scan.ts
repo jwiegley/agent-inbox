@@ -61,7 +61,9 @@ const SINKS: readonly Rule[] = [
   // Node's types are in the program for the tests' sake; nothing under src may lean on them.
   { rule: "node", pattern: /\b(?:from|import)\s*\(?\s*["']node:/g },
 ];
-const STYLE: Rule = token("style=");                                    // 6.1: classes only
+// 6.1: classes only. The token is the plain spelling of the prop, wherever it is written;
+// scanCode finds the prop itself, however it is spaced.
+const STYLE: Rule = token("style=");
 
 // The names Node gives a program and a browser does not. Each is found as a
 // word of the code, an identifier or a quoted key, and never in a comment.
@@ -89,10 +91,11 @@ function couldCarryHrefOrStyle(spread: ts.Expression): boolean {
 }
 
 // What only the parsed code shows, in a .ts or .tsx file: a name of Node's
-// (rule `node`), and a spread onto an element of the page that could carry an
-// href or a style past the rules that look for `href=` and `style=` (rule
-// `spread`; a spread onto a component is that component's props, and what it
-// gives an element stands in its own file).
+// (rule `node`); a `style` prop, however it is spaced (rule `style=`); and a
+// spread onto an element of the page that could carry an href or a style past
+// the rules that look for `href=` and `style=` (rule `spread`; a spread onto
+// a component is that component's props, and what it gives an element stands
+// in its own file).
 function scanCode(file: string, text: string): Finding[] {
   if (!file.endsWith(".ts") && !file.endsWith(".tsx")) return [];
   const source = parse(file, text);
@@ -102,6 +105,7 @@ function scanCode(file: string, text: string): Finding[] {
   };
   const visit = (node: ts.Node): void => {
     if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && NODE_WORDS.has(node.text)) at(node, "node");
+    else if (ts.isJsxAttribute(node) && node.name.getText(source) === "style") at(node, STYLE.rule);
     else if (ts.isJsxSpreadAttribute(node) && isIntrinsic(node.parent.parent.tagName) && couldCarryHrefOrStyle(node.expression)) at(node, "spread");
     node.forEachChild(visit);
   };
@@ -109,9 +113,11 @@ function scanCode(file: string, text: string): Finding[] {
   return findings;
 }
 
+// At most one finding of a rule for a line where both the words and the parsed code show it.
 export function scanSinks(file: string, text: string): Finding[] {
-  const found = [...findAll(file, text, file.endsWith(".tsx") ? [...SINKS, STYLE] : SINKS), ...scanCode(file, text)];
-  return found.sort((a, b) => a.line - b.line);
+  const byWord = findAll(file, text, file.endsWith(".tsx") ? [...SINKS, STYLE] : SINKS);
+  const byCode = scanCode(file, text).filter((found) => !byWord.some((other) => other.line === found.line && other.rule === found.rule));
+  return [...byWord, ...byCode].sort((a, b) => a.line - b.line);
 }
 
 // The words after which a "/" begins a regular expression and does not divide.
