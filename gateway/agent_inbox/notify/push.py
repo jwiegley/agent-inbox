@@ -298,8 +298,10 @@ def holders(db: sqlite3.Connection) -> list[str]:
     """The push devices: the active devices of the roster that hold a subscription whose `state` is not `expired`,
     the oldest subscription first, and by the device's id where two were made at one time. A row that stands for a
     device which is not active, however it came to (S3 of the whole-branch review), is no holder's: nothing is
-    queued for it by a decision or posted to it, health does not count it, and `push-down` does not wait on it
-    (`PushSender._down_since`), since no one can use a revoked device (the design of 2026-11-16, 6.3)."""
+    posted to it, health does not count it, and `push-down` does not wait on it (`PushSender._down_since`), since
+    no one can use a revoked device (the design of 2026-11-16, 6.3). That is all that is said of it: a card, a
+    re-page and a join queue it nothing, the dispatcher asking for the holders, but the close of an item whose
+    card stands on it still queues it a line (`PushSender.withdraw`), which the pump never takes up."""
     rows = db.execute(f"SELECT push_subscriptions.device_id FROM push_subscriptions {_HELD_BY_ACTIVE} "
                       "ORDER BY push_subscriptions.created_at, push_subscriptions.device_id")
     return [row["device_id"] for row in rows]
