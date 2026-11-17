@@ -1,6 +1,6 @@
 """A browser's calls for its own push subscription (C7.10, "The calls"; CC-89; the design of 2026-11-16, 10.2). Each
-is signed with the device's `sig` key, as any call is, in both listener modes, and each reads and changes the signing
-device's subscription and no other's:
+is signed with the device's `sig` key, as any call is, in both listener modes, and each reads, changes or tries the
+signing device's subscription and no other's:
 
 - `GET /v1/push`: the gateway's VAPID public key, which a browser subscribes under, and the device's subscription
   as `notify.push.state_json` gives it, null where it has none. 409 `push_off` while web push is not configured.
@@ -14,14 +14,24 @@ device's subscription and no other's:
 - `DELETE /v1/push/subscription`: the device's subscription removed, with what was owed to it and what stood on it.
   200 `{"subscription": null}` whether one stood or not and whether web push is configured or not: a removal is
   never refused.
+- `POST /v1/push/test`, with `{}`: one notification queued for the device, by which its browser shows that web push
+  reaches it, and 202 `{"queued": true}`. It goes at the notifier's next step, counts nothing toward the day and
+  leaves no card's row. Its refusals, in this order: 400 `malformed`, for a body that is no object; 409 `push_off`,
+  while the gateway has no push sender; 422 `no_subscription`, while the device holds no subscription or its own has
+  expired; 429 `rate_limited`, for a second test within a minute of one that was queued (TEST_PER_MINUTE), with the
+  whole seconds to wait. A refusal spends no minute.
 
 The endpoint is a bearer address and the two keys are the browser's own: no response of these calls holds any of the
 three, and a refusal holds its code and its line alone. No refusal of these calls is recorded.
 """
+import math
+
 from aiohttp import web
 
 from agent_inbox.api.app import DEVICE, json_body, json_response, request_sig
 from agent_inbox.context import Context
+from agent_inbox.limits import TokenBucket
+from agent_inbox.model import tag_of
 from agent_inbox.notify import push
 from agent_inbox.notify.pushcall import check_host, parse_endpoint
 from agent_inbox.notify.webpush import check_keys, unb64u
@@ -29,6 +39,8 @@ from agent_inbox.vocab import GatewayError
 
 P256DH_CHARS = 87  # a P-256 point's 65 uncompressed bytes in base64url without padding
 AUTH_CHARS = 22  # a subscription's 16-byte secret likewise
+TEST_PER_MINUTE = 1  # C7.10: the tests of web push that one device may ask for in a minute, one at a time
+TEST_ID = "push-test"  # what a test's tag is made of, as an item's is of its id (C7.1): one tag for every test
 
 
 def _key_bytes(text: object, chars: int) -> bytes:
@@ -40,7 +52,11 @@ def _key_bytes(text: object, chars: int) -> bytes:
 
 
 def routes(ctx: Context) -> list[web.RouteDef]:
-    """C7.10's three calls over `ctx`, each taking the device's `sig` key, the default of `api.app.ROUTE_KEYS`."""
+    """C7.10's four calls over `ctx`, each taking the device's `sig` key, the default of `api.app.ROUTE_KEYS`. The
+    buckets that hold each device to its tests a minute are these routes' own, one a device, in memory: a restart
+    forgets them, and they are as many as the devices that have asked for a test."""
+    tests: dict[str, TokenBucket] = {}
+
     def state(device_id: str) -> dict:
         """`GET /v1/push`'s body for the device, which `PUT` answers with too. Web push is configured."""
         return {"vapid_public_key": ctx.vapid.public_b64, "subscription": push.state_json(ctx.db, device_id)}
@@ -77,5 +93,28 @@ def routes(ctx: Context) -> list[web.RouteDef]:
                          request_sig=request_sig(request))
         return json_response({"subscription": None})
 
+    async def queue_test(request: web.Request) -> web.Response:
+        """C7.10: one `test` message queued for the signing device, after `malformed`, `push_off`, `no_subscription`
+        and `rate_limited` in that order, so that a test which cannot be sent spends no minute of the device's. The
+        row is `active` under the tag of TEST_ID, of no decision, and its acceptance counts nothing toward the day;
+        a device's queue keeps one `test` row, so a test asked for while one waits adds none (`PushSender.enqueue`).
+        The bus is told, at whose word the notifier steps without waiting out its second (`Notifier.run`)."""
+        json_body(request)
+        sender = None if ctx.notifier is None else ctx.notifier.push
+        if sender is None:
+            raise GatewayError("push_off")
+        device_id, now = request[DEVICE]["device_id"], ctx.clock.now()
+        held = push.subscription(ctx.db, device_id)
+        if held is None or held["state"] == "expired":
+            raise GatewayError("no_subscription")
+        bucket = tests.setdefault(device_id, TokenBucket(per_minute=TEST_PER_MINUTE, burst=1))
+        wait = math.ceil(bucket.wait_s(now))
+        if wait:
+            raise GatewayError("rate_limited", retry_after_s=wait, n=wait)
+        bucket.take(now)
+        sender.enqueue(device_id, tag_of(TEST_ID, ctx.tag_key), "test", now, level="active")
+        ctx.bus.notify()
+        return json_response({"queued": True}, status=202)
+
     return [web.get("/v1/push", read, allow_head=False), web.put("/v1/push/subscription", put),
-            web.delete("/v1/push/subscription", drop)]
+            web.delete("/v1/push/subscription", drop), web.post("/v1/push/test", queue_test)]

@@ -16,7 +16,9 @@ from agent_inbox.notify.pushcall import usable
 from agent_inbox.notify.webpush import b64u
 from agent_inbox.pairing import revoke_device, roster
 from agent_inbox.store import meta_get, txn
-from tests.helpers import CTX_NOW, a_vapid, as_loopback, client_for, enrol_web, make_ctx, run, signed
+from agent_inbox.vocab import NOTIFICATION
+from tests.helpers import (CTX_NOW, a_vapid, as_loopback, client_for, enrol_web, ha_step, make_ctx, push_ctx, pushes,
+                           run, signed)
 
 NOW = int(CTX_NOW)
 SECRET = "QGuXB5bE9x-the-bearer-part"                     # what must never be said
@@ -39,9 +41,9 @@ def rig(tmp_path, env="prod", on=True):
     return ctx, device
 
 
-def call(c, device, method, path, body=None, scalar=1):
+def call(c, device, method, path, body=None, scalar=1, created=NOW):
     raw = b"" if body is None else json.dumps(body).encode()
-    return signed(c, method, path, keyid=device + ".sig", scalar=scalar, created=NOW, body=raw)
+    return signed(c, method, path, keyid=device + ".sig", scalar=scalar, created=created, body=raw)
 
 
 async def refused(r):
@@ -293,3 +295,46 @@ def test_only_a_hash_that_its_caller_declares_is_logged_as_it_stands(caplog):
     line = json.loads(caplog.records[-1].getMessage())
     assert line["made"] == SHA and line["said"] == {"len": 64, "sha256": hashlib.sha256(SHA.encode()).hexdigest()}
     assert line["wrong"] == {"len": len(SECRET), "sha256": hashlib.sha256(SECRET.encode()).hexdigest()}
+
+
+def test_a_test_is_queued_for_the_asking_device_alone_once_a_minute(tmp_path):
+    ctx, _, (mac, pad) = push_ctx(tmp_path, browsers=2)     # the scalars 1 and 4
+    async def go():
+        async with client_for(build_app(ctx)) as c:
+            r = await call(c, mac, "POST", "/v1/push/test", {})
+            assert (r.status, await r.json()) == (202, {"queued": True})
+            r = await call(c, mac, "POST", "/v1/push/test", {})
+            assert await refused(r) == (429, "rate_limited") and (await r.json())["error"]["retry_after_s"] == 60
+            assert (await call(c, pad, "POST", "/v1/push/test", {}, scalar=4)).status == 202     # its own minute
+            ctx.clock.t += 60
+            r = await call(c, mac, "POST", "/v1/push/test", {}, created=NOW + 60)
+            assert r.status == 202
+    run(go())
+    ha_step(ctx)
+    assert [(device, p["kind"], p["title"], p["body"], p["path"], p["level"]) for device, p in pushes(ctx)] == [
+        (device, "test", NOTIFICATION["summary_title"][0], "Notifications are on for this browser.", "/stream", "active")
+        for device in (mac, pad)]                           # one each: a second test asked before the first went is the same
+    assert ctx.notifier.sender.sent_today(ctx.clock.now()) == 0
+    assert ctx.db.execute("SELECT COUNT(*) FROM push_cards").fetchone()[0] == 0
+
+
+def test_the_tests_refusals_in_their_order_and_none_spends_the_minute(tmp_path):
+    off, d = rig(tmp_path / "off", on=False)
+    ctx, _, (mac,) = push_ctx(tmp_path / "on")
+    bare = enrol_web(ctx, 4, "iPad Safari")                 # paired, and not subscribed
+    async def go():
+        async with client_for(build_app(off)) as c:
+            assert await refused(await call(c, d, "POST", "/v1/push/test", [])) == (400, "malformed")
+            assert await refused(await call(c, d, "POST", "/v1/push/test", {})) == (409, "push_off")
+        async with client_for(build_app(ctx)) as c:
+            for _ in range(2):
+                r = await call(c, bare, "POST", "/v1/push/test", {}, scalar=4)
+                assert await refused(r) == (422, "no_subscription")
+            with txn(ctx.db):
+                ctx.db.execute("UPDATE push_subscriptions SET state = 'expired'")
+            assert await refused(await call(c, mac, "POST", "/v1/push/test", {})) == (422, "no_subscription")
+            with txn(ctx.db):
+                ctx.db.execute("UPDATE push_subscriptions SET state = 'ok'")
+            assert (await call(c, mac, "POST", "/v1/push/test", {})).status == 202         # the refusals spent nothing
+    run(go())
+    assert [row["what"] for row in ctx.notifier.push.queued()] == ["test"]
