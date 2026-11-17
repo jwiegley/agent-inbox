@@ -270,9 +270,10 @@ export class InboxApp {
   //
   // And it looks again for a pairing's wait to take up: one that another
   // window held when this page last looked, and has left since, as a window
-  // that was closed while John was at hera. The flow does that only while it
-  // has nothing in flight (pairingFlow.ts). Before start() has read the key
-  // it is start()'s to do.
+  // that was closed while John was at hera; or this page's own, which its
+  // flow let go of while the page was hidden past the lapse. The flow does
+  // that only while it has nothing in flight (pairingFlow.ts). Before
+  // start() has read the key it is start()'s to do.
   setVisible(visible: boolean): void {
     this.#visible = visible;
     this.#inForce?.engine.setVisible(visible);

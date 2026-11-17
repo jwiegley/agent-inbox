@@ -532,38 +532,17 @@ describe("the pairing flow (5.2, 5.4)", () => {
       expect([polls().length, clock.pending, locks.held("pairing")], JSON.stringify(answer)).toEqual([asked, 0, FREE]);
     }
 
-    // Only for as long as the page is shown: hidden, it asks no more, and sets no timer, until it is shown again.
+    // Only for as long as the page is shown: hidden, it asks no more, sets no timer and holds no lock, and
+    // the next show takes the wait up again (aWaitPastTheLapseHoldsNoLockWhileItsPageIsHidden).
+    // Cancel ends such a wait as any other.
     await setUp();
     await toConfirm();
     slept = PENDING_MS;
     f.on("GET", "/v1/sync", { fail: true });
     await clock.advance(POLL_MS);
-    expect(polls().length).toBe(2);
-    shown = false;
-    flow.wake();
-    await settle();
-    const hidden = polls().length;
-    await clock.advance(60 * POLL_MS);
-    // The browser's `online` event wakes the flow, and the page is hidden still.
-    flow.wake();
-    await clock.advance(60 * POLL_MS);
-    expect([polls().length, clock.pending, (await keys.pending())?.deviceId, locks.held("pairing")]).toEqual([hidden, 0, DEVICE, HELD]);
-    // Shown again, it asks at once, and hera's answer decides.
-    f.on("GET", "/v1/sync", TAKEN);
-    shown = true;
-    flow.wake();
-    await settle();
-    expect([polls().length, flow.step.get(), (await keys.active())?.deviceId, paired, locks.held("pairing")]).toEqual([hidden + 1, { name: "paired" }, DEVICE, [DEVICE], FREE]);
-    // Cancel ends such a wait as any other, hidden or shown.
-    await setUp();
-    await toConfirm();
-    slept = PENDING_MS;
-    shown = false;
-    f.on("GET", "/v1/sync", { fail: true });
-    await clock.advance(POLL_MS);
+    expect([polls().length, (await keys.pending())?.deviceId, locks.held("pairing")]).toEqual([2, DEVICE, HELD]);
     await flow.cancel();
     f.on("GET", "/v1/sync", TAKEN);
-    shown = true;
     flow.wake();
     await clock.advance(10 * POLL_MS);
     expect([flow.step.get(), await keys.pending(), await keys.active(), polls().length, clock.pending, locks.held("pairing")]).toEqual([{ name: "idle" }, null, null, 2, 0, FREE]);
@@ -668,6 +647,203 @@ describe("the pairing flow (5.2, 5.4)", () => {
       expect([asking.step.get(), calls, (await keys.pending())?.deviceId, locks.held("pairing")], name).toEqual([{ name: "idle" }, 3, DEVICE, HELD]);
       await asking.cancel();
     }
+  });
+
+  // L1 of the rulings on the lapse: a wait past the lapse that hera has not answered holds nothing while its
+  // page is hidden. The turn ends without dropping the key: the lock is let go and the pending record stays,
+  // so that another tab may pair meanwhile, and the next show's look takes the wait up again (KR3) and asks.
+  it("aWaitPastTheLapseHoldsNoLockWhileItsPageIsHidden", async () => {
+    // Tab A waits past the lapse with no network, and is then hidden; the app wakes the flow at either change.
+    const hiddenPastTheLapse = async (): Promise<PairingStep[]> => {
+      await setUp();
+      await toConfirm();
+      slept = PENDING_MS;
+      f.on("GET", "/v1/sync", { fail: true });
+      await clock.advance(POLL_MS);
+      expect([polls().length, flow.step.get(), locks.held("pairing")]).toEqual([2, WAITING, HELD]);
+      const steps: PairingStep[] = [];
+      flow.step.subscribe((step) => { steps.push(step); });
+      shown = false;
+      flow.wake();
+      await settle();
+      // The turn ended and dropped nothing: the code is shown no more, the record stays, and the lock is free.
+      expect([steps, (await keys.pending())?.deviceId, polls().length, clock.pending, locks.held("pairing")]).toEqual([[{ name: "idle" }], DEVICE, 2, 0, FREE]);
+      return steps;
+    };
+    // The page is shown, and looks as the app has it look (inboxApp.ts, setVisible).
+    const show = async (of: PairingFlow): Promise<void> => {
+      shown = true;
+      const looking = of.resume();
+      of.wake();
+      await looking;
+      await settle();
+    };
+
+    // What hera answers once tab A is shown again, and what that comes to.
+    const answers: [Answer, unknown[]][] = [
+      [TAKEN, [{ name: "paired" }, null, DEVICE, [DEVICE]]],
+      [{ status: 401, json: refusal("unknown_key", "Request refused: unknown key.") }, [LAPSED, null, null, []]],
+    ];
+    for (const [answer, end] of answers) {
+      await hiddenPastTheLapse();
+      // Hidden, it asks nothing and sets no timer, whatever wakes it: the network is back, and an hour passes.
+      f.on("GET", "/v1/sync", answer);
+      flow.wake();
+      await clock.advance(3_600_000);
+      expect([polls().length, clock.pending], JSON.stringify(answer)).toEqual([2, 0]);
+      // Tab B is offered another code meanwhile, and is not told of another window; A's record is not touched.
+      const other = makeFlow({ shown: () => true });
+      await other.offer(OTHER);
+      expect([other.step.get(), (await keys.pending())?.deviceId, locks.held("pairing")], JSON.stringify(answer)).toEqual([{ name: "ready", replacing: false }, DEVICE, FREE]);
+      // A is shown again: it takes its wait up, asks, and hera's answer decides.
+      await show(flow);
+      expect([flow.step.get(), await keys.pending(), (await keys.active())?.deviceId ?? null, paired], JSON.stringify(answer)).toEqual(end);
+      expect([polls().length, clock.pending, locks.held("pairing")], JSON.stringify(answer)).toEqual([3, 0, FREE]);
+    }
+
+    // Shown again with hera still out of reach, the wait is A's own again: the code is not shown, the lock
+    // is held, and hera is asked at the poll's interval. Hidden once more, it lets go once more.
+    let steps = await hiddenPastTheLapse();
+    await show(flow);
+    expect([steps, (await keys.pending())?.deviceId, polls().length, locks.held("pairing")]).toEqual([[{ name: "idle" }], DEVICE, 3, HELD]);
+    await clock.advance(POLL_MS);
+    expect([polls().length, locks.held("pairing")]).toEqual([4, HELD]);
+    shown = false;
+    flow.wake();
+    await settle();
+    await clock.advance(60 * POLL_MS);
+    expect([steps, (await keys.pending())?.deviceId, polls().length, clock.pending, locks.held("pairing")]).toEqual([[{ name: "idle" }], DEVICE, 4, 0, FREE]);
+    // The next show takes the wait up as before.
+    f.on("GET", "/v1/sync", TAKEN);
+    await show(flow);
+    expect([flow.step.get(), (await keys.active())?.deviceId, paired, polls().length, locks.held("pairing")]).toEqual([{ name: "paired" }, DEVICE, [DEVICE], 5, FREE]);
+
+    // A wait whose page is hidden at the moment of the lapse has its one last look, and then holds nothing.
+    await setUp();
+    await toConfirm();
+    shown = false;
+    f.on("GET", "/v1/sync", { fail: true });
+    slept = PENDING_MS - POLL_MS;
+    await clock.advance(10 * POLL_MS);
+    expect([flow.step.get(), (await keys.pending())?.deviceId, polls().length, clock.pending, locks.held("pairing")]).toEqual([{ name: "idle" }, DEVICE, 2, 0, FREE]);
+
+    // A tab opened again past the lapse, hidden, with no network: one look, the step as it was, and nothing held.
+    await setUp();
+    const first = leavingPage();
+    await toConfirm(first.flow);
+    await clock.advance(PENDING_MS + 60_000);
+    first.gone();
+    f.on("GET", "/v1/sync", { fail: true });
+    shown = false;
+    const reopened = makeFlow();
+    const told: string[] = [];
+    reopened.step.subscribe((step) => { told.push(step.name); });
+    await reopened.resume();
+    await clock.advance(60 * POLL_MS);
+    expect([told, (await keys.pending())?.deviceId, polls().length, clock.pending, locks.held("pairing")]).toEqual([[], DEVICE, 2, 0, FREE]);
+    f.on("GET", "/v1/sync", TAKEN);
+    await show(reopened);
+    expect([told, (await keys.active())?.deviceId, await keys.pending(), paired, polls().length, locks.held("pairing")]).toEqual([["paired"], DEVICE, null, [DEVICE], 3, FREE]);
+
+    // A browser that is slow to let the lock go: the page is shown again while its own wait is still on its
+    // way out. The lock it finds held is its own, and the look waits for it instead of leaving the wait alone.
+    await setUp();
+    const slow = gate<void>();
+    const inner = locks.port();
+    const port: LockPort = {
+      request: <T>(name: string, options: { mode: "exclusive" | "shared"; ifAvailable?: boolean }, held: (granted: boolean) => Promise<T>): Promise<T> =>
+        inner.request(name, options, async (granted) => {
+          const result = await held(granted);
+          if (granted && options.mode === "exclusive") await slow.promise;
+          return result;
+        }),
+    };
+    const lingering = makeFlow({ locks: port });
+    await toConfirm(lingering);
+    slept = PENDING_MS;
+    f.on("GET", "/v1/sync", { fail: true });
+    await clock.advance(POLL_MS);
+    shown = false;
+    lingering.wake();
+    await settle();
+    expect([lingering.step.get(), polls().length, locks.held("pairing")]).toEqual([{ name: "idle" }, 2, HELD]);
+    f.on("GET", "/v1/sync", TAKEN);
+    shown = true;
+    const looking = lingering.resume();
+    lingering.wake();
+    await settle();
+    expect([polls().length, locks.held("pairing")]).toEqual([2, HELD]);
+    slow.open();
+    await looking;
+    await settle();
+    expect([lingering.step.get(), (await keys.active())?.deviceId, paired, polls().length, locks.held("pairing")]).toEqual([{ name: "paired" }, DEVICE, [DEVICE], 3, FREE]);
+  });
+
+  // L1, its second half: the line of another window, once a look has shown that no window is pairing and
+  // that there is no wait to take up, is false, and gives way to `idle`.
+  it("theLineOfAnotherWindowGivesWayOnceNoWindowIsPairing", async () => {
+    // Tab A waits; tab B is offered a code, and is told of the other window.
+    await toConfirm();
+    const other = makeFlow();
+    const steps: PairingStep[] = [];
+    await other.offer(OTHER);
+    expect(other.step.get()).toEqual(ELSEWHERE);
+    other.step.subscribe((step) => { steps.push(step); });
+    // While A pairs, B's look leaves the line: it is true.
+    await other.resume();
+    await settle();
+    expect([steps, locks.held("pairing")]).toEqual([[], HELD]);
+    // A gives its attempt up, and its key with it. B looks again: no window is pairing, and nothing waits.
+    await flow.cancel();
+    expect([await keys.pending(), locks.held("pairing")]).toEqual([null, FREE]);
+    await other.resume();
+    await settle();
+    expect([steps, await keys.pending(), polls().length, clock.pending, locks.held("pairing")]).toEqual([[{ name: "idle" }], null, 1, 0, FREE]);
+
+    // The re-reviewer's probe to its end: A, hidden past the lapse, is shown at last and lapses on hera's
+    // answer; B, which had read the line while A still held the lock, looks again and is idle.
+    await setUp();
+    await toConfirm();
+    const beside = makeFlow({ shown: () => true });
+    await beside.offer(OTHER);
+    expect(beside.step.get()).toEqual(ELSEWHERE);
+    slept = PENDING_MS;
+    f.on("GET", "/v1/sync", { fail: true });
+    await clock.advance(POLL_MS);
+    shown = false;
+    flow.wake();
+    await settle();
+    f.on("GET", "/v1/sync", { status: 401, json: refusal("unknown_key", "Request refused: unknown key.") });
+    shown = true;
+    await flow.resume();
+    await settle();
+    expect([flow.step.get(), await keys.pending(), locks.held("pairing")]).toEqual([LAPSED, null, FREE]);
+    await beside.resume();
+    await settle();
+    expect([beside.step.get(), polls().length, locks.held("pairing")]).toEqual([{ name: "idle" }, 3, FREE]);
+
+    // With the lock in hand and nothing to take up: a key hera never named, which the look drops.
+    await setUp();
+    const holder = gate<void>();
+    void locks.port().request("pairing", { mode: "exclusive" }, () => holder.promise);
+    await settle();
+    const late = makeFlow();
+    await late.offer(CODE);
+    expect(late.step.get()).toEqual(ELSEWHERE);
+    // No record, and the lock held: a window is pairing still, and the line stands.
+    await late.resume();
+    await settle();
+    expect([late.step.get(), locks.held("pairing")]).toEqual([ELSEWHERE, HELD]);
+    await keys.stage({ privateKey: await scalarOneKey(), point: GENERATOR_B64URL }, GONE);
+    // A record, and the lock held: the same.
+    await late.resume();
+    await settle();
+    expect([late.step.get(), (await keys.pending())?.point, locks.held("pairing")]).toEqual([ELSEWHERE, GENERATOR_B64URL, HELD]);
+    holder.open();
+    await settle();
+    await late.resume();
+    await settle();
+    expect([late.step.get(), await keys.pending(), f.requests.length, locks.held("pairing")]).toEqual([{ name: "idle" }, null, 0, FREE]);
   });
 
   // PairingFlowContractTests.aPollNoListenerAnswersIsAskedAgainUntilTenMinutesAfterThePost, its second half:

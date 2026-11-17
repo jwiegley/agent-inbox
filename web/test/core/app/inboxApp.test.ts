@@ -424,10 +424,11 @@ describe("the start (7.3, 7.4)", () => {
     await app.start(true);
     await clock.advance(POLL_MS);
     expect([app.phase.get(), steps, asked(), (await keys.pending())?.deviceId]).toEqual(["unpaired", [], [POLL_SYNC, POLL_SYNC], DEVICE]);
-    // Hidden, the page asks no more, however long.
+    expect(locks.held("pairing")).toEqual({ exclusive: 1, shared: 0 });
+    // Hidden, the page asks no more, however long, and holds the browser's one pairing no more (L1): the key is kept.
     app.setVisible(false);
     await clock.advance(30 * POLL_MS);
-    expect([asked().length, clock.pending, (await keys.pending())?.deviceId]).toEqual([2, 0, DEVICE]);
+    expect([asked().length, clock.pending, (await keys.pending())?.deviceId, locks.held("pairing")]).toEqual([2, 0, DEVICE, { exclusive: 0, shared: 0 }]);
     // Shown again with hera in reach, it asks at once: hera had taken the device, and the page is paired.
     f.on("GET", "/v1/sync", ONE_ITEM());
     app.setVisible(true);

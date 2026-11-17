@@ -19,8 +19,10 @@
 //    600 s after the POST hera drops a device that is still pending, and
 //    only such a one: so at the lapse the page asks before it drops the key,
 //    and a device hera took while the page slept is committed. Only an
-//    answer of hera's drops the key then; while none comes, the page asks on.
-//    A key that cannot ask at all is dropped then, with the keys' line.
+//    answer of hera's drops the key then; while none comes, the page asks on
+//    for as long as it is shown, and hidden it lets the wait go, key kept,
+//    for the next show to take up. A key that cannot ask at all is dropped
+//    then, with the keys' line.
 // 5. An answer hera gives only to a device it has taken, a 200 or a 410
 //    `resync`, is the proof. Then, and only then, the pending key becomes the
 //    active one, in one transaction with the wipe a new pairing brings
@@ -39,7 +41,8 @@
 //
 // And the browser makes one pairing at a time: a flow holds the exclusive
 // lock `pairing` (core/ports.ts) from its tap, or from the open at which it
-// took a wait up, until its commit, its failure or its lapse. A tab that is
+// took a wait up, until its commit, its failure or its lapse, or until its
+// page is hidden past the lapse with no answer of hera's. A tab that is
 // offered a code while another holds the lock touches nothing, and says that
 // a pairing is under way in another window; a tab opened meanwhile leaves the
 // wait to the tab that holds it, and looks again each time it is shown, so
@@ -108,8 +111,9 @@ export interface PairingDeps {
   // Resolves once `ms` have passed; rejects, and leaves nothing behind, when `signal` aborts first.
   sleep: (ms: number, signal: AbortSignal) => Promise<void>;
   // Whether the page is shown now. Past a pairing's lapse a wait that hera
-  // has not answered asks on only while it is, and wake() tells the flow to
-  // look again.
+  // has not answered asks on only while it is: wake() tells the flow to
+  // look, and a wait it finds hidden is let go, for the resume of the next
+  // show to take up.
   shown: () => boolean;
   // Asks the browser for persistent storage (5.4). It is called within the tap; what it answers is read elsewhere.
   persist: () => Promise<boolean>;
@@ -429,15 +433,32 @@ export class PairingFlow {
   // says a pairing is under way in another window as it does from `idle`:
   // once the lock is free, the wait is taken up here. The line of another
   // window is then true no more, and gives way: to the code, or past the
-  // lapse to `idle`, as a reload would show it. From any other step, and
-  // while anything is in flight, it does nothing.
+  // lapse to `idle`, as a reload would show it. It gives way to `idle` too
+  // where the look finds no wait to take up and no window pairing: the lock
+  // was this flow's for the asking, shared where no record is kept and
+  // exclusive where one is, so the line is proved false. While the lock is
+  // another's the line stands. From any other step, and while anything is in
+  // flight, it does nothing.
+  //
+  // A wait this flow let go of while its page was hidden (#park) is taken up
+  // here as any other, at the next show. The lock that wait still holds on
+  // its way out is no other window's, so the look begins once this flow's
+  // own turns have left.
   async resume(): Promise<void> {
     const from = this.step.get();
     const elsewhere = from.name === "failed" && from.line === pairingInAnotherWindow;
     if ((from.name !== "idle" && !elsewhere) || this.#turn !== null) return;
     const turn = this.#take();
-    if ((await this.#readPending()) === null || !this.#isCurrent(turn)) {
-      if (this.#isCurrent(turn)) this.#turn = null;
+    await this.#leaving;
+    if (!this.#isCurrent(turn)) return;
+    const kept = await this.#readPending();
+    if (!this.#isCurrent(turn)) return;
+    if (kept === null) {
+      // No wait to take up. Whether a window is pairing all the same is asked as an offer asks it.
+      const free = elsewhere && (await this.#pairingIsFree());
+      if (!this.#isCurrent(turn)) return;
+      this.#turn = null;
+      if (free) this.#show({ name: "idle" });
       return;
     }
     const locking = this.#acquire();
@@ -460,6 +481,8 @@ export class PairingFlow {
     }
     if (pending === null) {
       this.#turn = null;
+      // The lock is this flow's and nothing waits: no window is pairing.
+      if (elsewhere) this.#show({ name: "idle" });
       await this.#leave(turn);
       return;
     }
@@ -468,6 +491,7 @@ export class PairingFlow {
     const read: PendingRef = { point: pending.point, flow: pending.flow };
     if (deviceId === null || postedAt === null || code === null) {
       this.#turn = null;
+      if (elsewhere) this.#show({ name: "idle" });
       await this.#drop(read);
       await this.#leave(turn);
       return;
@@ -487,6 +511,7 @@ export class PairingFlow {
     if (!taken) {
       // The record changed under the open, or could not be written: it is not this flow's.
       this.#turn = null;
+      if (elsewhere) this.#show({ name: "idle" });
       await this.#leave(turn);
       return;
     }
@@ -513,8 +538,8 @@ export class PairingFlow {
   }
 
   // Asks at once, as when the page comes back to the front: the wait between
-  // two polls ends now. Past the lapse a page that is hidden only looks at
-  // whether it is shown, and asks if it is.
+  // two polls ends now. Past the lapse a wait looks first at whether its page
+  // is shown: it asks if it is, and lets itself go if it is not (#park).
   wake(): void {
     this.#turn?.wake?.();
   }
@@ -553,6 +578,23 @@ export class PairingFlow {
     this.#code = null;
     this.#show({ name: "failed", line });
     await this.#leave(turn);
+  }
+
+  // Ends `turn` with its key kept, unless it is the flow's no more: the wait
+  // of a page that is hidden past the lapse, which hera has not answered. The
+  // pending record stays as it is, held by no turn; the lock is let go, so
+  // that the browser's other tabs are not held back by a page no one looks
+  // at; and the step is `idle`, the code shown no more, as a reload past the
+  // lapse would have it. The resume of the next show takes the wait up and
+  // asks. The leaving is begun before the step is told, so that a look made
+  // at once waits for it (#leaving).
+  async #park(turn: Turn): Promise<void> {
+    if (this.#turn !== turn) return;
+    this.#turn = null;
+    turn.own = null;
+    const left = this.#leave(turn);
+    if (this.step.get().name !== "idle") this.#show({ name: "idle" });
+    await left;
   }
 
   // What a turn that ended leaves behind: the pending key it held is dropped,
@@ -659,8 +701,9 @@ export class PairingFlow {
   // wakes long after the tap often has no network for its first request. So
   // the key is kept and the poll is made again, every POLL_MS for as long as
   // the page is shown, and the first answer of hera's is decisive. A page
-  // that is hidden asks no more, and sets no timer, until wake() finds it
-  // shown again.
+  // that is hidden asks no more, sets no timer and holds no lock: the turn
+  // ends there with its key kept (#park), and the resume of the next show
+  // takes the wait up again.
   //
   // A poll that was never sent is no silence (mayHaveAsked): hera can answer
   // nothing, however often the page tries. Past the lapse one such try ends
@@ -710,9 +753,12 @@ export class PairingFlow {
           break;
       }
       if (lapsed) {
-        // Past the lapse, and nothing known: asked again while the page is shown, and not while it is hidden.
+        // Past the lapse, and nothing known: asked again while the page is shown, and let go once it is hidden.
         if (this.#fn.shown()) await this.#nap(turn, POLL_MS, turn.stop.signal);
-        while (this.#turn === turn && !this.#fn.shown()) await this.#nap(turn, null, turn.stop.signal);
+        if (this.#turn === turn && !this.#fn.shown()) {
+          await this.#park(turn);
+          return;
+        }
       } else {
         // Never past the moment the pairing lapses.
         await this.#nap(turn, Math.min(POLL_MS, lapsesAt - this.#fn.now()), turn.stop.signal);
@@ -774,18 +820,15 @@ export class PairingFlow {
     }
   }
 
-  // Waits `ms`, or until wake(), or until `until` aborts, whichever is
-  // first. With no `ms` it waits for wake() or for `until` alone, and asks
-  // the clock for nothing.
-  async #nap(turn: Turn, ms: number | null, until: AbortSignal | null): Promise<void> {
+  // Waits `ms`, or until wake(), or until `until` aborts, whichever is first.
+  async #nap(turn: Turn, ms: number, until: AbortSignal | null): Promise<void> {
     if (until?.aborted === true) return;
     const napping = new AbortController();
     const end = (): void => napping.abort();
     until?.addEventListener("abort", end, { once: true });
     turn.wake = end;
     try {
-      if (ms === null) await new Promise<void>((woken) => napping.signal.addEventListener("abort", () => woken(), { once: true }));
-      else await this.#fn.sleep(Math.max(0, ms), napping.signal);
+      await this.#fn.sleep(Math.max(0, ms), napping.signal);
     } catch {
       // Cut short, by wake() or by the turn's end: whoever waited looks again.
     } finally {
