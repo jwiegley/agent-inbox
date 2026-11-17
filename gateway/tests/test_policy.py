@@ -16,7 +16,7 @@ import pytest
 from agent_inbox.clock import ts
 from agent_inbox.health import NOTIFIER_OFF, Notices
 from agent_inbox.lifecycle import close
-from agent_inbox.notify import policy
+from agent_inbox.notify import compose, policy
 from agent_inbox.notify.notifier import Notifier, settle_unconfigured
 from agent_inbox.notify.policy import (DEBOUNCE_S, HEALTH_ONLY_GAP_S, PLACES, PRESENCE_S, RETURN_S, SUMMARY_GAP_S,
                                        WINDOW_S, concerned, level_of, present, take_place)
@@ -25,6 +25,8 @@ from agent_inbox.pairing import revoke_device
 from agent_inbox.readers.catalog import HostState
 from agent_inbox.receipts import new_receipt
 from agent_inbox.store import get_item, meta_get, meta_set, notification, put_item, txn
+from agent_inbox.vocab import REPLACEMENTS, positron_line
+from agent_inbox.vocab import line as vocab_line
 from tests.helpers import (ARES, NIX, as_loopback, blocking_chat, contract_blocks, enrol, enrol_web, ha_answer_row,
                            ha_burst, ha_ctx, ha_due, ha_reply_row, ha_step, poll, run, until)
 
@@ -1859,3 +1861,44 @@ def test_a_device_that_is_not_the_same_phone_paired_again_is_another_phone_as_it
     rows = [(row["result"], row["cleared_at"]) for row in ctx.db.execute("SELECT * FROM notifications")]
     assert rows == [("cleared", on)] * 2                    # ended in the store, with nothing sent
     assert {row["state"] for row in ctx.db.execute("SELECT state FROM ha_nonces")} == {"void"}
+
+
+# P1 of the notifications' review (Task 1), as ruled: the notifier hands the configuration's origin to each line it
+# makes at the attempt (`Notifier._line_text`), a line of the vocabulary and one read where it stands alike. Each line
+# below fills its item's replacement under the native link to its last byte, in text of two bytes a character, so
+# that under the context's origin, whose link is longer, it cannot stand.
+
+def test_a_replacements_line_is_measured_at_the_attempt_under_the_configurations_origin(tmp_path):
+    ctx, posts = ha_ctx(tmp_path)
+    as_loopback(ctx)
+    origin, tz, key = ctx.cfg.origin, ctx.cfg.tz, ctx.tag_key
+    closes, refused = poll(ctx, item_id="qna:aaaaaaaaaaaa"), poll(ctx, item_id="qna:bbbbbbbbbbbb")
+    ha_due(ctx)
+    assert len(posts) == 2
+    bare = lambda origin: {**compose.compose_replacement(closes, "x", key=key, origin=origin), "body": ""}
+    spare = lambda origin: 3000 - len(compose.encode(bare(origin)))        # the bytes left for the line
+    filling = lambda n: "\u00e9" * (n // 2) + "x" * (n % 2)            # n bytes of UTF-8, under 1,500 characters
+    assert spare(None) == spare(origin) + len(origin) + len("/item/") - len("agentinbox://item/")
+    # a withdrawal: the reason stands under the native link, and under the origin the line is its Positron form
+    quoted = filling(spare(None) - len("Default applied: , 17:00Z"))
+    with txn(ctx.db):
+        closed = put_item(ctx.db, close(get_item(ctx.db, closes["id"]), "defaulted", "default_applied", ctx.clock.now(),
+                                        tz, default=quoted, hhmm="17:00"), ctx.clock.now(), key)
+    reason = closed["reason"]["text"]
+    assert len(reason.encode()) == spare(None) and compose.replacement_text(closed, "withdrawn", tz) == reason
+    ha_step(ctx)
+    assert [(post["op"], post["tag"], post.get("body")) for post in posts[2:]] == [
+        ("notify", closes["tag"], positron_line("default_applied", tz, hhmm="17:00")), ("clear", closes["tag"], None)]
+    # a line of the vocabulary that takes a key, and a receipt's text, read where it stands: each is `Not sent`
+    paned = {"code": "answered_in_pane", "args": {"key": filling(spare(None) - len(vocab_line(
+        REPLACEMENTS["answered_in_pane"], tz, key="").encode()))}}
+    said = filling(spare(None))
+    answer_id = ha_answer_row(ctx, refused, "refused", said)
+    read = {"code": "receipt", "args": {"answer_id": answer_id}}
+    item = get_item(ctx.db, refused["id"])
+    assert compose.replacement_text(item, "answered_in_pane", tz, **paned["args"]).endswith(paned["args"]["key"] + ")")
+    assert compose.line_or_not_sent(item, said) == said                    # each stands under the native link
+    assert ctx.notifier._line_text(item, paned) == ctx.notifier._line_text(item, read) == "Not sent"
+    ha_step(ctx)
+    assert [(post["op"], post["tag"], post["body"]) for post in posts[4:]] == [("notify", refused["tag"], "Not sent")]
+    assert all(len(compose.encode(post)) <= 3000 for post in posts)
