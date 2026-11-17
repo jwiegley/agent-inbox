@@ -558,6 +558,13 @@ def get_item(db: sqlite3.Connection, item_id: str) -> dict | None:
     return None if row is None else json.loads(row["data"])
 
 
+def item_by_tag(db: sqlite3.Connection, tag: str) -> dict | None:
+    """The item whole that the store holds under `tag` (C7.1), in any state, or None: a tag is one item's at most,
+    since the column is unique, and the summary's tag is no item's."""
+    row = db.execute("SELECT data FROM items WHERE tag = ?", (tag,)).fetchone()
+    return None if row is None else json.loads(row["data"])
+
+
 def open_items(db: sqlite3.Connection) -> list[dict]:
     """Every open item, whole, in the order of their last change: those in the stream, and those out of it while
     their answer is on its way."""

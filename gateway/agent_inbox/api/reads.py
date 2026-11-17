@@ -1,9 +1,10 @@
 """Sync, the live event stream and presence (design §9.2, §12.6; contracts C2.4, C2.5, CC-14 to CC-16): `GET /v1/sync`,
 the pages of the event log a device catches up with; `GET /v1/stream`, the same events as server-sent events while the
-app is in front; and `POST /v1/presence`, whether John is using the app. Then the reads (C3.2): the open items and the
-history, which serve snapshots; and the rows on screen, one item whole, a chat's messages and a session's pane, the
-four calls that serve C1.6's text set, of the six calls that serve a Positron session's words: the other two are
-`api.fleet`'s, the on-screen read (`GET /v1/sessions?ids=`) and a session's detail (`GET /v1/sessions/{session_id}`).
+app is in front; and `POST /v1/presence`, whether John is using the app. Then the reads (C3.2): the open items, the
+item of a tag (CC-84) and the history, which serve snapshots; and the rows on screen, one item whole, a chat's messages
+and a session's pane, the four calls that serve C1.6's text set, of the six calls that serve a Positron session's
+words: the other two are `api.fleet`'s, the on-screen read (`GET /v1/sessions?ids=`) and a session's detail
+(`GET /v1/sessions/{session_id}`).
 A device's item reads, history pages and pane reads are paced, and it has one capture of a pane in flight at a time
 (`limits.ReadPacer`; design §13.9). The fleet (C3.7), its conductors (CC-22) among it, is `api.fleet`'s to serve, from
 the collector's snapshot (`fleet.FleetCollector`); the stream carries its revision alone, as `fleet` frames (CC-52;
@@ -52,6 +53,7 @@ from agent_inbox.builds import check_report
 from agent_inbox.clock import is_timestamp, parse_ts, ts
 from agent_inbox.context import Context
 from agent_inbox.health import Notices
+from agent_inbox.ids import TAG
 from agent_inbox.lifecycle import counts
 from agent_inbox.limits import ReadPacer
 from agent_inbox.logrule import log_event
@@ -60,7 +62,7 @@ from agent_inbox.pairing import build_report, lookup_key, roster
 from agent_inbox.sanitize import sanitize, strip_ansi
 from agent_inbox.sources import capture_pane
 from agent_inbox.store import (compacted_through, events_after, get_item, get_messages, head_seq, history_page,
-                               history_position, items_by_ids, open_items, open_ro, txn)
+                               history_position, item_by_tag, items_by_ids, open_items, open_ro, txn)
 from agent_inbox.vocab import GatewayError
 
 PAGE = 500  # C2.4: a sync's `limit` is at most this, and this when not given; the stream replays in pages of it too
@@ -125,16 +127,27 @@ def routes(ctx: Context) -> list[web.RouteDef]:
     pacer = ReadPacer()  # §13.9's paced reads, for as long as the app serves
 
     async def items(request: web.Request) -> web.Response:
-        """C3.2: the open items (`state=open`), or the rows on screen (`ids=`), whichever one the query names. The
-        rows on screen are at most 50, served in the order asked, each once, an unknown id left out; with C1.6's text
-        set, since this is one of its four calls, and no context."""
-        state, ids = _one(request, "state"), _one(request, "ids")
-        if (state is None) == (ids is None) or state not in (None, "open"):
+        """C3.2: the open items (`state=open`), the rows on screen (`ids=`), or the item of a tag (`tag=`; CC-84),
+        whichever one the query names: none of them, more than one, or one given twice is `malformed`. The rows on
+        screen are at most 50, served in the order asked, each once, an unknown id left out; with C1.6's text set,
+        since this is one of its four calls, and no context. A tag is 16 lowercase hex (C7.1), else `malformed`; its
+        item is served in any state, as a snapshot (`model.snapshot`), so no context and never a Positron item's
+        words, since this is none of C1.6's six calls; and a tag that is no stored item's, the summary's among them,
+        is `unknown_tag`, once the read is spent."""
+        state, ids, tag = _one(request, "state"), _one(request, "ids"), _one(request, "tag")
+        if sum(given is not None for given in (state, ids, tag)) != 1 or state not in (None, "open"):
             raise GatewayError("malformed")
         wanted = None if ids is None else ids.split(",")
         if wanted is not None and (len(wanted) > IDS_MOST or "" in wanted):
             raise GatewayError("malformed")
+        if tag is not None and not TAG.fullmatch(tag):
+            raise GatewayError("malformed")
         pacer.take_item_read(request[DEVICE]["device_id"], ctx.clock.now())
+        if tag is not None:
+            found = item_by_tag(ctx.db, tag)
+            if found is None:
+                raise GatewayError("unknown_tag")
+            return json_response({"item": snapshot(found)})
         if wanted is None:
             return json_response(_open_items_body(ctx.db))
         return json_response({"items": [{**item, "context": None} for item in items_by_ids(ctx.db, wanted)]})
