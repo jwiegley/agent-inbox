@@ -1109,6 +1109,124 @@ describe("the pairing flow (5.2, 5.4)", () => {
     expect(flow.step.get()).toEqual(NOT_A_LINK);
   });
 
+  // KR2 of the residual round: the lock that an offer finds held may be this flow's own, on its way out,
+  // or another tab's question, which is no pairing either.
+  it("anOfferWaitsForItsOwnFlowsLeavingBeforeItAsks", async () => {
+    // A key store whose drop of the pending key takes its time, as a database does: a turn that ends is
+    // still leaving, its lock held, until `dropped` opens.
+    let dropped = gate<void>();
+    class SlowKeys extends KeyStore {
+      override async dropPending(ref: Parameters<KeyStore["dropPending"]>[0]): Promise<boolean> {
+        await dropped.promise;
+        return super.dropPending(ref);
+      }
+    }
+    const slow = async (): Promise<void> => {
+      await setUp();
+      dropped = gate<void>();
+      flow = makeFlow({ keys: new SlowKeys(db) });
+      await toConfirm();
+    };
+
+    // Another link offered twice in a row while the flow waits: the second offer meets the first's leaving.
+    await slow();
+    const twice = [flow.offer(OTHER), flow.offer(OTHER)];
+    await settle();
+    expect(locks.held("pairing")).toEqual(HELD);
+    dropped.open();
+    await Promise.all(twice);
+    expect([flow.step.get(), await keys.pending(), locks.held("pairing")]).toEqual([{ name: "ready", replacing: false }, null, FREE]);
+
+    // A link offered in the turn in which the attempt fails, the failed turn still leaving.
+    await slow();
+    let offered: Promise<void> | null = null;
+    flow.step.subscribe((step) => {
+      if (step.name === "failed" && offered === null) offered = flow.offer(OTHER);
+    });
+    f.on("GET", "/v1/sync", { status: 500, json: refusal("internal", "Gateway error: nothing sent.") });
+    await clock.advance(POLL_MS);
+    expect([offered !== null, locks.held("pairing")]).toEqual([true, HELD]);
+    dropped.open();
+    await offered;
+    expect([flow.step.get(), await keys.pending(), locks.held("pairing")]).toEqual([{ name: "ready", replacing: false }, null, FREE]);
+
+    // A link offered after Cancel, the cancelled turn still leaving.
+    await slow();
+    const cancelled = flow.cancel();
+    const after = flow.offer(OTHER);
+    await settle();
+    dropped.open();
+    await Promise.all([cancelled, after]);
+    expect([flow.step.get(), await keys.pending(), locks.held("pairing")]).toEqual([{ name: "ready", replacing: false }, null, FREE]);
+  });
+
+  // KR2, and the closing wave's fixer's fourth concern: a code pasted while this tab's own open is still
+  // asking for the lock, to take up a wait that a reload interrupted.
+  it("aCodeOfferedWhileThisTabsOwnOpenAsksForTheLockIsNotAnotherWindows", async () => {
+    const first = leavingPage();
+    await toConfirm(first.flow);
+    first.gone();
+    await settle();
+    expect(locks.held("pairing")).toEqual(FREE);
+    // A tab whose exclusive lock is granted, and held by the browser, a while before its page is told.
+    const told = gate<void>();
+    const inner = locks.port();
+    const port: LockPort = {
+      request: (name, options, held) => inner.request(name, options, async (granted) => {
+        if (granted && options.mode === "exclusive") await told.promise;
+        return held(granted);
+      }),
+    };
+    const opened = makeFlow({ locks: port });
+    const resuming = opened.resume();
+    await settle();
+    expect([opened.step.get(), locks.held("pairing")]).toEqual([{ name: "idle" }, HELD]);
+    const offering = opened.offer(OTHER);
+    await settle();
+    told.open();
+    await Promise.all([resuming, offering]);
+    // The open's lock was this flow's own, and is let go: the code waits for its tap, and the wait that
+    // was not taken up is the record's still, until the tap's key takes its place.
+    expect([opened.step.get(), locks.held("pairing"), (await keys.pending())?.deviceId, polls().length]).toEqual([{ name: "ready", replacing: false }, FREE, DEVICE, 1]);
+    f.on("POST", "/v1/pair", { status: 202, json: { ...ACCEPTED, comparison_code: "435884" } });
+    void opened.pair(); await settle();
+    expect([opened.step.get(), locks.held("pairing"), codeOf(posts()[1]!)]).toEqual([{ name: "confirm", code: "435 884", line: "Confirm the code on hera." }, HELD, OTHER]);
+  });
+
+  // KR2: the question whether a pairing is under way is a shared request, so that two tabs that ask at
+  // once do not read each other as a pairing; a pairing, which holds the lock exclusively, still refuses it.
+  it("twoTabsThatAskAtOnceDoNotReadEachOtherAsAPairing", async () => {
+    // A tab whose question stays open, the lock held as it asked for it, until `answered` opens.
+    const answered = gate<void>();
+    const inner = locks.port();
+    const port: LockPort = {
+      request: (name, options, held) => inner.request(name, options, async (granted) => {
+        const result = await held(granted);
+        await answered.promise;
+        return result;
+      }),
+    };
+    const one = makeFlow({ locks: port });
+    const two = makeFlow();
+    const first = one.offer(CODE);
+    await settle();
+    expect(locks.held("pairing")).toEqual({ exclusive: 0, shared: 1 });
+    await two.offer(CODE);
+    expect(two.step.get()).toEqual({ name: "ready", replacing: false });
+    answered.open();
+    await first;
+    expect([one.step.get(), locks.held("pairing")]).toEqual([{ name: "ready", replacing: false }, FREE]);
+
+    // A tab that pairs holds the lock exclusively, and the question finds it so.
+    f.on("POST", "/v1/pair", { status: 202, json: ACCEPTED });
+    f.on("GET", "/v1/sync", PENDING);
+    void two.pair(); await settle();
+    expect([two.step.get(), locks.held("pairing")]).toEqual([WAITING, HELD]);
+    const three = makeFlow();
+    await three.offer(OTHER);
+    expect([three.step.get(), locks.held("pairing")]).toEqual([ELSEWHERE, HELD]);
+  });
+
   // PairingFlowContractTests.theSameLinkAgainIsLeftAloneAndAnotherReplacesTheAttempt, as 5.2 changes its
   // second half: the other link waits for its own tap.
   it("theSameLinkAgainIsLeftAloneAndAnotherReplacesTheAttempt", async () => {
